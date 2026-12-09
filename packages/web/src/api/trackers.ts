@@ -137,10 +137,15 @@ export const createWebTrackerAPI = ({
       return call(provider, '/auth/status', GET, authStatusSchema, 'Failed to load tracker status');
     },
 
-    async authStart(provider, origin?: TrackerAuthOrigin, options?: { instance?: string }): Promise<TrackerAuthStart> {
+    async authStart(provider, origin?: TrackerAuthOrigin, options?: { instance?: string; accountId?: string }): Promise<TrackerAuthStart> {
       if (await onLegacyWire()) return legacy.authStart(provider, origin);
-      const body = options?.instance ? { origin, instance: options.instance } : { origin };
+      const body = { origin, instance: options?.instance || undefined, accountId: options?.accountId || undefined };
       return call(provider, '/auth/start', { method: 'POST', body: JSON.stringify(body) }, authStartSchema, 'Failed to start tracker sign-in');
+    },
+
+    async authCancel(provider, attempt): Promise<void> {
+      if (await onLegacyWire()) return legacy.authCancel(provider, attempt);
+      await call(provider, '/auth/cancel', { method: 'POST', body: JSON.stringify({ attempt }) }, z.unknown(), 'Failed to cancel tracker sign-in');
     },
 
     async authConnectToken(provider, input): Promise<TrackerConnectResult> {

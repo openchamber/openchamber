@@ -217,6 +217,7 @@ export const createLegacyLinearTrackerAPI = (fetch: TrackerFetch): Omit<TrackerA
     ),
 
 
+    authCancel: async () => undefined,
     authConnectToken: async () => ({ ok: false, code: 'UNSUPPORTED', message: null }),
     authSaveOAuthClient: async () => ({ ok: false, code: 'UNSUPPORTED', message: null }),
 

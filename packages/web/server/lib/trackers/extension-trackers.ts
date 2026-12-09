@@ -94,6 +94,7 @@ export function createExtensionTrackers({
         oauth,
         persistPath,
         proxy: proxyServiceRequest,
+        healthChanged: emitChanged,
         now,
         warn,
       });

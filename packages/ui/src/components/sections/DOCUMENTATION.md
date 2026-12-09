@@ -804,11 +804,16 @@ browser sign-in at once when that is the only step left. An extension's
 account name is the person, so the card names it once. Each failure code the connect routes answer
 (`TOKEN_REQUIRED`, `TOKEN_REFUSED`, `USERNAME_REQUIRED`, `USERNAME_INVALID`,
 `INSTANCE_REQUIRED`, `INSTANCE_MISMATCH`, `UNSUPPORTED_INSTANCE`,
-`CLIENT_MISSING`, `TRACKER_UNAVAILABLE`, `CONNECT_SUPERSEDED`) has its own
+`CLIENT_MISSING`, `TRACKER_UNAVAILABLE`, `CONNECT_SUPERSEDED`, `ACCOUNT_MISMATCH`) has its own
 toast (`settings.integrations.tracker.toast.*`), so a refused token is said in
 the tracker's name and never as "something went wrong"; a code the card does
-not know (`ACCOUNTS_FULL`, a route's `INVALID`) shows the server's own
-sentence. `trackerSettings.i18n.test.ts` holds every key these files name to
+not know (`ACCOUNTS_FULL`, `ACCOUNT_NOT_FOUND`, a route's `INVALID`) shows the server's own
+sentence. Reconnect on a warned account opens the sign-in for that account
+without activating it and sends its id with the token or the browser start, so
+the server refuses a credential that signs in anyone else; the browser wait ends
+when any account's sign-in time moves, since a reconnected account need not be
+the current one. Cancel during a browser sign-in also cancels it on the server
+with the start's `attempt`, so a callback that lands later connects nothing. `trackerSettings.i18n.test.ts` holds every key these files name to
 the English dictionary. A written-off account
 arrives as `connected: false` with the account in `accounts` (`status:
 'invalid'`): the card shows the attention line, the server it was on, the

@@ -49,5 +49,5 @@ export type TrackerProviderRequest =
 
 export type TrackerProviderError = SourceControlProviderError;
 export type TrackerProviderResult =
-  | { ok: true; data: SourceControlJson }
+  | { ok: true; data: SourceControlJson; health?: import('./tracker-provider-health.ts').TrackerProviderHealth }
   | { ok: false; error: TrackerProviderError };

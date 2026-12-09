@@ -39,7 +39,7 @@ const trackers: TrackerAPI = {
     if (statusFails) throw new Error('offline');
     return { connected: false };
   },
-  authStart: unexpected, authConnectToken: unexpected, authSaveOAuthClient: unexpected, authDisconnect: unexpected, authActivate: unexpected, list: unexpected,
+  authStart: unexpected, authCancel: unexpected, authConnectToken: unexpected, authSaveOAuthClient: unexpected, authDisconnect: unexpected, authActivate: unexpected, list: unexpected,
   refreshListReads: unexpected, refreshItemReads: unexpected, get: unexpected, states: unexpected, savedFilters: unexpected, updateState: unexpected, commentCreate: unexpected,
   mappingGet: unexpected, mappingSet: unexpected, sessionStatusPost: unexpected,
   preferencesGet: unexpected, preferencesSet: unexpected,
