@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The digital-assistant services, on from Android 12 (values-v31). Before it, choosing an
+         assistant also made its recognition service the phone's default speech recognizer, and
+         OpenChamber's refuses every request. -->
+    <bool name="assistant_enabled">false</bool>
+</resources>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Voice-interaction metadata for AssistantDictateService. Android requires both components. -->
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="com.openchamber.app.AssistantDictateSessionService"
+    android:recognitionService="com.openchamber.app.AssistantRecognitionService"
+    android:supportsAssist="true" />

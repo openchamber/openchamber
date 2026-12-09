@@ -58,6 +58,41 @@
             android:targetActivity=".MainActivity"
             android:exported="false" />
 
+        <!-- The digital-assistant role, which the press-and-hold power button gesture uses. Only
+             the system holds BIND_VOICE_INTERACTION, so no other app can start the session; the
+             session opens the Dictate alias above. The recognizer is required by Android and
+             refuses every request. All three are enabled from Android 12 (values-v31/bools.xml). -->
+        <service
+            android:name=".AssistantDictateService"
+            android:enabled="@bool/assistant_enabled"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/assistant_service" />
+        </service>
+        <service
+            android:name=".AssistantDictateSessionService"
+            android:enabled="@bool/assistant_enabled"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <service
+            android:name=".AssistantRecognitionService"
+            android:enabled="@bool/assistant_enabled"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.speech"
+                android:resource="@xml/assistant_recognition_service" />
+        </service>
+
         <!-- Not a toggle: the tile starts a session, like the iOS Control Center control. -->
         <service
             android:name=".NewSessionTileService"
