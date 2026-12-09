@@ -22,9 +22,9 @@ const SubagentIdentity: React.FC<{ row: SubagentRow }> = ({ row }) => (
     {row.agent ? <span className="max-w-full shrink-0 truncate">{row.agent}</span> : null}
     {row.modelName ? (
       <span className="min-w-0 truncate">
-        {row.agent ? <span aria-hidden="true" className="mx-1">·</span> : null}
+        {row.agent ? <span className="whitespace-pre">{' · '}</span> : null}
         {row.modelName}
-        {row.effort ? <span className="opacity-60"><span aria-hidden="true" className="mx-1">/</span>{row.effort}</span> : null}
+        {row.effort ? <span className="whitespace-pre opacity-60">{' / '}{row.effort}</span> : null}
       </span>
     ) : null}
   </span>
