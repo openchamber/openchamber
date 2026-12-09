@@ -3,12 +3,15 @@ import path from 'node:path';
 import { z } from 'zod';
 
 import type { GitCommandOptions, GitCommandResult } from './service-contracts.js';
+import type { WorktreeState } from './worktree-snapshot.js';
 
 type RunGit = (cwd: string, args: string[], options?: GitCommandOptions) => Promise<GitCommandResult>;
 
 interface Dependencies {
   runGit: RunGit;
-  readStateTree: (directory: string) => Promise<{ head: string; tree: string }>;
+  readStateTree: (directory: string) => Promise<WorktreeState>;
+  commitState: (directory: string, state: WorktreeState, message: string) => Promise<string>;
+  stageAgain: (directory: string, archivedHead: string, stagedParent: string) => Promise<void>;
   commitEnv: (directory: string) => Promise<NodeJS.ProcessEnv>;
   canonicalPath: (input: string) => Promise<string>;
 }
@@ -47,7 +50,7 @@ class SubmoduleWorkError extends Error {
 
 const lines = (text: string) => String(text || '').split('\n').map((line) => line.trim()).filter(Boolean);
 
-export const createSubmoduleArchive = ({ runGit, readStateTree, commitEnv, canonicalPath }: Dependencies) => {
+export const createSubmoduleArchive = ({ runGit, readStateTree, commitState, stageAgain, commitEnv, canonicalPath }: Dependencies) => {
   const git = async (cwd: string, args: string[], options?: GitCommandOptions) => {
     const result = await runGit(cwd, [...QUIET_CONFIG, ...args], options);
     if (!result.success) throw new Error(result.message || `git ${args[0]} failed`);
@@ -77,8 +80,8 @@ export const createSubmoduleArchive = ({ runGit, readStateTree, commitEnv, canon
     if (refs.length > 0) await git(directory, ['update-ref', '--stdin'], { input: refs.map((ref) => `delete ${ref}\n`).join('') });
   };
 
-  const describe = async (directory: string, recordPath: string, head: string, tree: string): Promise<SubmoduleRecord> => {
-    const snapshot = (await git(directory, ['commit-tree', tree, '-p', head, '-m', 'OpenChamber submodule archive'], { env: await commitEnv(directory) })).trim();
+  const describe = async (directory: string, recordPath: string, state: WorktreeState): Promise<SubmoduleRecord> => {
+    const snapshot = await commitState(directory, state, 'OpenChamber submodule archive');
     const branches = lines(await git(directory, [
       'for-each-ref', '--format=%(refname:short)%00%(objectname)%00%(upstream:remotename)%00%(upstream:remoteref)', 'refs/heads/',
     ])).map((line) => {
@@ -101,7 +104,7 @@ export const createSubmoduleArchive = ({ runGit, readStateTree, commitEnv, canon
     });
     return {
       path: recordPath,
-      head,
+      head: state.head,
       branch: await probe(directory, ['symbolic-ref', '--quiet', '--short', 'HEAD']),
       snapshot,
       branches,
@@ -139,11 +142,11 @@ export const createSubmoduleArchive = ({ runGit, readStateTree, commitEnv, canon
       try {
         const state = await readStateTree(childDirectory);
         const nested = await collect(childDirectory, state.tree, recordPath);
-        const dirty = (await git(childDirectory, ['rev-parse', `${state.head}^{tree}`])).trim() !== state.tree;
+        const dirty = Boolean(state.staged) || (await git(childDirectory, ['rev-parse', `${state.head}^{tree}`])).trim() !== state.tree;
         const local = Boolean(await probe(childDirectory, ['rev-list', '-n1', '--all', '--not', '--remotes']));
         const recorded = await probe(directory, ['rev-parse', '--verify', '--quiet', `HEAD:${gitlink}`]);
         if (!dirty && !local && nested.length === 0 && recorded === state.head) continue;
-        const record = await describe(childDirectory, recordPath, state.head, state.tree);
+        const record = await describe(childDirectory, recordPath, state);
         await assertNothingElseUnpushed(childDirectory, recordTips(record));
         records.push(record, ...nested);
       } catch (error) {
@@ -185,7 +188,7 @@ export const createSubmoduleArchive = ({ runGit, readStateTree, commitEnv, canon
     primaryWorktree: string,
     id: string,
     worktreeDirectory: string,
-    write: (state: { head: string; tree: string }, submodules: SubmoduleRecord[]) => Promise<Written>,
+    write: (state: WorktreeState, submodules: SubmoduleRecord[]) => Promise<Written>,
   ) => {
     const store = await storeFor(primaryWorktree, id);
     if (await fsp.lstat(store).then(() => true, () => false)) throw new Error('This archive id is already used');
@@ -247,8 +250,11 @@ export const createSubmoduleArchive = ({ runGit, readStateTree, commitEnv, canon
       await git(directory, ['checkout', '--quiet', '--detach', record.head]);
       const branch = await restoreRefs(directory, record);
       if (branch) await git(directory, ['checkout', '--quiet', branch]);
-      const [snapshotTree, headTree] = (await git(directory, ['rev-parse', `${record.snapshot}^{tree}`, `${record.head}^{tree}`])).trim().split('\n');
-      if (snapshotTree !== headTree) {
+      const [snapshotTree, headTree, , stagedParent] = (await git(directory, ['rev-parse', `${record.snapshot}^{tree}`, `${record.head}^{tree}`, `${record.snapshot}^@`])).trim().split('\n');
+      if (stagedParent) {
+        await git(directory, ['-c', 'apply.whitespace=nowarn', 'stash', 'apply', '--quiet', '--index', record.snapshot]);
+        await stageAgain(directory, record.head, stagedParent);
+      } else if (snapshotTree !== headTree) {
         await git(directory, ['cherry-pick', '--no-commit', record.snapshot], { env: await commitEnv(directory) });
         await git(directory, ['reset', '--quiet']);
       }
