@@ -14,6 +14,7 @@ import { useCommentEnterSubmit } from './useCommentEnterSubmit';
 const EMPTY_NAMES: ReadonlySet<string> = new Set();
 
 export interface CommentTextEditorProps {
+    ref?: React.Ref<HTMLDivElement>;
     value: string;
     onChange: (value: string) => void;
     onSubmit: () => void;
@@ -28,6 +29,7 @@ export interface CommentTextEditorProps {
 }
 
 export function CommentTextEditor({
+    ref,
     value,
     onChange,
     onSubmit,
@@ -106,7 +108,7 @@ export function CommentTextEditor({
     };
 
     return (
-        <div className={cn('relative min-w-0 flex-1', className)}>
+        <div ref={ref} className={cn('relative min-w-0 flex-1', className)}>
             {fieldPicker.picker}
             <ComposerEditor
                 ref={editorRef}

@@ -4,6 +4,8 @@ import { parseCssTimeMs } from './springs';
 
 type MorphAxis = 'width' | 'height';
 
+const LAYOUT_ATTRIBUTES = ['class', 'style'];
+
 const readMotionVariable = (name: string): string => (
   getComputedStyle(document.documentElement).getPropertyValue(name).trim()
 );
@@ -16,7 +18,7 @@ const measure = (element: HTMLElement, axis: MorphAxis): number => (
   axis === 'width' ? element.getBoundingClientRect().width : element.offsetHeight
 );
 
-const watchSize = (element: HTMLElement, axis: MorphAxis): (() => void) => {
+const watchSize = (element: HTMLElement, axis: MorphAxis, watchLayoutAttributes: boolean): (() => void) => {
   if (typeof MutationObserver === 'undefined' || !('animate' in element)) return () => undefined;
   const morphingAttribute = `data-${axis}-morphing`;
   let settledSize = measure(element, axis);
@@ -60,7 +62,7 @@ const watchSize = (element: HTMLElement, axis: MorphAxis): (() => void) => {
   };
 
   const observer = new MutationObserver(onContentChange);
-  observer.observe(element, { childList: true, subtree: true, characterData: true });
+  observer.observe(element, { childList: true, subtree: true, characterData: true, attributeFilter: watchLayoutAttributes ? LAYOUT_ATTRIBUTES : undefined });
   const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
     laidOut = true;
     if (running?.animation.playState !== 'running') settledSize = measure(element, axis);
@@ -75,19 +77,19 @@ const watchSize = (element: HTMLElement, axis: MorphAxis): (() => void) => {
   };
 };
 
-const useSizeMorphAttach = (axis: MorphAxis): ((element: HTMLElement | null) => void) => {
+const useSizeMorphAttach = (axis: MorphAxis, watchLayoutAttributes = false): ((element: HTMLElement | null) => void) => {
   const attachedRef = React.useRef<{ element: HTMLElement; detach: () => void } | null>(null);
   const attach = React.useCallback((element: HTMLElement | null) => {
     if (attachedRef.current?.element === element) return;
     attachedRef.current?.detach();
-    attachedRef.current = element ? { element, detach: watchSize(element, axis) } : null;
-  }, [axis]);
+    attachedRef.current = element ? { element, detach: watchSize(element, axis, watchLayoutAttributes) } : null;
+  }, [axis, watchLayoutAttributes]);
   React.useEffect(() => () => attach(null), [attach]);
   return attach;
 };
 
-const useSizeMorph = (ref: React.RefObject<HTMLElement | null>, axis: MorphAxis): void => {
-  const attach = useSizeMorphAttach(axis);
+const useSizeMorph = (ref: React.RefObject<HTMLElement | null>, axis: MorphAxis, watchLayoutAttributes = false): void => {
+  const attach = useSizeMorphAttach(axis, watchLayoutAttributes);
   React.useLayoutEffect(() => {
     attach(ref.current);
   });
@@ -98,3 +100,5 @@ export const useWidthMorph = (ref: React.RefObject<HTMLElement | null>): void =>
 export const useHeightMorph = (ref: React.RefObject<HTMLElement | null>): void => useSizeMorph(ref, 'height');
 
 export const useHeightMorphRef = (): ((element: HTMLElement | null) => void) => useSizeMorphAttach('height');
+
+export const useFieldHeightMorph = (ref: React.RefObject<HTMLElement | null>): void => useSizeMorph(ref, 'height', true);

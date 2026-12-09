@@ -62,6 +62,19 @@ turn projection and scroll-follow policy.
   cleared in their cleanup. Recovery stays in the popover because
   clicking outside dismisses it. An inserted transcript joins the current
   comment before Attach.
+- Editing a quote mark's comment dictates into the open edit only. Closing the
+  edit, by Save, Escape or a press outside, discards its recording, the same
+  as typed text that was never saved; Save waits until the transcript lands.
+- A one-row comment field (a new selection comment, a quote mark's edit) gives
+  its text the popover's full width once the text wraps, with its buttons on a
+  row below (`useStackedCommentField`). It stays that way until the field is
+  cleared, because the wider field would fit the text on one line again and
+  flip the layout back and forth. Both boxes ease into a new height with the
+  shared size morph, and a desktop selection menu placed above its quote holds
+  its bottom edge to the quote with CSS `bottom`. Positioning its top from the
+  measured height painted one frame of the grown menu hanging down from the
+  old spot before it jumped up; `bottom` needs no measurement and keeps whole
+  pixels, which `translateY(-100%)` would not.
 - Attachment focus belongs to the column's composer before comment images are
   attached. Images from an abandoned comment never enter the composer.
 - Hidden user continuations are determined by display normalization, keeping

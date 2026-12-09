@@ -206,7 +206,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     const centerX = getDesktopClampedX(rect.left + rect.width / 2, window.innerWidth, menuWidthRef.current);
     return {
       x: Math.round(centerX - menuWidthRef.current / 2),
-      y: Math.round(placement === 'above' ? y - menuHeightRef.current : y),
+      y: Math.round(y),
       placement,
     };
   }, [containerRef]);
@@ -856,7 +856,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
       className="app-region-no-drag fixed z-50"
       style={{
         left: position.x,
-        top: position.y,
+        ...(position.placement === 'above' ? { bottom: `calc(100% - ${position.y}px)` } : { top: position.y }),
         visibility: anchorVisible ? undefined : 'hidden',
       }}
     >
