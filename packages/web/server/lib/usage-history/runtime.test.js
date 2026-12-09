@@ -33,7 +33,7 @@ const PROJECTS = [
  * A fake OpenCode holding agent steps; its stats route aggregates them the way
  * OpenCode does: by project and window, days in local time.
  */
-const fakeOpenCode = ({ steps, projects = PROJECTS, failProject = null, compactions = [] }) => {
+const fakeOpenCode = ({ steps, projects = PROJECTS, failProject = null, hangProject = null, hangFrom = Infinity, sessionCreated = {}, compactions = [] }) => {
   const requests = [];
   const stats = (query) => {
     const from = query.get('from') ? Number(query.get('from')) : Math.min(...steps.map((step) => step.time));
@@ -76,14 +76,26 @@ const fakeOpenCode = ({ steps, projects = PROJECTS, failProject = null, compacti
       models: [...models.values()],
     };
   };
-  vi.stubGlobal('fetch', vi.fn(async (input) => {
+  vi.stubGlobal('fetch', vi.fn(async (input, init) => {
     const url = new URL(String(input instanceof Request ? input.url : input));
     requests.push(url);
     let body;
     // The project list is served bare; stats come in a `data` envelope.
     if (url.pathname === '/api/project') body = projects;
+    else if (url.pathname === '/api/session') {
+      const created = new Map();
+      for (const row of steps.filter((entry) => entry.project === url.searchParams.get('project'))) {
+        created.set(row.session, Math.min(created.get(row.session) ?? Infinity, row.time));
+      }
+      body = { data: [...created].map(([id, time]) => ({ id, time: { created: sessionCreated[id] ?? time } })), cursor: {} };
+    }
     else if (url.pathname === '/api/experimental/session/stats') {
       if (url.searchParams.get('project') === failProject) return new Response('{}', { status: 500 });
+      if (url.searchParams.get('project') === hangProject || Number(url.searchParams.get('from') ?? -1) >= hangFrom) {
+        // Never answers, like an OpenCode busy with a read longer than the deadline.
+        const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+        return new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason)));
+      }
       body = { data: stats(url.searchParams) };
     } else throw new Error(`unexpected ${url.pathname}`);
     return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -231,6 +243,20 @@ describe('usage history', () => {
     expect(summary(runtime.read({}))).toEqual([{ date: '2026-11-04', project: APP_KEY, prompts: 1, tokens: 100 }]);
   });
 
+  it('counts today once when the previous day is sealed after midnight', async () => {
+    const dataDir = makeDataDir();
+    fakeOpenCode({ steps: [step('prj_app', at(4, 23)), step('prj_app', at(5, 0) + 10 * 60 * 1000)] });
+    const now = { value: at(5, 0) + 30 * 60 * 1000 };
+    const runtime = makeRuntime(dataDir, now);
+    await runtime.sync();
+    now.value = at(5, 10);
+    await runtime.sync();
+    expect(summary(runtime.read({}))).toEqual([
+      { date: '2026-11-04', project: APP_KEY, prompts: 1, tokens: 100 },
+      { date: '2026-11-05', project: APP_KEY, prompts: 1, tokens: 100 },
+    ]);
+  });
+
   it('reads each day up to the next date\'s start when a zone skips midnight', async () => {
     const dataDir = makeDataDir();
     const zone = 'America/Sao_Paulo';
@@ -239,7 +265,9 @@ describe('usage history', () => {
     await makeRuntime(dataDir, { value: time(6, 12) }, { timeZone: () => zone }).sync();
     const windows = requests
       .filter((url) => url.pathname.endsWith('/stats') && url.searchParams.get('from') && url.searchParams.get('project') === 'prj_app')
-      .map((url) => [Number(url.searchParams.get('from')), Number(url.searchParams.get('to'))]);
+      .map((url) => [Number(url.searchParams.get('from')), Number(url.searchParams.get('to'))])
+      .filter(([from, to]) => to - from <= 25 * HOUR);
+    expect(windows.length).toBeGreaterThanOrEqual(2);
     for (let index = 1; index < windows.length; index += 1) expect(windows[index][0]).toBeGreaterThanOrEqual(windows[index - 1][1]);
   });
 
@@ -294,6 +322,87 @@ describe('usage history', () => {
       ['prj_app', at(5, 0)],
       ['global', at(5, 0)],
     ]);
+  });
+
+  it('waits an hour before reading a project again after its read ran out of time', async () => {
+    const dataDir = makeDataDir();
+    const steps = [step('prj_app', at(3, 10)), step('global', at(3, 11))];
+    const now = { value: at(4, 12) };
+    const runtime = makeRuntime(dataDir, now, { statsTimeoutMs: 20 });
+    const appReads = (requests) => requests.filter((url) => url.searchParams.get('project') === 'prj_app').length;
+
+    // The slow read ends the pass; the page opening right after it does not start it again.
+    fakeOpenCode({ steps, hangProject: 'prj_app' });
+    await runtime.sync();
+    expect(runtime.status().error).toContain('/work/app');
+    let requests = fakeOpenCode({ steps, hangProject: 'prj_app' });
+    now.value += 2 * 60 * 1000;
+    await runtime.syncIfStale();
+    expect(appReads(requests)).toBe(0);
+    expect(summary(runtime.read({})).map((day) => day.project)).toEqual(['global']);
+    expect(runtime.status().error).toContain('/work/app');
+
+    requests = fakeOpenCode({ steps });
+    now.value = at(4, 13);
+    await runtime.syncIfStale();
+    expect(appReads(requests)).toBeGreaterThan(0);
+    expect(runtime.status().error).toBeNull();
+    expect(summary(runtime.read({})).map((day) => day.project).sort()).toEqual(['global', APP_KEY]);
+  });
+
+  it('backfills a long history a week at a time and keeps the weeks it finished', async () => {
+    const dataDir = makeDataDir();
+    const projects = [PROJECTS[0]];
+    // Both sessions say they started on the 5th; one holds an older message, as a moved session can.
+    const sessionCreated = { ses_1: at(5, 9) };
+    const steps = [step('prj_app', at(3, 10)), step('prj_app', at(5, 10), { session: 'ses_2' }), step('prj_app', at(12, 10), { session: 'ses_2' }), step('prj_app', at(20, 10), { session: 'ses_2' }), step('prj_app', at(27, 10), { session: 'ses_2' })];
+    const now = { value: at(29, 18) };
+    const runtime = makeRuntime(dataDir, now, { statsTimeoutMs: 20 });
+
+    // The read of the last week never answers; the weeks before it are kept.
+    let requests = fakeOpenCode({ steps, projects, sessionCreated, hangFrom: at(24, 0) });
+    await runtime.sync();
+    expect(runtime.status().error).toContain('/work/app');
+    expect(summary(runtime.read({})).map((day) => day.date)).toEqual(['2026-11-03', '2026-11-05', '2026-11-12', '2026-11-20']);
+    const stats = requests.filter((url) => url.pathname.endsWith('/stats'));
+    expect(stats[0].searchParams.get('from')).toBeNull();
+    expect(Number(stats[0].searchParams.get('to'))).toBe(at(5, 0));
+    for (const url of stats.slice(1)) {
+      expect(Number(url.searchParams.get('to')) - Number(url.searchParams.get('from'))).toBeLessThanOrEqual(7 * 24 * HOUR + HOUR);
+    }
+
+    requests = fakeOpenCode({ steps, projects, sessionCreated });
+    now.value += 2 * HOUR;
+    await runtime.syncIfStale();
+    expect(runtime.status().error).toBeNull();
+    expect(requests.filter((url) => url.pathname.endsWith('/stats')).every((url) => Number(url.searchParams.get('from')) >= at(24, 0))).toBe(true);
+    expect(summary(makeRuntime(dataDir, now).read({}))).toEqual([
+      { date: '2026-11-03', project: APP_KEY, prompts: 1, tokens: 100 },
+      { date: '2026-11-05', project: APP_KEY, prompts: 1, tokens: 100 },
+      { date: '2026-11-12', project: APP_KEY, prompts: 1, tokens: 100 },
+      { date: '2026-11-20', project: APP_KEY, prompts: 1, tokens: 100 },
+      { date: '2026-11-27', project: APP_KEY, prompts: 1, tokens: 100 },
+    ]);
+  });
+
+  it('reads a caught-up project again on the next sync after a timeout', async () => {
+    const dataDir = makeDataDir();
+    const steps = [step('prj_app', at(3, 10))];
+    const now = { value: at(4, 12) };
+    const runtime = makeRuntime(dataDir, now, { statsTimeoutMs: 20 });
+    fakeOpenCode({ steps });
+    await runtime.sync();
+
+    fakeOpenCode({ steps, hangProject: 'prj_app' });
+    now.value += 10 * 60 * 1000;
+    await runtime.sync();
+    expect(runtime.status().error).toContain('/work/app');
+
+    const requests = fakeOpenCode({ steps });
+    now.value += 2 * 60 * 1000;
+    await runtime.syncIfStale();
+    expect(requests.filter((url) => url.searchParams.get('project') === 'prj_app').length).toBeGreaterThan(0);
+    expect(runtime.status().error).toBeNull();
   });
 
   it('retries a project whose read failed and keeps the others', async () => {

@@ -53,13 +53,24 @@ answer the status). Pricing estimates, grouping and charts are the UI's
   before its session can be deleted, and only a turn still running at the
   deletion can be lost. An open day with a baseline and no activity is read as
   empty.
-- A sync lists projects (archived included), then per project asks one stats
-  read from the cursor to find its active days, and one read per active day.
-  When the cursor is today, the first read already is today's row. Reads are
-  sequential, `tools: none`, and each has a 30 second timeout.
+- A sync lists projects (archived included). A project behind on its history
+  catches up in pieces: with no cursor, the first read is everything before
+  the day its oldest session was created, which OpenCode answers from its
+  first message; then a week at a time up to the first open day. Each piece is one
+  stats read to find its active days and one read per active day, and the
+  cursor moves to the end of the piece, so a sync stopped midway keeps the
+  weeks it finished. The open days are then read the same way, from the cursor
+  to now; when the cursor is today, the first read already is today's row.
+  Reads are sequential, `tools: none`, and each has a 4 minute deadline, the
+  Stats page's for the same route; the project list has 30 seconds.
 - One failed project does not stop the others: its cursor stays, the sync
-  reports the failure, and the next sync retries it. A failed project list
-  fails the sync and changes nothing.
+  reports the failure, and the next sync retries it. A read that runs out its
+  deadline ends the sync there. If that project is still catching up (no
+  cursor yet, or a cursor more than two days old), syncs skip it for an hour
+  while still reporting its failure; a caught-up project's read is small, so
+  its timeout means OpenCode was busy elsewhere and the next sync reads it
+  again. A server restart forgets the wait. A failed project list fails the
+  sync and changes nothing.
 - One server writes at a time: a sync holds `usage-history.lock`, created by
   hard-linking a file that already holds its process id, so the lock never
   exists without an owner. A server that finds a live holder skips its sync
@@ -94,6 +105,36 @@ not running. The rollup reads each finished day once more and then keeps it.
 OpenCode's project is what `session.stats` filters by, so it is the unit the
 collector can read. Keying on read keeps the stored data true to what OpenCode
 reported and moves the project identity decision into one function.
+
+### Why history is read a week at a time
+
+OpenCode answers `session.stats` with synchronous SQLite work and keeps going
+after the caller gives up, and while it runs OpenCode answers nothing else.
+On a copy of a 10.7 GB database one read of the largest project's whole
+history held OpenCode for 13.7 s cold and 2 s warm, and a read abandoned
+after 0.3 s still held it for the full 2 s. Read a week at a time, the same
+backfill held it at most 2.1 s cold and 0.2 s warm per piece, and sends and
+health checks get through between pieces. Weeks and not days, because a long-idle project
+would then cost one request per empty day.
+
+OpenCode reports no project's first message cheaply, but a read without a
+start finds it itself, and the read up to the day the project's oldest
+session was created covers almost nothing: the few messages a moved session
+holds from before its creation. The project's own creation time would be
+cheaper to get and is wrong for this: OpenCode's 1.x import gives `global`
+and other imported projects the time of the import, so the first read would
+again be the whole history.
+
+### Why a long read deadline and an hour's wait after a timeout
+
+A short deadline never shortened a stall, since OpenCode finishes the read
+anyway; it only threw the work away, so the read could never finish and every
+page open and finished turn started it again. The wait keeps a project that
+still times out from being read again on every trigger. Other failures, such
+as OpenCode restarting, end fast and cost OpenCode nothing, so they are
+retried on the next trigger: a caught-up project left waiting an hour could
+lose the usage of a session deleted meanwhile. A timeout ends the whole sync
+because the next project's read would wait on the same busy or stuck OpenCode.
 
 ### Why sessions are not summed across days
 

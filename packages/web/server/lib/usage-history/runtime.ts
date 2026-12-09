@@ -29,6 +29,10 @@ const FRESH_FOR_MS = 60 * 1000;
 const SETTLE_MS = 60 * 60 * 1000;
 const EVENT_SYNC_DELAY_MS = 3 * 1000;
 const REQUEST_TIMEOUT_MS = 30_000;
+const STATS_TIMEOUT_MS = 4 * 60_000;
+const CATCHING_UP_AFTER_MS = 2 * 24 * 60 * 60 * 1000;
+const CATCH_UP_DAYS = 7;
+const SESSION_PAGE_SIZE = 1000;
 const PERSIST_EVERY_MS = 10_000;
 
 type Client = ReturnType<typeof OpenCode.make>;
@@ -45,6 +49,7 @@ export interface UsageHistoryOptions {
   syncIntervalMs?: number;
   startDelayMs?: number;
   eventSyncDelayMs?: number;
+  statsTimeoutMs?: number;
 }
 
 export interface UsageHistoryStatus {
@@ -88,6 +93,8 @@ const toProjectDay = (info: SessionStatsInfo): ProjectDay => {
 
 const errorMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
+class StatsTimeoutError extends Error {}
+
 const codedErrorSchema = z.object({ code: z.string() });
 
 const errorCode = (cause: unknown) => {
@@ -122,6 +129,7 @@ export function createUsageHistoryRuntime({
   syncIntervalMs = SYNC_INTERVAL_MS,
   startDelayMs = START_DELAY_MS,
   eventSyncDelayMs = EVENT_SYNC_DELAY_MS,
+  statsTimeoutMs = STATS_TIMEOUT_MS,
 }: UsageHistoryOptions) {
   const filePath = path.join(dataDir, FILE_NAME);
   const lockPath = path.join(dataDir, LOCK_NAME);
@@ -136,6 +144,7 @@ export function createUsageHistoryRuntime({
   let intervalTimer: ReturnType<typeof setInterval> | null = null;
   let eventTimer: ReturnType<typeof setTimeout> | null = null;
   let syncAgain = false;
+  const slowProjects = new Map<string, { message: string; retryAt: number }>();
   let unsubscribe: (() => void) | null = null;
 
   const fileMtime = () => {
@@ -222,7 +231,14 @@ export function createUsageHistoryRuntime({
     headers: { ...getOpenCodeAuthHeaders() },
   });
 
-  const syncProject = async (opencode: Client, data: HistoryFile, projectID: string, startedAt: number, signal: AbortSignal) => {
+  const syncProject = async (
+    opencode: Client,
+    data: HistoryFile,
+    projectID: string,
+    startedAt: number,
+    signal: AbortSignal,
+    onProgress: () => void,
+  ) => {
     const state = data.projects[projectID];
     if (!state) return false;
     const zone = data.timeZone;
@@ -234,51 +250,89 @@ export function createUsageHistoryRuntime({
       const next = DateTime.fromFormat(start.plus({ days: 1 }).toFormat('yyyy-MM-dd'), 'yyyy-MM-dd', { zone });
       return { from: start.toMillis(), to: next.toMillis() };
     };
-    const readStats = (input: { from?: number | undefined; to: number }) =>
-      opencode.experimental.session.stats(
-        { ...input, project: projectID, timezone: zone, tools: 'none' },
-        { signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]) },
-      );
-
-    const today = dayStart(startedAt);
-    const nextCursor = dayStart(startedAt - SETTLE_MS);
-    const overview = await readStats({ from: state.cursor ?? undefined, to: startedAt });
-    const reads = new Map<string, ProjectDay>();
-    if (state.cursor === today) {
-      reads.set(dayKey(today), toProjectDay(overview));
-    } else {
-      for (const { date } of overview.activity) {
-        if (signal.aborted) return false;
-        const bounds = dayBounds(date);
-        reads.set(date, toProjectDay(await readStats({ from: bounds.from, to: Math.min(bounds.to, startedAt) })));
+    const withDeadline = async <T>(read: (signal: AbortSignal) => Promise<T>) => {
+      const deadline = AbortSignal.timeout(statsTimeoutMs);
+      try {
+        return await read(AbortSignal.any([signal, deadline]));
+      } catch (cause) {
+        if (deadline.aborted) throw new StatsTimeoutError(errorMessage(cause));
+        throw cause;
       }
-    }
+    };
+    const readStats = (input: { from?: number | undefined; to: number }) => withDeadline((requestSignal) =>
+      opencode.experimental.session.stats({ ...input, project: projectID, timezone: zone, tools: 'none' }, { signal: requestSignal }));
+    const firstSessionCreatedAt = async () => {
+      let earliest = startedAt;
+      let cursor: string | undefined;
+      do {
+        const page = await withDeadline((requestSignal) =>
+          opencode.session.list(cursor ? { cursor } : { project: projectID, limit: SESSION_PAGE_SIZE }, { signal: requestSignal }));
+        for (const session of page.data) earliest = Math.min(earliest, session.time.created);
+        cursor = page.data.length === SESSION_PAGE_SIZE ? page.cursor.next ?? undefined : undefined;
+      } while (cursor);
+      return earliest;
+    };
 
     const baselines = data.baselines[projectID] ?? {};
-    const cursorKey = state.cursor === null ? null : dayKey(state.cursor);
-    for (const date of Object.keys(baselines)) {
-      if (!reads.has(date) && (cursorKey === null || date >= cursorKey)) reads.set(date, emptyProjectDay());
-    }
     let wrote = false;
-    for (const [date, read] of reads) {
-      const day = data.days[date] ?? {};
-      const kept = day[projectID];
-      if (kept || !isEmptyProjectDay(read)) {
-        const next = accumulateProjectDay(kept, baselines[date], read);
-        if (!isDeepStrictEqual(next, kept)) wrote = true;
-        day[projectID] = next;
-        data.days[date] = day;
+
+    const readActiveDays = async (from: number | null, to: number) => {
+      const overview = await readStats({ from: from ?? undefined, to });
+      const reads = new Map<string, ProjectDay>();
+      if (from !== null && dayStart(to - 1) === from) {
+        reads.set(dayKey(from), toProjectDay(overview));
+        return reads;
       }
-      if (!isDeepStrictEqual(baselines[date], read) && (baselines[date] || !isEmptyProjectDay(read))) wrote = true;
-      baselines[date] = read;
+      for (const { date } of overview.activity) {
+        if (signal.aborted) return null;
+        const bounds = dayBounds(date);
+        reads.set(date, toProjectDay(await readStats({ from: bounds.from, to: Math.min(bounds.to, to) })));
+      }
+      return reads;
+    };
+
+    const apply = (reads: Map<string, ProjectDay>, from: number | null, to: number, cursor: number) => {
+      const fromKey = from === null ? null : dayKey(from);
+      for (const date of Object.keys(baselines)) {
+        if (!reads.has(date) && (fromKey === null || date >= fromKey) && dayBounds(date).from < to) reads.set(date, emptyProjectDay());
+      }
+      for (const [date, read] of reads) {
+        const day = data.days[date] ?? {};
+        const kept = day[projectID];
+        if (kept || !isEmptyProjectDay(read)) {
+          const next = accumulateProjectDay(kept, baselines[date], read);
+          if (!isDeepStrictEqual(next, kept)) wrote = true;
+          day[projectID] = next;
+          data.days[date] = day;
+        }
+        if (!isDeepStrictEqual(baselines[date], read) && (baselines[date] || !isEmptyProjectDay(read))) wrote = true;
+        baselines[date] = read;
+      }
+      const cursorKey = dayKey(cursor);
+      for (const date of Object.keys(baselines)) {
+        if (date < cursorKey) delete baselines[date];
+      }
+      if (Object.keys(baselines).length > 0) data.baselines[projectID] = baselines;
+      else delete data.baselines[projectID];
+      state.cursor = cursor;
+    };
+
+    const nextCursor = dayStart(startedAt - SETTLE_MS);
+    while (state.cursor === null || state.cursor < nextCursor) {
+      const from = state.cursor;
+      const end = Math.min(
+        nextCursor,
+        from === null ? dayStart(await firstSessionCreatedAt()) : dayStart(DateTime.fromMillis(from, { zone }).plus({ days: CATCH_UP_DAYS }).toMillis()),
+      );
+      const reads = await readActiveDays(from, end);
+      if (!reads) return wrote;
+      apply(reads, from, end, end);
+      onProgress();
     }
-    const nextCursorKey = dayKey(nextCursor);
-    for (const date of Object.keys(baselines)) {
-      if (date < nextCursorKey) delete baselines[date];
-    }
-    if (Object.keys(baselines).length > 0) data.baselines[projectID] = baselines;
-    else delete data.baselines[projectID];
-    state.cursor = nextCursor;
+    const from = state.cursor;
+    const reads = await readActiveDays(from, startedAt);
+    if (!reads) return wrote;
+    apply(reads, from, startedAt, nextCursor);
     return wrote;
   };
 
@@ -298,6 +352,13 @@ export function createUsageHistoryRuntime({
       let failure: string | null = null;
       let dirty = false;
       let persistedAt = Date.now();
+      const checkpoint = (changed: boolean) => {
+        dirty ||= changed;
+        if (!dirty || Date.now() - persistedAt < PERSIST_EVERY_MS) return;
+        persist(data);
+        dirty = false;
+        persistedAt = Date.now();
+      };
       for (const project of projects) {
         if (controller.signal.aborted) return;
         const known = data.projects[project.id];
@@ -307,21 +368,29 @@ export function createUsageHistoryRuntime({
           : { canonical: project.canonical, name, cursor: known?.cursor ?? null };
         let changed = state !== known;
         data.projects[project.id] = state;
-        try {
-          const cursorBefore = state.cursor;
-          if (await syncProject(opencode, data, project.id, startedAt, controller.signal)) changed = true;
-          if (cursorBefore !== state.cursor) changed = true;
-        } catch (cause) {
-          if (controller.signal.aborted) return;
-          failure = `${project.canonical}: ${errorMessage(cause)}`;
-          console.warn('[usage-history] failed to read usage of', project.canonical, errorMessage(cause));
+        const waiting = slowProjects.get(project.id);
+        let timedOut = false;
+        const cursorBefore = state.cursor;
+        const catchingUp = cursorBefore === null || startedAt - cursorBefore > CATCHING_UP_AFTER_MS;
+        if (waiting && startedAt < waiting.retryAt) {
+          failure = waiting.message;
+        } else {
+          try {
+            if (await syncProject(opencode, data, project.id, startedAt, controller.signal, () => checkpoint(true))) changed = true;
+            if (cursorBefore !== state.cursor) changed = true;
+            slowProjects.delete(project.id);
+          } catch (cause) {
+            if (controller.signal.aborted) return;
+            failure = `${project.canonical}: ${errorMessage(cause)}`;
+            console.warn('[usage-history] failed to read usage of', project.canonical, errorMessage(cause));
+            if (cause instanceof StatsTimeoutError) timedOut = true;
+            if (timedOut && catchingUp) {
+              slowProjects.set(project.id, { message: failure, retryAt: startedAt + syncIntervalMs });
+            }
+          }
         }
-        dirty ||= changed;
-        if (dirty && Date.now() - persistedAt >= PERSIST_EVERY_MS) {
-          persist(data);
-          dirty = false;
-          persistedAt = Date.now();
-        }
+        checkpoint(changed);
+        if (timedOut) break;
       }
       if (dirty) persist(data);
       syncedAt = startedAt;
