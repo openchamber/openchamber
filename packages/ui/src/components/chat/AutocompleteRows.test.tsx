@@ -200,3 +200,35 @@ test('skill: loads in one row until the project\'s skills are read, then says th
     loadingRow?.className.split(' ').filter((name) => name.startsWith('p')),
   );
 });
+
+test('command: OpenCode\'s own /goal shows only while Goal Mode is off; user and project goal commands always show', async () => {
+  const { useCommandsStore } = await import('@/stores/useCommandsStore');
+  const { useUIStore } = await import('@/stores/useUIStore');
+  useUIStore.setState({ sessionGoalEnabled: true });
+  useCommandsStore.setState({
+    commandsByDirectory: { [directory]: [{ name: 'goal', description: 'OpenCode goal', fromOpenCode: true }] },
+  });
+  await act(async () => root.render(
+    <SyncProvider sdk={sdk} directory=""><I18nProvider>
+      <CommandAutocomplete searchQuery="goal" onClose={() => undefined} onCommandSelect={(item) => selections.push(item.name)} />
+    </I18nProvider></SyncProvider>,
+  ));
+  const goalRows = () => Array.from(host.querySelectorAll<HTMLElement>('.cursor-pointer'))
+    .filter((item) => item.textContent?.includes('OpenCode goal') || item.textContent?.includes('My goal'));
+  expect(goalRows()).toHaveLength(0);
+
+  await act(async () => useUIStore.setState({ sessionGoalEnabled: false }));
+  expect(goalRows()).toHaveLength(1);
+  await act(async () => { goalRows()[0]?.click(); });
+  expect(selections).toEqual(['goal']);
+
+  await act(async () => useUIStore.setState({ sessionGoalEnabled: true }));
+  expect(goalRows()).toHaveLength(0);
+
+  for (const scope of ['user', 'project'] as const) {
+    await act(async () => useCommandsStore.setState({
+      commandsByDirectory: { [directory]: [{ name: 'goal', description: 'My goal', scope }] },
+    }));
+    expect(goalRows()).toHaveLength(1);
+  }
+});
