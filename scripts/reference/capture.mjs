@@ -1,0 +1,114 @@
+/**
+ * One reference read in one namespace: reset it, open a tab of its own, set
+ * the window, theme and language, play the steps, wait for a still page and
+ * read it into the cache.
+ */
+
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+
+import { LOCALE, TIMEZONE, clockScript, fixedNow, settlePage, steadyCssScript, trackDataRequests } from "../lib/steady-page.mjs"
+import { DEFAULT_MODEL } from "../verify/stand.mjs"
+import { runStep } from "../verify/steps.mjs"
+import { readPage, watchScripts } from "./collect.mjs"
+import { DPR, REPO_ROOT, reactRevision } from "./key.mjs"
+
+const SYSTEM_THEMES = new Set(["dark", "light"])
+
+/**
+ * The theme a read needs on its namespace's server, a profile setting the
+ * reset drops again: a named theme instead of the system's.
+ */
+export const themeSettings = ({ theme }) => (SYSTEM_THEMES.has(theme) ? {} : { useSystemTheme: false, themeId: theme })
+
+/** Which `prefers-color-scheme` the page reports: a named theme's own variant, by its name. */
+export const colorSchemeFor = (theme) => (SYSTEM_THEMES.has(theme) ? theme : /light/i.test(theme) ? "light" : "dark")
+
+const saveSettings = async (apiUrl, values) => {
+  if (!Object.keys(values).length) return
+  const response = await fetch(`${apiUrl}/api/config/settings`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(values) })
+  if (!response.ok) throw new Error(`Saving ${Object.keys(values).join(", ")} answered ${response.status}`)
+  await response.body?.cancel()
+}
+
+/**
+ * Reads `key` in `namespace` into `dir`, written whole or not at all.
+ * Returns the read's meta.
+ */
+export const capture = async ({ key, revision, namespace, browser, vocabulary, dir }) => {
+  // The read is kept under `revision`: the app has to be that one from the page's load to the last read.
+  const unchanged = () => {
+    if (reactRevision().rev !== revision.rev) throw new Error("The React app's source changed while this read waited or ran, so it is not kept; read it again")
+  }
+  const startedAt = Date.now()
+  const timings = {}
+  const { stand } = namespace
+  const reset = await stand.reset()
+  if (reset?.failure) throw new Error(reset.failure)
+  await saveSettings(stand.apiUrl, themeSettings(key))
+  timings.reset = Date.now() - startedAt
+  unchanged()
+  mkdirSync(join(dir, ".."), { recursive: true })
+  const staging = mkdtempSync(`${dir}.tmp-`)
+  const page = await browser.newPage()
+  const ctx = { page, stand, vocabulary, vars: { project: stand.project }, background: [], requests: new Set(), dir: staging, downloadDir: join(staging, "downloads"), shots: 0, artifacts: [], defaultModel: DEFAULT_MODEL }
+  try {
+    const requests = trackDataRequests(page.client)
+    const scriptUrls = await watchScripts(page.client)
+    await page.client.send("Page.addScriptToEvaluateOnNewDocument", { source: "try { localStorage.setItem('pwa-install-toast-dismissed', 'true') } catch {}" })
+    await page.client.send("Page.addScriptToEvaluateOnNewDocument", { source: clockScript(fixedNow()) })
+    await page.client.send("Page.addScriptToEvaluateOnNewDocument", { source: steadyCssScript() })
+    await page.client.send("Emulation.setTimezoneOverride", { timezoneId: TIMEZONE })
+    await page.client.send("Emulation.setLocaleOverride", { locale: LOCALE })
+    await page.client.send("Emulation.setDeviceMetricsOverride", { width: key.width, height: key.height, deviceScaleFactor: DPR, mobile: false })
+    await page.client.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: colorSchemeFor(key.theme) }, { name: "prefers-reduced-motion", value: "reduce" }] })
+    await page.client.send("Browser.grantPermissions", { permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"], origin: stand.uiUrl, browserContextId: page.browserContextId }).catch(() => undefined)
+    await page.allowDownloads(ctx.downloadDir)
+    const tabReady = Date.now()
+    for (const [index, step] of key.steps.entries()) {
+      try {
+        await runStep(step, ctx)
+      } catch (error) {
+        throw new Error(`step ${index + 1} (${step.do}${step.on ? ` ${step.on}` : ""}): ${error.message}`)
+      }
+    }
+    // The steps find controls by their English labels, so the language
+    // changes once they are done; the app takes it from the server live.
+    if (key.lang !== "en") {
+      await saveSettings(stand.apiUrl, { locale: key.lang })
+      if (!await page.poll(`document.documentElement.lang === ${JSON.stringify(key.lang)}`, 15_000)) throw new Error(`The app did not switch to "${key.lang}"; is it a locale the app has?`)
+    }
+    timings.steps = Date.now() - tabReady
+    let settleStart = Date.now()
+    const settled = await settlePage({ evaluate: (expression) => page.evaluate(expression), pending: requests.pending })
+    timings.settle = Date.now() - settleStart
+    if (page.sourceUpdates.length) throw new Error(`The app's source changed during the read (${[...new Set(page.sourceUpdates)].join(", ")}), so it is not kept; read it again`)
+    settleStart = Date.now()
+    const meta = {
+      target: key.target, state: key.state, theme: key.theme, lang: key.lang, width: key.width, height: key.height, dpr: DPR,
+      rev: revision.rev, head: revision.head, dirty: revision.dirty,
+      capturedAt: new Date().toISOString(), namespace: namespace.index,
+      settled: settled.settled,
+      pageErrors: [...new Set(page.consoleErrors)].slice(0, 5),
+    }
+    if (!settled.settled) meta.unsettled = settled
+    const read = await readPage(page, staging, { repoRoot: REPO_ROOT, scriptUrls, meta: { target: key.target, state: key.state, theme: key.theme, lang: key.lang } })
+    timings.read = Date.now() - settleStart
+    timings.total = Date.now() - startedAt
+    Object.assign(meta, read.counts, { timings: { ...timings, ...Object.fromEntries(Object.entries(read.timings).map(([name, ms]) => [`read.${name}`, ms])) }, steps: key.steps })
+    writeFileSync(join(staging, "meta.json"), JSON.stringify(meta, null, 1))
+    unchanged()
+    rmSync(ctx.downloadDir, { recursive: true, force: true })
+    // Two reads of the same key: the first one to finish stays.
+    if (existsSync(dir)) rmSync(staging, { recursive: true, force: true })
+    else renameSync(staging, dir)
+    return meta
+  } catch (error) {
+    rmSync(staging, { recursive: true, force: true })
+    throw error
+  } finally {
+    for (const task of ctx.background) task.stop()
+    await Promise.all(ctx.background.map((task) => task.done))
+    await page.dispose()
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "home": {
+    "means": "The app opened with no session: the draft screen with the sidebar and an empty composer.",
+    "steps": [
+      {"do": "open"}
+    ],
+    "states": {
+      "typed": [
+        {"do": "click", "on": "composer.editor"},
+        {"do": "type", "text": "Fix the retry loop in retry.ts"}
+      ]
+    }
+  },
+  "chat-empty": {
+    "means": "A new session with no messages, open in the chat.",
+    "steps": [
+      {"do": "session.create", "as": "s", "title": "Empty session"},
+      {"do": "open", "session": "s"}
+    ]
+  },
+  "chat": {
+    "means": "A session with one finished turn: the user's prompt, the agent's tool rows and its answer with a changed file.",
+    "steps": [
+      {"do": "session.create", "as": "s", "title": "Retry fix"},
+      {"do": "session.send", "session": "s", "prompt": "Так, виправ у retry.ts."},
+      {"do": "open", "session": "s"},
+      {"do": "see", "on": "chat.answer", "text": "Змінені файли", "timeout": 90}
+    ],
+    "states": {
+      "typed": [
+        {"do": "click", "on": "composer.editor"},
+        {"do": "type", "text": "Now add a test for the cancel path"}
+      ]
+    }
+  },
+  "settings": {
+    "means": "Settings opened from the gear at the bottom of the sidebar, on its first page.",
+    "steps": [
+      {"do": "open"},
+      {"do": "click", "on": "sidebar.settings"},
+      {"do": "see", "on": "settings.search"}
+    ]
+  }
+}
