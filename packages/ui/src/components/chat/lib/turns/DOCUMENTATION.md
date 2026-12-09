@@ -240,6 +240,21 @@ nothing) and the next entry opens with a notice.
 The gap stays after an answer's text and before the user's own prompt, where it
 separates something.
 
+### Why a turn a prompt cut into keeps its work in view
+
+A prompt sent while the agent works is admitted between two steps and opens a
+turn, so the turn before it stops being the last one. Its live group then
+closed and its work folded at once: several rows left above the new prompt, the
+chat moved by their height, and a moment later the new turn's first rows pushed
+it back. `buildHistoryEntries` marks that turn `carriesOn` while the session
+works, its last step ended in tool calls, and the turn after it has no finished
+answer; `timelineRows` then treats it like the last turn for the live group and
+the six-item window. It folds when the next turn's answer is complete, a moment
+after that turn's own work folds at the answer's first block: the timeline
+entries read the turn record, which does not carry the text being streamed.
+Folding it at delivery was the old
+behavior; never folding it would leave an answerless turn open for good.
+
 ### Why a record waiting in the inbox is not the last turn
 
 A report from a child session or a steer prompt that arrives while a step runs

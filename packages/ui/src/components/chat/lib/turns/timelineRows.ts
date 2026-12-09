@@ -129,12 +129,14 @@ const messagePieces = (message: ChatMessageEntry, segmentByPart: ReadonlyMap<str
     return pieces.length > 0 ? pieces : [{ segment: undefined, partIds: [], text: false }];
 };
 
+const isWorkInView = (entry: TurnEntry): boolean => entry.isLastTurn || entry.carriesOn === true;
+
 type GroupedRows = { rows: TimelineRow[]; partIdsByRow: Map<TimelineRow, readonly string[]> };
 
 const groupedRows = (entry: TurnEntry, options: TimelineRowsOptions, fields: TurnRowFields): GroupedRows => {
     const { assistantMessages } = entry.turn;
     const partIdsByRow = new Map<TimelineRow, readonly string[]>();
-    const live = entry.isLastTurn && options.working === true && !getLiveFinalMessage(assistantMessages);
+    const live = isWorkInView(entry) && options.working === true && !getLiveFinalMessage(assistantMessages);
     const segments = segmentActivity(assistantMessages, options.showReasoningTraces, live);
     const segmentByPart = new Map(segments.flatMap((segment) => segment.parts.map((part) => [part.id, segment] as const)));
     const lastSegment = live ? liveSegmentOf(segments) : undefined;
@@ -227,7 +229,7 @@ const unifiedRows = (entry: TurnEntry, options: TimelineRowsOptions, fields: Tur
     if (expansion === undefined && item + notes <= 0) return work;
     const heldIndex = work.findIndex((row, index) => items[index] >= 0 && heldKeys.includes(row.key));
     const heldItem = heldIndex >= 0 && items[heldIndex] >= 0 ? items[heldIndex] : item + 1;
-    const firstShown = Math.min(heldItem, expansion === undefined && entry.isLastTurn && !final ? item + 1 - WORK_ITEMS : item + 1);
+    const firstShown = Math.min(heldItem, expansion === undefined && isWorkInView(entry) && !final ? item + 1 - WORK_ITEMS : item + 1);
     const shown = work.filter((_, index) => pinned[index] || items[index] >= firstShown);
     if (firstShown > 0 && firstShown <= item) fold.hiddenItems = firstShown;
     return [fold, ...shown];

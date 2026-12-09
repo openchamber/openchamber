@@ -1,7 +1,7 @@
 import React from 'react';
 
 import { turnHeaderCanStick } from '../lib/turns/stickyPrompt';
-import { getTurnsWithLaterAssistant } from '../lib/turns/liveActivity';
+import { getLiveFinalMessage, getTurnsWithLaterAssistant } from '../lib/turns/liveActivity';
 import type { ChatMessageEntry } from '../lib/turns/types';
 import { useTurnRecords } from '../hooks/useTurnRecords';
 import { buildHistoryEntries, findFirstVisibleMessageId } from '../lib/turns/timelineEntries';
@@ -77,6 +77,8 @@ export const useTimelineRows = (
     const trailingEntryFirstMessage = trailingStreamingEntry
         ? (trailingStreamingEntry.kind === 'turn' ? trailingStreamingEntry.turn.userMessage : trailingStreamingEntry.message)
         : undefined;
+    const trailingTurnAwaitsAnswer = sessionIsWorking === true && streamingTurn !== undefined && streamingTurn.turnId === projection.lastTurnId
+        && !getLiveFinalMessage(streamingTurn.assistantMessages);
     const previousHistoryEntriesRef = React.useRef<RenderEntry[]>([]);
     const hasStreamingTurn = Boolean(streamingTurn);
     const historyEntries = React.useMemo(() => streamPerfMeasure('ui.message_list.render_entries_ms', () => {
@@ -88,10 +90,11 @@ export const useTimelineRows = (
             ungroupedMessageIds: staticEntryUngroupedIds,
             hasStreamingTurn,
             trailingEntryFirstMessage,
+            trailingTurnAwaitsAnswer,
         }, previousHistoryEntriesRef.current);
         previousHistoryEntriesRef.current = entries;
         return entries;
-    }), [hasStreamingTurn, projection.lastTurnId, staticEntryMessages, staticEntryUngroupedIds, staticTurns, trailingEntryFirstMessage, turnsWithLaterAssistant]);
+    }), [hasStreamingTurn, projection.lastTurnId, staticEntryMessages, staticEntryUngroupedIds, staticTurns, trailingEntryFirstMessage, trailingTurnAwaitsAnswer, turnsWithLaterAssistant]);
 
     const liveRowEntry = useLiveRowEntry(trailingStreamingEntry, { enabled: true, directory, showTurnChangedFiles });
 
