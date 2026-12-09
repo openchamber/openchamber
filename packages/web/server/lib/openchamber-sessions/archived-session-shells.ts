@@ -20,12 +20,12 @@ const archivedShellNote = (shells: readonly [ShellJob, ...ShellJob[]]) => {
     text: (single
       ? [
         `The user archived this session or the session it works for, and that stopped the background command ${describeShell(shells[0])}.`,
-        'The completion notice for it that follows reports it as cancelled. The command did not fail on its own.',
+        'The completion notice for it that follows reports it as cancelled, or on an older server as an error such as Shell.NotFoundError. The command did not fail on its own.',
         'Do not start it again because of that notice.',
       ]
       : [
         `The user archived this session or the session it works for, and that stopped these background commands: ${shells.map(describeShell).join(', ')}.`,
-        'The completion notices for them that follow report them as cancelled. The commands did not fail on their own.',
+        'The completion notices for them that follow report them as cancelled, or on an older server as errors such as Shell.NotFoundError. The commands did not fail on their own.',
         'Do not start them again because of those notices.',
       ]).join(' '),
     description: single ? 'Background command stopped on archive' : 'Background commands stopped on archive',

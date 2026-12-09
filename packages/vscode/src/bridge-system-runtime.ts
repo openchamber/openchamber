@@ -43,12 +43,18 @@ const openCodeClientFor = (manager: OpenCodeManager | undefined, directory?: str
   return OpenCode.make({ baseUrl: apiUrl.replace(/\/+$/, ''), headers });
 };
 
+const archivedShellStops = new WeakMap<OpenCodeManager, ReturnType<typeof createArchivedSessionShellStop>>();
+const archivedShellStopFor = (manager: OpenCodeManager) => {
+  const stop = archivedShellStops.get(manager) ?? createArchivedSessionShellStop((directory) => openCodeClientFor(manager, directory));
+  archivedShellStops.set(manager, stop);
+  return stop;
+};
+
 const sessionArchiveOnOpenCode = (manager: OpenCodeManager | undefined): SessionArchiveOnOpenCode => {
   const client = openCodeClientFor(manager);
-  const archivedShells = createArchivedSessionShellStop((directory) => (directory ? openCodeClientFor(manager, directory) : client));
   return {
     setArchived: (sessionID, archived) => client.session.update({ sessionID, archived }),
-    stopShells: (sessionID) => { void archivedShells.stop(sessionID); },
+    stopShells: (sessionID) => { if (manager) void archivedShellStopFor(manager).stop(sessionID); },
     readArchivedAt: async (sessionID) => {
       try {
         return (await client.session.get({ sessionID })).time?.archived ?? null;
