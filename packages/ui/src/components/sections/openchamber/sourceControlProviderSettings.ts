@@ -3,7 +3,33 @@ import type { SourceControlProviderDescriptor } from '@/lib/source-control/provi
 
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]']);
 
+const PRIVATE_NAME_SUFFIXES = ['.local', '.lan', '.internal'];
+
 const bareHost = (value: string): string => value.trim().toLowerCase().replace(/\.$/, '');
+
+const isPrivateNetworkHost = (hostname: string): boolean => {
+  const ipv4 = hostname.split('.');
+  if (ipv4.length === 4 && ipv4.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)) {
+    const [a, b] = ipv4.map(Number);
+    return a === 10 || (a === 172 && b !== undefined && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+  }
+  if (hostname.startsWith('[')) return /^\[(f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/.test(hostname);
+  if (/^[\d.]+$/.test(hostname)) return false;
+  return !hostname.includes('.') || PRIVATE_NAME_SUFFIXES.some((suffix) => hostname.endsWith(suffix));
+};
+
+const allowsPrivateHttp = (descriptor: SourceControlProviderDescriptor): boolean => (
+  descriptor.instances.allowLoopbackHttp && !descriptor.extension
+);
+
+export const needsInsecureHttpConfirmation = (instance: string): boolean => {
+  if (!instance.startsWith('http://')) return false;
+  try {
+    return !LOOPBACK_HOSTS.has(bareHost(new URL(instance).hostname));
+  } catch {
+    return false;
+  }
+};
 
 export const normalizeInstanceInput = (descriptor: SourceControlProviderDescriptor, raw: string): string | null => {
   const value = raw.trim();
@@ -18,9 +44,9 @@ export const normalizeInstanceInput = (descriptor: SourceControlProviderDescript
   const hostname = bareHost(url.hostname);
   if (!hostname) return null;
   if (url.username || url.password || url.search || url.hash || (url.pathname && url.pathname !== '/')) return null;
-  const secure = url.protocol === 'https:'
-    || (url.protocol === 'http:' && instances.allowLoopbackHttp && LOOPBACK_HOSTS.has(hostname));
-  if (!secure) return null;
+  const httpAllowed = instances.allowLoopbackHttp
+    && (LOOPBACK_HOSTS.has(hostname) || (allowsPrivateHttp(descriptor) && isPrivateNetworkHost(hostname)));
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && httpAllowed)) return null;
   if (url.port && !instances.allowPort) return null;
 
   const host = url.port ? `${hostname}:${url.port}` : hostname;
@@ -116,7 +142,9 @@ export const providerSettingsCopy = (descriptor: SourceControlProviderDescriptor
   ...SHARED_COPY,
   ...(usesHttpPassword(descriptor) ? HTTP_PASSWORD_COPY : TOKEN_COPY),
   description: `settings.sourceControl.provider.description.${descriptor.terminology.changeRequest}`,
-  instanceInfo: descriptor.instances.allowLoopbackHttp
-    ? 'settings.sourceControl.instance.infoLoopback'
-    : 'settings.sourceControl.instance.info',
+  instanceInfo: allowsPrivateHttp(descriptor)
+    ? 'settings.sourceControl.instance.infoPrivateHttp'
+    : descriptor.instances.allowLoopbackHttp
+      ? 'settings.sourceControl.instance.infoLoopback'
+      : 'settings.sourceControl.instance.info',
 });
