@@ -559,7 +559,7 @@ An empty last column takes what is left of a wide pane. Without it the browser
 stretches every column past its width, and a drag starts from a width the column
 does not hold, so its edge jumps away from the pointer.
 
-A CSV edit replaces one field in the text (`setDelimitedField`, with the same
+A CSV edit replaces its fields in the text (`setDelimitedFields`, with the same
 separator `resolveDelimiter` gave the table) and goes through
 the editor's draft, so it saves and guards like typing. CSV undo and redo
 (`tableHistory.ts`) take back only the user's own edits, and these must stay
@@ -578,8 +578,15 @@ true:
   index, which adds data and never overwrites it. A step with nothing left to
   undo is dropped and the next one runs.
 - Many cells of one edit are one step, written in one pass over the text
-  (`setDelimitedFields`), so undoing a large paste after a change on disk costs
-  about what the paste did.
+  (`setDelimitedFields`), so a large paste or clear, and its undo after a change
+  on disk, costs about one read of the file. When the new rows come after the
+  file's own rows and in row order, and the file does not end inside an open
+  quote, the text comes out as if the cells were written one at a time: a field
+  past a row's end gets the separators before it, a row skipped past the file's
+  end is a line of one separator, and an empty first field of a new row is a
+  blank line, which is no record. The cells of a row come in column order. Rows
+  past the end are written in row order, because an undo after a change on disk
+  can list them in the order of a sorted view.
 
 A workbook edit goes
 through `workbook/WorkbookSession`, and these must stay true:

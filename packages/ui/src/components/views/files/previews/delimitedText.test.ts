@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 
-import { parseDelimitedText, setDelimitedField, setDelimitedFields, shiftDelimitedColumn, shiftDelimitedRow } from './delimitedText';
+import { parseDelimitedText, setDelimitedFields, shiftDelimitedColumn, shiftDelimitedRow, type TableDelimiter } from './delimitedText';
 import { resolveDelimiter } from './tableDelimiter';
+
+const setField = (content: string, delimiter: TableDelimiter, record: number, column: number, value: string) => (
+  setDelimitedFields(content, delimiter, [{ record, column, value }])
+);
 
 describe('parseDelimitedText', () => {
   test('splits a plain CSV into a header and rows, ignoring the trailing newline', () => {
@@ -38,7 +42,7 @@ describe('parseDelimitedText', () => {
     expect(parseDelimitedText('a,b\n1,2,3\n', ',').columnCount).toBe(3);
     const file = 'a,b\n1,2\n3,4,5\n';
     expect(parseDelimitedText(file, ',', 1)).toMatchObject({ columnCount: 2, dataColumnCount: 3, totalRows: 2, rows: [['1', '2']] });
-    expect(parseDelimitedText(setDelimitedField(file, ',', 1, 0, '9'), ',', 1)).toMatchObject({ columnCount: 2, dataColumnCount: 3, totalRows: 2 });
+    expect(parseDelimitedText(setField(file, ',', 1, 0, '9'), ',', 1)).toMatchObject({ columnCount: 2, dataColumnCount: 3, totalRows: 2 });
     const wideTail = `a,b\n1,2\n${Array.from({ length: 10_000 }, () => 'x').join(',')}`;
     expect(parseDelimitedText(wideTail, ',', 1)).toMatchObject({ columnCount: 2, dataColumnCount: 10_000, rows: [['1', '2']] });
     expect(parseDelimitedText('', ',')).toEqual({ header: [], rows: [], totalRows: 0, columnCount: 0, dataColumnCount: 0, truncated: false });
@@ -101,44 +105,50 @@ describe('resolveDelimiter', () => {
   });
 });
 
-describe('setDelimitedField', () => {
+describe('setDelimitedFields', () => {
   test('replaces one field and keeps every other byte', () => {
     const file = '﻿a,"b, q"\r\n1,"x ""y"""\r\n\r\n3,4';
-    expect(setDelimitedField(file, ',', 1, 0, '9')).toBe('﻿a,"b, q"\r\n9,"x ""y"""\r\n\r\n3,4');
-    expect(setDelimitedField(file, ',', 1, 1, 'z')).toBe('﻿a,"b, q"\r\n1,z\r\n\r\n3,4');
-    expect(setDelimitedField(file, ',', 2, 1, '5')).toBe('﻿a,"b, q"\r\n1,"x ""y"""\r\n\r\n3,5');
+    expect(setField(file, ',', 1, 0, '9')).toBe('﻿a,"b, q"\r\n9,"x ""y"""\r\n\r\n3,4');
+    expect(setField(file, ',', 1, 1, 'z')).toBe('﻿a,"b, q"\r\n1,z\r\n\r\n3,4');
+    expect(setField(file, ',', 2, 1, '5')).toBe('﻿a,"b, q"\r\n1,"x ""y"""\r\n\r\n3,5');
   });
 
   test('quotes what needs it', () => {
-    expect(setDelimitedField('a,b\n', ',', 0, 1, 'x,"y"')).toBe('a,"x,""y"""\n');
+    expect(setField('a,b\n', ',', 0, 1, 'x,"y"')).toBe('a,"x,""y"""\n');
   });
 
   test('adds a missing column and a new row', () => {
-    expect(setDelimitedField('a,b\n1\n', ',', 1, 2, 'c')).toBe('a,b\n1,,c\n');
-    expect(setDelimitedField('a,b\n1,2\n', ',', 2, 1, 'n')).toBe('a,b\n1,2\n,n\n');
-    expect(setDelimitedField('a\tb', '\t', 1, 0, 'n')).toBe('a\tb\nn\n');
+    expect(setField('a,b\n1\n', ',', 1, 2, 'c')).toBe('a,b\n1,,c\n');
+    expect(setField('a,b\n1,2\n', ',', 2, 1, 'n')).toBe('a,b\n1,2\n,n\n');
+    expect(setField('a\tb', '\t', 1, 0, 'n')).toBe('a\tb\nn\n');
   });
 
   test('reads back through the parser', () => {
-    const edited = setDelimitedField('name,note\nAda,"line one\nline two"\n', ',', 1, 1, 'new\nvalue');
+    const edited = setField('name,note\nAda,"line one\nline two"\n', ',', 1, 1, 'new\nvalue');
     expect(parseDelimitedText(edited, ',').rows).toEqual([['Ada', 'new\nvalue']]);
   });
 
   test('emptying a one-column row keeps the row', () => {
-    const emptied = setDelimitedField('h\na\nb\nc\n', ',', 1, 0, '');
-    expect(parseDelimitedText(setDelimitedField(emptied, ',', 2, 0, ''), ',').rows).toEqual([[''], [''], ['c']]);
+    const emptied = setField('h\na\nb\nc\n', ',', 1, 0, '');
+    expect(parseDelimitedText(setField(emptied, ',', 2, 0, ''), ',').rows).toEqual([[''], [''], ['c']]);
   });
 
   test('many cells at once, in row and column order, write what one cell at a time writes', () => {
-    const files = ['﻿a,"b, q"\r\n1,"x ""y"""\r\n\r\n3,4', 'h\na\nb\nc\n', 'a,b\n1\n2,3', 'a\tb'];
     const cells = [
-      { record: 0, column: 1, value: '' }, { record: 1, column: 0, value: 'x,"y"' }, { record: 1, column: 3, value: 'pad' },
-      { record: 2, column: 0, value: '' }, { record: 3, column: 1, value: 'line\nbreak' }, { record: 6, column: 1, value: 'new' },
+      { record: 0, column: 1, value: '' }, { record: 1, column: 0, value: 'x,"y"' }, { record: 1, column: 3, value: 'pad' }, { record: 1, column: 5, value: 'more' },
+      { record: 2, column: 0, value: '' }, { record: 3, column: 1, value: 'line\nbreak' }, { record: 6, column: 1, value: 'new' }, { record: 6, column: 2, value: 'row' },
+      { record: 8, column: 0, value: '' }, { record: 8, column: 1, value: 'after a blank' },
     ];
-    for (const file of files) {
-      const delimiter = file.includes('\t') ? '\t' : ',';
-      const oneByOne = cells.reduce((text, cell) => setDelimitedField(text, delimiter, cell.record, cell.column, cell.value), file);
-      expect(setDelimitedFields(file, delimiter, cells)).toBe(oneByOne);
+    const written: Array<[string, TableDelimiter, string]> = [
+      ['\ufeffa,"b, q"\r\n1,"x ""y"""\r\n\r\n3,4', ',', '\ufeffa,\r\n"x,""y""","x ""y""",,pad,,more\r\n\r\n,4\r\n,"line\nbreak"\r\n,\r\n,\r\n,new,row\r\n,\r\n\r\n,after a blank\r\n'],
+      ['h\na\nb\nc\n', ',', 'h,\n"x,""y""",,,pad,,more\n""\nc,"line\nbreak"\n,\n,\n,new,row\n,\n\n,after a blank\n'],
+      ['a,b\n1\n2,3', ',', 'a,\n"x,""y""",,,pad,,more\n,3\n,"line\nbreak"\n,\n,\n,new,row\n,\n\n,after a blank\n'],
+      ['a\tb', '\t', 'a\t\n"x,""y"""\t\t\tpad\t\tmore\n\n\t\n\t"line\nbreak"\n\t\n\t\n\tnew\trow\n\t\n\n\tafter a blank\n'],
+      ['a\rb\r', ',', 'a,\r"x,""y""",,,pad,,more\r\n,\r\n,"line\nbreak"\r\n,\r\n,\r\n,new,row\r\n,\r\n\r\n,after a blank\r\n'],
+    ];
+    for (const [file, delimiter, expected] of written) {
+      expect(setDelimitedFields(file, delimiter, cells)).toBe(expected);
+      expect(cells.reduce((text, cell) => setField(text, delimiter, cell.record, cell.column, cell.value), file)).toBe(expected);
     }
   });
 });
