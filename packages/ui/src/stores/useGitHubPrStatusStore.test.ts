@@ -31,10 +31,10 @@ const {
   getFreshestBranchStatusForDirectory,
   getFreshestSourceControlStatusForBranch,
   getGitHubPrStatusKey,
-  getLinkedChangeRequestVisualSummary,
   getSourceControlStatusKey,
   useGitHubPrStatusStore,
 } = await import("./useGitHubPrStatusStore")
+const { getLinkedChangeRequestVisualSummary } = await import("./linkedChangeRequestSummary")
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void
@@ -1418,27 +1418,26 @@ describe("linked change request summary URL canonicalization (#4541)", () => {
     checks: { state: "success", total: 2, success: 2, failure: 0, pending: 0 },
   }
 
-  test("fragment and query spellings of one PR share a stable summary reference", () => {
-    const key = "runtime-a|github|pull|acme/app#7"
-    const canonical = getLinkedChangeRequestVisualSummary(key, link, state, identity)
+  test("fragment, query and view-route spellings of one PR share a stable summary reference", () => {
+    const canonical = getLinkedChangeRequestVisualSummary(link, state, identity)
     const anchored = getLinkedChangeRequestVisualSummary(
-      key,
       { ...link, url: `${link.url}#pullrequestreview-1` },
       state,
       identity,
     )
     const queried = getLinkedChangeRequestVisualSummary(
-      key,
       { ...link, url: `${link.url}#pullrequestreview-1?notification_referrer_id=1` },
       state,
       identity,
     )
-    const again = getLinkedChangeRequestVisualSummary(key, link, state, identity)
+    const filesTab = getLinkedChangeRequestVisualSummary({ ...link, url: `${link.url}/files` }, state, identity)
+    const again = getLinkedChangeRequestVisualSummary(link, state, identity)
     expect(canonical).not.toBeNull()
-    // Alternating URL spellings must not flip the shared cache entry: a new
-    // reference per read loops useSyncExternalStore until React throws #185.
+    // Sessions can link one PR under different spellings; every spelling
+    // yields the same canonical badge and the same object.
     expect(anchored).toBe(canonical)
     expect(queried).toBe(canonical)
+    expect(filesTab).toBe(canonical)
     expect(again).toBe(canonical)
     expect(anchored?.url).toBe(link.url)
   })
@@ -1446,15 +1445,14 @@ describe("linked change request summary URL canonicalization (#4541)", () => {
   test("owner casing of one PR shares a stable summary reference", () => {
     // Two sessions can link one PR with different owner casing (`Acme/app` and
     // `acme/app`); GitHub resolves both to one thread and trackedItemKey
-    // already folds the case. The shared cache signature must fold too, or each
-    // read returns a fresh summary and useSyncExternalStore loops (#185).
-    const key = "runtime-a|github|pull|acme/app#42"
+    // already folds the case. Both spellings yield the same canonical badge,
+    // lowercased URL and repo, and the same object.
     const upper = { owner: "Acme", repo: "app", number: 42, url: "https://github.com/Acme/app/pull/42", title: "feature" }
     const lower = { ...upper, owner: "acme", url: "https://github.com/acme/app/pull/42" }
     const casingState: ChangeRequestLiveSummary = { ...state, owner: "acme", repo: "app", number: 42 }
-    const first = getLinkedChangeRequestVisualSummary(key, upper, casingState, identity)
-    const folded = getLinkedChangeRequestVisualSummary(key, lower, casingState, identity)
-    const again = getLinkedChangeRequestVisualSummary(key, upper, casingState, identity)
+    const first = getLinkedChangeRequestVisualSummary(upper, casingState, identity)
+    const folded = getLinkedChangeRequestVisualSummary(lower, casingState, identity)
+    const again = getLinkedChangeRequestVisualSummary(upper, casingState, identity)
     expect(first).not.toBeNull()
     expect(folded).toBe(first)
     expect(again).toBe(first)
@@ -1465,7 +1463,6 @@ describe("linked change request summary URL canonicalization (#4541)", () => {
   test("canonical URLs keep a self-managed GitHub instance host", () => {
     const gheIdentity = { provider: "github" as const, instance: "https://ghe.acme.example" }
     const summary = getLinkedChangeRequestVisualSummary(
-      "runtime-a|github|ghe|acme/app#7",
       { ...link, url: "https://ghe.acme.example/acme/app/pull/7#discussion" },
       state,
       gheIdentity,
@@ -1475,7 +1472,6 @@ describe("linked change request summary URL canonicalization (#4541)", () => {
     // host), so its URL is that host's, never rewritten to github.com.
     const bareHostIdentity = { provider: "github" as const, instance: "ghe.acme.example" }
     const badge = getLinkedChangeRequestVisualSummary(
-      "runtime-a|github|ghe.acme.example|acme/app#7",
       { ...link, url: "https://github.com/acme/app/pull/7" },
       state,
       bareHostIdentity,
@@ -1484,16 +1480,17 @@ describe("linked change request summary URL canonicalization (#4541)", () => {
     expect(badge?.url).toBe("https://ghe.acme.example/acme/app/pull/7")
   })
 
-  test("query and fragment spellings of one GitLab merge request share a stable summary reference", () => {
+  test("query, fragment and view-route spellings of one GitLab merge request share a stable summary reference", () => {
     const gitlabIdentity = { provider: "gitlab" as const, instance: "https://gitlab.example.com" }
     const mrUrl = "https://gitlab.example.com/team/repo/-/merge_requests/12"
     const mr = { ...link, owner: "team", repo: "repo", number: 12, url: mrUrl }
-    const key = "runtime-a|gitlab|mr|team/repo#12"
-    const plain = getLinkedChangeRequestVisualSummary(key, mr, state, gitlabIdentity)
-    const queried = getLinkedChangeRequestVisualSummary(key, { ...mr, url: `${mrUrl}?a=1#note_5` }, state, gitlabIdentity)
-    const again = getLinkedChangeRequestVisualSummary(key, mr, state, gitlabIdentity)
+    const plain = getLinkedChangeRequestVisualSummary(mr, state, gitlabIdentity)
+    const queried = getLinkedChangeRequestVisualSummary({ ...mr, url: `${mrUrl}?a=1#note_5` }, state, gitlabIdentity)
+    const diffsTab = getLinkedChangeRequestVisualSummary({ ...mr, url: `${mrUrl}/diffs` }, state, gitlabIdentity)
+    const again = getLinkedChangeRequestVisualSummary(mr, state, gitlabIdentity)
     expect(plain).not.toBeNull()
     expect(queried).toBe(plain)
+    expect(diffsTab).toBe(plain)
     expect(again).toBe(plain)
     expect(queried?.url).toBe(mrUrl)
   })

@@ -6,7 +6,8 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { z } from 'zod';
 import { trackedItemKey, trackedItemRecordSchema, type TrackedItem, type TrackedItemState, type TrackedThread, type TrackedWorkItem } from '@/lib/trackedItems/model';
 import { createDeferredSafeJSONStorage } from './utils/safeStorage';
-import { getLinkedChangeRequestVisualSummary, type PrVisualSummary } from './useGitHubPrStatusStore';
+import { getLinkedChangeRequestVisualSummary } from './linkedChangeRequestSummary';
+import type { PrVisualSummary } from './useGitHubPrStatusStore';
 
 const STORAGE_KEY = 'openchamber.tracked-items';
 const PERSIST_TTL_MS = 12 * 60 * 60 * 1000;
@@ -40,9 +41,11 @@ export const useTrackedItemsStore = create<TrackedItemsStore>()(persist(
           const id = storeKey(runtimeKey, key);
           const current = (next ?? state.records)[id];
           if (current && current.fetchedAt > record.fetchedAt) continue;
-          if (current && JSON.stringify(current) === JSON.stringify(record)) continue;
+          const sameContent = current !== undefined
+            && JSON.stringify({ ...current, fetchedAt: 0 }) === JSON.stringify({ ...record, fetchedAt: 0 });
+          if (current && sameContent && current.fetchedAt === record.fetchedAt) continue;
           next = next ?? { ...state.records };
-          next[id] = record;
+          next[id] = current && sameContent ? { ...current, fetchedAt: record.fetchedAt } : record;
         }
         return next ? { records: next } : state;
       });
@@ -107,11 +110,9 @@ export const readTrackedPullVisualSummary = (
   records: TrackedRecords,
   { item, url, title }: { item: TrackedThread<'pull'>; url: string; title: string },
 ): PrVisualSummary | null => {
-  const id = storeKey(getRuntimeKey(), trackedItemKey(item));
-  const record = records[id];
+  const record = records[storeKey(getRuntimeKey(), trackedItemKey(item))];
   if (record?.type !== 'pull' || !record.state) return null;
   return getLinkedChangeRequestVisualSummary(
-    id,
     { owner: item.owner, repo: item.repo, number: item.number, url, title },
     record.state,
     { provider: item.provider, instance: item.instance },
