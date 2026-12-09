@@ -1339,10 +1339,11 @@ transcript and writes the cleaned text in batches: it inserts a paragraph `DIV`
 and keeps writing into that same `DIV`. Stock `@codemirror/view` reads the
 paragraph at once and replaces the `DIV` with its own line, so everything the
 keyboard writes after the first paragraph break lands in a detached node and
-never reaches the draft. A temporary Bun patch
-(`bun-patches/@codemirror%2Fview@6.43.15.patch`) reads such a paragraph one
-frame later, with the rest of its batch, and reads it early instead of dropping
-it when the editor updates, takes focus or reads its layout within that
+never reaches the draft. Since 6.44 `@codemirror/view` reads such a paragraph
+one frame later, with the rest of its batch, and reads it early when the editor
+updates within that frame. A temporary Bun patch
+(`bun-patches/@codemirror%2Fview@6.44.2.patch`) also reads it early instead of
+dropping it when the editor takes focus or reads its layout within that
 frame. It applies to every CodeMirror view on iOS, not only the composer. When
 bumping `@codemirror/view`,
 carry the patch over and rerun `editor/__tests__/iosNativeParagraph.test.ts`;

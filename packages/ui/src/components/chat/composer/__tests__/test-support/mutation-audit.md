@@ -461,10 +461,10 @@ Counts are executed cases, including parameterized cases. Each experiment ran on
 
 ## editor/__tests__/iosNativeParagraph.test.ts
 
-- `editor/__tests__/iosNativeParagraph.test.ts:110` iOS keyboard native paragraphs (#5746) > keeps every batch the keyboard writes into its new paragraphs: `bun-patches/@codemirror%2Fview@6.43.15.patch`. Kept unchanged; red after `else if (browser.ios && !view.composing && mutations.some(` to `else if (!browser.ios && !view.composing && mutations.some(`.
-- `editor/__tests__/iosNativeParagraph.test.ts:123` iOS keyboard native paragraphs (#5746) > keeps a pending paragraph when another update runs before the frame: `bun-patches/@codemirror%2Fview@6.43.15.patch`. Kept unchanged; red after `if (pendingKey \|\| this.observer.iosParagraphPending)` to `if (pendingKey)`.
-- `editor/__tests__/iosNativeParagraph.test.ts:132` iOS keyboard native paragraphs (#5746) > keeps a pending paragraph when the editor is focused before the frame: `bun-patches/@codemirror%2Fview@6.43.15.patch`. Kept unchanged; red after `else if (browser.ios && !view.composing && mutations.some(` to `else if (!browser.ios && !view.composing && mutations.some(`.
-- `editor/__tests__/iosNativeParagraph.test.ts:142` iOS keyboard native paragraphs (#5746) > keeps a pending paragraph when the layout is read before the frame: `bun-patches/@codemirror%2Fview@6.43.15.patch`. Kept unchanged; red after `if (flush \|\| this.observer.iosParagraphPending)` to `if (flush)`.
+- `editor/__tests__/iosNativeParagraph.test.ts:110` iOS keyboard native paragraphs (#5746) > keeps every batch the keyboard writes into its new paragraphs: `@codemirror/view` 6.44 upstream (the one-frame deferral of an iOS paragraph). Kept unchanged; no OpenChamber code to mutate since 6.44.2.
+- `editor/__tests__/iosNativeParagraph.test.ts:123` iOS keyboard native paragraphs (#5746) > keeps a pending paragraph when another update runs before the frame: `@codemirror/view` 6.44 upstream (the update path reads a delayed flush). Kept unchanged; no OpenChamber code to mutate since 6.44.2.
+- `editor/__tests__/iosNativeParagraph.test.ts:132` iOS keyboard native paragraphs (#5746) > keeps a pending paragraph when the editor is focused before the frame: `bun-patches/@codemirror%2Fview@6.44.2.patch`. Kept unchanged; red after `if (this.iosParagraphPending && this.view.updateState == 0` to `if (false && this.view.updateState == 0`.
+- `editor/__tests__/iosNativeParagraph.test.ts:142` iOS keyboard native paragraphs (#5746) > keeps a pending paragraph when the layout is read before the frame: `bun-patches/@codemirror%2Fview@6.44.2.patch`. Kept unchanged; red after `if (flush \|\| this.observer.iosParagraphPending)` to `if (flush)`.
 
 ## editor/__tests__/largeTextPaste.integration.test.tsx
 
