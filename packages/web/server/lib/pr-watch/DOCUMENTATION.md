@@ -88,6 +88,13 @@ fresh reads here, including unchanged summaries. The watch names the events:
 - `activity`: the `activity` count grew. On GitHub that is conversation
   comments plus reviews (a reply in a review thread is a review of its own),
   on GitLab the merge request's user notes.
+- `unreadable`: no read of the pull request reached the watch for 30 minutes
+  (`unreadable.ts`), counted from the watch's start, its last read, or
+  this server's start, whichever is latest. One timer checks every watch each
+  minute; a tick that finds more than two minutes of wall time since the
+  previous one means the computer slept, and the count starts again from it
+  without ending anything. The message tells the agent that nothing is known since and to check
+  the pull request itself; the chat row says it could not be read.
 
 The first known check, conflict, and activity states establish baselines.
 A merge holds its wake for three minutes (`CLEANUP_GRACE_MS`, persisted as the
@@ -303,6 +310,25 @@ same job: OpenCode reports the turn it started as running only a moment later.
 It already reads pull requests in batches per host and account, honours
 GitHub's rate limits and backs off a failing provider. A second poller would
 spend the same budget twice.
+
+### Why a wait that cannot read ends after 30 minutes, and the connection pool is left alone
+
+The tracked-items service publishes only delivered reads, so a watch whose
+reads all failed kept its arm-time state, showed checks as pending, and
+never woke its agent: the failures reached only the server log. The watch
+now counts time since its last delivered read and ends with the
+`unreadable` event, as an extension wait ends after its checks kept failing
+(`../extension-waits`). It counts missing reads, not failures, so a refused
+token, a rate limit or a provider that answers without the pull request all
+end the same way. Thirty minutes is past the service's backoff steps up to
+its 15 minute cap, so a short outage heals through the next read without a
+message. The clock starts again at a restart, because a restored watch has
+not had a read from this server yet.
+
+Resetting undici's global dispatcher was weighed and rejected: in the lab,
+Node 22 and Electron's Node 24 each lost one read per socket stuck on a dead
+network path, then opened a fresh connection and read normally once the
+network was back, with no restart.
 
 ### Why the details are read at the wake and not carried in every summary
 

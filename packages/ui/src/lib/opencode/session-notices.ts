@@ -15,7 +15,7 @@ const pullRequestNoticeSchema = z.object({
   kind: z.literal("pull-request"),
   url: z.string().min(1),
   number: z.number(),
-  events: z.array(z.enum(["merged", "closed", "checks-failed", "checks-passed", "conflict", "behind", "activity", "queue-removed"])).min(1),
+  events: z.array(z.enum(["merged", "closed", "checks-failed", "checks-passed", "conflict", "behind", "activity", "queue-removed", "unreadable"])).min(1),
   failedChecks: z.array(z.string()),
   authors: z.array(z.string()),
   queueRemovalReason: z.string().optional(),

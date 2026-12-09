@@ -246,6 +246,83 @@ describe('createPrWatchRuntime', () => {
     expect(tracked.interest.size).toBe(0);
   });
 
+  it('tells the session when the pull request could not be read for 30 minutes, and ends the wait', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    let clock = ARM_AT;
+    const minutes = async (count) => {
+      for (let minute = 0; minute < count; minute += 1) {
+        clock += 60_000;
+        await vi.advanceTimersByTimeAsync(60_000);
+      }
+    };
+    const { tracked, readers, move } = createTracked();
+    const { runtime, openCode } = await createRuntime({ now: () => clock });
+    runtime.attach({ trackedItems: tracked, readers });
+    await runtime.watch({ sessionID: SESSION, directory: DIRECTORY, url: URL_7 });
+
+    await minutes(20);
+    move(pull(), clock);
+    await minutes(29);
+    expect(runtime.snapshot().watches.map((watch) => watch.status)).toEqual(['pending']);
+
+    await minutes(1);
+    expect(await openCode.until(() => openCode.state.admitted.length === 1)).toBe(true);
+    expect(openCode.state.admitted[0]).toMatchObject({
+      description: 'Pull request #7: OpenChamber could not read it for 30 minutes',
+      metadata: { source: PR_WATCH_SOURCE, events: ['unreadable'] },
+    });
+    expect(openCode.state.admitted[0].text).toContain('Check it yourself');
+    expect(await until(() => runtime.snapshot().watches.length === 0)).toBe(true);
+    expect(tracked.interest.size).toBe(0);
+  });
+
+  it('counts the 30 minutes again after the computer slept, so a long sleep alone ends nothing', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    let clock = ARM_AT;
+    const tick = async (wallMinutes) => {
+      clock += wallMinutes * 60_000;
+      await vi.advanceTimersByTimeAsync(60_000);
+    };
+    const { tracked, readers } = createTracked();
+    const { runtime, openCode } = await createRuntime({ now: () => clock });
+    runtime.attach({ trackedItems: tracked, readers });
+    await runtime.watch({ sessionID: SESSION, directory: DIRECTORY, url: URL_7 });
+
+    await tick(120);
+    for (let minute = 0; minute < 29; minute += 1) await tick(1);
+    expect(runtime.snapshot().watches.map((watch) => watch.status)).toEqual(['pending']);
+    await tick(1);
+    expect(await openCode.until(() => openCode.state.admitted.length === 1)).toBe(true);
+    expect(openCode.state.admitted[0].metadata.events).toEqual(['unreadable']);
+  });
+
+  it('counts the 30 minutes without a read from a restart, not from when the wait began', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const dataDir = await makeDataDir();
+    const openCode = createOpenCode();
+    const one = await createRuntime({ dataDir, openCode, now: () => ARM_AT });
+    const first = createTracked();
+    one.runtime.attach({ trackedItems: first.tracked, readers: first.readers });
+    await one.runtime.watch({ sessionID: SESSION, directory: DIRECTORY, url: URL_7 });
+    one.runtime.stop();
+    await one.runtime.flush();
+
+    let clock = ARM_AT + 3 * 60 * 60_000;
+    const { tracked, readers } = createTracked();
+    const { runtime } = await createRuntime({ dataDir, openCode, now: () => clock });
+    runtime.attach({ trackedItems: tracked, readers });
+    await runtime.load();
+    for (let minute = 0; minute < 29; minute += 1) {
+      clock += 60_000;
+      await vi.advanceTimersByTimeAsync(60_000);
+    }
+    expect(runtime.snapshot().watches.map((watch) => watch.status)).toEqual(['pending']);
+    clock += 60_000;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await openCode.until(() => openCode.state.admitted.length === 1)).toBe(true);
+    expect(openCode.state.admitted[0].metadata.events).toEqual(['unreadable']);
+  });
+
   it('hands a wake that routeWake takes to it instead of the session, and ends the watch', async () => {
     const { tracked, readers, move } = createTracked();
     const routed = [];
