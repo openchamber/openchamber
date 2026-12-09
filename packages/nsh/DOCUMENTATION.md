@@ -11,6 +11,8 @@ It is not a Bun workspace and has no `package.json`, on purpose: `nsh` bundles, 
 | `nsh.json` | The app: name, window title, the NSH version (`"nsh": "=0.9.0"`), theme, the `openchamber-native` dependency |
 | `App.tsx`, `App.test.tsx` | The app's entry (one window titled OpenChamber) and its smoke test |
 | `src/ui/<unit>.tsx` | Ported units. `src/ui/<unit>.states.ts` lists a unit's fixture states, shared with the React fixture |
+| `src/lib/` | Ported logic. `src/lib/i18n` is the language runtime and `t()`, `src/lib/i18n/intl` the number and date formatting (*Translations and formatting*) |
+| `locales/`, `src/lib/i18n/catalogs/` | The app's translations, English bundled and the other languages fetched on demand, generated from packages/ui and not committed (*Translations and formatting*) |
 | `ext/openchamber-native` | Our Rust crate (`#[native_module("openchamber-native")]`) |
 | `theme/openchamber.theme.json` | The theme's tokens, light and dark, written by `reference/write-theme.mjs` |
 | `harness/` | The test harness app: `Harness.tsx` mounts the fixture `host.params.unit` names (`harness/fixtures/<unit>.tsx`); `probe.ts` records handler calls |
@@ -21,6 +23,7 @@ It is not a Bun workspace and has no `package.json`, on purpose: `nsh` bundles, 
 | `tools/compare-layout.mjs` | Compares an NSH dump with the React dump, by test id |
 | `units/<unit>/` | Each unit's evidence: `react.{light,dark}.png` and `.layout.json`, `macos.{light,dark}.png`, `nsh.{light,dark}.layout.json` |
 | `scripts/` | `nsh` (the pinned CLI), `setup.sh`, `worktree.sh`, `snapshot.sh`, `layout-dump.sh` |
+| `tools/i18n` | The translation codegen and its check, the formatting tables' extractor, the differential run against React |
 
 ## Setup and the pinned CLI
 
@@ -102,6 +105,68 @@ Wall time, nothing else heavy running.
 | `node reference/capture.mjs button` (Vite, headless Chrome, both schemes), warm | 3.2 s |
 
 Without the committed lock (above) the same new worktree took 24 s for its first check and 163 s for its first test, and the shared target grew to 11 GB with the second set of artifacts.
+
+## Translations and formatting
+
+### Text
+
+The React app's catalogs (`packages/ui/src/lib/i18n/messages`) are the only source of UI text. `tools/i18n/codegen.mjs` imports each locale's assembled dictionary, as the React app loads it, and writes `locales/en.json` (rust-i18n's format: NSH bundles it, and its `t`, `setLocale` and `translations.d.ts` read it), `src/lib/i18n/catalogs/<locale>.json` for the other 16 languages, and `src/lib/i18n/catalog.generated.ts` (the locales, their catalogs' asset URLs, every key's parameters). None is committed: `scripts/nsh` regenerates them before every command when a catalog is newer (9 ms when nothing changed, 0.4 s when something did), so the port's text cannot drift from React by hand. The first command in a checkout needs `bun`.
+
+Only English is in the bundle, as in the React app, which imports a dictionary when the user picks its language. Another language's catalog (about 1 MB) is an asset the app fetches and hands to NSH's `addTranslations` on the first switch to it. With all 17 bundled the app's bundle was 18.3 MB and every `nsh test` file spent 0.3 s bundling it; with English alone it is 1.3 MB, and opening the app in a test went from 0.8 s to 0.07 s.
+
+```sh
+bun tools/i18n/codegen.mjs --check    # exit 1 when a key, a parameter or a text differs from the React catalog
+```
+
+A React parameter `{name}` becomes NSH's `%{name}`; an ICU block (`{count, plural, one {# file} other {# files}}`) stays as written. The check decodes every generated text back and compares it with React's, for every key of every locale.
+
+The React catalogs have 151 translations that drop or add a parameter of the English text (`uk` `gitView.changes.revertFileAria` has no `{path}`, `zh-CN` `gitView.integrate.moreFiles` adds a `{count}`). The port shows them as React does; they are fixed in packages/ui. A parameter only another language uses is an optional parameter of that key's `t`.
+
+### t()
+
+Everything comes from `src/lib/i18n`:
+
+| Call | What it does |
+|---|---|
+| `t(key, params)` | The text of a React key in the current language. `params` is typed from the catalog: the English text's parameters are required, a parameter only another language uses is optional, an ICU argument is a number. As in React, a string value is isolated with Unicode first-strong isolates in a right-to-left sentence, a missing value leaves `{name}`, and numbers are inserted with `String()`. A `count` fills an ICU plural (`chat.agentStatus.read.count`), which React does separately with `applyPlural` |
+| `template(key)` | The text with its parameters unfilled, as React's `t(key)` without params gives it |
+| `applyPlural(text, count, locale?)` | The port of `lib/agentStatus.ts`'s |
+| `tRich(key, values)` | The text as parts, a non-primitive value (a JSX node) standing where its parameter does, for a sentence with a link or a code span inside. React has no such call: its sentences around components are split into `...Prefix` / `...Suffix` keys, which port as they are |
+| `label(locale)` | A language's name in the current language |
+| `locale()`, `direction()`, `currentIntlLocale()` | The current language, `"ltr"` or `"rtl"`, and the Intl tag React formats with (`getIntlLocale`) |
+| `setLocale(locale)` | Switches live: loads the language's catalog if it is not yet, then text, formatting and direction change together, without a restart, and the choice is saved under React's storage key `openchamber.i18n.v1`. Until the catalog is there the current language stays and `loadingLocale()` names the pending one; the latest choice wins, and a catalog that fails to load leaves the current language (`false`) |
+| `showLocale(locale)` | The same without saving the choice (a test, a preview) |
+| `loadLocale(locale)`, `applyLocale(locale)` | The two halves: fetch a catalog; switch to a language already loaded, at once. A test that calls `t` in several languages loads them first |
+| `initializeLocale(hostLanguage?)` | At startup: the saved choice, else the host's language, else the first supported of the system's languages, else English |
+
+Every text the user reads comes from `t`, never a literal in a component.
+
+### Right to left
+
+Arabic and Hebrew mirror the interface as packages/ui does (`.agents/skills/rtl-layout/SKILL.md`). The app's root view sets `style={{ direction: direction() }}`, and NSH lays out its subtree from that: rows run from the right, and the logical classes (`ps-4`, `ms-2`, `start-0`, `border-s`, `rounded-ss-lg`, `text-start`) follow the direction while `pl-`, `ml-`, `left-` keep their side, as in a browser. So the port writes the same logical classes the React component uses, and the deliberate physical sides the skill lists (window controls, code, paths, measured geometry) stay physical; a view that must stay left to right sets `direction: "ltr"` itself. `tests/i18n/i18n.test.tsx` checks the mirror on the `i18n` fixture.
+
+### Numbers and dates
+
+Never call the global `Intl` or `toLocaleString`: QuickJS has none of its own, and NSH's has no `PluralRules` and formats Ukrainian, Arabic, Hebrew and Galician as English. Import from `src/lib/i18n/intl` instead: `NumberFormat`, `DateTimeFormat`, `RelativeTimeFormat`, `ListFormat`, `PluralRules` (also as one `Intl` object), and `formatNumberToLocaleString`, `dateToLocaleString`, `dateToLocaleDateString`, `dateToLocaleTimeString` for the `toLocale*String` calls. They take the same locales and options as the browser's and write what the React app writes, character for character.
+
+They format from tables read out of the ICU of the Electron the React app ships with (`src/lib/i18n/intl/data.generated.ts`, 145 KB, 18 KB gzipped, 17 locales), not from CLDR: Electron's trimmed ICU has no Galician, so the React app writes Galician dates and numbers in English, and so does the port. ICU4X in our crate was the other option and lost on both counts: 1.06 MB more in a stripped release binary for a subset of these formatters, and different output (real Galician, U+2011 in Hebrew lists).
+
+The tables cover what the React app formats: decimal, percent, USD and compact numbers, units (byte to gigabyte, millisecond to week; short and narrow), relative times, lists, plurals, and the date shapes in `DATE_SHAPES` in `tools/i18n/intl.mjs`. Anything else throws a `RangeError` that names the list to extend. A new date shape, unit or currency goes into that list, then:
+
+```sh
+bun tools/i18n/intl.mjs               # rewrite the tables; needs `bun install` at the repository root for Electron
+bun tools/i18n/intl.mjs --check       # exit 1 when the tables differ from what Electron writes now
+```
+
+Time zones: the local one, `UTC` and offsets (`+08:00`) always; a named zone (scheduled tasks pick one) goes through NSH's `Intl`, which knows only the zones `nsh.json` `timeZones` lists. `Intl.Collator` (numeric table sorting), `Segmenter` and non-Gregorian calendars (the easter eggs' Chinese, Hebrew and Islamic dates) are not ported.
+
+### The differential run
+
+```sh
+bun tools/i18n/differential.mjs       # 17204 cases through the React code under Electron and the ports under nsh test
+```
+
+It bundles `tools/i18n/differential/react-runner.ts`, which calls the React app's own `formatMoney`, `formatCompactNumber`, `formatTimeForPreference`, `formatDateTimeForPreference`, `formatRetryCountdown`, `applyPlural`, `formatMessage` and the exact `Intl` calls its components make, for all 17 locales, under Electron's Node; then `nsh test` runs the same cases through the ports and fails on any difference. 200 of the cases are committed (`tests/i18n/differential.fixture.json`) and run with every `nsh test`; the full sweep is written beside them, not committed. Local times compare only on a machine in the zone the fixture was written in (the test skips them elsewhere).
 
 ## Units
 
