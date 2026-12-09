@@ -211,13 +211,12 @@ impl Data {
     /// opens it; resolves with its id.
     pub async fn start(text: String) -> Result<String, String> {
         let (server, project) = with_store(|store| (store.server.clone(), store.project.clone())).ok_or("not connected")?;
-        let made = blocking(move || -> Result<SessionInfo, String> {
+        let made = off_thread(move || -> Result<SessionInfo, String> {
             let info = server.create_session(&project).map_err(|e| e.to_string())?;
             server.send_prompt(&info.id, &text).map_err(|e| e.to_string())?;
             Ok(info)
         })
-        .await
-        .map_err(|e| e.to_string())??;
+        .await??;
         let id = made.id.to_string();
         open(id.clone());
         list_sessions();
@@ -294,7 +293,7 @@ fn list_sessions() {
             path.push_str("&directory=");
             path.push_str(&encode(&project));
         }
-        let read = blocking(move || server.get(&path).map(|v| model::parse_sessions(&v))).await;
+        let read = off_thread(move || server.get(&path).map(|v| model::parse_sessions(&v))).await;
         let again = with_store(|store| {
             store.listing = false;
             std::mem::take(&mut store.relist)
@@ -303,7 +302,7 @@ fn list_sessions() {
         match read {
             Ok(Ok(list)) => global::<Sessions>().set(Sessions { items: list.iter().map(session_row).collect(), loaded: true }),
             Ok(Err(e)) => fail(e.to_string()),
-            Err(e) => fail(e.to_string()),
+            Err(e) => fail(e),
         }
         if again {
             list_sessions();
@@ -322,6 +321,21 @@ fn session_row(info: &SessionInfo) -> SessionRow {
             _ => false,
         },
     }
+}
+
+/// Runs opencode-kit's blocking call `f` off the engine thread, on the
+/// runtime's blocking threads.
+#[cfg(not(target_arch = "wasm32"))]
+async fn off_thread<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Result<R, String> {
+    blocking(f).await.map_err(|e| e.to_string())
+}
+
+/// In a page there are no threads: opencode-kit's reads there are the
+/// page's own requests (ureq-web), so `f` runs in place. Whether that holds
+/// the engine thread while a request is out is not verified yet (DATA.md).
+#[cfg(target_arch = "wasm32")]
+async fn off_thread<R: 'static>(f: impl FnOnce() -> R + 'static) -> Result<R, String> {
+    Ok(f())
 }
 
 /// `encodeURIComponent`.
