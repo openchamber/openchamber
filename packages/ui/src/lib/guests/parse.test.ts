@@ -63,6 +63,15 @@ describe('parseGuestCatalogJson', () => {
     expect(unreadable?.providerLogos).toBeUndefined();
   });
 
+  test('a row keeps its URL schemes, and a reserved scheme costs only the list', () => {
+    const guest = { id: 'hello', name: 'Hello', icon: 'window', capabilities: { requested: ['urlSchemes'], granted: ['urlSchemes'] }, source: 'path' };
+    expect(readGuests(JSON.stringify({ guests: [{ ...guest, urlSchemes: ['slack', 'zoommtg'] }] }))?.[0]?.urlSchemes).toEqual(['slack', 'zoommtg']);
+
+    const reserved = readGuests(JSON.stringify({ guests: [{ ...guest, urlSchemes: ['slack', 'javascript'] }] }))?.[0];
+    expect(reserved?.id).toBe('hello');
+    expect(reserved?.urlSchemes).toBeUndefined();
+  });
+
   test('one row it cannot read keeps the others and is listed by name', () => {
     const valid = {
       id: 'hello',

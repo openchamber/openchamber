@@ -12,7 +12,6 @@ import { hasErrorCode, hasErrorMessage, hasErrorName, hasStatusCode, isString } 
 import { isRecord } from '../shared/object-guards.js';
 
 import {
-  GUEST_CAPABILITIES,
   GUEST_GENERATE_OUTPUT_TOKENS_MAX,
   GUEST_GENERATE_PROMPT_MAX,
   GUEST_GENERATE_SYSTEM_MAX,
@@ -57,7 +56,7 @@ import type { GuestUpdateErrorResponse } from './update-routes.js';
 import type { GuestGitAccounts } from './clone.js';
 import { extensionsPersistPath, readExtensionStore } from './persist.js';
 import { sameCredentialTarget } from './grant-scope.js';
-import { recordGuestCapabilityGrants } from './capability-approval.js';
+import { capabilityGrantSchema, recordGuestCapabilityGrants } from './capability-approval.js';
 import { dropGuestTokens, forgetGuestAuth, getGuestAuth, guestAuthPersistPath, patchGuestAuth, readGuestAuthStore } from './auth-store.js';
 import {
   disconnectHostGuest,
@@ -100,10 +99,6 @@ const clientBodySchema = z.object({
 const tokenBodySchema = z.object({
   token: z.string().trim().min(1).max(800),
   username: z.string().trim().max(200).optional(),
-});
-
-const capabilityGrantSchema = z.object({
-  granted: z.array(z.enum(GUEST_CAPABILITIES)).max(GUEST_CAPABILITIES.length),
 });
 
 const requestBodySchema = z.object({
@@ -950,7 +945,7 @@ export const registerGuestRoutes = (app: Application, {
         return res.status(400).json({ error: 'invalid-request' });
       }
       const granted = parsed.data.granted;
-      const recorded = await recordGuestCapabilityGrants(persistPath, guest.id, granted);
+      const recorded = await recordGuestCapabilityGrants(persistPath, guest.id, granted, { urlSchemes: parsed.data.urlSchemes });
       if (!recorded.ok) {
         return res.status(recorded.status).json(recorded.body);
       }

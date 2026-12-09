@@ -164,6 +164,9 @@ const openValidatedExternalUrl = async (url: string, browserFallback = true): Pr
       if (!browserFallback || isAppLinkUrl(normalizedTarget)) return false;
     }
   }
+  if (desktop && isAppLinkUrl(normalizedTarget)) {
+    return false;
+  }
 
   if (!browserFallback) {
     return false;
