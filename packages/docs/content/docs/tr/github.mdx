@@ -5,7 +5,7 @@ description: GitHub, GitLab, Gitea, Forgejo ya da Gerrit'i bağlayın ve OpenCha
 
 # Git sunucuları: issue'lar ve pull request'ler
 
-Projenizin bulunduğu sunucuda bir hesap bağlayın. OpenChamber o sunucunun issue'larını ve pull request'lerini listeleyebilir, birinden oturum başlatabilir, sizin yerinize pull request açabilir, inceleyebilir ve merge edebilir. Beş sunucu yerleşiktir: GitHub Enterprise dahil GitHub; self-managed GitLab dahil GitLab; Gitea; Codeberg dahil Forgejo; ve Gerrit. Bir [uzantı](/extensions/#git-sunucusu-olarak-bir-uzantı) bir tane daha ekleyebilir.
+Projenizin bulunduğu sunucuda bir hesap bağlayın. OpenChamber o sunucunun issue'larını ve pull request'lerini listeleyebilir, birinden oturum başlatabilir, sizin yerinize pull request açabilir, inceleyebilir ve merge edebilir. Beş sunucu yerleşiktir: GitHub Enterprise dahil GitHub; self-managed GitLab dahil GitLab; Gitea; Codeberg dahil Forgejo; ve Gerrit. Bir [uzantı](/tr/extensions/#git-sunucusu-olarak-bir-uzantı) bir tane daha ekleyebilir.
 
 OpenChamber'ın hangi sunucuyla konuşacağına projenin remote'u karar verir. `origin`'i gitlab.com'da olan bir proje; pano, branch'lerindeki pull request rozeti ve Git paneli için GitLab hesabınızı kullanır. `~/.ssh/config` içindeki bir host takma adındaki remote, örneğin `github.com-work`, hiçbir sunucuyla eşleşmez. Gitea ve Forgejo, SSH yapılandırması instance'ın web adresini gösteren takma adı eşleştirir. Instance'ın SSH klon adresini **Settings → Integrations** bölümüne girdiğinizde, o adresteki remote da eşleşir. Kendi sunucunuzdaki GitLab da SSH klon adresini oraya girdiğinizde o adresteki remote'u aynı şekilde eşleştirir.
 
@@ -21,13 +21,13 @@ Kullanılan sözcükler sunucuya göre değişir. GitLab merge request der, Gerr
    - **Forgejo**: Codeberg için bir personal access token yapıştırın; başka bir sunucu için önce adresini ekleyin.
    - **Gerrit**: sunucunuzun adresini, ardından Gerrit kullanıcı adınızı ve bir HTTP parolası ekleyin.
 
-Bağlantı kurulunca hesabınız kartta görünür. Bir sunucuda birden fazla hesap bağlayıp aralarında geçiş yapabilir ya da istediğiniz zaman bağlantıyı kesebilirsiniz. Aynı makinede `gh` CLI ile giriş yapılmışsa OpenChamber onu GitHub için de kullanabilir. Her jetonun ihtiyaç duyduğu kapsamlar ve her sunucunun gerektirdiği sürümler [Entegrasyonlar](/integrations/#gitlab-gitea-forgejo-ve-gerrit) sayfasında.
+Bağlantı kurulunca hesabınız kartta görünür. Bir sunucuda birden fazla hesap bağlayıp aralarında geçiş yapabilir ya da istediğiniz zaman bağlantıyı kesebilirsiniz. Aynı makinede `gh` CLI ile giriş yapılmışsa OpenChamber onu GitHub için de kullanabilir. Her jetonun ihtiyaç duyduğu kapsamlar ve her sunucunun gerektirdiği sürümler [Entegrasyonlar](/tr/integrations/#gitlab-gitea-forgejo-ve-gerrit) sayfasında.
 
-Bağlı bir hesap projenin [Git kimliği](/git-identities/) de olabilir; böylece commit'ler onun adını taşır, HTTPS üzerinden push da onun jetonunu kullanır.
+Bağlı bir hesap projenin [Git kimliği](/tr/git-identities/) de olabilir; böylece commit'ler onun adını taşır, HTTPS üzerinden push da onun jetonunu kullanır.
 
 ## Bir issue veya pull request'ten işe başlayın
 
-Bir [worktree session](/worktrees/) oluşturduğunuzda, onu projenin sunucusundaki bir issue ya da pull request üzerinden başlatabilirsiniz:
+Bir [worktree session](/tr/worktrees/) oluşturduğunuzda, onu projenin sunucusundaki bir issue ya da pull request üzerinden başlatabilirsiniz:
 
 - bir **issue** seçin. OpenChamber branch'i onun adına göre adlandırır
 - bir **pull request** seçin. Pull request'in branch'ini checkout eder. İsterseniz diff'ini de ekleyebilirsiniz, böylece agent değişikliğin tamamını görür
@@ -35,15 +35,15 @@ Bir [worktree session](/worktrees/) oluşturduğunuzda, onu projenin sunucusunda
 
 Yeni oturum, öğe mesaj kutusuna zaten eklenmiş halde açılır. Sizin yerinize hiçbir şey gönderilmez: modeli ve agent'ı seçin, ne yapılmasını istediğinizi yazın ve gönderin.
 
-[Issue'lar ve PR'lar](/issues-and-prs/) panosu aynı öğeleri filtreler, önizleme, yorumlar ve incelemelerle listeler ve oradan da oturum başlatır.
+[Issue'lar ve PR'lar](/tr/issues-and-prs/) panosu aynı öğeleri filtreler, önizleme, yorumlar ve incelemelerle listeler ve oradan da oturum başlatır.
 
 ## Pull request açma ve yönetme
 
-[Git paneli](/git/) içindeki **PR** sekmesinden pull request oluşturabilir, güncelleyebilir, taslağı hazır diye işaretleyebilir ya da merge edebilirsiniz. OpenChamber başlığı ve açıklamayı değişikliklerinizden yazabilir.
+[Git paneli](/tr/git/) içindeki **PR** sekmesinden pull request oluşturabilir, güncelleyebilir, taslağı hazır diye işaretleyebilir ya da merge edebilirsiniz. OpenChamber başlığı ve açıklamayı değişikliklerinizden yazabilir.
 
 - **GitLab**: aynı sekme merge request açar. Merge, merge ve squash seçeneklerini sunar.
 - **Gitea** ve **Forgejo**: GitHub'dakiyle aynı.
-- **Gerrit**: değişikliği incelemeye push ederek oluşturursunuz, sonraki her push yeni bir yama seti yükler. Bkz. [Gerrit'te incelemeye push etme](/git/#gerritte-incelemeye-push-etme). Merge burada **Gönder** olur ve değişiklik gönderim gereksinimlerini karşılayana kadar bekler. İncelemeler, projenin Code-Review ve Verified gibi etiketlerine verilen oylardır.
+- **Gerrit**: değişikliği incelemeye push ederek oluşturursunuz, sonraki her push yeni bir yama seti yükler. Bkz. [Gerrit'te incelemeye push etme](/tr/git/#gerritte-incelemeye-push-etme). Merge burada **Gönder** olur ve değişiklik gönderim gereksinimlerini karşılayana kadar bekler. İncelemeler, projenin Code-Review ve Verified gibi etiketlerine verilen oylardır.
 
 ## Bir issue ya da pull request'i mesaja bağlayın
 
@@ -53,8 +53,8 @@ Gerrit'te issue yoktur, bu yüzden orada yalnızca değişiklikler görünür.
 
 ## İlgili
 
-- [Issue'lar ve PR'lar](/issues-and-prs/): öğelere göz atın, filtreleyin, yorum yapın ve inceleyin
-- [Git İş Akışları](/git/): commit edin, branch'leri yönetin ve incelemeye push edin
-- [Worktree Sessions](/worktrees/): issue ve pull request oturumlarının başladığı yer
-- [Git Kimlikleri](/git-identities/): bağlı bir hesap olarak commit ve push edin
-- [Entegrasyonlar](/integrations/): her sunucu kartının ayrıntıları
+- [Issue'lar ve PR'lar](/tr/issues-and-prs/): öğelere göz atın, filtreleyin, yorum yapın ve inceleyin
+- [Git İş Akışları](/tr/git/): commit edin, branch'leri yönetin ve incelemeye push edin
+- [Worktree Sessions](/tr/worktrees/): issue ve pull request oturumlarının başladığı yer
+- [Git Kimlikleri](/tr/git-identities/): bağlı bir hesap olarak commit ve push edin
+- [Entegrasyonlar](/tr/integrations/): her sunucu kartının ayrıntıları

@@ -1,17 +1,23 @@
 ---
 title: Başka bir makinede proje kullanma
-description: Bir Git projesini başka bir makinede bir kez hazırlayın veya güncel tutun.
+description: Bir Git projesini başka bir makinede bir kez hazırlayın veya gelecekteki oturumlar için güncel tutun.
 ---
 
 # Başka bir makinede proje kullanma
 
-1. Proje menüsünde **Bir makinede kullan…** seçeneğini, ardından [makineyi](/tr/remote-instances/) seçin.
-2. Var olan çalışma kopyasını kullanın veya OpenChamber'ın o makinenin Git kimlik bilgileriyle depoyu klonlamasına izin verin.
-3. Tek seferlik hazırlık için **Güncel tut** seçeneğini kapalı bırakın. Açarsanız makine düzenli aralıklarla ve her yeni oturumdan önce Git güncellemelerini alır. Yeni oturumlar güncel varsayılan daldan oluşturulan ayrı bir [worktree'de](/tr/worktrees/) başlar.
-4. Git'in yok saydığı dosyalardan gerekenleri, örneğin `.env` dosyasını seçin ve makine adını taşıyan düğmeyle işlemi onaylayın.
+Bir projeyi [eklediğiniz bir makinede](/tr/remote-instances/) hazırlamak için projenin kenar çubuğu menüsünü kullanın.
 
-Proje hazır olduğunda orada yeni bir oturum başlatabilir veya [var olan bir oturumu taşıyabilirsiniz](/tr/move-session-to-machine/).
+1. **Bir makinede kullan…** seçeneğini seçin ve makineyi seçin.
+2. Orada zaten bulunan bir çalışma kopyasını kullanın veya OpenChamber'ın Git deposunu makinenin kendi Git kimlik bilgileriyle klonlamasına izin verin.
+3. Tek seferlik bir hazırlık için **Güncel tut** seçeneğini kapalı bırakın. Makinenin Git uzak deposundan düzenli aralıklarla ve her yeni oturumdan önce güncelleme alması için açın. Güncel tutulan bir projedeki yeni oturumlar, en güncel varsayılan dala dayanan kendi [worktree'lerinde](/tr/worktrees/) başlar.
+4. **git tarafından yok sayılan dosyalar** altında makinenin ihtiyaç duyduğu dosyaları seçin, örneğin Git `.env` dosyasını yok sayıyorsa onu. Ardından makinenin adını taşıyan **… üzerinde kullan** düğmesini seçin.
 
-Ek olarak yalnızca seçtiğiniz, Git'in yok saydığı ve izlemediği dosyalar kopyalanır. HTTPS, SSH veya [Private Relay](/tr/private-relay/) kullanılır. Dosyalar ağ üzerinden düz HTTP ile gönderilmez. Hedefte var olan dosyalar korunur. Git güncellemeleri yok sayılan dosyaları yeniden kopyalamaz.
+İletişim kutusu makinenin adıyla birlikte **… makinesinde hazır** dediğinde orada bir oturum başlatabilir, [bir oturumu oraya taşıyabilir](/tr/move-session-to-machine/) veya [bir ajandan orada oturum başlatmasını isteyebilirsiniz](/tr/agent-control-tool/#başka-bir-makinede-oturum-başlatma).
 
-Güncellemeleri durdurmak için **Ayarlar → Makineler** bölümünden makinenin satırını açın ve projeyi güncel tutmayı durdurun. Çalışma kopyası ve oturumlar makinede kalır.
+## Hangi dosyalar birlikte gidebilir
+
+Git çalışma kopyası depodan gelir. Seçtiğiniz ek dosyalar, Git'in yok saydığı ve izlenmeyen dosyalar olmalıdır. OpenChamber bu dosyaları HTTPS, SSH veya [Özel Relay](/tr/private-relay/) üzerinden gönderir, ağ üzerinden asla düz HTTP ile göndermez. Hedefte zaten var olan bir dosya olduğu gibi kalır. **Güncel tut** Git güncellemelerini alır; yerel olarak yok sayılan dosyalarınızı kopyalamaya devam etmez.
+
+## Bir projeyi güncel tutmayı durdurma
+
+**Ayarlar → Makineler** bölümünü açın, makinenin satırını genişletin ve projede **Güncellemeyi durdur**'u seçin. Çalışma kopyası ve oturumları makinede kalır.

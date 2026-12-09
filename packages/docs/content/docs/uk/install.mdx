@@ -36,7 +36,7 @@ winget install OpenChamber.OpenChamber
 - Якщо увімкнено ще й **Запускати OpenChamber під час входу в систему**, під час входу запускається лише сервер, без вікна й без іконки в треї. macOS показує його як фоновий елемент у Login Items системних налаштувань.
 - У Activity Monitor чи диспетчері завдань він називається **OpenChamber Server**, поруч з **OpenCode** і **OpenChamber Git**.
 
-AppImage зупиняє сервер, коли застосунок закривається. Адміністратор може вимкнути фоновий сервер для всіх, див. [Безпека](/uk/security/).
+AppImage зупиняє сервер, коли застосунок закривається. Адміністратор може вимкнути фоновий сервер для всіх, див. [Безпека](/uk/security/#заборонити-серверу-десктопа-працювати-у-фоні).
 
 ## Веб + PWA
 
@@ -56,3 +56,32 @@ openchamber --ui-password be-creative-here
 ## Мобільні застосунки
 
 Встановіть застосунок для iPhone через TestFlight або застосунок для Android з останнього релізу, а потім з’єднайте його з комп’ютером. Сторінка [Мобільні застосунки та PWA](/uk/mobile/) описує обидва кроки.
+
+## Docker
+
+Кожен реліз публікує вебзастосунок як образ контейнера `ghcr.io/openchamber/openchamber` для Linux x86_64 і ARM64. Він містить OpenCode і працює від імені користувача без прав root. Контейнер слухає не лише сам себе, тому йому потрібен пароль інтерфейсу:
+
+```bash
+docker run -d --name openchamber -p 127.0.0.1:3000:3000 \
+  -e OPENCHAMBER_UI_PASSWORD=be-creative-here \
+  -v openchamber-config:/home/openchamber/.config \
+  -v openchamber-data:/home/openchamber/.local \
+  -v openchamber-ssh:/home/openchamber/.ssh \
+  -v openchamber-workspaces:/home/openchamber/workspaces \
+  ghcr.io/openchamber/openchamber:latest
+```
+
+Відкрийте `http://localhost:3000`. Томи зберігають налаштування, сесії, SSH-ключ і ваші проєкти, коли ви замінюєте контейнер; клонуйте проєкти в `/home/openchamber/workspaces`. `latest` — найновіший реліз. Щоб зафіксувати конкретний, вкажіть його версію як тег, наприклад `:2.8.0`.
+
+## Nix
+
+На NixOS або будь-якому Linux з Nix flake у репозиторії OpenChamber збирає ті самі застосунки:
+
+```bash
+nix run github:openchamber/openchamber        # web server on http://localhost:3000
+nix run github:openchamber/openchamber#gui    # desktop app
+```
+
+Flake також надає `packages.openchamber` і `packages.openchamber-desktop`, а ще systemd-модуль `nixosModules.openchamber` з параметрами `host`, `port`, `openFirewall` і `uiPasswordFile`. Файл пароля читається через `LoadCredential` systemd, тож секрет із власником root і правами 0400 працює з динамічним користувачем за замовчуванням.
+
+Оновлення йдуть через flake. Вбудований в пакет OpenCode CLI має вимкнений внутрішній оновлювач, бо шлях у Nix store не може оновити сам себе, тож для оновлення підтягніть flake і перезберіть.

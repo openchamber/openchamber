@@ -5,26 +5,27 @@ description: Führe einen Prompt automatisch nach Zeitplan aus.
 
 # Geplante Aufgaben
 
-Eine geplante Aufgabe führt für dich nach Zeitplan einen Prompt aus — zum Beispiel täglich „die Änderungen von gestern zusammenfassen“ oder wöchentlich eine Bereinigung. Wenn sie läuft, startet OpenChamber eine neue Session und sendet den Prompt selbst. Öffne den Scheduler über die Schaltfläche oben in der Session-Seitenleiste.
+Eine geplante Aufgabe führt für dich nach Zeitplan einen Prompt aus — zum Beispiel täglich „die Änderungen von gestern zusammenfassen“ oder wöchentlich eine Bereinigung. Wenn sie läuft, startet OpenChamber eine neue Sitzung und sendet den Prompt selbst. Öffne den Scheduler über die Schaltfläche oben in der Sitzungs-Seitenleiste.
 
 ## Eine Aufgabe erstellen
 
-1. Öffne den Dialog für geplante Aufgaben in der Session-Seitenleiste.
+1. Öffne den Dialog für geplante Aufgaben in der Sitzungs-Seitenleiste.
 2. Füge eine Aufgabe hinzu und gib ihr einen Namen.
 3. Wähle, wann sie läuft:
-   - **daily** — zu einer oder mehreren Zeiten pro Tag
-   - **weekly** — an ausgewählten Wochentagen und Uhrzeiten
-   - **once** — ein einzelnes Datum und eine einzelne Uhrzeit
+   - **Täglich** — zu einer oder mehreren Zeiten pro Tag
+   - **Wöchentlich** — an ausgewählten Wochentagen und Uhrzeiten
+   - **Einmalig** — ein einzelnes Datum und eine einzelne Uhrzeit
+   - **Cron** — ein beliebiger Cron-Ausdruck
 4. Lege fest, was sie tut: den zu sendenden Prompt sowie Provider, Modell und Agent, die verwendet werden sollen. Der Prompt kann ein Slash-Befehl sein, zum Beispiel `/review`.
-5. Speichern und sicherstellen, dass die Aufgabe aktiviert ist.
+5. Speichere und stelle sicher, dass die Aufgabe aktiviert ist.
 
-Du kannst jede Aufgabe sofort mit **run now** ausführen, um zu prüfen, ob sie das tut, was du erwartest.
+Du kannst jede Aufgabe sofort mit **Jetzt ausführen** starten, um zu prüfen, ob sie das tut, was du erwartest.
 
-Aktiviere **Run as goal**, damit der Lauf seinen Prompt bis zum Abschluss verfolgt, statt nach einer Antwort zu stoppen — siehe [Session Goals](/session-goals/).
+Aktiviere **Als Ziel ausführen**, damit der Lauf seinen Prompt bis zum Abschluss verfolgt, statt nach einer Antwort zu stoppen — siehe [Sitzungsziele](/de/session-goals/).
 
 ## Nur laufen, wenn es etwas zu tun gibt
 
-Trage einen Shell-Befehl in **Nur ausführen, wenn** ein, und die Aufgabe führt ihn vor jedem Lauf aus. Eine Aufgabe, die nur an manchen Tagen Arbeit hat, startet dann an ruhigen Tagen keine Session.
+Trage einen Shell-Befehl in **Nur ausführen, wenn** ein, und die Aufgabe führt ihn vor jedem Lauf aus. Eine Aufgabe, die nur an manchen Tagen Arbeit hat, startet dann an ruhigen Tagen keine Sitzung.
 
 ```bash
 gh issue list --label bug --state open --json number,title --jq '.[] | "#\(.number) \(.title)"'
@@ -35,24 +36,67 @@ Dieser Befehl gibt eine Zeile pro offenem Issue mit dem Label `bug` aus und nich
 | Ergebnis des Befehls | Was passiert |
 |---|---|
 | Exit-Code 0 mit Ausgabe | Die Aufgabe läuft. Die Ausgabe wird ans Ende des Prompts angehängt. |
-| Keine Ausgabe oder Exit-Code 1 | Der Lauf wird übersprungen. Es startet keine Session, und die Aufgabe zeigt **Übersprungen** mit dem Grund. |
+| Keine Ausgabe oder Exit-Code 1 | Der Lauf wird übersprungen. Es startet keine Sitzung, und die Aufgabe zeigt **Übersprungen** mit dem Grund. |
 | Jeder andere Exit-Code, mehr als 60 Sekunden oder ein Befehl, der nicht startet | Der Lauf schlägt fehl, und die Aufgabe zeigt den Fehler. |
 
 `grep` und `jq -e` enden mit Code 1, wenn sie nichts finden, und taugen deshalb unverändert als Bedingung. Ein Befehl, der bei Erfolg nichts ausgibt, braucht ein `echo`, zum Beispiel `test -f release-notes.md && echo ready`. Ein vertippter Befehl oder eine abgelaufene Anmeldung endet mit einem anderen Code und erscheint deshalb als fehlgeschlagener Lauf.
 
-- Der Befehl läuft im Projektordner. Bei einer Aufgabe, die ihren Prompt an eine bestehende Session schickt, läuft er im Ordner dieser Session.
+- Der Befehl läuft im Projektordner. Bei einer Aufgabe, die ihren Prompt an eine bestehende Sitzung schickt, läuft er im Ordner dieser Sitzung.
 - Er sieht dieselbe Umgebung wie die anderen Befehle der App: den `PATH` deiner Login-Shell, die Variablen aus **Einstellungen → Allgemein → Umgebungsvariablen** (siehe [Umgebungsvariablen](/de/environment/)) und die [Umgebung des Projekts](/de/projects/#projektumgebung).
 - **Jetzt ausführen** prüft ebenfalls und zeigt so, was der nächste geplante Lauf tun würde.
 - Ist der Prompt ein Slash-Befehl, entscheidet der Befehl nur, ob die Aufgabe läuft. Seine Ausgabe wird nicht angehängt.
 
+## Loops: geplante Aufgaben als Markdown-Dateien
+
+Ein **Loop** ist eine geplante Aufgabe, die als portable Markdown-Datei definiert ist, die du in dein Repo committen kannst. Lege eine Datei in `.agents/loops/` ab und öffne die Liste der geplanten Aufgaben, um sie zu synchronisieren — ein Neustart des Servers ist nicht nötig:
+
+```markdown
+---
+name: daily-digest
+schedule: "0 9 * * *"
+enabled: true
+model: anthropic/claude-sonnet-4-5
+agent: plan
+timezone: Europe/Kyiv
+---
+Summarize repository changes since yesterday and post the digest.
+```
+
+### Wo die Dateien liegen
+
+- **Projektbereich** — `.agents/loops/*.md` im Projektverzeichnis oder in einem übergeordneten Verzeichnis bis hinauf zur Wurzel des Git-Worktrees.
+- **Benutzerbereich** — `~/.agents/loops/*.md` gilt für jedes Projekt, das du öffnest.
+
+Haben ein Projekt-Loop und ein Benutzer-Loop denselben Namen, gewinnt der Projekt-Loop.
+
+### Felder
+
+| Feld | Bedeutung |
+|---|---|
+| `name` | Name der Aufgabe (Pflicht, höchstens 80 Zeichen). |
+| `schedule` | Cron-Ausdruck (Pflicht) — Loop-Dateien kennen nur Cron. |
+| `enabled` | Auf `true` setzen, damit er läuft. Loops sind **standardmäßig aus**, daher startet das Committen einer Datei nie von selbst eine Aufgabe. Ein Loop, der mit einem Repository kam, wartet außerdem, bis du ihn unter Geplante Aufgaben auf deinem Rechner einschaltest, und erneut nach jeder Änderung an Zeitplan, Modell oder Prompt. Loops in `~/.agents/loops` laufen schon mit `true` allein. |
+| `model` | `provider/model` (Pflicht), z. B. `anthropic/claude-sonnet-4-5`. |
+| `agent` | Zu verwendender Agent (optional). |
+| `timezone` | IANA-Zeitzone (optional, Standard ist die Zeitzone des Servers). |
+| `check` | Shell-Befehl für **Nur ausführen, wenn** (optional). Ein Loop, der mit einem Repository kam, führt ihn erst aus, nachdem du den Loop auf deinem Rechner eingeschaltet hast, und eine Änderung am Befehl braucht erneut deine Zustimmung. |
+| Body | Der auszuführende Prompt (Pflicht). Kann ein Slash-Befehl sein, zum Beispiel `/review src/`. |
+
+### Wie sich Loops verhalten
+
+- Solange die **Datei** existiert, ist sie maßgeblich. **Bearbeiten** öffnet sie im eingebauten Dateieditor, der Aktiviert-Schalter aktualisiert ihr Frontmatter, und das Löschen der Aufgabe löscht nach einer Bestätigung die Markdown-Datei. **Jetzt ausführen** bleibt verfügbar.
+- Der Laufzeitzustand (letzter Lauf, nächster Lauf, Status) liegt in der Projektkonfiguration und wird nie in die Markdown-Datei zurückgeschrieben.
+- Wenn du das Feld `name` änderst, wird die Aufgabe an Ort und Stelle umbenannt. Lässt sich eine Loop-Datei vorübergehend nicht parsen (mitten im Bearbeiten, Merge-Konflikt), bleibt ihre Aufgabe mit der letzten gültigen Definition erhalten, bis die Datei repariert ist.
+- Zeitpläne vom Typ **Täglich**/**Wöchentlich**/**Einmalig** und Ziel-Einstellungen gibt es nur in der Oberfläche; Loop-Dateien sind immer Cron.
+
 ## Woran du Erfolg erkennst
 
-Nach einem Lauf zeigt die Aufgabe, wann sie zuletzt gelaufen ist, ob sie erfolgreich war und einen Link zur Session, die sie erstellt hat. Wenn ein Lauf fehlschlägt, wird dort auch der Fehler angezeigt. Einen Lauf, den **Nur ausführen, wenn** übersprungen hat, zeigt sie als **Übersprungen** mit dem Grund.
+Nach einem Lauf zeigt die Aufgabe, wann sie zuletzt gelaufen ist, ob sie erfolgreich war, und einen Link zur Sitzung, die sie erstellt hat. Wenn ein Lauf fehlschlägt, wird dort auch der Fehler angezeigt. Einen Lauf, den **Nur ausführen, wenn** übersprungen hat, zeigt sie als **Übersprungen** mit dem Grund.
 
 ## Wichtig zu wissen
 
-Aufgaben werden nur ausgelöst, während der OpenChamber-Server läuft. Wenn du ihn schließt, sind geplante Läufe pausiert, bis er wieder online ist.
+Aufgaben werden nur ausgelöst, während der OpenChamber-Server läuft. Wenn du ihn schließt, sind geplante Läufe pausiert, bis er wieder läuft.
 
-## Verwandtes
+## Verwandt
 
-- [Chat-Eingabe](/chat-input/) — einen Slash-Befehl als Prompt wiederverwenden
+- [Chat-Eingabe](/de/chat-input/) — einen Slash-Befehl als Prompt wiederverwenden

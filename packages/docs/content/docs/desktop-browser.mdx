@@ -23,13 +23,13 @@ behavior.
 
 The address bar remembers pages you have opened in this project and offers them as you type, matching part of an address or a page title. Arrow keys move through the list, Enter opens the highlighted entry, and the button on a row removes it.
 
-**Reload** is next to it, along with a **hard reload** that ignores the cache when a change refuses to show up, and zoom controls that scale the page only.
+**Reload** is next to it, along with **Reload ignoring cache** for when a change refuses to show up, and zoom controls that scale the page only.
 
-**Clear cookies** and **Clear cached data** apply to this panel alone. Your OpenChamber session and any other window are untouched.
+**Clear cookies** and **Clear cache** apply to this panel alone. Your OpenChamber session and any other window are untouched.
 
 ## Annotate a page
 
-Press **Annotate** and a toolbar appears over the page with three tools:
+Press **Annotate page** and a toolbar appears over the page with three tools:
 
 - **Element** — click an element. Clicking another moves the selection; clicking the same one again clears it.
 - **Region** — drag a box around an area, when what you mean covers more than one element.
@@ -47,11 +47,11 @@ PDFs can be annotated too, with **Region** and **Draw**. The PDF still scrolls w
 
 The agent can use the browser panel itself — opening a page, reading what is on it (embedded frames included), clicking, hovering, typing and pressing keys, dragging, scrolling, answering the page's alerts and confirmations, attaching files to an upload field, and switching between mobile, tablet and desktop layouts — so it can check its own work instead of asking you to. You will see it happening in the panel.
 
-The agent cannot run arbitrary code in the page. The browser keeps your real logins, so it is limited to the specific actions above. Files it attaches to an upload field come only from the project's folder and OpenCode's temporary folder. Pages the agent opens itself use a browser profile of their own, without your logins; what you or the agent sign in to there stays for the agent. To give those tabs your logins instead, turn on **Agent tabs use my logins** under the OpenChamber Web tool in **Settings → General → OpenChamber Tools**.
+The agent cannot run arbitrary code in the page. The browser keeps your real logins, so it is limited to the specific actions above. Files it attaches to an upload field come only from the project's folder and OpenCode's temporary folder. Pages the agent opens itself use a browser profile of their own, without your logins; what you or the agent sign in to there stays for the agent. To give those tabs your logins instead, turn on **Agent tabs use my logins** under the **Browser** tool in **Settings → General → OpenChamber Tools**.
 
 It can also save a picture of what it is looking at into `.openchamber/screenshots/` in your project and show it to you in its reply. That is what makes a before-and-after possible, and the file stays there afterwards to attach to a pull request.
 
-The browser actions are the **OpenChamber Web tool**, which can be turned on and off on its own in **Settings → General → OpenChamber Tools**.
+The browser actions are the OpenChamber Web tool, listed as **Browser** in **Settings → General → OpenChamber Tools**, where it can be turned on and off on its own.
 
 This needs the desktop app: a page shown in a web browser tab cannot be driven.
 

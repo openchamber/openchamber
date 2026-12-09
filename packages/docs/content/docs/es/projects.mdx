@@ -5,13 +5,13 @@ description: Organiza tu trabajo en proyectos y cambia entre ellos.
 
 # Proyectos
 
-Un proyecto es una carpeta de tu computadora que OpenChamber rastrea, normalmente un único código base. Cambiar de proyecto cambia la carpeta en la que trabaja el agente, junto con las sesiones y los ajustes de ese proyecto.
+Un proyecto es una carpeta de tu equipo que OpenChamber tiene controlada, normalmente un único código base. Cambiar de proyecto cambia la carpeta en la que trabaja el agente, junto con las sesiones y los ajustes de ese proyecto.
 
 ## Añade un proyecto
 
 Puedes añadir un proyecto desde varios lugares:
 
-- la entrada **Add project** en la paleta de comandos
+- la entrada **Añadir proyecto** en la paleta de comandos
 - el botón **+** en la parte superior de la barra lateral de sesiones
 - el explorador de carpetas cuando eliges un directorio
 
@@ -23,9 +23,21 @@ Elige un proyecto de la barra lateral para activarlo. Todo —sesiones, git, not
 
 ## Haz reconocible un proyecto
 
-Abre **Settings → Projects** para darle a un proyecto un nombre, color o icono personalizado. OpenChamber intenta encontrar un icono automáticamente; consulta [Iconos de proyecto](/es/project-icons/).
+Abre **Configuración → Proyectos** para darle a un proyecto un nombre, color o icono personalizado. OpenChamber intenta encontrar un icono automáticamente; consulta [Iconos de proyecto](/es/project-icons/).
 
 > En VS Code, OpenChamber siempre usa la carpeta que tienes abierta como único proyecto, así que no hay nada que añadir ni cambiar. La página de ajustes de proyectos está oculta allí.
+
+## Agrupar sesiones en carpetas
+
+En la barra lateral, haz clic derecho en una sesión y elige **Mover a carpeta** para ponerla en una carpeta, o **Nueva carpeta...** para crear una. Una carpeta pertenece a la raíz del proyecto o a un worktree concreto, y la fila de la carpeta tiene botones para cambiarle el nombre o eliminarla. Una carpeta de la raíz del proyecto también puede contener worktrees enteros: abre el menú de un worktree y elige **Mover a carpeta**. Eliminar una carpeta conserva lo que había dentro; vuelve al proyecto.
+
+Las carpetas se guardan en el servidor de OpenChamber, así que todo lo conectado al mismo servidor muestra las mismas: otro equipo que haya iniciado sesión en él, la app web y el teléfono. Un cambio en uno aparece en los demás en menos de un segundo, sin recargar. Cada servidor tiene sus propias carpetas. Qué carpetas están contraídas se guarda en cada dispositivo.
+
+El teléfono muestra las carpetas, incluidos los worktrees que contienen, pero no puede cambiarlas. Mueve las sesiones en el escritorio o en la app web.
+
+Cuando un dispositivo se conecta por primera vez después de actualizar desde una versión que guardaba las carpetas en cada dispositivo, sus carpetas se añaden a las del servidor. Una carpeta con el mismo nombre y en el mismo sitio que una que el servidor ya tiene se une a ella, y sus sesiones van con ella; no se pierde nada. Una sesión que el servidor ya había puesto en una carpeta se queda en la carpeta del servidor.
+
+Eliminar una sesión la saca de su carpeta, y cerrar un proyecto elimina sus carpetas. En VS Code las carpetas se quedan en la extensión y no se comparten.
 
 ## Entorno del proyecto
 

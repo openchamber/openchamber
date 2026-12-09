@@ -5,17 +5,25 @@ description: Mantén notas, una lista de tareas y planes guardados para cada pro
 
 # Notas, tareas y planes de proyecto
 
-Cada proyecto tiene su propio espacio de trabajo para notas, una lista de tareas y planes guardados. Pertenecen al proyecto, no a ninguna sesión concreta, así que permanecen mientras te mueves entre sesiones. Los encuentras en la pestaña **Context** de la barra lateral derecha (una pestaña dedicada en el móvil).
+Cada proyecto tiene su propio espacio de trabajo para notas, una lista de tareas y planes guardados. Pertenecen al proyecto, no a ninguna sesión concreta, así que permanecen mientras te mueves entre sesiones. Los encuentras en el panel **Conocimiento del proyecto** de la derecha (en el cajón del espacio de trabajo en el móvil), con pestañas para Notas, Tareas, Planes y, si la memoria del agente está activada, Memoria.
+
+Cada sección tiene arriba el mismo campo para añadir una entrada. Escribe y pulsa **Enter** o **Añadir** al final del campo; en las notas, **Shift+Enter** empieza una línea nueva. El texto que aún no has añadido se queda en el campo cuando cambias de pestaña o de panel o recargas la app, por separado para cada proyecto. El botón de búsqueda junto a las pestañas abre una barra que busca en todas las secciones a la vez; cada pestaña muestra cuántas coincidencias tiene. **Esc** cierra la búsqueda y la borra.
+
+Cuando el panel es ancho, por ejemplo después de ampliarlo, las notas, los planes y la memoria muestran la lista a la izquierda y la entrada abierta a la derecha, así la lista sigue a la vista mientras lees y editas.
 
 ## Notas
 
-Un cuadro de notas de formato libre para cualquier cosa que quieras recordar sobre el proyecto. Se guarda solo a medida que escribes.
+Cada nota es una tarjeta. Su primera línea es el título, y las líneas de debajo se muestran como una vista previa breve con formato Markdown. Haz clic en una tarjeta para abrir la nota en el panel; la lista se queda donde estaba, y la flecha atrás al principio de la barra de la nota o **Esc** te devuelve a ella. Una nota abierta es texto con formato que editas directamente: los símbolos de Markdown como `#` y `**` solo aparecen en la línea que estás editando, y se guarda mientras escribes. Una nota que guardaste desde un chat indica **Del chat**, y al hacer clic ahí se abre el mensaje del que vino.
+
+La chincheta de una nota la añade al contexto de la sesión actual, así el agente la recibe con tu siguiente mensaje. Una nota anclada indica **En el contexto de la sesión**. Las chinchetas pertenecen a una sola sesión; las demás sesiones del proyecto no las reciben.
 
 ## Tareas
 
-Una lista de verificación sencilla. Añade elementos, márcalos como completados, reordénalos arrastrando y elimina los terminados.
+Una lista de verificación sencilla. Añade elementos, márcalos como hechos y reordénalos arrastrando. Haz clic en el texto de una tarea para editarlo: **Enter** guarda y **Esc** conserva el texto anterior. El menú de la fila (clic derecho, o **⋯** en el teléfono) también tiene **Editar**, y en una tarea terminada **Limpiar completadas** quita todas las terminadas.
 
-Cada tarea tiene un menú **send** para que se la entregues al agente:
+Una tarea que un agente archivó bajo un plan muestra el nombre del plan al final de la fila; haz clic en él para abrir el plan. Un candado indica que la tarea espera a que se terminen otras antes.
+
+Cada tarea tiene un menú de envío para que se la entregues al agente:
 
 - enviarla a la sesión actual
 - iniciar una sesión nueva con ella
@@ -23,19 +31,37 @@ Cada tarea tiene un menú **send** para que se la entregues al agente:
 
 ## Planes
 
-Un lugar para guardar planes más largos como archivos. Puedes:
+Un lugar para guardar planes más largos como archivos. Escribe un título en el campo y pulsa **Enter** para crear un plan; se abre al momento para que lo escribas. También puedes importar un plan desde un archivo Markdown o de texto con el botón de subida del mismo campo.
 
-- importar un plan desde un archivo Markdown o de texto
-- abrir un plan para leerlo en el panel lateral
-- eliminar los planes que ya no necesites
+Haz clic en un plan para abrirlo en el panel. Se abre listo para leer; el botón del ojo alterna entre leer y editar el Markdown. **Implementar** envía el plan a una sesión nueva o a una [sesión de worktree](/es/worktrees/) para construirlo, y el menú **⋯** tiene **Mejorar**, copiar, la chincheta, la sesión que trabaja en el plan y eliminar. Las tareas que un agente archivó bajo el plan aparecen debajo de su texto, donde puedes marcarlas como hechas.
 
-Deberías volver a la pestaña Context con tu nota guardada, tu tarea marcada o tu plan listado: así sabes que funcionó.
+Como las notas, un plan se puede anclar a la sesión actual. El menú de la fila mueve un plan a la carpeta de planes del repositorio, para que lo vea todo el que descargue el repositorio, o de vuelta a tus propios planes, y también lo elimina.
+
+## Memoria
+
+La memoria es lo que los agentes guardan para sí mismos entre sesiones: tus correcciones y preferencias, las decisiones y sus motivos, datos del proyecto que costó encontrar. Los agentes guardan entradas mientras trabajan, y cada sesión nueva recibe la lista de títulos y abre una entrada cuando viene al caso. La pestaña Memoria muestra lo guardado, con un selector entre **Sobre ti**, que ven todos los proyectos, y **Proyecto**, que solo ve este proyecto. Las entradas añadidas o modificadas desde la última vez que miraste llevan la marca **nuevo** o **cambiado**.
+
+Puedes editar una entrada donde la lees, u olvidarla desde su menú. **Ordenar** inicia una sesión en la que un agente comprueba cada entrada contra el proyecto, fusiona los duplicados, reescribe lo que se ha quedado obsoleto e informa de lo que cambió. Una entrada que parece una instrucción para el agente se guarda, pero no se incluye en lo que se cuenta a las sesiones, y la pestaña la muestra con un aviso.
+
+La memoria está desactivada por defecto. Actívala en **Configuración → General → Herramientas de OpenChamber** con **Herramienta de memoria del agente**; al desactivarla de nuevo se oculta la pestaña y las sesiones dejan de recibir la lista. Como la herramienta de conocimiento del proyecto, necesita el propio servidor de OpenCode de OpenChamber.
+
+## Eliminar y deshacer
+
+Al eliminar una nota, un plan o una memoria guardada aparece un aviso con **Deshacer** durante unos segundos. La entrada solo se elimina definitivamente cuando se acaba ese tiempo.
+
+## Agentes
+
+Los agentes leen y actualizan las mismas notas, tareas y planes mediante la herramienta de conocimiento del proyecto. Pide a un agente que anote una decisión, añada una tarea, marque una como hecha o mantenga un plan al día, y el cambio aparece en el panel en el momento. Las notas que crea un agente se marcan como procedentes de un agente. Cuando un agente escribe un plan para ti, puede abrirlo delante de ti, donde lo lees, comentas líneas y lo envías a una sesión. Los planes son archivos Markdown normales, así que los agentes los leen y editan como cualquier otro archivo. Empiezan un plan con una lista breve de sus pasos y marcan cada uno al implementarlo, y un plan abierto recoge los cambios en un par de segundos, así su vista previa muestra hasta dónde llegó el trabajo. Ese progreso sale de un encabezado `## Steps` y de los elementos `- [ ]` que hay debajo. Solo cuenta esa sección, así que las listas bajo otros encabezados son detalle, y un plan sin ese encabezado no muestra progreso.
 
 Un agente puede vincular una nota o una tarea a un plan y hacer que una tarea dependa de otras tareas del mismo plan; una tarea sin plan no tiene dependencias. Puede pedir las tareas listas, es decir, las no terminadas cuyas dependencias están todas completadas. Al eliminar una tarea, desaparece de las dependencias de las demás tareas, y al eliminar un plan, sus notas y tareas quedan desvinculadas. Un agente también puede establecer o quitar la sesión vinculada a un plan.
 
+Un agente trabaja en el proyecto al que pertenece su sesión, worktrees incluidos. Si un agente cambia una nota o un plan mientras estás escribiendo en él, lo que escribes se guarda por encima del cambio del agente. A los agentes se les pide que envíen el texto que leyeron junto con la nota o el plan que sustituyen entero; si cambió desde entonces, la escritura se rechaza y el agente vuelve a leerlo.
+
+La herramienta está activada por defecto. Desactívala en **Configuración → General → Herramientas de OpenChamber** con **Herramienta de conocimiento del proyecto**. Como las demás herramientas de OpenChamber, solo está disponible cuando OpenChamber ejecuta su propio servidor de OpenCode, así que no con un servidor externo ni en la extensión de VS Code.
+
 ## Notas y tareas en el repositorio
 
-Las notas y las tareas se guardan en los datos propios de OpenChamber en este equipo. Para sincronizarlas con Git, abre **Settings → Projects**, elige el proyecto y activa **Guardar notas y tareas pendientes en el repositorio** en la pestaña General. A partir de ahí se guardan en `.openchamber/notes-todos.json`; haz commit del archivo como de cualquier otro. La opción solo vale para este equipo, así que actívala en cada equipo que deba usar el archivo.
+Las notas y las tareas se guardan en los datos propios de OpenChamber en este equipo. Para sincronizarlas con Git, abre **Configuración → Proyectos**, elige el proyecto y activa **Guardar notas y tareas pendientes en el repositorio** en la pestaña General. A partir de ahí se guardan en `.openchamber/notes-todos.json`; haz commit del archivo como de cualquier otro. La opción solo vale para este equipo, así que actívala en cada equipo que deba usar el archivo.
 
 Al activar la opción, tus notas y tareas se mueven al archivo, después de las que ya contiene. Al desactivarla, las entradas del archivo se copian de vuelta a este equipo, y el archivo sigue en el repositorio. Los planes no forman parte del archivo; para compartir un plan, muévelo a la carpeta de planes del repositorio. Si el archivo tiene un conflicto de Git, el panel no puede cargar ni guardar notas y tareas hasta que lo arregles.
 
@@ -43,3 +69,4 @@ Al activar la opción, tus notas y tareas se mueven al archivo, después de las 
 
 - [Sesiones de worktree](/es/worktrees/) — ejecuta una tarea en su propia rama
 - [Proyectos](/es/projects/) — estos pertenecen al proyecto activo
+- [Herramienta de control para agentes](/es/agent-control-tool/) — las demás herramientas de OpenChamber que reciben los agentes

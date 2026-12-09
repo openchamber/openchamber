@@ -5,27 +5,39 @@ description: İşinizi projelere ayırın ve aralarında geçiş yapın.
 
 # Projeler
 
-Proje, OpenChamber'ın takip ettiği bilgisayarınızdaki bir klasördür. Genellikle tek bir kod tabanıdır. Proje değiştirince aracıların çalıştığı klasör değişir. O projeye ait oturumlar ve ayarlar da birlikte gelir.
+Proje, OpenChamber'ın takip ettiği, bilgisayarınızdaki bir klasördür; genellikle tek bir kod tabanıdır. Proje değiştirmek, ajanın çalıştığı klasörü ve onunla birlikte o projenin oturumlarını ve ayarlarını değiştirir.
 
 ## Bir proje ekleyin
 
 Bir projeyi birkaç yerden ekleyebilirsiniz:
 
-- komut paletindeki **Add project** girdisi
+- komut paletindeki **Proje ekle** girdisi
 - oturum kenar çubuğunun üstündeki **+** düğmesi
 - bir dizin seçerken klasör tarayıcısı
 
-Klasörü gösterin, OpenChamber onu hatırlar. Ad klasörden gelir. Sonradan değiştirebilirsiniz.
+Bir klasör gösterin, OpenChamber onu hatırlar. Ad klasörden gelir; sonradan değiştirebilirsiniz.
 
 ## Projeler arasında geçiş yapın
 
-Etkin yapmak için kenar çubuğundan bir proje seçin. Oturumlar, git, notlar gibi her şey açık olan projeyi izler.
+Etkin yapmak için kenar çubuğundan bir proje seçin. Oturumlar, git, notlar, yani her şey açık olan projeyi izler.
 
 ## Projeyi tanınır hale getirin
 
-Özel ad, renk veya ikon vermek için **Settings → Projects** bölümünü açın. OpenChamber bir ikonu otomatik bulmaya çalışır. Ayrıntı için [Project icons](/project-icons/) sayfasına bakın.
+Bir projeye özel ad, renk veya ikon vermek için **Ayarlar → Projeler** bölümünü açın. OpenChamber bir ikonu otomatik bulmaya çalışır; bkz. [Proje İkonları](/tr/project-icons/).
 
-> VS Code içinde OpenChamber her zaman açık olan klasörü tek proje olarak kullanır. Bu yüzden ekleyecek ya da geçiş yapacak bir şey yoktur. Projects ayar sayfası orada gizlidir.
+> VS Code içinde OpenChamber her zaman açık olan klasörü tek proje olarak kullanır, bu yüzden ekleyecek ya da geçiş yapacak bir şey yoktur. Projeler ayar sayfası orada gizlidir.
+
+## Oturumları klasörlerde gruplama
+
+Kenar çubuğunda bir oturuma sağ tıklayın ve onu bir klasöre koymak için **Klasöre taşı**'yı, yeni bir klasör oluşturmak için **Yeni klasör...** seçeneğini seçin. Bir klasör proje köküne veya tek bir worktree'ye aittir; klasör satırında onu yeniden adlandırma ve silme düğmeleri bulunur. Proje kökündeki bir klasör worktree'lerin tamamını da tutabilir: bir worktree'nin menüsünü açın ve **Klasöre taşı**'yı seçin. Bir klasörü silmek içindekileri korur; onlar projeye geri döner.
+
+Klasörler OpenChamber sunucusunda saklanır, bu yüzden aynı sunucuya bağlı her şey aynı klasörleri gösterir: o sunucuda oturum açmış başka bir bilgisayar, web uygulaması ve telefon. Birinde yapılan bir değişiklik diğerlerinde yeniden yüklemeye gerek kalmadan bir saniye içinde görünür. Her sunucunun kendi klasörleri vardır. Hangi klasörlerin daraltıldığı her cihazda ayrı tutulur.
+
+Telefon, içlerindeki worktree'ler dahil klasörleri gösterir ama onları değiştiremez. Oturumları masaüstünde veya web uygulamasında taşıyın.
+
+Bir cihaz, klasörleri her cihazda ayrı tutan bir sürümden güncellendikten sonra ilk kez bağlandığında, onun klasörleri sunucudakilere eklenir. Sunucuda aynı yerde aynı adda bir klasör zaten varsa, cihazın klasörü ona katılır ve oturumları da birlikte gelir; hiçbir şey kaybolmaz. Sunucunun zaten bir klasöre yerleştirdiği bir oturum sunucunun klasöründe kalır.
+
+Bir oturumu silmek onu klasöründen çıkarır, bir projeyi kapatmak ise klasörlerini kaldırır. VS Code'da klasörler eklentide kalır ve paylaşılmaz.
 
 ## Proje ortamı
 
@@ -36,13 +48,13 @@ Bir projenin araçları direnv, devenv ya da bir Nix shell'den geliyorsa Git hoo
 
 Komut proje klasöründe, bir worktree için de o worktree'nin kendi klasöründe çalışır. Son çalıştırmanın üzerinden birkaç dakika geçtiyse, commit yaptığınızda, terminal açtığınızda ya da bir eylem çalıştırdığınızda yeniden çalışır; **Yeniden çalıştır** onu hemen çalıştırır. Projenin yalnızca açık olması onu çalıştırmaz. Alanın altında son çalıştırmanın kaç değişken eklediğini ya da neden başarısız olduğunu görürsünüz. Başarısız bir çalıştırma hiçbir şey eklemez; Git ve terminal onsuz çalışmaya devam eder.
 
-Bu değişkenler, **Ayarlar → Genel → Ortam değişkenleri** içindekilere ek olarak Git'e, terminale ve proje eylemlerine gider ([Ortam değişkenleri](/tr/environment/#opencode-git-ve-terminal-için-değişkenler) sayfasına bakın). OpenCode tüm projelere tek bir süreçten hizmet verdiği için proje değişkenlerini almaz: aracının ihtiyaç duyduklarını genel listeye koyun.
+Bu değişkenler, **Ayarlar → Genel → Ortam değişkenleri** içindekilere ek olarak Git'e, terminale ve proje eylemlerine gider ([Ortam değişkenleri](/tr/environment/#opencode-git-ve-terminal-için-değişkenler) sayfasına bakın). OpenCode tüm projelere tek bir süreçten hizmet verdiği için proje değişkenlerini almaz: ajanın ihtiyaç duyduklarını genel listeye koyun.
 
 Komutu yalnızca siz belirlersiniz. Depodan okunmaz, bu yüzden klonlanmış bir depo OpenChamber'a hiçbir şey çalıştıramaz.
 
 ## İlgili
 
-- [Sohbetler](/tr/chats/) — hızlı sorular için projesiz oturumlar
-- [Project Notes, Todos & Plans](/notes-todos-plans/) — proje başına çalışma notları tutun
-- [Project Actions](/project-actions/) — sık çalıştırdığınız komutları kaydedin
-- [Context](/context/) — bir oturumun model belleğinin ne kadarını kullandığını görün
+- [Sohbetler](/tr/chats/): hızlı sorular için projesiz oturumlar
+- [Proje Notları, Yapılacaklar ve Planlar](/tr/notes-todos-plans/): proje başına çalışma notları tutun
+- [Proje Eylemleri](/tr/project-actions/): sık çalıştırdığınız komutları kaydedin
+- [Context](/tr/context/): bir oturumun modelin belleğinin ne kadarını kullandığını görün

@@ -442,7 +442,7 @@ Ontwerp een pagina met opt-in voor ongeveer 360px breed en voor aanraking. `read
 
 OpenChamber stuurt een nieuwe `ready` als een van deze waarden verandert, zoals bij draaien of als het toetsenbord verschijnt, dus lees het in `onReady` samen met het thema.
 
-De [UI-kit](/sdk/ui/) vergroot zijn bedieningselementen tot aanraakformaat bij `pointer: coarse`: lijstrijen en selectieopties minstens 44px hoog, knoppen en invoervelden 40px, kleine knoppen, triggers en tabbladen 36px. Invoervelden houden minstens 16px tekst, omdat iOS inzoomt op een kleiner veld met focus. De formaten schalen mee met de interfacegrootte van de gebruiker en bereiken uw extensie zodra u haar opnieuw bouwt met de huidige SDK.
+De [UI-kit](/nl/sdk/ui/) vergroot zijn bedieningselementen tot aanraakformaat bij `pointer: coarse`: lijstrijen en selectieopties minstens 44px hoog, knoppen en invoervelden 40px, kleine knoppen, triggers en tabbladen 36px. Invoervelden houden minstens 16px tekst, omdat iOS inzoomt op een kleiner veld met focus. De formaten schalen mee met de interfacegrootte van de gebruiker en bereiken uw extensie zodra u haar opnieuw bouwt met de huidige SDK.
 
 Op de telefoon opent een popover in het blad onderaan de app, op de breedte van het blad en met de gevraagde hoogte, tot de limiet van het blad. Hij blijft tot de gebruiker hem sluit, wat u ontvangt als `outside`. `mountPopoverAnchor` opent hem bij een tik met een vinger of pen, en die tik vervangt de eigen klik van het element: uw klikhandler draait er niet voor. Zet wat de klik deed in de popover als een aanraakgebruiker het nodig heeft. Een klik met muis of toetsenbord verandert niet. `API.md` in het SDK-pakket beschrijft de popover-aanroepen.
 

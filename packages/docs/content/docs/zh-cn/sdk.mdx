@@ -28,7 +28,7 @@ bunx openchamber-guest-bundle panel/main.ts panel/main.js
 
 打包命令依赖 Bun 运行。没有 Bun 时，可以用 esbuild 或其他打包器，并加上 `--format=iife --platform=browser`。
 
-一个完整可运行的扩展（全部三个文件）在[示例](/sdk/example/)页面。复制它，然后改成你自己的 API 和列表。
+一个完整可运行的扩展（全部三个文件）在[示例](/zh-cn/sdk/example/)页面。复制它，然后改成你自己的 API 和列表。
 
 在 `index.html` 中用普通的 `<script src="main.js"></script>` 引用 `main.js`。
 
@@ -93,11 +93,11 @@ OpenChamber 会读取清单，并弹出一个对话框列出扩展所请求的�
 
 `contributes.page: true` 将面板作为全屏页面，以单独一行加入侧边栏的页面分区。`{ "entry": "panel/page.html", "title": "Board" }` 使用独立 HTML 和可选标题。`true` 复用 `panel.entry`；带自己 `entry` 的页面不需要侧栏面板，扩展可以只有一个全屏页面。页面使用相同沙箱和权限。只有用户可以打开页面。重新加载、暂停、移除或切换服务器时会关闭页面。
 
-看板可以使用 `host.storage`，以及项目、worktree、会话列表和实时状态。`startSession` 可以选择其他项目而不关闭看板。详见 [Host API](/sdk/host/)。
+看板可以使用 `host.storage`，以及项目、worktree、会话列表和实时状态。`startSession` 可以选择其他项目而不关闭看板。详见 [Host API](/zh-cn/sdk/host/)。
 
 `contributes.integration` 可选。它会在 设置 → 集成 中添加一张卡片，用户在那里连接账户。见[账户与网络](#账户与网络)。
 
-`contributes.service` 可选。它声明一个由 OpenChamber 在扩展旁启动的本地进程，用于网页无法访问的东西，比如 Docker socket。该进程以用户的完整权限运行，且没有沙箱隔离，因此批准对话框会对此发出警告；只有当网页无法完成这项工作时才声明它。见包内文件 `GUEST_SERVICES.md`。 带有 `provides: ["browser"]` 的服务还可以替代智能体的浏览器：它在服务器上响应 `browser.*` 动作，因此智能体无需打开桌面应用即可浏览，用户在设置 → OpenChamber 工具中选择它。这样的服务不需要面板。服务还可以得知用户会话中发生的事。在它旁边声明 `contributes.sessionEvents`，OpenChamber 就会把每一轮完成或失败的对话，以及智能体请求的每个权限和提出的每个问题，从每个项目发送给服务，无需打开窗口。见[会话事件](/sdk/host/#会话事件)。带有 `provides: ["notifications"]` 的服务则在桌面端和手机之外，把用户的通知投递到 Slack、Matrix 或你自己的服务器。用户在设置 → 集成中连接账户，令牌保留在 OpenChamber 中。见[通知渠道](/sdk/host/#通知渠道)。 带有 `provides: ["tracker"]` 的服务是 Linear 旁边的工作项跟踪器，它的账户卡片在扩展账户下；见[跟踪器](/sdk/host/#跟踪器)。而带有 `provides: ["quota"]` 的服务则在内置提供商旁边报告用量，读取 OpenCode 为清单中列出的提供商保存的凭据；见[用量提供商](/sdk/host/#用量提供商)。服务还可以通过 `contributes.marks` 在侧边栏的行上放置小图标；见[侧边栏行上的标记](/sdk/host/#侧边栏行上的标记)。通过 `contributes.providerAccounts`，获批的服务可以列出并切换已保存的模型提供商账户，而无需接收凭据。见[提供商账户](/sdk/host/#提供商账户)。
+`contributes.service` 可选。它声明一个由 OpenChamber 在扩展旁启动的本地进程，用于网页无法访问的东西，比如 Docker socket。该进程以用户的完整权限运行，且没有沙箱隔离，因此批准对话框会对此发出警告；只有当网页无法完成这项工作时才声明它。见包内文件 `GUEST_SERVICES.md`。 带有 `provides: ["browser"]` 的服务还可以替代智能体的浏览器：它在服务器上响应 `browser.*` 动作，因此智能体无需打开桌面应用即可浏览，用户在设置 → OpenChamber 工具中选择它。这样的服务不需要面板。服务还可以得知用户会话中发生的事。在它旁边声明 `contributes.sessionEvents`，OpenChamber 就会把每一轮完成或失败的对话，以及智能体请求的每个权限和提出的每个问题，从每个项目发送给服务，无需打开窗口。见[会话事件](/zh-cn/sdk/host/#会话事件)。带有 `provides: ["notifications"]` 的服务则在桌面端和手机之外，把用户的通知投递到 Slack、Matrix 或你自己的服务器。用户在设置 → 集成中连接账户，令牌保留在 OpenChamber 中。见[通知渠道](/zh-cn/sdk/host/#通知渠道)。 带有 `provides: ["tracker"]` 的服务是 Linear 旁边的工作项跟踪器，它的账户卡片在扩展账户下；见[跟踪器](/zh-cn/sdk/host/#跟踪器)。而带有 `provides: ["quota"]` 的服务则在内置提供商旁边报告用量，读取 OpenCode 为清单中列出的提供商保存的凭据；见[用量提供商](/zh-cn/sdk/host/#用量提供商)。服务还可以通过 `contributes.marks` 在侧边栏的行上放置小图标；见[侧边栏行上的标记](/zh-cn/sdk/host/#侧边栏行上的标记)。通过 `contributes.providerAccounts`，获批的服务可以列出并切换已保存的模型提供商账户，而无需接收凭据。见[提供商账户](/zh-cn/sdk/host/#提供商账户)。
 
 ## 能力
 
@@ -110,7 +110,7 @@ OpenChamber 会读取清单，并弹出一个对话框列出扩展所请求的�
 | `files` | 读写打开项目中的文件（使用相对路径的 `readFile`、`writeFile`、`listDir`、`stat`） |
 | `model` | 使用用户的 Small Model 进行一次性文本生成（`generate`），不在任何会话中 |
 
-另有十四项会自动为你加上：声明了 `integration` 时加上 `network`，声明了 `service` 时加上 `service`，声明了 `filesystem` 模式时加上 `filesystem`，声明了 `origins` 时加上 `origins`，会话操作请求消息时加上 `conversation`（见[操作、命令和徽标](#操作命令和徽标)），`sessionEvents` 或 `sessionControl` 请求 `content` 时加上 `transcript`（见[会话事件](/sdk/host/#会话事件)），服务操作会话时加上 `sessionControl`（见[调用 OpenChamber](/sdk/host/#从服务调用-openchamber)），服务代用户回答智能体的权限请求和表单时加上 `sessionAnswers`（`sessionControl: { answers: true }`），补充智能体读取的内容时加上 `instructions`，声明了 `contributes.skills` 时加上 `skills`。`contributes.skills` 是包内的一个技能文件夹，扩展开启期间这些技能会提供给每个智能体。声明了 `contributes.opencodePlugin` 时加上 `opencodePlugin`（见下文），声明了 `contributes.links` 时加上 `links`（见[聊天消息中的链接](#聊天消息中的链接)）。声明了 `contributes.marks` 时加上 `marks`（见[侧边栏行上的标记](/sdk/host/#侧边栏行上的标记)）。声明 `contributes.providerAccounts` 时加上 `providerAccounts`。
+另有十四项会自动为你加上：声明了 `integration` 时加上 `network`，声明了 `service` 时加上 `service`，声明了 `filesystem` 模式时加上 `filesystem`，声明了 `origins` 时加上 `origins`，会话操作请求消息时加上 `conversation`（见[操作、命令和徽标](#操作命令和徽标)），`sessionEvents` 或 `sessionControl` 请求 `content` 时加上 `transcript`（见[会话事件](/zh-cn/sdk/host/#会话事件)），服务操作会话时加上 `sessionControl`（见[调用 OpenChamber](/zh-cn/sdk/host/#从服务调用-openchamber)），服务代用户回答智能体的权限请求和表单时加上 `sessionAnswers`（`sessionControl: { answers: true }`），补充智能体读取的内容时加上 `instructions`，声明了 `contributes.skills` 时加上 `skills`。`contributes.skills` 是包内的一个技能文件夹，扩展开启期间这些技能会提供给每个智能体。声明了 `contributes.opencodePlugin` 时加上 `opencodePlugin`（见下文），声明了 `contributes.links` 时加上 `links`（见[聊天消息中的链接](#聊天消息中的链接)）。声明了 `contributes.marks` 时加上 `marks`（见[侧边栏行上的标记](/zh-cn/sdk/host/#侧边栏行上的标记)）。声明 `contributes.providerAccounts` 时加上 `providerAccounts`。
 
 用户在安装扩展时会看到完整列表一次，然后批准或移除扩展。如果新版本请求更多权限，对话框会再次出现。调用需要用户尚未批准的能力时，会以 `NOT_GRANTED` 失败。
 
@@ -180,7 +180,7 @@ const { text } = await host.generate({
 
 用户会在批准对话框中看到它们，作为你的扩展可以发送和接收数据的地址；如果更新新增了源，需要再次批准。已批准的源对 `fetch`、图片、字体、样式和媒体开放，但永远不对脚本开放：代码必须随包一起提供。页面的源是 `null`，所以要读取 `fetch` 响应，服务器必须为该源允许 CORS。
 
-在[企业模式](/security/)下，带有 `origins`、`integration` 或 `service` 的扩展只能从管理员列出的 Git 仓库安装。如果你的扩展不需要它们也能工作，这些团队仍然可以安装它。要在这样的机器上开发扩展，请向管理员申请 `allowLocalExtensions`，这样就能从扩展所在的文件夹安装它。
+在[企业模式](/zh-cn/security/)下，带有 `origins`、`integration` 或 `service` 的扩展只能从管理员列出的 Git 仓库安装。如果你的扩展不需要它们也能工作，这些团队仍然可以安装它。要在这样的机器上开发扩展，请向管理员申请 `allowLocalExtensions`，这样就能从扩展所在的文件夹安装它。
 
 - `token`：用户在 设置 → 集成 的卡片上粘贴 API 令牌。`apiOrigin` 是 `request` 唯一可以调用的源。`account` 可选：一个 GET 路径和一个字段名，让卡片能显示已连接的是谁。`scheme` 决定令牌如何发送,见下表。请查看提供方的 API 文档,确认它期望哪种请求头。
 - `oauth`：用户粘贴 client id，由 OpenChamber 执行授权流程。需要 `authorizeUrl`、`tokenUrl` 和 `apiOrigin`。
@@ -228,7 +228,7 @@ const { entries } = await host.listDir(".");
 - `true` 复用 `panel.entry`。
 - `entry` 是你文件夹里单独的 HTML 页面。有了它就不需要 `panel.entry`，扩展可以只有这个分区，没有侧栏图标。
 - `title` 替换分区标题中的面板名称，最多 60 个字符。
-- `height` 是初始高度（像素），24 到 480，默认 120。内容尺寸变化时调用 [`host.setHeight()`](/sdk/host/)。
+- `height` 是初始高度（像素），24 到 480，默认 120。内容尺寸变化时调用 [`host.setHeight()`](/zh-cn/sdk/host/)。
 
 你的页面看到的 `ctx.surface` 是 `status`。只有在 Work Status 面板可见且你的分区展开时，OpenChamber 才会加载它；用户折叠分区时会卸载，所以不要在里面保存无法重建的状态。只有分区的扩展可以使用权限、服务、集成、文件和带自己 `entry` 的页面，但不能用 `page: true`、`attach`、`actions` 或 `commands`。分区会在网页版、桌面版以及手机的工作状态标签页中显示，在手机上无需开启，并使用手机的宽度。示例 `git-graph-status` 就是一个完整的分区。
 
@@ -442,7 +442,7 @@ host.onResolve(async ({ command, args }) => {
 
 其中任一值变化时，例如旋转屏幕或键盘弹出，OpenChamber 会发送新的 `ready`，所以请在 `onReady` 中和主题一起读取它。
 
-在 `pointer: coarse` 下，[UI 套件](/sdk/ui/)会把控件放大到触摸尺寸：列表行和选项至少 44px 高，按钮和输入框 40px，小按钮、触发器和标签页 36px。输入框保持至少 16px 的文字，因为 iOS 会放大较小的已聚焦输入框。这些尺寸随用户的界面大小缩放，你用当前 SDK 重新构建扩展后即可生效。
+在 `pointer: coarse` 下，[UI 套件](/zh-cn/sdk/ui/)会把控件放大到触摸尺寸：列表行和选项至少 44px 高，按钮和输入框 40px，小按钮、触发器和标签页 36px。输入框保持至少 16px 的文字，因为 iOS 会放大较小的已聚焦输入框。这些尺寸随用户的界面大小缩放，你用当前 SDK 重新构建扩展后即可生效。
 
 在手机上，弹出层会在应用的底部面板中打开，宽度为面板宽度，高度为你请求的高度，不超过面板的上限。它会一直保留到用户关闭，你会收到 `outside`。`mountPopoverAnchor` 在手指或触控笔轻点时打开它，这次轻点会取代元素自身的点击：你的点击处理函数不会因此运行。如果触摸用户需要，把点击原本做的事放进弹出层。鼠标或键盘点击不变。SDK 包中的 `API.md` 有弹出层相关调用。
 
@@ -463,11 +463,11 @@ host.onReady((ctx) => {
 
 `connectHost` 只在 OpenChamber 内部可用。作为普通文件打开时，每次调用都会以 `HOST_UNAVAILABLE` 拒绝。
 
-先用 `@openchamber/sdk/ui` 提供的构件搭建面板：按钮、输入框、下拉框、标签页、列表等，都采用应用的颜色和字体，让面板像是 OpenChamber 的一部分。只为套件没有的东西自己编写 HTML 和 CSS。见 [UI 套件](/sdk/ui/)。
+先用 `@openchamber/sdk/ui` 提供的构件搭建面板：按钮、输入框、下拉框、标签页、列表等，都采用应用的颜色和字体，让面板像是 OpenChamber 的一部分。只为套件没有的东西自己编写 HTML 和 CSS。见 [UI 套件](/zh-cn/sdk/ui/)。
 
 ## 相关页面
 
-- [扩展](/extensions/)介绍 SSH 安装和服务器 Git 身份选择
-- [Host API](/sdk/host/)：每个 `connectHost` 方法、其限制和错误码
-- [UI 套件](/sdk/ui/)：构件
-- [示例](/sdk/example/)：一个可直接复制的完整三文件扩展
+- [扩展](/zh-cn/extensions/)介绍 SSH 安装和服务器 Git 身份选择
+- [Host API](/zh-cn/sdk/host/)：每个 `connectHost` 方法、其限制和错误码
+- [UI 套件](/zh-cn/sdk/ui/)：构件
+- [示例](/zh-cn/sdk/example/)：一个可直接复制的完整三文件扩展

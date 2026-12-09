@@ -9,7 +9,7 @@ Un diff è ordinato per percorso dei file, che non è quasi mai l'ordine in cui 
 
 Spiega e ordina. Non giudica il tuo codice e non emette verdetti: a questo serve la [revisione](/it/git/).
 
-Aprilo dall'icona **Percorso guidato** nella barra dei pannelli, oppure dal pulsante **Percorso guidato con IA** nei pannelli Modifiche e Pull request. Entrambi aprono soltanto il pannello; non viene generato nulla finché non premi **Genera percorso guidato**.
+Aprilo dall'icona **Percorso guidato** nella barra dei pannelli, oppure dal pulsante **Percorso guidato** nei pannelli Modifiche e Pull request. Entrambi aprono soltanto il pannello; non viene generato nulla finché non premi **Genera percorso guidato**.
 
 ## Come è contrassegnata una tappa
 
@@ -23,7 +23,7 @@ Ogni tappa dice di cosa parla, lo spiega in una o due frasi e poi mostra esattam
 
 L'etichetta indica **dove concentrare l'attenzione**, non la qualità del codice. Una tappa non viene mai contrassegnata perché ci si è trovato qualcosa di sbagliato: il percorso guidato non riporta problemi, gravità né verdetti. Se vuoi che il codice venga giudicato, usa l'azione **Revisione** in [Flussi di lavoro Git](/it/git/).
 
-Gli unici contrassegni che segnalano un problema sono **Obsoleto** e **Non coperti**, ed entrambi riguardano il percorso guidato che non è più aggiornato, non il tuo codice: vedi sotto.
+Gli unici contrassegni che segnalano un problema sono **Obsoleto** e **Modifiche escluse dalla revisione**, ed entrambi riguardano il percorso guidato che non è più aggiornato, non il tuo codice: vedi sotto.
 
 ## Osservazioni
 
@@ -82,7 +82,7 @@ La generazione avviene sul server di OpenChamber, non nella scheda del browser. 
 Ogni tappa è ancorata al contenuto esatto del codice che descrive, così il pannello può dirti quando quel codice è cambiato:
 
 - **Passi obsoleti**: il codice descritto da una tappa è cambiato o non c'è più. Il percorso guidato resta visibile, contrassegnato, così puoi decidere se rigenerarlo.
-- **Non coperti**: modifiche del diff attuale che nessuna tappa descrive. Ci rientrano le modifiche fatte dopo la generazione, quelle che il percorso guidato ha giudicato di routine, e i lockfile e gli altri file generati, che vengono esclusi di proposito dall'input del modello. Sono tutte elencate alla fine, così nulla sparisce in silenzio. Un file escluso dal percorso guidato riporta una nota di una riga su cosa è cambiato, come "Traduzioni per le nuove stringhe".
+- **Modifiche escluse dalla revisione**: modifiche del diff attuale che nessuna tappa descrive. Ci rientrano le modifiche fatte dopo la generazione, quelle che il percorso guidato ha giudicato di routine, e i lockfile e gli altri file generati, che vengono esclusi di proposito dall'input del modello. Sono tutte elencate alla fine, così nulla sparisce in silenzio. Un file escluso dal percorso guidato riporta una nota di una riga su cosa è cambiato, come "Traduzioni per le nuove stringhe".
 
 Rigenerare significa riscrivere, non rattoppare: il percorso guidato precedente va al modello come contesto, così le parti corrette sopravvivono, e tutto viene riancorato al codice attuale. Rigenerare con un altro modello o in un'altra lingua riparte da zero, così ottieni la lettura propria di quel modello.
 

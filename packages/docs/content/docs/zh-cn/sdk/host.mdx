@@ -5,7 +5,7 @@ description: 扩展可以调用的每个 connectHost 方法、OpenChamber 推送
 
 # Host API
 
-当你需要准确了解 `connectHost` 的方法、限制和错误码时，使用本页。关于文件夹结构、清单和安装，请从[构建扩展](/sdk/)开始。
+当你需要准确了解 `connectHost` 的方法、限制和错误码时，使用本页。关于文件夹结构、清单和安装，请从[构建扩展](/zh-cn/sdk/)开始。
 
 ```ts
 import { connectHost, HostRequestError } from "@openchamber/sdk";
@@ -19,7 +19,7 @@ const host = connectHost();
 
 `onReady` 在第一份快照到达时触发，之后每当 OpenChamber 刷新快照时再次触发。
 
-它不是只执行一次的挂载回调。UI 挂载和订阅注册只做一次，之后更新主题和上下文，不要替换输入框或草稿。参见 [UI kit](/sdk/ui/) 中的防重复挂载示例。`onConnection` 等监听器会立即提供当前值，并可能在新快照中再次提供相同值。发起新请求前比较相关字段，并忽略已被新请求替代的旧响应。
+它不是只执行一次的挂载回调。UI 挂载和订阅注册只做一次，之后用新的快照更新主题和上下文，不要替换输入框或草稿。参见 [UI kit](/zh-cn/sdk/ui/) 中的防重复挂载示例。`onConnection` 等字段监听器会重放当前值，并可能随刷新后的快照再次收到它。发起新请求前比较你的数据所依赖的字段，并忽略已被新请求替代的旧响应。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -28,38 +28,39 @@ const host = connectHost();
 | `locale` | 应用的语言标签 |
 | `directory` | 当前项目目录，或 `null` |
 | `session` | `{ id, title, busy }` 或 `null`。没有标题时回退为会话 id。`busy` 是实时状态。会话有 `model` 和 `agent`（OpenCode 的 agent）时也会出现。 |
-| `surface` | 侧栏为 `panel`，附加窗口为 `dialog`，全屏为 `page`，Work Status 面板中为 `status`，Files 中的文件编辑器为 `file`，聊天的 UI 块中为 `block` |
-| `item` | 此界面因何而打开，或 `null`：用户点击的已附加条目（与你传给 `attach` 的字段相同，包括 `data`）、来自你声明的某个操作的消息（`kind: "message"`）或会话（`kind: "session"`）。你用 `contributes.links` 认领的链接会给出 `kind: "link"`，你的工具卡片上的打开按钮会给出 `kind: "tool"`。见[操作](/sdk/#操作命令和徽标)。 |
+| `surface` | 侧栏为 `panel`，附加窗口为 `dialog`，全屏为 `page`，工作状态面板中为 `status`，Files 中的文件编辑器为 `file`，聊天的 UI 块中为 `block` |
+| `item` | 此界面因何而打开，或 `null`：用户点击的已附加条目（与你传给 `attach` 的字段相同，包括 `data`）、来自你声明的某个操作的消息（`kind: "message"`）或会话（`kind: "session"`）。你用 `contributes.links` 认领的链接会给出 `kind: "link"`，你的工具卡片上的打开按钮会给出 `kind: "tool"`。见[操作](/zh-cn/sdk/#操作命令和徽标)。 |
 | `connection` | 你的集成的 `{ connected, account }` |
 | `settings` | 你在 `integration.settings` 中声明的字段的值 |
-| `device` | `{ formFactor, pointer, insets, keyboard }`：`phone`、`tablet` 或 `desktop`；`coarse` 或 `fine`；以 px 为单位的安全区域边距；屏幕键盘遮挡的 px。值变化时（例如旋转或键盘）会再次发送。较旧的宿主不包含它。见[在手机上](/sdk/#在手机上)。 |
+| `device` | `{ formFactor, pointer, insets, keyboard }`：`phone`、`tablet` 或 `desktop`；`coarse` 或 `fine`；以 px 为单位的安全区域边距；屏幕键盘遮挡的 px。值变化时（例如旋转或键盘）会再次发送。较旧的宿主不包含它。见[在手机上](/zh-cn/sdk/#在手机上)。 |
 
 访问令牌永远不会出现在这里，也不会出现在 `request` 的结果中。
 
-`ready.session` 和 `onSession` 还提供可选的 `context` 与 `tokens` 字段。`context: { tokens, limit } | null` 表示最近一次助手步骤后的上下文窗口占用量；如果不知道模型的窗口上限，`limit` 为 `null`。上下文压缩后，`context` 会保持 `null`，直到下一次测量。`tokens: { prompt, output, reasoning, cacheRead, cacheWrite, cacheHitPercent } | null` 包含会话累计的 token 用量。`prompt` 包括未缓存的输入以及缓存读写；没有提示词 token 时 `cacheHitPercent` 为 `null`。尚无测量数据时两个字段均为 `null`；旧版主机会省略这些字段。更新通过 `onSession` 推送。
+`ready.session` 和 `onSession` 还提供可选的 `context` 与 `tokens` 字段。`context: { tokens, limit } | null` 表示最近一次助手步骤后的上下文窗口占用量；如果不知道模型的窗口上限，`limit` 为 `null`。上下文压缩后，`context` 会保持 `null`，直到下一次测量到的回复。`tokens: { prompt, output, reasoning, cacheRead, cacheWrite, cacheHitPercent } | null` 包含会话累计的 token 用量。`prompt` 包括未缓存的输入以及缓存读写；没有提示词 token 时 `cacheHitPercent` 为 `null`。尚无测量数据时两个字段均为 `null`；旧版宿主会省略这些字段。更新通过 `onSession` 推送。
 
 `onDirectory`、`onSession`、`onSessionLifecycle`、`onConnection`、`onSettings` 和 `onItem` 在你较晚订阅时会重放最新值，之后随变化持续触发。
 
-`theme.tokens` 包含 `primaryText`、`successText`、`warningText`、`errorText` 和 `infoText`。这些必填字段提供宿主计算的文字颜色，用于中性背景和 UI kit 的浅色控件，而非实心彩色填充。`applyHostReady` 会在每次快照中应用这些值。CSS 变量见 [UI kit](/sdk/ui/)。
+`theme.tokens` 包含 `primaryText`、`successText`、`warningText`、`errorText` 和 `infoText`。这些必填字段提供宿主计算的文字颜色，用于中性背景和 UI kit 的浅色控件，而非实心彩色填充。`applyHostReady` 会在每次快照中应用这些值。CSS 变量见 [UI kit](/zh-cn/sdk/ui/)。
 
 ## 方法
 
 | 调用 | 作用 |
 | --- | --- |
 | `toast({ kind, message })` | 在应用中显示提示消息。`kind` 为 `info`、`success` 或 `error`。 |
-| `openUrl(url)` | 在用户的浏览器中打开 URL |
-| `openSurface(surfaceId, options?)` | 打开面板。`openSurface("notes", { tab: "todos" })` 的 `tab` 可在项目知识中选择 `notes`、`todos` 或 `plans`。`openSurface("plugin:<id>", { item })` 使用清单中的扩展 ID，并通过 `onItem` 将 `GuestItem` 传给你自己的扩展面板。面板已打开或位于独立窗口时，这两个选项也会生效。在手机上打开扩展面板需要在清单中设置 `panel.mobile`。旧版宿主会忽略 `options`。如果扩展依赖 `{ tab }` 或 `{ item }`，请将清单中 `engines.openchamber` 的最低版本设为 `2.8.3`，即 2.8.2 之后首个支持该功能的版本；这样 2.8.2 会拒绝该扩展。 请使用首个支持版本或更高版本的 SDK 构建接收面板，以便它确认收到条目。在手机上，调用会切换到目标所在的标签页。如果这次切换卸载了发起调用的框架（例如工作状态中的某个部分），目标仍会打开，但调用方无法再收到结果。 |
+| `openUrl(url)` | 在聊天消息中同一链接会打开的地方打开 URL。打开项目且用户的「在 OpenChamber 中打开 Issue 和拉取请求」设置开启时，来自 GitHub、GitLab 或其他代码托管平台的 issue 或 pull request 链接会在聊天旁的「跟踪」中打开，在手机上则在「Issue 和 PR」看板中打开。在桌面应用中，本地地址会在聊天旁的浏览器面板中打开。 |
+| `openSurface(surfaceId, options?)` | 打开内置面板或你自己的扩展面板，可选地打开到某个[目标](#面板目标) |
 | `writeClipboard(text)` | 复制文本。1 到 32000 个字符。 |
 | `compose({ text, mode? })` | 把文本放进聊天框但不发送。`mode` 为 `append`（默认）或 `replace`。去除首尾空白后 1 到 16000 个字符。 |
 | `attach({ ... })` | 在聊天框上放一个标签，和 GitHub、Linear 条目落在同一位置。同一时间只能有一个标签。 |
 | `startSession({ ... })` | 创建一个附加了该条目的会话。返回 `{ sessionId, sent }`。需要 `sessions` 能力。 |
 | `prompt({ text, send? })` | 写入当前会话，或在当前会话中发送。返回 `{ sent }`。发送需要 `prompt` 能力。 |
-| `sessionLink({ ... })` | 把条目附加到当前会话，而不创建新会话 |
+| `sessionLink({ ..., sessionId? })` | 给已有会话添加一个链接 |
+| `sessionUnlink({ url, sessionId? })` | 移除此扩展添加的链接 |
 | `close()` | 关闭附加窗口。在侧栏中无效果。 |
 | `oauthStart()` | 打开提供方的授权页面；对于 `host: { provider: "linear" }` 集成，打开 Linear 的授权页面 |
 | `oauthDisconnect()` | 忘记已存储的令牌，或断开 Linear 连接 |
 | `request({ method, path, query?, body? })` | 调用你的集成的 `apiOrigin`，并附上用户的令牌 |
-| `serviceRequest({ method, path, query?, body? })` | 调用你的扩展的本地服务（见 `GUEST_SERVICES.md`） |
+| `serviceRequest({ method, path, query?, body? })` | 调用你的扩展的本地服务（见 `GUEST_SERVICES.md`）；`bytes` 和 `responseType: "bytes"` 用于传输文件 |
 | `serviceStatus()` | `stopped`、`starting`、`ready` 或 `failed` |
 | `readFile(path)` | 读取文本文件。返回 `{ content }`。 |
 | `writeFile(path, content)` | 原子地写入文本文件，并创建父文件夹。返回 `{ written: true }`。 |
@@ -71,13 +72,30 @@ const host = connectHost();
 | `openCommit(sha)` | 在当前项目的该提交上打开 Diff 视图。`sha` 为 7 到 64 个十六进制字符；OpenChamber 自己读取提交。 |
 | `openWalkthrough({ base })` | 在当前项目的「当前分支」上打开导读，与 `base` 比较：`main`、`origin/main` 或完整 ref。base 会成为该分支选定的基准；用户仍可修改，并自己点击「生成导读」。仓库中没有的 base 会以 `NOT_FOUND` 拒绝，不做任何改变。手机、Mini Chat 和 VS Code 上为 `UNSUPPORTED`。 |
 | `pickModel({ current })` | 显示 OpenChamber 自己的模型选择器，并以 `{ providerID, modelID }` 返回用户选中的模型；用户关闭选择器时返回 `null` |
-| `setHeight(px)` | 设置你的 Work Status 分区的高度。OpenChamber 会把它限制在 24 到 480 像素之间；更高的内容在你的页面内滚动。其他位置会忽略它。 |
+| `setHeight(px)` | 设置你在工作状态中的分区的高度。OpenChamber 会把它限制在 24 到 480 像素之间；更高的内容在你的页面内滚动。其他位置会忽略它。 |
 | `onFileOpen(listener)` | 文件编辑器：获取要编辑的文件，`{ path, name, readOnly }`，外加 `encoding: "text"` 与 `content`，或 `encoding: "binary"` 与 `bytes`。同时让你页面中的 Cmd/Ctrl+S 能够保存。 |
 | `onFileSnapshot(handler)` | 文件编辑器：返回 `{ content, version }`（二进制编辑器则返回 `{ bytes, version }`），即编辑后的完整文件。OpenChamber 在保存时以及切换到源码视图或全屏之前调用它。 |
 | `onFileSaved(listener)` | 文件编辑器：带该 `version` 的快照已写入磁盘。用 `reportFileChange` 回应。 |
 | `reportFileChange({ dirty, edited })` | 文件编辑器：告诉 OpenChamber 是否有未保存的更改，以及文档是否刚刚发生变化 |
 | `requestFileSave()` | 文件编辑器：立即保存，与 Cmd/Ctrl+S 相同 |
 | `reportFileUnsupported()` | 文件编辑器：此文件无法在这里打开，改为显示其源码 |
+
+## 面板目标
+
+```ts
+await host.openSurface("notes", { tab: "todos" });
+await host.openSurface("plugin:tasks-demo", { item: { kind: "link", identifier: "DEMO-12" } });
+```
+
+`notes` 打开项目知识。`tab` 选择 `notes`、`todos` 或 `plans`，即使面板已经打开也会生效。这个选择在各项目之间共享，应用重新加载后重置。
+
+`plugin:<id>` 使用你的扩展在清单中的 ID。面板通过 `onItem` 收到 `GuestItem`，与点击条目标签时一样，面板已经打开时也是如此。在手机上，清单必须为扩展的工作区标签页设置 `panel.mobile`。
+
+请使用首个支持版本或更高版本的 SDK 构建接收面板，以便它确认收到条目。在手机上，打开目标会切换到它所在的工作区标签页。如果这次切换卸载了发起调用的框架（例如工作状态中的某个分区），目标仍会打开，但调用方无法收到结果。
+
+上下文面板分离出去时，这两个选项在主窗口中同样有效。省略 `options` 会打开面板而不改变其选择或条目。无效的目标，或发给其他扩展的条目，会以 `HOST_REJECTED` 拒绝。在这里无法打开的面板（例如在 Mini Chat 中）会以 `UNSUPPORTED` 拒绝。
+
+目标功能随 2.8.2 之后的首个版本发布；2.8.2 及更早的宿主会忽略 `options`。如果你的扩展依赖 `{ tab }` 或 `{ item }`，请把清单中 `engines.openchamber` 的最低版本设为 `2.8.3`，这样 2.8.2 会拒绝该扩展。
 
 ## attach、startSession 和 sessionLink
 
@@ -115,11 +133,15 @@ await host.startSession({
 
 `providerId` 是你的面板 id；无论如何 OpenChamber 都会用你的 id 覆盖它。`id` 是你自己为条目定义的标识符。`kind` 为 `issue`（默认）或 `pull`。`text` 是给模型的可选上下文，去除首尾空白后 1 到 16000 个字符。`data` 是你自定义的可选 JSON（状态、评论，任何内容），序列化后最多 16000 个字符。OpenChamber 会把它和标签一起保存，并在用户点击标签时通过 `ctx.item` 原样交还；它永远不会到达模型。
 
-`startSession` 接受 `projectId`，无需切换当前项目。省略 `worktree` 表示目标目录，`true` 创建自动命名的工作树，`{ kind: "existing", directory }` 选择已知工作树，`{ kind: "new", name?, baseBranch? }` 指定新工作树名称和基准分支。名称同时用于分支。`navigation` 默认为 `"preserve"`；`"open"` 打开新聊天。首条消息的模型、代理和变体在创建开始时确定。
+`startSession` 接受 `projectId`，无需切换当前项目。省略 `worktree` 表示使用目标目录，`true` 创建自动生成的工作树，`{ kind: "existing", directory }` 选择已知工作树，`{ kind: "new", name?, baseBranch? }` 创建指定名称的新工作树。名称同时用作分支名和工作树名。`navigation` 默认为 `"preserve"`；用 `"open"` 选中新聊天。首条消息的模型、agent 和变体在创建开始时确定。
 
-结果包含 `sessionId`、`directory`、`sent`、`linked` 及可选 `worktree`。`sent` 为 `sent`、`no-model`、`skipped` 或 `failed`；`linked: false` 表示条目保存失败。准备或会话创建失败后若保留了工作树，返回 `sessionId: null` 和 `failure: "bootstrap-failed" | "session-create-failed"`。重试前请检查结果。最多等待180秒；超时不代表已回滚创建。
+结果包含 `sessionId`、`directory`、`sent`、`linked` 及可选的 `worktree`。`sent` 为 `sent`、`no-model`、`skipped` 或 `failed`；`linked: false` 表示条目没有保存到创建的会话上。准备或会话创建失败后若留下了工作树，会返回 `sessionId: null` 和 `failure: "bootstrap-failed" | "session-create-failed"`，以及它的目录和工作树。重试前请检查这个结果。调用最多等待 180 秒；超时并不代表创建已回滚。
 
-`sessionLink` 把条目附加到当前打开的会话。没有项目或没有会话时是 `NO_SESSION` 错误。
+`sessionLink` 接受与 `attach` 相同的条目字段。两个链接调用都使用框架当前的会话，除非你传入 `sessionId`。显式指定的目标必须在框架所在的项目中。已归档的会话和该项目工作树中的会话都是有效目标。两个调用都不会打开目标会话。
+
+`sessionUnlink` 接受传给 `sessionLink` 或 `startSession` 的 URL。链接一个已经存在的 URL 不会让你的扩展获得它的所有权。你的扩展在较旧的 OpenChamber 上链接的条目，会被 `sessionLink` 刷新（标题和 `data` 会保存），但仍然没有所有者，因此 `sessionUnlink` 无法移除它。目标不存在或在项目之外，或者你的扩展不拥有匹配的链接时，调用以 `NOT_FOUND` 拒绝。调用进行期间会话被移到其他项目时同样返回 `NOT_FOUND`，并且不做任何改变。
+
+`ready.features.sessionLinks` 说明的是显示你的框架的应用支持什么，而不是它背后的 OpenChamber 服务器。没有这个标志时，`sessionUnlink` 和带 `sessionId` 的 `sessionLink` 会以 `UNSUPPORTED` 拒绝。应用比服务器新时，标志已设置，但服务器早于这些调用：不带 `sessionId` 的 `sessionLink` 仍然可用，而 `sessionUnlink` 和带 `sessionId` 的 `sessionLink` 会以 `HOST_REJECTED` 拒绝，不做任何改变。
 
 客户端在发送任何内容之前应用的限制：
 
@@ -148,17 +170,82 @@ host.onSessionLifecycle((event) => {
 
 `onSessionLifecycle` 告诉你会话正在做什么。`phase` 在模型工作时为 `started`，在会话转为空闲时为 `completed`，出现意外状态时为 `failure`。较晚注册的监听器会立即收到当前阶段。
 
-## 项目、实时会话和存储
+## 项目、工作树和实时会话
 
-`listProjects()`、`listWorktrees(projectId)`、`listSessions(projectId)` 使用已有 `sessions` 权限读取共享状态，不会每次遍历 Git，也不暴露对话内容。项目包含 ID、名称和目录；工作树包含分支和可用状态。会话包含时间戳、父会话、工作树，以及仅属于此扩展的附加条目。包括已知的归档会话。
+这些方法使用已有的 `sessions` 权限和应用的共享存储。它们不会为每个请求运行 Git 扫描，也不会暴露对话内容。
 
-`await onProjects(listener)`、`await onWorktrees(projectId, listener)`、`await onSessions(projectId, listener)` 返回取消订阅函数。请处理注册失败。先发送初始快照，再发送更新。每个 iframe 最多32个订阅；`dispose()`、关闭、暂停、移除和切换服务器都会清理订阅。`state` 为 `loading`、`ready` 或 `error`，会话另有按目录的 `coverage`。失败保留已有数据，只有 `ready` 表示完整结果，包括真正的空列表。
+```ts
+const projects = await host.listProjects();
+const projectId = projects.projects[0]?.id;
+if (projectId) {
+  const worktrees = await host.listWorktrees(projectId);
+  const sessions = await host.listSessions(projectId);
+  const stop = await host.onSessions(projectId, (snapshot) => {
+    renderSessions(snapshot.sessions, snapshot.state);
+  });
+  // Call stop() when this view closes.
+}
+```
 
-`activity` 为 `unknown`、`idle`、`running`、`retrying`、`waiting-permission` 或 `waiting-question`。`outcome` 为观测到的 `completed`、`failed` 或 `null`，仅在内存中保留最多2,000个会话，不从历史推断。错误后的 idle 保留失败结果直到下次运行。这不代表任务完成。会话位于侧边栏的进行中区块时，`inWork` 为 `true`；用户关闭进行中时始终为 `false`；旧版主机不提供该字段。最后一轮结束后、还没有人打开该会话时，`unread` 为 `true`，即侧边栏显示的标记；它在重启后依然保留，并在所有设备上一起清除。`openSession(sessionId)` 显式打开聊天。
+`onProjects(listener)` 和 `onWorktrees(projectId, listener)` 的用法相同。等待注册完成以捕获权限错误；结果是一个取消订阅函数。每个订阅先发送初始快照，再发送变化。`dispose()` 释放所有订阅。宿主每个框架最多允许 32 个订阅，并在卸载、暂停、移除或切换服务器时清理它们。
 
-`tool` 是 `activity` 为 `running` 时会话正在处理的内容：正在进行的工具调用，或在代理思考其结果时最后结束的那次调用。字段：`name` 是 OpenCode 中的名称（`read`、`edit`、`bash`），`target` 是调用指向的文件或文件夹，相对于会话的 `directory`（位于其外时只给名称），未指向任何路径时为 `null`。Shell 命令的文本绝不会出现在这里。`context` 表示会话最近一步之后上下文窗口的占用：`tokens` 是其中的 token 数，`limit` 是模型的窗口大小，主机不知道时为 `null`。`tool` 在会话未运行时为 `null`；`context` 在主机看到第一步之前、以及压缩后到下一步测量之前为 `null`。旧版主机不提供这两个字段。
+快照带有 `state: "loading" | "ready" | "error"`。loading 和 error 可能保留数据；只有 ready 表示完整的结果，包括真正的空列表。会话快照包含按目录的 `coverage` 和已知的归档会话。项目提供 ID、名称和目录；工作树提供目录、名称、分支和可用状态。会话包含所属的项目、目录和工作树，时间戳，父会话 ID，以及此扩展附加的条目 ID 和数据。
 
-`host.storage.get(key)`、`set(key, value)`、`delete(key)`、`keys()` 无需额外权限即可在连接的服务器保存扩展自己的 JSON。缺少的键返回 `undefined`，保存的 null 仍为 null。键长1到128字符，每个值最多64 KiB UTF-8，整个空间最多2 MiB及2,000个键。项目专属数据可将项目 ID 加入键名。写入串行且原子化，失败保留已有数据。更新或重新安装扩展会保留存储，卸载扩展会删除存储。
+会话的 `activity` 为 `unknown`、`idle`、`running`、`retrying`、`waiting-permission` 或 `waiting-question`。`outcome` 是观测到的一轮 `completed` 或 `failed`，或 `null`。它不从历史推断，仅在内存中保留最多 2,000 个观测到的会话。出错后的 idle 会保留失败结果，直到下一次运行开始。idle 和 completed 都不代表你的任务已完成。会话位于侧边栏的「进行中」区块时，`inWork` 为 `true`；用户关闭「进行中」时始终为 `false`；旧版宿主不提供该字段。最后一轮结束后、还没有人打开该会话时，`unread` 为 `true`，即侧边栏显示的标记；它在重启后依然保留，并在所有设备上一起清除。用 `host.openSession(sessionId)` 从卡片显式切换到它的聊天，用 `host.openSession(sessionId, { messageId })` 跳到其中的某条消息。缺少 `ready.features.openSessionAnchor` 时，宿主较旧，会忽略锚点；找不到该消息时，聊天会打开到末尾，与没有锚点时一样。
+
+`tool` 是 `activity` 为 `running` 时会话正在处理的内容：正在进行的工具调用，或在 agent 思考其结果时最后结束的那次调用。`name` 是 OpenCode 中的名称（`read`、`edit`、`bash`），`target` 是调用指向的文件或文件夹，相对于会话的 `directory`（位于其外时只给名称），未指向任何路径时为 `null`。Shell 命令的文本绝不会出现在这里。`context` 表示会话最近一步之后上下文窗口的占用：`tokens` 是其中的 token 数，`limit` 是模型的窗口大小，宿主不知道时为 `null`。`tool` 在会话未运行时为 `null`；`context` 在宿主看到第一步之前、以及压缩后到下一步测量窗口之前为 `null`。旧版宿主不提供这两个字段。可选的 `tokens` 字段包含会话累计用量，结构与 `ready.session.tokens` 相同；在会话报告非零用量之前为 `null`。
+
+## 后台 Shell
+
+有了 `shells` 能力，就可以查看在后台运行的 Shell 命令，范围可以是一个会话及其子智能体、一个已注册的项目，或所有会话。OpenChamber 从本地存储中回答，不发生网络读取。
+
+| 调用 | 作用 |
+| --- | --- |
+| `onRunningShells(scope, listener)` | 订阅范围内的 Shell 命令：`{ kind: 'session', sessionId }` 覆盖该会话及其子智能体，`{ kind: 'project', projectId }` 覆盖一个已注册项目，`{ kind: 'global' }` 覆盖所有会话。你会收到正在运行的命令（最早的在前，每条带有 `background` 标志），以及已结束的命令。返回一个取消订阅函数。 |
+| `readShellOutput(shellId, { cursor?, tailBytes? })` | 读取正在运行或已结束命令的一页输出。不带 `cursor` 时，从末尾往前 `tailBytes`（最多 65536）处开始。返回 `{ output, cursor, skipped }`。 |
+| `stopShell(shellId)` | 先给 agent 发送停止说明，再移除该命令。 |
+
+快照是 `{ kind: "shells", scope, shells, ended }`，`scope` 回显订阅的范围。每个正在运行的 Shell 是 `{ id, sessionID, command, startedAt, background }`，最多 200 个，最早的在前。对于本轮不等待的作业，`background` 为 `true`。
+
+`ended` 列出 OpenChamber 看到结束的命令，按结束时间最早的在前，最多 200 个，保留最新的。每条额外带有 `status`、`endedAt`，命令以退出码结束时还有 `exit`。状态为 `exited`、`timeout`、被信号 `killed`、被用户 `stopped`，或在重新连接期间结束时为 `unknown`。OpenChamber 只把这个列表保存在内存中。应用重新加载后它为空，所以请把你的面板显示的内容保存在扩展存储中。
+
+OpenCode 为每个目录保留最近 25 个已结束命令的输出。被停止的命令会立即丢失输出。读取 OpenChamber 从未见过的 Shell，或 OpenCode 已不再保留的输出，返回 `NOT_FOUND`。停止一个没有在运行的 Shell 同样如此。未批准的 `shells` 能力返回 `NOT_GRANTED`。
+
+## 项目知识
+
+在 `contributes.capabilities` 中声明 `knowledge`。批准对话框显示：「查看你添加的每个项目的项目知识中的计划和待办事项，包括个人计划，并打开计划。笔记和代理记忆仍为私密内容。无法更改任何内容。」使用 `listProjects()` 返回的 `projectId`。绝对文件路径和 Chats 的知识根目录同样保持私密。
+
+| 方法 | 结果 |
+| --- | --- |
+| `listKnowledge(projectId, options?)` | 一份快照，最多包含 200 条计划和 200 条待办事项。传入 `plansOffset` 或 `todosOffset` 读取后续页 |
+| `onKnowledge(projectId, listener)` | 第一页以及该快照的变化。等待注册完成以获得取消订阅函数。与其他订阅共享每个框架 32 个的上限 |
+| `readKnowledgePlan(projectId, planId)` | `{ id, title, body }`。超过 800,000 字节的计划文件仍可能出现在列表中。读取或打开它时返回 `FILE_TOO_LARGE` |
+| `openKnowledgePlan(projectId, planId)` | 在笔记中显示指定计划。该项目必须已经是笔记为该框架显示的项目。只打开标签页请用 `openSurface('notes', { tab: 'plans' })` |
+
+偏移量是从 0 开始的非负安全整数，按每个列表的当前顺序计算。两次请求之间的变化可能让条目位置移动。翻页时关注 `onKnowledge` 并比较 `plansTotal` 和 `todosTotal`。这两个总数统计分页之前可用的条目。只有快照为 ready、包含两份完整列表且共享计划文件夹没有错误时，`complete` 才是 `true`。
+
+列表会等待一次新的读取。`loading` 表示订阅的首次加载。刷新已加载的数据时保持 `ready`。`error` 可能保留之前的数据。通过文件工具修改计划后，步骤计数可能要等到下一次项目知识变化、窗口获得焦点或重新连接时才会更新。
+
+直接从共享文件夹列出的计划，其 ID 包含文件名，例如 `shared:roadmap.md`。计划的 `sessionId` 是计划上次发送到的会话，或 `null`。
+
+没有批准时调用返回 `NOT_GRANTED`。项目未注册、计划不存在或文件缺失时返回 `NOT_FOUND`。打开另一个已注册项目中的计划返回 `HOST_REJECTED`；请先打开该项目中的一个会话。没有目录时打开返回 `NO_DIRECTORY`。Electron Mini Chat 支持读取，但打开计划时返回 `UNSUPPORTED`。VS Code 不加载扩展。
+
+## 麦克风
+
+有了 `microphone` 能力，`openMicrophone()` 会把用户的麦克风以 `MediaStream` 的形式交给你的面板。你的框架无法自己调用 `getUserMedia`，因为浏览器会拒绝沙箱化框架的这类请求，所以由 OpenChamber 采集音频并把它传进来。
+
+```ts
+button.addEventListener("click", async () => {
+  const microphone = await host.openMicrophone();
+  peer.addTrack(microphone.stream.getAudioTracks()[0], microphone.stream);
+  microphone.onEnded((reason) => showEnded(reason));
+  hangUp.onclick = () => microphone.close();
+});
+```
+
+请在框架内的点击中打开它：音频只能由用户的操作启动。先在 `onReady` 中检查 `features.microphone`；较旧的宿主和隐藏的后台框架会返回 `UNSUPPORTED`。每个框架同时只能打开一个麦克风，打开期间的第二次调用返回 `HOST_REJECTED`。被用户或系统拒绝时为 `DENIED`，没有输入设备时为 `NOT_FOUND`，能力未获批准时为 `NOT_GRANTED`。
+
+`close()` 停止采集并结束音轨。`onEnded` 告诉你 OpenChamber 何时自行停止了它：用户撤回能力或暂停扩展时为 `revoked`，设备消失时为 `device-lost`。重新加载或移除框架也会停止它。音频流为单声道，开启回声消除、降噪和自动增益。
 
 ## 模型选择器
 
@@ -169,22 +256,18 @@ const model = await host.pickModel({ current: saved });
 if (model) save(model.providerID, model.modelID);
 ```
 
-用户关闭选择器时，调用返回 `null`。调用最多等待用户 24 小时。`current` 把你已有的模型标记为已选。请在框架内的点击中调用它；没有点击时调用会得到 `HOST_REJECTED`。请先在 `onReady` 中检查 `features.modelPicker`；较旧的 OpenChamber 会返回 `UNSUPPORTED`。同一时间只能打开一个选择器，打开期间的第二次调用会得到 `HOST_REJECTED`。
+用户关闭选择器时，调用返回 `null`；调用最多等待用户 24 小时。`current` 把你已有的模型标记为已选。请在框架内的点击中调用它；没有点击时调用会得到 `HOST_REJECTED`。请先在 `onReady` 中检查 `features.modelPicker`；较旧的 OpenChamber 会返回 `UNSUPPORTED`。同一时间只能打开一个选择器，打开期间的第二次调用会得到 `HOST_REJECTED`。
 
-## 项目知识
+## 扩展的持久数据
 
-在 `contributes.capabilities` 中声明 `knowledge`。获得批准后，扩展可以读取已注册项目的计划和待办事项，包括个人计划。用 `listProjects()` 获取项目 ID。笔记、代理记忆、绝对文件路径以及 Chats 的知识仍为私密内容。此权限不允许修改数据。
+```ts
+await host.storage.set("board", { columns: ["Todo", "Review"] });
+const board = await host.storage.get("board");
+const keys = await host.storage.keys();
+await host.storage.delete("board");
+```
 
-- `listKnowledge(projectId, options?)` 等待读取最新数据，最多返回 200 条计划和 200 条待办事项。`plansOffset` 和 `todosOffset` 必须是非负安全整数。`loading` 表示首次加载。刷新时保持 `ready`，`error` 可能保留旧数据。
-- `onKnowledge(projectId, listener)` 发送第一页和该页的后续变化。等待订阅完成并保存取消函数。每个框架最多共有 32 个订阅。
-- `readKnowledgePlan(projectId, planId)` 返回 `{ id, title, body }`。超过 800,000 字节的计划文件仍可能出现在列表中。读取或打开时返回 `FILE_TOO_LARGE`。
-- `openKnowledgePlan(projectId, planId)` 在笔记中显示指定计划。`openSurface('notes', { tab: 'plans' })` 只打开标签页。如果笔记显示的是其他项目，先打开目标项目的会话 (`HOST_REJECTED`)。没有目录时返回 `NO_DIRECTORY`。Electron Mini Chat 支持读取，打开计划时返回 `UNSUPPORTED`。VS Code 不加载扩展。
-
-偏移量从 0 开始，按当前列表顺序计算。两次请求之间发生变化时，条目位置可能改变。翻页时关注 `onKnowledge` 并比较 `plansTotal` 和 `todosTotal`，它们表示分页前可用的条目数。只有状态为 `ready`、两份列表均完整且共享计划文件夹没有错误时，`complete` 才是 `true`。
-
-没有授权时返回 `NOT_GRANTED`。项目未注册、计划不存在或文件缺失时返回 `NOT_FOUND`。代理通过文件工具修改计划后，步骤进度可能要等到下次项目知识变更、窗口重新获得焦点或重新连接时才会更新。
-
-直接从共享文件夹列出的计划，其 ID 包含文件名，例如 `shared:roadmap.md`。`sessionId` 是计划上次发送到的会话 ID；未发送时为 `null`。
+不需要额外权限。存储属于连接的服务器上的这个扩展，在重新加载、更新和重新安装后保留，卸载时删除。`get` 对不存在的键返回 `undefined`；保存的 JSON null 仍为 null。键长 1 到 128 个字符。每个序列化后的 JSON 值最多 64 KiB UTF-8，整个命名空间最多 2 MiB 或 2,000 个键。项目专属数据请在键中加入项目 ID。写入是串行且原子的；失败时保留已有数据。
 
 ## request
 
@@ -219,18 +302,33 @@ const result = await host.serviceRequest({ method: "GET", path: "/containers" })
 
 `path` 遵循与 `request` 相同的规则。声明本地服务会把 `service` 加入用户在安装时批准的能力；在批准之前，每次 `serviceRequest` 都是 `NO_SERVICE`。完整约定见包内文件 `GUEST_SERVICES.md`。
 
+### 一次调用传输文件
+
+要把文件发给你的服务，用 `bytes`（一个 `Uint8Array`）代替 `body`。要取回文件，传 `responseType: "bytes"`，并从结果中读取 `bytes`。
+
+```ts
+const zip = new Uint8Array(await file.arrayBuffer());
+await host.serviceRequest({ method: "PUT", path: "/sessions/import", bytes: zip });
+
+const { bytes } = await host.serviceRequest({ method: "GET", path: "/sessions/export", responseType: "bytes" });
+```
+
+服务以原始请求体接收这些字节，`Content-Type` 为 `application/octet-stream`，它的回答原样返回。每个方向最多传输 64 MiB（`GUEST_SERVICE_BYTES_MAX`）：`bytes` 超出时为 `FILE_TOO_LARGE`，回答超出时为 `RESPONSE_TOO_LARGE`。带字节的调用最多等待 300 秒。`bytes` 不能与 `body` 或 `GET` 一起使用。
+
+先在 `onReady` 中检查 `features.serviceBytes`。没有它的 OpenChamber 只能传输文本，调用会以 `UNSUPPORTED` 拒绝。
+
 ## 会话事件
 
-你的页面只在会话打开时知道它的存在。你的服务可以知道更多。在 `contributes.service` 旁边声明 `contributes.sessionEvents`，OpenChamber 就会把你列出的事件从每个项目发送给服务，无论是否打开了窗口。
+你的页面只在会话打开时知道它的存在。你的服务可以知道更多：在 `contributes.service` 旁边声明 `contributes.sessionEvents`，OpenChamber 就会把你列出的事件从每个项目发送给服务，无论是否打开了窗口。
 
 ```json
 "service": { "entry": "service/main.js", "runtime": "host" },
 "sessionEvents": { "events": ["turn-finished", "question-asked"], "content": true }
 ```
 
-事件有 `turn-started`、`session-created`、`session-archived`、`session-deleted`、`turn-finished`、`turn-failed`、`permission-asked` 和 `question-asked`。`turn-finished` 表示智能体已经完成并且不再等待任何东西，没有运行中的子智能体，没有未答复的权限或问题，也没有目标步骤。用户停止的一轮对话不发送任何事件。批准扩展就是订阅，对话框会在服务那一行下方列出这些事件。没有 `content` 时服务只收到标识符，即会话、它的项目目录和用户附加到它的条目。设为 `"content": true` 时，清单还会请求一项权限，用户会看到它单独占一行，**在后台读取代理所说的内容**。此时每个事件都带有智能体的最终回答、问题的字段或权限的详情。
+事件有 `turn-started`、`session-created`、`session-archived`、`session-deleted`、`turn-finished`（智能体已经完成并且不再等待任何东西：没有运行中的子智能体，没有未答复的权限或问题，也没有目标步骤）、`turn-failed`、`permission-asked` 和 `question-asked`。用户停止的一轮不发送任何事件。批准扩展就是订阅，对话框会在服务那一行下方列出这些事件。没有 `content` 时服务只收到标识符：会话、它的项目目录和用户关联到它的条目。设为 `"content": true` 时，清单还会请求一项权限，用户会看到它单独占一行，**在后台读取代理所说的内容**，此时每个事件都带有智能体的最终回答、问题的字段或权限的详情。
 
-每个事件以一次带服务 bearer 令牌的 `POST /session-events` 到达。用 `readSessionEventRequest` 读取并回答 `{ "ok": true }`。
+每个事件以一次带服务 bearer 令牌的 `POST /session-events` 到达。用 `readSessionEventRequest` 读取并回答 `{ "ok": true }`：
 
 ```ts
 import { SESSION_EVENTS_PATH, readSessionEventRequest } from "@openchamber/sdk";
@@ -247,7 +345,7 @@ if (url.pathname === SESSION_EVENTS_PATH) {
 }
 ```
 
-每个项目的事件都会发送。把 `event.project.directory` 与你自己的设置比较，其余的回答 `{ "ok": true }` 即可。投递至多一次、按顺序进行，一次只发一个请求。回答失败会让你的事件被丢弃 30 秒，OpenChamber 或你的服务停机期间的事件不会重放。服务不需要面板来做这件事。示例 `session-events-log` 把每个事件记录到一个文件中。
+每个项目的事件都会发送；把 `event.project.directory` 与你自己的设置比较，其余的回答 `{ "ok": true }` 即可。投递至多一次、按顺序进行，一次只发一个请求；回答失败会让你的事件被丢弃 30 秒，OpenChamber 或你的服务停机期间的事件不会重放。服务不需要面板来做这件事。示例 `session-events-log` 把每个事件记录到一个文件中。
 
 ## 从服务调用 OpenChamber
 
@@ -335,7 +433,7 @@ await host.setMark({ sessionId }, null);
 host.onBlock(({ args }) => draw(args.key));
 ```
 
-从根元素上的 `ResizeObserver` 调用 `host.setHeight(px)`。iframe 填满自己的框且没有内边距，所以请自行添加。每个扩展最多 4 个组件，因为每个签名都是每个会话要读取的文本。
+从根元素上的 `ResizeObserver` 调用 `host.setHeight(px)`。框架填满自己的框且没有内边距，所以请自行添加。每个扩展最多 4 个组件，因为每个签名都是每个会话要读取的文本。
 
 块可以回答智能体，就像块里的按钮那样。在点击时调用 `host.answerBlock(text)`：智能体收到文本并开始下一轮。每个块只能回答一次，重新加载后 `block.answered` 仍保留这个回答，这时请把块绘制为已回答状态。
 
@@ -350,7 +448,7 @@ button.onclick = () => host.answerBlock('Close this ticket');
 
 ## 通知渠道
 
-服务可以在桌面端和手机之外投递用户的通知。声明 `provides: ["notifications"]`，并在 `contributes.notifications` 中描述这个渠道。
+服务可以在桌面端和手机之外投递用户的通知：声明 `provides: ["notifications"]`，并在 `contributes.notifications` 中描述这个渠道。
 
 ```json
 "service": { "entry": "service/main.js", "runtime": "host", "provides": ["notifications"] },
@@ -361,9 +459,9 @@ button.onclick = () => host.answerBlock('Close this ticket');
 }
 ```
 
-OpenChamber 根据这段描述在设置 → 集成中为该渠道绘制一张账户卡片，并保管账户。用户在那里连接账户，令牌保留在 OpenChamber 中，你的服务永远看不到它。账户连接后，OpenChamber 会发给手机的每条通知也会发给你的服务，遵循用户自己的通知设置，并且只在没有窗口可见时发送，除非用户选择了始终接收通知。暂停扩展即可停止。
+OpenChamber 根据这段描述在设置 → 集成中为该渠道绘制一张账户卡片，并保管账户：用户在那里连接账户，令牌保留在 OpenChamber 中，你的服务永远看不到它。账户连接后，OpenChamber 会发给手机的每条通知也会发给你的服务，遵循用户自己的通知开关，并且只在没有窗口可见时发送，除非用户选择了始终接收通知。暂停扩展即可停止。
 
-OpenChamber 把三种调用转发到 `POST /notifications`。`auth.probe` 问这个服务器是否是你投递的目标，`auth.verify` 问这个令牌属于谁，`notify` 送来一条通知。每种都用 `readNotificationsProviderRequest` 读取，并且只通过出站助手访问渠道的服务器。助手把你的请求连同调用的句柄一起发给 OpenChamber，OpenChamber 加上令牌，并把请求限制在该账户的服务器上。
+OpenChamber 把三种调用转发到 `POST /notifications`：`auth.probe`（这个服务器是否是你投递的目标）、`auth.verify`（这个令牌属于谁）和 `notify`（一条通知）。每种都用 `readNotificationsProviderRequest` 读取，并且只通过出站助手访问渠道的服务器。助手把你的请求连同调用的句柄一起发给 OpenChamber，OpenChamber 加上令牌，并把请求限制在该账户的服务器上。
 
 ```ts
 import { NOTIFICATIONS_PROVIDER_PATH, createNotificationsOutbound, readNotificationsProviderRequest } from "@openchamber/sdk";
@@ -387,11 +485,11 @@ if (url.pathname === NOTIFICATIONS_PROVIDER_PATH) {
 }
 ```
 
-哪个项目发到哪个房间或频道由你的扩展自己决定。通知携带 `directory` 和 `sessionName`。在企业模式下它只携带通用标题，和手机一样。示例 `notification-webhook` 是一个完整的渠道，并带有一个可以用来试验的接收端。
+哪个项目发到哪个房间或频道由你的扩展自己决定：通知携带 `directory` 和 `sessionName`。在企业模式下它只携带通用标题，和手机一样。示例 `notification-webhook` 是一个完整的渠道，并带有一个可以用来试验的接收端。
 
 ## 跟踪器
 
-服务可以成为 Linear 旁边的工作项跟踪器。声明 `provides: ["tracker"]`，并在 `contributes.tracker` 中描述这个跟踪器。OpenChamber 随后会在跟踪器出现的所有地方把它列在 Linear 旁边，仅凭清单即可，在服务运行之前就已生效。
+服务可以成为 Linear 旁边的工作项跟踪器：声明 `provides: ["tracker"]`，并在 `contributes.tracker` 中描述这个跟踪器。OpenChamber 随后会在跟踪器出现的所有地方把它列在 Linear 旁边，仅凭清单即可，在服务运行之前就已生效。
 
 ```json
 "service": { "entry": "service/main.js", "runtime": "host", "provides": ["tracker"] },
@@ -407,9 +505,9 @@ if (url.pathname === NOTIFICATIONS_PROVIDER_PATH) {
 }
 ```
 
-用户在 扩展账户 下该跟踪器的卡片上连接账户：令牌，或者在你声明了 `auth.oauth` 时在浏览器中登录（OpenChamber 用用户输入的 client id 完成登录并保管令牌）。你的服务永远看不到凭据。`urls.item` 是条目地址的模板，`{id}` 代表标识符（当它出现在查询参数中时也可以写成 `?name={id}`）；OpenChamber 会编译这些模板，让粘贴的链接变成关联条目。`identifier` 说明键的形式：`key-number`（`PROJ-42`）、`number` 或 `short-code`。
+用户在「扩展账户」下该跟踪器的卡片上连接账户：令牌，或者在你声明了 `auth.oauth` 时在浏览器中登录（OpenChamber 用用户输入的 client id 完成登录并保管令牌）。你的服务永远看不到这些凭据。如果你的服务已经有自己的登录，例如用户交给你的面板的令牌或 CLI 登录，请声明 `auth.login: { kind: "service", hint }`：卡片会显示你的服务报告的账户，服务没有报告账户时显示 `hint`，OpenChamber 不为它保存任何东西。`urls.item` 是条目地址的模板，`{id}` 代表标识符（当它出现在查询参数中时也可以写成 `?name={id}`）；OpenChamber 会编译这些模板，让粘贴的链接变成关联条目。`identifier` 说明键的形式：`key-number`（`PROJ-42`）、`number` 或 `short-code`。
 
-OpenChamber 把九种调用转发到 `POST /tracker`：`auth.probe` 和 `auth.verify`，读取调用 `items.list`、`items.get`、`items.liveSummaries`、`states.list` 和 `containers.list`，以及写入调用 `items.updateState` 和 `comments.create`。每种都用 `readTrackerProviderRequest` 读取，以中性的条目形式应答，并且只通过出站助手访问跟踪器的服务器。助手把你的请求连同调用的句柄一起发给 OpenChamber，OpenChamber 加上凭据，并把请求限制在该账户的服务器上。读取调用的句柄只能发送 `GET`。
+OpenChamber 把十种调用转发到 `POST /tracker`：`auth.probe`、`auth.verify` 和 `auth.status`（仅在声明 `auth.login` 时发送），读取调用 `items.list`、`items.get`、`items.liveSummaries`、`states.list` 和 `containers.list`，以及写入调用 `items.updateState` 和 `comments.create`。每种都用 `readTrackerProviderRequest` 读取，以中性的条目形式应答，并且只通过出站助手访问跟踪器的服务器。助手把你的请求连同调用的句柄一起发给 OpenChamber，OpenChamber 加上凭据，并把请求限制在该账户的服务器上。读取调用的句柄只能发送 `GET`。使用你的服务自己的登录发起的调用，得到的句柄会被出站助手拒绝：请用你自己的凭据访问服务器。
 
 ```ts
 import { TRACKER_PROVIDER_PATH, createTrackerOutbound, readTrackerProviderRequest } from "@openchamber/sdk";
@@ -463,7 +561,7 @@ if (url.pathname === QUOTA_PROVIDER_PATH) {
 
 ## 文件
 
-相对路径位于打开的项目中，需要 `files` 能力。以 `/` 或 `~/` 开头的路径必须匹配已声明的 `contributes.filesystem` 模式，需要 `filesystem` 能力。规则见[构建扩展](/sdk/#文件)。
+相对路径位于打开的项目中，需要 `files` 能力。以 `/` 或 `~/` 开头的路径必须匹配已声明的 `contributes.filesystem` 模式，需要 `filesystem` 能力。规则见[构建扩展](/zh-cn/sdk/#文件)。
 
 ```ts
 const { content } = await host.readFile("package.json");
@@ -480,7 +578,18 @@ const info = await host.stat("~/.config/opencode/opencode.json");
 const { text } = await host.generate({ prompt: notes, system: "Summarize in one sentence." });
 ```
 
-`prompt` 在修剪后为 1 到 64,000 个字符，`system` 最多 8,000 个字符，`maxOutputTokens` 为 1 到 4,000。内容不会进入会话，也不保留历史记录；扩展永远不能选择模型。调用最多等待 90 秒。没有可用的 Small Model 是 `NO_MODEL`；模型出错是 `MODEL_FAILED`。见[生成文本](/sdk/#生成文本)。
+`prompt` 在去除首尾空白后为 1 到 64,000 个字符，`system` 最多 8,000 个字符，`maxOutputTokens` 为 1 到 4,000。内容不会进入会话，也不保留历史记录；扩展永远不能选择模型。调用最多等待 960 秒。没有可用的 Small Model 是 `NO_MODEL`；模型出错是 `MODEL_FAILED`。见[生成文本](/zh-cn/sdk/#生成文本)。
+
+用户可能在答案到达之前关闭你的面板或切换到其他项目。生成仍会完成，应用会把答案保留给同一窗口中、同一界面和同一项目上你的下一个面板。注册 `onLateGenerateResult` 在那里接收它：
+
+```ts
+host.onLateGenerateResult((late) => {
+  if (late.ok) showSummary(late.request.prompt, late.result.text);
+  else showError(late.error);
+});
+```
+
+`late.request` 是已关闭的面板发送的内容，你可以据此判断它回答的是哪个请求。每个答案只送达一次。应用保留答案一小时，每个扩展最多 8 个，扩展被禁用或移除时丢弃。整个应用重新加载或另一个窗口会从空开始。不保留迟到答案的应用不会设置 `ready.features.lateGenerateResults`，也永远不会调用该监听器。
 
 ## 错误码
 
@@ -494,21 +603,21 @@ const { text } = await host.generate({ prompt: notes, system: "Summarize in one 
 | `DISCONNECTED` | 你的集成没有令牌或 Linear 连接 |
 | `BAD_PATH` | `path` 格式错误，或试图离开允许的源 |
 | `NO_INTEGRATION` | 清单中没有 `integration` |
-| `NO_SESSION` | 没有打开的会话时调用了 `prompt` 或 `sessionLink` |
+| `NO_SESSION` | 没有打开的会话时调用了 `prompt`，或链接调用既没有目标也没有打开的会话 |
 | `SESSION_BUSY` | 会话忙碌时调用了 `prompt({ send: true })` |
 | `DISABLED` | 用户在 设置 → 扩展 中暂停了该扩展 |
 | `NO_SERVICE` | 未声明本地服务、未批准或未运行 |
 | `NOT_GRANTED` | 用户尚未批准此调用所需的能力 |
 | `SERVICE_FAILED` | 本地服务崩溃或从未就绪 |
-| `NO_DIRECTORY` | 在没有打开项目的情况下使用了相对文件路径，或在没有打开项目时调用 `openCommit` |
+| `NO_DIRECTORY` | 在没有打开项目的情况下使用了相对文件路径，没有打开项目时调用 `openCommit`，或在打开任何聊天或项目之前调用 `openSurface` |
 | `NOT_FOUND` | 对不存在的文件调用 `readFile`，或对项目中不存在的提交调用 `openCommit` |
-| `FILE_TOO_LARGE` | 读取或写入时文件内容超出限制 |
+| `FILE_TOO_LARGE` | 读取或写入时文件内容超出限制，或 `serviceRequest` 的 `bytes` 超过 64 MiB |
 | `DENIED` | 操作系统拒绝了该文件操作 |
 | `NO_MODEL` | 没有可用的 Small Model 时调用 `generate` |
 | `MODEL_FAILED` | Small Model 返回了错误 |
-| `UNSUPPORTED` | 这个 OpenChamber 无法执行该调用，例如在没有 Diff 视图的地方调用 `openCommit` |
+| `UNSUPPORTED` | 这个 OpenChamber 无法执行该调用，例如在没有 Diff 视图的地方调用 `openCommit`，或对无法在那里打开的界面调用 `openSurface` |
 
 ## 相关页面
 
-- [构建扩展](/sdk/)：文件夹、清单、安装和能力
-- [UI 套件](/sdk/ui/)：按钮、输入框、列表和其他构件
+- [构建扩展](/zh-cn/sdk/)：文件夹、清单、安装和能力
+- [UI kit](/zh-cn/sdk/ui/)：按钮、输入框、列表和其他构件

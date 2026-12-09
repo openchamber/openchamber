@@ -12,15 +12,16 @@ Una tarea programada ejecuta un prompt por ti según una programación; por ejem
 1. Abre el diálogo de tareas programadas desde la barra lateral de sesiones.
 2. Añade una tarea y dale un nombre.
 3. Elige cuándo se ejecuta:
-   - **diaria** — a una o varias horas cada día
+   - **diario** — a una o varias horas cada día
    - **semanal** — en los días de la semana y horas elegidos
    - **una vez** — una sola fecha y hora
-4. Define qué hace: el prompt a enviar, y el proveedor, modelo y agente a usar. El prompt puede ser un comando de barra, como `/review`.
+   - **cron** — una expresión cron cualquiera
+4. Define qué hace: el prompt a enviar, y el proveedor, modelo y agente a usar. El prompt puede ser un comando con barra, como `/review`.
 5. Guarda y asegúrate de que la tarea esté habilitada.
 
-Puedes ejecutar cualquier tarea de inmediato con **run now** para comprobar que hace lo que esperas.
+Puedes ejecutar cualquier tarea de inmediato con **Ejecutar ahora** para comprobar que hace lo que esperas.
 
-Marca **Ejecutar como objetivo** para que la ejecución persiga su prompt hasta completarlo en lugar de detenerse tras una respuesta — consulta [Objetivos de sesión](/session-goals/).
+Marca **Ejecutar como objetivo** para que la ejecución persiga su prompt hasta completarlo en lugar de detenerse tras una respuesta — consulta [Objetivos de sesión](/es/session-goals/).
 
 ## Ejecutar solo cuando hay algo que hacer
 
@@ -45,6 +46,49 @@ Este comando imprime una línea por cada issue abierto con la etiqueta `bug`, y 
 - **Ejecutar ahora** también comprueba el comando, así que muestra lo que haría la próxima ejecución programada.
 - Cuando el prompt es un comando con barra, el comando solo decide si la tarea se ejecuta. Su salida no se añade.
 
+## Loops: tareas programadas como archivos Markdown
+
+Un **loop** es una tarea programada definida como un archivo Markdown portátil que puedes subir a tu repositorio. Pon un archivo en `.agents/loops/` y abre la lista de tareas programadas para sincronizarlo; no hace falta reiniciar el servidor:
+
+```markdown
+---
+name: daily-digest
+schedule: "0 9 * * *"
+enabled: true
+model: anthropic/claude-sonnet-4-5
+agent: plan
+timezone: Europe/Kyiv
+---
+Summarize repository changes since yesterday and post the digest.
+```
+
+### Dónde viven los archivos
+
+- **Ámbito de proyecto**: `.agents/loops/*.md` en el directorio del proyecto o en cualquier directorio superior hasta la raíz del worktree de git.
+- **Ámbito de usuario**: `~/.agents/loops/*.md` se aplica a todos los proyectos que abras.
+
+Si un loop de proyecto y uno de usuario comparten nombre, gana el de proyecto.
+
+### Campos
+
+| Campo | Significado |
+|---|---|
+| `name` | Nombre de la tarea (obligatorio, máximo 80 caracteres). |
+| `schedule` | Expresión cron (obligatoria); los archivos de loop solo admiten cron. |
+| `enabled` | Pon `true` para que se ejecute. Los loops están **desactivados por defecto**, así que subir un archivo nunca pone en marcha una tarea por sí solo. Un loop que vino con un repositorio también espera a que lo actives en Tareas programadas en tu equipo, y otra vez después de un cambio en su programación, su modelo o su prompt. Los loops de `~/.agents/loops` se ejecutan solo con `true`. |
+| `model` | `provider/model` (obligatorio), p. ej. `anthropic/claude-sonnet-4-5`. |
+| `agent` | Agente que se usa (opcional). |
+| `timezone` | Zona horaria IANA (opcional; por defecto, la zona del servidor). |
+| `check` | Comando de shell para **Ejecutar solo si** (opcional). Un loop que vino con un repositorio solo lo ejecuta después de que hayas activado el loop en tu equipo, y un cambio en el comando vuelve a necesitar tu aprobación. |
+| cuerpo | El prompt que se ejecuta (obligatorio). Puede ser un comando con barra, como `/review src/`. |
+
+### Cómo se comportan los loops
+
+- El **archivo manda** mientras existe. **Editar** lo abre en el editor de archivos integrado, el interruptor de activación actualiza su frontmatter, y eliminar la tarea elimina el archivo Markdown tras confirmarlo. **Ejecutar ahora** sigue disponible.
+- El estado de ejecución (última ejecución, siguiente ejecución, estado) vive en la configuración del proyecto y nunca se escribe de vuelta en el archivo Markdown.
+- Cambiar el campo `name` renombra la tarea sin crear otra. Si un archivo de loop deja de analizarse temporalmente (a mitad de una edición, un conflicto de fusión), su tarea se conserva con la última definición válida hasta que se arregle el archivo.
+- Las programaciones `daily`/`weekly`/`once` y los ajustes de objetivo siguen siendo solo de la interfaz; los archivos de loop siempre son cron.
+
 ## Cómo se ve el éxito
 
 Después de una ejecución, la tarea muestra cuándo se ejecutó por última vez, si tuvo éxito y un enlace a la sesión que creó. Si una ejecución falla, el error también se muestra ahí. Una ejecución que **Ejecutar solo si** omitió aparece como **Omitido** con el motivo.
@@ -55,4 +99,4 @@ Las tareas solo se disparan mientras el servidor de OpenChamber está en funcion
 
 ## Relacionado
 
-- [Entrada del chat](/es/chat-input/) — reutiliza un comando de barra como prompt
+- [Entrada del chat](/es/chat-input/) — reutiliza un comando con barra como prompt

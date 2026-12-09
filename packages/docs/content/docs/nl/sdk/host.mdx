@@ -32,7 +32,7 @@ Het is geen eenmalige callback voor het opbouwen van de interface. Bouw uw UI en
 | `item` | waarvoor de weergave werd geopend, of `null`: het aangeklikte gekoppelde item met dezelfde velden als bij `attach`, inclusief `data`, een bericht met `kind: "message"` of een sessie met `kind: "session"` uit een opgegeven actie. Een link die u met `contributes.links` claimt geeft `kind: "link"`, en de openknop van een van uw toolkaarten geeft `kind: "tool"`. Zie [Acties](/nl/sdk/#acties-opdrachten-en-de-badge). |
 | `connection` | `{ connected, account }` voor uw integratie |
 | `settings` | waarden van de velden uit `integration.settings` |
-| `device` | `{ formFactor, pointer, insets, keyboard }`: `phone`, `tablet` of `desktop`; `coarse` of `fine`; de marges van de veilige zone in px; de px die het schermtoetsenbord bedekt. Wordt opnieuw gestuurd als er iets verandert, zoals bij draaien of het toetsenbord. Oudere hosts laten het weg. Zie [Op de telefoon](/sdk/#op-de-telefoon). |
+| `device` | `{ formFactor, pointer, insets, keyboard }`: `phone`, `tablet` of `desktop`; `coarse` of `fine`; de marges van de veilige zone in px; de px die het schermtoetsenbord bedekt. Wordt opnieuw gestuurd als er iets verandert, zoals bij draaien of het toetsenbord. Oudere hosts laten het weg. Zie [Op de telefoon](/nl/sdk/#op-de-telefoon). |
 
 Toegangstokens verschijnen hier nooit, ook niet in een `request`-resultaat.
 
@@ -47,19 +47,20 @@ Toegangstokens verschijnen hier nooit, ook niet in een `request`-resultaat.
 | Aanroep | Werking |
 | --- | --- |
 | `toast({ kind, message })` | toont een melding in de app; `kind` is `info`, `success` of `error` |
-| `openUrl(url)` | opent een URL in de browser van de gebruiker |
-| `openSurface(surfaceId, options?)` | opent een paneel. Met `openSurface("notes", { tab: "todos" })` kiest u `notes`, `todos` of `plans` in de projectkennis. `openSurface("plugin:<id>", { item })` gebruikt de extensie-ID uit het manifest en levert een `GuestItem` aan uw eigen paneel via `onItem`. Beide opties werken ook als het paneel al openstaat of in een apart venster staat. Op een telefoon heeft uw paneel `panel.mobile` nodig in het manifest. Oudere hosts negeren `options`. Als uw extensie op `{ tab }` of `{ item }` rekent, zet het minimum voor `engines.openchamber` in het manifest dan op `2.8.3`, de eerste release na 2.8.2 met bestemmingen; 2.8.2 weigert de extensie dan. Bouw het ontvangende paneel met de SDK van de eerste ondersteunde release of nieuwer, zodat het de ontvangst kan bevestigen. Op een telefoon schakelt de aanroep naar het tabblad van de bestemming. Als die wissel het aanroepende frame verwijdert, zoals een sectie in Werkstatus, opent de bestemming toch, maar kan de aanroeper het resultaat niet meer ontvangen. |
+| `openUrl(url)` | opent een URL op dezelfde plek waar dezelfde link in een chatbericht opent. Met een geopend project opent een link naar een issue of pull request van GitHub, GitLab of een andere forge in de Tracker naast de chat, of op de telefoon op het bord Issues en PR’s, zolang de instelling Issues en pull requests openen in OpenChamber aanstaat. In de desktopapp opent een lokaal adres in het browserpaneel naast de chat. |
+| `openSurface(surfaceId, options?)` | opent een ingebouwd paneel of het paneel van uw eigen extensie, eventueel op een [bestemming](#paneelbestemmingen) |
 | `writeClipboard(text)` | kopieert tekst, van 1 tot 32000 tekens |
 | `compose({ text, mode? })` | plaatst tekst in het chatveld zonder te versturen; `mode` is standaard `append`, of `replace`; 1 tot 16000 tekens na trimmen |
 | `attach({ ... })` | koppelt een item aan het chatveld, op dezelfde plek als GitHub- en Linear-items; maximaal één tegelijk |
 | `startSession({ ... })` | maakt een sessie met het item gekoppeld; geeft `{ sessionId, sent }` terug en vereist `sessions` |
 | `prompt({ text, send? })` | schrijft of verstuurt tekst in de huidige sessie; geeft `{ sent }` terug; versturen vereist `prompt` |
-| `sessionLink({ ... })` | koppelt een item aan de huidige sessie zonder een nieuwe te maken |
+| `sessionLink({ ..., sessionId? })` | voegt een link toe aan een bestaande sessie |
+| `sessionUnlink({ url, sessionId? })` | verwijdert een link die deze extensie heeft toegevoegd |
 | `close()` | sluit het bijlagevenster; doet niets in de balk |
 | `oauthStart()` | opent de autorisatiepagina van de provider, of van Linear bij `host: { provider: "linear" }` |
 | `oauthDisconnect()` | wist het opgeslagen token of de Linear-verbinding |
 | `request({ method, path, query?, body? })` | roept `apiOrigin` van uw integratie aan met het gebruikerstoken |
-| `serviceRequest({ method, path, query?, body? })` | roept de lokale service van de extensie aan; zie `GUEST_SERVICES.md` |
+| `serviceRequest({ method, path, query?, body? })` | roept de lokale service van de extensie aan (zie `GUEST_SERVICES.md`); `bytes` en `responseType: "bytes"` verplaatsen een bestand |
 | `serviceStatus()` | geeft `stopped`, `starting`, `ready` of `failed` |
 | `readFile(path)` | leest een tekstbestand en geeft `{ content }` terug |
 | `writeFile(path, content)` | schrijft een tekstbestand atomair, maakt bovenliggende mappen en geeft `{ written: true }` terug |
@@ -78,6 +79,23 @@ Toegangstokens verschijnen hier nooit, ook niet in een `request`-resultaat.
 | `reportFileChange({ dirty, edited })` | voor editors: meldt of er niet-opgeslagen wijzigingen zijn en of het document zojuist veranderde |
 | `requestFileSave()` | voor editors: slaat direct op, net als Cmd/Ctrl+S |
 | `reportFileUnsupported()` | voor editors: geeft aan dat het bestand hier niet kan worden geopend; toon de bron |
+
+## Paneelbestemmingen
+
+```ts
+await host.openSurface("notes", { tab: "todos" });
+await host.openSurface("plugin:tasks-demo", { item: { kind: "link", identifier: "DEMO-12" } });
+```
+
+`notes` opent Projectkennis. `tab` kiest `notes`, `todos` of `plans`, ook als het paneel al openstaat. De keuze geldt voor alle projecten en wordt teruggezet als de app herlaadt.
+
+Gebruik `plugin:<id>` met de manifest-ID van uw extensie. Het paneel ontvangt het `GuestItem` via `onItem`, net als bij een klik op een gekoppeld item, ook als het paneel al openstaat. Op de telefoon moet het manifest `panel.mobile` instellen voor het werkruimtetabblad van de extensie.
+
+Bouw het ontvangende paneel met de SDK van de ondersteunende release of nieuwer, zodat het de ontvangst van het item kan bevestigen. Op de telefoon schakelt het openen van een bestemming naar het bijbehorende werkruimtetabblad. Als die wissel het aanroepende frame verwijdert, zoals bij een onderdeel in Werkstatus, opent de bestemming toch, maar kan de aanroeper het resultaat niet ontvangen.
+
+Beide opties werken ook vanuit het hoofdvenster als het contextpaneel is losgemaakt. Laat `options` weg om het paneel te openen zonder de keuze of het item te wijzigen. Een ongeldige bestemming of een item voor een andere extensie wordt geweigerd met `HOST_REJECTED`. Een paneel dat hier niet kan openen, zoals in Mini Chat, wordt geweigerd met `UNSUPPORTED`.
+
+Bestemmingen zitten in de eerste release na 2.8.2; 2.8.2 en oudere hosts negeren `options`. Als uw extensie op `{ tab }` of `{ item }` rekent, zet dan het minimum voor `engines.openchamber` in het manifest op `2.8.3`, zodat 2.8.2 de extensie weigert.
 
 ## attach, startSession en sessionLink
 
@@ -119,7 +137,11 @@ await host.startSession({
 
 Het resultaat bevat `sessionId`, `directory`, `sent`, `linked` en eventueel `worktree`. `sent` is `sent`, `no-model`, `skipped` of `failed`. `linked: false` betekent dat het item niet op de aangemaakte sessie is opgeslagen. Blijft na een mislukte inrichting of sessieaanmaak een worktree achter, dan krijgt u `sessionId: null`, `failure: "bootstrap-failed" | "session-create-failed"` en de map/worktree terug. Controleer dit voordat u opnieuw probeert. De aanroep wacht maximaal 180 seconden. Een time-out betekent niet dat het aanmaken is teruggedraaid.
 
-`sessionLink` koppelt het item aan de nu geopende sessie. Zonder project of sessie geeft dit `NO_SESSION`.
+`sessionLink` accepteert dezelfde itemvelden als `attach`. Beide linkaanroepen gebruiken de huidige sessie van het frame, tenzij u een `sessionId` meegeeft. Een expliciet doel moet in het project van het frame liggen. Gearchiveerde sessies en sessies in de worktrees van dat project zijn geldige doelen. Geen van beide aanroepen opent de doelsessie.
+
+`sessionUnlink` accepteert de URL die aan `sessionLink` of `startSession` is meegegeven. Een URL koppelen die al bestaat, maakt uw extensie er geen eigenaar van. Een item dat uw extensie op een oudere OpenChamber koppelde, wordt door `sessionLink` bijgewerkt (titel en `data` worden opgeslagen) maar blijft zonder eigenaar, dus `sessionUnlink` kan het niet verwijderen. De aanroep wordt geweigerd met `NOT_FOUND` als het doel ontbreekt of buiten het project ligt, of als uw extensie geen overeenkomende link bezit. Een sessie die tijdens de aanroep naar een ander project wordt verplaatst, krijgt ook `NOT_FOUND`, en er verandert niets.
+
+`ready.features.sessionLinks` zegt wat de app die uw frame toont ondersteunt, niet wat de OpenChamber-server erachter kan. Zonder deze vlag worden `sessionUnlink` en een `sessionLink` met `sessionId` geweigerd met `UNSUPPORTED`. Als de app nieuwer is dan zijn server, staat de vlag aan maar kent de server deze aanroepen nog niet: een `sessionLink` zonder `sessionId` werkt dan nog, terwijl `sessionUnlink` en een `sessionLink` met `sessionId` worden geweigerd met `HOST_REJECTED` en niets wijzigen.
 
 Limieten die de client vóór het versturen toepast:
 
@@ -169,20 +191,61 @@ if (projectId) {
 
 Momentopnamen hebben `state: "loading" | "ready" | "error"`. Tijdens laden of bij fouten kunnen eerdere gegevens bewaard blijven. Alleen `ready` bevestigt dat een leeg resultaat volledig en geldig is. Sessiemomentopnamen bevatten `coverage` per map en bekende gearchiveerde sessies. Projecten geven ID, naam en map; worktrees geven map, naam, branch en beschikbaarheid. Sessies bevatten hun project, map en worktree, tijdstempels, bovenliggende ID en de gekoppelde item-ID's en gegevens van deze extensie.
 
-`activity` is `unknown`, `idle`, `running`, `retrying`, `waiting-permission` of `waiting-question`. `outcome` is een waargenomen beurt met `completed` of `failed`, of `null`. Dit wordt niet uit de geschiedenis afgeleid en blijft voor maximaal 2.000 waargenomen sessies in het geheugen. Inactief worden na een fout behoudt de mislukte uitkomst totdat een nieuwe run begint. Noch `idle` noch `completed` markeert uw taak als klaar. `inWork` is `true` als de sessie in het blok In bewerking van de zijbalk staat, en altijd `false` zolang de gebruiker In bewerking heeft uitgeschakeld; oudere hosts laten het weg. `unread` is `true` als de laatste beurt is afgelopen en niemand de sessie sindsdien heeft geopend, de markering die de zijbalk toont; die blijft na een herstart staan en verdwijnt op elk apparaat. Gebruik `host.openSession(sessionId)` om vanuit een kaart bewust naar de chat te gaan.
+`activity` is `unknown`, `idle`, `running`, `retrying`, `waiting-permission` of `waiting-question`. `outcome` is een waargenomen beurt met `completed` of `failed`, of `null`. Dit wordt niet uit de geschiedenis afgeleid en blijft voor maximaal 2.000 waargenomen sessies in het geheugen. Inactief worden na een fout behoudt de mislukte uitkomst totdat een nieuwe run begint. Noch `idle` noch `completed` markeert uw taak als klaar. `inWork` is `true` als de sessie in het blok In bewerking van de zijbalk staat, en altijd `false` zolang de gebruiker In bewerking heeft uitgeschakeld; oudere hosts laten het weg. `unread` is `true` als de laatste beurt is afgelopen en niemand de sessie sindsdien heeft geopend, de markering die de zijbalk toont; die blijft na een herstart staan en verdwijnt op elk apparaat. Gebruik `host.openSession(sessionId)` om vanuit een kaart bewust naar de chat te gaan, en `host.openSession(sessionId, { messageId })` om op een bericht daarin uit te komen. Ontbreekt `ready.features.openSessionAnchor`, dan is de host ouder en negeert hij het anker; als het bericht niet te vinden is, opent de chat aan het einde, net als zonder anker.
 
-`tool` is waarmee de sessie werkt zolang `activity` `running` is: de lopende aanroep, of de laatst beëindigde terwijl de agent over het resultaat nadenkt. Velden: `name` zoals OpenCode het noemt (`read`, `edit`, `bash`) en `target`, het bestand of de map die de aanroep noemt, relatief aan de `directory` van de sessie (alleen de naam als het erbuiten ligt), of `null` als de aanroep er geen noemt. De tekst van een shellopdracht staat hier nooit in. `context` geeft aan hoe vol het contextvenster was na de laatste stap van de sessie: `tokens` die erin zaten en `limit`, het venster van het model, of `null` als de host het niet kent. `tool` is `null` zolang de sessie niet draait; `context` is `null` voordat de host een stap heeft gezien en na een compactie tot de volgende stap. Oudere hosts laten beide weg.
+`tool` is waarmee de sessie werkt zolang `activity` `running` is: de lopende aanroep, of de laatst beëindigde terwijl de agent over het resultaat nadenkt. Velden: `name` zoals OpenCode het noemt (`read`, `edit`, `bash`) en `target`, het bestand of de map die de aanroep noemt, relatief aan de `directory` van de sessie (alleen de naam als het erbuiten ligt), of `null` als de aanroep er geen noemt. De tekst van een shellopdracht staat hier nooit in. `context` geeft aan hoe vol het contextvenster was na de laatste stap van de sessie: `tokens` die erin zaten en `limit`, het venster van het model, of `null` als de host het niet kent. `tool` is `null` zolang de sessie niet draait; `context` is `null` voordat de host een stap heeft gezien en na een compactie tot de volgende stap. Oudere hosts laten beide weg. Het optionele veld `tokens` bevat het cumulatieve sessieverbruik in dezelfde vorm als `ready.session.tokens`; het is `null` totdat de sessie een verbruik boven nul meldt.
 
-## Blijvende extensiegegevens
+## Achtergrondshells
+
+Met het recht `shells` volgt u de shellopdrachten die op de achtergrond draaien, beperkt tot een sessie en haar subagents, een geregistreerd project of alle sessies. OpenChamber antwoordt uit zijn lokale opslag; er wordt niets via het netwerk gelezen.
+
+| Aanroep | Werking |
+| --- | --- |
+| `onRunningShells(scope, listener)` | abonneert op de shellopdrachten binnen het bereik: `{ kind: 'session', sessionId }` omvat de sessie en haar subagents, `{ kind: 'project', projectId }` een geregistreerd project en `{ kind: 'global' }` alle sessies. U krijgt de lopende opdrachten, oudste eerst, elk met de vlag `background`, en de opdrachten die zijn beëindigd. Geeft een functie terug om het abonnement op te zeggen. |
+| `readShellOutput(shellId, { cursor?, tailBytes? })` | één pagina uitvoer van een lopende of beëindigde opdracht. Zonder `cursor` begint het `tailBytes` (maximaal 65536) vóór het einde. Geeft `{ output, cursor, skipped }` terug. |
+| `stopShell(shellId)` | stuurt de agent eerst de stopnotitie en verwijdert daarna de opdracht. |
+
+De momentopname is `{ kind: "shells", scope, shells, ended }`, waarbij `scope` het bereik van het abonnement herhaalt. Elke lopende shell is `{ id, sessionID, command, startedAt, background }`, maximaal 200, oudste eerst. `background` is `true` voor een taak waarop de beurt niet wacht.
+
+`ended` somt de opdrachten op die OpenChamber zag eindigen, vroegst beëindigde eerst, maximaal 200, waarbij de nieuwste bewaard blijven. Elke opdracht krijgt `status`, `endedAt` en `exit` als de opdracht met een code eindigde. De status is `exited`, `timeout`, `killed` door een signaal, `stopped` door een gebruiker, of `unknown` als het einde tijdens een herverbinding plaatsvond. OpenChamber houdt deze lijst alleen in het geheugen. Na het herladen van de app is ze leeg, dus bewaar wat uw paneel toont in de opslag van de extensie.
+
+OpenCode bewaart de uitvoer van beëindigde opdrachten voor de laatste 25 beëindigde opdrachten per map. Een gestopte opdracht verliest haar uitvoer meteen. Een shell lezen die OpenChamber nooit zag, of uitvoer die OpenCode niet meer heeft, geeft `NOT_FOUND`. Hetzelfde geldt voor het stoppen van een shell die niet draait. Een niet-goedgekeurd recht `shells` geeft `NOT_GRANTED`.
+
+## Projectkennis
+
+Declareer `knowledge` in `contributes.capabilities`. Het goedkeuringsvenster zegt: "Bekijk de plannen en taken in Projectkennis voor elk project dat u hebt toegevoegd, inclusief persoonlijke plannen, en open een plan. Notities en het geheugen van agents blijven privé. Er kan niets worden gewijzigd." Gebruik een `projectId` uit `listProjects()`. Absolute bestandspaden en de kennismap van Chats blijven ook privé.
+
+| Methode | Resultaat |
+| --- | --- |
+| `listKnowledge(projectId, options?)` | Een momentopname met maximaal 200 plannen en 200 taken. Geef `plansOffset` of `todosOffset` mee om volgende pagina's te lezen |
+| `onKnowledge(projectId, listener)` | De eerste pagina en wijzigingen in die momentopname. Wacht met `await` op de registratie voor de afmeldfunctie. Valt onder dezelfde limiet van 32 abonnementen per frame |
+| `readKnowledgePlan(projectId, planId)` | `{ id, title, body }`. Een planbestand groter dan 800.000 bytes kan toch in de lijst staan. Lezen of openen geeft dan `FILE_TOO_LARGE` |
+| `openKnowledgePlan(projectId, planId)` | Toont een specifiek plan in Notities. Het project moet al het project zijn dat Notities voor het frame toont. Gebruik `openSurface('notes', { tab: 'plans' })` om alleen het tabblad te openen |
+
+Offsets zijn niet-negatieve veilige gehele getallen die bij 0 beginnen, in de huidige volgorde van elke lijst. Door wijzigingen tussen verzoeken kunnen items verschuiven. Volg `onKnowledge` en vergelijk `plansTotal` en `todosTotal` tijdens het bladeren. De totalen tellen de beschikbare items vóór het opdelen in pagina's. `complete` is alleen `true` als de momentopname `ready` is, beide volledige lijsten bevat en er geen fout is in de map met gedeelde plannen.
+
+De lijst wacht op een verse leesactie. `loading` markeert de eerste keer laden van een abonnement. Bij het verversen van geladen gegevens blijft de status `ready`. `error` kan eerdere gegevens bevatten. Het aantal stappen van een plan kan na bewerkingen met een bestandstool achterlopen tot de volgende wijziging in Projectkennis, vensterfocus of herverbinding.
+
+De ID van plannen die rechtstreeks uit de gedeelde map komen bevat hun bestandsnaam, bijvoorbeeld `shared:roadmap.md`. De `sessionId` van een plan is de sessie waarnaar het plan het laatst is gestuurd, of `null`.
+
+Zonder goedkeuring geven aanroepen `NOT_GRANTED`. Een niet-geregistreerd project of een ontbrekend plan of bestand geeft `NOT_FOUND`. Een plan openen in een ander geregistreerd project geeft `HOST_REJECTED`; open eerst een sessie in dat project. Openen zonder map geeft `NO_DIRECTORY`. Electron Mini Chat ondersteunt lezen, maar geeft `UNSUPPORTED` bij het openen van een plan. VS Code laadt geen extensies.
+
+## Microfoon
+
+Met het recht `microphone` geeft `openMicrophone()` uw paneel de microfoon van de gebruiker als `MediaStream`. Uw frame kan `getUserMedia` niet zelf aanroepen, omdat de browser dat een frame in een sandbox weigert, dus OpenChamber neemt het geluid op en streamt het naar binnen.
 
 ```ts
-await host.storage.set("board", { columns: ["Todo", "Review"] });
-const board = await host.storage.get("board");
-const keys = await host.storage.keys();
-await host.storage.delete("board");
+button.addEventListener("click", async () => {
+  const microphone = await host.openMicrophone();
+  peer.addTrack(microphone.stream.getAudioTracks()[0], microphone.stream);
+  microphone.onEnded((reason) => showEnded(reason));
+  hangUp.onclick = () => microphone.close();
+});
 ```
 
-Extra toestemming is niet nodig. De opslag hoort bij deze extensie op de verbonden server, blijft na herladen, updates en herinstallaties bestaan en wordt bij verwijderen gewist. `get` geeft `undefined` voor een ontbrekende sleutel; opgeslagen JSON-null blijft null. Sleutels bevatten 1 tot 128 tekens. Elke geserialiseerde JSON-waarde is maximaal 64 KiB UTF-8. De hele naamruimte is maximaal 2 MiB of 2.000 sleutels. Neem voor projectgebonden gegevens een project-ID op in de sleutel. Schrijfbewerkingen worden na elkaar uitgevoerd en zijn atomair. Bij fouten blijven bestaande gegevens behouden.
+Open hem vanuit een klik in uw frame: het geluid start alleen na een handeling van de gebruiker. Controleer eerst `features.microphone` in `onReady`; oudere hosts en verborgen frames op de achtergrond antwoorden met `UNSUPPORTED`. Per frame is er één microfoon open, dus een tweede aanroep terwijl hij open is geeft `HOST_REJECTED`. Een weigering door de gebruiker of het systeem geeft `DENIED`, geen invoerapparaat geeft `NOT_FOUND` en een niet-goedgekeurd recht geeft `NOT_GRANTED`.
+
+`close()` stopt de opname en beëindigt de track. `onEnded` laat weten wanneer OpenChamber hem uit zichzelf heeft gestopt: `revoked` als de gebruiker het recht heeft ingetrokken of de extensie heeft gepauzeerd, `device-lost` als het apparaat is verdwenen. Het frame herladen of verwijderen stopt hem ook. De stream is mono, met echo-onderdrukking, ruisonderdrukking en automatische versterking aan.
 
 ## Modelkiezer
 
@@ -195,20 +258,16 @@ if (model) save(model.providerID, model.modelID);
 
 De aanroep geeft `null` wanneer de gebruiker de kiezer sluit, en wacht tot 24 uur op de gebruiker. `current` markeert het model dat u al hebt als geselecteerd. Roep het aan vanuit een klik in uw frame; zonder klik geeft de aanroep `HOST_REJECTED`. Controleer eerst `features.modelPicker` in `onReady`; oudere versies van OpenChamber antwoorden met `UNSUPPORTED`. Er is één kiezer tegelijk open, dus een tweede aanroep terwijl hij open is geeft `HOST_REJECTED`.
 
-## Projectkennis
+## Blijvende extensiegegevens
 
-Declareer `knowledge` in `contributes.capabilities` om na goedkeuring de plannen en taken van geregistreerde projecten te lezen, inclusief persoonlijke plannen. Haal de project-ID op met `listProjects()`. Notities, agentgeheugen, absolute bestandspaden en de kennis van Chats blijven privé. De machtiging kan niets wijzigen.
+```ts
+await host.storage.set("board", { columns: ["Todo", "Review"] });
+const board = await host.storage.get("board");
+const keys = await host.storage.keys();
+await host.storage.delete("board");
+```
 
-- `listKnowledge(projectId, options?)` wacht op actuele gegevens en geeft maximaal 200 plannen en 200 taken. `plansOffset` en `todosOffset` zijn niet-negatieve veilige gehele getallen en beginnen bij 0. `loading` geldt bij de eerste keer laden. Tijdens het verversen blijft de status `ready`. `error` kan eerdere gegevens bevatten.
-- `onKnowledge(projectId, listener)` stuurt de eerste pagina en wijzigingen op die pagina. Wacht op de afmeldfunctie. Per frame zijn maximaal 32 abonnementen mogelijk.
-- `readKnowledgePlan(projectId, planId)` geeft `{ id, title, body }`. Een planbestand groter dan 800.000 bytes kan in de lijst staan. Bij lezen of openen krijgt u `FILE_TOO_LARGE`.
-- `openKnowledgePlan(projectId, planId)` toont een specifiek plan in Notities. `openSurface('notes', { tab: 'plans' })` opent alleen het tabblad. Als Notities een ander project toont, open dan eerst een sessie in het project van het plan (`HOST_REJECTED`). Zonder map krijgt u `NO_DIRECTORY`. Electron Mini Chat ondersteunt lezen en geeft `UNSUPPORTED` bij het openen van een plan. VS Code laadt geen extensies.
-
-De offsets volgen de huidige volgorde. Door wijzigingen tussen verzoeken kunnen items verschuiven. Volg `onKnowledge` en vergelijk `plansTotal` en `todosTotal` tijdens het bladeren. Deze totalen tellen de beschikbare items vóór het opdelen in pagina's. `complete` is alleen `true` bij de status `ready`, twee volledige lijsten en geen fout in de map met gedeelde plannen.
-
-Zonder goedkeuring krijgt u `NOT_GRANTED`. Een onbekend project of een ontbrekend plan of bestand geeft `NOT_FOUND`. Als een agent een bestandstool gebruikt om het plan te wijzigen, kan de voortgang achterlopen tot de volgende wijziging in Projectkennis, vensterfocus of herverbinding.
-
-De ID van plannen die rechtstreeks uit de gedeelde map komen bevat hun bestandsnaam, bijvoorbeeld `shared:roadmap.md`. `sessionId` verwijst naar de sessie waarnaar het plan het laatst is gestuurd, of is `null`.
+Extra toestemming is niet nodig. De opslag hoort bij deze extensie op de verbonden server, blijft na herladen, updates en herinstallaties bestaan en wordt bij verwijderen gewist. `get` geeft `undefined` voor een ontbrekende sleutel; opgeslagen JSON-null blijft null. Sleutels bevatten 1 tot 128 tekens. Elke geserialiseerde JSON-waarde is maximaal 64 KiB UTF-8. De hele naamruimte is maximaal 2 MiB of 2.000 sleutels. Neem voor projectgebonden gegevens een project-ID op in de sleutel. Schrijfbewerkingen worden na elkaar uitgevoerd en zijn atomair. Bij fouten blijven bestaande gegevens behouden.
 
 ## request
 
@@ -242,6 +301,21 @@ const result = await host.serviceRequest({ method: "GET", path: "/containers" })
 ```
 
 Voor `path` gelden dezelfde regels als bij `request`. Een service declareren voegt `service` toe aan de bij installatie goed te keuren rechten. Tot goedkeuring geeft elke `serviceRequest` `NO_SERVICE`. Het volledige contract staat in `GUEST_SERVICES.md` in het pakket.
+
+### Bestanden in één aanroep
+
+Om een bestand naar uw service te sturen, geeft u `bytes` (een `Uint8Array`) mee in plaats van `body`. Om er een terug te krijgen, geeft u `responseType: "bytes"` mee en leest u `bytes` uit het resultaat.
+
+```ts
+const zip = new Uint8Array(await file.arrayBuffer());
+await host.serviceRequest({ method: "PUT", path: "/sessions/import", bytes: zip });
+
+const { bytes } = await host.serviceRequest({ method: "GET", path: "/sessions/export", responseType: "bytes" });
+```
+
+De service ontvangt de bytes als ruwe request-body met `Content-Type: application/octet-stream`, en zijn antwoord komt ongewijzigd terug. Elke richting draagt maximaal 64 MiB (`GUEST_SERVICE_BYTES_MAX`): meer `bytes` geeft `FILE_TOO_LARGE`, een groter antwoord geeft `RESPONSE_TOO_LARGE`. Een aanroep met bytes wacht maximaal 300 seconden. `bytes` kan niet samen met `body` of met `GET`.
+
+Controleer eerst `features.serviceBytes` in `onReady`. Een OpenChamber zonder deze functie verplaatst alleen tekst, en de aanroep wordt geweigerd met `UNSUPPORTED`.
 
 ## Sessiegebeurtenissen
 
@@ -431,9 +505,9 @@ Een service kan een tracker voor werkitems zijn naast Linear: geef `provides: ["
 }
 ```
 
-De gebruiker verbindt accounts op de kaart van de tracker onder Extensieaccounts: een token, of inloggen in de browser wanneer u `auth.oauth` opgeeft (OpenChamber voert het inloggen uit met de client-ID die de gebruiker invoert en bewaart de tokens). Uw service ziet nooit inloggegevens. `urls.item` zijn sjablonen voor het adres van een item, met `{id}` voor de identificatie (ook als `?name={id}` wanneer die in de query meereist); OpenChamber compileert ze zodat geplakte links gekoppelde items worden. `identifier` zegt hoe de sleutel eruitziet: `key-number` (`PROJ-42`), `number` of `short-code`.
+De gebruiker verbindt accounts op de kaart van de tracker onder Extensieaccounts: een token, of inloggen in de browser wanneer u `auth.oauth` opgeeft (OpenChamber voert het inloggen uit met de client-ID die de gebruiker invoert en bewaart de tokens). Uw service ziet die inloggegevens nooit. Als uw service al een eigen aanmelding heeft, zoals een token dat de gebruiker aan uw paneel gaf of een CLI-login, geeft u `auth.login: { kind: "service", hint }` op: de kaart toont het account dat uw service meldt, of `hint` zolang die er geen meldt, en OpenChamber bewaart er niets voor. `urls.item` zijn sjablonen voor het adres van een item, met `{id}` voor de identificatie (ook als `?name={id}` wanneer die in de query meereist); OpenChamber compileert ze zodat geplakte links gekoppelde items worden. `identifier` zegt hoe de sleutel eruitziet: `key-number` (`PROJ-42`), `number` of `short-code`.
 
-OpenChamber stuurt negen aanroepen door naar `POST /tracker`: `auth.probe` en `auth.verify`, de leesaanroepen `items.list`, `items.get`, `items.liveSummaries`, `states.list` en `containers.list`, en de schrijfaanroepen `items.updateState` en `comments.create`. Lees elke aanroep met `readTrackerProviderRequest`, antwoord in de neutrale itemvormen en bereik de server van de tracker alleen via de outbound-helper, die uw verzoek met de handle van de aanroep naar OpenChamber stuurt; OpenChamber voegt de inloggegevens toe en houdt het verzoek op de server van het account. De handle van een leesaanroep verstuurt alleen `GET`.
+OpenChamber stuurt tien aanroepen door naar `POST /tracker`: `auth.probe`, `auth.verify` en `auth.status` (alleen verstuurd met `auth.login`), de leesaanroepen `items.list`, `items.get`, `items.liveSummaries`, `states.list` en `containers.list`, en de schrijfaanroepen `items.updateState` en `comments.create`. Lees elke aanroep met `readTrackerProviderRequest`, antwoord in de neutrale itemvormen en bereik de server van de tracker alleen via de outbound-helper, die uw verzoek met de handle van de aanroep naar OpenChamber stuurt; OpenChamber voegt de inloggegevens toe en houdt het verzoek op de server van het account. De handle van een leesaanroep verstuurt alleen `GET`. Een aanroep die met de eigen aanmelding van uw service is gedaan, krijgt een handle die de outbound-helper weigert: bereik de server dan met uw eigen inloggegevens.
 
 ```ts
 import { TRACKER_PROVIDER_PATH, createTrackerOutbound, readTrackerProviderRequest } from "@openchamber/sdk";
@@ -483,7 +557,7 @@ if (url.pathname === QUOTA_PROVIDER_PATH) {
 }
 ```
 
-De service antwoordt binnen 20 s en stopt na tien minuten zonder aanroep; de verbruikspagina vernieuwt elke drie minuten zolang zij open is. Het voorbeeld `quota-provider` is een complete provider met een nep-verbruiks-API om hem tegen te testen.
+De service antwoordt binnen 20 s en stopt na tien minuten zonder aanroep; de pagina Gebruik vernieuwt elke drie minuten zolang zij open is. Het voorbeeld `quota-provider` is een complete provider met een nep-verbruiks-API om hem tegen te testen.
 
 ## Bestanden
 
@@ -504,7 +578,18 @@ Limieten: paden tot 1024 tekens, inhoud tot 2.000.000 tekens en mappenlijsten to
 const { text } = await host.generate({ prompt: notes, system: "Summarize in one sentence." });
 ```
 
-`prompt` bevat na trimmen 1 tot 64.000 tekens, `system` maximaal 8.000 en `maxOutputTokens` ligt tussen 1 en 4.000. Niets gaat een sessie in en er wordt geen geschiedenis bewaard. De extensie kiest nooit het model. De aanroep wacht maximaal 90 seconden. Zonder bruikbaar Small Model volgt `NO_MODEL`; een modelfout geeft `MODEL_FAILED`. Zie [Tekst genereren](/nl/sdk/#tekst-genereren).
+`prompt` bevat na trimmen 1 tot 64.000 tekens, `system` maximaal 8.000 en `maxOutputTokens` ligt tussen 1 en 4.000. Niets gaat een sessie in en er wordt geen geschiedenis bewaard. De extensie kiest nooit het model. De aanroep wacht maximaal 960 seconden. Zonder bruikbaar Small Model volgt `NO_MODEL`; een modelfout geeft `MODEL_FAILED`. Zie [Tekst genereren](/nl/sdk/#tekst-genereren).
+
+De gebruiker kan uw paneel sluiten of naar een ander project wisselen voordat het antwoord binnen is. De generatie loopt dan gewoon door, en de app bewaart het antwoord voor uw volgende paneel op dezelfde weergave en in hetzelfde project, in hetzelfde venster. Registreer `onLateGenerateResult` om het daar te ontvangen:
+
+```ts
+host.onLateGenerateResult((late) => {
+  if (late.ok) showSummary(late.request.prompt, late.result.text);
+  else showError(late.error);
+});
+```
+
+`late.request` is wat het gesloten paneel verstuurde, zodat u kunt zien op welk verzoek het antwoord hoort. Elk antwoord komt één keer aan. De app bewaart antwoorden een uur, maximaal 8 per extensie, en gooit ze weg als de extensie wordt uitgeschakeld of verwijderd. Na het herladen van de hele app of in een ander venster is de lijst leeg. Apps die late antwoorden niet bewaren, laten `ready.features.lateGenerateResults` leeg en roepen de listener nooit aan.
 
 ## Foutcodes
 
@@ -518,19 +603,19 @@ Mislukte aanroepen werpen `HostRequestError`. `code` is een van de onderstaande 
 | `DISCONNECTED` | geen token of Linear-verbinding voor de integratie |
 | `BAD_PATH` | ongeldig pad of poging buiten de toegestane origin te gaan |
 | `NO_INTEGRATION` | het manifest bevat geen `integration` |
-| `NO_SESSION` | `prompt` of `sessionLink` zonder geopende sessie |
+| `NO_SESSION` | `prompt` zonder geopende sessie, of een linkaanroep zonder doel en zonder geopende sessie |
 | `SESSION_BUSY` | `prompt({ send: true })` terwijl de sessie bezig is |
 | `DISABLED` | de gebruiker heeft de extensie gepauzeerd bij Instellingen → Extensies |
 | `NO_SERVICE` | geen service opgegeven, goedgekeurd of actief |
 | `NOT_GRANTED` | het benodigde recht is niet goedgekeurd |
 | `SERVICE_FAILED` | de service is vastgelopen of werd nooit gereed |
-| `NO_DIRECTORY` | relatief bestandspad of `openCommit` zonder geopend project |
+| `NO_DIRECTORY` | een relatief bestandspad of `openCommit` zonder geopend project, of `openSurface` voordat er een chat of project open is |
 | `NOT_FOUND` | `readFile` voor een ontbrekend bestand of `openCommit` voor een commit buiten het project |
-| `FILE_TOO_LARGE` | bestandsinhoud boven de lees- of schrijflimiet |
+| `FILE_TOO_LARGE` | bestandsinhoud boven de lees- of schrijflimiet, of `bytes` van `serviceRequest` boven 64 MiB |
 | `DENIED` | het besturingssysteem weigert de bestandsbewerking |
 | `NO_MODEL` | `generate` zonder beschikbaar Small Model |
 | `MODEL_FAILED` | het Small Model gaf een fout |
-| `UNSUPPORTED` | deze OpenChamber kan de aanroep niet uitvoeren, bijvoorbeeld `openCommit` zonder diffweergave |
+| `UNSUPPORTED` | deze OpenChamber kan de aanroep niet uitvoeren, bijvoorbeeld `openCommit` waar geen diffweergave is, of `openSurface` voor een scherm dat daar niet kan openen |
 
 ## Zie ook
 

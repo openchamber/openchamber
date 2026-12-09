@@ -12,15 +12,16 @@ Uma tarefa agendada executa um prompt para você em uma agenda — por exemplo, 
 1. Abra a caixa de diálogo de tarefas agendadas pela barra lateral de sessões.
 2. Adicione uma tarefa e dê a ela um nome.
 3. Escolha quando ela é executada:
-   - **diária** — em um ou mais horários a cada dia
-   - **semanal** — em dias da semana e horários escolhidos
-   - **uma vez** — uma única data e hora
+   - **Diário** — em um ou mais horários a cada dia
+   - **Semanal** — em dias da semana e horários escolhidos
+   - **Uma vez** — uma única data e hora
+   - **Cron** — uma expressão cron qualquer
 4. Defina o que ela faz: o prompt a enviar, e o provedor, modelo e agente a usar. O prompt pode ser um comando de barra, como `/review`.
 5. Salve e certifique-se de que a tarefa está ativada.
 
-Você pode executar qualquer tarefa imediatamente com **run now** para verificar se ela faz o que você espera.
+Você pode executar qualquer tarefa imediatamente com **Executar agora** para verificar se ela faz o que você espera.
 
-Marque **Executar como objetivo** para que a execução persiga o prompt até concluir em vez de parar após uma resposta — veja [Objetivos de sessão](/session-goals/).
+Marque **Executar como objetivo** para que a execução persiga o prompt até concluir em vez de parar após uma resposta — veja [Objetivos de sessão](/pt-br/session-goals/).
 
 ## Executar só quando há algo a fazer
 
@@ -44,6 +45,49 @@ Esse comando imprime uma linha para cada issue aberta com o rótulo `bug`, e nad
 - Ele vê o mesmo ambiente que os outros comandos do app: o `PATH` do seu shell de login, as variáveis de **Configurações → Geral → Variáveis de ambiente** (veja [Variáveis de ambiente](/pt-br/environment/)) e o [ambiente do projeto](/pt-br/projects/#ambiente-do-projeto).
 - **Executar agora** também verifica, então mostra o que a próxima execução agendada faria.
 - Quando o prompt é um comando de barra, o comando só decide se a tarefa roda. A saída dele não é adicionada.
+
+## Loops: tarefas agendadas como arquivos markdown
+
+Um **loop** é uma tarefa agendada definida como um arquivo markdown portátil que você pode fazer commit no seu repositório. Coloque um arquivo em `.agents/loops/` e abra a lista de Tarefas agendadas para sincronizá-lo — sem precisar reiniciar o servidor:
+
+```markdown
+---
+name: daily-digest
+schedule: "0 9 * * *"
+enabled: true
+model: anthropic/claude-sonnet-4-5
+agent: plan
+timezone: Europe/Kyiv
+---
+Summarize repository changes since yesterday and post the digest.
+```
+
+### Onde ficam os arquivos
+
+- **Escopo do projeto** — `.agents/loops/*.md` na pasta do projeto ou em qualquer pasta acima dela até a raiz do worktree git.
+- **Escopo do usuário** — `~/.agents/loops/*.md` vale para todos os projetos que você abrir.
+
+Se um loop do projeto e um loop do usuário tiverem o mesmo nome, o loop do projeto vence.
+
+### Campos
+
+| Campo | Significado |
+|---|---|
+| `name` | Nome da tarefa (obrigatório, no máximo 80 caracteres). |
+| `schedule` | Expressão cron (obrigatória) — arquivos de loop só aceitam cron. |
+| `enabled` | Defina `true` para executar. Loops vêm **desativados por padrão**, então fazer commit de um arquivo nunca faz uma tarefa começar a rodar sozinha. Um loop que veio com um repositório também espera até você ativá-lo em Tarefas agendadas na sua máquina, e de novo depois de uma mudança na agenda, no modelo ou no prompt. Loops em `~/.agents/loops` rodam só com `true`. |
+| `model` | `provider/model` (obrigatório), por exemplo `anthropic/claude-sonnet-4-5`. |
+| `agent` | Agente a usar (opcional). |
+| `timezone` | Fuso horário IANA (opcional; o padrão é o fuso do servidor). |
+| `check` | Comando de shell para **Executar só se** (opcional). Um loop que veio com um repositório só o executa depois que você ativou o loop na sua máquina, e uma mudança no comando precisa da sua aprovação de novo. |
+| corpo | O prompt de execução (obrigatório). Pode ser um comando de barra, como `/review src/`. |
+
+### Como os loops se comportam
+
+- O **arquivo manda** enquanto existir. **Editar** o abre no editor de arquivos embutido, a chave de ativação atualiza o frontmatter dele, e excluir a tarefa exclui o arquivo markdown depois de uma confirmação. **Executar agora** continua disponível.
+- O estado de execução (última execução, próxima execução, status) fica na configuração do projeto e nunca é gravado de volta no arquivo markdown.
+- Mudar o campo `name` renomeia a tarefa no lugar. Se um arquivo de loop deixar de ser lido por um tempo (no meio de uma edição, num conflito de merge), a tarefa dele é mantida com a última definição válida até o arquivo ser corrigido.
+- Agendas `daily`/`weekly`/`once` e as configurações de objetivo continuam só na interface; arquivos de loop são sempre cron.
 
 ## Como é o sucesso
 

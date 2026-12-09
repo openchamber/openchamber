@@ -5,7 +5,7 @@ description: Chaque méthode connectHost qu'une extension peut appeler, ce qu'Op
 
 # API hôte
 
-Utilisez cette page quand vous avez besoin des méthodes exactes de `connectHost`, des limites et des codes d'erreur. Pour la structure du dossier, le manifeste et l'installation, commencez par [Créer une extension](/sdk/).
+Utilisez cette page quand vous avez besoin des méthodes exactes de `connectHost`, des limites et des codes d'erreur. Pour la structure du dossier, le manifeste et l'installation, commencez par [Créer une extension](/fr/sdk/).
 
 ```ts
 import { connectHost, HostRequestError } from "@openchamber/sdk";
@@ -19,7 +19,7 @@ const host = connectHost();
 
 `onReady` se déclenche avec le premier instantané, puis à chaque fois qu'OpenChamber le rafraîchit.
 
-Ce n'est pas un callback de montage unique. Montez l'interface et inscrivez les abonnements une fois, puis actualisez le thème et le contexte sans remplacer les champs ni les brouillons. Consultez l'exemple protégé dans [UI kit](/sdk/ui/). Les listeners comme `onConnection` livrent immédiatement la valeur actuelle et peuvent la répéter avec un nouvel instantané. Comparez les champs utiles avant une nouvelle requête et ignorez les réponses des requêtes remplacées.
+Ce n'est pas un callback de montage unique. Montez l'interface et inscrivez les abonnements une fois, puis actualisez le thème et le contexte sans remplacer les champs ni les brouillons. Consultez l'exemple protégé dans [UI kit](/fr/sdk/ui/). Les listeners comme `onConnection` livrent immédiatement la valeur actuelle et peuvent la répéter avec un nouvel instantané. Comparez les champs utiles avant une nouvelle requête et ignorez les réponses des requêtes remplacées.
 
 | Champ | Ce que c'est |
 | --- | --- |
@@ -29,10 +29,10 @@ Ce n'est pas un callback de montage unique. Montez l'interface et inscrivez les 
 | `directory` | le dossier du projet en cours, ou `null` |
 | `session` | `{ id, title, busy }` ou `null`. Le titre retombe sur l'id de session. `busy` est le statut en direct. `model` et `agent` (l'agent OpenCode) apparaissent quand la session les a. |
 | `surface` | `panel` dans la barre latérale, `dialog` dans la fenêtre d'attache, `page` en plein écran, `status` dans le panneau Work Status, `file` comme éditeur de fichiers dans Files, `block` dans un bloc d'interface du chat |
-| `item` | ce pour quoi cette surface a été ouverte, ou `null` : l'élément attaché sur lequel l'utilisateur a cliqué (les mêmes champs que vous avez passés à `attach`, y compris `data`), un message (`kind: "message"`) ou une session (`kind: "session"`) venant d'une de vos actions déclarées. Un lien que vous revendiquez avec `contributes.links` donne `kind: "link"`, et le bouton d'ouverture d'une de vos cartes d'outil donne `kind: "tool"`. Voir [Actions](/sdk/#actions-commandes-et-le-badge). |
+| `item` | ce pour quoi cette surface a été ouverte, ou `null` : l'élément attaché sur lequel l'utilisateur a cliqué (les mêmes champs que vous avez passés à `attach`, y compris `data`), un message (`kind: "message"`) ou une session (`kind: "session"`) venant d'une de vos actions déclarées. Un lien que vous revendiquez avec `contributes.links` donne `kind: "link"`, et le bouton d'ouverture d'une de vos cartes d'outil donne `kind: "tool"`. Voir [Actions](/fr/sdk/#actions-commandes-et-le-badge). |
 | `connection` | `{ connected, account }` pour votre intégration |
 | `settings` | les valeurs des champs déclarés dans `integration.settings` |
-| `device` | `{ formFactor, pointer, insets, keyboard }` : `phone`, `tablet` ou `desktop` ; `coarse` ou `fine` ; les marges de la zone sûre en px ; les px que couvre le clavier virtuel. Renvoyé quand l'un change, par exemple lors d'une rotation ou avec le clavier. Les hôtes plus anciens l'omettent. Voir [Sur le téléphone](/sdk/#sur-le-téléphone). |
+| `device` | `{ formFactor, pointer, insets, keyboard }` : `phone`, `tablet` ou `desktop` ; `coarse` ou `fine` ; les marges de la zone sûre en px ; les px que couvre le clavier virtuel. Renvoyé quand l'un change, par exemple lors d'une rotation ou avec le clavier. Les hôtes plus anciens l'omettent. Voir [Sur le téléphone](/fr/sdk/#sur-le-téléphone). |
 
 Les tokens d'accès n'apparaissent jamais ici ni dans un résultat de `request`.
 
@@ -40,26 +40,27 @@ Les tokens d'accès n'apparaissent jamais ici ni dans un résultat de `request`.
 
 `onDirectory`, `onSession`, `onSessionLifecycle`, `onConnection`, `onSettings` et `onItem` rejouent la dernière valeur quand vous vous abonnez tard, puis continuent à se déclencher à chaque changement.
 
-`theme.tokens` contient `primaryText`, `successText`, `warningText`, `errorText` et `infoText`. Ces champs obligatoires contiennent les couleurs de texte calculées par l'hôte pour les fonds neutres et les contrôles légèrement teintés du kit UI, pas pour les aplats de couleur vive. `applyHostReady` les applique à chaque instantané. Consultez le [kit UI](/sdk/ui/) pour les variables CSS.
+`theme.tokens` contient `primaryText`, `successText`, `warningText`, `errorText` et `infoText`. Ces champs obligatoires contiennent les couleurs de texte calculées par l'hôte pour les fonds neutres et les contrôles légèrement teintés du kit UI, pas pour les aplats de couleur vive. `applyHostReady` les applique à chaque instantané. Consultez le [kit UI](/fr/sdk/ui/) pour les variables CSS.
 
 ## Méthodes
 
 | Appel | Ce qu'il fait |
 | --- | --- |
 | `toast({ kind, message })` | affiche un toast dans l'application. `kind` est `info`, `success` ou `error`. |
-| `openUrl(url)` | ouvre une URL dans le navigateur de l'utilisateur |
-| `openSurface(surfaceId, options?)` | ouvre un panneau. `openSurface("notes", { tab: "todos" })` sélectionne `notes`, `todos` ou `plans` dans les connaissances du projet. `openSurface("plugin:<id>", { item })` utilise l’identifiant de l’extension dans le manifeste et transmet un `GuestItem` à votre panneau via `onItem`. Les deux options fonctionnent même si le panneau est déjà ouvert ou détaché. Sur téléphone, le manifeste doit définir `panel.mobile` pour votre panneau. Les anciennes versions de l'hôte ignorent `options`. Si votre extension dépend de `{ tab }` ou de `{ item }`, fixez le minimum de `engines.openchamber` dans le manifeste à `2.8.3`, la première version après 2.8.2 qui prend en charge les destinations ; 2.8.2 refuse alors l’extension. Compilez le panneau destinataire avec le SDK de la première version compatible ou d’une version ultérieure pour qu’il puisse confirmer la réception. Sur téléphone, l’appel passe à l’onglet de la destination. Si ce changement retire le cadre appelant, comme une section de l’état du travail, la destination s’ouvre quand même, mais l’appelant ne peut plus recevoir le résultat. |
+| `openUrl(url)` | ouvre une URL là où s'ouvrirait le même lien dans un message du chat. Avec un projet ouvert, un lien d'issue ou de pull request de GitHub, GitLab ou d'une autre forge s'ouvre dans le panneau Suivi à côté du chat, ou sur le téléphone dans le tableau Issues et PR, tant que le réglage « Ouvrir les issues et pull requests dans OpenChamber » de l'utilisateur est activé. Dans l'application de bureau, une adresse locale s'ouvre dans le panneau navigateur à côté du chat. |
+| `openSurface(surfaceId, options?)` | ouvre un panneau intégré ou le panneau de votre propre extension, éventuellement à une [destination](#destinations-de-panneau) |
 | `writeClipboard(text)` | copie du texte. 1 à 32000 caractères. |
 | `compose({ text, mode? })` | insère du texte dans la zone de chat sans l'envoyer. `mode` est `append` (par défaut) ou `replace`. 1 à 16000 caractères après trim. |
 | `attach({ ... })` | pose une puce sur la zone de chat, au même endroit que les éléments GitHub et Linear. Une seule puce à la fois. |
 | `startSession({ ... })` | crée une session avec cet élément attaché. Renvoie `{ sessionId, sent }`. Nécessite la capacité `sessions`. |
 | `prompt({ text, send? })` | écrit dans la session en cours, ou y envoie un message. Renvoie `{ sent }`. L'envoi nécessite la capacité `prompt`. |
-| `sessionLink({ ... })` | attache un élément à la session en cours sans en créer une |
+| `sessionLink({ ..., sessionId? })` | ajoute un lien à une session existante |
+| `sessionUnlink({ url, sessionId? })` | retire un lien que cette extension a ajouté |
 | `close()` | ferme la fenêtre d'attache. Ne fait rien dans la barre latérale. |
 | `oauthStart()` | ouvre la page d'autorisation du fournisseur, ou celle de Linear pour une intégration `host: { provider: "linear" }` |
 | `oauthDisconnect()` | oublie le token stocké, ou la connexion Linear |
 | `request({ method, path, query?, body? })` | appelle l'`apiOrigin` de votre intégration avec le token de l'utilisateur attaché |
-| `serviceRequest({ method, path, query?, body? })` | appelle le service local de votre extension (voir `GUEST_SERVICES.md`) |
+| `serviceRequest({ method, path, query?, body? })` | appelle le service local de votre extension (voir `GUEST_SERVICES.md`) ; `bytes` et `responseType: "bytes"` transportent un fichier |
 | `serviceStatus()` | `stopped`, `starting`, `ready` ou `failed` |
 | `readFile(path)` | lit un fichier texte. Renvoie `{ content }`. |
 | `writeFile(path, content)` | écrit un fichier texte de façon atomique, en créant les dossiers parents. Renvoie `{ written: true }`. |
@@ -69,7 +70,7 @@ Les tokens d'accès n'apparaissent jamais ici ni dans un résultat de `request`.
 | `onResolve(handler)` | enregistre le gestionnaire de vos commandes slash. Il reçoit `{ command, args }` et renvoie un élément à attacher ou `null`. |
 | `setBadge(count)` | marque votre icône de la barre latérale d'un point et affiche le nombre (0 à 999) dans son infobulle, ou `null` pour l'effacer |
 | `openCommit(sha)` | ouvrir la vue Diff sur ce commit du projet courant. `sha` fait de 7 à 64 caractères hexadécimaux ; OpenChamber lit le commit lui-même. |
-| `openWalkthrough({ base })` | ouvrir le Parcours sur Cette branche du projet courant, comparée à `base` : `main`, `origin/main` ou une ref complète. La base devient la base choisie de la branche ; l'utilisateur peut encore la changer et clique lui-même sur Générer le parcours. Une base absente du dépôt est rejetée avec `NOT_FOUND` et rien ne change. Sur le téléphone, dans le Mini Chat et dans VS Code, `UNSUPPORTED`. |
+| `openWalkthrough({ base })` | ouvrir le Parcours sur Cette branche du projet courant, comparée à `base` : `main`, `origin/main` ou une ref complète. La base devient la base choisie de la branche ; l'utilisateur peut encore la changer et clique lui-même sur Générer le parcours. Une base absente du dépôt est rejetée avec `NOT_FOUND` et rien ne change. Le téléphone, le Mini Chat et VS Code rejettent l'appel avec `UNSUPPORTED`. |
 | `pickModel({ current })` | afficher le sélecteur de modèles d'OpenChamber et obtenir le modèle choisi par l'utilisateur, sous la forme `{ providerID, modelID }`, ou `null` s'il l'a fermé |
 | `setHeight(px)` | régler la hauteur de votre section Work Status. OpenChamber la maintient entre 24 et 480 pixels ; un contenu plus haut défile dans votre page. Ailleurs, c'est ignoré. |
 | `onFileOpen(listener)` | éditeurs de fichiers : recevoir le fichier à modifier, `{ path, name, readOnly }` plus `encoding: "text"` avec `content`, ou `encoding: "binary"` avec `bytes`. Permet aussi d'enregistrer avec Cmd/Ctrl+S dans votre page. |
@@ -78,6 +79,23 @@ Les tokens d'accès n'apparaissent jamais ici ni dans un résultat de `request`.
 | `reportFileChange({ dirty, edited })` | éditeurs de fichiers : indiquer à OpenChamber s'il y a des modifications non enregistrées et si le document vient de changer |
 | `requestFileSave()` | éditeurs de fichiers : enregistrer maintenant, comme Cmd/Ctrl+S |
 | `reportFileUnsupported()` | éditeurs de fichiers : ce fichier ne peut pas être ouvert ici, afficher sa source à la place |
+
+## Destinations de panneau
+
+```ts
+await host.openSurface("notes", { tab: "todos" });
+await host.openSurface("plugin:tasks-demo", { item: { kind: "link", identifier: "DEMO-12" } });
+```
+
+`notes` ouvre Connaissances du projet. `tab` sélectionne `notes`, `todos` ou `plans`, même quand le panneau est déjà ouvert. La sélection est partagée entre les projets et se réinitialise au rechargement de l'application.
+
+Utilisez `plugin:<id>` avec l'identifiant de votre extension dans le manifeste. Le panneau reçoit le `GuestItem` via `onItem`, comme pour un clic sur une puce d'élément, y compris quand le panneau est déjà ouvert. Sur le téléphone, le manifeste doit définir `panel.mobile` pour l'onglet de l'extension dans l'espace de travail.
+
+Compilez le panneau destinataire avec le SDK de la version qui prend en charge les destinations, ou d'une version ultérieure, pour qu'il puisse confirmer la réception de l'élément. Sur le téléphone, ouvrir une destination passe à son onglet dans l'espace de travail. Quand ce changement démonte le cadre appelant, comme pour une section Work Status, la destination s'ouvre quand même, mais l'appelant ne peut pas recevoir le résultat.
+
+Les deux options fonctionnent aussi depuis la fenêtre principale quand le panneau de contexte est détaché. Omettez `options` pour ouvrir le panneau sans changer sa sélection ni son élément. Une destination invalide ou un élément adressé à une autre extension est rejeté avec `HOST_REJECTED`. Un panneau qui ne peut pas s'ouvrir ici, par exemple dans Mini Chat, est rejeté avec `UNSUPPORTED`.
+
+Les destinations arrivent dans la première version après 2.8.2 ; 2.8.2 et les hôtes plus anciens ignorent `options`. Si votre extension dépend de `{ tab }` ou de `{ item }`, fixez le minimum de `engines.openchamber` dans son manifeste à `2.8.3`, pour que 2.8.2 la refuse.
 
 ## attach, startSession et sessionLink
 
@@ -115,11 +133,15 @@ await host.startSession({
 
 `providerId` est l'id de votre panneau ; OpenChamber l'écrase de toute façon avec votre id. `id` est votre propre identifiant pour l'élément. `kind` est `issue` (par défaut) ou `pull`. `text` est un contexte optionnel pour le modèle, 1 à 16000 caractères après trim. `data` est un JSON optionnel à vous (statut, commentaires, n'importe quoi), jusqu'à 16000 caractères une fois sérialisé. OpenChamber le stocke avec la puce et vous le rend tel quel dans `ctx.item` quand l'utilisateur clique sur la puce ; il n'atteint jamais le modèle.
 
-`startSession` accepte `projectId` sans changer le projet actif. Omettez `worktree` pour le dossier cible, utilisez `true` pour un worktree généré, `{ kind: "existing", directory }` pour un existant ou `{ kind: "new", name?, baseBranch? }` pour un nouveau. Le nom désigne la branche et le worktree. `navigation` vaut `"preserve"` par défaut ; `"open"` ouvre le nouveau chat. Le modèle, l'agent et la variante du premier message sont capturés au démarrage.
+`startSession` accepte `projectId` sans changer le projet actif. Omettez `worktree` pour le dossier cible, utilisez `true` pour un worktree généré, `{ kind: "existing", directory }` pour un worktree connu ou `{ kind: "new", name?, baseBranch? }` pour un nouveau worktree nommé. Le nom fixe à la fois la branche et le worktree. `navigation` vaut `"preserve"` par défaut ; `"open"` ouvre le nouveau chat. Le modèle, l'agent et la variante du premier message sont capturés au démarrage.
 
-Le résultat contient `sessionId`, `directory`, `sent`, `linked` et éventuellement `worktree`. `sent` vaut `sent`, `no-model`, `skipped` ou `failed` ; `linked: false` indique que l'élément n'a pas été enregistré. Si un worktree reste après un échec de préparation ou de création de session, `sessionId` vaut `null` et `failure` vaut `bootstrap-failed` ou `session-create-failed`. Vérifiez ce résultat avant de réessayer. Le délai maximal est de 180 secondes ; une expiration ne prouve pas une annulation.
+Le résultat contient `sessionId`, `directory`, `sent`, `linked` et éventuellement `worktree`. `sent` vaut `sent`, `no-model`, `skipped` ou `failed` ; `linked: false` indique que l'élément n'a pas été enregistré sur la session créée. Si un worktree reste après un échec de préparation ou de création de session, le résultat contient `sessionId: null` et `failure: "bootstrap-failed" | "session-create-failed"`, avec son dossier et son worktree. Vérifiez ce résultat avant de réessayer. L'appel attend jusqu'à 180 secondes ; une expiration ne signifie pas que la création a été annulée.
 
-`sessionLink` attache l'élément à la session ouverte en ce moment. Pas de projet ou pas de session donne une erreur `NO_SESSION`.
+`sessionLink` prend les mêmes champs d'élément qu'`attach`. Les deux appels de lien utilisent la session actuelle du cadre, sauf si vous passez un `sessionId`. Une cible explicite doit appartenir au projet du cadre. Les sessions archivées et les sessions des worktrees de ce projet sont des cibles valides. Aucun des deux appels n'ouvre la session cible.
+
+`sessionUnlink` prend l'URL passée à `sessionLink` ou à `startSession`. Lier une URL qui existe déjà ne donne pas à votre extension la propriété du lien. Un élément que votre extension a lié sur une version plus ancienne d'OpenChamber est actualisé par `sessionLink` (le titre et `data` sont enregistrés), mais reste sans propriétaire, donc `sessionUnlink` ne peut pas le retirer. L'appel est rejeté avec `NOT_FOUND` si la cible est absente ou hors du projet, ou si votre extension ne possède aucun lien correspondant. Une session déplacée vers un autre projet pendant l'appel donne aussi `NOT_FOUND`, et rien ne change.
+
+`ready.features.sessionLinks` indique ce que prend en charge l'application qui affiche votre cadre, pas le serveur OpenChamber derrière elle. Sans ce drapeau, `sessionUnlink` et un `sessionLink` avec `sessionId` sont rejetés avec `UNSUPPORTED`. Quand l'application est plus récente que son serveur, le drapeau est présent mais le serveur précède ces appels : un `sessionLink` sans `sessionId` fonctionne toujours, tandis que `sessionUnlink` et un `sessionLink` avec `sessionId` sont rejetés avec `HOST_REJECTED` et ne changent rien.
 
 Limites que le client applique avant tout envoi :
 
@@ -148,21 +170,86 @@ Sans `send`, `prompt` remplace le texte de la zone de chat. Avec `send: true`, i
 
 `onSessionLifecycle` vous dit ce que fait la session. `phase` est `started` pendant que le modèle travaille, `completed` quand elle redevient inactive, et `failure` sur un statut inattendu. Un écouteur tardif reçoit tout de suite la phase courante.
 
-## Projets, sessions en direct et stockage
+## Projets, worktrees et sessions en direct
 
-`listProjects()`, `listWorktrees(projectId)` et `listSessions(projectId)` utilisent la permission `sessions` et les stores partagés, sans parcours Git par appel ni contenu des conversations. Les projets exposent ID, nom et dossier ; les worktrees ajoutent branche et disponibilité. Les sessions incluent métadonnées, dates, parent, worktree et seulement les éléments attachés par cette extension. Les sessions archivées connues sont incluses.
+Ces méthodes utilisent la permission `sessions` existante et les stores partagés de l'application. Elles ne lancent pas de parcours Git à chaque requête et n'exposent pas le contenu des conversations.
 
-`await onProjects(listener)`, `await onWorktrees(projectId, listener)` et `await onSessions(projectId, listener)` renvoient une fonction de désabonnement. Interceptez les erreurs d'inscription. Un premier instantané précède les changements. Maximum 32 abonnements par cadre ; `dispose()`, fermeture, pause, suppression et changement de serveur les libèrent. `state` vaut `loading`, `ready` ou `error`, avec `coverage` par dossier pour les sessions. Une erreur conserve les données disponibles. Seul `ready` confirme une liste vide complète.
+```ts
+const projects = await host.listProjects();
+const projectId = projects.projects[0]?.id;
+if (projectId) {
+  const worktrees = await host.listWorktrees(projectId);
+  const sessions = await host.listSessions(projectId);
+  const stop = await host.onSessions(projectId, (snapshot) => {
+    renderSessions(snapshot.sessions, snapshot.state);
+  });
+  // Call stop() when this view closes.
+}
+```
 
-`activity` vaut `unknown`, `idle`, `running`, `retrying`, `waiting-permission` ou `waiting-question`. `outcome` vaut `completed`, `failed` ou `null`, uniquement d'après les événements observés, en mémoire pour 2 000 sessions au maximum. Idle après une erreur conserve cet échec jusqu'au prochain lancement. Cela ne termine pas votre tâche. `inWork` vaut `true` quand la session est dans le bloc En cours de la barre latérale, et toujours `false` tant que l'utilisateur a désactivé En cours ; les hôtes plus anciens l'omettent. `unread` vaut `true` quand le dernier tour est terminé et que personne n'a ouvert la session depuis, la marque qu'affiche la barre latérale ; elle survit aux redémarrages et disparaît sur tous les appareils. `openSession(sessionId)` ouvre explicitement le chat.
+`onProjects(listener)` et `onWorktrees(projectId, listener)` fonctionnent de la même façon. Attendez l'inscription pour intercepter les erreurs de permission ; le résultat est une fonction de désabonnement. Chacun envoie un premier instantané, puis les changements. `dispose()` libère tous les abonnements. L'hôte en autorise 32 au plus par cadre et les supprime au démontage, à la pause, à la suppression ou au changement de serveur.
 
-`tool` est ce avec quoi la session travaille tant que `activity` vaut `running` : l'appel d'outil en cours, ou le dernier terminé pendant que l'agent réfléchit à son résultat. Champs : `name` tel qu'OpenCode le nomme (`read`, `edit`, `bash`) et `target`, le fichier ou le dossier nommé par l'appel, relatif au `directory` de la session (seulement le nom s'il est en dehors), ou `null` si l'appel n'en nomme aucun. Le texte d'une commande shell n'y apparaît jamais. `context` indique le remplissage de la fenêtre de contexte après la dernière étape de la session : `tokens` qu'elle contenait et `limit`, la fenêtre du modèle, ou `null` si l'hôte ne la connaît pas. `tool` vaut `null` tant que la session ne tourne pas ; `context` vaut `null` avant que l'hôte ait vu une étape et après une compaction jusqu'à l'étape suivante. Les hôtes plus anciens omettent les deux.
+Les instantanés ont `state: "loading" | "ready" | "error"`. `loading` et `error` peuvent conserver des données ; seul `ready` confirme une liste vide complète. Les instantanés de sessions incluent `coverage` par dossier et les sessions archivées connues. Les projets exposent ID, nom et dossier ; les worktrees exposent dossier, nom, branche et disponibilité. Les sessions incluent leur projet, dossier et worktree, leurs dates, l'ID du parent, ainsi que les ID et `data` des éléments attachés par cette extension.
 
-`host.storage.get(key)`, `set(key, value)`, `delete(key)` et `keys()` conservent votre JSON sans permission supplémentaire. Une clé absente donne `undefined`, null enregistré reste null. Clés de 1 à 128 caractères, valeur de 64 KiB UTF-8 maximum, ensemble de 2 MiB et 2 000 clés maximum. Incluez l'ID du projet dans la clé pour des données propres à un projet. Les écritures sont sérialisées et atomiques ; les erreurs préservent les données. Les mises à jour et réinstallations le conservent ; la désinstallation supprime ce stockage sur le serveur connecté.
+`activity` d'une session vaut `unknown`, `idle`, `running`, `retrying`, `waiting-permission` ou `waiting-question`. `outcome` est un tour `completed` ou `failed` observé, ou `null`. Il n'est pas reconstitué à partir de l'historique et reste en mémoire pour 2 000 sessions observées au maximum. Idle après une erreur conserve le résultat en échec jusqu'au prochain lancement. Ni idle ni completed ne marquent votre tâche comme terminée. `inWork` vaut `true` quand la session est dans le bloc En cours de la barre latérale, et toujours `false` tant que l'utilisateur a désactivé En cours ; les hôtes plus anciens l'omettent. `unread` vaut `true` quand le dernier tour est terminé et que personne n'a ouvert la session depuis, la marque qu'affiche la barre latérale ; elle survit aux redémarrages et disparaît sur tous les appareils. Utilisez `host.openSession(sessionId)` pour passer explicitement d'une carte à son chat, et `host.openSession(sessionId, { messageId })` pour arriver sur un message précis. Sans `ready.features.openSessionAnchor`, l'hôte est plus ancien et ignore l'ancre ; si le message est introuvable, le chat s'ouvre à la fin, comme sans ancre.
+
+`tool` est ce avec quoi la session travaille tant que `activity` vaut `running` : l'appel d'outil en cours, ou le dernier terminé pendant que l'agent réfléchit à son résultat. Champs : `name` tel qu'OpenCode le nomme (`read`, `edit`, `bash`) et `target`, le fichier ou le dossier nommé par l'appel, relatif au `directory` de la session (seulement le nom s'il est en dehors), ou `null` si l'appel n'en nomme aucun. Le texte d'une commande shell n'y apparaît jamais. `context` indique le remplissage de la fenêtre de contexte après la dernière étape de la session : `tokens` qu'elle contenait et `limit`, la fenêtre du modèle, ou `null` si l'hôte ne la connaît pas. `tool` vaut `null` tant que la session ne tourne pas ; `context` vaut `null` avant que l'hôte ait vu une étape et après une compaction jusqu'à l'étape suivante. Les hôtes plus anciens omettent les deux. Le champ facultatif `tokens` contient la consommation cumulée de la session, sous la même forme que `ready.session.tokens` ; il vaut `null` tant que la session ne signale pas de consommation non nulle.
+
+## Shells en arrière-plan
+
+Avec la capacité `shells`, suivez les commandes shell qui tournent en arrière-plan, pour une session et ses sous-agents, un projet enregistré ou toutes les sessions. OpenChamber répond depuis son store local ; aucune lecture réseau n'a lieu.
+
+| Appel | Ce qu'il fait |
+| --- | --- |
+| `onRunningShells(scope, listener)` | s'abonne aux commandes shell de la portée : `{ kind: 'session', sessionId }` couvre la session et ses sous-agents, `{ kind: 'project', projectId }` un projet enregistré, et `{ kind: 'global' }` toutes les sessions. Vous recevez les commandes en cours, de la plus ancienne à la plus récente, chacune avec son drapeau `background`, ainsi que celles qui se sont terminées. Renvoie une fonction de désabonnement. |
+| `readShellOutput(shellId, { cursor?, tailBytes? })` | une page de la sortie d'une commande en cours ou terminée. Sans `cursor`, elle commence `tailBytes` (jusqu'à 65536) avant la fin. Renvoie `{ output, cursor, skipped }`. |
+| `stopShell(shellId)` | envoie d'abord à l'agent la note d'arrêt, puis retire la commande. |
+
+L'instantané est `{ kind: "shells", scope, shells, ended }`, où `scope` reprend la portée de l'abonnement. Chaque shell en cours est `{ id, sessionID, command, startedAt, background }`, 200 au plus, du plus ancien au plus récent. `background` vaut `true` pour une tâche que le tour n'attend pas.
+
+`ended` liste les commandes dont OpenChamber a vu la fin, de la fin la plus ancienne à la plus récente, 200 au plus en gardant les plus récentes. Chacune ajoute `status`, `endedAt`, et `exit` quand la commande s'est terminée avec un code. Le statut vaut `exited`, `timeout`, `killed` par un signal, `stopped` par un utilisateur, ou `unknown` quand la fin a eu lieu pendant une reconnexion. OpenChamber ne garde cette liste qu'en mémoire. Elle est vide après un rechargement de l'application ; enregistrez donc ce qu'affiche votre panneau dans le stockage de l'extension.
+
+OpenCode garde la sortie des 25 dernières commandes terminées par dossier. Une commande arrêtée perd sa sortie immédiatement. Lire un shell qu'OpenChamber n'a jamais vu, ou une sortie qu'OpenCode n'a plus, donne `NOT_FOUND`. Arrêter un shell qui ne tourne pas aussi. Une capacité `shells` non approuvée donne `NOT_GRANTED`.
+
+## Connaissances du projet
+
+Déclarez `knowledge` dans `contributes.capabilities`. La boîte de dialogue d'approbation indique : « Consulte les plans et les tâches dans les connaissances de tous les projets que tu as ajoutés, y compris les plans personnels, et ouvre un plan. Les notes et la mémoire des agents restent privées. Rien ne peut être modifié. » Utilisez un `projectId` obtenu avec `listProjects()`. Les chemins absolus des fichiers et la racine des connaissances de Chats restent aussi privés.
+
+| Méthode | Résultat |
+| --- | --- |
+| `listKnowledge(projectId, options?)` | Un instantané avec jusqu'à 200 plans et 200 tâches. Passez `plansOffset` ou `todosOffset` pour lire les pages suivantes |
+| `onKnowledge(projectId, listener)` | La première page et les changements de cet instantané. Attendez l'inscription pour obtenir la fonction de désabonnement. Partage la limite de 32 abonnements par cadre |
+| `readKnowledgePlan(projectId, planId)` | `{ id, title, body }`. Un fichier de plan de plus de 800 000 octets peut quand même figurer dans la liste. Sa lecture ou son ouverture renvoie `FILE_TOO_LARGE` |
+| `openKnowledgePlan(projectId, planId)` | Affiche un plan précis dans Notes. Le projet doit déjà être celui que Notes affiche pour le cadre. Utilisez `openSurface('notes', { tab: 'plans' })` pour ouvrir seulement l'onglet |
+
+Les indices sont des entiers sûrs positifs ou nuls, qui commencent à 0 dans l'ordre actuel de chaque liste. Des modifications entre deux requêtes peuvent déplacer des éléments. Suivez `onKnowledge` et comparez `plansTotal` et `todosTotal` en changeant de page. Ces totaux comptent les éléments disponibles avant pagination. `complete` vaut `true` seulement si l'instantané est prêt, contient les deux listes complètes et que le dossier des plans partagés ne présente aucune erreur.
+
+La liste attend une lecture à jour. `loading` indique le premier chargement d'un abonnement. L'actualisation des données chargées conserve l'état `ready`. `error` peut conserver les données précédentes. Le nombre d'étapes d'un plan peut rester en retard après une édition par un outil de fichiers, jusqu'au prochain changement des connaissances du projet, retour du focus ou reconnexion.
+
+Les plans listés directement depuis le dossier partagé incluent leur nom de fichier dans leur identifiant, par exemple `shared:roadmap.md`. Le `sessionId` d'un plan désigne la dernière session à laquelle le plan a été envoyé, ou vaut `null`.
+
+Sans approbation, les appels renvoient `NOT_GRANTED`. Un projet non enregistré, un plan manquant ou un fichier absent donne `NOT_FOUND`. Ouvrir un plan d'un autre projet enregistré renvoie `HOST_REJECTED` ; ouvrez d'abord une session de ce projet. Ouvrir sans dossier donne `NO_DIRECTORY`. Electron Mini Chat permet la lecture, mais renvoie `UNSUPPORTED` pour l'ouverture d'un plan. VS Code ne charge pas les extensions.
+
+## Microphone
+
+Avec la capacité `microphone`, `openMicrophone()` donne à votre panneau le microphone de l'utilisateur sous forme de `MediaStream`. Votre cadre ne peut pas appeler `getUserMedia` lui-même, car le navigateur le refuse à un cadre en bac à sable ; OpenChamber capture donc l'audio et le transmet.
+
+```ts
+button.addEventListener("click", async () => {
+  const microphone = await host.openMicrophone();
+  peer.addTrack(microphone.stream.getAudioTracks()[0], microphone.stream);
+  microphone.onEnded((reason) => showEnded(reason));
+  hangUp.onclick = () => microphone.close();
+});
+```
+
+Ouvrez-le depuis un clic dans votre cadre : l'audio ne démarre qu'à partir d'un geste de l'utilisateur. Vérifiez d'abord `features.microphone` dans `onReady` ; les hôtes plus anciens et les cadres cachés en arrière-plan répondent `UNSUPPORTED`. Un seul microphone est ouvert par cadre, donc un second appel pendant qu'il est ouvert donne `HOST_REJECTED`. Un refus de l'utilisateur ou du système donne `DENIED`, l'absence de périphérique d'entrée `NOT_FOUND`, et une capacité non approuvée `NOT_GRANTED`.
+
+`close()` arrête la capture et termine la piste. `onEnded` vous prévient quand OpenChamber l'a arrêtée de lui-même : `revoked` quand l'utilisateur a retiré la capacité ou mis l'extension en pause, `device-lost` quand le périphérique a disparu. Recharger ou supprimer le cadre l'arrête aussi. Le flux est mono, avec annulation d'écho, suppression du bruit et gain automatique activés.
 
 ## Sélecteur de modèles
 
-`pickModel()` ouvre le sélecteur de modèles de la saisie du chat, avec sa recherche, Favoris, Récent et les groupes de fournisseurs. Votre extension reçoit le modèle choisi et rien d'autre : ni la liste des modèles, ni les réglages des fournisseurs, ni les clés. L'appel ne demande aucune capacité.
+`pickModel()` ouvre le sélecteur de modèles de la saisie du chat, avec sa recherche, Favoris, Récents et les groupes de fournisseurs. Votre extension reçoit le modèle choisi et rien d'autre : ni la liste des modèles, ni les réglages des fournisseurs, ni les clés. L'appel ne demande aucune capacité.
 
 ```ts
 const model = await host.pickModel({ current: saved });
@@ -171,20 +258,16 @@ if (model) save(model.providerID, model.modelID);
 
 L'appel renvoie `null` quand l'utilisateur ferme le sélecteur, et il l'attend jusqu'à 24 heures. `current` marque comme sélectionné le modèle que vous avez déjà. Appelez-le depuis un clic dans votre cadre ; sans clic, l'appel donne `HOST_REJECTED`. Vérifiez d'abord `features.modelPicker` dans `onReady` ; les versions plus anciennes d'OpenChamber répondent `UNSUPPORTED`. Un seul sélecteur est ouvert à la fois, donc un second appel pendant qu'il est ouvert donne `HOST_REJECTED`.
 
-## Connaissances du projet
+## Données persistantes de l'extension
 
-Déclarez `knowledge` dans `contributes.capabilities` pour lire, après autorisation, les plans et les tâches des projets enregistrés, y compris les plans personnels. Obtenez l'identifiant du projet avec `listProjects()`. Les notes, la mémoire des agents, les chemins absolus des fichiers et les connaissances de Chats restent privés. Cet accès ne permet aucune modification.
+```ts
+await host.storage.set("board", { columns: ["Todo", "Review"] });
+const board = await host.storage.get("board");
+const keys = await host.storage.keys();
+await host.storage.delete("board");
+```
 
-- `listKnowledge(projectId, options?)` attend une lecture à jour et renvoie jusqu'à 200 plans et 200 tâches. `plansOffset` et `todosOffset` sont des entiers sûrs positifs ou nuls et commencent à 0. `loading` indique le premier chargement d'un abonnement. L'actualisation des données chargées conserve l'état `ready`. `error` peut conserver les données précédentes.
-- `onKnowledge(projectId, listener)` transmet la première page et les changements sur cette page. Attendez la fonction de désabonnement. La limite commune est de 32 abonnements par cadre.
-- `readKnowledgePlan(projectId, planId)` renvoie `{ id, title, body }`. Un fichier de plan de plus de 800 000 octets peut figurer dans la liste. Sa lecture ou son ouverture renvoie `FILE_TOO_LARGE`.
-- `openKnowledgePlan(projectId, planId)` affiche un plan précis dans Notes. `openSurface('notes', { tab: 'plans' })` ouvre seulement l'onglet. Si Notes affiche un autre projet, ouvrez d'abord une session du projet du plan (`HOST_REJECTED`). Sans dossier, le résultat est `NO_DIRECTORY`. Electron Mini Chat permet la lecture, mais renvoie `UNSUPPORTED` pour l'ouverture du plan. VS Code ne charge pas les extensions.
-
-Les indices suivent l'ordre actuel. Des modifications entre deux requêtes peuvent déplacer des éléments. Suivez `onKnowledge` et comparez `plansTotal` et `todosTotal` en changeant de page. Ces totaux comptent les éléments disponibles avant pagination. `complete` vaut `true` seulement si l'état est `ready`, que les deux listes sont complètes et que le dossier des plans partagés ne présente aucune erreur.
-
-Sans autorisation, les appels renvoient `NOT_GRANTED`. Un projet non enregistré, un plan manquant ou son fichier absent donne `NOT_FOUND`. Après une édition par un outil de fichiers, la progression peut rester en retard jusqu'à un changement des connaissances du projet, un retour du focus ou une reconnexion.
-
-Les plans listés directement depuis le dossier partagé incluent leur nom de fichier dans leur identifiant, par exemple `shared:roadmap.md`. `sessionId` désigne la dernière session à laquelle le plan a été envoyé, ou vaut `null`.
+Aucune permission supplémentaire n'est nécessaire. Le stockage appartient à cette extension sur le serveur connecté, survit aux rechargements, aux mises à jour et aux réinstallations, et est supprimé à la désinstallation. `get` renvoie `undefined` pour une clé absente ; un null JSON enregistré reste null. Les clés font de 1 à 128 caractères. Chaque valeur JSON sérialisée fait au plus 64 KiB en UTF-8, et l'espace de noms au plus 2 MiB ou 2 000 clés. Incluez l'ID du projet dans la clé pour des données propres à un projet. Les écritures sont sérialisées et atomiques ; les échecs préservent les données existantes.
 
 ## request
 
@@ -218,6 +301,21 @@ const result = await host.serviceRequest({ method: "GET", path: "/containers" })
 ```
 
 `path` suit les mêmes règles que `request`. Déclarer un service local ajoute `service` aux capacités que l'utilisateur approuve à l'installation ; tant que ce n'est pas fait, chaque `serviceRequest` donne `NO_SERVICE`. Contrat complet : le fichier `GUEST_SERVICES.md` du package.
+
+### Fichiers en un seul appel
+
+Pour envoyer un fichier à votre service, passez `bytes` (un `Uint8Array`) à la place de `body`. Pour en recevoir un, passez `responseType: "bytes"` et lisez `bytes` dans le résultat.
+
+```ts
+const zip = new Uint8Array(await file.arrayBuffer());
+await host.serviceRequest({ method: "PUT", path: "/sessions/import", bytes: zip });
+
+const { bytes } = await host.serviceRequest({ method: "GET", path: "/sessions/export", responseType: "bytes" });
+```
+
+Le service reçoit les octets comme corps brut de la requête avec `Content-Type: application/octet-stream`, et sa réponse revient intacte. Chaque sens transporte jusqu'à 64 MiB (`GUEST_SERVICE_BYTES_MAX`) : des `bytes` plus gros donnent `FILE_TOO_LARGE`, une réponse plus grosse `RESPONSE_TOO_LARGE`. Un appel avec des octets attend jusqu'à 300 secondes. `bytes` ne peut pas accompagner `body` ni `GET`.
+
+Vérifiez d'abord `features.serviceBytes` dans `onReady`. Un OpenChamber qui ne l'a pas ne transporte que du texte, et l'appel est rejeté avec `UNSUPPORTED`.
 
 ## Événements de session
 
@@ -361,7 +459,7 @@ Un service peut transmettre les notifications de l'utilisateur, à côté du bur
 }
 ```
 
-À partir de cette description, OpenChamber dessine une carte de compte pour le canal dans Réglages → Intégrations et garde le compte : l'utilisateur le connecte là, le jeton reste dans OpenChamber, et votre service ne le voit jamais. Une fois un compte connecté, chaque notification qu'OpenChamber enverrait au téléphone va aussi à votre service, selon les réglages de notification de l'utilisateur, et seulement quand aucune fenêtre n'est visible, sauf si l'utilisateur a choisi d'être toujours notifié. Mettre l'extension en pause l'arrête.
+À partir de cette description, OpenChamber dessine une carte de compte pour le canal dans Paramètres → Intégrations et garde le compte : l'utilisateur le connecte là, le jeton reste dans OpenChamber, et votre service ne le voit jamais. Une fois un compte connecté, chaque notification qu'OpenChamber enverrait au téléphone va aussi à votre service, selon les réglages de notification de l'utilisateur, et seulement quand aucune fenêtre n'est visible, sauf si l'utilisateur a choisi d'être toujours notifié. Mettre l'extension en pause l'arrête.
 
 OpenChamber transmet trois appels à `POST /notifications` : `auth.probe` (ce serveur est-il un de ceux vers lesquels vous livrez), `auth.verify` (à qui appartient ce jeton) et `notify` (une notification). Lisez chacun avec `readNotificationsProviderRequest`, et n'atteignez le serveur du canal que par le helper outbound, qui poste votre requête à OpenChamber avec le handle de l'appel ; OpenChamber ajoute le jeton et garde la requête sur le serveur du compte.
 
@@ -407,9 +505,9 @@ Un service peut être un outil de suivi des tâches à côté de Linear : décla
 }
 ```
 
-L'utilisateur connecte des comptes sur la carte de l'outil sous Comptes d’extensions : un jeton, ou une connexion dans le navigateur quand vous déclarez `auth.oauth` (OpenChamber mène la connexion avec le client id saisi par l'utilisateur et garde les jetons). Votre service ne voit jamais d'identifiants. `urls.item` sont des modèles pour l'adresse d'un élément, avec `{id}` pour l'identifiant (aussi sous la forme `?name={id}` quand il passe dans la query) ; OpenChamber les compile pour que les liens collés deviennent des éléments liés. `identifier` dit à quoi ressemble la clé : `key-number` (`PROJ-42`), `number` ou `short-code`.
+L'utilisateur connecte des comptes sur la carte de l'outil sous Comptes d’extensions : un jeton, ou une connexion dans le navigateur quand vous déclarez `auth.oauth` (OpenChamber mène la connexion avec le client id saisi par l'utilisateur et garde les jetons). Votre service ne voit jamais ces identifiants. Si votre service possède déjà sa propre connexion, par exemple un jeton que l'utilisateur a donné à votre panneau ou une connexion par CLI, déclarez `auth.login: { kind: "service", hint }` : la carte affiche le compte que votre service indique, ou `hint` tant qu'il n'en indique aucun, et OpenChamber ne stocke rien pour lui. `urls.item` sont des modèles pour l'adresse d'un élément, avec `{id}` pour l'identifiant (aussi sous la forme `?name={id}` quand il passe dans la query) ; OpenChamber les compile pour que les liens collés deviennent des éléments liés. `identifier` dit à quoi ressemble la clé : `key-number` (`PROJ-42`), `number` ou `short-code`.
 
-OpenChamber transmet neuf appels à `POST /tracker` : `auth.probe` et `auth.verify`, les lectures `items.list`, `items.get`, `items.liveSummaries`, `states.list` et `containers.list`, et les écritures `items.updateState` et `comments.create`. Lisez chacun avec `readTrackerProviderRequest`, répondez dans les formes d'élément neutres et n'atteignez le serveur de l'outil que par le helper outbound, qui poste votre requête à OpenChamber avec le handle de l'appel ; OpenChamber ajoute les identifiants et garde la requête sur le serveur du compte. Le handle d'une lecture n'envoie que `GET`.
+OpenChamber transmet dix appels à `POST /tracker` : `auth.probe`, `auth.verify` et `auth.status` (envoyé seulement avec `auth.login`), les lectures `items.list`, `items.get`, `items.liveSummaries`, `states.list` et `containers.list`, et les écritures `items.updateState` et `comments.create`. Lisez chacun avec `readTrackerProviderRequest`, répondez dans les formes d'élément neutres et n'atteignez le serveur de l'outil que par le helper outbound, qui poste votre requête à OpenChamber avec le handle de l'appel ; OpenChamber ajoute les identifiants et garde la requête sur le serveur du compte. Le handle d'une lecture n'envoie que `GET`. Un appel fait avec la propre connexion de votre service reçoit un handle que le helper outbound refuse : atteignez le serveur avec vos propres identifiants.
 
 ```ts
 import { TRACKER_PROVIDER_PATH, createTrackerOutbound, readTrackerProviderRequest } from "@openchamber/sdk";
@@ -459,11 +557,11 @@ if (url.pathname === QUOTA_PROVIDER_PATH) {
 }
 ```
 
-Le service répond en 20 s et s'arrête après dix minutes sans appel ; la page Consommation s'actualise toutes les trois minutes tant qu'elle est ouverte. L'exemple `quota-provider` est un fournisseur complet avec une fausse API de consommation pour l'essayer.
+Le service répond en 20 s et s'arrête après dix minutes sans appel ; la page Utilisation s'actualise toutes les trois minutes tant qu'elle est ouverte. L'exemple `quota-provider` est un fournisseur complet avec une fausse API de consommation pour l'essayer.
 
 ## Fichiers
 
-Un chemin relatif se trouve dans le projet ouvert et nécessite la capacité `files`. Un chemin qui commence par `/` ou `~/` doit correspondre à un motif `contributes.filesystem` déclaré et nécessite la capacité `filesystem`. Voir [Créer une extension](/sdk/#fichiers) pour les règles.
+Un chemin relatif se trouve dans le projet ouvert et nécessite la capacité `files`. Un chemin qui commence par `/` ou `~/` doit correspondre à un motif `contributes.filesystem` déclaré et nécessite la capacité `filesystem`. Voir [Créer une extension](/fr/sdk/#fichiers) pour les règles.
 
 ```ts
 const { content } = await host.readFile("package.json");
@@ -480,7 +578,18 @@ Limites : chemin jusqu'à 1024 caractères, contenu jusqu'à 2 000 000 caractèr
 const { text } = await host.generate({ prompt: notes, system: "Summarize in one sentence." });
 ```
 
-`prompt` fait de 1 à 64 000 caractères après trim, `system` jusqu'à 8 000, `maxOutputTokens` de 1 à 4 000. Rien n'entre dans une session et aucun historique n'est conservé ; l'extension ne choisit jamais le modèle. L'appel attend jusqu'à 90 secondes. Aucun Small Model utilisable donne `NO_MODEL` ; une erreur du modèle donne `MODEL_FAILED`. Voir [Générer du texte](/sdk/#générer-du-texte).
+`prompt` fait de 1 à 64 000 caractères après trim, `system` jusqu'à 8 000, `maxOutputTokens` de 1 à 4 000. Rien n'entre dans une session et aucun historique n'est conservé ; l'extension ne choisit jamais le modèle. L'appel attend jusqu'à 960 secondes. Aucun Small Model utilisable donne `NO_MODEL` ; une erreur du modèle donne `MODEL_FAILED`. Voir [Générer du texte](/fr/sdk/#générer-du-texte).
+
+L'utilisateur peut fermer votre panneau ou passer à un autre projet avant l'arrivée de la réponse. La génération se termine quand même, et l'application garde la réponse pour votre prochain panneau sur la même surface et le même projet, dans la même fenêtre. Enregistrez `onLateGenerateResult` pour l'y recevoir :
+
+```ts
+host.onLateGenerateResult((late) => {
+  if (late.ok) showSummary(late.request.prompt, late.result.text);
+  else showError(late.error);
+});
+```
+
+`late.request` est ce que le panneau fermé a envoyé, ce qui vous permet de savoir à quelle requête la réponse correspond. Chaque réponse arrive une seule fois. L'application garde les réponses pendant une heure, 8 au plus par extension, et les supprime quand l'extension est désactivée ou retirée. Un rechargement complet de l'application ou une autre fenêtre repart à vide. Les applications qui ne gardent pas les réponses tardives laissent `ready.features.lateGenerateResults` non défini et n'appellent jamais le listener.
 
 ## Codes d'erreur
 
@@ -494,21 +603,21 @@ Les appels en échec lèvent `HostRequestError`. `code` est l'un des suivants ; 
 | `DISCONNECTED` | pas de token ni de connexion Linear pour votre intégration |
 | `BAD_PATH` | `path` était mal formé ou tentait de sortir de l'origine autorisée |
 | `NO_INTEGRATION` | le manifeste n'a pas d'`integration` |
-| `NO_SESSION` | `prompt` ou `sessionLink` sans session ouverte |
+| `NO_SESSION` | `prompt` sans session ouverte, ou un appel de lien sans cible ni session ouverte |
 | `SESSION_BUSY` | `prompt({ send: true })` pendant que la session était occupée |
 | `DISABLED` | l'utilisateur a mis l'extension en pause dans Paramètres → Extensions |
 | `NO_SERVICE` | pas de service local déclaré, non approuvé, ou pas en cours d'exécution |
 | `NOT_GRANTED` | l'utilisateur n'a pas approuvé la capacité dont cet appel a besoin |
 | `SERVICE_FAILED` | le service local a planté ou n'est jamais devenu prêt |
-| `NO_DIRECTORY` | un chemin de fichier relatif a été utilisé sans projet ouvert, ou `openCommit` sans projet ouvert |
+| `NO_DIRECTORY` | un chemin de fichier relatif a été utilisé sans projet ouvert, `openCommit` sans projet ouvert, ou `openSurface` avant l'ouverture d'un chat ou d'un projet |
 | `NOT_FOUND` | `readFile` sur un fichier qui n'existe pas, ou `openCommit` sur un commit absent du projet |
-| `FILE_TOO_LARGE` | contenu du fichier au-delà de la limite, en lecture ou en écriture |
+| `FILE_TOO_LARGE` | contenu du fichier au-delà de la limite, en lecture ou en écriture, ou `bytes` de `serviceRequest` au-delà de 64 MiB |
 | `DENIED` | le système d'exploitation a refusé l'opération sur le fichier |
 | `NO_MODEL` | `generate` sans Small Model disponible |
 | `MODEL_FAILED` | le Small Model a renvoyé une erreur |
-| `UNSUPPORTED` | cet OpenChamber ne peut pas faire l'appel, par exemple `openCommit` là où il n'y a pas de vue Diff |
+| `UNSUPPORTED` | cet OpenChamber ne peut pas faire l'appel, par exemple `openCommit` là où il n'y a pas de vue Diff, ou `openSurface` pour un écran qui ne peut pas s'ouvrir là |
 
 ## Voir aussi
 
-- [Créer une extension](/sdk/) pour le dossier, le manifeste, l'installation et les capacités
-- [Kit UI](/sdk/ui/) pour les boutons, champs, listes et les autres composants
+- [Créer une extension](/fr/sdk/) pour le dossier, le manifeste, l'installation et les capacités
+- [Kit UI](/fr/sdk/ui/) pour les boutons, champs, listes et les autres composants

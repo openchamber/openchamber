@@ -1,28 +1,46 @@
 ---
 title: Machines
-description: Connectez un autre ordinateur à OpenChamber et gérez ses accès et sa capacité pour les agents.
+description: Connectez des ordinateurs et des téléphones à OpenChamber, et gérez leurs accès et leur capacité pour les agents.
 ---
 
 # Machines
 
-Ouvrez **Paramètres → Machines** pour connecter un autre ordinateur qui exécute OpenChamber. Ses [sessions s'affichent dans la barre latérale](/fr/sidebar/).
+Ouvrez **Paramètres → Machines** pour connecter un autre ordinateur qui exécute OpenChamber. Une fois qu'il apparaît dans la liste, vous pouvez [ouvrir ses sessions](/fr/sidebar/#sessions-sur-dautres-machines) dans votre fenêtre actuelle ou utiliser OpenChamber sur cette machine dans une fenêtre à part.
 
-1. Sur l'ordinateur à ajouter, ouvrez **Paramètres → Machines → Qui peut utiliser cet ordinateur → Utiliser cet ordinateur depuis un téléphone ou un autre ordinateur → Autre ordinateur**.
-2. Saisissez le nom de l'ordinateur depuis lequel vous vous connectez. Créez le lien et copiez-le.
-3. Sur votre ordinateur, ouvrez **Paramètres → Machines → Utiliser une autre machine depuis ici → Lien d'association**, collez le lien et ajoutez la machine.
+## Ajouter par lien d'association
 
-La machine apparaît dans la liste. Le lien est à usage unique et expire s'il reste inutilisé. Pour un téléphone, choisissez **Téléphone (code QR)** et [scannez le code QR](/fr/connect-devices/).
+1. Sur l'ordinateur à ajouter, ouvrez **Paramètres → Machines → Qui peut utiliser cet ordinateur** et choisissez **Utiliser cet ordinateur depuis un téléphone ou un autre ordinateur → Autre ordinateur**.
+2. Saisissez le nom de l'ordinateur depuis lequel vous vous connecterez, choisissez **Créer un lien**, puis **Copier le lien**.
+3. Sur l'ordinateur depuis lequel vous vous connectez, ouvrez **Paramètres → Machines → Utiliser une autre machine depuis ici → Lien d’association**, collez le lien et ajoutez la machine.
 
-**Utiliser une autre machine depuis ici** propose aussi **Adresse** et **SSH**. Saisissez une adresse que votre serveur OpenChamber peut joindre. Sur le web, saisissez le mot de passe de l'interface si nécessaire. L'application de bureau accepte un jeton et des en-têtes de requête supplémentaires. Sur Internet, utilisez un lien d'association.
+La machine apparaît dans **Machines**. Le lien ne fonctionne qu'une fois et expire s'il reste inutilisé. Pour donner l'accès à un téléphone, choisissez **Téléphone (code QR)** et [scannez le code QR](/fr/connect-devices/).
 
-Pour SSH sur le web, indiquez une destination comme `user@host` et le port d'OpenChamber sur la machine. Le serveur utilise ses clés ou son agent SSH et peut installer OpenChamber si nécessaire. Dans l'application de bureau, sélectionnez un [hôte SSH enregistré](/fr/ssh-hosts-proxying/) ou saisissez votre commande habituelle. En cas de problème, consultez [Accès distant](/fr/troubleshooting/remote-access/).
+## Ajouter par adresse ou SSH
 
-La ligne indique l'état, le type de connexion, la version et le nombre de sessions d'agents encore possibles. Développez-la pour voir les projets, y compris ceux [tenus à jour](/fr/projects-on-machines/). Son menu permet d'ouvrir ou d'ajouter un projet, de renommer la machine, de changer la limite des agents, **Inclure dans la sélection automatique de machine**, de réessayer la connexion ou de retirer la machine.
+Ouvrez **Paramètres → Machines → Utiliser une autre machine depuis ici** et choisissez un mode de connexion :
 
-Sur ordinateur, vous pouvez basculer cette fenêtre, ouvrir une autre fenêtre, ouvrir la connexion au démarrage, la modifier ou connecter et déconnecter SSH. Sur le web, **Ouvrir dans un nouvel onglet** est proposé si le navigateur peut accéder directement à l'adresse.
+- **Adresse**. Saisissez une adresse que votre serveur OpenChamber peut joindre. Sur le web, saisissez le mot de passe de l'interface de la machine si elle en a un. Le formulaire d'adresse de l'application de bureau accepte un jeton de connexion et des en-têtes de requête supplémentaires. Pour un ordinateur accessible par Internet, utilisez un lien d'association.
+- **SSH**. Sur le web, saisissez une destination SSH comme `user@host` et le port d'OpenChamber sur cette machine. Le serveur utilise ses clés ou son agent SSH. Si OpenChamber n'y tourne pas encore, cochez **Installer OpenChamber sur cette machine si nécessaire**. Dans l'application de bureau, choisissez un hôte SSH enregistré ou saisissez la commande SSH que vous utilisez d'habitude. Voir [Hosts SSH et proxy](/fr/ssh-hosts-proxying/).
 
-Retirer une machine laisse ses sessions et fichiers en place. Si l'accès n'a pas pu être révoqué, suivez l'indication ou révoquez-le sur l'autre machine.
+Si la machine ne se connecte pas, consultez [Dépannage de l'accès distant](/fr/troubleshooting/remote-access/).
 
-Dans **Cet ordinateur**, cochez **Inclure dans la sélection automatique de machine** pour afficher **Limite de sessions simultanées**. La sélection automatique de machine et les agents de workflows cessent d’envoyer du travail ici dès que ce nombre de sessions est atteint. Le réglage **Dossier sur cet ordinateur pour les projets des autres machines** indique où sont stockés les projets reçus.
+## État et actions d'une machine
 
-**Qui peut utiliser cet ordinateur** indique comment et quand chaque connexion a obtenu l'accès. Vous pouvez le révoquer ici. Pour rétablir l'accès, créez un nouveau lien.
+La ligne d'une machine affiche son nom, l'état de la connexion, l'itinéraire et la version d'OpenChamber. Pour les machines incluses dans la sélection automatique de machine, la ligne affiche aussi les places libres pour les agents. Développez la ligne pour voir ses projets et les [projets qu'elle tient à jour](/fr/projects-on-machines/).
+
+Le menu de la ligne permet d'ouvrir ou d'ajouter un projet, de renommer la machine, d'activer **Envoyer du travail ici quand il y a de la place**, de modifier **Agents en même temps** lorsque cette option est activée, ou de réessayer une connexion hors ligne. Les actions disponibles dépendent de la connexion :
+
+- **Bureau**. Choisissez **Basculer cette fenêtre dessus** pour changer toute la fenêtre, ou **Ouvrir dans sa propre fenêtre** pour garder les deux ouvertes. **Ouvrir au démarrage** en fait la connexion de démarrage. **Modifier la connexion** permet de changer ses réglages. Les connexions SSH proposent aussi **Connecter** ou **Déconnecter**.
+- **Web**. Choisissez **Ouvrir dans un nouvel onglet** lorsque le navigateur peut ouvrir directement l'adresse de la machine.
+
+**Retirer** enlève la machine de la liste et laisse ses sessions et ses fichiers en place. Si l'accès n'a pas pu être révoqué parce que la machine était hors ligne, suivez le message affiché sur la ligne ou révoquez l'accès sur l'autre machine.
+
+## Cet ordinateur
+
+- **Envoyer du travail ici quand il y a de la place** permet à la [sélection automatique de machine](/fr/agent-control-tool/#démarrer-une-session-sur-une-autre-machine) de choisir cet ordinateur.
+- **Agents en même temps** apparaît lorsque cette option est activée. La sélection automatique de machine et les agents de workflows cessent d'envoyer du travail ici dès que ce nombre de sessions tourne.
+- **Où les autres machines clonent les projets** définit le dossier dans lequel cet ordinateur clone les projets venant d'autres machines.
+
+## Qui peut utiliser cet ordinateur
+
+**Qui peut utiliser cet ordinateur** liste les connexions auxquelles cet ordinateur a donné accès, comment chacune l'a obtenu et quand. Choisissez **Révoquer** sur une entrée pour mettre fin à son accès. Pour vous reconnecter après une révocation, créez un nouveau lien d'association sur cet ordinateur.

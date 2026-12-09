@@ -36,7 +36,7 @@ macOS, Windows ve Linux'un `.deb` ile `.rpm` sürümlerinde sunucu kendi süreci
 - **Oturum açtığınızda OpenChamber'ı başlat** da açıksa oturum açılırken pencere ve tepsi simgesi olmadan yalnızca sunucu başlar. macOS onu Sistem Ayarları'ndaki giriş öğelerinde arka plan öğesi olarak gösterir.
 - Etkinlik Monitörü'nde veya Görev Yöneticisi'nde **OpenChamber Server** olarak, **OpenCode** ve **OpenChamber Git** ile birlikte görünür.
 
-AppImage, uygulama kapandığında sunucuyu durdurur. Bir yönetici arka plan sunucusunu herkes için kapatabilir, bkz. [Güvenlik](/tr/security/).
+AppImage, uygulama kapandığında sunucuyu durdurur. Bir yönetici arka plan sunucusunu herkes için kapatabilir, bkz. [Güvenlik](/tr/security/#masaüstü-sunucusunun-arka-planda-çalışmasını-engelleme).
 
 ## Web + PWA
 
@@ -56,3 +56,32 @@ OpenChamber'ı [VS Code Marketplace](https://marketplace.visualstudio.com/items?
 ## Mobil
 
 iPhone uygulamasını TestFlight ile ya da Android uygulamasını en son sürümden kurun, ardından bilgisayarınızla eşleştirin. [Mobil Uygulamalar ve PWA](/tr/mobile/) her iki adımı da anlatır.
+
+## Docker
+
+Her sürüm web uygulamasını Linux x86_64 ve ARM64 için `ghcr.io/openchamber/openchamber` adlı bir konteyner imajı olarak yayınlar. İmaj OpenCode'u içerir ve root olmayan bir kullanıcıyla çalışır. Konteyner kendi dışına da dinlediği için bir arayüz parolasına ihtiyaç duyar:
+
+```bash
+docker run -d --name openchamber -p 127.0.0.1:3000:3000 \
+  -e OPENCHAMBER_UI_PASSWORD=be-creative-here \
+  -v openchamber-config:/home/openchamber/.config \
+  -v openchamber-data:/home/openchamber/.local \
+  -v openchamber-ssh:/home/openchamber/.ssh \
+  -v openchamber-workspaces:/home/openchamber/workspaces \
+  ghcr.io/openchamber/openchamber:latest
+```
+
+`http://localhost:3000` adresini açın. Birimler, konteyneri değiştirdiğinizde ayarları, oturumları, SSH anahtarını ve projelerinizi korur; projeleri `/home/openchamber/workspaces` içine klonlayın. `latest` en yeni sürümdür. Belirli bir sürüme sabitlemek için sürüm numarasını etiket olarak kullanın, örneğin `:2.8.0`.
+
+## Nix
+
+NixOS'ta ya da Nix kurulu herhangi bir Linux'ta OpenChamber deposundaki flake aynı uygulamaları derler:
+
+```bash
+nix run github:openchamber/openchamber        # web server on http://localhost:3000
+nix run github:openchamber/openchamber#gui    # desktop app
+```
+
+Flake ayrıca `packages.openchamber` ve `packages.openchamber-desktop` paketlerini, ayrıca `host`, `port`, `openFirewall` ve `uiPasswordFile` seçenekleri olan bir `nixosModules.openchamber` systemd modülünü sunar. Parola dosyası systemd'nin `LoadCredential` özelliğiyle okunur, bu yüzden root'a ait 0400 izinli bir gizli dosya varsayılan dinamik kullanıcıyla çalışır.
+
+Güncellemeler flake üzerinden gelir. Bir Nix store yolu kendini güncelleyemediği için paketlenmiş OpenCode CLI'ın uygulama içi güncelleyicisi kapalıdır; güncellemek için flake'i çekip yeniden derleyin.

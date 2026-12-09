@@ -23,9 +23,21 @@ Choisissez un projet dans la barre latérale pour le rendre actif. Tout — sess
 
 ## Rendre un projet reconnaissable
 
-Ouvrez **Paramètres → Projets** pour donner à un projet un nom, une couleur ou une icône personnalisés. OpenChamber essaie de trouver une icône automatiquement — voir [Icônes de projet](/project-icons/).
+Ouvrez **Paramètres → Projets** pour donner à un projet un nom, une couleur ou une icône personnalisés. OpenChamber essaie de trouver une icône automatiquement — voir [Icônes de projet](/fr/project-icons/).
 
 > Dans VS Code, OpenChamber utilise toujours le dossier ouvert comme seul projet ; il n’y a donc rien à ajouter ni à changer. La page de paramètres Projets y est masquée.
+
+## Regrouper les sessions dans des dossiers
+
+Dans la barre latérale, faites un clic droit sur une session et choisissez **Déplacer vers le dossier** pour la ranger dans un dossier, ou **Nouveau dossier...** pour en créer un. Un dossier appartient à la racine du projet ou à un worktree, et la ligne du dossier a des boutons pour le renommer ou le supprimer. Un dossier de la racine du projet peut aussi contenir des worktrees entiers : ouvrez le menu d’un worktree et choisissez **Déplacer vers le dossier**. Supprimer un dossier conserve son contenu, qui retourne au projet.
+
+Les dossiers sont stockés sur le serveur OpenChamber, donc tout ce qui est connecté au même serveur affiche les mêmes : un autre ordinateur connecté à ce serveur, l’application web et le téléphone. Un changement fait sur l’un apparaît sur les autres en moins d’une seconde, sans rechargement. Chaque serveur a ses propres dossiers. L’état replié ou déplié des dossiers reste propre à chaque appareil.
+
+Le téléphone affiche les dossiers, y compris les worktrees qu’ils contiennent, mais ne peut pas les modifier. Déplacez les sessions sur le bureau ou dans l’application web.
+
+Quand un appareil se connecte pour la première fois après une mise à jour depuis une version qui gardait les dossiers sur chaque appareil, ses dossiers sont ajoutés à ceux du serveur. Un dossier du même nom, au même endroit qu’un dossier que le serveur possède déjà, le rejoint avec ses sessions ; rien n’est perdu. Une session que le serveur a déjà classée reste dans le dossier du serveur.
+
+Supprimer une session la retire de son dossier, et fermer un projet supprime ses dossiers. Dans VS Code, les dossiers restent dans l’extension et ne sont pas partagés.
 
 ## Environnement du projet
 
@@ -43,6 +55,6 @@ La commande n’appartient qu’à vous. Elle n’est pas lue depuis le dépôt,
 ## Pages liées
 
 - [Discussions](/fr/chats/) — des sessions sans projet, pour les questions rapides
-- [Notes, todos et plans de projet](/notes-todos-plans/) — garder des notes de travail par projet
-- [Actions de projet](/project-actions/) — enregistrer les commandes que vous lancez souvent
-- [Contexte](/context/) — voir quelle part de la mémoire du modèle une session utilise
+- [Notes, todos et plans de projet](/fr/notes-todos-plans/) — garder des notes de travail par projet
+- [Actions de projet](/fr/project-actions/) — enregistrer les commandes que vous lancez souvent
+- [Contexte](/fr/context/) — voir quelle part de la mémoire du modèle une session utilise

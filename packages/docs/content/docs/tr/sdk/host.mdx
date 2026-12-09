@@ -5,7 +5,7 @@ description: Bir eklentinin çağırabileceği her connectHost metodu, OpenChamb
 
 # Host API
 
-Bu sayfayı `connectHost` metodlarını, sınırları ve hata kodlarını tam olarak bilmeniz gerektiğinde kullanın. Klasör düzeni, manifest ve kurulum için [Eklenti oluşturma](/sdk/) sayfasından başlayın.
+Bu sayfayı `connectHost` metodlarını, sınırları ve hata kodlarını tam olarak bilmeniz gerektiğinde kullanın. Klasör düzeni, manifest ve kurulum için [Eklenti oluşturma](/tr/sdk/) sayfasından başlayın.
 
 ```ts
 import { connectHost, HostRequestError } from "@openchamber/sdk";
@@ -19,7 +19,7 @@ const host = connectHost();
 
 `onReady` ilk anlık görüntüyle tetiklenir ve OpenChamber onu her yenilediğinde yeniden tetiklenir.
 
-Bu, yalnızca bir kez çalışan bir bağlama callback'i değildir. Arayüzü ve abonelikleri bir kez oluşturun; sonraki çağrılarda alanları veya taslakları değiştirmeden temayı ve bağlamı güncelleyin. [UI kit](/sdk/ui/) sayfasındaki korumalı örneğe bakın. `onConnection` gibi dinleyiciler mevcut değeri hemen iletir ve yeni görüntülerde aynı değeri tekrar iletebilir. Yeni istekten önce ilgili alanları karşılaştırın ve yerini yeni isteklerin aldığı eski yanıtları yok sayın.
+Bu, yalnızca bir kez çalışan bir bağlama callback'i değildir. Arayüzü ve abonelikleri bir kez oluşturun; sonraki çağrılarda alanları veya taslakları değiştirmeden temayı ve bağlamı güncelleyin. [UI kit](/tr/sdk/ui/) sayfasındaki korumalı örneğe bakın. `onConnection` gibi dinleyiciler mevcut değeri hemen iletir ve yeni görüntülerde aynı değeri tekrar iletebilir. Yeni istekten önce ilgili alanları karşılaştırın ve yerini yeni isteklerin aldığı eski yanıtları yok sayın.
 
 | Alan | Anlamı |
 | --- | --- |
@@ -28,11 +28,11 @@ Bu, yalnızca bir kez çalışan bir bağlama callback'i değildir. Arayüzü ve
 | `locale` | uygulamanın dil etiketi |
 | `directory` | geçerli proje dizini veya `null` |
 | `session` | `{ id, title, busy }` veya `null`. Başlık yoksa oturum id'sine düşer. `busy` canlı durumdur. Oturumda varsa `model` ve `agent` (OpenCode ajanı) de gelir. |
-| `surface` | şeritte `panel`, iliştirme penceresinde `dialog`, tam ekranda `page`, Work Status panelinde `status`, Files içinde dosya düzenleyici olarak `file`, sohbetteki UI bloğunda `block` |
-| `item` | bu yüzeyin ne için açıldığı veya `null`: kullanıcının tıkladığı iliştirilmiş öğe (`attach` çağrısına verdiğiniz alanların aynısı, `data` dahil), tanımladığınız eylemlerden birinden gelen bir mesaj (`kind: "message"`) veya oturum (`kind: "session"`). `contributes.links` ile sahiplendiğiniz bir bağlantı `kind: "link"`, araç kartlarınızdan birinin açma düğmesi ise `kind: "tool"` verir. Bkz. [Eylemler](/sdk/#eylemler-komutlar-ve-rozet). |
+| `surface` | şeritte `panel`, iliştirme penceresinde `dialog`, tam ekranda `page`, Çalışma durumu panelinde `status`, Dosyalar içinde dosya düzenleyici olarak `file`, sohbetteki UI bloğunda `block` |
+| `item` | bu yüzeyin ne için açıldığı veya `null`: kullanıcının tıkladığı iliştirilmiş öğe (`attach` çağrısına verdiğiniz alanların aynısı, `data` dahil), tanımladığınız eylemlerden birinden gelen bir mesaj (`kind: "message"`) veya oturum (`kind: "session"`). `contributes.links` ile sahiplendiğiniz bir bağlantı `kind: "link"`, araç kartlarınızdan birinin açma düğmesi ise `kind: "tool"` verir. Bkz. [Eylemler](/tr/sdk/#eylemler-komutlar-ve-rozet). |
 | `connection` | entegrasyonunuz için `{ connected, account }` |
 | `settings` | `integration.settings` içinde tanımladığınız alanların değerleri |
-| `device` | `{ formFactor, pointer, insets, keyboard }`: `phone`, `tablet` veya `desktop`; `coarse` veya `fine`; px cinsinden güvenli alan boşlukları; ekran klavyesinin kapladığı px. Döndürme veya klavye gibi bir değişiklikte yeniden gönderilir. Eski sunucular bunu göndermez. Bkz. [Telefonda](/sdk/#telefonda). |
+| `device` | `{ formFactor, pointer, insets, keyboard }`: `phone`, `tablet` veya `desktop`; `coarse` veya `fine`; px cinsinden güvenli alan boşlukları; ekran klavyesinin kapladığı px. Döndürme veya klavye gibi bir değişiklikte yeniden gönderilir. Eski sunucular bunu göndermez. Bkz. [Telefonda](/tr/sdk/#telefonda). |
 
 Erişim token'ları burada da, `request` sonucunda da asla görünmez.
 
@@ -40,26 +40,27 @@ Erişim token'ları burada da, `request` sonucunda da asla görünmez.
 
 `onDirectory`, `onSession`, `onSessionLifecycle`, `onConnection`, `onSettings` ve `onItem` geç abone olduğunuzda en son değeri yeniden gönderir, sonra değiştikçe tetiklenmeye devam eder.
 
-`theme.tokens`, `primaryText`, `successText`, `warningText`, `errorText` ve `infoText` alanlarını içerir. Bu zorunlu alanlar, host'un nötr arka planlar ve UI kit'in hafif renkli kontrolleri için hesapladığı metin renklerini taşır; düz renk dolguları için değildir. `applyHostReady` her durum güncellemesinde bunları uygular. CSS değişkenleri için [UI kit](/sdk/ui/) sayfasına bakın.
+`theme.tokens`, `primaryText`, `successText`, `warningText`, `errorText` ve `infoText` alanlarını içerir. Bu zorunlu alanlar, host'un nötr arka planlar ve UI kit'in hafif renkli kontrolleri için hesapladığı metin renklerini taşır; düz renk dolguları için değildir. `applyHostReady` her durum güncellemesinde bunları uygular. CSS değişkenleri için [UI kit](/tr/sdk/ui/) sayfasına bakın.
 
 ## Metodlar
 
 | Çağrı | Ne yapar |
 | --- | --- |
 | `toast({ kind, message })` | uygulamada bildirim gösterir. `kind` değeri `info`, `success` veya `error`. |
-| `openUrl(url)` | kullanıcının tarayıcısında bir URL açar |
-| `openSurface(surfaceId, options?)` | bir panel açar. `openSurface("notes", { tab: "todos" })` çağrısındaki `tab`, proje bilgisinde `notes`, `todos` veya `plans` sekmesini seçer. `openSurface("plugin:<id>", { item })` manifestteki uzantı kimliğini kullanır ve `GuestItem` değerini `onItem` üzerinden kendi panelinize iletir. İki seçenek de panel zaten açıkken veya ayrı bir penceredeyken çalışır. Telefonda uzantı panelini açmak için manifestte `panel.mobile` gerekir. Eski ana uygulama sürümleri `options` değerini yok sayar. Uzantınız `{ tab }` veya `{ item }` seçeneğine bağlıysa manifestte `engines.openchamber` alt sınırını, 2.8.2'den sonra hedefleri destekleyen ilk sürüm olan `2.8.3` olarak belirtin; böylece 2.8.2 uzantıyı reddeder. Alıcı panelin öğeyi onaylayabilmesi için paneli ilk desteklenen sürümün SDK’sıyla veya daha yeni bir SDK’yla derleyin. Telefonda çağrı, hedefin sekmesine geçer. Bu geçiş çağrıyı yapan çerçeveyi (örneğin bir İş Durumu bölümünü) kaldırırsa hedef yine açılır, ancak çağıran sonucu alamaz. |
+| `openUrl(url)` | bir URL'yi, sohbet mesajındaki aynı bağlantının açıldığı yerde açar. Bir proje açıkken GitHub, GitLab veya başka bir forge'dan gelen issue ya da pull request bağlantısı, kullanıcının "Issue’ları ve pull request’leri OpenChamber’da aç" ayarı açık olduğu sürece sohbetin yanındaki Takip panelinde, telefonda ise Issue’lar ve PR’lar panosunda açılır. Masaüstü uygulamasında yerel bir adres, sohbetin yanındaki tarayıcı panelinde açılır. |
+| `openSurface(surfaceId, options?)` | yerleşik bir paneli ya da kendi uzantı panelinizi açar, isteğe bağlı olarak bir [hedefte](#panel-hedefleri) |
 | `writeClipboard(text)` | metni kopyalar. 1 ile 32000 karakter arası. |
 | `compose({ text, mode? })` | metni göndermeden sohbet kutusuna koyar. `mode` değeri `append` (varsayılan) veya `replace`. Boşluklar kırpıldıktan sonra 1 ile 16000 karakter arası. |
 | `attach({ ... })` | sohbet kutusuna, GitHub ve Linear öğelerinin düştüğü yere bir etiket koyar. Aynı anda yalnızca bir etiket. |
 | `startSession({ ... })` | o öğe iliştirilmiş bir oturum oluşturur. `{ sessionId, sent }` döndürür. `sessions` yeteneği gerekir. |
 | `prompt({ text, send? })` | geçerli oturuma yazar ya da oradan gönderir. `{ sent }` döndürür. Göndermek için `prompt` yeteneği gerekir. |
-| `sessionLink({ ... })` | yeni oturum oluşturmadan bir öğeyi geçerli oturuma iliştirir |
+| `sessionLink({ ..., sessionId? })` | mevcut bir oturuma bağlantı ekler |
+| `sessionUnlink({ url, sessionId? })` | bu uzantının eklediği bir bağlantıyı kaldırır |
 | `close()` | iliştirme penceresini kapatır. Şeritte hiçbir şey yapmaz. |
 | `oauthStart()` | sağlayıcının yetkilendirme sayfasını, `host: { provider: "linear" }` entegrasyonu için ise Linear'ınkini açar |
 | `oauthDisconnect()` | saklanan token'ı ya da Linear bağlantısını unutur |
 | `request({ method, path, query?, body? })` | entegrasyonunuzun `apiOrigin` adresini kullanıcının token'ı ekli olarak çağırır |
-| `serviceRequest({ method, path, query?, body? })` | eklentinizin yerel servisini çağırır (bkz. `GUEST_SERVICES.md`) |
+| `serviceRequest({ method, path, query?, body? })` | eklentinizin yerel servisini çağırır (bkz. `GUEST_SERVICES.md`); `bytes` ve `responseType: "bytes"` bir dosya taşır |
 | `serviceStatus()` | `stopped`, `starting`, `ready` veya `failed` |
 | `readFile(path)` | metin dosyası okur. `{ content }` döndürür. |
 | `writeFile(path, content)` | metin dosyasını atomik olarak yazar, üst klasörleri oluşturur. `{ written: true }` döndürür. |
@@ -69,15 +70,32 @@ Erişim token'ları burada da, `request` sonucunda da asla görünmez.
 | `onResolve(handler)` | eğik çizgi komutlarınız için işleyiciyi kaydeder. `{ command, args }` alır ve iliştirilecek bir öğe ya da `null` döndürür. |
 | `setBadge(count)` | şerit simgenizi bir noktayla işaretler ve sayıyı (0 ile 999 arası) ipucunda gösterir, `null` ile temizler |
 | `openCommit(sha)` | geçerli projenin o commit'inde Diff görünümünü açar. `sha` 7 ile 64 onaltılık karakterdir; commit'i OpenChamber kendisi okur. |
-| `openWalkthrough({ base })` | geçerli projenin Bu branch kapsamında İnceleme turunu açar ve `base` ile karşılaştırır: `main`, `origin/main` ya da tam bir ref. Base, branch için seçilen base olur; kullanıcı onu yine değiştirebilir ve İnceleme turu oluştur düğmesine kendisi basar. Depoda olmayan bir base `NOT_FOUND` ile reddedilir ve hiçbir şeyi değiştirmez. Telefonda, Mini Chat'te ve VS Code'da `UNSUPPORTED`. |
+| `openWalkthrough({ base })` | geçerli projenin Bu branch kapsamında İnceleme turunu açar ve `base` ile karşılaştırır: `main`, `origin/main` ya da tam bir ref. Base, branch için seçilen base olur; kullanıcı onu yine değiştirebilir ve İnceleme turu oluştur düğmesine kendisi basar. Depoda olmayan bir base `NOT_FOUND` ile reddedilir ve hiçbir şeyi değiştirmez. Telefonda, Mini Sohbet'te ve VS Code'da `UNSUPPORTED`. |
 | `pickModel({ current })` | OpenChamber'ın kendi model seçicisini gösterir ve kullanıcının seçtiği modeli `{ providerID, modelID }` olarak verir; seçici kapatılırsa `null` döner |
-| `setHeight(px)` | Work Status bölümünüzün yüksekliğini ayarlar. OpenChamber bunu 24 ile 480 piksel arasında tutar; daha uzun içerik sayfanızın içinde kayar. Başka yerlerde yok sayılır. |
+| `setHeight(px)` | Çalışma durumu bölümünüzün yüksekliğini ayarlar. OpenChamber bunu 24 ile 480 piksel arasında tutar; daha uzun içerik sayfanızın içinde kayar. Başka yerlerde yok sayılır. |
 | `onFileOpen(listener)` | dosya düzenleyiciler: düzenlenecek dosyayı alır, `{ path, name, readOnly }` ile birlikte `encoding: "text"` ve `content` ya da `encoding: "binary"` ve `bytes`. Ayrıca sayfanızda Cmd/Ctrl+S ile kaydetmeyi sağlar. |
 | `onFileSnapshot(handler)` | dosya düzenleyiciler: düzenlenmiş dosyanın tamamını `{ content, version }` (ikili bir düzenleyicide `{ bytes, version }`) olarak döndürür. OpenChamber bunu kaydetmek için ve kaynak görünümüne ya da tam ekrana geçmeden önce çağırır. |
 | `onFileSaved(listener)` | dosya düzenleyiciler: bu `version` değerine sahip anlık görüntü diske yazıldı. `reportFileChange` ile yanıt verin. |
 | `reportFileChange({ dirty, edited })` | dosya düzenleyiciler: OpenChamber'a kaydedilmemiş değişiklik olup olmadığını ve belgenin az önce değişip değişmediğini bildirir |
 | `requestFileSave()` | dosya düzenleyiciler: Cmd/Ctrl+S gibi hemen kaydeder |
 | `reportFileUnsupported()` | dosya düzenleyiciler: bu dosya burada açılamaz, onun yerine kaynağını gösterir |
+
+## Panel hedefleri
+
+```ts
+await host.openSurface("notes", { tab: "todos" });
+await host.openSurface("plugin:tasks-demo", { item: { kind: "link", identifier: "DEMO-12" } });
+```
+
+`notes`, Proje bilgisi panelini açar. `tab`, panel zaten açık olsa bile `notes`, `todos` veya `plans` sekmesini seçer. Seçim projeler arasında ortaktır ve uygulama yeniden yüklendiğinde sıfırlanır.
+
+`plugin:<id>` biçimini uzantınızın manifestteki kimliğiyle kullanın. Panel, `GuestItem` değerini bir öğe etiketine tıklandığında olduğu gibi `onItem` üzerinden alır; panel zaten açık olsa bile. Telefonda uzantının çalışma alanı sekmesi için manifestte `panel.mobile` ayarlanmış olmalıdır.
+
+Öğenin teslimini onaylayabilmesi için alıcı paneli, bunu destekleyen sürümün ya da daha yenisinin SDK'sıyla derleyin. Telefonda bir hedefi açmak onun çalışma alanı sekmesine geçer. Bu geçiş, çağrıyı yapan çerçeveyi kaldırırsa (bir Çalışma durumu bölümünde olduğu gibi) hedef yine açılır, ancak çağıran sonucu alamaz.
+
+Bağlam paneli ayrı bir pencereye alındığında iki seçenek ana pencereden de çalışır. Paneli seçimini veya öğesini değiştirmeden açmak için `options` vermeyin. Geçersiz bir hedef ya da başka bir uzantıya yönelik bir öğe `HOST_REJECTED` ile reddedilir. Burada açılamayan bir panel, örneğin Mini Sohbet'te, `UNSUPPORTED` ile reddedilir.
+
+Hedefler 2.8.2'den sonraki ilk sürümle gelir; 2.8.2 ve daha eski host'lar `options` değerini yok sayar. Uzantınız `{ tab }` veya `{ item }` seçeneğine dayanıyorsa manifestinizde `engines.openchamber` alt sınırını `2.8.3` yapın; böylece 2.8.2 uzantıyı reddeder.
 
 ## attach, startSession ve sessionLink
 
@@ -117,9 +135,13 @@ await host.startSession({
 
 `startSession`, etkin projeyi değiştirmeden `projectId` kabul eder. `worktree` verilmezse hedef dizin kullanılır; `true` otomatik adlı yeni worktree, `{ kind: "existing", directory }` mevcut worktree, `{ kind: "new", name?, baseBranch? }` ise adı ve temel dalı seçilen yeni worktree içindir. Ad, dal için de kullanılır. `navigation` varsayılanı `"preserve"` olur; `"open"` yeni sohbeti açar. İlk mesajın modeli, ajanı ve varyantı başlangıçta yakalanır.
 
-Sonuç `sessionId`, `directory`, `sent`, `linked` ve isteğe bağlı `worktree` içerir. `sent`, `sent`, `no-model`, `skipped` veya `failed` olur; `linked: false`, öğenin kaydedilemediğini belirtir. Hazırlık veya oturum oluşturma hatasından sonra worktree kalırsa `sessionId: null` ve `failure: "bootstrap-failed" | "session-create-failed"` döner. Yeniden denemeden önce kontrol edin. En fazla 180 saniye bekler; zaman aşımı oluşturmanın geri alındığını kanıtlamaz.
+Sonuç `sessionId`, `directory`, `sent`, `linked` ve isteğe bağlı `worktree` içerir. `sent`, `sent`, `no-model`, `skipped` veya `failed` olur; `linked: false`, öğenin oluşturulan oturuma kaydedilmediğini belirtir. Hazırlık veya oturum oluşturma başarısız olduktan sonra geride bir worktree kalırsa sonuç `sessionId: null` ve `failure: "bootstrap-failed" | "session-create-failed"` ile birlikte o worktree'nin dizinini/worktree bilgisini döndürür. Yeniden denemeden önce bu sonucu inceleyin. Çağrı en fazla 180 saniye bekler; zaman aşımı, oluşturmanın geri alındığı anlamına gelmez.
 
-`sessionLink` öğeyi şu an açık olan oturuma iliştirir. Proje veya oturum yoksa `NO_SESSION` hatasıdır.
+`sessionLink`, `attach` ile aynı öğe alanlarını alır. İki bağlantı çağrısı da siz bir `sessionId` vermedikçe çerçevenin geçerli oturumunu kullanır. Açıkça verilen bir hedef, çerçevenin projesinde olmalıdır. Arşivlenmiş oturumlar ve o projenin worktree'lerindeki oturumlar geçerli hedeflerdir. Hiçbir çağrı hedef oturumu açmaz.
+
+`sessionUnlink`, `sessionLink` veya `startSession` çağrısına verilen URL'yi alır. Zaten var olan bir URL'yi bağlamak, uzantınıza onun sahipliğini vermez. Uzantınızın eski bir OpenChamber sürümünde bağladığı bir öğe `sessionLink` ile yenilenir (başlık ve `data` kaydedilir), ancak sahipsiz kalır; bu yüzden `sessionUnlink` onu kaldıramaz. Hedef yoksa ya da proje dışındaysa veya uzantınız eşleşen bir bağlantının sahibi değilse çağrı `NOT_FOUND` ile reddedilir. Çağrı sürerken başka bir projeye taşınan bir oturum da `NOT_FOUND` alır ve hiçbir şey değişmez.
+
+`ready.features.sessionLinks`, çerçevenizi gösteren uygulamanın neyi desteklediğini söyler, arkasındaki OpenChamber sunucusunu değil. Bu bayrak yoksa `sessionUnlink` ve `sessionId` içeren bir `sessionLink` `UNSUPPORTED` ile reddedilir. Uygulama sunucusundan daha yeniyse bayrak ayarlıdır ama sunucu bu çağrılardan eskidir: `sessionId` içermeyen bir `sessionLink` yine çalışır, `sessionUnlink` ve `sessionId` içeren bir `sessionLink` ise `HOST_REJECTED` ile reddedilir ve hiçbir şeyi değiştirmez.
 
 İstemcinin herhangi bir şey gönderilmeden önce uyguladığı sınırlar:
 
@@ -150,13 +172,91 @@ host.onSessionLifecycle((event) => {
 
 ## Projeler, worktree'ler ve canlı oturumlar
 
-`listProjects()`, `listWorktrees(projectId)` ve `listSessions(projectId)` mevcut `sessions` iznini ve paylaşılan store verilerini kullanır. Her çağrıda Git taraması yapmaz ve konuşma içeriğini açmaz. Projeler kimlik, ad ve dizin; worktree kayıtları dal ve kullanılabilirlik içerir. Oturumlar tarihleri, üst oturumu, worktree ve yalnızca bu uzantının iliştirdiği öğeleri içerir. Bilinen arşiv oturumları da dahildir.
+Bu metodlar mevcut `sessions` iznini ve uygulamanın paylaşılan store'larını kullanır. Her istekte Git taraması yapmaz ve konuşma içeriğini açığa çıkarmaz.
 
-`await onProjects(listener)`, `await onWorktrees(projectId, listener)` ve `await onSessions(projectId, listener)` aboneliği bitiren bir fonksiyon döndürür. Kayıt hatalarını yakalayın. Önce anlık görüntü, sonra değişiklikler gelir. Çerçeve başına en fazla 32 abonelik; `dispose()`, kapatma, duraklatma, kaldırma ve sunucu değiştirme bunları temizler. `state`, `loading`, `ready` veya `error` olur; oturumlarda dizin bazında `coverage` vardır. Hata mevcut verileri korur; tam boş listeyi yalnızca `ready` doğrular.
+```ts
+const projects = await host.listProjects();
+const projectId = projects.projects[0]?.id;
+if (projectId) {
+  const worktrees = await host.listWorktrees(projectId);
+  const sessions = await host.listSessions(projectId);
+  const stop = await host.onSessions(projectId, (snapshot) => {
+    renderSessions(snapshot.sessions, snapshot.state);
+  });
+  // Call stop() when this view closes.
+}
+```
 
-`activity`, `unknown`, `idle`, `running`, `retrying`, `waiting-permission` veya `waiting-question` olur. `outcome`, gözlemlenen `completed`, `failed` veya `null` değeridir; yalnızca bellekte en fazla 2.000 oturum için tutulur. Hata sonrası idle, sonraki çalışmaya kadar hatayı korur. Bu, görevin tamamlandığı anlamına gelmez. `inWork`, oturum kenar çubuğundaki Devam eden bölümündeyken `true`, kullanıcı Devam eden özelliğini kapattığı sürece her zaman `false` olur; eski host'lar bu alanı göndermez. `unread`, son tur bittiğinde ve o zamandan beri kimse oturumu açmadığında `true` olur; kenar çubuğunun gösterdiği işaret budur. Yeniden başlatmalardan sonra da kalır ve her cihazda temizlenir. `openSession(sessionId)` sohbeti açıkça açar.
+`onProjects(listener)` ve `onWorktrees(projectId, listener)` aynı şekilde çalışır. İzin hatalarını yakalamak için kaydı `await` ile bekleyin; sonuç aboneliği bitiren bir fonksiyondur. Her biri önce bir anlık görüntü, ardından değişiklikleri gönderir. `dispose()` tüm abonelikleri bırakır. Host çerçeve başına en fazla 32 aboneliğe izin verir ve bunları kaldırma (unmount), duraklatma, silme veya sunucu değiştirmede temizler.
 
-`tool`, `activity` `running` iken oturumun üzerinde çalıştığı şeydir: şu an süren araç çağrısı ya da ajan sonucunu düşünürken en son biten çağrı. Alanlar: `name`, OpenCode'un verdiği ad (`read`, `edit`, `bash`), `target` ise çağrının adlandırdığı dosya ya da klasördür; oturumun `directory` değerine göre görelidir (dışındaysa yalnızca adı), hiçbirini adlandırmıyorsa `null` olur. Bir kabuk komutunun metni burada asla yer almaz. `context`, oturumun son adımından sonra bağlam penceresinin ne kadar dolu olduğunu gösterir: içerdiği `tokens` ve modelin penceresi olan `limit`; host bilmiyorsa `null`. `tool`, oturum çalışmıyorken `null` olur; `context`, host bir adım görmeden önce ve sıkıştırmadan sonra bir sonraki adıma kadar `null` olur. Eski hostlar ikisini de göndermez.
+Anlık görüntülerde `state: "loading" | "ready" | "error"` bulunur. Loading/error durumu veri tutmaya devam edebilir; tam ve boş bir başarılı sonucu yalnızca ready kesinleştirir. Oturum anlık görüntüleri dizin bazında `coverage` ve bilinen arşivlenmiş oturumları içerir. Projeler kimlik, ad ve dizin; worktree'ler dizin, ad, dal ve kullanılabilirlik bilgisi verir. Oturumlar projelerini/dizinlerini/worktree'lerini, zaman damgalarını, üst kimliği ve bu uzantının iliştirdiği öğelerin kimliklerini/verilerini içerir.
+
+Oturum `activity` değeri `unknown`, `idle`, `running`, `retrying`, `waiting-permission` veya `waiting-question` olur. `outcome`, gözlemlenen bir `completed`/`failed` tur ya da `null` değeridir. Geçmişten yeniden oluşturulmaz ve bellekte en fazla 2.000 gözlemlenen oturum için tutulur. Hatadan sonraki idle durumu, başka bir çalışma başlayana kadar başarısız sonucu korur. Ne idle ne de completed görevinizi Tamamlandı olarak işaretler. `inWork`, oturum kenar çubuğundaki Devam eden bloğundayken `true`, kullanıcı Devam eden özelliğini kapattığı sürece her zaman `false` olur; eski host'lar bu alanı göndermez. `unread`, son tur bittiğinde ve o zamandan beri kimse oturumu açmadığında `true` olur; kenar çubuğunun gösterdiği işaret budur. Yeniden başlatmalardan sonra da kalır ve her cihazda temizlenir. Bir karttan sohbetine açıkça geçmek için `host.openSession(sessionId)`, içindeki bir mesaja gitmek için `host.openSession(sessionId, { messageId })` kullanın. `ready.features.openSessionAnchor` yoksa host eskidir ve bu çapayı yok sayar; mesaj bulunamazsa sohbet, çapa olmadan olduğu gibi sonunda açılır.
+
+`tool`, `activity` `running` iken oturumun üzerinde çalıştığı şeydir: şu an süren araç çağrısı ya da ajan sonucunu düşünürken en son biten çağrı. Alanlar: `name`, OpenCode'un verdiği ad (`read`, `edit`, `bash`), `target` ise çağrının adlandırdığı dosya ya da klasördür; oturumun `directory` değerine göre görelidir (dışındaysa yalnızca adı), hiçbirini adlandırmıyorsa `null` olur. Bir kabuk komutunun metni burada asla yer almaz. `context`, oturumun son adımından sonra bağlam penceresinin ne kadar dolu olduğunu gösterir: içerdiği `tokens` ve modelin penceresi olan `limit`; host bilmiyorsa `null`. `tool`, oturum çalışmıyorken `null` olur; `context`, host bir adım görmeden önce ve sıkıştırmadan sonra bir sonraki adıma kadar `null` olur. Eski host'lar ikisini de göndermez. İsteğe bağlı `tokens` alanı, `ready.session.tokens` ile aynı biçimde oturumun birikimli kullanımını içerir; oturum sıfırdan büyük bir kullanım bildirene kadar `null` olur.
+
+## Arka plan kabukları
+
+`shells` yeteneğiyle arka planda çalışan kabuk komutlarını izleyebilirsiniz; kapsam bir oturum ve alt ajanları, kayıtlı bir proje ya da tüm oturumlar olabilir. OpenChamber kendi yerel deposundan yanıt verir; ağ üzerinden okuma yapılmaz.
+
+| Çağrı | Ne yapar |
+| --- | --- |
+| `onRunningShells(scope, listener)` | kapsamdaki kabuk komutlarına abone olur: `{ kind: 'session', sessionId }` oturumu ve alt ajanlarını, `{ kind: 'project', projectId }` kayıtlı bir projeyi, `{ kind: 'global' }` ise tüm oturumları kapsar. Çalışan komutları en eskiden başlayarak, her biri `background` bayrağıyla, ve sona erenleri alırsınız. Aboneliği bitiren bir fonksiyon döndürür. |
+| `readShellOutput(shellId, { cursor?, tailBytes? })` | çalışan ya da bitmiş bir komutun çıktısından bir sayfa. `cursor` olmadan sondan `tailBytes` (en fazla 65536) önce başlar. `{ output, cursor, skipped }` döndürür. |
+| `stopShell(shellId)` | önce ajana durdurma notunu gönderir, sonra komutu kaldırır. |
+
+Anlık görüntü `{ kind: "shells", scope, shells, ended }` biçimindedir; `scope` aboneliğin kapsamını yansıtır. Her çalışan kabuk `{ id, sessionID, command, startedAt, background }` olur; en fazla 200 tane, en eskisi önce. `background`, turun beklemediği bir iş için `true` olur.
+
+`ended`, OpenChamber'ın bittiğini gördüğü komutları en eski bitenden başlayarak listeler; en fazla 200 tane, en yeniler tutulur. Her biri `status`, `endedAt` ve komut bir kodla çıktıysa `exit` ekler. Durum `exited`, `timeout`, sinyalle `killed`, kullanıcı tarafından `stopped` ya da bitiş yeniden bağlanma sırasında olduysa `unknown` olur. OpenChamber bu listeyi yalnızca bellekte tutar. Uygulama yeniden yüklendikten sonra boştur; bu yüzden panelinizin gösterdiklerini uzantı deposuna kaydedin.
+
+OpenCode, bitmiş bir komutun çıktısını her dizin için son 25 bitmiş komut boyunca saklar. Durdurulan bir komut çıktısını hemen kaybeder. OpenChamber'ın hiç görmediği bir kabuğu ya da OpenCode'un artık tutmadığı bir çıktıyı okumak `NOT_FOUND` olur. Çalışmayan bir kabuğu durdurmak da öyle. Onaylanmamış bir `shells` yeteneği `NOT_GRANTED` olur.
+
+## Proje bilgisi
+
+`contributes.capabilities` içinde `knowledge` bildirin. Onay iletişim kutusu şunu söyler: "Eklediğin her projenin proje bilgisindeki planları ve yapılacakları, kişisel planlar dahil, gör ve bir planı aç. Notlar ve ajan belleği gizli kalır. Hiçbir şey değiştirilemez." `listProjects()` ile aldığınız bir `projectId` kullanın. Mutlak dosya yolları ve Sohbetler'in bilgi kökü de gizli kalır.
+
+| Metod | Sonuç |
+| --- | --- |
+| `listKnowledge(projectId, options?)` | En fazla 200 plan ve 200 yapılacak iş içeren bir anlık görüntü. Sonraki sayfaları okumak için `plansOffset` veya `todosOffset` verin |
+| `onKnowledge(projectId, listener)` | İlk sayfa ve o anlık görüntüdeki değişiklikler. Aboneliği bitiren fonksiyon için kaydı `await` ile bekleyin. Çerçeve başına 32 aboneliklik ortak sınırı paylaşır |
+| `readKnowledgePlan(projectId, planId)` | `{ id, title, body }`. 800.000 bayttan büyük bir plan dosyası listede yine görünebilir. Onu okumak veya açmak `FILE_TOO_LARGE` döndürür |
+| `openKnowledgePlan(projectId, planId)` | Belirli bir planı Notlar'da gösterir. Proje, Notlar'ın o çerçeve için zaten gösterdiği proje olmalıdır. Yalnızca sekmeyi açmak için `openSurface('notes', { tab: 'plans' })` kullanın |
+
+Başlangıç konumları (offset), her listenin güncel sırasında 0'dan başlayan negatif olmayan güvenli tam sayılardır. İstekler arasındaki değişiklikler öğeleri kaydırabilir. Sayfaları okurken `onKnowledge` akışını izleyin ve `plansTotal` ile `todosTotal` değerlerini karşılaştırın. Toplamlar, sayfalamadan önce erişilebilen öğeleri sayar. `complete` ancak anlık görüntü hazırsa, iki listenin tamamını içeriyorsa ve paylaşılan planlar klasöründe hata yoksa `true` olur.
+
+Liste güncel bir okumayı bekler. `loading` bir aboneliğin ilk yüklemesini belirtir. Yüklenmiş veriyi yenilemek durumu `ready` tutar. `error` önceki verileri içerebilir. Dosya araçlarıyla yapılan düzenlemelerden sonra plan adım sayıları, bir sonraki Proje bilgisi değişikliğine, pencere odağına veya yeniden bağlanmaya kadar geride kalabilir.
+
+Doğrudan paylaşılan klasörden listelenen planların kimliği dosya adını içerir, örneğin `shared:roadmap.md`. Bir planın `sessionId` değeri, planın en son gönderildiği oturumdur ya da `null` olur.
+
+Onay yoksa çağrılar `NOT_GRANTED` döndürür. Kayıtsız bir proje ya da bulunamayan bir plan veya dosya `NOT_FOUND` olur. Başka bir kayıtlı projedeki planı açmak `HOST_REJECTED` döndürür; önce o projede bir oturum açın. Dizin olmadan açmak `NO_DIRECTORY` olur. Electron Mini Sohbet okumayı destekler, ancak plan açmak için `UNSUPPORTED` döndürür. VS Code uzantıları yüklemez.
+
+## Mikrofon
+
+`microphone` yeteneğiyle `openMicrophone()`, panelinize kullanıcının mikrofonunu bir `MediaStream` olarak verir. Çerçeveniz `getUserMedia` çağrısını kendisi yapamaz, çünkü tarayıcı bunu korumalı bir çerçeveye reddeder; bu yüzden sesi OpenChamber yakalar ve içeri aktarır.
+
+```ts
+button.addEventListener("click", async () => {
+  const microphone = await host.openMicrophone();
+  peer.addTrack(microphone.stream.getAudioTracks()[0], microphone.stream);
+  microphone.onEnded((reason) => showEnded(reason));
+  hangUp.onclick = () => microphone.close();
+});
+```
+
+Mikrofonu çerçevenizdeki bir tıklamadan açın: ses yalnızca kullanıcının hareketiyle başlar. Önce `onReady` içinde `features.microphone` değerine bakın; eski host'lar ve gizli arka plan çerçeveleri `UNSUPPORTED` yanıtı verir. Çerçeve başına bir mikrofon açık olur, bu yüzden açıkken yapılan ikinci çağrı `HOST_REJECTED` olur. Kullanıcının ya da sistemin reddi `DENIED`, giriş cihazı olmaması `NOT_FOUND`, onaylanmamış bir yetenek ise `NOT_GRANTED` olur.
+
+`close()` yakalamayı durdurur ve izi sonlandırır. `onEnded`, OpenChamber'ın onu kendiliğinden durdurduğunu bildirir: kullanıcı yeteneği geri aldığında veya eklentiyi duraklattığında `revoked`, cihaz kaybolduğunda `device-lost`. Çerçeveyi yeniden yüklemek ya da kaldırmak da onu durdurur. Akış monodur; yankı engelleme, gürültü bastırma ve otomatik kazanç açıktır.
+
+## Model seçici
+
+`pickModel()`, sohbet girişindeki model seçiciyi açar: arama, Favoriler, Son kullanılanlar ve sağlayıcı grupları aynen oradadır. Uzantınız yalnızca kullanıcının seçtiği modeli alır: model listesi, sağlayıcı ayarları ve anahtarlar gelmez. Yetenek gerekmez.
+
+```ts
+const model = await host.pickModel({ current: saved });
+if (model) save(model.providerID, model.modelID);
+```
+
+Kullanıcı seçiciyi kapatırsa çağrı `null` döner ve kullanıcıyı 24 saate kadar bekler. `current`, elinizdeki modeli seçili olarak işaretler. Çağrıyı çerçevenizdeki bir tıklamadan yapın; tıklama olmadan çağrı `HOST_REJECTED` olur. Önce `onReady` içinde `features.modelPicker` değerine bakın; OpenChamber'ın eski sürümleri `UNSUPPORTED` yanıtı verir. Aynı anda tek bir seçici açık olur, bu yüzden açıkken yapılan ikinci çağrı `HOST_REJECTED` olur.
 
 ## Kalıcı uzantı verisi
 
@@ -167,33 +267,7 @@ const keys = await host.storage.keys();
 await host.storage.delete("board");
 ```
 
-Ek izin gerekmez. Depolama, bağlı sunucuda bu uzantıya aittir, yeniden yüklemelerde, güncellemelerde ve yeniden kurulumlarda korunur, kaldırma işleminde silinir. `get`, olmayan anahtar için `undefined` döndürür; kaydedilmiş JSON null değeri null kalır. Anahtarlar 1 ile 128 karakter arasındadır. Serileştirilmiş her JSON değeri en fazla 64 KiB UTF-8, toplam 2 MiB ve 2.000 anahtardır. Projeye özel veriler için anahtarda proje kimliği kullanın. Yazmalar sıralı ve atomiktir; hatalar mevcut veriyi korur.
-
-## Model seçici
-
-`pickModel()`, sohbet girişindeki model seçiciyi açar: arama, Favoriler, Son kullanılan ve sağlayıcı grupları aynen oradadır. Uzantınız yalnızca kullanıcının seçtiği modeli alır: model listesi, sağlayıcı ayarları ve anahtarlar gelmez. Yetenek gerekmez.
-
-```ts
-const model = await host.pickModel({ current: saved });
-if (model) save(model.providerID, model.modelID);
-```
-
-Kullanıcı seçiciyi kapatırsa çağrı `null` döner. Çağrı, kullanıcıyı 24 saate kadar bekler. `current`, elinizdeki modeli seçili olarak işaretler. Çağrıyı çerçevenizdeki bir tıklamadan yapın; tıklama olmadan çağrı `HOST_REJECTED` olur. Önce `onReady` içinde `features.modelPicker` değerine bakın; eski OpenChamber sürümleri `UNSUPPORTED` yanıtı verir. Aynı anda tek bir seçici açık olur, bu yüzden açıkken yapılan ikinci çağrı `HOST_REJECTED` olur.
-
-## Proje bilgisi
-
-Onay alındıktan sonra kayıtlı projelerin planlarını ve yapılacaklarını okumak için `contributes.capabilities` içinde `knowledge` bildirin. Kişisel planlar da buna dahildir. Proje kimliğini `listProjects()` ile alın. Notlar, ajan belleği, mutlak dosya yolları ve Sohbetler'in bilgi alanı gizli kalır. Bu izin değişiklik yapmaya olanak vermez.
-
-- `listKnowledge(projectId, options?)` güncel verileri bekler ve en fazla 200 plan ve 200 yapılacak iş döndürür. `plansOffset` ve `todosOffset`, 0 ve üzeri güvenli tam sayılardır. `loading` ilk yüklemeyi belirtir. Veriler yenilenirken durum `ready` kalır. `error` önceki verileri içerebilir.
-- `onKnowledge(projectId, listener)` ilk sayfayı ve o sayfadaki değişiklikleri gönderir. Abonelikten çıkma işlevinin dönmesini bekleyin. Çerçeve başına ortak sınır 32 aboneliktir.
-- `readKnowledgePlan(projectId, planId)` `{ id, title, body }` döndürür. 800.000 bayttan büyük bir plan dosyası listede görünebilir. Dosyayı okuma veya açma isteği `FILE_TOO_LARGE` döndürür.
-- `openKnowledgePlan(projectId, planId)` belirli bir planı Notlar'da gösterir. `openSurface('notes', { tab: 'plans' })` yalnızca sekmeyi açar. Notlar başka bir projeyi gösteriyorsa önce planın projesinde bir oturum açın (`HOST_REJECTED`). Dizin yoksa `NO_DIRECTORY` döner. Electron Mini Chat okumayı destekler, plan açma isteğinde `UNSUPPORTED` döndürür. VS Code uzantıları yüklemez.
-
-Başlangıç konumları listelerin güncel sırasını izler ve 0'dan başlar. İstekler arasında değişiklik olursa öğeler kayabilir. Sayfaları okurken `onKnowledge` akışını izleyin ve `plansTotal` ile `todosTotal` değerlerini karşılaştırın. Toplamlar, sayfalama öncesinde erişilebilen öğeleri sayar. `complete` ancak durum `ready` ise, iki liste de tam ise ve paylaşılan planlar klasöründe hata yoksa `true` olur.
-
-Onay yoksa çağrı `NOT_GRANTED` döndürür. Kayıtsız bir proje ya da bulunamayan bir plan veya dosya `NOT_FOUND` döndürür. Dosya araçlarıyla yapılan düzenlemelerden sonra ilerleme, proje bilgisi değişene, pencere yeniden odaklanana veya bağlantı yenilenene kadar güncellenmeyebilir.
-
-Doğrudan paylaşılan klasörden listelenen planların kimliği `shared:roadmap.md` örneğindeki gibi dosya adını içerir. `sessionId`, planın en son gönderildiği oturumun kimliğidir; plan gönderilmediyse `null` olur.
+Ek izin gerekmez. Depolama, bağlı sunucuda bu uzantıya aittir, yeniden yüklemelerde, güncellemelerde ve yeniden kurulumlarda korunur, kaldırma işleminde silinir. `get`, olmayan anahtar için `undefined` döndürür; kaydedilmiş JSON null değeri null kalır. Anahtarlar 1 ile 128 karakter arasındadır. Serileştirilmiş her JSON değeri en fazla 64 KiB UTF-8'dir; ad alanı en fazla 2 MiB veya 2.000 anahtardır. Projeye özel veriler için anahtarda proje kimliği kullanın. Yazmalar sıralı ve atomiktir; hatalar mevcut veriyi korur.
 
 ## request
 
@@ -227,6 +301,21 @@ const result = await host.serviceRequest({ method: "GET", path: "/containers" })
 ```
 
 `path` için `request` ile aynı kurallar geçerlidir. Bir yerel servis tanımlamak, kullanıcının kurulumda onayladığı yeteneklere `service` ekler; o zamana kadar her `serviceRequest` `NO_SERVICE` olur. Tam sözleşme: paket dosyası `GUEST_SERVICES.md`.
+
+### Tek çağrıda dosyalar
+
+Servisinize bir dosya göndermek için `body` yerine `bytes` (bir `Uint8Array`) verin. Bir dosya geri almak için `responseType: "bytes"` verin ve sonuçtan `bytes` değerini okuyun.
+
+```ts
+const zip = new Uint8Array(await file.arrayBuffer());
+await host.serviceRequest({ method: "PUT", path: "/sessions/import", bytes: zip });
+
+const { bytes } = await host.serviceRequest({ method: "GET", path: "/sessions/export", responseType: "bytes" });
+```
+
+Servis baytları `Content-Type: application/octet-stream` ile ham istek gövdesi olarak alır ve yanıtı olduğu gibi geri gelir. Her yön en fazla 64 MiB taşır (`GUEST_SERVICE_BYTES_MAX`): daha fazla `bytes` `FILE_TOO_LARGE`, daha büyük bir yanıt `RESPONSE_TOO_LARGE` olur. Bayt içeren bir çağrı en fazla 300 saniye bekler. `bytes`, `body` ile ya da `GET` ile birlikte kullanılamaz.
+
+Önce `onReady` içinde `features.serviceBytes` değerine bakın. Bu özelliği olmayan bir OpenChamber yalnızca metin taşır ve çağrı `UNSUPPORTED` ile reddedilir.
 
 ## Oturum olayları
 
@@ -416,9 +505,9 @@ Bir servis, Linear'ın yanında bir iş öğesi izleyicisi olabilir: `provides: 
 }
 ```
 
-Kullanıcı, Uzantı hesapları altındaki izleyici kartında hesap bağlar: bir token ya da `auth.oauth` tanımladığınızda tarayıcıda oturum açma (OpenChamber oturum açmayı kullanıcının girdiği client id ile yürütür ve token'ları saklar). Servisiniz hiçbir zaman bir kimlik bilgisi görmez. `urls.item`, bir öğenin adresi için şablonlardır; `{id}` tanımlayıcının yerini tutar (sorguda taşındığında `?name={id}` olarak da). OpenChamber bunları derler, böylece yapıştırılan bağlantılar bağlı öğelere dönüşür. `identifier` anahtarın neye benzediğini söyler: `key-number` (`PROJ-42`), `number` ya da `short-code`.
+Kullanıcı, Uzantı hesapları altındaki izleyici kartında hesap bağlar: bir token ya da `auth.oauth` tanımladığınızda tarayıcıda oturum açma (OpenChamber oturum açmayı kullanıcının girdiği client id ile yürütür ve token'ları saklar). Servisiniz bu kimlik bilgilerini hiçbir zaman görmez. Servisiniz zaten kendi oturum açma bilgisini tutuyorsa, örneğin kullanıcının panelinize verdiği bir token ya da bir CLI girişi, `auth.login: { kind: "service", hint }` tanımlayın: kart, servisinizin bildirdiği hesabı, servis hiçbirini bildirmediği sürece de `hint` değerini gösterir ve OpenChamber bunun için hiçbir şey saklamaz. `urls.item`, bir öğenin adresi için şablonlardır; `{id}` tanımlayıcının yerini tutar (sorguda taşındığında `?name={id}` olarak da). OpenChamber bunları derler, böylece yapıştırılan bağlantılar bağlı öğelere dönüşür. `identifier` anahtarın neye benzediğini söyler: `key-number` (`PROJ-42`), `number` ya da `short-code`.
 
-OpenChamber dokuz çağrıyı `POST /tracker` adresine iletir: `auth.probe` ve `auth.verify`, okuma çağrıları `items.list`, `items.get`, `items.liveSummaries`, `states.list` ve `containers.list`, yazma çağrıları `items.updateState` ve `comments.create`. Her birini `readTrackerProviderRequest` ile okuyun, yansız öğe biçimlerinde yanıtlayın ve izleyicinin sunucusuna yalnızca giden yardımcı üzerinden ulaşın; yardımcı isteğinizi çağrının tanıtıcısıyla OpenChamber'a gönderir, OpenChamber kimlik bilgisini ekler ve isteği hesabın sunucusuyla sınırlı tutar. Bir okumanın tanıtıcısı yalnızca `GET` gönderir.
+OpenChamber on çağrıyı `POST /tracker` adresine iletir: `auth.probe`, `auth.verify` ve `auth.status` (yalnızca `auth.login` ile gönderilir), okuma çağrıları `items.list`, `items.get`, `items.liveSummaries`, `states.list` ve `containers.list`, yazma çağrıları `items.updateState` ve `comments.create`. Her birini `readTrackerProviderRequest` ile okuyun, yansız öğe biçimlerinde yanıtlayın ve izleyicinin sunucusuna yalnızca giden yardımcı üzerinden ulaşın; yardımcı isteğinizi çağrının tanıtıcısıyla OpenChamber'a gönderir, OpenChamber kimlik bilgisini ekler ve isteği hesabın sunucusuyla sınırlı tutar. Bir okumanın tanıtıcısı yalnızca `GET` gönderir. Servisinizin kendi oturum açma bilgisiyle yapılan bir çağrı, giden yardımcının reddettiği bir tanıtıcı alır: sunucuya kendi kimlik bilginizle ulaşın.
 
 ```ts
 import { TRACKER_PROVIDER_PATH, createTrackerOutbound, readTrackerProviderRequest } from "@openchamber/sdk";
@@ -472,7 +561,7 @@ Servis 20 sn içinde yanıt verir ve on dakika çağrı almazsa durur; Kullanım
 
 ## Dosyalar
 
-Göreli bir yol açık projenin içindedir ve `files` yeteneği gerektirir. `/` veya `~/` ile başlayan bir yol, tanımlanmış bir `contributes.filesystem` deseniyle eşleşmeli ve `filesystem` yeteneği gerektirir. Kurallar için bkz. [Eklenti oluşturma](/sdk/#dosyalar).
+Göreli bir yol açık projenin içindedir ve `files` yeteneği gerektirir. `/` veya `~/` ile başlayan bir yol, tanımlanmış bir `contributes.filesystem` deseniyle eşleşmeli ve `filesystem` yeteneği gerektirir. Kurallar için bkz. [Eklenti oluşturma](/tr/sdk/#dosyalar).
 
 ```ts
 const { content } = await host.readFile("package.json");
@@ -489,7 +578,18 @@ Sınırlar: yol en fazla 1024 karakter, içerik en fazla 2,000,000 karakter, lis
 const { text } = await host.generate({ prompt: notes, system: "Summarize in one sentence." });
 ```
 
-`prompt` kırpıldıktan sonra 1 ila 64.000 karakter, `system` en fazla 8.000, `maxOutputTokens` 1 ila 4.000 olabilir. Hiçbir şey bir oturuma girmez ve geçmiş tutulmaz; eklenti asla modeli seçmez. Çağrı en fazla 90 saniye bekler. Kullanılabilir bir Small Model yoksa `NO_MODEL`; model hatası `MODEL_FAILED` olur. Bkz. [Metin üretme](/sdk/#metin-üretme).
+`prompt` kırpıldıktan sonra 1 ila 64.000 karakter, `system` en fazla 8.000, `maxOutputTokens` 1 ila 4.000 olabilir. Hiçbir şey bir oturuma girmez ve geçmiş tutulmaz; eklenti asla modeli seçmez. Çağrı en fazla 960 saniye bekler. Kullanılabilir bir Small Model yoksa `NO_MODEL`; model hatası `MODEL_FAILED` olur. Bkz. [Metin üretme](/tr/sdk/#metin-üretme).
+
+Kullanıcı, yanıt gelmeden panelinizi kapatabilir ya da başka bir projeye geçebilir. Üretim yine tamamlanır ve uygulama yanıtı, aynı pencerede aynı yüzey ve proje için açılacak bir sonraki paneliniz için saklar. Yanıtı orada almak için `onLateGenerateResult` kaydedin:
+
+```ts
+host.onLateGenerateResult((late) => {
+  if (late.ok) showSummary(late.request.prompt, late.result.text);
+  else showError(late.error);
+});
+```
+
+`late.request`, kapanan panelin gönderdiği istektir; böylece yanıtın hangi isteğe ait olduğunu anlayabilirsiniz. Her yanıt bir kez gelir. Uygulama yanıtları bir saat boyunca, uzantı başına en fazla 8 tane saklar ve uzantı devre dışı bırakıldığında ya da kaldırıldığında siler. Uygulamanın tamamen yeniden yüklenmesi veya başka bir pencere boş başlar. Geç yanıtları saklamayan uygulamalar `ready.features.lateGenerateResults` değerini ayarlamaz ve dinleyiciyi hiç çağırmaz.
 
 ## Hata kodları
 
@@ -503,21 +603,21 @@ Başarısız çağrılar `HostRequestError` fırlatır. `code` şunlardan biridi
 | `DISCONNECTED` | entegrasyonunuz için token veya Linear bağlantısı yok |
 | `BAD_PATH` | `path` hatalı biçimlendirilmiş ya da izin verilen kaynağın dışına çıkmaya çalıştı |
 | `NO_INTEGRATION` | manifestte `integration` yok |
-| `NO_SESSION` | açık oturum yokken `prompt` veya `sessionLink` |
+| `NO_SESSION` | açık oturum yokken `prompt` ya da ne hedefi ne de açık bir oturumu olan bir bağlantı çağrısı |
 | `SESSION_BUSY` | oturum meşgulken `prompt({ send: true })` |
 | `DISABLED` | kullanıcı eklentiyi Ayarlar → Uzantılar içinde duraklattı |
 | `NO_SERVICE` | yerel servis tanımlanmamış, onaylanmamış veya çalışmıyor |
 | `NOT_GRANTED` | kullanıcı bu çağrının gerektirdiği yeteneği onaylamadı |
 | `SERVICE_FAILED` | yerel servis çöktü veya hiç hazır olmadı |
-| `NO_DIRECTORY` | açık proje yokken göreli bir dosya yolu kullanıldı ya da açık proje yokken `openCommit` çağrıldı |
+| `NO_DIRECTORY` | açık proje yokken göreli bir dosya yolu kullanıldı, açık proje yokken `openCommit` çağrıldı ya da henüz hiçbir sohbet veya proje açık değilken `openSurface` çağrıldı |
 | `NOT_FOUND` | var olmayan bir dosyada `readFile` ya da projede olmayan bir commit için `openCommit` |
-| `FILE_TOO_LARGE` | okuma veya yazmada dosya içeriği sınırın üzerinde |
+| `FILE_TOO_LARGE` | okuma veya yazmada dosya içeriği sınırın üzerinde ya da `serviceRequest` `bytes` değeri 64 MiB'nin üzerinde |
 | `DENIED` | işletim sistemi dosya işlemini reddetti |
 | `NO_MODEL` | kullanılabilir Small Model olmadan `generate` |
 | `MODEL_FAILED` | Small Model bir hata döndürdü |
-| `UNSUPPORTED` | bu OpenChamber çağrıyı yapamaz, örneğin Diff görünümü olmayan yerde `openCommit` |
+| `UNSUPPORTED` | bu OpenChamber çağrıyı yapamaz, örneğin Diff görünümü olmayan yerde `openCommit` ya da orada açılamayan bir ekran için `openSurface` |
 
 ## İlgili sayfalar
 
-- [Eklenti oluşturma](/sdk/): klasör, manifest, kurulum ve yetenekler
-- [UI kiti](/sdk/ui/): düğmeler, alanlar, listeler ve diğer yapı taşları
+- [Eklenti oluşturma](/tr/sdk/): klasör, manifest, kurulum ve yetenekler
+- [UI kiti](/tr/sdk/ui/): düğmeler, alanlar, listeler ve diğer yapı taşları

@@ -5,17 +5,25 @@ description: Prowadź notatki, listę zadań i zapisane plany dla każdego proje
 
 # Notatki, listy zadań i plany projektu
 
-Każdy projekt ma własną przestrzeń roboczą na notatki, listę zadań i zapisane plany. Należą do projektu, a nie do żadnej pojedynczej sesji, więc pozostają na miejscu, gdy przechodzisz między sesjami. Znajdziesz je w zakładce **Context** prawego paska bocznego (na telefonie dedykowana zakładka).
+Każdy projekt ma własną przestrzeń roboczą na notatki, listę zadań i zapisane plany. Należą do projektu, a nie do żadnej pojedynczej sesji, więc pozostają na miejscu, gdy przechodzisz między sesjami. Znajdziesz je w panelu **Wiedza o projekcie** po prawej (na telefonie w szufladzie przestrzeni roboczej), z kartami Notatki, Zadania, Plany oraz, gdy pamięć agenta jest włączona, Pamięć.
+
+Każda sekcja ma u góry to samo pole do dodawania wpisów. Wpisz tekst i naciśnij **Enter** albo **Dodaj** na końcu pola; w notatkach **Shift+Enter** zaczyna nowy wiersz. Tekst, którego jeszcze nie dodałeś, zostaje w polu, gdy przełączasz karty lub panele albo przeładowujesz aplikację, osobno dla każdego projektu. Przycisk wyszukiwania obok kart otwiera pasek wyszukiwania, który przeszukuje wszystkie sekcje naraz; każda karta pokazuje, ile ma trafień. **Esc** zamyka wyszukiwanie i je czyści.
+
+Gdy panel jest szeroki, na przykład po rozwinięciu, notatki, plany i pamięć pokazują listę po lewej, a otwarty wpis po prawej, więc lista zostaje na widoku, gdy czytasz i edytujesz.
 
 ## Notatki
 
-Dowolne pole na notatki o wszystkim, co chcesz zapamiętać na temat projektu. Zapisuje się samo w trakcie pisania.
+Każda notatka to karta. Jej pierwszy wiersz jest tytułem, a wiersze pod nim pokazują się jako krótki podgląd z formatowaniem Markdown. Kliknij kartę, żeby otworzyć notatkę w panelu; lista zostaje tam, gdzie była, a strzałka wstecz na początku paska narzędzi notatki albo **Esc** do niej wraca. Otwarta notatka to sformatowany tekst, który edytujesz bezpośrednio: symbole Markdown, takie jak `#` i `**`, pojawiają się tylko w wierszu, który edytujesz, a notatka zapisuje się w trakcie pisania. Notatka zapisana z czatu ma oznaczenie **Z czatu**, a kliknięcie go otwiera wiadomość, z której pochodzi.
+
+Pinezka na notatce dodaje ją do kontekstu bieżącej sesji, więc agent dostanie ją z twoją następną wiadomością. Przypięta notatka ma oznaczenie **W kontekście sesji**. Przypięcia należą do jednej sesji; inne sesje w projekcie ich nie dostają.
 
 ## Listy zadań
 
-Prosta lista kontrolna. Dodawaj pozycje, odhaczaj je, zmieniaj kolejność przeciąganiem i czyść ukończone.
+Prosta lista kontrolna. Dodawaj pozycje, odhaczaj je i zmieniaj ich kolejność przeciąganiem. Kliknij tekst zadania, żeby go edytować: **Enter** zapisuje, **Esc** zostawia stary tekst. Menu wiersza (prawy przycisk myszy albo **⋯** na telefonie) ma też **Edytuj**, a na ukończonym zadaniu **Wyczyść ukończone** usuwa wszystkie ukończone.
 
-Każde zadanie ma menu **send**, dzięki któremu możesz przekazać je agentowi:
+Zadanie, które agent przypisał do planu, pokazuje nazwę planu na końcu wiersza; kliknij ją, żeby otworzyć plan. Kłódka oznacza, że zadanie czeka, aż inne zostaną ukończone.
+
+Każde zadanie ma menu **wysyłania**, dzięki któremu możesz przekazać je agentowi:
 
 - wyślij je do bieżącej sesji
 - rozpocznij z nim nową sesję
@@ -23,23 +31,42 @@ Każde zadanie ma menu **send**, dzięki któremu możesz przekazać je agentowi
 
 ## Plany
 
-Miejsce na przechowywanie dłuższych planów jako zapisanych plików. Możesz:
+Miejsce na dłuższe plany przechowywane jako zapisane pliki. Wpisz tytuł w polu i naciśnij **Enter**, żeby utworzyć plan; otworzy się od razu, więc możesz go pisać. Możesz też zaimportować plan z pliku Markdown lub tekstowego przyciskiem przesyłania w tym samym polu.
 
-- zaimportować plan z pliku Markdown lub tekstowego
-- otworzyć plan, aby przeczytać go w panelu bocznym
-- usunąć plany, których już nie potrzebujesz
+Kliknij plan, żeby otworzyć go w panelu. Otwiera się w trybie czytania; przycisk oka przełącza między czytaniem a edycją Markdown. **Wdróż** wysyła plan do nowej sesji albo [sesji worktree](/pl/worktrees/), żeby go zrealizować, a menu **⋯** ma **Ulepsz**, kopiowanie, pinezkę, sesję pracującą nad planem i usuwanie. Zadania, które agent przypisał do planu, pokazują się pod jego tekstem, gdzie możesz je odhaczać.
 
-Powinieneś wrócić do zakładki Context z zapisaną notatką, odhaczonym zadaniem lub wylistowanym planem — tak poznasz, że się udało.
+Tak jak notatkę, plan można przypiąć do bieżącej sesji. Menu wiersza przenosi plan do folderu planów w repozytorium, żeby widział go każdy, kto pobiera repozytorium, albo z powrotem do twoich własnych planów, i usuwa go.
+
+## Pamięć
+
+Pamięć to to, co agenci zachowują dla siebie między sesjami: twoje poprawki i preferencje, decyzje i ich powody, fakty o projekcie, których znalezienie wymagało wysiłku. Agenci zapisują wpisy podczas pracy, a każda nowa sesja dostaje listę tytułów i otwiera wpis, gdy jest potrzebny. Karta Pamięć pokazuje, co jest zapisane, z przełącznikiem między **O Tobie**, co widzi każdy projekt, i **Projekt**, co widzi tylko ten projekt. Wpisy dodane lub zmienione od twojej ostatniej wizyty mają oznaczenie **nowe** lub **zmienione**.
+
+Wpis możesz edytować tam, gdzie go czytasz, albo zapomnieć go z jego menu. **Uporządkuj** rozpoczyna sesję, w której agent sprawdza każdy wpis z projektem, łączy duplikaty, przepisuje to, co się zdezaktualizowało, i raportuje, co zmienił. Wpis, który wygląda jak polecenie dla agenta, jest zapisywany, ale nie trafia do tego, co dostają sesje, a karta pokazuje go z ostrzeżeniem.
+
+Pamięć jest domyślnie wyłączona. Włącz ją w **Ustawienia → Ogólne → Narzędzia OpenChamber** opcją **Narzędzie pamięci agenta**; ponowne wyłączenie ukrywa kartę i sesje przestają dostawać listę. Tak jak narzędzie wiedzy o projekcie, wymaga własnego serwera OpenCode uruchomionego przez OpenChamber.
+
+## Usuwanie i cofanie
+
+Usunięcie notatki, planu lub zapisanego wpisu pamięci pokazuje na kilka sekund powiadomienie z przyciskiem **Cofnij**. Wpis znika na dobre dopiero po upływie tego czasu.
+
+## Agenci
+
+Agenci czytają i aktualizują te same notatki, zadania i plany przez narzędzie wiedzy o projekcie. Poproś agenta, żeby zanotował decyzję, dodał zadanie, odhaczył je albo aktualizował plan, a zmiana pojawi się w panelu na bieżąco. Notatki utworzone przez agenta są oznaczone jako pochodzące od agenta. Gdy agent napisze dla ciebie plan, może otworzyć go przed tobą, a ty go przeczytasz, skomentujesz wiersze i wyślesz do sesji. Plany to zwykłe pliki Markdown, więc agenci czytają je i edytują jak każdy inny plik. Zaczynają plan od krótkiej listy kontrolnej jego kroków i odhaczają każdy w trakcie realizacji, a otwarty plan wychwytuje zmiany w ciągu kilku sekund, więc jego podgląd pokazuje, jak daleko zaszła praca. Ten postęp pochodzi z nagłówka `## Steps` i pozycji `- [ ]` pod nim. Liczy się tylko ta sekcja, więc listy kontrolne pod innymi nagłówkami to szczegóły, a plan bez tego nagłówka nie pokazuje postępu.
 
 Agent może powiązać notatkę lub zadanie z planem i uzależnić zadanie od innych zadań tego samego planu; zadanie bez planu nie ma zależności. Może poprosić o gotowe zadania, czyli niezakończone zadania, których wszystkie zależności są ukończone. Usunięte zadanie znika z zależności innych zadań, a usunięcie planu odłącza od niego notatki i zadania. Agent może też ustawić lub wyczyścić sesję powiązaną z planem.
 
+Agent pracuje na projekcie, do którego należy jego sesja, łącznie z worktree. Jeśli agent zmieni notatkę lub plan, gdy w nim piszesz, to, co wpisujesz, zostaje zapisane na zmianie agenta. Agenci są proszeni, żeby razem z notatką lub planem, który zastępują w całości, wysyłali tekst, który przeczytali; jeśli w międzyczasie się zmienił, zapis jest odrzucany, a agent czyta go ponownie.
+
+Narzędzie jest domyślnie włączone. Wyłącz je w **Ustawienia → Ogólne → Narzędzia OpenChamber** opcją **Narzędzie wiedzy o projekcie**. Tak jak inne narzędzia OpenChamber, jest dostępne tylko wtedy, gdy OpenChamber uruchamia własny serwer OpenCode, więc nie z serwerem zewnętrznym ani w rozszerzeniu VS Code.
+
 ## Notatki i zadania w repozytorium
 
-Notatki i zadania są zapisywane we własnych danych OpenChamber na tym komputerze. Aby synchronizować je przez Git, otwórz **Settings → Projects**, wybierz projekt i na karcie General włącz **Przechowuj notatki i zadania w repozytorium**. Od tej pory trafiają do `.openchamber/notes-todos.json`; zatwierdź ten plik jak każdy inny. Opcja dotyczy tylko tego komputera, więc włącz ją na każdym komputerze, który ma korzystać z pliku.
+Notatki i zadania są zapisywane we własnych danych OpenChamber na tym komputerze. Aby synchronizować je przez Git, otwórz **Ustawienia → Projekty**, wybierz projekt i na karcie **Ogólne** włącz **Przechowuj notatki i zadania w repozytorium**. Od tej pory trafiają do `.openchamber/notes-todos.json`; zatwierdź ten plik jak każdy inny. Opcja dotyczy tylko tego komputera, więc włącz ją na każdym komputerze, który ma korzystać z pliku.
 
-Włączenie opcji przenosi Twoje notatki i zadania do pliku, za wpisy, które już w nim są. Wyłączenie kopiuje wpisy z pliku z powrotem na ten komputer, a plik zostaje w repozytorium. Plany nie są częścią pliku; aby udostępnić plan, przenieś go do folderu planów w repozytorium. Jeśli plik ma konflikt Git, panel nie wczyta ani nie zapisze notatek i zadań, dopóki nie naprawisz pliku.
+Włączenie opcji przenosi twoje notatki i zadania do pliku, za wpisy, które już w nim są. Wyłączenie kopiuje wpisy z pliku z powrotem na ten komputer, a plik zostaje w repozytorium. Plany nie są częścią pliku; aby udostępnić plan, przenieś go do folderu planów w repozytorium. Jeśli plik ma konflikt Git, panel nie wczyta ani nie zapisze notatek i zadań, dopóki nie naprawisz pliku.
 
 ## Powiązane
 
 - [Sesje worktree](/pl/worktrees/) — uruchom zadanie w jego własnej gałęzi
 - [Projekty](/pl/projects/) — należą one do aktywnego projektu
+- [Narzędzie sterowania dla agentów](/pl/agent-control-tool/) — pozostałe narzędzia OpenChamber, które dostają agenci

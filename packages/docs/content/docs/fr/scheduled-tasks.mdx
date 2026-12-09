@@ -12,15 +12,16 @@ Une tâche planifiée lance un prompt pour vous selon un planning — par exempl
 1. Ouvrez la boîte de dialogue des tâches planifiées depuis la barre latérale des sessions.
 2. Ajoutez une tâche et donnez-lui un nom.
 3. Choisissez quand elle s’exécute :
-   - **daily** — à une ou plusieurs heures chaque jour
-   - **weekly** — certains jours de la semaine et à certaines heures
-   - **once** — une seule date et heure
+   - **Tous les jours** — à une ou plusieurs heures chaque jour
+   - **Hebdomadaire** — certains jours de la semaine et à certaines heures
+   - **Une fois** — une seule date et heure
+   - **Cron** — une expression cron quelconque
 4. Définissez ce qu’elle fait : le prompt à envoyer, ainsi que le fournisseur, le modèle et l’agent à utiliser. Le prompt peut être une commande slash, comme `/review`.
 5. Enregistrez, puis vérifiez que la tâche est activée.
 
-Vous pouvez lancer n’importe quelle tâche immédiatement avec **run now** pour vérifier qu’elle fait ce que vous attendez.
+Vous pouvez lancer n’importe quelle tâche immédiatement avec **Exécuter maintenant** pour vérifier qu’elle fait ce que vous attendez.
 
-Cochez **Exécuter comme objectif** pour que l'exécution poursuive son prompt jusqu'au bout au lieu de s'arrêter après une réponse — voir [Objectifs de session](/session-goals/).
+Cochez **Exécuter comme objectif** pour que l'exécution poursuive son prompt jusqu'au bout au lieu de s'arrêter après une réponse — voir [Objectifs de session](/fr/session-goals/).
 
 ## Ne lancer que s'il y a quelque chose à faire
 
@@ -45,6 +46,49 @@ Cette commande affiche une ligne par issue ouverte portant le label `bug`, et ri
 - **Exécuter maintenant** vérifie aussi, et montre donc ce que ferait la prochaine exécution planifiée.
 - Quand le prompt est une commande slash, la commande décide seulement si la tâche s'exécute. Sa sortie n'est pas ajoutée.
 
+## Boucles : des tâches planifiées en fichiers Markdown
+
+Une **boucle** est une tâche planifiée définie dans un fichier Markdown portable que vous pouvez committer dans votre dépôt. Déposez un fichier dans `.agents/loops/` et ouvrez la liste des tâches planifiées pour le synchroniser — inutile de redémarrer le serveur :
+
+```markdown
+---
+name: daily-digest
+schedule: "0 9 * * *"
+enabled: true
+model: anthropic/claude-sonnet-4-5
+agent: plan
+timezone: Europe/Kyiv
+---
+Summarize repository changes since yesterday and post the digest.
+```
+
+### Emplacement des fichiers
+
+- **Portée projet** — `.agents/loops/*.md` dans le dossier du projet ou dans n'importe quel dossier parent jusqu'à la racine du worktree git.
+- **Portée utilisateur** — `~/.agents/loops/*.md` s'applique à tous les projets que vous ouvrez.
+
+Si une boucle de projet et une boucle utilisateur portent le même nom, la boucle de projet l'emporte.
+
+### Champs
+
+| Champ | Signification |
+|---|---|
+| `name` | Nom de la tâche (obligatoire, 80 caractères maximum). |
+| `schedule` | Expression cron (obligatoire) — les fichiers de boucle n'acceptent que cron. |
+| `enabled` | Mettez `true` pour l'exécuter. Les boucles sont **désactivées par défaut**, si bien que committer un fichier ne lance jamais une tâche de lui-même. Une boucle venue avec un dépôt attend aussi que vous l'activiez dans Tâches planifiées sur votre machine, et de nouveau après tout changement de son planning, de son modèle ou de son prompt. Les boucles de `~/.agents/loops` s'exécutent avec `true` seul. |
+| `model` | `provider/model` (obligatoire), par ex. `anthropic/claude-sonnet-4-5`. |
+| `agent` | Agent à utiliser (facultatif). |
+| `timezone` | Fuseau horaire IANA (facultatif, par défaut celui du serveur). |
+| `check` | Commande shell pour **Exécuter seulement si** (facultatif). Une boucle venue avec un dépôt ne l'exécute qu'après que vous avez activé la boucle sur votre machine, et un changement de la commande demande de nouveau votre accord. |
+| corps | Le prompt à exécuter (obligatoire). Peut être une commande slash, comme `/review src/`. |
+
+### Comportement des boucles
+
+- Le **fichier fait foi** tant qu'il existe. **Modifier** l'ouvre dans l'éditeur de fichiers intégré, l'interrupteur d'activation met à jour son frontmatter, et supprimer la tâche supprime le fichier Markdown après confirmation. **Exécuter maintenant** reste disponible.
+- L'état d'exécution (dernière exécution, prochaine exécution, statut) est stocké dans la configuration du projet et n'est jamais réécrit dans le fichier Markdown.
+- Modifier le champ `name` renomme la tâche sur place. Si un fichier de boucle ne peut temporairement pas être analysé (en cours d'édition, conflit de fusion), sa tâche garde la dernière définition valide jusqu'à ce que le fichier soit corrigé.
+- Les plannings `daily`/`weekly`/`once` et les réglages d'objectif restent réservés à l'interface ; les fichiers de boucle utilisent toujours cron.
+
 ## À quoi ressemble une réussite
 
 Après une exécution, la tâche indique quand elle a tourné pour la dernière fois, si elle a réussi et un lien vers la session créée. Si une exécution échoue, l’erreur s’affiche aussi à cet endroit. Une exécution que **Exécuter seulement si** a sautée apparaît comme **Ignoré**, avec la raison.
@@ -55,4 +99,4 @@ Les tâches ne se déclenchent que lorsque le serveur OpenChamber tourne. Si vou
 
 ## Pages liées
 
-- [Saisie dans le chat](/chat-input/) — réutiliser une commande slash comme prompt
+- [Saisie dans le chat](/fr/chat-input/) — réutiliser une commande slash comme prompt

@@ -1,17 +1,63 @@
 ---
 title: Cihaz bağlama
-description: OpenChamber telefon uygulamasını tek kullanımlık bir QR koduyla bağlayın.
+description: OpenChamber telefon uygulamasını tek kullanımlık bir QR koduyla bilgisayarınızla eşleştirin.
 ---
 
 # Cihaz bağlama
 
-1. OpenChamber çalıştıran bilgisayarda **Ayarlar → Makineler → Bu bilgisayarı kimler kullanabilir** bölümünü açın.
-2. **Bu bilgisayarı telefondan veya başka bir bilgisayardan kullan → Telefon (QR kodu)** seçeneğini seçin ve telefona bir ad verin.
-3. Evde Wi-Fi, dışarıda [Private Relay](/tr/private-relay/) için **Her yerden**, yalnızca Wi-Fi için **Sadece ev ağı**, aynı bilgisayardaki uygulamalar için **Yalnızca bu bilgisayar** seçeneğini seçin.
-4. QR kodunu oluşturun. Telefon uygulamasında **QR kodunu tara** seçeneğini seçip kodu tarayın.
+[OpenChamber telefon uygulamasına](/tr/mobile/) bilgisayarınıza erişim vermek için tek kullanımlık bir QR kodu tarayın. OpenChamber çalıştıran başka bir bilgisayarı bağlamak için [eşleştirme bağlantısı kullanın](/tr/remote-instances/#eşleştirme-bağlantısıyla-ekleme).
 
-Telefon **Bu bilgisayarı kimler kullanabilir** bölümünde görünür. Buradan erişimi iptal edebilirsiniz. Kod bir kez çalışır ve kullanılmazsa süresi dolar. Telefona ayrı bir erişim belirteci verilir.
+## Cihaz eşleştirme
 
-Başka bir bilgisayarı [eşleştirme bağlantısıyla bağlayın](/tr/remote-instances/). Telefon uygulamasının bağlantı listesi, bağlı bilgisayarın makinelerini gösterir. Bağlanmak için makineye dokunun. Telefon makinenin adresine ulaşamazsa makinede oluşturulan bağlantıyı tarayın veya yapıştırın.
+1. OpenChamber çalıştıran bilgisayarda **Ayarlar › Makineler › Bu bilgisayarı kimler kullanabilir** bölümünü açın, **Bu bilgisayarı telefondan veya başka bir bilgisayardan kullan**'a basın ve QR kodu için **Telefon (QR kodu)** seçeneğini seçin.
+2. Cihaza daha sonra tanıyabileceğiniz bir ad verin (örneğin *iPhone'um*).
+3. Cihazı nerede kullanacağınızı seçin:
+   - **Yalnızca bu bilgisayar**: aynı makinede çalışan uygulamalar için
+   - **Yalnızca ev ağı**: doğrudan Wi-Fi üzerinden bağlanır. **Evin dışındayken şifreli relay'e de izin ver** işaretli değilse cihaz bu ağın dışında çalışmaz ve bildirim almaz, çünkü bildirimler telefona internet üzerinden ulaşır
+   - **Her yerden**: evde de dışarıda da çalışır; dışarıdaki trafik kurulum gerektirmeyen, uçtan uca şifreli bir tünel olan [Özel Relay](/tr/private-relay/) üzerinden geçer
+4. **QR kodu oluştur**'a basın.
+5. Telefon uygulamasında bağlantı ekranında veya bağlantılar listesinde **QR kodu tara**'ya dokunun ve kodu tarayın.
 
-Arayüzü olmayan sunucuda `openchamber connect-url --port 3000 --qr` komutunu çalıştırın. Ev dışından bağlanmak için `--relay` kullanın veya ev ağı için sunucuyu `--lan` ile başlatın. Sorun yaşarsanız [Uzaktan erişim](/tr/troubleshooting/remote-access/) sayfasına bakın.
+Telefon bağlandığında iletişim kutusu kapanır ve telefon **Bu bilgisayarı kimler kullanabilir** bölümünde görünür. Bağlanmazsa [Uzaktan erişim sorun giderme](/tr/troubleshooting/remote-access/) sayfasına bakın.
+
+## Eşleştirme nasıl güvenli kalır
+
+- **QR kodu tek kullanımlıktır.** Bir cihaz onu kullandığı anda çalışmayı bırakır, hiç kullanılmazsa da kendiliğinden süresi dolar.
+- **Her cihaz kendi belirtecini alır.** Kod taramak arayüz parolanızı asla açığa çıkarmaz ve bir cihazın belirteci başka bir cihazı taklit etmek için kullanılamaz.
+- **Kontrol sizdedir.** Her girdi cihazın erişimi nasıl ve ne zaman aldığını gösterir. Erişimini istediğiniz zaman iptal edin.
+- **Ev dışındaki trafik uçtan uca şifrelidir.** **Her yerden** seçeneğiyle ağınızın dışındaki trafik, içinden geçenleri okuyamayan [Özel Relay](/tr/private-relay/) üzerinden gider.
+
+## Eşleştirilmiş cihazları yönetme
+
+**Ayarlar → Makineler → Bu bilgisayarı kimler kullanabilir** bölümünü açın. Telefonun erişimini sonlandırmak için girdisinde **Geçersiz kıl**'ı seçin.
+
+Telefon kendi bağlantı listesini tutar. Bağlıyken bu listeyi açtığınızda **Makineleriniz** bölümünü görürsünüz. Telefonu bir makineye bağlamak için o makineye dokunun. Telefon makinenin adresine ulaşamıyorsa o makinede oluşturulan bir eşleştirme bağlantısını tarayın veya yapıştırın.
+
+## Komut satırından bağlanma
+
+Sunucu arayüzsüz çalışıyorsa (açık bir arayüz yoksa), o makinedeki bir terminalden bağlantı linki oluşturun.
+
+Aynı ağdaki bir cihaz için:
+
+```bash
+openchamber connect-url --port 3000 --qr
+```
+
+**Her yerden** bağlanması gereken bir cihaz için, yani iletişim kutusunda **Her yerden** seçmenin karşılığı:
+
+```bash
+openchamber connect-url --relay --qr
+```
+
+Bir `--relay` bağlantısı, tıpkı iletişim kutusundaki gibi iki rotayı birden taşır: cihaz sunucuya ulaşabildiğinde yerel ağınız üzerinden doğrudan bağlanır, dışarıdayken [Özel Relay](/tr/private-relay/) kullanır. Relay kendiliğinden başlar: çalışan bir örnek bağlantıyı bir dakika içinde alır, durmuş bir örnek ise bir sonraki açılışında.
+
+> Doğrudan rota yalnızca sunucu gerçekten ağınızda dinliyorsa çalışır. OpenChamber varsayılan olarak yalnızca makinenin kendisinde dinler; Wi-Fi üzerinden erişilebilir olması için `--lan` ile başlatın. Bağlantının doğrudan rotası diğer cihazlardan kullanılamayacaksa komut sizi uyarır (`[LAN_UNREACHABLE]`); bu durumda bir `--relay` bağlantısı yine çalışır, yalnızca her zaman relay üzerinden.
+
+Yazdırılan bağlantı ve QR kodu, ayarlar iletişim kutusundakilerle tamamen aynı şekilde çalışır: tek kullanımlık, süresi dolan ve iptal edilebilir.
+
+## İlgili
+
+- [Özel Relay](/tr/private-relay/): "Her yerden" bağlantılarının nasıl çalıştığı ve relay'in neyi görüp neyi göremediği
+- [Mobil Uygulamalar ve PWA](/tr/mobile/): iOS veya Android uygulamasını kurun
+- [Makineler](/tr/remote-instances/): başka bir bilgisayarı eşleştirme bağlantısı, adresi veya SSH ile bağlayın
+- [Uzaktan erişim](/tr/troubleshooting/remote-access/): bir cihaz bağlanmadığında

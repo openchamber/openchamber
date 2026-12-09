@@ -1,17 +1,63 @@
 ---
 title: Ein Gerät verbinden
-description: Verbinde die OpenChamber-Handy-App über einen einmaligen QR-Code.
+description: Kopple die OpenChamber-Handy-App über einen einmaligen QR-Code mit deinem Computer.
 ---
 
 # Ein Gerät verbinden
 
-1. Öffne auf dem Rechner mit OpenChamber **Einstellungen → Maschinen → Wer diesen Computer nutzen darf**.
-2. Wähle **Diesen Computer vom Handy oder einem anderen Computer aus nutzen → Handy (QR-Code)** und gib dem Handy einen Namen.
-3. Wähle **Überall** für WLAN und [Private Relay](/de/private-relay/) unterwegs, **Nur im Heimnetz** für dein WLAN oder **Nur dieser Computer** für Apps auf demselben Rechner.
-4. Erstelle den QR-Code. Tippe in der Handy-App auf **QR-Code scannen** und scanne ihn.
+Scanne einen einmaligen QR-Code, um der [OpenChamber-Handy-App](/de/mobile/) Zugriff auf deinen Computer zu geben. Um einen weiteren OpenChamber-Computer zu verbinden, [verwende einen Kopplungslink](/de/remote-instances/#per-kopplungslink-hinzufügen).
 
-Das Handy erscheint unter **Wer diesen Computer nutzen darf**. Dort kannst du seinen Zugriff widerrufen. Der QR-Code funktioniert einmal und läuft ungenutzt ab. Das Handy erhält ein eigenes Token.
+## Ein Gerät koppeln
 
-Für einen weiteren Computer verwende einen [Kopplungslink](/de/remote-instances/). In der Handy-App zeigt **Deine Maschinen** die Rechner des verbundenen Servers. Tippe auf einen Rechner, um das Handy damit zu verbinden. Wenn seine Adresse nicht erreichbar ist, scanne oder füge einen dort erstellten Link ein.
+1. Öffne auf dem Computer, auf dem OpenChamber läuft, **Einstellungen › Maschinen › Wer diesen Computer nutzen darf**, drücke **Diesen Computer vom Handy oder einem anderen Computer aus nutzen** und wähle **Handy (QR-Code)** für einen QR-Code.
+2. Gib dem Gerät einen Namen (z. B. *Mein iPhone*), damit du es später wiedererkennst.
+3. Wähle, wo du das Gerät nutzen wirst:
+   - **Nur diesen Computer** — für Apps, die auf demselben Rechner laufen
+   - **Nur Heimnetzwerk** — verbindet sich direkt über dein WLAN. Ist **Verschlüsselte Relay-Verbindung auch außerhalb des Heimnetzwerks erlauben** nicht angehakt, funktioniert das Gerät außerhalb dieses Netzwerks nicht und bekommt keine Benachrichtigungen, weil Benachrichtigungen das Handy über das Internet erreichen
+   - **Überall** — funktioniert zu Hause und unterwegs; der Verkehr von unterwegs läuft über das [private Relay](/de/private-relay/), einen Ende-zu-Ende-verschlüsselten Tunnel, der keine Einrichtung braucht
+4. Drücke **QR-Code erstellen**.
+5. Tippe in der Handy-App auf dem Verbindungsbildschirm oder in der Liste der Verbindungen auf **QR-Code scannen** und scanne den Code.
 
-Auf einem Server ohne Oberfläche erzeugt `openchamber connect-url --port 3000 --qr` einen QR-Code. Nutze `--relay` für Zugriff von unterwegs oder starte den Server mit `--lan` für Zugriff aus dem Heimnetz. Siehe [Hilfe beim Zugriff von außen](/de/troubleshooting/remote-access/).
+Der Dialog schließt sich, sobald das Handy verbunden ist, und das Handy erscheint unter **Wer diesen Computer nutzen darf**. Wenn es sich nicht verbindet, siehe [Fehlerbehebung: Remote-Zugriff](/de/troubleshooting/remote-access/).
+
+## Warum das Koppeln sicher ist
+
+- **Der QR-Code ist einmalig.** Er funktioniert nicht mehr, sobald ein Gerät ihn eingelöst hat, und läuft von selbst ab, wenn er nie genutzt wird.
+- **Jedes Gerät bekommt ein eigenes Token.** Beim Scannen wird dein UI-Passwort nie preisgegeben, und mit dem Token eines Geräts kann man sich nicht als ein anderes ausgeben.
+- **Du behältst die Kontrolle.** Jeder Eintrag zeigt, wie das Gerät Zugriff bekommen hat und wann. Du kannst den Zugriff jederzeit widerrufen.
+- **Verkehr von unterwegs ist Ende-zu-Ende-verschlüsselt.** Mit **Überall** läuft der Verkehr außerhalb deines Netzwerks über das [private Relay](/de/private-relay/), das nicht lesen kann, was durch es hindurchgeht.
+
+## Gekoppelte Geräte verwalten
+
+Öffne **Einstellungen → Maschinen → Wer diesen Computer nutzen darf**. Wähle **Widerrufen** am Eintrag des Handys, um seinen Zugriff zu beenden.
+
+Das Handy führt seine eigene Liste von Verbindungen. Öffne diese Liste, während es verbunden ist, um **Deine Maschinen** zu sehen. Tippe auf eine Maschine, um das Handy mit ihr zu verbinden. Kann das Handy ihre Adresse nicht erreichen, scanne einen Kopplungslink, der auf dieser Maschine erstellt wurde, oder füge ihn ein.
+
+## Über die Kommandozeile verbinden
+
+Läuft der Server headless (ohne geöffnete Oberfläche), erstelle einen Verbindungslink in einem Terminal auf diesem Rechner.
+
+Für ein Gerät im selben Netzwerk:
+
+```bash
+openchamber connect-url --port 3000 --qr
+```
+
+Für ein Gerät, das sich von **überall** verbinden soll — das Gegenstück zu **Überall** im Dialog:
+
+```bash
+openchamber connect-url --relay --qr
+```
+
+Ein `--relay`-Link enthält beide Wege, genau wie im Dialog: Das Gerät verbindet sich direkt über dein lokales Netzwerk, wenn es den Server erreicht, und weicht unterwegs auf das [private Relay](/de/private-relay/) aus. Das Relay startet von selbst: Eine laufende Instanz übernimmt den Link innerhalb einer Minute, eine gestoppte beim nächsten Start.
+
+> Der direkte Weg funktioniert nur, wenn der Server tatsächlich in deinem Netzwerk lauscht. Standardmäßig lauscht OpenChamber nur auf dem Rechner selbst — starte es mit `--lan`, damit es über WLAN erreichbar ist. Der Befehl warnt dich (`[LAN_UNREACHABLE]`), wenn der direkte Weg des Links von anderen Geräten aus nicht nutzbar ist; ein `--relay`-Link funktioniert dann trotzdem, nur immer über das Relay.
+
+Der ausgegebene Link und QR-Code funktionieren genau wie die aus dem Einstellungsdialog — einmalig, ablaufend, widerrufbar.
+
+## Verwandt
+
+- [Privates Relay](/de/private-relay/) — wie „Überall“-Verbindungen funktionieren und was das Relay sehen kann und was nicht
+- [Mobile Apps & PWA](/de/mobile/) — die iOS- oder Android-App installieren
+- [Maschinen](/de/remote-instances/): einen weiteren Computer per Kopplungslink, Adresse oder SSH verbinden
+- [Remote-Zugriff](/de/troubleshooting/remote-access/) — wenn sich ein Gerät nicht verbindet

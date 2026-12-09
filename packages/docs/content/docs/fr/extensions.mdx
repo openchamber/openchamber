@@ -29,7 +29,7 @@ Leurs comptes figurent dans **Paramètres → Intégrations → Intégrations na
 
 Tu peux aussi déposer un `.zip` sur le champ ou le choisir avec le bouton archive à côté ; l'archive est envoyée au serveur OpenChamber, donc cela fonctionne aussi avec une instance distante. Sur desktop, le bouton dossier ouvre un sélecteur natif, et un dossier déposé s'installe depuis son chemin.
 
-L'icône de l'extension apparaît dans la barre. Si ce n'est pas le cas, consulte [Dépannage](/troubleshooting/).
+L'icône de l'extension apparaît dans la barre. Si ce n'est pas le cas, consulte [Dépannage](/fr/troubleshooting/).
 
 Une installation depuis un dossier s'exécute directement depuis ce dossier, donc quelqu'un qui développe une extension peut modifier et recharger. Un zip ou une URL est d'abord copié dans le dossier de données d'OpenChamber ; le fichier d'origine n'est pas touché.
 
@@ -62,7 +62,7 @@ Afficher un panneau et lire quel projet et quelle session sont ouverts ne demand
 
 Un service local peut aussi continuer à tourner tant qu'OpenChamber tourne, ou se réveiller selon un calendrier. La boîte de dialogue le dit sous **Exécuter un service local**, et elle indique quand ce que tu tapes après `@` va au service. Une extension peut ajouter ses propres lignes au menu `@` et ses propres blocs aux réponses de l'agent. Mettre l'extension en pause retire tout cela.
 
-Une extension qui transmet tes notifications, vers Slack, Matrix ou un serveur à elle, le dit aussi sous **Exécuter un service local**, avec une ligne qui commence par **Transmet tes notifications**. Rien ne part tant que tu n'as pas connecté un compte pour elle dans [Paramètres → Intégrations](/integrations/#canaux-de-notification-des-extensions) ; ensuite elle reçoit ce que ton téléphone recevrait, et mettre l'extension en pause l'arrête.
+Une extension qui transmet tes notifications, vers Slack, Matrix ou un serveur à elle, le dit aussi sous **Exécuter un service local**, avec une ligne qui commence par **Transmet tes notifications**. Rien ne part tant que tu n'as pas connecté un compte pour elle dans [Paramètres → Intégrations](/fr/integrations/#canaux-de-notification-des-extensions) ; ensuite elle reçoit ce que ton téléphone recevrait, et mettre l'extension en pause l'arrête.
 
 Quand une version plus récente demande plus que ce que tu as autorisé, la carte affiche **Approbation requise** et un bouton **Vérifier les autorisations**. Tant que tu n'as pas autorisé la nouvelle liste, cette extension reste désactivée.
 
@@ -119,25 +119,25 @@ VS Code ne charge aucune extension, donc l'OpenCode qu'il lance ne reçoit jamai
 
 Une extension peut ajouter un hébergeur Git à côté de GitHub, GitLab, Gitea, Forgejo et Gerrit. Sa boîte de dialogue d'autorisations contient alors une ligne qui commence par **Sert d'hôte Git** et nomme l'hébergeur. La ligne dit aussi ce qu'OpenChamber lui envoie : les noms de dépôts, les branches et le texte que tu écris dans les issues et pull requests.
 
-Une fois autorisé, l'hébergeur a sa propre carte dans **Paramètres → Intégrations**, à côté des hébergeurs intégrés. Connecte ton compte là avec un jeton, et l'adresse de l'hébergeur si la carte la demande. Ensuite, un projet dont le remote est sur cet hébergeur fonctionne comme les autres : ses issues et pull requests sont sur le tableau [Issues et PR](/issues-and-prs/) et dans le menu **+** du chat, ses branches affichent des badges de pull request, et tu peux démarrer un worktree depuis l'une de ses pull requests. Voir [Hôtes Git](/github/) pour ce que fait chacun de ces éléments.
+Une fois autorisé, l'hébergeur a sa propre carte dans **Paramètres → Intégrations**, à côté des hébergeurs intégrés. Connecte ton compte là avec un jeton, et l'adresse de l'hébergeur si la carte la demande. Ensuite, un projet dont le remote est sur cet hébergeur fonctionne comme les autres : ses issues et pull requests sont sur le tableau [Issues et PR](/fr/issues-and-prs/) et dans le menu **+** du chat, ses branches affichent des badges de pull request, et tu peux démarrer un worktree depuis l'une de ses pull requests. Voir [Hôtes Git](/fr/github/) pour ce que fait chacun de ces éléments.
 
 Ton jeton reste dans OpenChamber. L'extension demande à OpenChamber d'appeler l'hébergeur pour elle, et OpenChamber ajoute le jeton à chaque appel, uniquement pour l'adresse que tu as connectée. L'extension ne le reçoit jamais.
 
 Mettre l'extension en pause retire l'hébergeur jusqu'à ce que tu la réactives, et ton compte reste. Retirer l'extension oublie le compte. VS Code n'affiche pas les hébergeurs Git des extensions.
 
-Le SDK OpenChamber contient un exemple fonctionnel, `examples/source-control-provider`, comme point de départ pour en créer un. Voir [Créer une extension](/sdk/).
+Le SDK OpenChamber contient un exemple fonctionnel, `examples/source-control-provider`, comme point de départ pour en créer un. Voir [Créer une extension](/fr/sdk/).
 
 ## Une extension comme outil de suivi
 
 Une extension peut ajouter un outil de suivi des tâches à côté de Linear : YouTrack, Jira, Plane ou un outil à elle. Sa boîte de dialogue d'autorisations contient alors une ligne qui commence par **Sert d'outil de suivi** et le nomme. La ligne dit aussi ce qu'OpenChamber lui envoie : tes recherches et les éléments que tu ouvres, et qu'on lui demande d'en changer l'état et de publier des commentaires de session pour toi.
 
-Une fois autorisé, l'outil de suivi a sa propre carte dans **Paramètres → Intégrations** sous **Comptes d’extensions**. Connecte un compte là : avec un jeton, ou en te connectant dans le navigateur après avoir saisi le client id de l'application que tu as enregistrée auprès de l'outil, et d'abord l'adresse du serveur si la carte la demande. Ensuite, ses éléments sont partout où sont ceux de Linear : le menu **+** du chat et le sélecteur, New Worktree, les éléments liés d'une session et les états en direct des éléments que tu suis. Un lien collé vers l'un de ses éléments est reconnu de la même façon. Voir [Linear](/integrations/#linear) pour ce que fait chacun de ces éléments.
+Une fois autorisé, l'outil de suivi a sa propre carte dans **Paramètres → Intégrations** sous **Comptes d’extensions**. Connecte un compte là : avec un jeton, ou en te connectant dans le navigateur après avoir saisi le client id de l'application que tu as enregistrée auprès de l'outil, et d'abord l'adresse du serveur si la carte la demande. Ensuite, ses éléments sont partout où sont ceux de Linear : le menu **+** du chat et le sélecteur, New Worktree, les éléments liés d'une session et les états en direct des éléments que tu suis. Un lien collé vers l'un de ses éléments est reconnu de la même façon. Voir [Linear](/fr/integrations/#linear) pour ce que fait chacun de ces éléments.
 
 Tes jetons restent dans OpenChamber. L'extension demande à OpenChamber d'appeler l'outil de suivi pour elle, et OpenChamber ajoute les identifiants de connexion à chaque appel, uniquement pour le serveur que tu as connecté. L'extension ne les reçoit jamais, et seuls ses appels de changement d'état et de commentaire peuvent y écrire quelque chose.
 
 Mettre l'extension en pause retire l'outil de suivi jusqu'à ce que tu la réactives, et tes comptes restent. Retirer l'extension les oublie. VS Code n'affiche pas d'outils de suivi ; sur le téléphone, les éléments de l'outil s'affichent, et les comptes se connectent depuis l'application web ou de bureau.
 
-Le SDK OpenChamber contient un exemple fonctionnel, `examples/tracker-provider`, avec un faux outil de suivi à faire tourner à côté. Voir [Créer une extension](/sdk/).
+Le SDK OpenChamber contient un exemple fonctionnel, `examples/tracker-provider`, avec un faux outil de suivi à faire tourner à côté. Voir [Créer une extension](/fr/sdk/).
 
 ## Une extension comme fournisseur de consommation
 
@@ -147,7 +147,7 @@ Une fois que tu l'autorises, sa carte se place après les fournisseurs intégré
 
 Mettre l'extension en pause retire la carte jusqu'à ce que tu la réactives, et tes réglages de consommation pour elle restent. Retirer l'extension retire la carte pour de bon. VS Code n'affiche pas de consommation venant des extensions ; sur le téléphone, la carte s'affiche, et l'extension se configure depuis l'application web ou de bureau. Une session dans un espace isolé lit la consommation sur le serveur propre de cet espace, qui n'a pas d'extensions.
 
-Le SDK OpenChamber contient un exemple fonctionnel, `examples/quota-provider`, avec une fausse API de consommation à faire tourner à côté. Voir [Créer une extension](/sdk/).
+Le SDK OpenChamber contient un exemple fonctionnel, `examples/quota-provider`, avec une fausse API de consommation à faire tourner à côté. Voir [Créer une extension](/fr/sdk/).
 
 ## Connecter son compte
 
@@ -167,4 +167,4 @@ Chaque carte a un interrupteur **Activé**. Désactivé garde l'extension instal
 
 ## Créer la tienne
 
-Tout ce qu'une extension peut faire, et comment en créer une, est dans [Créer une extension](/sdk/).
+Tout ce qu'une extension peut faire, et comment en créer une, est dans [Créer une extension](/fr/sdk/).

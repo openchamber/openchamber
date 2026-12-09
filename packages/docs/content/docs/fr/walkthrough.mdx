@@ -7,9 +7,23 @@ description: Lisez un diff dans l’ordre qui a du sens, pas dans l’ordre alph
 
 Un diff est trié par chemin de fichier, ce qui n’est presque jamais l’ordre dans lequel la modification prend son sens. Le parcours le réorganise : les changements liés sont regroupés en **étapes**, chaque étape explique ce que le code fait désormais différemment, et les étapes s’enchaînent pour que chacune s’appuie sur la précédente.
 
-Il explique et ordonne. Il ne juge pas votre code et ne rend aucun verdict — c’est le rôle de [Review](/git/).
+Il explique et ordonne. Il ne juge pas votre code et ne rend aucun verdict — c’est le rôle de [Review](/fr/git/).
 
-Ouvrez-le par l’icône **Parcours** dans la barre de droite, ou par le bouton **Parcours IA** dans les panneaux des modifications et de la pull request. Les deux se contentent d’ouvrir le panneau ; rien n’est généré tant que vous n’appuyez pas sur **Générer le parcours**.
+Ouvrez-le par l’icône **Parcours** dans la barre de droite, ou par le bouton **Parcours** dans les panneaux des modifications et de la pull request. Les deux se contentent d’ouvrir le panneau ; rien n’est généré tant que vous n’appuyez pas sur **Générer le parcours**.
+
+## Comment une étape est marquée
+
+Chaque étape nomme son sujet, l’explique en une ou deux phrases, puis montre exactement le code qu’elle décrit. Certaines étapes portent une petite étiquette à côté du titre :
+
+| Étiquette | Ce qu’elle signifie |
+| --- | --- |
+| **Changement clé** | Cette étape porte le reste de la modification, ou l’essentiel de son risque. Lisez-la attentivement, et en premier. |
+| **Contexte** | Un changement d’appui, inclus pour que le reste ait du sens. Peut se survoler. |
+| *(pas d’étiquette)* | Une étape ordinaire dans l’ordre de lecture. |
+
+L’étiquette indique **où porter votre attention**, pas la qualité du code. Une étape n’est jamais marquée parce qu’on y a trouvé un problème — le parcours ne signale ni constats, ni niveaux de gravité, ni verdicts. Si vous voulez faire juger du code, c’est l’action **Review** de [Workflows Git](/fr/git/).
+
+Les seules marques qui signalent un problème sont **Obsolète** et **Non traité**, et toutes deux concernent le parcours lui-même qui n’est plus à jour, pas votre code — voir plus bas.
 
 ## Observations
 
@@ -77,11 +91,11 @@ Régénérer ne rapièce pas, cela réécrit : le parcours précédent est fourn
 - Vous pouvez commenter n’importe quelle ligne comme dans la vue diff ; les commentaires se rattachent au champ du chat. Pour commenter tout un fichier, utilisez l’icône de commentaire dans son en-tête ; le commentaire indique la pull request, le commit ou la branche d’où il vient.
 - Disponible sur ordinateur, tablette et téléphone. Sur un téléphone, touchez l’icône **Parcours** en haut du panneau des modifications ; il couvre ce que montre la liste. Non proposé dans l’extension VS Code.
 - Enregistrez le parcours affiché dans un fichier pour le lire hors ligne ou le partager : l’icône de téléchargement dans l’en-tête du panneau (dans **Plus** quand le panneau est étroit, ou dans la feuille d’options sur téléphone) propose **Exporter en Markdown** et **Exporter en HTML**. Le fichier contient chaque étape avec son explication, ses observations, ses avertissements et son code, ainsi que les modifications que le parcours a laissées de côté. L’export n’appelle aucun modèle. Le fichier HTML est une seule page, sans script ni ressource externe.
-- Parcourir une pull request exige un compte connecté sur l’hébergeur du dépôt. Voir [Hôtes Git](/github/).
-- Ajoutez vos préférences de ton et de priorités dans **Réglages → Magic Prompts → Parcours des modifications**.
+- Parcourir une pull request exige un compte connecté sur l’hébergeur du dépôt. Voir [Hôtes Git](/fr/github/).
+- Ajoutez vos préférences de ton et de priorités dans **Paramètres → Prompts magiques → Parcours des modifications**.
 
 ## Voir aussi
 
-- [Workflows Git](/git/) — le panneau des modifications qu’il lit, et l’action Review qui, elle, juge le code
-- [Hôtes Git](/github/) — connectez un hébergeur pour parcourir les pull requests
-- [Fournisseurs, modèles et agents](/providers/) — d’où vient le petit modèle
+- [Workflows Git](/fr/git/) — le panneau des modifications qu’il lit, et l’action Review qui, elle, juge le code
+- [Hôtes Git](/fr/github/) — connectez un hébergeur pour parcourir les pull requests
+- [Fournisseurs, modèles et agents](/fr/providers/) — d’où vient le petit modèle

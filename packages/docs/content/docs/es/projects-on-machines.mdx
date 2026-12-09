@@ -1,17 +1,23 @@
 ---
 title: Usar un proyecto en otra máquina
-description: Prepara un proyecto Git en otra máquina una vez o mantenlo al día.
+description: Prepara un proyecto Git en otra máquina una vez o mantenlo al día para futuras sesiones.
 ---
 
 # Usar un proyecto en otra máquina
 
-1. Selecciona **Usar en un equipo…** en el menú del proyecto y elige la [máquina](/es/remote-instances/).
-2. Usa una copia de trabajo que ya exista o deja que OpenChamber clone el repositorio con las credenciales Git de esa máquina.
-3. Deja **Mantener actualizado** desactivado para preparar el proyecto una sola vez. Si lo activas, la máquina obtiene cambios de Git periódicamente y antes de cada sesión nueva. Las sesiones nuevas se inician en un [worktree](/es/worktrees/) propio a partir de la rama predeterminada actualizada.
-4. Selecciona los archivos que Git ignora que quieras llevar, como `.env`, y pulsa **Usar en** seguido del nombre de la máquina.
+Usa el menú de un proyecto en la barra lateral para prepararlo en una [máquina que hayas añadido](/es/remote-instances/).
 
-Cuando el proyecto esté listo, puedes iniciar una sesión allí o [mover una sesión existente](/es/move-session-to-machine/).
+1. Selecciona **Usar en un equipo…** y elige la máquina.
+2. Usa una copia de trabajo que ya exista allí o deja que OpenChamber clone el repositorio Git con las credenciales Git propias de esa máquina.
+3. Deja **Mantener actualizado** desactivado para prepararlo una sola vez. Actívalo para que la máquina obtenga cambios del remoto Git periódicamente y antes de cada sesión nueva. Las sesiones nuevas de un proyecto que se mantiene actualizado empiezan en su propio [worktree](/es/worktrees/), basado en la última versión de la rama predeterminada.
+4. En **Archivos que ignora git**, selecciona los archivos que necesite la máquina, como `.env` si Git lo ignora. Pulsa **Usar en** seguido del nombre de la máquina.
 
-Como archivos adicionales solo se copian los que seleccionas, Git ignora y Git no está siguiendo. Viajan por HTTPS, SSH o [Private Relay](/es/private-relay/). Nunca viajan por HTTP sin cifrar a través de la red. Los archivos que ya existen se conservan. Las actualizaciones de Git no vuelven a copiar los archivos ignorados.
+Cuando el diálogo diga **Listo en** la máquina, puedes iniciar una sesión allí, [mover una sesión allí](/es/move-session-to-machine/) o [pedir a un agente que inicie una](/es/agent-control-tool/#iniciar-una-sesión-en-otra-máquina).
 
-Para dejar de actualizar un proyecto, ve a **Ajustes → Máquinas**, despliega la fila de la máquina y elige **Dejar de actualizar** en el proyecto. La copia de trabajo y las sesiones se quedan allí.
+## Qué archivos pueden ir con el proyecto
+
+La copia de trabajo de Git viene del repositorio. Los archivos adicionales que selecciones deben ser archivos sin seguimiento que Git ignore. OpenChamber los envía por HTTPS, SSH o [Private Relay](/es/private-relay/), nunca por HTTP sin cifrar a través de la red. Un archivo que ya existe en el destino se queda como está. **Mantener actualizado** obtiene las actualizaciones de Git; no sigue copiando tus archivos ignorados locales.
+
+## Dejar de mantener actualizado un proyecto
+
+Abre **Ajustes → Máquinas**, despliega la fila de la máquina y selecciona **Dejar de actualizar** en el proyecto. La copia de trabajo y sus sesiones se quedan en la máquina.

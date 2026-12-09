@@ -1,28 +1,46 @@
 ---
 title: Machines
-description: Verbind een andere computer met OpenChamber en beheer toegang en agentcapaciteit.
+description: Verbind computers en telefoons met OpenChamber en beheer toegang en agentcapaciteit.
 ---
 
 # Machines
 
-Open **Instellingen → Machines** om een andere computer met OpenChamber te verbinden. De [sessies ervan verschijnen in de zijbalk](/nl/sidebar/).
+Gebruik **Instellingen → Machines** om een andere computer met OpenChamber te verbinden. Zodra die in de lijst staat, kunt u [de sessies ervan openen](/nl/sidebar/#sessies-op-andere-machines) in uw huidige venster of OpenChamber op die machine in een eigen venster gebruiken.
 
-1. Open op de computer die je wilt toevoegen **Instellingen → Machines → Wie deze computer kan gebruiken → Deze computer gebruiken vanaf een telefoon of andere computer → Andere computer**.
-2. Geef de naam op van de computer waarmee je verbinding maakt. Maak en kopieer de link.
-3. Open op je computer **Instellingen → Machines → Vanaf hier een andere machine gebruiken → Koppellink**, plak de link en voeg de machine toe.
+## Toevoegen met een koppellink
 
-De machine verschijnt in de lijst. Een link werkt één keer en verloopt als je hem niet gebruikt. Kies voor een telefoon **Telefoon (QR-code)** en [scan de QR-code](/nl/connect-devices/).
+1. Open op de computer die u wilt toevoegen **Instellingen → Machines → Wie deze computer kan gebruiken** en kies **Deze computer gebruiken vanaf een telefoon of andere computer → Andere computer**.
+2. Voer de naam in van de computer waarvandaan u verbinding maakt, kies **Link maken** en daarna **Link kopiëren**.
+3. Open op de computer waarvandaan u verbinding maakt **Instellingen → Machines → Vanaf hier een andere machine gebruiken → Koppellink**, plak de link en voeg de machine toe.
 
-Je kunt ook **Adres** en **SSH** kiezen onder **Vanaf hier een andere machine gebruiken**. Gebruik een adres dat je OpenChamber-server kan bereiken. In de webapp vul je het wachtwoord van de interface in als dat nodig is. De desktopapp accepteert een token en extra aanvraagheaders. Gebruik voor een machine op internet een koppellink.
+De machine verschijnt onder **Machines**. De link werkt één keer en verloopt als u hem niet gebruikt. Wilt u een telefoon toegang geven, kies dan **Telefoon (QR-code)** en [scan de QR-code](/nl/connect-devices/).
 
-Geef voor SSH in de webapp een bestemming zoals `user@host` en de OpenChamber-poort op die machine op. De server gebruikt zijn eigen SSH-sleutels of agent en kan OpenChamber installeren. Kies in de desktopapp een [opgeslagen SSH-host](/nl/ssh-hosts-proxying/) of voer je gebruikelijke opdracht in. Zie [Toegang op afstand](/nl/troubleshooting/remote-access/) als de verbinding niet lukt.
+## Toevoegen via adres of SSH
 
-De rij toont status, verbinding, versie en het aantal vrije plaatsen voor agentsessies. Klap de rij open voor projecten, waaronder [projecten die worden bijgehouden](/nl/projects-on-machines/). Gebruik het menu om een project te openen of toe te voegen, de naam of sessielimiet te wijzigen, **Opnemen in automatische machinekeuze**, opnieuw te verbinden of de machine te verwijderen.
+Open **Instellingen → Machines → Vanaf hier een andere machine gebruiken** en kies een verbinding:
 
-In de desktopapp kun je dit venster overschakelen, een eigen venster openen, de verbinding bij het starten openen, instellingen wijzigen of SSH verbinden en verbreken. In de webapp kun je **Openen in een nieuw tabblad** kiezen wanneer de browser het adres rechtstreeks kan bereiken.
+- **Adres**. Voer een adres in dat uw OpenChamber-server kan bereiken. In de webapp vult u het interfacewachtwoord van de machine in als die er een heeft. Het adresformulier van de desktopapp accepteert een verbindingstoken en extra aanvraagheaders. Gebruik voor een computer elders op internet een koppellink.
+- **SSH**. Voer in de webapp een SSH-bestemming in, zoals `user@host`, en de OpenChamber-poort op die machine. De server gebruikt zijn eigen SSH-sleutels of agent. Draait OpenChamber daar nog niet, kies dan **OpenChamber daar zo nodig installeren**. Kies in de desktopapp een opgeslagen SSH-host of voer de SSH-opdracht in die u normaal gebruikt. Zie [SSH-hosts en poortdoorsturing](/nl/ssh-hosts-proxying/).
 
-Als je de machine verwijdert, blijven de sessies en bestanden daarop staan. Kon de toegang niet worden ingetrokken, volg dan de melding in de rij of trek de toegang op de andere machine in.
+Maakt de machine geen verbinding, zie dan [Problemen met toegang op afstand](/nl/troubleshooting/remote-access/).
 
-Onder **Deze computer** vind je **Opnemen in automatische machinekeuze**. Alleen als die optie aanstaat, zie je **Limiet voor gelijktijdige sessies**. Automatische machinekeuze en workflowagents sturen geen nieuw werk hierheen zodra dit aantal sessies draait. Met **Map op deze computer voor projecten van andere machines** kies je waar projecten hier terechtkomen.
+## Status en acties van een machine
 
-**Wie deze computer kan gebruiken** laat zien hoe en wanneer toegang is verleend. Trek de toegang daar in. Maak een nieuwe link om weer verbinding te maken.
+De rij van een machine toont de naam, de verbindingsstatus, de route en de OpenChamber-versie. Voor machines die meedoen aan de automatische machinekeuze toont de rij ook de vrije agentplaatsen. Klap de rij open om de projecten te zien en eventuele [projecten die de machine actueel houdt](/nl/projects-on-machines/).
+
+Open het menu van de rij om een project te openen of toe te voegen, de machine een andere naam te geven, **Werk hierheen sturen als er ruimte is** aan te zetten, **Agents tegelijk** te wijzigen als dat aanstaat, of een offline verbinding opnieuw te proberen. Welke acties er zijn, hangt af van de verbinding:
+
+- **Desktop**. Kies **Dit venster ernaar overschakelen** om het hele venster te wisselen, of **In eigen venster openen** om beide open te houden. **Openen bij starten** maakt het de verbinding waarmee de app start. Met **Verbinding bewerken** wijzigt u de instellingen. SSH-verbindingen bieden ook **Verbinden** of **Verbinding verbreken**.
+- **Web**. Kies **Openen in een nieuw tabblad** wanneer de browser het adres van de machine rechtstreeks kan openen.
+
+**Verwijderen** haalt de machine uit de lijst; de sessies en bestanden blijven daar staan. Kon de toegang niet worden ingetrokken omdat de machine offline was, volg dan de melding in de rij of trek de toegang op de andere machine in.
+
+## Deze computer
+
+- **Werk hierheen sturen als er ruimte is** laat de [automatische machinekeuze](/nl/agent-control-tool/#een-sessie-op-een-andere-machine-starten) deze computer kiezen.
+- **Agents tegelijk** verschijnt als dat aanstaat. Automatische machinekeuze en workflowagents sturen geen werk meer hierheen zodra zoveel sessies draaien.
+- **Waar andere machines projecten klonen** bepaalt waar deze computer projecten van andere machines kloont.
+
+## Wie deze computer kan gebruiken
+
+**Wie deze computer kan gebruiken** toont de verbindingen die deze computer toegang heeft gegeven, hoe elk daarvan toegang kreeg en wanneer. Kies **Intrekken** bij een item om de toegang te beëindigen. Wilt u na het intrekken weer verbinden, maak dan een nieuwe koppellink op deze computer.

@@ -1,17 +1,63 @@
 ---
 title: Conectar un dispositivo
-description: Vincula la app móvil de OpenChamber con un código QR de un solo uso.
+description: Vincula la app móvil de OpenChamber con tu equipo mediante un código QR de un solo uso.
 ---
 
 # Conectar un dispositivo
 
-1. En el equipo con OpenChamber, abre **Ajustes → Máquinas → Quién puede usar este equipo**.
-2. Elige **Usar este equipo desde un teléfono u otro equipo → Teléfono (código QR)** y ponle un nombre al teléfono.
-3. Elige **En cualquier lugar** para usar el Wi-Fi y [Private Relay](/es/private-relay/) fuera de casa, **Solo en la red doméstica** para el Wi-Fi o **Solo en este equipo** para apps del mismo ordenador.
-4. Crea el código. En la app móvil, pulsa **Escanear código QR** y escanéalo.
+Escanea un código QR de un solo uso para dar a la [app móvil de OpenChamber](/es/mobile/) acceso a tu equipo. Para conectar otro equipo con OpenChamber, [usa un enlace de vinculación](/es/remote-instances/#añadir-con-un-enlace-de-vinculación).
 
-El teléfono aparece en **Quién puede usar este equipo**. Allí puedes revocar su acceso. El código funciona una vez y caduca si no lo usas. El teléfono recibe su propio token.
+## Vincular un dispositivo
 
-Para conectar otro ordenador, usa un [enlace de vinculación](/es/remote-instances/). La lista de conexiones de la app móvil muestra las máquinas del equipo conectado. Toca una para conectarte. Si el teléfono no puede acceder a su dirección, escanea o pega un enlace creado en esa máquina.
+1. En el equipo que ejecuta OpenChamber, abre **Ajustes → Máquinas → Quién puede usar este equipo**, pulsa **Usar este equipo desde un teléfono u otro equipo** y elige **Teléfono (código QR)** para obtener un código QR.
+2. Ponle un nombre al dispositivo (por ejemplo, *Mi iPhone*) para reconocerlo después.
+3. Elige dónde usarás el dispositivo:
+   - **Solo este equipo**: para apps que se ejecutan en esta misma máquina
+   - **Solo red doméstica**: se conecta directamente por tu Wi-Fi. Con **Permitir también el relay cifrado fuera de casa** desmarcado, el dispositivo no funciona fuera de esta red y no recibe notificaciones, porque las notificaciones llegan al teléfono a través de internet
+   - **En cualquier lugar**: funciona en casa y fuera; fuera de casa, el tráfico pasa por [Private Relay](/es/private-relay/), un túnel cifrado de extremo a extremo que no necesita configuración
+4. Pulsa **Crear código QR**.
+5. En la app móvil, toca **Escanear código QR** en la pantalla de conexión o en la lista de conexiones y escanea el código.
 
-Si el servidor no tiene interfaz, ejecuta allí `openchamber connect-url --port 3000 --qr`. Usa `--relay` para conectarte desde fuera de casa o inicia el servidor con `--lan` para la red doméstica. Consulta [Acceso remoto](/es/troubleshooting/remote-access/) si no conecta.
+El diálogo se cierra cuando el teléfono se conecta, y el teléfono aparece en **Quién puede usar este equipo**. Si no se conecta, consulta [Solución de problemas del acceso remoto](/es/troubleshooting/remote-access/).
+
+## Por qué la vinculación es segura
+
+- **El código QR es de un solo uso.** Deja de funcionar en cuanto un dispositivo lo canjea, y caduca solo si nadie lo usa.
+- **Cada dispositivo recibe su propio token.** Escanear un código nunca expone tu contraseña de la interfaz, y el token de un dispositivo no sirve para hacerse pasar por otro.
+- **Tú mantienes el control.** Cada entrada muestra cómo obtuvo acceso el dispositivo y cuándo. Revoca su acceso cuando quieras.
+- **El tráfico fuera de casa va cifrado de extremo a extremo.** Con **En cualquier lugar**, el tráfico fuera de tu red pasa por [Private Relay](/es/private-relay/), que no puede leer lo que lo atraviesa.
+
+## Administrar los dispositivos vinculados
+
+Abre **Ajustes → Máquinas → Quién puede usar este equipo**. Pulsa **Revocar** en la entrada del teléfono para quitarle el acceso.
+
+El teléfono guarda su propia lista de conexiones. Mientras está conectado, abre esa lista para ver **Tus máquinas**. Toca una máquina para conectar el teléfono a ella. Si el teléfono no puede acceder a su dirección, escanea o pega un enlace de vinculación creado en esa máquina.
+
+## Conectar desde la línea de comandos
+
+Si el servidor se ejecuta sin interfaz (sin ninguna UI abierta), crea un enlace de conexión desde una terminal en esa máquina.
+
+Para un dispositivo en la misma red:
+
+```bash
+openchamber connect-url --port 3000 --qr
+```
+
+Para un dispositivo que debe conectarse desde **cualquier lugar**, el equivalente a elegir **En cualquier lugar** en el diálogo:
+
+```bash
+openchamber connect-url --relay --qr
+```
+
+Un enlace `--relay` lleva las dos rutas, igual que el del diálogo: el dispositivo se conecta directamente por tu red local cuando llega al servidor, y recurre a [Private Relay](/es/private-relay/) cuando está fuera. El relay se inicia solo: una instancia en marcha recoge el enlace en menos de un minuto, y una detenida, en su siguiente arranque.
+
+> La ruta directa solo funciona si el servidor escucha de verdad en tu red. Por defecto, OpenChamber solo escucha en la propia máquina; inícialo con `--lan` para que sea accesible por Wi-Fi. El comando te avisa (`[LAN_UNREACHABLE]`) cuando la ruta directa del enlace no se podrá usar desde otros dispositivos; en ese caso un enlace `--relay` sigue funcionando, solo que siempre a través del relay.
+
+El enlace y el código QR que imprime funcionan exactamente igual que los del diálogo de ajustes: de un solo uso, con caducidad y revocables.
+
+## Relacionado
+
+- [Private Relay](/es/private-relay/): cómo funcionan las conexiones «En cualquier lugar» y qué puede y qué no puede ver el relay
+- [Apps móviles](/es/mobile/): instala la app de iOS o Android
+- [Máquinas](/es/remote-instances/): conecta otro equipo con un enlace de vinculación, su dirección o SSH
+- [Acceso remoto](/es/troubleshooting/remote-access/): cuando un dispositivo no se conecta

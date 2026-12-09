@@ -9,11 +9,24 @@ Antes de o OpenChamber poder fazer qualquer coisa, ele precisa de pelo menos um 
 
 ## Conectar um provedor
 
-1. Abra **Settings → Providers**.
-2. Abra o menu **Add provider** e escolha um provedor que ainda não esteja conectado.
+1. Abra **Configurações → Provedores**.
+2. Abra o menu **Conectar provedor** e escolha um provedor que ainda não esteja conectado, ou escolha **Provedor personalizado** para um endpoint compatível com OpenAI.
 3. Faça login de uma de duas maneiras, dependendo do provedor:
    - **Chave de API** — cole sua chave e salve.
    - **Login (device flow)** — o OpenChamber mostra um link e um código curto. Abra o link, insira o código e aprove. O OpenChamber conclui a conexão sozinho.
+
+### Provedores personalizados
+
+Para gateways, LLMs de universidades, Ollama, LiteLLM e APIs parecidas compatíveis com OpenAI:
+
+1. Escolha **Provedor personalizado** na lista de provedores.
+2. Informe um ID do provedor, um nome de exibição, uma URL base (`http://` ou `https://`), uma chave de API (ou `{env:VAR_NAME}`) e pelo menos um ID/nome de modelo.
+3. Se quiser, liste os níveis de raciocínio de um modelo (por exemplo `low, medium, high`). Cada nível aparece no seletor de variantes do modelo no chat, igual aos provedores embutidos.
+4. Se quiser, adicione cabeçalhos de requisição. Para um gateway que exige TLS mútuo, adicione os caminhos do certificado de cliente e da chave privada em **Certificado de cliente** (OpenCode 2.3.0 ou mais recente); uma chave criptografada também precisa da senha dela, de preferência como `{env:VAR_NAME}`.
+5. Salve — o OpenChamber grava o bloco do provedor na configuração do OpenCode e guarda a chave na autenticação do OpenCode (chaves literais) ou registra uma referência `{env:VAR}`.
+6. Para alterar um provedor personalizado existente, abra-o e escolha **Editar**.
+
+Provedores personalizados precisam de uma chave de API ou de `{env:VAR_NAME}` antes de aparecerem como totalmente conectados. Sem credenciais, os modelos podem aparecer, mas as chamadas no chat vão falhar.
 
 Quando um provedor aparece como conectado, seus modelos ficam disponíveis no chat.
 
@@ -30,14 +43,14 @@ Você escolhe o modelo onde está trabalhando:
 
 Um agente é uma configuração nomeada — um modelo, uma personalidade e o que ele tem permissão de fazer.
 
-1. Abra **Settings → Agents**.
+1. Abra **Configurações → Agentes**.
 2. Escolha um agente ou crie um novo.
 3. Edite qualquer um destes:
-   - **description** — para que serve o agente
-   - **model** — seu modelo padrão
-   - **temperature** — quão criativas são suas respostas
+   - **descrição** — para que serve o agente
+   - **modelo** — seu modelo padrão
+   - **temperatura** — quão criativas são suas respostas
    - **prompt** — instruções permanentes que ele sempre segue
-   - **tool rules** — quais ferramentas ele pode usar
+   - **regras de ferramentas** — quais ferramentas ele pode usar
 
 ## Onde ficam seus logins
 

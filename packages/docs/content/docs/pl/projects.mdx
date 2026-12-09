@@ -11,7 +11,7 @@ Projekt to folder na Twoim komputerze, który OpenChamber śledzi — zwykle jed
 
 Projekt możesz dodać z kilku miejsc:
 
-- pozycja **Add project** w palecie poleceń
+- pozycja **Dodaj projekt** w palecie poleceń
 - przycisk **+** u góry paska bocznego sesji
 - przeglądarka folderów, gdy wybierasz katalog
 
@@ -23,16 +23,28 @@ Wybierz projekt z paska bocznego, aby go aktywować. Wszystko — sesje, git, no
 
 ## Spraw, by projekt był rozpoznawalny
 
-Otwórz **Settings → Projects**, aby nadać projektowi własną nazwę, kolor lub ikonę. OpenChamber próbuje znaleźć ikonę automatycznie — zobacz [Ikony projektów](/pl/project-icons/).
+Otwórz **Ustawienia → Projekty**, aby nadać projektowi własną nazwę, kolor lub ikonę. OpenChamber próbuje znaleźć ikonę automatycznie — zobacz [Ikony projektów](/pl/project-icons/).
 
-> W VS Code OpenChamber zawsze używa otwartego folderu jako jedynego projektu, więc nie ma nic do dodawania ani przełączania. Strona ustawień Projects jest tam ukryta.
+> W VS Code OpenChamber zawsze używa otwartego folderu jako jedynego projektu, więc nie ma nic do dodawania ani przełączania. Strona ustawień Projekty jest tam ukryta.
+
+## Grupowanie sesji w foldery
+
+Na pasku bocznym kliknij sesję prawym przyciskiem myszy i wybierz **Przenieś do folderu**, żeby umieścić ją w folderze, albo **Nowy folder...**, żeby go utworzyć. Folder należy do katalogu głównego projektu albo do jednego worktree, a wiersz folderu ma przyciski do zmiany nazwy i usunięcia. Folder katalogu głównego projektu może też zawierać całe worktree: otwórz menu worktree i wybierz **Przenieś do folderu**. Usunięcie folderu zachowuje jego zawartość; wraca ona do projektu.
+
+Foldery są przechowywane na serwerze OpenChamber, więc wszystko, co łączy się z tym samym serwerem, pokazuje te same foldery: inny zalogowany do niego komputer, aplikacja webowa i telefon. Zmiana na jednym pojawia się na pozostałych w ciągu sekundy, bez przeładowania. Każdy serwer ma własne foldery. To, które foldery są zwinięte, zostaje na każdym urządzeniu osobno.
+
+Telefon pokazuje foldery, łącznie z worktree w nich, ale nie może ich zmieniać. Przenoś sesje na komputerze albo w aplikacji webowej.
+
+Gdy urządzenie po raz pierwszy łączy się po aktualizacji z wersji, która trzymała foldery na każdym urządzeniu, jego foldery są dodawane do folderów serwera. Folder o tej samej nazwie w tym samym miejscu co folder, który serwer już ma, łączy się z nim, a jego sesje idą razem z nim; nic nie przepada. Sesja, którą serwer już przypisał, zostaje w folderze serwera.
+
+Usunięcie sesji wyjmuje ją z folderu, a zamknięcie projektu usuwa jego foldery. W VS Code foldery zostają w rozszerzeniu i nie są współdzielone.
 
 ## Środowisko projektu
 
 Gdy narzędzia projektu pochodzą z direnv, devenv albo powłoki Nix, hooki Gita, terminal i [akcje projektu](/pl/project-actions/) same ich nie znajdą. Otwórz **Ustawienia → Projekty**, wybierz projekt i w sekcji **Środowisko**:
 
 - dodaj zmienne potrzebne tylko temu projektowi
-- albo ustaw **polecenie środowiska**, które je wypisuje, na przykład `direnv export json` lub `devenv print-dev-env --json`
+- albo ustaw **Polecenie środowiska**, które je wypisuje, na przykład `direnv export json` lub `devenv print-dev-env --json`
 
 Polecenie uruchamia się w folderze projektu, a dla worktree w jego własnym folderze. Uruchamia się ponownie, gdy robisz commit, otwierasz terminal albo uruchamiasz akcję, o ile ostatnie uruchomienie ma już kilka minut, a **Uruchom ponownie** uruchamia je od razu. Samo otwarcie projektu go nie uruchamia. Pod polem widać, ile zmiennych dodało ostatnie uruchomienie albo dlaczego się nie udało. Nieudane uruchomienie niczego nie dodaje, a Git i terminal działają dalej bez niego.
 

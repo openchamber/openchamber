@@ -36,7 +36,7 @@ Unter macOS, Windows und in den Linux-Builds `.deb` und `.rpm` läuft der Server
 - Ist zusätzlich **OpenChamber beim Einloggen starten** an, startet beim Anmelden nur der Server, ohne Fenster und ohne Tray-Symbol. macOS zeigt ihn in den Systemeinstellungen bei den Anmeldeobjekten als Hintergrundobjekt.
 - In der Aktivitätsanzeige oder im Task-Manager erscheint er als **OpenChamber Server**, neben **OpenCode** und **OpenChamber Git**.
 
-Das AppImage stoppt den Server, wenn die App beendet wird. Ein Administrator kann den Hintergrundserver für alle abschalten, siehe [Sicherheit](/de/security/).
+Das AppImage stoppt den Server, wenn die App beendet wird. Ein Administrator kann den Hintergrundserver für alle abschalten, siehe [Sicherheit](/de/security/#den-desktop-server-nicht-im-hintergrund-laufen-lassen).
 
 ## Web + PWA
 
@@ -47,7 +47,7 @@ curl -fsSL https://raw.githubusercontent.com/openchamber/openchamber/main/script
 openchamber --ui-password be-creative-here
 ```
 
-Öffne die URL, die das CLI ausgibt (meist `http://localhost:3000`). Du solltest die Sessionliste von OpenChamber sehen. Damit sie griffbereit ist, nutze die Option „Installieren“ in der Adressleiste des Browsers und füge sie als App hinzu.
+Öffne die URL, die das CLI ausgibt (meist `http://localhost:3000`). Du solltest die Sitzungsliste von OpenChamber sehen. Damit sie griffbereit ist, nutze die Option „Installieren“ in der Adressleiste des Browsers und füge sie als App hinzu.
 
 ## VS Code
 
@@ -56,3 +56,32 @@ Installiere OpenChamber aus dem [VS Code Marketplace](https://marketplace.visual
 ## Mobil
 
 Installiere die iPhone-App über TestFlight oder die Android-App aus dem neuesten Release und kopple sie dann mit deinem Rechner. [Mobile Apps & PWA](/de/mobile/) beschreibt beide Schritte.
+
+## Docker
+
+Jedes Release veröffentlicht die Web-App als Container-Image, `ghcr.io/openchamber/openchamber`, für Linux x86_64 und ARM64. Es enthält OpenCode und läuft als Benutzer ohne Root-Rechte. Der Container lauscht über sich selbst hinaus, deshalb braucht er ein UI-Passwort:
+
+```bash
+docker run -d --name openchamber -p 127.0.0.1:3000:3000 \
+  -e OPENCHAMBER_UI_PASSWORD=be-creative-here \
+  -v openchamber-config:/home/openchamber/.config \
+  -v openchamber-data:/home/openchamber/.local \
+  -v openchamber-ssh:/home/openchamber/.ssh \
+  -v openchamber-workspaces:/home/openchamber/workspaces \
+  ghcr.io/openchamber/openchamber:latest
+```
+
+Öffne `http://localhost:3000`. Die Volumes behalten Einstellungen, Sitzungen, den SSH-Schlüssel und deine Projekte, wenn du den Container ersetzt; klone Projekte nach `/home/openchamber/workspaces`. `latest` ist das neueste Release. Um eines festzulegen, verwende seine Version als Tag, zum Beispiel `:2.8.0`.
+
+## Nix
+
+Unter NixOS oder jedem Linux mit Nix baut der Flake im OpenChamber-Repository dieselben Apps:
+
+```bash
+nix run github:openchamber/openchamber        # web server on http://localhost:3000
+nix run github:openchamber/openchamber#gui    # desktop app
+```
+
+Der Flake stellt außerdem `packages.openchamber` und `packages.openchamber-desktop` bereit sowie ein systemd-Modul `nixosModules.openchamber` mit `host`, `port`, `openFirewall` und `uiPasswordFile`. Die Passwortdatei wird über `LoadCredential` von systemd gelesen, daher funktioniert ein Secret mit Besitzer root und Rechten 0400 mit dem standardmäßigen dynamischen Benutzer.
+
+Updates laufen über den Flake. Beim mitgelieferten OpenCode-CLI ist der Updater in der App ausgeschaltet, weil sich ein Pfad im Nix-Store nicht selbst aktualisieren kann; zum Aktualisieren ziehst du den Flake neu und baust neu.

@@ -28,7 +28,7 @@ bunx openchamber-guest-bundle panel/main.ts panel/main.js
 
 Polecenie bundlowania działa na Bun. Bez Buna użyj esbuild albo dowolnego innego bundlera z `--format=iife --platform=browser`.
 
-Kompletne, działające rozszerzenie, wszystkie trzy pliki, znajdziesz na stronie [Przykład](/sdk/example/). Skopiuj je i zmień API oraz listę.
+Kompletne, działające rozszerzenie, wszystkie trzy pliki, znajdziesz na stronie [Przykład](/pl/sdk/example/). Skopiuj je i zmień API oraz listę.
 
 Wskaż `main.js` w `index.html` zwykłym `<script src="main.js"></script>`.
 
@@ -93,11 +93,11 @@ Możesz też dodać lokalny plik `.zip` albo link https do repozytorium git lub 
 
 `contributes.page: true` udostępnia panel na pełnym ekranie jako wiersz w sekcji Strony na pasku bocznym. `{ "entry": "panel/page.html", "title": "Board" }` wskazuje osobny HTML i opcjonalny tytuł. `true` używa `panel.entry`; strona z własnym `entry` nie potrzebuje panelu na pasku bocznym, więc rozszerzenie może być tylko stroną na pełnym ekranie. Izolacja i uprawnienia pozostają te same. Stronę otwiera tylko użytkownik. Przeładowanie, wstrzymanie, usunięcie lub zmiana serwera zamyka ją.
 
-Tablica może używać `host.storage` oraz list projektów, worktree i sesji ze stanami na żywo. `startSession` może wskazać inny projekt bez zamykania tablicy. Zobacz [Host API](/sdk/host/).
+Tablica może używać `host.storage` oraz list projektów, worktree i sesji ze stanami na żywo. `startSession` może wskazać inny projekt bez zamykania tablicy. Zobacz [Host API](/pl/sdk/host/).
 
 `contributes.integration` jest opcjonalne. Dodaje kartę w Ustawienia → Integracje, gdzie użytkownik podłącza konto. Zobacz [Konta i sieć](#konta-i-sieć).
 
-`contributes.service` jest opcjonalne. Deklaruje usługę lokalną (proces, który OpenChamber uruchamia obok rozszerzenia) do rzeczy, do których strona internetowa nie ma dostępu, na przykład socketu Dockera. Ten proces działa z pełnym dostępem użytkownika i bez piaskownicy, dlatego okno zatwierdzania o nim ostrzega; deklaruj taką usługę tylko wtedy, gdy strona nie jest w stanie wykonać tego zadania. Zobacz plik `GUEST_SERVICES.md` w pakiecie. Usługa z `provides: ["browser"]` może też zastąpić przeglądarkę agenta: odpowiada na działania `browser.*` na serwerze, więc agenci przeglądają bez otwartej aplikacji desktopowej, a użytkownik wybiera ją w Ustawienia → Narzędzia OpenChamber. Taka usługa nie potrzebuje panelu. Usługa może też dowiadywać się, co dzieje się w sesjach użytkownika: zadeklaruj obok niej `contributes.sessionEvents`, a OpenChamber wysyła do usługi każdą turę, która się kończy albo kończy się błędem, oraz każde uprawnienie i pytanie, o które prosi agent, ze wszystkich projektów i bez otwartego okna. Zobacz [Zdarzenia sesji](/sdk/host/#zdarzenia-sesji). A usługa z `provides: ["notifications"]` dostarcza powiadomienia użytkownika obok komputera i telefonu: na Slack, Matrix albo na własny serwer; użytkownik podłącza konto w Ustawienia → Integracje, a token zostaje w OpenChamber. Zobacz [Kanały powiadomień](/sdk/host/#kanały-powiadomień). Usługa z `provides: ["tracker"]` jest trackerem elementów pracy obok Linear, z kartą konta pod Kontami rozszerzeń; zobacz [Trackery](/sdk/host/#trackery). A usługa z `provides: ["quota"]` raportuje zużycie obok wbudowanych dostawców, odczytując dane logowania, które OpenCode przechowuje dla dostawców wymienionych w manifeście; zobacz [Dostawcy zużycia](/sdk/host/#dostawcy-zużycia). Usługa może też umieszczać małe ikony na wierszach paska bocznego przez `contributes.marks`; zobacz [Znaczniki na wierszach paska bocznego](/sdk/host/#znaczniki-na-wierszach-paska-bocznego). Dzięki `contributes.providerAccounts` zatwierdzona usługa może wyświetlać zapisane konta dostawców modeli i przełączać się między nimi bez otrzymywania danych logowania. Zobacz [Konta dostawców](/sdk/host/#konta-dostawców).
+`contributes.service` jest opcjonalne. Deklaruje usługę lokalną (proces, który OpenChamber uruchamia obok rozszerzenia) do rzeczy, do których strona internetowa nie ma dostępu, na przykład socketu Dockera. Ten proces działa z pełnym dostępem użytkownika i bez piaskownicy, dlatego okno zatwierdzania o nim ostrzega; deklaruj taką usługę tylko wtedy, gdy strona nie jest w stanie wykonać tego zadania. Zobacz plik `GUEST_SERVICES.md` w pakiecie. Usługa z `provides: ["browser"]` może też zastąpić przeglądarkę agenta: odpowiada na działania `browser.*` na serwerze, więc agenci przeglądają bez otwartej aplikacji desktopowej, a użytkownik wybiera ją w Ustawienia → Narzędzia OpenChamber. Taka usługa nie potrzebuje panelu. Usługa może też dowiadywać się, co dzieje się w sesjach użytkownika: zadeklaruj obok niej `contributes.sessionEvents`, a OpenChamber wysyła do usługi każdą turę, która się kończy albo kończy się błędem, oraz każde uprawnienie i pytanie, o które prosi agent, ze wszystkich projektów i bez otwartego okna. Zobacz [Zdarzenia sesji](/pl/sdk/host/#zdarzenia-sesji). A usługa z `provides: ["notifications"]` dostarcza powiadomienia użytkownika obok komputera i telefonu: na Slack, Matrix albo na własny serwer; użytkownik podłącza konto w Ustawienia → Integracje, a token zostaje w OpenChamber. Zobacz [Kanały powiadomień](/pl/sdk/host/#kanały-powiadomień). Usługa z `provides: ["tracker"]` jest trackerem elementów pracy obok Linear, z kartą konta pod Kontami rozszerzeń; zobacz [Trackery](/pl/sdk/host/#trackery). A usługa z `provides: ["quota"]` raportuje zużycie obok wbudowanych dostawców, odczytując dane logowania, które OpenCode przechowuje dla dostawców wymienionych w manifeście; zobacz [Dostawcy zużycia](/pl/sdk/host/#dostawcy-zużycia). Usługa może też umieszczać małe ikony na wierszach paska bocznego przez `contributes.marks`; zobacz [Znaczniki na wierszach paska bocznego](/pl/sdk/host/#znaczniki-na-wierszach-paska-bocznego). Dzięki `contributes.providerAccounts` zatwierdzona usługa może wyświetlać zapisane konta dostawców modeli i przełączać się między nimi bez otrzymywania danych logowania. Zobacz [Konta dostawców](/pl/sdk/host/#konta-dostawców).
 
 ## Uprawnienia
 
@@ -110,7 +110,7 @@ Rysowanie panelu i odczyt bieżącej sesji nie wymagają żadnej zgody. Wszystko
 | `files` | odczyt i zapis plików w otwartym projekcie (`readFile`, `writeFile`, `listDir`, `stat` ze ścieżką względną) |
 | `model` | jednorazowe generowanie tekstu za pomocą Small Model użytkownika (`generate`), poza jakąkolwiek sesją |
 
-Czternaście kolejnych jest dodawanych automatycznie: `network`, gdy deklarujesz `integration`, `service`, gdy deklarujesz `service`, `filesystem`, gdy deklarujesz wzorce `filesystem`, `origins`, gdy deklarujesz `origins`, `conversation`, gdy akcja sesji prosi o wiadomości (zobacz [Akcje, polecenia i odznaka](#akcje-polecenia-i-odznaka)), `transcript`, gdy `sessionEvents` lub `sessionControl` prosi o `content` (zobacz [Zdarzenia sesji](/sdk/host/#zdarzenia-sesji)), `sessionControl`, gdy Twoja usługa działa na sesjach (zobacz [Wywoływanie OpenChamber](/sdk/host/#wywoływanie-openchamber-z-usługi)), `sessionAnswers`, gdy odpowiada w imieniu użytkownika na żądania uprawnień i formularze agenta (`sessionControl: { answers: true }`), `instructions`, gdy uzupełnia to, co czytają agenci, `skills`, gdy deklarujesz `contributes.skills`, folder pakietu ze skillami, które docierają do każdego agenta, dopóki rozszerzenie jest włączone, `opencodePlugin`, gdy deklarujesz `contributes.opencodePlugin` (patrz niżej), oraz `links`, gdy deklarujesz `contributes.links` (patrz [Linki w wiadomościach czatu](#linki-w-wiadomościach-czatu)). `marks` dochodzi, gdy deklarujesz `contributes.marks` (patrz [Znaczniki na wierszach paska bocznego](/sdk/host/#znaczniki-na-wierszach-paska-bocznego)). `providerAccounts` jest dodawane, gdy deklarujesz `contributes.providerAccounts`.
+Czternaście kolejnych jest dodawanych automatycznie: `network`, gdy deklarujesz `integration`, `service`, gdy deklarujesz `service`, `filesystem`, gdy deklarujesz wzorce `filesystem`, `origins`, gdy deklarujesz `origins`, `conversation`, gdy akcja sesji prosi o wiadomości (zobacz [Akcje, polecenia i odznaka](#akcje-polecenia-i-odznaka)), `transcript`, gdy `sessionEvents` lub `sessionControl` prosi o `content` (zobacz [Zdarzenia sesji](/pl/sdk/host/#zdarzenia-sesji)), `sessionControl`, gdy Twoja usługa działa na sesjach (zobacz [Wywoływanie OpenChamber](/pl/sdk/host/#wywoływanie-openchamber-z-usługi)), `sessionAnswers`, gdy odpowiada w imieniu użytkownika na żądania uprawnień i formularze agenta (`sessionControl: { answers: true }`), `instructions`, gdy uzupełnia to, co czytają agenci, `skills`, gdy deklarujesz `contributes.skills`, folder pakietu ze skillami, które docierają do każdego agenta, dopóki rozszerzenie jest włączone, `opencodePlugin`, gdy deklarujesz `contributes.opencodePlugin` (patrz niżej), oraz `links`, gdy deklarujesz `contributes.links` (patrz [Linki w wiadomościach czatu](#linki-w-wiadomościach-czatu)). `marks` dochodzi, gdy deklarujesz `contributes.marks` (patrz [Znaczniki na wierszach paska bocznego](/pl/sdk/host/#znaczniki-na-wierszach-paska-bocznego)). `providerAccounts` jest dodawane, gdy deklarujesz `contributes.providerAccounts`.
 
 Użytkownik widzi pełną listę raz, przy instalacji rozszerzenia, i albo ją zatwierdza, albo usuwa rozszerzenie. Jeśli nowa wersja prosi o więcej, okno pojawia się ponownie. Wywołanie, które wymaga niezatwierdzonego uprawnienia, kończy się błędem `NOT_GRANTED`.
 
@@ -180,7 +180,7 @@ Dla wszystkiego innego, czego Twoja strona potrzebuje bezpośrednio, np. czcione
 
 Użytkownik widzi je w oknie zatwierdzania jako adresy, do których Twoje rozszerzenie może wysyłać dane i z których może je odbierać, i zatwierdza je ponownie, gdy aktualizacja doda nowy. Zatwierdzone originy są otwarte dla `fetch`, obrazów, czcionek, stylów i multimediów, ale nigdy dla skryptów: kod musi być dostarczony w Twoim pakiecie. Origin strony to `null`, więc aby odczytać odpowiedź `fetch`, serwer musi zezwolić na CORS dla tego originu.
 
-W [trybie enterprise](/security/) rozszerzenie z `origins`, `integration` albo `service` instaluje się tylko z repozytorium Git, które administrator umieścił na liście. Jeśli Twoje rozszerzenie może działać bez nich, takie zespoły nadal mogą je zainstalować. Aby tworzyć rozszerzenie na takiej maszynie, poproś administratora o `allowLocalExtensions`, dzięki czemu zainstalujesz je z jego folderu.
+W [trybie enterprise](/pl/security/) rozszerzenie z `origins`, `integration` albo `service` instaluje się tylko z repozytorium Git, które administrator umieścił na liście. Jeśli Twoje rozszerzenie może działać bez nich, takie zespoły nadal mogą je zainstalować. Aby tworzyć rozszerzenie na takiej maszynie, poproś administratora o `allowLocalExtensions`, dzięki czemu zainstalujesz je z jego folderu.
 
 - `token`: użytkownik wkleja token API na karcie w Ustawienia → Integracje. `apiOrigin` to jedyny origin, który `request` może wywołać. `account` jest opcjonalne: ścieżka GET i nazwa pola, żeby karta mogła pokazać, kto jest podłączony. `scheme` określa, jak token jest wysyłany; zobacz tabelę poniżej. Sprawdź w dokumentacji API dostawcy, jakiego nagłówka oczekuje.
 - `oauth`: użytkownik wkleja client id, a OpenChamber przeprowadza proces autoryzacji. Wymaga `authorizeUrl`, `tokenUrl` i `apiOrigin`.
@@ -217,9 +217,9 @@ const { entries } = await host.listDir(".");
 
 Zapisy są atomowe: OpenChamber zapisuje plik tymczasowy i zmienia jego nazwę, więc czytający nigdy nie zobaczy pliku zapisanego do połowy. Pliki są czytane i zapisywane jako tekst UTF-8, do 2 MB.
 
-## Sekcja w Work Status
+## Sekcja w Stanie pracy
 
-`contributes.statusSection` dodaje twoją własną sekcję do panelu Work Status obok czatu. Użytkownicy włączają ją, wyłączają i przesuwają na liście sekcji tego panelu, tak jak wbudowane sekcje.
+`contributes.statusSection` dodaje twoją własną sekcję do panelu Stan pracy obok czatu. Użytkownicy włączają ją, wyłączają i przesuwają na liście sekcji tego panelu, tak jak wbudowane sekcje.
 
 ```json
 "statusSection": { "entry": "status/index.html", "title": "Recent commits", "height": 160 }
@@ -228,9 +228,9 @@ Zapisy są atomowe: OpenChamber zapisuje plik tymczasowy i zmienia jego nazwę, 
 - `true` używa `panel.entry`.
 - `entry` to osobna strona HTML w twoim folderze. Z nią nie potrzebujesz `panel.entry`, więc rozszerzenie może być tylko tą sekcją, bez ikony na pasku bocznym.
 - `title` zastępuje nazwę panelu w nagłówku sekcji, do 60 znaków.
-- `height` to początkowa wysokość w pikselach, od 24 do 480 (domyślnie 120). Wywołaj [`host.setHeight()`](/sdk/host/), gdy zmieni się rozmiar treści.
+- `height` to początkowa wysokość w pikselach, od 24 do 480 (domyślnie 120). Wywołaj [`host.setHeight()`](/pl/sdk/host/), gdy zmieni się rozmiar treści.
 
-Twoja strona widzi `ctx.surface` jako `status`. OpenChamber ładuje ją tylko wtedy, gdy panel Work Status jest widoczny, a twoja sekcja rozwinięta, i zwalnia ją, gdy użytkownik zwinie sekcję, więc nie trzymaj tam niczego, czego nie da się odtworzyć. Rozszerzenie z samą sekcją może używać uprawnień, usługi, integracji, plików i strony z własnym `entry`, ale nie `page: true`, `attach`, `actions` ani `commands`. Sekcja pojawia się w wersji web, desktop i w karcie Stan pracy na telefonie, gdzie nie wymaga włączenia i dostaje szerokość telefonu. Przykład `git-graph-status` to kompletna sekcja.
+Twoja strona widzi `ctx.surface` jako `status`. OpenChamber ładuje ją tylko wtedy, gdy panel Stan pracy jest widoczny, a twoja sekcja rozwinięta, i zwalnia ją, gdy użytkownik zwinie sekcję, więc nie trzymaj tam niczego, czego nie da się odtworzyć. Rozszerzenie z samą sekcją może używać uprawnień, usługi, integracji, plików i strony z własnym `entry`, ale nie `page: true`, `attach`, `actions` ani `commands`. Sekcja pojawia się w wersji web, desktop i w karcie Stan pracy na telefonie, gdzie nie wymaga włączenia i dostaje szerokość telefonu. Przykład `git-graph-status` to kompletna sekcja.
 
 ## Edytor dla twojego typu pliku
 
@@ -347,7 +347,7 @@ Gdy Twoja wtyczka OpenCode lub serwer MCP dodaje narzędzie, czat pokazuje jego 
 
 Gdy Code Mode w OpenCode jest włączony, agent wywołuje narzędzia z krótkiego skryptu zamiast pojedynczo. Skrypt z jednym wywołaniem jest pokazywany jako wiersz tego narzędzia, a `output` to wynik zwrócony przez skrypt. W `match` wpisz `_` tam, gdzie w skrypcie jest kropka: `tools.github.list_issues` w skrypcie to `github_list_issues`. Skrypt z kilkoma wywołaniami zachowuje własny wiersz.
 
-Rozszerzenie, które tylko stylizuje narzędzia, nie potrzebuje żadnej strony: pomiń `panel.entry`, a nie będzie miało ikony na pasku bocznym, tylko kartę w Ustawienia → Rozszerzenia. Bez strony może deklarować `tools` i `providerLogos`, i nic więcej. Drugi wyjątek to sekcja Work Status, edytor plików lub strona na pełnym ekranie z własnym `entry`, patrz wyżej.
+Rozszerzenie, które tylko stylizuje narzędzia, nie potrzebuje żadnej strony: pomiń `panel.entry`, a nie będzie miało ikony na pasku bocznym, tylko kartę w Ustawienia → Rozszerzenia. Bez strony może deklarować `tools` i `providerLogos`, i nic więcej. Drugi wyjątek to sekcja Stanu pracy, edytor plików lub strona na pełnym ekranie z własnym `entry`, patrz wyżej.
 
 Aby pokazać pole `script` jako kod JavaScript z podświetlaniem składni, dodaj `"inputCode": { "field": "script", "language": "javascript" }` do reguły narzędzia. Użyj dokładnej nazwy pola wejściowego najwyższego poziomu. Jeśli wartości brakuje, zawiera tylko białe znaki lub nie jest tekstem, blok kodu się nie pojawi. Dodaj `"hideInputPreview": true`, aby ukryć domyślny podgląd nawet wtedy, gdy nie ma kodu do pokazania. Narzędzie i model nadal otrzymują te same dane.
 
@@ -411,7 +411,7 @@ Aplikacja mobilna, a także OpenChamber otwarty w przeglądarce telefonu, ładuj
 Wąskie ramki pojawiają się na telefonie bez twojej dodatkowej pracy, w szerokości telefonu:
 
 - bloki w czacie
-- twoja sekcja Work Status, w karcie Stan pracy obszaru roboczego
+- twoja sekcja Stanu pracy, w karcie Stan pracy obszaru roboczego
 - twój edytor plików, który wypełnia kartę Pliki
 - popovery, w arkuszu na dole ekranu (poniżej)
 
@@ -442,7 +442,7 @@ Zaprojektuj włączoną stronę na około 360px szerokości i na dotyk. `ready.d
 
 OpenChamber wysyła nowe `ready`, gdy zmieni się któraś z tych wartości, na przykład przy obrocie lub gdy pojawi się klawiatura, więc odczytuj je w `onReady` razem z motywem.
 
-[Zestaw UI](/sdk/ui/) powiększa swoje kontrolki do rozmiarów dotykowych przy `pointer: coarse`: wiersze list i opcje wyboru co najmniej 44px wysokości, przyciski i pola 40px, małe przyciski, wyzwalacze i karty 36px. Pola zachowują co najmniej 16px tekstu, bo iOS powiększa mniejsze pole z fokusem. Rozmiary skalują się z rozmiarem interfejsu użytkownika i trafiają do twojego rozszerzenia, gdy przebudujesz je z aktualnym SDK.
+[Zestaw UI](/pl/sdk/ui/) powiększa swoje kontrolki do rozmiarów dotykowych przy `pointer: coarse`: wiersze list i opcje wyboru co najmniej 44px wysokości, przyciski i pola 40px, małe przyciski, wyzwalacze i karty 36px. Pola zachowują co najmniej 16px tekstu, bo iOS powiększa mniejsze pole z fokusem. Rozmiary skalują się z rozmiarem interfejsu użytkownika i trafiają do twojego rozszerzenia, gdy przebudujesz je z aktualnym SDK.
 
 Na telefonie popover otwiera się w dolnym arkuszu aplikacji, w szerokości arkusza i z żądaną wysokością, do limitu arkusza. Zostaje, dopóki użytkownik go nie zamknie, co dostajesz jako `outside`. `mountPopoverAnchor` otwiera go po dotknięciu palcem lub rysikiem, a to dotknięcie zastępuje własne kliknięcie elementu: twój handler kliknięcia się dla niego nie uruchamia. Przenieś do popovera to, co robiło kliknięcie, jeśli użytkownik dotykowy tego potrzebuje. Kliknięcie myszą lub klawiaturą się nie zmienia. `API.md` w pakiecie SDK opisuje wywołania popoverów.
 
@@ -463,11 +463,11 @@ host.onReady((ctx) => {
 
 `connectHost` działa tylko wewnątrz OpenChamber. Po otwarciu jako zwykły plik każde wywołanie jest odrzucane z `HOST_UNAVAILABLE`.
 
-Najpierw zbuduj panel z gotowych elementów `@openchamber/sdk/ui`: przycisków, pól, list rozwijanych, zakładek, list i innych, ostylowanych kolorami i czcionkami aplikacji, żeby panel wyglądał jak część OpenChamber. Własny HTML i CSS pisz tylko dla tego, czego w zestawie brakuje. Zobacz [Zestaw UI](/sdk/ui/).
+Najpierw zbuduj panel z gotowych elementów `@openchamber/sdk/ui`: przycisków, pól, list rozwijanych, zakładek, list i innych, ostylowanych kolorami i czcionkami aplikacji, żeby panel wyglądał jak część OpenChamber. Własny HTML i CSS pisz tylko dla tego, czego w zestawie brakuje. Zobacz [Zestaw UI](/pl/sdk/ui/).
 
 ## Zobacz też
 
-- [Rozszerzenia](/extensions/) o instalacji przez SSH i wyborze tożsamości Git serwera
-- [API hosta](/sdk/host/) z każdą metodą `connectHost`, jej limitami i kodami błędów
-- [Zestaw UI](/sdk/ui/) z gotowymi elementami
-- [Przykład](/sdk/example/) z kompletnym rozszerzeniem w trzech plikach do skopiowania
+- [Rozszerzenia](/pl/extensions/) o instalacji przez SSH i wyborze tożsamości Git serwera
+- [API hosta](/pl/sdk/host/) z każdą metodą `connectHost`, jej limitami i kodami błędów
+- [Zestaw UI](/pl/sdk/ui/) z gotowymi elementami
+- [Przykład](/pl/sdk/example/) z kompletnym rozszerzeniem w trzech plikach do skopiowania
