@@ -1,7 +1,8 @@
-# Pull requests from these GitHub users skip the contribution gate
-# (.github/scripts/pr-checks.cjs). One login per line. The gate reads
-# this file from the base branch, so a PR that adds its own author to it
-# changes nothing until a maintainer merges it.
+# These GitHub users agree features with the maintainer outside GitHub,
+# and the review bot (pr-review.yml) treats their pull requests that way.
+# One login per line. The workflow reads this file from the base branch,
+# so a PR that adds its own author to it changes nothing until a
+# maintainer merges it.
 aiiibolo
 alankyshum
 alohaninja

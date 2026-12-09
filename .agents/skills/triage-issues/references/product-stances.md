@@ -4,7 +4,7 @@ Decisions the maintainer has made about what OpenChamber takes and what it leave
 
 Add a line when the maintainer decides something that will come up again: the stance, the reason in one clause, and the issue or pull request where it was decided.
 
-Sections: Runtimes and backends, Platform scope, Localization, Composer, Sessions and sidebar, Source control and board, Agent tools, Extensions, Providers and quotas, Classification features, Releases.
+Sections: Runtimes and backends, Platform scope, Localization, Composer, Sessions and sidebar, Source control and board, Agent tools, Extensions, Providers and quotas, Classification features, Releases, Contributions.
 
 ## Runtimes and backends
 
@@ -134,3 +134,7 @@ Features that send a question to a classification model.
 
 - 1.x is not maintained. Users of a plugin that only supports 1.x ask its author to port it to OpenCode 2.x.
 - Update notes live in Settings > About.
+
+## Contributions
+
+- A pull request needs no accepted feature request to stay open. One with no issue, or linking a request that is not `accepted`, goes through the normal triage round, which judges the feature on its merits and brings the maintainer only a real product question. The only automatic close is an outside PR that links an `in-house` issue (decided in session, 2026-12-09).

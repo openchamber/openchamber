@@ -107,7 +107,7 @@ Where that decision is settled depends on who is working:
   access): raise the product question in the session and get an answer there.
   The decision already happened off GitHub; no discussion thread and no link is
   expected on the pull request.
-- **Working as an outside contributor**: open a feature request and build only after the maintainer marks it `accepted`, as `CONTRIBUTING.md` (*Before you start*) describes; the pull request links it with `Fixes #N` or `Part of #N`. A pull request without that link is closed automatically.
+- **Working as an outside contributor**: the surest way is a feature request first, built once the maintainer marks it `accepted`, as `CONTRIBUTING.md` (*Before you start*) describes; the pull request links it with `Fixes #N` or `Part of #N`. A pull request without one stays open and the maintainer decides the feature in review, so its description names the product decision it carries.
 
 Decisions already made are in `.agents/skills/triage-issues/references/product-stances.md`;
 read it before proposing or building a feature, and add a line when the maintainer
