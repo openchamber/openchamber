@@ -9,8 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useI18n } from '@/lib/i18n';
 import type { LeadQuestion } from '@/lib/sessionLead';
 import { cn } from '@/lib/utils';
-
-export type QuestionDraft = { pick?: string; note: string; noteOpen?: boolean };
+import type { QuestionDraft } from './leadDigestDraft';
 
 const Prose: React.FC<{ text: string; muted?: boolean }> = ({ text, muted = false }) => (
   <SimpleMarkdownRenderer
@@ -19,6 +18,45 @@ const Prose: React.FC<{ text: string; muted?: boolean }> = ({ text, muted = fals
     enableFileReferences={false}
   />
 );
+
+const TITLE_CLASS = 'min-w-0 typography-meta font-medium text-foreground';
+
+export const AnsweredQuestionCard: React.FC<{
+  item: LeadQuestion;
+  draft: QuestionDraft;
+  disabled: boolean;
+  onChange?: () => void;
+}> = ({ item, draft, disabled, onChange }) => {
+  const { t } = useI18n();
+  React.useInsertionEffect(ensureKitStyles, []);
+  const note = draft.note.trim();
+  return (
+    <li className="oc-box flex flex-col gap-0.5 py-2" data-lead-question={item.id} data-lead-question-state={onChange ? 'staged' : 'sent'}>
+      <div className="flex min-w-0 items-center gap-2">
+        <span dir="auto" className={cn(TITLE_CLASS, 'flex-1 truncate')} title={item.title}>{item.title}</span>
+        <Icon name="checkbox-circle" className="size-3.5 shrink-0 text-[var(--status-success)]" />
+        <span dir="auto" className="min-w-0 max-w-[50%] truncate typography-meta font-medium text-[var(--primary-text)]">
+          {draft.pick ?? t('chat.uiBlock.note.label')}
+        </span>
+        {onChange ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground"
+            disabled={disabled}
+            onClick={onChange}
+          >
+            {t('chat.uiBlock.change')}
+          </Button>
+        ) : (
+          <span className="shrink-0 typography-micro text-muted-foreground">{t('chat.uiBlock.sent')}</span>
+        )}
+      </div>
+      {note ? <div dir="auto" className="line-clamp-2 typography-meta text-muted-foreground">{note}</div> : null}
+    </li>
+  );
+};
 
 export const LeadQuestionCard: React.FC<{
   item: LeadQuestion;
@@ -42,7 +80,7 @@ export const LeadQuestionCard: React.FC<{
   const options = recommended ? [recommended, ...item.options.filter((option) => option !== recommended)] : item.options;
   const effects = options.filter((option) => option.effect);
   const hasDetails = item.about !== '' || effects.length > 0;
-  const title = <span dir="auto" className="oc-ui-block-title min-w-0 flex-1 font-medium text-foreground">{item.title}</span>;
+  const title = <span dir="auto" className={cn(TITLE_CLASS, 'flex-1')}>{item.title}</span>;
   return (
     <li className="oc-box flex flex-col gap-2" data-lead-question={item.id}>
       <div className="flex flex-col gap-0.5">
@@ -51,14 +89,17 @@ export const LeadQuestionCard: React.FC<{
             type="button"
             aria-expanded={detailsOpen}
             aria-controls={detailsId}
-            className="flex min-w-0 items-start gap-1 text-start"
+            className="group/title flex min-w-0 items-start gap-1 text-start"
             onClick={() => setDetailsOpen((open) => !open)}
           >
-            <Icon name="arrow-right-s" className={cn('mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform duration-150', detailsOpen && 'rotate-90 rtl:-rotate-90')} />
             {title}
+            <Icon
+              name="arrow-down-s"
+              className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-hover/title:text-foreground', detailsOpen && 'rotate-180')}
+            />
           </button>
         ) : <div className="flex min-w-0">{title}</div>}
-        <div className={cn('typography-micro text-muted-foreground', hasDetails && 'ps-5')}>
+        <div className="typography-micro text-muted-foreground">
           {origin ? `${t('chat.leadDigest.question.from', { session: origin })} · ${age}` : age}
         </div>
       </div>
@@ -89,19 +130,17 @@ export const LeadQuestionCard: React.FC<{
           onChange={(event) => onNote(event.target.value)}
         />
       ) : null}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-1.5">
         {options.map((option) => {
-          const picked = draft?.pick === option.label;
           const button = (
             <Button
               type="button"
-              variant={picked || (option === recommended && draft?.pick === undefined) ? 'default' : 'outline'}
-              className="h-auto min-h-8 w-fit max-w-full whitespace-normal py-1 text-start"
-              aria-pressed={picked}
+              size="sm"
+              variant={option === recommended ? 'default' : 'outline'}
+              className="h-auto min-h-7 w-fit max-w-full whitespace-normal py-1 text-start typography-meta"
               disabled={disabled}
               onClick={() => onPick(option.label)}
             >
-              {picked ? <Icon name="check" className="size-3.5" /> : null}
               <span className="min-w-0 [overflow-wrap:anywhere]">
                 {option.label}
                 {option === recommended ? <>{' '}<span className="whitespace-nowrap font-normal opacity-70">{t('chat.leadDigest.recommended')}</span></> : null}
@@ -115,12 +154,12 @@ export const LeadQuestionCard: React.FC<{
             </Tooltip>
           ) : <React.Fragment key={option.label}>{button}</React.Fragment>;
         })}
-        {noteOpen ? <NoteOnlyButton note={note} disabled={disabled} onAnswer={onAnswerWithNote} /> : (
+        {noteOpen ? <NoteOnlyButton note={note} disabled={disabled} onAnswer={onAnswerWithNote} className="h-7 px-2.5 typography-meta" /> : (
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            className="text-muted-foreground hover:bg-transparent hover:text-foreground"
+            className="size-7 text-muted-foreground hover:bg-transparent hover:text-foreground"
             aria-label={t('chat.uiBlock.note.addTo', { question: item.title })}
             title={t('chat.uiBlock.note.add')}
             disabled={disabled}
@@ -129,7 +168,7 @@ export const LeadQuestionCard: React.FC<{
               setNoteOpened(true);
             }}
           >
-            <Icon name="sticky-note" className="size-4" />
+            <Icon name="sticky-note" className="size-3.5" />
           </Button>
         )}
       </div>
