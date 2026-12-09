@@ -617,10 +617,10 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     setRemotesIn(currentDirectory, await git.getRemotes(currentDirectory).catch(() => []));
   }, [currentDirectory, git, setRemotesIn]);
 
-  const refreshAfterGitAction = React.useCallback(async () => {
+  const refreshAfterGitAction = React.useCallback(async (options?: { force?: boolean }) => {
     if (!currentDirectory) return;
     void Promise.allSettled([fetchBranches(currentDirectory, git), refreshRemotes()]);
-    await fetchStatus(currentDirectory, git).catch(() => undefined);
+    await fetchStatus(currentDirectory, git, options?.force ? { force: true } : undefined).catch(() => undefined);
   }, [currentDirectory, fetchBranches, fetchStatus, git, refreshRemotes]);
 
   React.useEffect(() => {
@@ -1244,7 +1244,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         onOpenChange={setRepositoryConfigurationOpen}
         directory={currentDirectory}
       />
-      <GitOperationStatus className="mx-3 mt-3" entry={operationRecovery.entry} onRefresh={() => void operationRecovery.refresh()} onCancel={() => void operationRecovery.cancel()} />
+      <GitOperationStatus className="mx-3 mt-3" entry={operationRecovery.entry} onRefresh={() => void operationRecovery.refresh(() => refreshAfterGitAction({ force: true }))} onCancel={() => void operationRecovery.cancel()} />
       {mode === 'working' && (
         <InProgressOperationBanner
           mergeInProgress={status?.mergeInProgress}

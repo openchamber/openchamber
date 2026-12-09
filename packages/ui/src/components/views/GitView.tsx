@@ -791,11 +791,11 @@ const GitViewBody: React.FC<GitViewProps> = ({
     await fetchLog(gitDirectory, git, logMaxCountLocal);
   }, [gitDirectory, git, fetchLog, logMaxCountLocal]);
 
-  const refreshAfterGitAction = React.useCallback(async (onBackgroundSettled?: () => void) => {
+  const refreshAfterGitAction = React.useCallback(async (onBackgroundSettled?: () => void, options?: { force?: boolean }) => {
     if (!gitDirectory) return;
     const background = Promise.allSettled([fetchBranches(gitDirectory, git), refreshLog()]);
     if (onBackgroundSettled) void background.then(onBackgroundSettled);
-    await fetchStatus(gitDirectory, git).catch(() => undefined);
+    await fetchStatus(gitDirectory, git, options?.force ? { force: true } : undefined).catch(() => undefined);
   }, [gitDirectory, git, fetchBranches, fetchStatus, refreshLog]);
 
   const refreshIdentity = React.useCallback(async () => {
@@ -1879,7 +1879,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
             repositoryName={headerRepositoryName} repositoryOptions={pickerRepositories} repositoryRoot={currentDirectory} onSelectRepository={headerActions.onSelectRepository}
           />
 
-          <GitOperationStatus className="mx-4 mt-3" entry={operationRecovery.entry} onRefresh={() => void operationRecovery.refresh()} onCancel={() => void operationRecovery.cancel()} />
+          <GitOperationStatus className="mx-4 mt-3" entry={operationRecovery.entry} onRefresh={() => void operationRecovery.refresh(() => refreshAfterGitAction(undefined, { force: true }))} onCancel={() => void operationRecovery.cancel()} />
 
           {currentDirectory && (
             (status?.mergeInProgress?.head) ||

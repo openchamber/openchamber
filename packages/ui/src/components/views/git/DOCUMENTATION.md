@@ -468,7 +468,15 @@ offers the next request. Closure releases the branch for new work.
 
 The initiating control already shows a running transfer. The card reserves its
 space for saved operations, failures and unknown outcomes, retaining the
-operation ID so the person can investigate outside the app.
+operation ID so the person can investigate outside the app. A running transfer
+the view did not start, as after a reload, has no such control, so the card
+shows it with Check again. Check again reads every transfer the view still
+holds unresolved, since a view can hold several that other views started. In
+the Git panel and the phone's Changes screen, Check again then reads the
+repository status fresh, past the status cache: after a reload the client no
+longer tracks the transfer, so its end clears nothing on its own. That refresh
+is skipped when the server changed while the reads ran, so no request for the
+old folder reaches the new server.
 
 ### Why one unified Git & Changes surface and not two rail icons
 

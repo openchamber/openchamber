@@ -45,10 +45,18 @@ const mount = async (saved = new Map<string, string>(), existingOwner?: ReturnTy
   let directory = '/repo';
   let repositoryId = 'repo-a';
   let operation: GitNetworkOperation = initial.operation ?? plan;
+  const operations = new Map<string, GitNetworkOperation>();
   let offline = initial.offline ?? false;
+  let gate: Promise<void> | null = null;
+  let reachGate = () => {};
   const calls: string[] = [];
   const git = {
-    getNetworkOperation: async (id: string) => { calls.push(`get:${id}`); if (offline) throw new TypeError('offline'); return operation; },
+    getNetworkOperation: async (id: string) => {
+      calls.push(`get:${id}`);
+      if (gate) { reachGate(); await gate; }
+      if (offline) throw new TypeError('offline');
+      return operations.get(id) ?? operation;
+    },
     cancelNetworkOperation: async (id: string): Promise<GitNetworkOperation> => {
       calls.push(`cancel:${id}`);
       operation = { ...plan, state: 'cancelled', error: { code: 'CANCELLED', message: 'Cancelled' } };
@@ -95,7 +103,15 @@ const mount = async (saved = new Map<string, string>(), existingOwner?: ReturnTy
     owner, saved, unmount, settle, initialCalls,
     setStorageFailure: (failed: boolean) => { failWrite = failed; },
     setOperation: (next: GitNetworkOperation) => { operation = next; },
+    setOperationOf: (next: GitNetworkOperation) => { operations.set(next.operationId, next); },
     setOffline: (next: boolean) => { offline = next; },
+    // Holds every operation read until release; reached settles once a read waits.
+    holdReads: () => {
+      let release = () => {};
+      gate = new Promise<void>((resolve) => { release = () => { gate = null; resolve(); }; });
+      const reached = new Promise<void>((resolve) => { reachGate = resolve; });
+      return { release, reached };
+    },
     setRepository: (next: string) => { repositoryId = next; },
     setDirectory: async (next: string) => { directory = next; render(); await settle(); calls.length = 0; },
     setRuntime: async (next: string) => {
@@ -108,6 +124,12 @@ const mount = async (saved = new Map<string, string>(), existingOwner?: ReturnTy
       calls.length = 0;
     },
     online: () => act(async () => { runtimeWindow.dispatchEvent(new Event('online')); }),
+    // Switches the server without waiting for checks in flight to end.
+    switchRuntime: (next: string) => act(() => {
+      runtimeWindow.dispatchEvent(new Event('openchamber:runtime-endpoint-will-change'));
+      runtimeWindow.__OPENCHAMBER_API_BASE_URL__ = next;
+      runtimeWindow.dispatchEvent(new Event('openchamber:runtime-endpoint-changed'));
+    }),
   };
 };
 
@@ -252,5 +274,52 @@ describe('mounted Git action recovery', () => {
     expect(fixture.calls).toEqual(['repository:/repo', 'get:git_original']);
     expect(fixture.recovery.blocked).toBe(true);
     expect(fixture.recovery.start()).toBeNull();
+  });
+
+  test('Check again reads every transfer this view holds unresolved after another view ended them', async () => {
+    const fixture = await mount();
+    const second: GitNetworkOperationPlan = { ...plan, operationId: 'git_second' };
+    for (const started of [plan, second]) {
+      fixture.setOperationOf({ ...started, state: 'running', completedSteps: ['validated'] });
+      await act(async () => { await fixture.owner.remember(getRuntimeKey(), started); });
+      await fixture.settle();
+      const ended: GitNetworkOperation = { ...started, state: 'succeeded', completedSteps: ['validated', 'transferred'] };
+      fixture.setOperationOf(ended);
+      await act(async () => { await fixture.owner.complete({ runtimeKey: getRuntimeKey(), operation: ended, availability: 'available' }); });
+    }
+    expect(fixture.recovery.entry?.reads.map((read) => read.operation.state)).toEqual(['running', 'running']);
+    fixture.setOffline(true);
+    await act(async () => { await fixture.recovery.refresh(); });
+    expect(fixture.recovery.entry?.reads.map((read) => read.availability)).toEqual(['unavailable', 'unavailable']);
+    expect(fixture.recovery.blocked).toBe(true);
+    fixture.setOffline(false);
+    await act(async () => { await fixture.recovery.refresh(); });
+    expect(fixture.recovery.entry?.reads.map((read) => read.operation.state)).toEqual(['succeeded', 'succeeded']);
+    expect(fixture.recovery.blocked).toBe(false);
+  });
+
+  test('Check again runs what follows it only while the server it read from is still the current one', async () => {
+    const fixture = await mount();
+    const handle = fixture.start();
+    act(() => { handle.onOperation({ runtimeKey: getRuntimeKey(), operation: plan, availability: 'available' }); handle.finish(); });
+    fixture.setOperation({ ...plan, state: 'succeeded', completedSteps: ['validated', 'transferred'] });
+    const followed: string[] = [];
+
+    let held = fixture.holdReads();
+    let check: Promise<void> | undefined;
+    act(() => { check = fixture.recovery.refresh(async () => { followed.push('after server switch'); }); });
+    await act(async () => { await held.reached; });
+    fixture.switchRuntime('https://runtime-b.example.com');
+    await act(async () => { held.release(); await check; });
+    expect(followed).toEqual([]);
+
+    await fixture.setRuntime('https://runtime-a.example.com');
+    expect(fixture.recovery.entry?.reads[0].availability).toBe('unavailable');
+    held = fixture.holdReads();
+    act(() => { check = fixture.recovery.refresh(async () => { followed.push('after repository switch'); }); });
+    await act(async () => { await held.reached; });
+    await fixture.setDirectory('/other');
+    await act(async () => { held.release(); await check; });
+    expect(followed).toEqual(['after repository switch']);
   });
 });
