@@ -2055,7 +2055,7 @@ export const dict = {
   'chat.goal.action.start': "Avvia obiettivo",
   'chat.goal.toast.actionFailed': "Aggiornamento dell'obiettivo non riuscito",
   'chat.goal.row.aria': "Obiettivo della sessione: apri i dettagli",
-  'chat.goal.row.pausedHint': "In pausa durante la chat",
+  'chat.goal.row.pausedHint': "In pausa in chat",
   'chat.goal.button.createAria': "Imposta un obiettivo per la sessione",
   'chat.goal.button.manageAria': "Gestisci l'obiettivo della sessione",
   'chat.goal.button.armAria': "Avvia un obiettivo con il prossimo messaggio",
