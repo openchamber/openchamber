@@ -64,9 +64,9 @@ height estimates.
   live rows until the next group or the answer replaces them.
 - The running group has three views (`groupView`): the preview of its latest 7
   rows (the default, header open), every row, and closed. When the preview
-  leaves rows out, a `group-more` row at the top of the group says
-  "Show N earlier" and opens every row; with every row shown it says
-  "Show less" and returns to the preview. That choice is the group's
+  leaves rows out, a muted control at the end of the group's header line
+  (`more` on the `turn-group` row) says "Show N earlier" and opens every row;
+  with every row shown it says "Show less" and returns to the preview. That choice is the group's
   `groupAllKey` entry; the group's own key is the header: `false` closes it,
   also while it runs, and opening it again keeps the `groupAllKey` choice. Once
   the turn stops running the group reads its own key alone, as every finished
@@ -289,7 +289,7 @@ that keeps its key, so comparing it between two builds names that moment
 without reading message state. A stopped turn turns `live` false too, but it
 keeps its window, no row leaves, and nothing plays.
 
-### Why a running group keeps its preview behind a row and not behind header clicks
+### Why a running group keeps its preview behind a header control and not behind header clicks
 
 The header once cycled the running group through its views: a click opened
 every row, the next closed it, the next opened every row again, so the preview
@@ -297,8 +297,10 @@ never came back, and a close was ignored while the turn ran because the live
 rows drew whatever the header said. A proposal to drop the preview and start
 running groups closed was declined: the preview is how the reader follows the
 work without a click. The header now only closes and reopens, and the peek at
-earlier rows and the way back sit in one row at the top of the group, so the
-reader clicks the same spot to go and to return.
+earlier rows and the way back sit in one control at the end of the header, so
+the reader clicks the same spot to go and to return. It sat in its own row at
+the top of the group first, but that row was a live row: each new call slid
+the group's rows up and the row slid with them and appeared again.
 
 ### Why a summary has five fixed words and not a count per tool
 

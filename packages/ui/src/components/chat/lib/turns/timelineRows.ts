@@ -27,8 +27,7 @@ export type TimelineRow =
     | ({ kind: 'turn-fold'; key: string; hiddenItems?: number; live: boolean } & TurnRowFields)
     | ({ kind: 'turn-line'; key: string; open: boolean; unread: boolean; wake: boolean; groups: GroupRef[] } & TurnRowFields)
     | ({ kind: 'earlier-lines'; key: string; exchangeId: string; hiddenTurnIds: string[]; open: boolean; groups: GroupRef[] } & TurnRowFields)
-    | ({ kind: 'turn-group'; key: string; parts: Part[]; messageIds: string[]; open: boolean; preview: boolean } & TurnRowFields)
-    | ({ kind: 'group-more'; key: string; groupKey: string; hidden: number; open: boolean } & TurnRowFields)
+    | ({ kind: 'turn-group'; key: string; parts: Part[]; messageIds: string[]; open: boolean; preview: boolean; more: GroupMore | null } & TurnRowFields)
     | ({
         kind: 'turn-message';
         key: string;
@@ -85,6 +84,8 @@ const messageCuts = (message: ChatMessageEntry, showReasoningTraces: boolean): T
 const sliceKey = (cut: TextCut) => `${cut.partId}:${cut.offset}`;
 
 const LIVE_GROUP_ROWS = 7;
+
+export type GroupMore = { hidden: number; open: boolean };
 
 export const groupAllKey = (groupKey: string): string => `all:${groupKey}`;
 
@@ -156,10 +157,8 @@ const groupedRows = (entry: TurnEntry, options: TimelineRowsOptions, fields: Tur
             const open = view === 'all';
             if (segment?.grouped && !started.has(segment.key)) {
                 started.add(segment.key);
-                rows.push({ kind: 'turn-group', ...fields, key: segment.key, parts: segment.parts, messageIds: segment.messageIds, open: view !== 'closed', preview: view === 'preview' });
-                if (segment === lastSegment && view !== 'closed' && hiddenLiveRows > 0) {
-                    rows.push({ kind: 'group-more', ...fields, depth: 1, key: `more:${segment.key}`, groupKey: segment.key, hidden: hiddenLiveRows, open });
-                }
+                const more = segment === lastSegment && view !== 'closed' && hiddenLiveRows > 0 ? { hidden: hiddenLiveRows, open } : null;
+                rows.push({ kind: 'turn-group', ...fields, key: segment.key, parts: segment.parts, messageIds: segment.messageIds, open: view !== 'closed', preview: view === 'preview', more });
             }
             const running = view === 'preview' && piece.partIds.some((id) => livePartIds.has(id));
             const firstLive = running && !open ? piece.partIds.findIndex((id) => livePartIds.has(id)) : 0;
@@ -273,9 +272,10 @@ const isSameRow = (previous: TimelineRow, next: TimelineRow): boolean => {
     }
     if (previous.kind === 'turn-fold' && next.kind === 'turn-fold') return previous.hiddenItems === next.hiddenItems && previous.live === next.live;
     if (previous.kind === 'turn-group' && next.kind === 'turn-group') {
-        return previous.open === next.open && previous.preview === next.preview && sameItems(previous.parts, next.parts);
+        return previous.open === next.open && previous.preview === next.preview
+            && previous.more?.hidden === next.more?.hidden && previous.more?.open === next.more?.open
+            && sameItems(previous.parts, next.parts);
     }
-    if (previous.kind === 'group-more' && next.kind === 'group-more') return previous.open === next.open && previous.hidden === next.hidden;
     return true;
 };
 

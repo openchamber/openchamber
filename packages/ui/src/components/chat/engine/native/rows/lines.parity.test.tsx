@@ -113,7 +113,7 @@ describe('native fold lines match the React lines', () => {
         ];
         const turn = turnOf([user('u1', 'Go'), assistant('a1', parts)]);
         for (const open of [false, true]) {
-            const view = new GroupLineView({ turn, parts, open, onToggle: () => {} }, context());
+            const view = new GroupLineView({ turn, parts, open, onToggle: () => {}, more: null }, context());
             expect(lineHtml(view.element)).toBe(fixture(open ? 'changes-and-commands-open' : 'changes-and-commands-closed'));
         }
     });
@@ -121,7 +121,7 @@ describe('native fold lines match the React lines', () => {
     test('a group of reads only', () => {
         const parts = [completedTool('r1', 'read', { filePath: '/project/b.ts' }), runningTool('g1', 'grep', { pattern: 'retry' })];
         const turn = turnOf([user('u1', 'Look'), assistant('a1', parts)]);
-        const view = new GroupLineView({ turn, parts, open: false, onToggle: () => {} }, context());
+        const view = new GroupLineView({ turn, parts, open: false, onToggle: () => {}, more: null }, context());
         expect(lineHtml(view.element)).toBe(fixture('reads-only'));
     });
 
