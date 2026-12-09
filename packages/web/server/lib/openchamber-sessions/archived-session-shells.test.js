@@ -112,6 +112,9 @@ describe('archived session shells', () => {
     await createStop().stop('ses_root');
 
     expect(openCode.calls.filter((call) => call.method === 'DELETE').map((call) => [call.path, call.directory])).toEqual([['/api/shell/sh_root', '/repo/root']]);
+    const [note] = openCode.notes();
+    expect(note.text).toContain('or on an older server as an error such as Shell.NotFoundError');
+    expect(note.text).toContain('Do not start it again');
   });
 
   it('stops nothing when the running commands cannot be listed', async () => {
