@@ -35,6 +35,7 @@ import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
+import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
@@ -266,6 +267,7 @@ export const dict = {
   ...machineUsageI18n.en,
   ...openCodeProxyI18n.en,
   ...compactionSettingsI18n.en,
+  ...usageAccountSourceI18n.en,
   ...heapSnapshotI18n.en,
   ...consoleBudgetsI18n.en,
   ...imageToolI18n.en,

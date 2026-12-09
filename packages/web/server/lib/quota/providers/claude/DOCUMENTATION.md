@@ -44,6 +44,10 @@ The last successful payload survives Anthropic rate limiting, but a hash of
 both tokens keeps another account from receiving those values. A changed hash
 also clears the cooldown so refreshed credentials can be tried immediately.
 
+Only the selected OpenCode credential carries its stored account label. Local
+Claude Code credentials and environment tokens name their source without
+borrowing the active OpenCode account label or making a separate profile read.
+
 ### Why a denied usage request differs from expiry
 
 A valid `claude setup-token` token lacks `user:profile` and receives 403 from

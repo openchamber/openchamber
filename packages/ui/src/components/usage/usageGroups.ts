@@ -2,7 +2,7 @@ import React from 'react';
 import { useI18n } from '@/lib/i18n';
 import { formatWindowLabel } from '@/lib/quota';
 import { useQuotaDropdownProviderIds, useQuotaProviders, useQuotaScope, useQuotaStore, type QuotaMachine } from '@/stores/useQuotaStore';
-import type { QuotaProviderId, UsageWindow } from '@/types';
+import type { ProviderResult, QuotaProviderId, UsageWindow } from '@/types';
 import { selectVisibleModelEntries } from './usageModelSelection';
 
 export type UsageLimitRow = {
@@ -17,6 +17,7 @@ export type UsageProviderGroup = {
   providerName: string;
   planLabel?: string | null;
   accountLabel?: string | null;
+  accountSource?: ProviderResult['accountSource'];
   providers: string[];
   rows: UsageLimitRow[];
   /** Provider-level message: a fetch error, or "nothing reported". */
@@ -89,6 +90,7 @@ export const useUsageProviderGroups = (machine: QuotaMachine): UsageProviderGrou
           providerName: providerMeta.name,
           planLabel: result?.planLabel,
           accountLabel: result?.accountLabel,
+          accountSource: result?.accountSource,
           providers: providerMeta.providers ?? [],
           rows,
           status,

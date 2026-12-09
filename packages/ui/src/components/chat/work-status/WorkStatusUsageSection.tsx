@@ -76,6 +76,12 @@ const LimitResetRow: React.FC<{
   );
 };
 
+const accountSourceNames = {
+  'claude-code': 'Claude Code',
+  'claude-env': 'CLAUDE_CODE_OAUTH_TOKEN',
+  'codex-cli': 'Codex CLI',
+};
+
 const UsageProviderRows: React.FC<React.PropsWithChildren<{
   group: UsageProviderGroup;
   limitResetRows: number;
@@ -86,8 +92,12 @@ const UsageProviderRows: React.FC<React.PropsWithChildren<{
   const sectionId = `usage:provider:${group.providerId}`;
   const expanded = useUIStore((state) => state.workStatusExpandedSections[sectionId]) ?? true;
   const setExpanded = useUIStore((state) => state.setWorkStatusSectionExpanded);
+  const { t } = useI18n();
   const hasRows = group.rows.length > 0 || limitResetRows > 0;
   const status = hasRows ? null : group.status;
+  const source = group.accountSource ? accountSourceNames[group.accountSource] : null;
+  const detail = group.accountLabel ?? source;
+  const sourceHint = source && t(group.accountLabel ? 'chat.workStatus.usageSource.readFrom' : 'chat.workStatus.usageSource.unknownAccount', { source });
 
   return (
     <>
@@ -102,12 +112,17 @@ const UsageProviderRows: React.FC<React.PropsWithChildren<{
         ) : (
           <span className="flex min-w-0 items-center gap-2">
             <span className="min-w-0 truncate text-foreground">{group.providerName}</span>
-            {group.accountLabel ? (
-              <span className="min-w-0 shrink-[9999] truncate">{group.accountLabel}</span>
+            {detail ? (
+              <span dir="auto" className="min-w-0 shrink-[9999] truncate">{detail}</span>
             ) : null}
           </span>
         )}
-        tooltip={status ?? (group.accountLabel || (isExtensionQuotaProviderId(group.providerId) ? group.providerName : undefined))}
+        tooltip={status ?? (sourceHint ? (
+          <span className="flex flex-col">
+            {group.accountLabel ? <span dir="auto">{group.accountLabel}</span> : null}
+            <span>{sourceHint}</span>
+          </span>
+        ) : group.accountLabel || (isExtensionQuotaProviderId(group.providerId) ? group.providerName : undefined))}
         onClick={hasRows ? () => setExpanded(sectionId, !expanded) : undefined}
         expanded={hasRows ? expanded : undefined}
         controlsId={hasRows ? bodyId : undefined}
