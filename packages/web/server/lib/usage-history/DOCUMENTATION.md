@@ -56,10 +56,16 @@ answer the status). Pricing estimates, grouping and charts are the UI's
 - A sync lists projects (archived included), then per project asks one stats
   read from the cursor to find its active days, and one read per active day.
   When the cursor is today, the first read already is today's row. Reads are
-  sequential, `tools: none`, and each has a 30 second timeout.
+  sequential, `tools: none`, and each has a 4 minute deadline, the Stats
+  page's for the same route; the project list has 30 seconds.
 - One failed project does not stop the others: its cursor stays, the sync
-  reports the failure, and the next sync retries it. A failed project list
-  fails the sync and changes nothing.
+  reports the failure, and the next sync retries it. A read that runs out its
+  deadline ends the sync there. If that project is still catching up (no
+  cursor yet, or a cursor more than two days old), syncs skip it for an hour,
+  doubling with each further timeout up to a day, while still reporting its
+  failure; a caught-up project's read is small, so its timeout means OpenCode
+  was busy elsewhere and the next sync reads it again. A server restart forgets the wait. A failed project
+  list fails the sync and changes nothing.
 - One server writes at a time: a sync holds `usage-history.lock`, created by
   hard-linking a file that already holds its process id, so the lock never
   exists without an owner. A server that finds a live holder skips its sync
@@ -94,6 +100,22 @@ not running. The rollup reads each finished day once more and then keeps it.
 OpenCode's project is what `session.stats` filters by, so it is the unit the
 collector can read. Keying on read keeps the stored data true to what OpenCode
 reported and moves the project identity decision into one function.
+
+### Why a long read deadline and a wait after failure
+
+OpenCode answers `session.stats` with synchronous SQLite work and keeps going
+after the caller gives up, and while it runs OpenCode answers nothing else.
+On a copy of a 10.7 GB database the first read of the largest project took
+13.5 s cold and 2 s warm, and a read abandoned after 0.3 s still held OpenCode
+for the full 2 s. A 30 second deadline therefore never shortened a stall: on
+a larger database the first read of a big project could never finish, and
+every page open and finished turn started it again from the beginning. The
+long deadline lets that one read finish, and the wait keeps a project that
+still times out from being read again on every trigger. Other failures, such
+as OpenCode restarting, end fast and cost OpenCode nothing, so they are
+retried on the next trigger: a caught-up project left waiting an hour could
+lose the usage of a session deleted meanwhile. A timeout ends the whole sync
+because the next project's read would wait on the same busy or stuck OpenCode.
 
 ### Why sessions are not summed across days
 

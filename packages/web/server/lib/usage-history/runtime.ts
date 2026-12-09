@@ -29,6 +29,9 @@ const FRESH_FOR_MS = 60 * 1000;
 const SETTLE_MS = 60 * 60 * 1000;
 const EVENT_SYNC_DELAY_MS = 3 * 1000;
 const REQUEST_TIMEOUT_MS = 30_000;
+const STATS_TIMEOUT_MS = 4 * 60_000;
+const MAX_RETRY_DELAY_MS = 24 * 60 * 60 * 1000;
+const CATCHING_UP_AFTER_MS = 2 * 24 * 60 * 60 * 1000;
 const PERSIST_EVERY_MS = 10_000;
 
 type Client = ReturnType<typeof OpenCode.make>;
@@ -45,6 +48,7 @@ export interface UsageHistoryOptions {
   syncIntervalMs?: number;
   startDelayMs?: number;
   eventSyncDelayMs?: number;
+  statsTimeoutMs?: number;
 }
 
 export interface UsageHistoryStatus {
@@ -88,6 +92,8 @@ const toProjectDay = (info: SessionStatsInfo): ProjectDay => {
 
 const errorMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
+class StatsTimeoutError extends Error {}
+
 const codedErrorSchema = z.object({ code: z.string() });
 
 const errorCode = (cause: unknown) => {
@@ -122,6 +128,7 @@ export function createUsageHistoryRuntime({
   syncIntervalMs = SYNC_INTERVAL_MS,
   startDelayMs = START_DELAY_MS,
   eventSyncDelayMs = EVENT_SYNC_DELAY_MS,
+  statsTimeoutMs = STATS_TIMEOUT_MS,
 }: UsageHistoryOptions) {
   const filePath = path.join(dataDir, FILE_NAME);
   const lockPath = path.join(dataDir, LOCK_NAME);
@@ -136,6 +143,7 @@ export function createUsageHistoryRuntime({
   let intervalTimer: ReturnType<typeof setInterval> | null = null;
   let eventTimer: ReturnType<typeof setTimeout> | null = null;
   let syncAgain = false;
+  const slowProjects = new Map<string, { message: string; attempts: number; retryAt: number }>();
   let unsubscribe: (() => void) | null = null;
 
   const fileMtime = () => {
@@ -234,11 +242,18 @@ export function createUsageHistoryRuntime({
       const next = DateTime.fromFormat(start.plus({ days: 1 }).toFormat('yyyy-MM-dd'), 'yyyy-MM-dd', { zone });
       return { from: start.toMillis(), to: next.toMillis() };
     };
-    const readStats = (input: { from?: number | undefined; to: number }) =>
-      opencode.experimental.session.stats(
-        { ...input, project: projectID, timezone: zone, tools: 'none' },
-        { signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]) },
-      );
+    const readStats = async (input: { from?: number | undefined; to: number }) => {
+      const deadline = AbortSignal.timeout(statsTimeoutMs);
+      try {
+        return await opencode.experimental.session.stats(
+          { ...input, project: projectID, timezone: zone, tools: 'none' },
+          { signal: AbortSignal.any([signal, deadline]) },
+        );
+      } catch (cause) {
+        if (deadline.aborted) throw new StatsTimeoutError(errorMessage(cause));
+        throw cause;
+      }
+    };
 
     const today = dayStart(startedAt);
     const nextCursor = dayStart(startedAt - SETTLE_MS);
@@ -307,14 +322,28 @@ export function createUsageHistoryRuntime({
           : { canonical: project.canonical, name, cursor: known?.cursor ?? null };
         let changed = state !== known;
         data.projects[project.id] = state;
-        try {
-          const cursorBefore = state.cursor;
-          if (await syncProject(opencode, data, project.id, startedAt, controller.signal)) changed = true;
-          if (cursorBefore !== state.cursor) changed = true;
-        } catch (cause) {
-          if (controller.signal.aborted) return;
-          failure = `${project.canonical}: ${errorMessage(cause)}`;
-          console.warn('[usage-history] failed to read usage of', project.canonical, errorMessage(cause));
+        const waiting = slowProjects.get(project.id);
+        let timedOut = false;
+        const cursorBefore = state.cursor;
+        const catchingUp = cursorBefore === null || startedAt - cursorBefore > CATCHING_UP_AFTER_MS;
+        if (waiting && startedAt < waiting.retryAt) {
+          failure = waiting.message;
+        } else {
+          try {
+            if (await syncProject(opencode, data, project.id, startedAt, controller.signal)) changed = true;
+            if (cursorBefore !== state.cursor) changed = true;
+            slowProjects.delete(project.id);
+          } catch (cause) {
+            if (controller.signal.aborted) return;
+            failure = `${project.canonical}: ${errorMessage(cause)}`;
+            console.warn('[usage-history] failed to read usage of', project.canonical, errorMessage(cause));
+            if (cause instanceof StatsTimeoutError) timedOut = true;
+            if (timedOut && catchingUp) {
+              const attempts = (waiting?.attempts ?? 0) + 1;
+              const delay = Math.min(syncIntervalMs * 2 ** (attempts - 1), MAX_RETRY_DELAY_MS);
+              slowProjects.set(project.id, { message: failure, attempts, retryAt: startedAt + delay });
+            }
+          }
         }
         dirty ||= changed;
         if (dirty && Date.now() - persistedAt >= PERSIST_EVERY_MS) {
@@ -322,6 +351,7 @@ export function createUsageHistoryRuntime({
           dirty = false;
           persistedAt = Date.now();
         }
+        if (timedOut) break;
       }
       if (dirty) persist(data);
       syncedAt = startedAt;

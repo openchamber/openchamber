@@ -33,7 +33,7 @@ const PROJECTS = [
  * A fake OpenCode holding agent steps; its stats route aggregates them the way
  * OpenCode does: by project and window, days in local time.
  */
-const fakeOpenCode = ({ steps, projects = PROJECTS, failProject = null, compactions = [] }) => {
+const fakeOpenCode = ({ steps, projects = PROJECTS, failProject = null, hangProject = null, compactions = [] }) => {
   const requests = [];
   const stats = (query) => {
     const from = query.get('from') ? Number(query.get('from')) : Math.min(...steps.map((step) => step.time));
@@ -76,7 +76,7 @@ const fakeOpenCode = ({ steps, projects = PROJECTS, failProject = null, compacti
       models: [...models.values()],
     };
   };
-  vi.stubGlobal('fetch', vi.fn(async (input) => {
+  vi.stubGlobal('fetch', vi.fn(async (input, init) => {
     const url = new URL(String(input instanceof Request ? input.url : input));
     requests.push(url);
     let body;
@@ -84,6 +84,11 @@ const fakeOpenCode = ({ steps, projects = PROJECTS, failProject = null, compacti
     if (url.pathname === '/api/project') body = projects;
     else if (url.pathname === '/api/experimental/session/stats') {
       if (url.searchParams.get('project') === failProject) return new Response('{}', { status: 500 });
+      if (url.searchParams.get('project') === hangProject) {
+        // Never answers, like an OpenCode busy with a read longer than the deadline.
+        const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+        return new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason)));
+      }
       body = { data: stats(url.searchParams) };
     } else throw new Error(`unexpected ${url.pathname}`);
     return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -294,6 +299,60 @@ describe('usage history', () => {
       ['prj_app', at(5, 0)],
       ['global', at(5, 0)],
     ]);
+  });
+
+  it('waits before reading a project again after its read ran out of time, longer each time', async () => {
+    const dataDir = makeDataDir();
+    const steps = [step('prj_app', at(3, 10)), step('global', at(3, 11))];
+    const now = { value: at(4, 12) };
+    const runtime = makeRuntime(dataDir, now, { statsTimeoutMs: 20 });
+    const appReads = (requests) => requests.filter((url) => url.searchParams.get('project') === 'prj_app').length;
+
+    // The slow read ends the pass; the page opening right after it does not start it again.
+    fakeOpenCode({ steps, hangProject: 'prj_app' });
+    await runtime.sync();
+    expect(runtime.status().error).toContain('/work/app');
+    let requests = fakeOpenCode({ steps, hangProject: 'prj_app' });
+    now.value += 2 * 60 * 1000;
+    await runtime.syncIfStale();
+    expect(appReads(requests)).toBe(0);
+    expect(summary(runtime.read({})).map((day) => day.project)).toEqual(['global']);
+    expect(runtime.status().error).toContain('/work/app');
+
+    // After an hour it is read again; a second timeout doubles the wait.
+    now.value = at(4, 13);
+    await runtime.syncIfStale();
+    expect(appReads(requests)).toBe(1);
+    now.value = at(4, 14);
+    await runtime.syncIfStale();
+    expect(appReads(requests)).toBe(1);
+
+    requests = fakeOpenCode({ steps });
+    now.value = at(4, 15);
+    await runtime.syncIfStale();
+    expect(appReads(requests)).toBeGreaterThan(0);
+    expect(runtime.status().error).toBeNull();
+    expect(summary(runtime.read({})).map((day) => day.project).sort()).toEqual(['global', APP_KEY]);
+  });
+
+  it('reads a caught-up project again on the next sync after a timeout', async () => {
+    const dataDir = makeDataDir();
+    const steps = [step('prj_app', at(3, 10))];
+    const now = { value: at(4, 12) };
+    const runtime = makeRuntime(dataDir, now, { statsTimeoutMs: 20 });
+    fakeOpenCode({ steps });
+    await runtime.sync();
+
+    fakeOpenCode({ steps, hangProject: 'prj_app' });
+    now.value += 10 * 60 * 1000;
+    await runtime.sync();
+    expect(runtime.status().error).toContain('/work/app');
+
+    const requests = fakeOpenCode({ steps });
+    now.value += 2 * 60 * 1000;
+    await runtime.syncIfStale();
+    expect(requests.filter((url) => url.searchParams.get('project') === 'prj_app').length).toBeGreaterThan(0);
+    expect(runtime.status().error).toBeNull();
   });
 
   it('retries a project whose read failed and keeps the others', async () => {
