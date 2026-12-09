@@ -124,10 +124,10 @@ const useActivityText = (activity: SubagentActivity | null): ActivityText => {
   }
 };
 
-export const SubagentActivityText: React.FC<{ childId: string; directory: string | null; identity: string; alertsOnly?: boolean }> = ({ childId, directory, identity, alertsOnly }) => {
+export const SubagentActivityText: React.FC<{ childId: string; directory: string | null; identity: string; quiet?: React.ReactNode; alertsOnly?: boolean }> = ({ childId, directory, identity, quiet = identity, alertsOnly }) => {
   const activity = useSubagentActivity(childId, directory, alertsOnly ?? false);
   const line = useActivityText(activity);
-  if (!line || (alertsOnly && line.tone !== 'warning')) return <>{identity}</>;
+  if (!line || (alertsOnly && line.tone !== 'warning')) return <>{quiet}</>;
   return (
     <>
       <span style={line.tone === 'warning' ? { color: 'var(--status-warning)' } : undefined}>{line.text}</span>

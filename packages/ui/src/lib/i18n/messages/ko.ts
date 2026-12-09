@@ -2804,7 +2804,6 @@ export const dict: Record<I18nKey, string> = {
   'chat.messageBody.actions.startNewSession': '이 응답에서 새 세션 시작',
   'chat.messageBody.actions.startNewMultiRun': '이 응답에서 새 멀티런 시작',
   'chat.messageBody.actions.branchMenu': '이 응답에서 이어가기',
-  'chat.messageBody.footer.reasoningTooltip': '추론: {effort}',
   'chat.messageBody.forkDialog.instructions.label': '지침',
   'chat.messageBody.forkDialog.instructions.placeholder': '새 세션에 대한 지침을 입력하세요…',
   'chat.messageBody.forkDialog.createWorktree': '워크트리 만들기',

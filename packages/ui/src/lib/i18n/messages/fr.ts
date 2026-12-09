@@ -2513,7 +2513,6 @@ export const dict: LocaleDictionary = {
   'chat.messageBody.actions.startNewSession': 'Démarrer une nouvelle session à partir de cette réponse',
   'chat.messageBody.actions.startNewMultiRun': 'Démarrer une nouvelle exécution multiple à partir de cette réponse',
   'chat.messageBody.actions.branchMenu': 'Continuer à partir de cette réponse',
-  'chat.messageBody.footer.reasoningTooltip': 'Raisonnement : {effort}',
   'chat.generatedResult.actions.copy': 'Copier',
   'chat.generatedResult.actions.copied': 'Copié',
   'chat.generatedResult.commit.title': 'Message de commit généré',

@@ -2673,7 +2673,6 @@ export const dict = {
   'chat.messageBody.actions.startNewSession': 'התחל הפעלה חדשה מתשובה זו',
   'chat.messageBody.actions.startNewMultiRun': 'התחל הרצה מרובה חדשה מתשובה זו',
   'chat.messageBody.actions.branchMenu': 'המשך מתשובה זו',
-  'chat.messageBody.footer.reasoningTooltip': 'הסקה: {effort}',
   'chat.messageBody.forkDialog.instructions.label': 'הוראות',
   'chat.messageBody.forkDialog.instructions.placeholder': 'הוראות להפעלה החדשה…',
   'chat.messageBody.forkDialog.createWorktree': 'צור עץ עבודה (worktree)',

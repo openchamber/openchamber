@@ -1,5 +1,6 @@
 import { getProviderModelDisplayName } from '@/lib/modelDisplay';
 import { modelVariantNames } from '@/lib/modelVariants';
+import { shownEffortLabel } from '@/components/chat/mobileControlsUtils';
 import { assistantErrorNotice } from '@/lib/messages/assistantError';
 import { assistantTextSegments, flattenAssistantTextParts } from '@/lib/messages/messageText';
 import { findCatalogModel, type FilePart, type Part } from '@/lib/opencode/model';
@@ -214,7 +215,7 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
         const userCreatedAt = turn?.userMessageCreatedAt;
         const duration = stop && completedAt !== undefined && userCreatedAt !== undefined && completedAt > userCreatedAt
             ? formatDuration(completedAt - userCreatedAt) : undefined;
-        const effort = variant && !['default', 'none'].includes(variant.toLowerCase()) ? variant[0].toLowerCase() + variant.slice(1) : undefined;
+        const effort = variant ? shownEffortLabel(variant) : undefined;
         footer?.facts.update({ modelName: displayModel, provider: displayProvider, agentName: displayAgent, effort, duration, timestamp }, context);
         const parent = footer?.actions ?? actionSlot;
         if (parent) controls.update({ row: input, context, parent, footer: Boolean(footer), sheet: Boolean(footer && touchActions),

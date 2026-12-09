@@ -53,29 +53,21 @@ export const AssistantTurnFooter = ({
     const { t, locale } = useI18n();
     const facts = <>
         {footerModelName ? (
-            <Tooltip>
-                <TooltipTrigger asChild>
-                    <span className="flex min-w-0 shrink items-center gap-1.5">
-                        {footerProviderID ? (
-                            <ProviderLogo
-                                providerId={footerProviderID}
-                                alt=""
-                                fallback={<AgentModelIcon agentName={footerAgentName} />}
-                                tint
-                                className="h-[13px] w-[13px] flex-shrink-0 text-muted-foreground [&:is(img)]:grayscale [&:is(img)]:opacity-60"
-                            />
-                        ) : (
-                            <AgentModelIcon agentName={footerAgentName} />
-                        )}
-                        <span data-fact-model className="truncate">{footerModelName}</span>
-                    </span>
-                </TooltipTrigger>
-                {footerEffortLabel ? (
-                    <TooltipContent sideOffset={6}>
-                        {t('chat.messageBody.footer.reasoningTooltip', { effort: footerEffortLabel })}
-                    </TooltipContent>
-                ) : null}
-            </Tooltip>
+            <span className="flex min-w-0 shrink items-center gap-1.5">
+                {footerProviderID ? (
+                    <ProviderLogo
+                        providerId={footerProviderID}
+                        alt=""
+                        fallback={<AgentModelIcon agentName={footerAgentName} />}
+                        tint
+                        className="h-[13px] w-[13px] flex-shrink-0 text-muted-foreground [&:is(img)]:grayscale [&:is(img)]:opacity-60"
+                    />
+                ) : (
+                    <AgentModelIcon agentName={footerAgentName} />
+                )}
+                <span data-fact-model className="truncate">{footerModelName}</span>
+                {footerEffortLabel ? <span data-fact-priority="0" className="-ms-0.5 shrink-0 opacity-60">/ {footerEffortLabel}</span> : null}
+            </span>
         ) : null}
         {footerAgentName ? (
             <span data-fact-priority="1" className="message-footer__fact">

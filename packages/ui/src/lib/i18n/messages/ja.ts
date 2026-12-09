@@ -2800,7 +2800,6 @@ export const dict: Record<I18nKey, string> = {
   'chat.messageBody.actions.startNewSession': 'この回答から新しいセッションを開始',
   'chat.messageBody.actions.startNewMultiRun': 'この回答から新しいマルチランを開始',
   'chat.messageBody.actions.branchMenu': 'この回答から続ける',
-  'chat.messageBody.footer.reasoningTooltip': '推論: {effort}',
   'chat.messageBody.forkDialog.instructions.label': '指示',
   'chat.messageBody.forkDialog.instructions.placeholder': '新しいセッションの指示を追加…',
   'chat.messageBody.forkDialog.createWorktree': 'ワークツリーを作成',

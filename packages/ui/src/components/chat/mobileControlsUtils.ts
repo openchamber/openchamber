@@ -74,6 +74,11 @@ export const getEffortTone = (variant?: string): EffortTone => {
 
 export const getEffortToneClass = (variant?: string) => EFFORT_TONE_CLASS[getEffortTone(variant)];
 
+export const shownEffortLabel = (variant?: string | null): string => {
+    const name = variant?.trim() || 'default';
+    return name[0].toLowerCase() + name.slice(1);
+};
+
 export const formatEffortLabel = (variant?: string) => {
     if (!variant || variant.trim().length === 0) {
         return 'Default';

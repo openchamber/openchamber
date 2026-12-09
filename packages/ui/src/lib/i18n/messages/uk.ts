@@ -2772,7 +2772,6 @@ export const dict: Record<I18nKey, string> = {
   "chat.messageBody.actions.startNewSession": "Почати нову сесію із цієї відповіді",
   "chat.messageBody.actions.startNewMultiRun": "Почніть новий Multi-run із цієї відповіді",
   "chat.messageBody.actions.branchMenu": "Продовжити з цієї відповіді",
-  "chat.messageBody.footer.reasoningTooltip": "Міркування: {effort}",
   "chat.messageBody.forkDialog.instructions.label": "Інструкції",
   "chat.messageBody.forkDialog.instructions.placeholder": "Додайте інструкції для нової сесії…",
   "chat.messageBody.forkDialog.createWorktree": "Створити worktree",

@@ -17,18 +17,31 @@ const RunningDuration: React.FC<{ sessionId: string }> = ({ sessionId }) => {
   return hasDuration ? <SessionActivityDuration sessionId={sessionId} running className="text-[0.6875rem] leading-4" /> : null;
 };
 
+const SubagentIdentity: React.FC<{ row: SubagentRow }> = ({ row }) => (
+  <span dir="auto" className="oc-ui-start-align flex min-w-0 flex-1 items-baseline whitespace-nowrap">
+    {row.agent ? <span className="max-w-full shrink-0 truncate">{row.agent}</span> : null}
+    {row.modelName ? (
+      <span className="min-w-0 truncate">
+        {row.agent ? <span aria-hidden="true" className="mx-1">·</span> : null}
+        {row.modelName}
+        {row.effort ? <span className="opacity-60"><span aria-hidden="true" className="mx-1">/</span>{row.effort}</span> : null}
+      </span>
+    ) : null}
+  </span>
+);
+
 const RowDetail: React.FC<{ row: SubagentRow; directory: string | null; showActivity: boolean }> = ({ row, directory, showActivity }) => {
   const { t } = useI18n();
   if (row.busy && !row.waitingOnBackground && !row.blocked && !row.asked) {
     return (
       <span dir="auto" className="oc-ui-start-align block truncate">
-        <SubagentActivityText childId={row.child.id} directory={sessionReadDirectory(row.child.id, row.child.directory) || directory} identity={row.identity} alertsOnly={!showActivity} />
+        <SubagentActivityText childId={row.child.id} directory={sessionReadDirectory(row.child.id, row.child.directory) || directory} identity={row.identity} quiet={<SubagentIdentity row={row} />} alertsOnly={!showActivity} />
       </span>
     );
   }
   return (
     <span className="flex min-w-0 items-baseline gap-2">
-      <span dir="auto" className="oc-ui-start-align min-w-0 flex-1 truncate">{row.identity}</span>
+      <SubagentIdentity row={row} />
       {row.finished ? (
         <span dir="auto" className="shrink-0 tabular-nums">{formatSessionActivityDuration(subagentElapsedMs(row.child), t)}</span>
       ) : null}

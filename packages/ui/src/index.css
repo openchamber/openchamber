@@ -1709,6 +1709,10 @@ diffs-container {
    model's width, and a wrapped-away fact leaves its width behind as a hole. */
 .message-footer__facts {
   display: flex;
+  /* A long press on a phone reads the facts' tooltips instead of selecting them. */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
   align-items: center;
   min-width: 0;
   /* As wide as its facts, so the actions sit right after them. */

@@ -2804,7 +2804,6 @@ export const dict = {
   'chat.messageBody.actions.startNewSession': 'Start new session from this answer',
   'chat.messageBody.actions.startNewMultiRun': 'Start new multi-run from this answer',
   'chat.messageBody.actions.branchMenu': 'Continue from this answer',
-  'chat.messageBody.footer.reasoningTooltip': 'Reasoning: {effort}',
   'chat.messageBody.forkDialog.instructions.label': 'Instructions',
   'chat.messageBody.forkDialog.instructions.placeholder': 'Add instructions for the new session…',
   'chat.messageBody.forkDialog.createWorktree': 'Create worktree',

@@ -25,6 +25,7 @@ const { I18nProvider, useI18nStore } = await import('@/lib/i18n');
 const { sessionNoticePart } = await import('@/lib/opencode/session-notices');
 const { getDefaultTheme } = await import('@/lib/theme/themes');
 const { useUIStore } = await import('@/stores/useUIStore');
+const { useConfigStore } = await import('@/stores/useConfigStore');
 const { useDirectoryStore } = await import('@/stores/useDirectoryStore');
 const { useMessageSelectionStore } = await import('@/stores/useMessageSelectionStore');
 const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
@@ -292,6 +293,27 @@ test('completed answer includes duration, action buttons and native file pills',
     await draw({ ...value, turnGroupingContext: { ...value.turnGroupingContext, changedFiles: value.turnGroupingContext.changedFiles.slice(0, 4) } }, 'default', hub);
     expect(markup(native)).toBe(markup(react));
     expect(nativeOverflow.isConnected).toBe(false);
+});
+
+test('the footer names the effort after the model as a fact that drops first', async () => {
+    const previous = useConfigStore.getState().providers;
+    useConfigStore.setState({ providers: [{
+        id: 'openai', name: 'OpenAI', activation: 'enabled', package: 'openai',
+        models: [{
+            id: 'openai/model-parity', modelID: 'model-parity', providerID: 'openai', name: 'Model Parity',
+            capabilities: { tools: true, input: ['text'], output: ['text'] }, variants: [{ id: 'high' }], time: { released: 0 },
+            cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }], status: 'active', enabled: true, limit: { context: 0, output: 0 },
+        }],
+    }] });
+    try {
+        const { react, native } = await draw(assistant([response], { variant: 'high' }));
+        expect(markup(native)).toBe(markup(react));
+        const effort = native.querySelector('[data-message-footer] [data-fact-priority="0"]');
+        expect(effort?.textContent).toBe('/ high');
+        expect(effort?.previousElementSibling?.hasAttribute('data-fact-model')).toBe(true);
+    } finally {
+        useConfigStore.setState({ providers: previous });
+    }
 });
 
 test('expanded changed files keep their order and the toggle keeps focus across locale changes', async () => {

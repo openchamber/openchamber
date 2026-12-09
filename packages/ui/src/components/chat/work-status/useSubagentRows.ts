@@ -4,6 +4,9 @@ import type { IconName } from '@/components/icon/icons';
 import type { I18nKey } from '@/lib/i18n';
 import type { Session } from '@/lib/opencode/model';
 import { getProviderModelDisplayName } from '@/lib/modelDisplay';
+import { shownEffortLabel } from '@/components/chat/mobileControlsUtils';
+import { modelVariantNames } from '@/lib/modelVariants';
+import { findCatalogModel } from '@/lib/opencode/model';
 import type { SubagentRun } from '@/lib/opencode/subagent-run';
 import { useSubagentReports } from './useSubagentReports';
 import { upstreamKeyOf } from '@/lib/locations/location';
@@ -34,6 +37,9 @@ export type SubagentRow = {
   finished: boolean;
   detached: boolean;
   identity: string;
+  agent: string | undefined;
+  modelName: string | undefined;
+  effort: string | null;
   cost: number;
   tokens: number;
   run: SubagentRun | null;
@@ -60,14 +66,16 @@ export const subagentRowLook = (row: SubagentRow): SubagentRowLook => {
   return { icon: 'time', color: undefined, labelKey: null };
 };
 
-const readLastAssistantIdentity = (messages: State['message'][string] | undefined): { agent?: string; providerID?: string; modelID?: string } | null => {
+type IdentityFallback = { agent?: string; providerID?: string; modelID?: string; variant?: string };
+
+const readLastAssistantIdentity = (messages: State['message'][string] | undefined): IdentityFallback | null => {
   if (!messages || messages.length === 0) return null;
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
     if (message?.role !== 'assistant') continue;
     const providerID = message.providerID && message.modelID ? message.providerID : undefined;
     const modelID = providerID ? message.modelID : undefined;
-    if (message.agent || modelID) return { agent: message.agent || undefined, providerID, modelID };
+    if (message.agent || modelID) return { agent: message.agent || undefined, providerID, modelID, variant: modelID ? message.variant || undefined : undefined };
   }
   return null;
 };
@@ -139,7 +147,7 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
         const store = dir ? childStores.children.get(dir) : undefined;
         const fallback = readLastAssistantIdentity(store?.getState().message[child.id]);
         if (!fallback) continue;
-        lines.push(`${child.id}\t${fallback.agent ?? ''}\t${fallback.providerID ?? ''}\t${fallback.modelID ?? ''}`);
+        lines.push(`${child.id}\t${fallback.agent ?? ''}\t${fallback.providerID ?? ''}\t${fallback.modelID ?? ''}\t${fallback.variant ?? ''}`);
       }
       return lines.join('\n');
     }, [childStores, children, directory, needsMessageFallback]),
@@ -148,11 +156,11 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
 
   return React.useMemo(() => {
     if (children.length === 0) return [];
-    const fallbackById = new Map<string, { agent?: string; providerID?: string; modelID?: string }>();
+    const fallbackById = new Map<string, IdentityFallback>();
     if (messageFallbackSignature) {
       for (const line of messageFallbackSignature.split('\n')) {
-        const [id, agent, providerID, modelID] = line.split('\t');
-        if (id) fallbackById.set(id, { agent: agent || undefined, providerID: providerID || undefined, modelID: modelID || undefined });
+        const [id, agent, providerID, modelID, variant] = line.split('\t');
+        if (id) fallbackById.set(id, { agent: agent || undefined, providerID: providerID || undefined, modelID: modelID || undefined, variant: variant || undefined });
       }
     }
     const observedById = new Map<string, string>();
@@ -185,10 +193,10 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
       const effectiveAgent = child.agent || fallback?.agent;
       const effectiveProviderId = child.model?.providerID || fallback?.providerID;
       const effectiveModelId = child.model?.id || fallback?.modelID;
-      const modelName = getProviderModelDisplayName(
-        providers.find((provider) => provider.id === effectiveProviderId),
-        effectiveModelId,
-      );
+      const provider = providers.find((entry) => entry.id === effectiveProviderId);
+      const modelName = getProviderModelDisplayName(provider, effectiveModelId) || undefined;
+      const hasLevels = Boolean(effectiveModelId) && modelVariantNames(findCatalogModel(provider?.models, effectiveModelId ?? '')).length > 0;
+      const effort = modelName && hasLevels ? shownEffortLabel(child.model?.id ? child.model.variant : fallback?.variant) : null;
       const run = reports.get(child.id) ?? null;
       const row: SubagentRow = {
         child,
@@ -200,7 +208,10 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
         done,
         finished,
         detached: !isSessionDirectoryAdmitted(resolveGlobalSessionDirectory(child), projects, worktrees),
-        identity: [effectiveAgent, modelName].filter(Boolean).join(' · '),
+        identity: [effectiveAgent, [modelName, effort].filter(Boolean).join(' / ')].filter(Boolean).join(' · '),
+        agent: effectiveAgent,
+        modelName,
+        effort,
         cost: perChildCost.get(child.id) ?? 0,
         tokens: sessionTokenTotal(child),
         run,

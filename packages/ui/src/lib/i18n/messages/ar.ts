@@ -2674,7 +2674,6 @@ export const dict: Record<I18nKey, string> = {
   'chat.messageBody.actions.startNewSession': 'بدء جلسة جديدة من هذه الإجابة',
   'chat.messageBody.actions.startNewMultiRun': 'بدء تشغيل متعدد جديد من هذه الإجابة',
   'chat.messageBody.actions.branchMenu': 'المتابعة من هذه الإجابة',
-  'chat.messageBody.footer.reasoningTooltip': 'الاستدلال: {effort}',
   'chat.messageBody.forkDialog.instructions.label': 'التعليمات',
   'chat.messageBody.forkDialog.instructions.placeholder': 'أضف تعليمات للجلسة الجديدة…',
   'chat.messageBody.forkDialog.createWorktree': 'إنشاء شجرة عمل (worktree)',
