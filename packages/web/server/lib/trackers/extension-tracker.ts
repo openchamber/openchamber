@@ -1,10 +1,12 @@
 import crypto from 'node:crypto';
 
 import {
+  GUEST_REQUEST_TIMEOUT_MS,
   SOURCE_CONTROL_OUTBOUND_METHODS,
   TRACKER_PROVIDER_IDLE_MS,
   TRACKER_PROVIDER_LIVE_SUMMARIES_MAX,
   TRACKER_PROVIDER_PATH,
+  TRACKER_PROVIDER_READ_TIMEOUT_MS,
   TRACKER_PROVIDER_RESPONSE_MAX,
   TRACKER_PROVIDER_WIRE_VERSION,
   isGuestApproved,
@@ -16,7 +18,7 @@ import {
 import { trackerProviderSchemasV1 as schemas } from '@openchamber/sdk/schemas';
 
 import { GuestOAuthError } from '../guests/oauth.js';
-import { proxyGuestServiceRequest } from '../guests/service.js';
+import { proxyGuestServiceRequest, SERVICE_READY_TIMEOUT_MS } from '../guests/service.js';
 import { extensionProviderId, isProviderUsername } from '../source-control/provider-id.js';
 import { TRACKER_ACCOUNTS_MAX } from './extension-accounts.js';
 import { createDescriptorUrlMatcher } from './extension-descriptor.js';
@@ -116,6 +118,8 @@ const json = (value: Omit<TrackerProviderInputs['items.list'], 'query' | 'cursor
 
 const sameTarget = (a: TrackerOAuthTarget, b: TrackerOAuthTarget) => Boolean(a && b) && a.authorizeUrl === b.authorizeUrl && a.tokenUrl === b.tokenUrl;
 
+export const TRACKER_READ_BACKSTOP_MS = GUEST_REQUEST_TIMEOUT_MS * 2 + SERVICE_READY_TIMEOUT_MS + TRACKER_PROVIDER_READ_TIMEOUT_MS * 2 + 5_000;
+
 export function createExtensionTracker({
   descriptor, guest, contribution, currentGuest, reconcile, accounts, handles, oauth, persistPath,
   proxy = proxyGuestServiceRequest, now = Date.now, createId = () => crypto.randomUUID(), warn = (...args) => console.warn(...args),
@@ -130,6 +134,20 @@ export function createExtensionTracker({
   let disposed = false;
   const requireLive = () => {
     if (disposed) throw routeError(404, 'UNKNOWN_TRACKER', `${label} is no longer available`);
+  };
+
+  const withinReadBudget = async <T>(work: Promise<T>): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        work,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(routeError(504, 'TRACKER_TIMEOUT', `${label} did not answer in time.`)), TRACKER_READ_BACKSTOP_MS);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   };
 
   const eligibleGuest = async () => {
@@ -580,7 +598,7 @@ export function createExtensionTracker({
       completeAuthorization,
     }),
 
-    list: async ({ query, cursor, state, people, priority, containerId }: TrackerListOptions = {}) => {
+    list: async ({ query, cursor, state, people, priority, containerId }: TrackerListOptions = {}) => withinReadBudget((async () => {
       const direct = directIdentifierOf(query);
       const sender = await resolveSender();
       if (!sender) return connected(null);
@@ -592,11 +610,11 @@ export function createExtensionTracker({
       }
       const data = await sender.send('items.list', json({ query, cursor, state: state ?? 'open', people: people ?? 'any', priority: priority ?? 'all', containerId: containerId ?? null }));
       return connected({ items: data.items.map((item) => withProvider(item)), cursor: data.cursor, hasMore: data.hasMore });
-    },
-    get: async (itemId: string) => {
+    })()),
+    get: async (itemId: string) => withinReadBudget((async () => {
       const data = await forwardAs('items.get', { id: itemId });
       return connected(data && { item: withProvider(data.item) });
-    },
+    })()),
     states: async (containerId: string) => connected(await forwardAs('states.list', { containerId })),
     updateState: async ({ id: itemId, stateId }: { id: string; stateId: string }) => {
       const data = await forwardAs('items.updateState', { id: itemId, stateId });

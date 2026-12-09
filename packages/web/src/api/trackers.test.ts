@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { RuntimeFetchOptions } from '@openchamber/ui/lib/runtime-fetch';
 import { linearLikeTrackerDescriptor } from '@openchamber/ui/lib/trackers/descriptor.fixture';
+import { guestTrackerResultSchema } from '@openchamber/sdk/schemas';
 import { BUILT_IN_LINEAR_TRACKER, createWebTrackerAPI } from './trackers';
 
 const fetchMock = vi.fn(async (_input: string, _init?: RuntimeFetchOptions): Promise<Response> => Response.json({}));
@@ -158,9 +159,28 @@ describe('web trackers: the neutral routes', () => {
     if (!result.connected || !result.item) throw new Error('expected an item');
     expect(result.item.comments).toEqual([{ id: 'c1', body: 'Still broken', createdAt: null, author: { name: 'Bob', avatarUrl: null } }]);
     expect(result.item.children?.map((child) => child.identifier)).toEqual(['ENG-13']);
-    // Provider fields are shown on the item only; a child's rows are dropped.
-    expect(result.item.children?.[0]?.fields).toBeUndefined();
+    // A related item keeps the rows the provider sent for it.
+    expect(result.item.children?.[0]?.fields).toEqual([{ id: 'f1', label: 'Story points', value: '5' }]);
     expect(result.item.childrenMore).toBe(true);
+  });
+
+  it('keeps an empty title and empty field rows on the item and its related items through the guest result', async () => {
+    const blank = { ...neutralItem, title: '', fields: [{ id: 'f-empty', label: 'Due date', value: '' }] };
+    const child = { ...blank, id: 'uuid-13', identifier: 'ENG-13' };
+    trackerServer((path) => Response.json(path.includes('/items/get')
+      ? { connected: true, item: { ...blank, parent: { ...neutralItem, fields: [{ id: 'f-parent', label: 'Parent row', value: '' }] }, children: [child] } }
+      : { connected: true, items: [blank], cursor: null, hasMore: false }));
+    const api = createWebTrackerAPI({ fetch: fetchMock });
+    const listed = await api.list('jira', {});
+    expect(listed).toMatchObject({ connected: true, items: [{ title: '', fields: blank.fields }] });
+    expect(guestTrackerResultSchema.safeParse({ op: 'list', result: listed }).success).toBe(true);
+    const detail = await api.get('jira', 'uuid-12');
+    if (!detail.connected || !detail.item) throw new Error('expected an item');
+    expect(detail.item.title).toBe('');
+    expect(detail.item.fields).toEqual(blank.fields);
+    expect(detail.item.parent?.fields).toEqual([{ id: 'f-parent', label: 'Parent row', value: '' }]);
+    expect(detail.item.children?.[0]?.fields).toEqual(blank.fields);
+    expect(guestTrackerResultSchema.safeParse({ op: 'get', result: detail }).success).toBe(true);
   });
 
   it('passes a disconnected answer through and rejects a failed one', async () => {
