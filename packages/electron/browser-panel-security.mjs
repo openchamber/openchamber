@@ -41,7 +41,7 @@ const OVERRIDABLE_CERTIFICATE_ERRORS = new Set([
   'net::ERR_CERT_DATE_INVALID',
 ]);
 
-// Only IP literals can be trusted: Electron does not say whether a DNS name enforces HSTS, which an exception would bypass, and HSTS never applies to an IP literal (RFC 6797 section 8.1.1).
+// external: https://www.rfc-editor.org/rfc/rfc6797#section-8.1.1 HSTS never applies to an IP literal, and Electron does not say whether a DNS name enforces HSTS, so only IP literals can be trusted.
 const isCertificateExceptionHost = (hostname) => isIP(hostname.startsWith('[') ? hostname.slice(1, -1) : hostname) !== 0;
 
 export const browserPanelCertificateException = ({ url, error, fingerprint }) => {
