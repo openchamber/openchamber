@@ -1,5 +1,5 @@
 import React from 'react';
-import { fetchQuotaAccounts, type QuotaAccountUsage } from '@/lib/quota/fetchQuota';
+import { fetchQuotaAccounts, fetchReadableAccountCounts, type QuotaAccountUsage } from '@/lib/quota/fetchQuota';
 import { subscribeCredentialChanges } from '@/lib/opencode/integration-catalog';
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { afterDelay } from '@/lib/timing/afterDelay';
@@ -42,6 +42,36 @@ export function useWorkStatusAccounts(enabled: boolean, providers: string, machi
     snapshot: snapshot?.scope === scope ? snapshot : undefined,
     refresh: () => load(true),
   };
+}
+
+export function useHasSeveralReadableAccounts(enabled: boolean, providers: string) {
+  const runtimeKey = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
+  const scope = JSON.stringify([runtimeKey, providers]);
+  const [result, setResult] = React.useState<{ scope: string; several: boolean }>();
+
+  React.useEffect(() => {
+    if (!enabled) return;
+    let controller: AbortController | null = null;
+    const load = () => {
+      controller?.abort();
+      const current = new AbortController();
+      controller = current;
+      const isCurrent = captureRuntimeInstance();
+      void fetchReadableAccountCounts(providers, current.signal).then((counts) => {
+        if (!current.signal.aborted && isCurrent()) setResult({ scope, several: Object.values(counts).some((count) => count >= 2) });
+      }, () => {
+        if (!current.signal.aborted && isCurrent()) setResult((previous) => ({ scope, several: previous?.scope === scope && previous.several }));
+      });
+    };
+    load();
+    const unsubscribe = subscribeCredentialChanges(load, null);
+    return () => {
+      unsubscribe();
+      controller?.abort();
+    };
+  }, [enabled, providers, scope]);
+
+  return enabled && result?.scope === scope && result.several;
 }
 
 export function useQuotaRetryElapsed(retryAt: number) {

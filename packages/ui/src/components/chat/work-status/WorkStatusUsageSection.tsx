@@ -8,7 +8,7 @@ import { QuotaProviderLogo } from '@/components/usage/QuotaProviderLogo';
 import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
 import { preloadProviderLogos } from '@/hooks/useProviderLogo';
 import { useIsVSCodeRuntime } from '@/hooks/useRuntimeAPIs';
-import { useQuotaRetryElapsed, useWorkStatusAccounts } from '@/hooks/useWorkStatusAccounts';
+import { useHasSeveralReadableAccounts, useQuotaRetryElapsed, useWorkStatusAccounts } from '@/hooks/useWorkStatusAccounts';
 import { compactQuotaValueLabel, formatQuotaResetLabel, formatQuotaResetRelative, formatQuotaResetShort, formatQuotaWindowValueLabel, isExtensionQuotaProviderId } from '@/lib/quota';
 import { useQuotaAutoRefresh, useQuotaDropdownProviderIds, useQuotaProviders, useQuotaScope, useQuotaStore, type QuotaMachine } from '@/stores/useQuotaStore';
 import { nodeIdOfLocation } from '@/lib/locations/location';
@@ -16,71 +16,19 @@ import { selectSettingsTarget, settingsTarget } from '@/lib/settings/machine-tar
 import { useUIStore } from '@/stores/useUIStore';
 import { usageRows, useUsageProviderGroups, type UsageLimitRow, type UsageProviderGroup } from '@/components/usage/usageGroups';
 import { UsageGiftResetButton } from '@/components/usage/UsageGiftResetButton';
-import { useLimitResetButton } from '@/components/usage/UsageLimitResetButton';
+import { UsageLimitResetButton } from '@/components/usage/UsageLimitResetButton';
 import { useLimitResets } from '@/hooks/useLimitResets';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
 import type { QuotaProviderId, UsageLimitReset } from '@/types';
+import type { LimitResetList } from '@/lib/quota/fetchQuota';
 import type { QuotaAccountUsage } from '@/lib/quota/fetchQuota';
 import { pickUsageHeadline } from './usageHeadline';
+import { placeLimitResets } from './limitResetPlacement';
 import { WorkStatusRow, WorkStatusCollapsibleSection, WorkStatusValue } from './WorkStatusPrimitives';
 import { useReportWorkStatusPresence } from './presenceContext';
 import { WorkStatusTouchContext } from './touchContext';
 import { usageValueTone } from './usageValueTone';
-
-const LIMIT_RESET_LABEL_KEY = {
-  session: 'chat.workStatus.usage.limitReset.session',
-  weekly: 'chat.workStatus.usage.limitReset.weekly',
-  general: 'chat.workStatus.usage.limitReset.general',
-} as const;
-
-const LimitResetRow: React.FC<{
-  group: UsageProviderGroup;
-  reset: UsageLimitReset;
-  account: string;
-  machine: QuotaMachine;
-  onSettled: () => Promise<void>;
-}> = ({ group, reset, account, machine, onSettled }) => {
-  const { t } = useI18n();
-  const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
-  const label = reset.kind === 'model'
-    ? t('chat.workStatus.usage.limitReset.model', { model: reset.model ?? '' })
-    : t(LIMIT_RESET_LABEL_KEY[reset.kind]);
-  const endsShort = formatQuotaResetShort(reset.expiresAt, null, timeFormatPreference);
-  const endsFull = formatQuotaResetLabel(reset.expiresAt, null, timeFormatPreference);
-  const spend = useLimitResetButton(group, reset, { account, machine, onSettled });
-  return (
-    <>
-    <WorkStatusRow
-      leading={<span aria-hidden className="size-[13px] shrink-0" />}
-      muted
-      label={(
-        <span className="flex min-w-0 items-baseline gap-1.5">
-          <span className="truncate">{label}</span>
-          {endsShort ? (
-            <span className="shrink-0 text-[0.6875rem] text-muted-foreground">
-              {t('chat.workStatus.usage.limitReset.until', { date: endsShort })}
-            </span>
-          ) : null}
-        </span>
-      )}
-      tooltip={(
-        <span className="flex flex-col gap-0.5">
-          <span>{label}</span>
-          {endsFull ? <span>{t('chat.workStatus.usage.limitReset.until', { date: endsFull })}</span> : null}
-        </span>
-      )}
-      value={(
-        <span className="inline-flex items-center gap-1">
-          {spend.button}
-          <WorkStatusValue tone="muted">{reset.count}</WorkStatusValue>
-        </span>
-      )}
-    />
-    {spend.dialog}
-    </>
-  );
-};
 
 const accountSourceNames = {
   'claude-code': 'Claude Code',
@@ -122,17 +70,32 @@ const UsageProviderFold: React.FC<React.PropsWithChildren<{
   );
 };
 
-const UsageProviderRows: React.FC<React.PropsWithChildren<{
+const CompactProviderGroup: React.FC<{
   group: UsageProviderGroup;
-  limitResetRows: number;
+  resetList: LimitResetList | undefined;
+  displayMode: DisplayMode;
+  machine: QuotaMachine;
+  onResetsSettled: () => Promise<void>;
   className?: string;
-}>> = ({ group, limitResetRows, className, children }) => {
+}> = ({ group, resetList, displayMode, machine, onResetsSettled, className }) => {
   const { t } = useI18n();
-  const hasRows = group.rows.length > 0 || limitResetRows > 0;
+  const resets = resetList?.limitResets ?? [];
+  const placement = placeLimitResets(group.rows, resets);
+  const hasRows = group.rows.length > 0 || placement.unplaced.length > 0;
   const status = hasRows ? null : group.status;
   const source = group.accountSource ? accountSourceNames[group.accountSource] : null;
   const detail = group.accountLabel ?? source;
   const sourceHint = source && t(group.accountLabel ? 'chat.workStatus.usageSource.readFrom' : 'chat.workStatus.usageSource.unknownAccount', { source });
+  const resetButton = (reset: UsageLimitReset) => (
+    <UsageLimitResetButton
+      key={`${reset.kind}-${reset.model ?? ''}`}
+      provider={group}
+      reset={reset}
+      account={resetList?.account ?? ''}
+      machine={machine}
+      onSettled={onResetsSettled}
+    />
+  );
 
   return (
     <UsageProviderFold
@@ -159,7 +122,21 @@ const UsageProviderRows: React.FC<React.PropsWithChildren<{
         </span>
       ) : group.accountLabel || (isExtensionQuotaProviderId(group.providerId) ? group.providerName : undefined))}
     >
-      {children}
+      <UsageRows
+        providerId={group.providerId}
+        rows={group.rows}
+        displayMode={displayMode}
+        giftResetMachine={machine}
+        actions={(row) => placement.byRow.get(row.key)?.map(resetButton)}
+      />
+      {placement.unplaced.length > 0 ? (
+        <WorkStatusRow
+          leading={<span aria-hidden className="size-[0.8125rem] shrink-0" />}
+          muted
+          label={t('chat.workStatus.usage.limitReset.general')}
+          value={<span className="inline-flex items-center">{placement.unplaced.map(resetButton)}</span>}
+        />
+      ) : null}
     </UsageProviderFold>
   );
 };
@@ -180,7 +157,8 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean; directory: st
   const isVSCode = useIsVSCodeRuntime();
   const [accountMode, setAccountMode] = React.useState(false);
   const requestedProviders = dropdownProviderIds.filter((id) => !isExtensionQuotaProviderId(id)).join(',');
-  const hasAccountMode = !isVSCode && machine === null && requestedProviders !== '';
+  const accountsReachable = !isVSCode && machine === null && requestedProviders !== '';
+  const hasAccountMode = useHasSeveralReadableAccounts(visible && accountsReachable, requestedProviders);
   const showAccounts = hasAccountMode && accountMode;
   const canOpenParkedAccounts = hasAccountMode && loadedRuntimeKey !== null;
   const toggleAccounts = () => {
@@ -188,11 +166,11 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean; directory: st
     if (!showAccounts) setSectionExpanded('usage', true);
   };
   const { snapshot, refresh } = useWorkStatusAccounts(visible && showAccounts && usageExpanded === true, requestedProviders, machine);
-  const refreshing = showAccounts ? snapshot?.status === 'loading' : isLoading;
+  const refreshing = showAccounts ? snapshot?.status === 'loading' || isLoading : isLoading;
   const providerIds = React.useMemo(() => groups.map((group) => group.providerId), [groups]);
-  const limitResets = useLimitResets(machine, providerIds, visible && !showAccounts && usageExpanded === true);
+  const limitResets = useLimitResets(machine, providerIds, visible && usageExpanded === true);
 
-  useQuotaAutoRefresh(visible && !showAccounts && (groups.length > 0 || loadedRuntimeKey === null), false, machine);
+  useQuotaAutoRefresh(visible && (groups.length > 0 || loadedRuntimeKey === null), false, machine);
 
   React.useEffect(() => {
     if (groups.length === 0) return;
@@ -204,7 +182,7 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean; directory: st
   if (!showAccounts && groups.length === 0) {
     return canOpenParkedAccounts ? (
       <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={toggleAccounts}>
-        <Icon name="team" className="size-[0.8125rem]" />
+        <Icon name="group" className="size-[0.8125rem]" />
         {t('chat.workStatus.usageAccounts.toggle')}
       </Button>
     ) : null;
@@ -223,6 +201,17 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean; directory: st
       displayMode,
     )
     : null;
+  const compactGroup = (group: UsageProviderGroup, index: number) => (
+    <CompactProviderGroup
+      key={group.providerId}
+      group={group}
+      resetList={limitResets.lists[group.providerId]}
+      displayMode={displayMode}
+      machine={machine}
+      onResetsSettled={() => limitResets.refresh(group.providerId)}
+      className={index > 0 ? 'mt-2' : undefined}
+    />
+  );
 
   return (
     <WorkStatusCollapsibleSection
@@ -248,12 +237,12 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean; directory: st
               <Button
                 size="icon"
                 variant="ghost"
-                className="size-6 shrink-0 text-muted-foreground aria-pressed:bg-interactive-selection aria-pressed:text-interactive-selection-foreground"
+                className="size-6 shrink-0 text-muted-foreground aria-pressed:text-[var(--primary-text)] aria-pressed:hover:text-[var(--primary-text)]"
                 aria-label={t('chat.workStatus.usageAccounts.toggle')}
                 aria-pressed={showAccounts}
                 onClick={toggleAccounts}
               >
-                <Icon name="team" className="size-[0.8125rem]" />
+                <Icon name="group" className="size-[0.8125rem]" />
               </Button>
             </TooltipTrigger>
             <TooltipContent side="top" sideOffset={6}>{t('chat.workStatus.usageAccounts.toggle')}</TooltipContent>
@@ -266,7 +255,8 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean; directory: st
                 size="icon"
                 variant="ghost"
                 className="size-6 shrink-0 text-muted-foreground"
-                onClick={showAccounts ? refresh : () => {
+                onClick={() => {
+                  if (showAccounts) refresh();
                   void fetchQuotas(dropdownProviderIds, { machine });
                   if (usageExpanded) void limitResets.refresh();
                 }}
@@ -281,38 +271,19 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean; directory: st
         </Tooltip>
       </>}
     >
-      {showAccounts && (!snapshot || snapshot.status !== 'ready') ? (
-        <WorkStatusRow
-          muted
-          label={snapshot?.status === 'error'
-            ? t('chat.workStatus.usageAccounts.refreshError')
-            : t('chat.workStatus.usageAccounts.loading')}
+      {showAccounts && snapshot?.status === 'error' ? (
+        <WorkStatusRow muted label={t('chat.workStatus.usageAccounts.refreshError')} />
+      ) : null}
+      {showAccounts ? (
+        <AccountView
+          accounts={snapshot?.accounts ?? null}
+          groups={groups}
+          displayMode={displayMode}
+          failed={snapshot?.status === 'error'}
+          machine={machine}
+          compactGroup={compactGroup}
         />
-      ) : null}
-      {showAccounts && snapshot?.accounts ? (
-        <AccountGroups accounts={snapshot.accounts} displayMode={displayMode} failed={snapshot.status === 'error'} machine={machine} />
-      ) : null}
-      {showAccounts && snapshot?.status === 'ready' && !snapshot.accounts?.length ? (
-        <WorkStatusRow muted label={t('chat.workStatus.usageAccounts.empty')} />
-      ) : null}
-      {!showAccounts && groups.map((group, groupIndex) => {
-        const resetList = limitResets.lists[group.providerId];
-        return (
-          <UsageProviderRows key={group.providerId} group={group} limitResetRows={resetList?.limitResets.length ?? 0} className={groupIndex > 0 ? 'mt-2' : undefined}>
-            <UsageRows providerId={group.providerId} rows={group.rows} displayMode={displayMode} giftResetMachine={machine} />
-            {resetList?.limitResets.map((reset) => (
-              <LimitResetRow
-                key={`${group.providerId}-reset-${reset.kind}-${reset.model ?? ''}`}
-                group={group}
-                reset={reset}
-                account={resetList.account}
-                machine={machine}
-                onSettled={() => limitResets.refresh(group.providerId)}
-              />
-            ))}
-          </UsageProviderRows>
-        );
-      })}
+      ) : groups.map(compactGroup)}
     </WorkStatusCollapsibleSection>
   );
 };
@@ -331,7 +302,39 @@ function CooldownHint({ retryAt }: { retryAt: number }) {
     : t('chat.workStatus.usageAccounts.cooldown', { time: new Date(retryAt).toLocaleString(getCurrentIntlLocale()) });
 }
 
-function AccountGroups({ accounts, displayMode, failed, machine }: {
+function AccountView({ accounts, groups, displayMode, failed, machine, compactGroup }: {
+  accounts: QuotaAccountUsage[] | null;
+  groups: UsageProviderGroup[];
+  displayMode: DisplayMode;
+  failed: boolean;
+  machine: QuotaMachine;
+  compactGroup: (group: UsageProviderGroup, index: number) => React.ReactNode;
+}) {
+  const providers = useQuotaProviders(machine);
+  const readable = (accounts ?? []).filter(({ status }) => status !== 'unsupported');
+  const groupById = new Map(groups.map((group) => [group.providerId, group]));
+  const shown = providers.filter(({ id }) => groupById.has(id) || readable.some(({ providerId }) => providerId === id));
+  return shown.map((provider, index) => {
+    const own = readable.filter(({ providerId }) => providerId === provider.id);
+    const group = groupById.get(provider.id);
+    if (own.length === 0 && group) return compactGroup(group, index);
+    return (
+      <UsageProviderFold
+        key={provider.id}
+        providerId={provider.id}
+        className={index > 0 ? 'mt-2' : undefined}
+        foldable
+        label={<span className="min-w-0 truncate text-foreground">{provider.name}</span>}
+      >
+        <ProviderAccounts providerId={provider.id} accounts={own} displayMode={displayMode} failed={failed} machine={machine} providerName={provider.name} />
+      </UsageProviderFold>
+    );
+  });
+}
+
+function ProviderAccounts({ providerId, providerName, accounts, displayMode, failed, machine }: {
+  providerId: QuotaProviderId;
+  providerName: string;
   accounts: QuotaAccountUsage[];
   displayMode: DisplayMode;
   failed: boolean;
@@ -342,81 +345,70 @@ function AccountGroups({ accounts, displayMode, failed, machine }: {
   const locale = getCurrentIntlLocale();
   const enterpriseLocked = useEnterpriseMode();
   const reconnectLabel = t(enterpriseLocked ? 'settings.providers.accounts.title' : 'chat.workStatus.usageAccounts.reconnect');
-  const providers = useQuotaProviders(machine);
   const selectedModels = useQuotaStore((state) => state.selectedModels);
-  return providers.filter(({ id }) => accounts.some(({ providerId }) => providerId === id)).map((provider, providerIndex) => (
-    <UsageProviderFold
-      key={provider.id}
-      providerId={provider.id}
-      className={providerIndex > 0 ? 'mt-2' : undefined}
-      foldable
-      label={<span className="min-w-0 truncate text-foreground">{provider.name}</span>}
-    >
-      {accounts.filter(({ providerId }) => providerId === provider.id).map(({ id, integrationId, label, status, reading, retryAt }) => {
-        const rows = usageRows(provider.id, reading?.usage, selectedModels[provider.id] ?? []);
-        const stale = reading !== null && (status !== 'fresh' || failed || now - reading.fetchedAt >= READING_MAX_AGE_MS);
-        const message = status === 'expired' ? t('chat.workStatus.usageAccounts.expired')
-          : status === 'unsupported' ? t('chat.workStatus.usageAccounts.unsupported')
-            : status === 'missing' ? t('chat.workStatus.usageAccounts.missing')
-              : status === 'transient' ? t('chat.workStatus.usageAccounts.refreshError')
-                : status === 'cooldown' ? t('chat.workStatus.usageAccounts.rateLimited')
-                  : rows.length === 0 ? t('header.services.noRateLimitsReported') : null;
-        const sampledAt = reading && new Date(reading.fetchedAt).toLocaleString(locale);
-        const freshnessReason = status === 'expired' ? message
-          : status === 'cooldown'
-            ? retryAt === undefined ? message : <CooldownHint retryAt={retryAt} />
-            : failed || status === 'transient' ? t('chat.workStatus.usageAccounts.refreshError') : null;
-        return (
-          <React.Fragment key={id}>
-            <WorkStatusRow
-              leading={<span aria-hidden className="size-[0.8125rem] shrink-0" />}
-              label={(
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <span className="truncate text-foreground" dir="auto">{label}</span>
-                  {reading?.planLabel ? (
-                    <>
-                      <span aria-hidden>·</span>
-                      <span className="max-w-[40%] shrink-0 truncate text-muted-foreground" dir="auto">{reading.planLabel}</span>
-                    </>
-                  ) : null}
-                </span>
-              )}
-              value={stale ? <WorkStatusValue tone="warning">{t('chat.workStatus.usageAccounts.stale')}</WorkStatusValue> : undefined}
-              tooltip={sampledAt || freshnessReason ? (
-                <span className="flex flex-col gap-0.5">
-                  {sampledAt ? <span>{t('chat.workStatus.usageAccounts.sampledAt', { time: sampledAt })}</span> : null}
-                  {freshnessReason ? <span>{freshnessReason}</span> : null}
-                </span>
-              ) : undefined}
-            />
-            {message ? (
-              <WorkStatusRow
-                leading={<span aria-hidden className="size-[0.8125rem] shrink-0" />}
-                label={status === 'expired' ? (
-                  <>
-                    {message}{' '}
-                    <span className="underline underline-offset-2">{reconnectLabel}</span>
-                  </>
-                ) : message}
-                onClick={status === 'expired' ? () => openProviderAccounts(integrationId, machine) : undefined}
-                ariaLabel={status === 'expired' ? `${message} ${reconnectLabel} · ${provider.name} · ${label}` : undefined}
-                tooltip={status === 'expired' || freshnessReason ? undefined : message}
-                muted
-              />
-            ) : null}
-            <UsageRows providerId={provider.id} rows={rows} displayMode={displayMode} />
-          </React.Fragment>
-        );
-      })}
-    </UsageProviderFold>
-  ));
+  return accounts.map(({ id, integrationId, label, status, reading, retryAt }) => {
+    const rows = usageRows(providerId, reading?.usage, selectedModels[providerId] ?? []);
+    const stale = reading !== null && (status !== 'fresh' || failed || now - reading.fetchedAt >= READING_MAX_AGE_MS);
+    const message = status === 'expired' ? t('chat.workStatus.usageAccounts.expired')
+      : status === 'missing' ? t('chat.workStatus.usageAccounts.missing')
+        : status === 'transient' ? t('chat.workStatus.usageAccounts.refreshError')
+          : status === 'cooldown' ? t('chat.workStatus.usageAccounts.rateLimited')
+            : rows.length === 0 ? t('header.services.noRateLimitsReported') : null;
+    const sampledAt = reading && new Date(reading.fetchedAt).toLocaleString(locale);
+    const freshnessReason = status === 'expired' ? message
+      : status === 'cooldown'
+        ? retryAt === undefined ? message : <CooldownHint retryAt={retryAt} />
+        : failed || status === 'transient' ? t('chat.workStatus.usageAccounts.refreshError') : null;
+    return (
+      <React.Fragment key={id}>
+        <WorkStatusRow
+          leading={<span aria-hidden className="size-[0.8125rem] shrink-0" />}
+          label={(
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate text-foreground" dir="auto">{label}</span>
+              {reading?.planLabel ? (
+                <>
+                  <span aria-hidden>·</span>
+                  <span className="max-w-[40%] shrink-0 truncate text-muted-foreground" dir="auto">{reading.planLabel}</span>
+                </>
+              ) : null}
+            </span>
+          )}
+          value={stale ? <WorkStatusValue tone="warning">{t('chat.workStatus.usageAccounts.stale')}</WorkStatusValue> : undefined}
+          tooltip={sampledAt || freshnessReason ? (
+            <span className="flex flex-col gap-0.5">
+              {sampledAt ? <span>{t('chat.workStatus.usageAccounts.sampledAt', { time: sampledAt })}</span> : null}
+              {freshnessReason ? <span>{freshnessReason}</span> : null}
+            </span>
+          ) : undefined}
+        />
+        {message ? (
+          <WorkStatusRow
+            leading={<span aria-hidden className="size-[0.8125rem] shrink-0" />}
+            label={status === 'expired' ? (
+              <>
+                {message}{' '}
+                <span className="underline underline-offset-2">{reconnectLabel}</span>
+              </>
+            ) : message}
+            onClick={status === 'expired' ? () => openProviderAccounts(integrationId, machine) : undefined}
+            ariaLabel={status === 'expired' ? `${message} ${reconnectLabel} · ${providerName} · ${label}` : undefined}
+            tooltip={status === 'expired' || freshnessReason ? undefined : message}
+            muted
+          />
+        ) : null}
+        <UsageRows providerId={providerId} rows={rows} displayMode={displayMode} />
+      </React.Fragment>
+    );
+  });
 }
 
-function UsageRows({ providerId, rows, displayMode, giftResetMachine }: {
+function UsageRows({ providerId, rows, displayMode, giftResetMachine, actions }: {
   providerId: QuotaProviderId;
   rows: UsageLimitRow[];
   displayMode: DisplayMode;
   giftResetMachine?: QuotaMachine;
+  actions?: (row: UsageLimitRow) => React.ReactNode;
 }) {
   const { t } = useI18n();
   const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
@@ -436,6 +428,7 @@ function UsageRows({ providerId, rows, displayMode, giftResetMachine }: {
       shownMetric !== metricLabel ? `${rowLabel}: ${metricLabel}` : null,
       resetFull && resetFull !== resetLabel ? resetFull : null,
     ].filter((line): line is string => line !== null);
+    const rowActions = actions?.(row);
     return (
       <WorkStatusRow
         key={row.key}
@@ -452,10 +445,11 @@ function UsageRows({ providerId, rows, displayMode, giftResetMachine }: {
         tooltip={tooltipLines.length > 0 ? (
           <span className="flex flex-col gap-0.5">{tooltipLines.map((line) => <span key={line}>{line}</span>)}</span>
         ) : undefined}
-        value={metricLabel === '-' ? undefined : (
+        value={metricLabel === '-' && !rowActions ? undefined : (
           <span className="inline-flex items-center gap-1">
+            {rowActions}
             {giftResetMachine !== undefined ? <UsageGiftResetButton window={row.window} providerId={providerId} machine={giftResetMachine} /> : null}
-            <WorkStatusValue tone={usageValueTone(row.window)}>{shownMetric}</WorkStatusValue>
+            {metricLabel === '-' ? null : <WorkStatusValue tone={usageValueTone(row.window)}>{shownMetric}</WorkStatusValue>}
           </span>
         )}
       />

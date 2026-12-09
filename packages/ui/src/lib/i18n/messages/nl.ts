@@ -3759,7 +3759,6 @@ export const dict: LocaleDictionary = {
   'quota.window.5h': '5-uurslimiet',
   'quota.reset.inDuration': 'over {duration}',
   'quota.reset.lessThanMinute': 'minder dan een minuut',
-  'quota.window.7d': '7-dagenlimiet',
   'quota.window.extraUsage': 'Extra gebruik',
   'quota.window.weekly': 'Wekelijks',
   'quota.window.daily': 'Dagelijks',

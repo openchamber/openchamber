@@ -3464,7 +3464,6 @@ export const dict = {
   'quota.window.5h': "5 ore",
   'quota.reset.inDuration': "tra {duration}",
   'quota.reset.lessThanMinute': "meno di un minuto",
-  'quota.window.7d': "Limite 7 giorni",
   'quota.window.extraUsage': "Utilizzo extra",
   'quota.window.weekly': "Settimanale",
   'quota.window.daily': "Giornaliero",

@@ -92,17 +92,19 @@ const readAccount = (
   return promise;
 };
 
+const readerFor = (providerId: string, entry: CredentialEntry): AccountReader | null => {
+  const { value } = entry;
+  if (value.type !== 'oauth') return null;
+  if (providerId === 'codex' && ['chatgpt-browser', 'chatgpt-headless'].includes(value.methodID)) return readCodexAccountUsage;
+  if (providerId === 'claude' && ['anthropic', 'claude'].includes(entry.integrationID) && value.methodID === 'oauth') return readClaudeAccountUsage;
+  return null;
+};
+
 const readStoredAccount = async (providerId: string, entry: CredentialEntry, refresh: boolean, deadline: AbortSignal): Promise<AccountUsage> => {
   const account = { providerId, id: entry.id, integrationId: entry.integrationID, label: entry.label };
   const { value } = entry;
-  if (value.type !== 'oauth') return { ...account, status: 'unsupported', reading: null };
-
-  const reader = providerId === 'codex' && ['chatgpt-browser', 'chatgpt-headless'].includes(value.methodID)
-    ? readCodexAccountUsage
-    : providerId === 'claude' && ['anthropic', 'claude'].includes(entry.integrationID) && value.methodID === 'oauth'
-      ? readClaudeAccountUsage
-      : null;
-  if (!reader) return { ...account, status: 'unsupported', reading: null };
+  const reader = readerFor(providerId, entry);
+  if (!reader || value.type !== 'oauth') return { ...account, status: 'unsupported', reading: null };
   const accessToken = asNonEmptyString(value.access);
   if (!accessToken) return { ...account, status: 'missing', reading: null };
   const accountId = providerId === 'codex' ? asNonEmptyString(value.metadata?.accountID) : null;
@@ -111,14 +113,26 @@ const readStoredAccount = async (providerId: string, entry: CredentialEntry, ref
   return { ...account, ...await readAccount(key, reader, { accessToken, accountId }, value.expires, refresh, deadline) };
 };
 
-export async function listAccountUsage(providers: readonly string[], refresh: boolean) {
+const storedAccounts = async (providers: readonly string[]) => {
   const selected = new Set(providers);
   const entries = await readStoredOpenCodeCredentials();
-  const deadline = AbortSignal.timeout(BATCH_DEADLINE_MS);
-  const targets = [...builtInIntegrationAliases].flatMap(([providerId, aliases]) =>
+  return [...builtInIntegrationAliases].flatMap(([providerId, aliases]) =>
     selected.has(providerId) ? entries.flatMap((entry) =>
       entry.integrationID === providerId || aliases.includes(entry.integrationID) ? [{ providerId, entry }] : []) : [],
   );
+};
+
+export async function countReadableAccounts(providers: readonly string[]) {
+  const counts: Record<string, number> = {};
+  for (const { providerId, entry } of await storedAccounts(providers)) {
+    if (readerFor(providerId, entry)) counts[providerId] = (counts[providerId] ?? 0) + 1;
+  }
+  return counts;
+}
+
+export async function listAccountUsage(providers: readonly string[], refresh: boolean) {
+  const targets = await storedAccounts(providers);
+  const deadline = AbortSignal.timeout(BATCH_DEADLINE_MS);
   return (await mapLimited(targets, 4, (target) => target
     ? readStoredAccount(target.providerId, target.entry, refresh, deadline)
     : null)).filter((account) => account !== null);

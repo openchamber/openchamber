@@ -104,6 +104,18 @@ export function registerQuotaRoutes(app: Application, { getQuotaProviders }: Quo
     res.status(403).json({ code: 'host_only_route', error: 'Set up usage credentials in OpenChamber on this machine itself.' });
   });
 
+  app.get('/api/quota/accounts/readable', async (req, res) => {
+    const query = accountUsageQuery.safeParse(req.query);
+    if (!query.success) return res.status(400).json({ code: 'INVALID_REQUEST' });
+    res.set('Cache-Control', 'no-store');
+    try {
+      const { countReadableAccounts } = await import('./accounts.js');
+      return res.json({ readable: await countReadableAccounts(query.data.providers) });
+    } catch {
+      return res.status(503).json({ code: 'ACCOUNT_USAGE_UNAVAILABLE' });
+    }
+  });
+
   app.get('/api/quota/accounts/usage', async (req, res) => {
     const query = accountUsageQuery.safeParse(req.query);
     if (!query.success) return res.status(400).json({ code: 'INVALID_REQUEST' });

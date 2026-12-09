@@ -3758,7 +3758,6 @@ export const dict: Record<I18nKey, string> = {
   'quota.window.5h': '5시간',
   'quota.reset.inDuration': '{duration} 후',
   'quota.reset.lessThanMinute': '1분 이내',
-  'quota.window.7d': '7일 한도',
   'quota.window.extraUsage': '추가 사용량',
   'quota.window.weekly': '매주',
   'quota.window.daily': '매일',

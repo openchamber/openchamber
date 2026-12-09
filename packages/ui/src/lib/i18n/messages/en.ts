@@ -3758,7 +3758,6 @@ export const dict = {
   'quota.window.5h': '5-Hour',
   'quota.reset.inDuration': 'in {duration}',
   'quota.reset.lessThanMinute': 'less than a minute',
-  'quota.window.7d': '7-Day Limit',
   'quota.window.extraUsage': 'Extra Usage',
   'quota.window.weekly': 'Weekly',
   'quota.window.daily': 'Daily',

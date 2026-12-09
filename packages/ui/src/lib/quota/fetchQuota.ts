@@ -51,6 +51,14 @@ export const fetchQuotaAccounts = async (providers: string, refresh: boolean, si
   return accountUsageSchema.parse(await response.json()).accounts;
 };
 
+const readableAccountsSchema = z.object({ readable: z.record(z.string(), z.number().int().nonnegative()) });
+
+export const fetchReadableAccountCounts = async (providers: string, signal: AbortSignal) => {
+  const response = await runtimeFetch('/api/quota/accounts/readable', { query: { providers }, signal });
+  if (!response.ok) throw new Error('Account usage unavailable');
+  return readableAccountsSchema.parse(await response.json()).readable;
+};
+
 const consoleBudgetsSchema = z.object({
   workspace: z.string().nullable(),
   budgets: z.array(z.object({

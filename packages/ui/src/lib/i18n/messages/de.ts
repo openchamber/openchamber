@@ -3462,7 +3462,6 @@ export const dict = {
   'quota.window.5h': '5-Stunden-Limit',
   'quota.reset.inDuration': 'in {duration}',
   'quota.reset.lessThanMinute': 'weniger als eine Minute',
-  'quota.window.7d': '7-Tage-Limit',
   'quota.window.extraUsage': 'Zusätzliche Nutzung',
   'quota.window.weekly': 'Wöchentlich',
   'quota.window.daily': 'Täglich',

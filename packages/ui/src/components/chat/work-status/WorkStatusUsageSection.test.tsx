@@ -262,6 +262,13 @@ const usageWindow = {
 const usageAnswer = (providerId: ProviderResult['providerId'], providerName: string): ProviderResult => ({
   providerId, providerName, configured: true, ok: true, fetchedAt: 123, usage: { windows: { '5h': usageWindow } },
 });
+const claudeWithWeekly: ProviderResult = {
+  ...usageAnswer('claude', 'Claude'),
+  usage: {
+    windows: { '5h': usageWindow, '7d': usageWindow },
+    models: { Fable: { windows: { '7d': usageWindow } } },
+  },
+};
 const rowsUnder = (container: HTMLElement, providerName: string) => {
   const body = Array.from(container.querySelectorAll<HTMLButtonElement>('button[aria-controls]'))
     .map((candidate) => ({ name: document.getElementById(candidate.getAttribute('aria-labelledby') ?? '')?.textContent, id: candidate.getAttribute('aria-controls') }))
@@ -276,7 +283,17 @@ const chooseInDialog = async (label: string) => {
     choice.click();
   });
 };
-const spendButtonsIn = (container: HTMLElement) => Array.from(container.querySelectorAll<HTMLButtonElement>('button[aria-label="Use a reset now"]'));
+const spendButtonsIn = (container: HTMLElement) => Array.from(container.querySelectorAll<HTMLButtonElement>('button[aria-label^="Use a reset now"]'));
+/** Each limit row under a provider with the resets its icon offers, as their accessible names. */
+const resetsByRow = (container: HTMLElement, providerName: string) => {
+  const body = Array.from(container.querySelectorAll<HTMLButtonElement>('button[aria-controls]'))
+    .map((candidate) => ({ name: document.getElementById(candidate.getAttribute('aria-labelledby') ?? '')?.textContent, id: candidate.getAttribute('aria-controls') }))
+    .find(({ name }) => name?.startsWith(providerName));
+  return Array.from(document.getElementById(body?.id ?? '')?.children ?? []).map((row) => [
+    row.textContent,
+    ...Array.from(row.querySelectorAll('button[aria-label*="resets available"]')).map((button) => button.getAttribute('aria-label')),
+  ]);
+};
 /** The machine a request names, from the directory header the runtime adds; null for this computer. */
 const machineOfRequest = (init?: RequestInit) => {
   const directory = decodeURIComponent(new Headers(init?.headers).get('x-opencode-directory') ?? '');
@@ -318,29 +335,32 @@ test('the reset list is read only while the usage section is looked at, an unrea
     if (path === '/api/quota/providers') return Response.json({ providers: ['claude', 'codex'] });
     if (path === '/api/quota/claude') {
       claudeReads += 1;
-      return Response.json(usageAnswer('claude', 'Claude'));
+      return Response.json(claudeWithWeekly);
     }
     if (path === '/api/quota/codex') return Response.json(usageAnswer('codex', 'Codex'));
     if (path === '/api/quota/claude/limit-resets') return Response.json(lists.claude);
     if (path === '/api/quota/codex/limit-resets') return Response.json(lists.codex);
     throw new Error(`Unexpected request: ${path}`);
   });
-  const rowsOf = (providerName: string) => rowsUnder(container, providerName);
+  const rowsOf = (providerName: string) => resetsByRow(container, providerName);
   const spendButtons = () => spendButtonsIn(container);
+  const weekly = 'Use a reset now. Weekly resets available: 1';
+  const fable = 'Fable resets available: 2';
 
   try {
     useUIStore.setState({ workStatusExpandedSections: {} });
     useQuotaStore.setState({ savedDropdownProviderIds: ['claude', 'codex'], displayMode: 'usage' });
-    seedScope({ results: [usageAnswer('claude', 'Claude'), usageAnswer('codex', 'Codex')] });
+    seedScope({ results: [claudeWithWeekly, usageAnswer('codex', 'Codex')] });
     await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection visible directory={null} />)));
     expect(requests.filter((path) => path.endsWith('/limit-resets'))).toEqual([]);
 
     await act(async () => useUIStore.setState({ workStatusExpandedSections: { usage: true } }));
-    for (let turn = 0; turn < 50 && rowsOf('Claude').length < 3; turn += 1) await act(async () => { await Promise.resolve(); });
+    for (let turn = 0; turn < 50 && spendButtons().length === 0; turn += 1) await act(async () => { await Promise.resolve(); });
 
     expect(requests.filter((path) => path.endsWith('/limit-resets')).sort()).toEqual(['/api/quota/claude/limit-resets', '/api/quota/codex/limit-resets']);
-    expect(rowsOf('Claude')).toEqual(['5-Hour42%', 'Weekly resets available1', 'Fable resets availableuntil Mar 92']);
-    expect(rowsOf('Codex')).toEqual(['5-Hour42%']);
+    // Each reset sits on the limit it refills; the count and date live in the icon's tooltip.
+    expect(rowsOf('Claude')).toEqual([['5-Hour42%'], ['Weekly42%', weekly], ['Fable · Weekly42%', fable]]);
+    expect(rowsOf('Codex')).toEqual([['5-Hour42%']]);
     expect(spendButtons().length).toBe(1);
 
     await act(async () => spendButtons()[0]?.click());
@@ -370,11 +390,11 @@ test('the reset list is read only while the usage section is looked at, an unrea
 
     await act(async () => spendButtons()[0]?.click());
     await chooseInDialog('Use reset');
-    for (let turn = 0; turn < 50 && rowsOf('Claude').length > 2; turn += 1) await act(async () => { await Promise.resolve(); });
+    for (let turn = 0; turn < 50 && spendButtons().length > 0; turn += 1) await act(async () => { await Promise.resolve(); });
     const spend = { path: '/api/quota/claude/limit-reset/use', body: '{"kind":"weekly","account":"the-account-the-list-was-read-with"}' };
     expect(spent).toEqual([spend, spend, spend]);
     expect(succeeded.mock.calls).toEqual([['Limit reset used']]);
-    expect(rowsOf('Claude')).toEqual(['5-Hour42%', 'Fable resets availableuntil Mar 92']);
+    expect(rowsOf('Claude')).toEqual([['5-Hour42%'], ['Weekly42%'], ['Fable · Weekly42%', fable]]);
     expect(spendButtons().length).toBe(0);
   } finally {
     await close();
@@ -488,6 +508,7 @@ test('Reconnect on a local account opens Providers on this computer, not the mac
   const network = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = new URL(input instanceof Request ? input.url : input.toString(), dom.location.href);
     requests.push(url.pathname);
+    if (url.pathname === '/api/quota/accounts/readable') return Response.json({ readable: { codex: 2 } });
     if (url.pathname === '/api/quota/accounts/usage') {
       return Response.json({ accounts: [{ providerId: 'codex', id: 'acc-1', integrationId: 'openai', label: 'Work', status: 'expired', reading: null }] });
     }
@@ -499,6 +520,7 @@ test('Reconnect on a local account opens Providers on this computer, not the mac
     useQuotaStore.setState({ savedDropdownProviderIds: ['codex'] });
     seedScope({ loadedRuntimeKey: 'test', results: [] });
     await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection directory="/work/app" />)));
+    for (let turn = 0; turn < 50 && !container.querySelector('button'); turn += 1) await act(async () => { await Promise.resolve(); });
     const toggle = container.querySelector<HTMLButtonElement>('button');
     if (toggle?.textContent !== 'Show all accounts') throw new Error('Missing account toggle');
     await act(async () => toggle.click());
@@ -509,11 +531,63 @@ test('Reconnect on a local account opens Providers on this computer, not the mac
     expect(settingsTarget('opencode').machine).toBeNull();
     expect(useUIStore.getState().isSettingsDialogOpen).toBe(true);
     expect(useUIStore.getState().settingsProvidersOpenRequested).toBe('openai');
-    expect(requests).toEqual(['/api/quota/accounts/usage']);
+    expect(requests).toEqual(['/api/quota/accounts/readable', '/api/quota/accounts/usage']);
   } finally {
     await close();
     network.mockRestore();
     selectSettingsTarget('opencode', null, null);
+    useUIStore.setState(previousUI);
+    useQuotaStore.setState(previousQuota);
+  }
+});
+
+test('the account view is offered only with several readable logins, and keeps the compact reading of a provider it cannot read per login', async () => {
+  const { dom, root, container, close } = mountUsage();
+  const WorkStatusUsageSection = await loadUsageSection();
+  const { notifyCredentialChanged } = await import('@/lib/opencode/integration-catalog');
+  const previousUI = useUIStore.getState();
+  const previousQuota = useQuotaStore.getState();
+  const load = spyOn(useQuotaStore.getState(), 'ensureLoadedForRuntime').mockImplementation(async () => {});
+  let codexLogins = 1;
+  const freshReading = { fetchedAt: Date.now(), planLabel: 'pro', usage: { windows: { weekly: usageWindow } } };
+  const network = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const path = new URL(input instanceof Request ? input.url : input.toString(), dom.location.href).pathname;
+    if (path === '/api/quota/accounts/readable') return Response.json({ readable: { codex: codexLogins } });
+    if (path === '/api/quota/accounts/usage') {
+      return Response.json({ accounts: [
+        { providerId: 'claude', id: 'agent', integrationId: 'claude-agent', label: 'Claude Agent', status: 'unsupported', reading: null },
+        { providerId: 'codex', id: 'a', integrationId: 'openai', label: 'Personal', status: 'fresh', reading: freshReading },
+        { providerId: 'codex', id: 'b', integrationId: 'openai', label: 'Work', status: 'fresh', reading: freshReading },
+      ] });
+    }
+    if (path.endsWith('/limit-resets')) return Response.json({ account: 'x', limitResets: [] });
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  const toggle = () => container.querySelector<HTMLButtonElement>('button[aria-label="Show all accounts"]');
+  const settle = async () => {
+    for (let turn = 0; turn < 20; turn += 1) await act(async () => { await Promise.resolve(); });
+  };
+  try {
+    useUIStore.setState({ workStatusExpandedSections: { usage: true } });
+    useQuotaStore.setState({ savedDropdownProviderIds: ['claude', 'codex'], displayMode: 'usage' });
+    seedScope({ loadedRuntimeKey: 'test', results: [usageAnswer('claude', 'Claude'), usageAnswer('codex', 'Codex')] });
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection visible directory={null} />)));
+    await settle();
+    expect(toggle()).toBeNull();
+
+    codexLogins = 2;
+    await act(async () => notifyCredentialChanged());
+    await settle();
+    await act(async () => toggle()?.click());
+    await settle();
+    expect(toggle()?.getAttribute('aria-pressed')).toBe('true');
+    expect(rowsUnder(container, 'Claude')).toEqual(['5-Hour42%']);
+    expect(rowsUnder(container, 'Codex')).toEqual(['Personal·pro', 'Weekly42%', 'Work·pro', 'Weekly42%']);
+    expect(container.textContent).not.toContain('Account usage unavailable');
+  } finally {
+    await close();
+    load.mockRestore();
+    network.mockRestore();
     useUIStore.setState(previousUI);
     useQuotaStore.setState(previousQuota);
   }
