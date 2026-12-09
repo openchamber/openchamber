@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OpenChamber on NSH: the look gate</title>
+<style>
+  body { margin: 24px; font: 14px/1.5 -apple-system, system-ui, sans-serif; color: #262521; background: #fdfcfa; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 32px 0 8px; }
+  h2 small { font-weight: 400; color: #696960; margin-left: 8px; }
+  .intro { max-width: 900px; color: #46463f; }
+  .controls { position: sticky; top: 0; background: #fdfcfa; padding: 8px 0; z-index: 2; }
+  .controls button { font: inherit; padding: 4px 10px; border-radius: 6px; border: 1px solid #ccc; background: #fff; cursor: pointer; }
+  .controls button[aria-pressed="true"] { background: #262521; color: #fff; }
+  .frames { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .frames figure { margin: 0; }
+  .frames figcaption { font-size: 12px; color: #696960; }
+  .frames img { width: 100%; display: block; border: 1px solid #e6e2de; }
+  body[data-mode="overlay"] .frames { grid-template-columns: 1fr; position: relative; }
+  body[data-mode="overlay"] .frames figure + figure { position: absolute; inset: 18px 0 auto 0; mix-blend-mode: difference; }
+  body[data-mode="blink"] .frames { grid-template-columns: 1fr; position: relative; }
+  body[data-mode="blink"] .frames figure + figure { position: absolute; inset: 18px 0 auto 0; animation: blink 1.2s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  pre { font-size: 12px; background: #f3f2f0; padding: 12px; overflow-x: auto; }
+  .difference { border-top: 1px solid #e6e2de; padding: 12px 0; }
+  .difference h3 { margin: 0 0 4px; font-size: 15px; }
+  .difference p { margin: 4px 0; max-width: 960px; }
+  .cause { color: #46463f; }
+  .crops { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 8px; }
+  .crop-pair { display: flex; flex-direction: column; gap: 4px; }
+  .crop-pair span { font-size: 12px; color: #696960; }
+  .crop { image-rendering: pixelated; background-repeat: no-repeat; border: 1px solid #e6e2de; }
+  .crop + .crop { border-color: #b35017; }
+</style>
+</head>
+<body data-mode="side">
+<h1>OpenChamber on NSH: the look gate</h1>
+<p class="intro">Three OpenChamber screens rebuilt in NSH 0.9.0 from our theme, next to the React app at the same window size (1440x900, both at 2x): the chat with the sidebar, the transcript and the composer, and Settings opened over the empty draft screen. The React side is the reference stand on the fixture model; the NSH side is a static fixture in a real macOS window. Colors come from the theme tokens the codegen writes from packages/ui (every token equals the React page's own value); geometry is held to 1 pt by the tree comparer below each pair.</p>
+<div class="controls">
+  <button data-set="side" aria-pressed="true">Side by side</button>
+  <button data-set="overlay">Difference overlay</button>
+  <button data-set="blink">Blink</button>
+  <a href="#differences">Remaining differences</a>
+</div>
+<section class="pair" id="chat-light">
+  <h2>chat, light <small>52 hints; matched 52 of 64 controls and 60 of 62 texts</small></h2>
+  <div class="frames" data-mode="side">
+    <figure><figcaption>React</figcaption><img src="chat/react.light.png" alt="React chat light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="chat/macos.light.png" alt="NSH chat light"></figure>
+  </div>
+  <details><summary>Tree comparer output (chat/compare.light.txt)</summary><pre>separator &quot;Resize left panel&quot; [Sidebar Sidebar.tsx]: missing in NSH (reference at 277,0, 3×900)
+complementary &quot;Work status&quot; [WorkStatusPanel WorkStatusPanel.tsx]: missing in NSH (reference at 1090,48, 300×296)
+region &quot;Work status&quot;: not in the reference (NSH at 1090,48)
+button &quot;Pages section&quot; [SortableSidebarSection SortableSidebarSection.tsx]: missing in NSH (reference at 10,88, 256×28)
+text &quot;−2&quot; [MessageList MessageList.tsx]: x +1.42 px
+text &quot;· Ran 1 command · Explored codebase&quot; [MessageList MessageList.tsx]: x +1.73 px
+text &quot;+12&quot; [WorkStatusPrimaryGroup WorkStatusPrimaryGroup.tsx via DiffCount]: x -1.39 px
+button &quot;Chats section&quot; [SortableSidebarSection SortableSidebarSection.tsx]: missing in NSH (reference at 10,292, 256×28)
+text &quot;0.3s&quot; [WorkStatusCollapsibleSection WorkStatusPrimitives.tsx]: missing in NSH (reference at 1351.25,313.25, 26.75×16)
+text &quot;0.2s&quot;: not in the reference (NSH at 1351,314)
+text &quot;(+12 −2): кидаємо далі, слухає сигнал, …&quot; [MessageList MessageList.tsx]: x +3.1 px
+button &quot;src/api/retry.ts&quot; [MessageList MessageList.tsx]: missing in NSH (reference at 343,324.78, 115.59×15)
+text &quot;AbortError&quot; [MessageList MessageList.tsx]: x +3.09 px
+text &quot;sleep&quot; [MessageList MessageList.tsx]: x +5.02 px
+text &quot;backoff&quot; [MessageList MessageList.tsx]: x +5.99 px
+button &quot;In work section&quot; [SortableSidebarSection SortableSidebarSection.tsx]: missing in NSH (reference at 10,336, 256×28)
+text &quot;без змін: він уже передає у .&quot; [MessageList MessageList.tsx]: x +3.28 px
+text &quot;без змін: він уже передає у .&quot; [MessageList MessageList.tsx]: middle y +1.22 px
+button &quot;src/api/client.ts&quot; [MessageList MessageList.tsx]: missing in NSH (reference at 343,351.78, 122.83×15)
+text &quot;init.signal&quot; [MessageList MessageList.tsx]: x +3.27 px
+text &quot;withRetry&quot; [MessageList MessageList.tsx]: x +5.39 px
+button &quot;Retry fix Mark done Archive&quot; [DraggableSessionRow sessionFolderDnd.tsx]: missing in NSH (reference at 10,365, 256×30)
+text &quot;Що лишилось&quot; [MessageList MessageList.tsx]: middle y +1.83 px
+button &quot;Projects section&quot; [SortableSidebarSection SortableSidebarSection.tsx]: missing in NSH (reference at 10,412, 256×28)
+text &quot;Тест на скасування я не додав: працює н…&quot; [MessageList MessageList.tsx]: middle y +2.44 px
+text &quot;retry.test.ts&quot; [MessageList MessageList.tsx]: middle y +1.94 px
+button &quot;retry.test.ts&quot; [MessageList MessageList.tsx]: missing in NSH (reference at 556.66,418.56, 93.92×15)
+button &quot;relay-desk New worktree New draft sessi…&quot; [SortableProjectItem sortableItems.tsx]: missing in NSH (reference at 0,440, 274×28)
+text &quot;vi.useFakeTimers()&quot; [MessageList MessageList.tsx]: x -5.59 px
+text &quot;vi.useFakeTimers()&quot; [MessageList MessageList.tsx]: middle y +1.94 px
+text &quot;показує тільки , тож у PR піде одна змі…&quot; [MessageList MessageList.tsx]: x +2.91 px
+text &quot;показує тільки , тож у PR піде одна змі…&quot; [MessageList MessageList.tsx]: middle y +3.44 px
+text &quot;git diff --stat&quot; [MessageList MessageList.tsx]: middle y +2.94 px
+text &quot;retry.ts&quot; [MessageList MessageList.tsx]: x +2.89 px
+text &quot;retry.ts&quot; [MessageList MessageList.tsx]: middle y +2.94 px
+button &quot;retry.ts&quot; [MessageList MessageList.tsx]: missing in NSH (reference at 568.55,468.56, 57.8×15)
+text &quot;Fixture stream, seeding speed&quot; [MessageList MessageList.tsx]: middle y +5.44 px
+text &quot;/ default&quot; [MessageList MessageList.tsx]: middle y +5.44 px
+text &quot;·&quot; [MessageList MessageList.tsx]: x +1.25 px
+text &quot;·&quot; [MessageList MessageList.tsx]: middle y +5.44 px
+text &quot;build&quot; [MessageList MessageList.tsx]: x +1.56 px
+text &quot;build&quot; [MessageList MessageList.tsx]: middle y +5.44 px
+text &quot;·&quot; [MessageList MessageList.tsx]: x +1.84 px
+text &quot;·&quot; [MessageList MessageList.tsx]: middle y +5.44 px
+text &quot;0.3s&quot; [MessageList MessageList.tsx]: missing in NSH (reference at 630.84,502.56, 25.86×15)
+text &quot;0.2s&quot;: not in the reference (NSH at 633,508)
+button &quot;Fixture stream, seeding speed&quot; [ModelControls ModelControls.tsx via DropdownMenuTrigger]: x -3.3 px
+button &quot;Thinking: Default&quot; [ThinkingLevelMenu ThinkingLevelMenu.tsx via DropdownMenuTrigger]: x -3.14 px
+button &quot;Thinking: Default&quot; [ThinkingLevelMenu ThinkingLevelMenu.tsx via DropdownMenuTrigger]: w +2.23 px
+text &quot;Fixture stream, seeding speed&quot; [ModelControls ModelControls.tsx]: x -3.3 px
+text &quot;/&quot; [ModelControls ModelControls.tsx]: x -3.14 px
+text &quot;Default&quot; [ModelControls ModelControls.tsx]: x -2.92 px
+52 hints; matched 52 of 64 controls and 60 of 62 texts
+</pre></details>
+</section>
+<section class="pair" id="chat-dark">
+  <h2>chat, dark <small>50 hints; matched 52 of 64 controls and 62 of 62 texts</small></h2>
+  <div class="frames" data-mode="side">
+    <figure><figcaption>React</figcaption><img src="chat/react.dark.png" alt="React chat dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="chat/macos.dark.png" alt="NSH chat dark"></figure>
+  </div>
+  <details><summary>Tree comparer output (chat/compare.dark.txt)</summary><pre>separator &quot;Resize left panel&quot; [Sidebar Sidebar.tsx]: missing in NSH (reference at 277,0, 3×900)
+complementary &quot;Work status&quot; [WorkStatusPanel WorkStatusPanel.tsx]: missing in NSH (reference at 1090,48, 300×296)
+region &quot;Work status&quot;: not in the reference (NSH at 1090,48)
+button &quot;Pages section&quot; [SortableSidebarSection SortableSidebarSection.tsx]: missing in NSH (reference at 10,88, 256×28)
+text &quot;−2&quot; [MessageList MessageList.tsx]: x +1.42 px
+text &quot;· Ran 1 command · Explored codebase&quot; [MessageList MessageList.tsx]: x +1.73 px
+text &quot;+12&quot; [WorkStatusPrimaryGroup WorkStatusPrimaryGroup.tsx via DiffCount]: x -1.39 px
+button &quot;Chats section&quot; [SortableSidebarSection SortableSidebarSection.tsx]: missing in NSH (reference at 10,292, 256×28)
+text &quot;(+12 −2): кидаємо далі, слухає сигнал, …&quot; [MessageList MessageList.tsx]: x +3.1 px
+button &quot;src/api/retry.ts&quot; [MessageList MessageList.tsx]: missing in NSH (reference at 343,324.78, 115.59×15)
+text &quot;AbortError&quot; [MessageList MessageList.tsx]: x +3.09 px
+text &quot;sleep&quot; [MessageList MessageList.tsx]: x +5.02 px
+text &quot;backoff&quot; [MessageList MessageList.tsx]: x +5.99 px
+button &quot;In work section&quot; [SortableSidebarSection SortableSidebarSection.tsx]: missing in NSH (reference at 10,336, 256×28)
+text &quot;без змін: він уже передає у .&quot; [MessageList MessageList.tsx]: x +3.28 px
+text &quot;без змін: він уже передає у .&quot; [MessageList MessageList.tsx]: middle y +1.22 px
+button &quot;src/api/client.ts&quot; [MessageList MessageList.tsx]: missing in NSH (reference at 343,351.78, 122.83×15)
+text &quot;init.signal&quot; [MessageList MessageList.tsx]: x +3.27 px
+text &quot;withRetry&quot; [MessageList MessageList.tsx]: x +5.39 px
+button &quot;Retry fix Mark done Archive&quot; [DraggableSessionRow sessionFolderDnd.tsx]: missing in NSH (reference at 10,365, 256×30)
+text &quot;Що лишилось&quot; [MessageList MessageList.tsx]: middle y +1.83 px
+button &quot;Projects section&quot; [SortableSidebarSection SortableSidebarSection.tsx]: missing in NSH (reference at 10,412, 256×28)
+text &quot;Тест на скасування я не додав: працює н…&quot; [MessageList MessageList.tsx]: middle y +2.44 px
+text &quot;retry.test.ts&quot; [MessageList MessageList.tsx]: middle y +1.94 px
+button &quot;retry.test.ts&quot; [MessageList MessageList.tsx]: missing in NSH (reference at 556.66,418.56, 93.92×15)
+button &quot;relay-desk New worktree New draft sessi…&quot; [SortableProjectItem sortableItems.tsx]: missing in NSH (reference at 0,440, 274×28)
+text &quot;vi.useFakeTimers()&quot; [MessageList MessageList.tsx]: x -5.59 px
+text &quot;vi.useFakeTimers()&quot; [MessageList MessageList.tsx]: middle y +1.94 px
+text &quot;показує тільки , тож у PR піде одна змі…&quot; [MessageList MessageList.tsx]: x +2.91 px
+text &quot;показує тільки , тож у PR піде одна змі…&quot; [MessageList MessageList.tsx]: middle y +3.44 px
+text &quot;git diff --stat&quot; [MessageList MessageList.tsx]: middle y +2.94 px
+text &quot;retry.ts&quot; [MessageList MessageList.tsx]: x +2.89 px
+text &quot;retry.ts&quot; [MessageList MessageList.tsx]: middle y +2.94 px
+button &quot;retry.ts&quot; [MessageList MessageList.tsx]: missing in NSH (reference at 568.55,468.56, 57.8×15)
+text &quot;Fixture stream, seeding speed&quot; [MessageList MessageList.tsx]: middle y +5.44 px
+text &quot;/ default&quot; [MessageList MessageList.tsx]: middle y +5.44 px
+text &quot;·&quot; [MessageList MessageList.tsx]: x +1.25 px
+text &quot;·&quot; [MessageList MessageList.tsx]: middle y +5.44 px
+text &quot;build&quot; [MessageList MessageList.tsx]: x +1.56 px
+text &quot;build&quot; [MessageList MessageList.tsx]: middle y +5.44 px
+text &quot;·&quot; [MessageList MessageList.tsx]: x +1.84 px
+text &quot;·&quot; [MessageList MessageList.tsx]: middle y +5.44 px
+text &quot;0.2s&quot; [MessageList MessageList.tsx]: x +2.16 px
+text &quot;0.2s&quot; [MessageList MessageList.tsx]: middle y +5.44 px
+button &quot;Fixture stream, seeding speed&quot; [ModelControls ModelControls.tsx via DropdownMenuTrigger]: x -3.3 px
+button &quot;Thinking: Default&quot; [ThinkingLevelMenu ThinkingLevelMenu.tsx via DropdownMenuTrigger]: x -3.14 px
+button &quot;Thinking: Default&quot; [ThinkingLevelMenu ThinkingLevelMenu.tsx via DropdownMenuTrigger]: w +2.23 px
+text &quot;Fixture stream, seeding speed&quot; [ModelControls ModelControls.tsx]: x -3.3 px
+text &quot;/&quot; [ModelControls ModelControls.tsx]: x -3.14 px
+text &quot;Default&quot; [ModelControls ModelControls.tsx]: x -2.92 px
+50 hints; matched 52 of 64 controls and 62 of 62 texts
+</pre></details>
+</section>
+<section class="pair" id="settings-light">
+  <h2>settings, light <small>23 hints; matched 38 of 40 controls and 70 of 73 texts</small></h2>
+  <div class="frames" data-mode="side">
+    <figure><figcaption>React</figcaption><img src="settings/react.light.png" alt="React settings light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="settings/macos.light.png" alt="NSH settings light"></figure>
+  </div>
+  <details><summary>Tree comparer output (settings/compare.light.txt)</summary><pre>navigation &quot;Panel surfaces&quot; [ContextPanelRail ContextPanelRail.tsx]: missing in NSH (reference at 1396,48, 44×852)
+text &quot;OpenChamber settings window.&quot; [SettingsWindow SettingsWindow.tsx]: missing in NSH (reference at 119,69.5, 230.69×18)
+heading &quot;General&quot; [SettingsPageLayout SettingsPageLayout.tsx]: missing in NSH (reference at 469,98.5, 1×1)
+text &quot;OpenChamber Tools&quot; [SettingsSection SettingsSection.tsx]: middle y +1.96 px
+text &quot;General&quot; [SettingsPageLayout SettingsPageLayout.tsx]: missing in NSH (reference at 469,101.5, 56.34×18)
+text &quot;Create and steer sessions and worktrees…&quot; [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.52 px
+text &quot;Fan large tasks out to many agents in t…&quot; [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.52 px
+text &quot;OpenChamber shortens a long lead conver…&quot; [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.52 px
+text &quot;Create and run scheduled tasks.&quot; [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.52 px
+text &quot;Session&quot; [DraftKindToggle DraftKindToggle.tsx]: x -2.91 px
+text &quot;/&quot; [DraftKindToggle DraftKindToggle.tsx]: x -3.64 px
+text &quot;Lead&quot; [DraftKindToggle DraftKindToggle.tsx via TooltipTrigger]: x -2.66 px
+text &quot;A lead runs a whole direction of work: …&quot; [DraftKindToggle DraftKindToggle.tsx]: missing in NSH (reference at 940.91,421.5, 803.11×16)
+text &quot;Open, read and click through pages in t…&quot; [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.52 px
+text &quot;Browser provider&quot; [ToolOption OpenChamberToolsSettings.tsx]: middle y +1.52 px
+text &quot;Fixture stream, seeding speed&quot; [ModelControls ModelControls.tsx]: x -3.3 px
+text &quot;/&quot; [ModelControls ModelControls.tsx]: x -3.14 px
+text &quot;Default&quot; [ModelControls ModelControls.tsx]: x -2.92 px
+text &quot;Let the agent list this folder's termin…&quot; [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.52 px
+text &quot;Let the agent run this project's action…&quot; [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.52 px
+text &quot;Let agents show charts, tables, diagram…&quot; [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.33 px
+text &quot;Let agents generate and edit images wit…&quot; [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.33 px
+text &quot;Let agents ask you for an API key, toke…&quot; [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.33 px
+23 hints; matched 38 of 40 controls and 70 of 73 texts
+</pre></details>
+</section>
+<section class="pair" id="settings-dark">
+  <h2>settings, dark <small>23 hints; matched 38 of 40 controls and 70 of 73 texts</small></h2>
+  <div class="frames" data-mode="side">
+    <figure><figcaption>React</figcaption><img src="settings/react.dark.png" alt="React settings dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="settings/macos.dark.png" alt="NSH settings dark"></figure>
+  </div>
+  <details><summary>Tree comparer output (settings/compare.dark.txt)</summary><pre>navigation &quot;Panel surfaces&quot; [ContextPanelRail ContextPanelRail.tsx]: missing in NSH (reference at 1396,48, 44×852)
+text &quot;OpenChamber settings window.&quot; [SettingsWindow SettingsWindow.tsx]: missing in NSH (reference at 119,69.5, 230.69×18)
+heading &quot;General&quot; [SettingsPageLayout SettingsPageLayout.tsx]: missing in NSH (reference at 469,98.5, 1×1)
+text &quot;OpenChamber Tools&quot; [SettingsSection SettingsSection.tsx]: middle y +1.96 px
+text &quot;General&quot; [SettingsPageLayout SettingsPageLayout.tsx]: missing in NSH (reference at 469,101.5, 56.34×18)
+text &quot;Create and steer sessions and worktrees…&quot; [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.52 px
+text &quot;Fan large tasks out to many agents in t…&quot; [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.52 px
+text &quot;OpenChamber shortens a long lead conver…&quot; [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.52 px
+text &quot;Create and run scheduled tasks.&quot; [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.52 px
+text &quot;Session&quot; [DraftKindToggle DraftKindToggle.tsx]: x -2.91 px
+text &quot;/&quot; [DraftKindToggle DraftKindToggle.tsx]: x -3.64 px
+text &quot;Lead&quot; [DraftKindToggle DraftKindToggle.tsx via TooltipTrigger]: x -2.66 px
+text &quot;A lead runs a whole direction of work: …&quot; [DraftKindToggle DraftKindToggle.tsx]: missing in NSH (reference at 940.91,421.5, 803.11×16)
+text &quot;Open, read and click through pages in t…&quot; [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.52 px
+text &quot;Browser provider&quot; [ToolOption OpenChamberToolsSettings.tsx]: middle y +1.52 px
+text &quot;Fixture stream, seeding speed&quot; [ModelControls ModelControls.tsx]: x -3.3 px
+text &quot;/&quot; [ModelControls ModelControls.tsx]: x -3.14 px
+text &quot;Default&quot; [ModelControls ModelControls.tsx]: x -2.92 px
+text &quot;Let the agent list this folder's termin…&quot; [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.52 px
+text &quot;Let the agent run this project's action…&quot; [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.52 px
+text &quot;Let agents show charts, tables, diagram…&quot; [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.33 px
+text &quot;Let agents generate and edit images wit…&quot; [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.33 px
+text &quot;Let agents ask you for an API key, toke…&quot; [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.33 px
+23 hints; matched 38 of 40 controls and 70 of 73 texts
+</pre></details>
+</section>
+<h2 id="differences">Remaining visible differences</h2>
+<p class="intro">Each crop shows React first, NSH second (orange frame), zoomed. Not listed because nobody sees them: accessibility roles NSH has no counterpart for (complementary, main, form, listitem, separator), React's drag-handle wrapper buttons around sidebar sections, screen-reader-only texts, the inline code fill the reference tree reads without its 4% gradient (the NSH chip paints the composited color), and the turn duration the fixture stand measures afresh on each read (0.2s or 0.3s).</p>
+<article class="difference">
+  <h3>Lines with an inline code chip are 1 pt taller, so the answer below drifts down</h3>
+  <p>Each line that holds a padded code chip is 24 pt instead of 23. The answer's later lines and the footer under it sit up to 4 pt lower than in React by the end of the message.</p>
+  <p class="cause"><b>Cause:</b> NSH draws a span's horizontal padding as placeholder characters (U+FFFC) with a CoreText run delegate. On a line with a fixed line height, nsh-platform-macos sizes those placeholders to the strut and the line comes out a point taller (text.rs, attachment_metrics and tallest_attachment_line). Measured: the same text without the chip's horizontal padding lays out at 23 pt per line, and every position matches React within 0.4 pt.</p>
+  <p class="cause"><b>What removes it:</b> An upstream fix in nsh-platform-macos: keep a line with placeholders that fit the strut at its fixed height. Or our own inline-code element drawn as an inline view instead of a padded span.</p>
+  <div class="crops"><div class="crop-pair"><span>chat, light</span><div class="crop" style="width:1040px;height:180px;background-image:url('chat/react.light.png');background-size:2880px 1800px;background-position:-640px -880px"></div><div class="crop" style="width:1040px;height:180px;background-image:url('chat/macos.light.png');background-size:2880px 1800px;background-position:-640px -880px"></div></div><div class="crop-pair"><span>chat, dark</span><div class="crop" style="width:720px;height:160px;background-image:url('chat/react.dark.png');background-size:2880px 1800px;background-position:-640px -600px"></div><div class="crop" style="width:720px;height:160px;background-image:url('chat/macos.dark.png');background-size:2880px 1800px;background-position:-640px -600px"></div></div></div>
+</article>
+<article class="difference">
+  <h3>A code chip that wraps leaves its left padding at the end of the line before</h3>
+  <p>In the list item &quot;Тест на скасування...&quot; the chip vi.useFakeTimers() moves to the next line, but a sliver of its fill stays after the word &quot;на&quot; at the end of the first line. React moves the whole chip.</p>
+  <p class="cause"><b>Cause:</b> The padding placeholder before the chip is a character of its own, so CoreText may break the line between it and the chip's first letter.</p>
+  <p class="cause"><b>What removes it:</b> Upstream: no line break between a span's leading placeholder and its first character. Same alternative as above: an inline view for code.</p>
+  <div class="crops"><div class="crop-pair"><span>chat, light</span><div class="crop" style="width:320px;height:200px;background-image:url('chat/react.light.png');background-size:5760px 3600px;background-position:-3840px -1632px"></div><div class="crop" style="width:320px;height:200px;background-image:url('chat/macos.light.png');background-size:5760px 3600px;background-position:-3840px -1632px"></div></div></div>
+</article>
+<article class="difference">
+  <h3>Single-line text sits up to 1 pt lower where the line height leaves an odd remainder</h3>
+  <p>Rows in the work status card (13 pt text on 19.5 pt lines) and the settings descriptions (12.5 pt on 18 pt) draw their text about half a point to a point lower than React. Icons and boxes stay in place.</p>
+  <p class="cause"><b>Cause:</b> CoreText centres a line's glyphs in its line height exactly; Chromium rounds the half-leading down to a whole pixel. On 20 pt and 23 pt lines with 16 and 17 pt glyph boxes both land on the same pixel; on 19.5 and 18 pt lines they do not.</p>
+  <p class="cause"><b>What removes it:</b> Upstream: a text option in NSH that rounds the half-leading as CSS does. Locally, rows of fixed height could take a line height with an even remainder (18 pt for the card's rows), at the cost of a line-height mismatch in the tree.</p>
+  <div class="crops"><div class="crop-pair"><span>chat, light</span><div class="crop" style="width:725px;height:250px;background-image:url('chat/react.light.png');background-size:3600px 2250px;background-position:-2737.5px -130px"></div><div class="crop" style="width:725px;height:250px;background-image:url('chat/macos.light.png');background-size:3600px 2250px;background-position:-2737.5px -130px"></div></div><div class="crop-pair"><span>settings, light</span><div class="crop" style="width:1050px;height:150px;background-image:url('settings/react.light.png');background-size:3600px 2250px;background-position:-1150px -400px"></div><div class="crop" style="width:1050px;height:150px;background-image:url('settings/macos.light.png');background-size:3600px 2250px;background-position:-1150px -400px"></div></div></div>
+</article>
+<article class="difference">
+  <h3>NSH lays boxes out on whole points, React on fractions</h3>
+  <p>The settings window starts at y 68 instead of 67.5, 17 pt rail icons centred in 28 pt buttons land on 6 instead of 5.5, and line heights such as 16.8 or 16.2 round up to whole points, so a column of them drifts by a fraction of a point per line. Half a point is one device pixel on a 2x screen.</p>
+  <p class="cause"><b>Cause:</b> NSH rounds layout to whole points; Chromium keeps 1/64 px fractions and snaps only when it paints. The screens use whole line heights where React's add up to whole numbers (the settings headings take 17 and 16 for 16.8 and 16.2), which keeps the drift out of the columns below.</p>
+  <p class="cause"><b>What removes it:</b> Upstream: round layout to device pixels (the scale factor) instead of points.</p>
+  <div class="crops"><div class="crop-pair"><span>chat, light</span><div class="crop" style="width:160px;height:520px;background-image:url('chat/react.light.png');background-size:5760px 3600px;background-position:-5592px -200px"></div><div class="crop" style="width:160px;height:520px;background-image:url('chat/macos.light.png');background-size:5760px 3600px;background-position:-5592px -200px"></div></div><div class="crop-pair"><span>settings, light</span><div class="crop" style="width:480px;height:160px;background-image:url('settings/react.light.png');background-size:5760px 3600px;background-position:-440px -232px"></div><div class="crop" style="width:480px;height:160px;background-image:url('settings/macos.light.png');background-size:5760px 3600px;background-position:-440px -232px"></div></div></div>
+</article>
+<article class="difference">
+  <h3>Text in fields is drawn heavier than the rest</h3>
+  <p>The placeholders of the sidebar search, the settings search and the composer look a little bolder than in React, while every label around them matches.</p>
+  <p class="cause"><b>Cause:</b> React sets -webkit-font-smoothing: antialiased on the whole page; the NSH screens set the same (antialiased), and labels follow it. The text fields are native AppKit fields, which keep the system's smoothing.</p>
+  <p class="cause"><b>What removes it:</b> Upstream: apply fontSmoothing to Input on macOS. Or our own field drawing its text with the app's smoothing.</p>
+  <div class="crops"><div class="crop-pair"><span>settings, light</span><div class="crop" style="width:750px;height:150px;background-image:url('settings/react.light.png');background-size:4320px 2700px;background-position:-375px -210px"></div><div class="crop" style="width:750px;height:150px;background-image:url('settings/macos.light.png');background-size:4320px 2700px;background-position:-375px -210px"></div></div><div class="crop-pair"><span>chat, light</span><div class="crop" style="width:1080px;height:90px;background-image:url('chat/react.light.png');background-size:4320px 2700px;background-position:-969px -2385px"></div><div class="crop" style="width:1080px;height:90px;background-image:url('chat/macos.light.png');background-size:4320px 2700px;background-position:-969px -2385px"></div></div></div>
+</article>
+<article class="difference">
+  <h3>Labels next to each other shift by the sum of their width differences</h3>
+  <p>The composer's model, thinking and agent controls start about 3 pt further left than in React, and the draft screen's Session / Lead toggle about 3 pt. Each text is within its tolerance; the row adds them up from its right edge.</p>
+  <p class="cause"><b>Cause:</b> CoreText and Chromium shape the same font with slightly different advances: over 133 system-font texts the reference stand measured a median difference of 0.01 px and at most 3.4% (&quot;Default&quot; at 12.5 pt, weight 500, is 1.4 pt wider here).</p>
+  <p class="cause"><b>What removes it:</b> Nothing to remove on either side: both widths are correct shapings of the font. The tolerance for a text's width is the larger of 1 pt and 3.5%, and for its position the sum of the width differences before it in its row.</p>
+  <div class="crops"><div class="crop-pair"><span>chat, light</span><div class="crop" style="width:1000px;height:100px;background-image:url('chat/react.light.png');background-size:3600px 2250px;background-position:-1600px -2105px"></div><div class="crop" style="width:1000px;height:100px;background-image:url('chat/macos.light.png');background-size:3600px 2250px;background-position:-1600px -2105px"></div></div></div>
+</article>
+<article class="difference">
+  <h3>The NSH shot is a whole macOS window</h3>
+  <p>The NSH images have the window's rounded corners and hairline frame at their edges; the React images are a page without a window.</p>
+  <p class="cause"><b>Cause:</b> The NSH side is screenshotted from a real AppKit window (--target macos), the React side from a headless Chrome page.</p>
+  <p class="cause"><b>What removes it:</b> Nothing; it is outside the app's content.</p>
+  <div class="crops"><div class="crop-pair"><span>chat, dark</span><div class="crop" style="width:240px;height:160px;background-image:url('chat/react.dark.png');background-size:5760px 3600px;background-position:-0px -3440px"></div><div class="crop" style="width:240px;height:160px;background-image:url('chat/macos.dark.png');background-size:5760px 3600px;background-position:-0px -3440px"></div></div></div>
+</article>
+<script>
+  for (const button of document.querySelectorAll("[data-set]")) {
+    button.addEventListener("click", () => {
+      document.body.dataset.mode = button.dataset.set;
+      for (const other of document.querySelectorAll("[data-set]")) other.setAttribute("aria-pressed", String(other === button));
+    });
+  }
+</script>
+</body>
+</html>

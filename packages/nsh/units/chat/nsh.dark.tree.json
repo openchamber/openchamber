@@ -1,0 +1,4179 @@
+{
+  "format": "oc-layout/1",
+  "nodes": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1440.0,
+        900.0
+      ],
+      "id": 1,
+      "kind": "Root",
+      "parent": null
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1440.0,
+        900.0
+      ],
+      "id": 2,
+      "kind": "Modal",
+      "parent": 1
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1440.0,
+        900.0
+      ],
+      "id": 4,
+      "kind": "View",
+      "parent": 2,
+      "style": {
+        "background": "#120f0eff"
+      }
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1440.0,
+        900.0
+      ],
+      "id": 6,
+      "kind": "View",
+      "parent": 4,
+      "testID": "fixture"
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1440.0,
+        900.0
+      ],
+      "id": 8,
+      "kind": "View",
+      "parent": 6,
+      "style": {
+        "background": "#120f0eff"
+      }
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        280.0,
+        900.0
+      ],
+      "id": 464,
+      "kind": "View",
+      "parent": 8,
+      "style": {
+        "background": "#0e0c0bff"
+      }
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        280.0,
+        48.0
+      ],
+      "id": 466,
+      "kind": "View",
+      "parent": 464
+    },
+    {
+      "bounds": [
+        12.0,
+        12.0,
+        24.0,
+        24.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 470,
+      "kind": "View",
+      "name": "Open sessions",
+      "parent": 466,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        16.0,
+        16.0,
+        16.0,
+        16.0
+      ],
+      "id": 472,
+      "kind": "Image",
+      "parent": 470
+    },
+    {
+      "bounds": [
+        40.0,
+        12.0,
+        24.0,
+        24.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 474,
+      "kind": "View",
+      "name": "New session",
+      "parent": 466,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        44.0,
+        16.0,
+        16.0,
+        16.0
+      ],
+      "id": 476,
+      "kind": "Image",
+      "parent": 474
+    },
+    {
+      "bounds": [
+        64.0,
+        24.0,
+        152.0,
+        0.0
+      ],
+      "id": 468,
+      "kind": "View",
+      "parent": 466
+    },
+    {
+      "bounds": [
+        216.0,
+        12.0,
+        24.0,
+        24.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 478,
+      "kind": "View",
+      "name": "Customize sections",
+      "parent": 466,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        220.0,
+        16.0,
+        16.0,
+        16.0
+      ],
+      "id": 480,
+      "kind": "Image",
+      "parent": 478
+    },
+    {
+      "bounds": [
+        246.0,
+        12.0,
+        24.0,
+        24.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 482,
+      "kind": "View",
+      "name": "Display mode",
+      "parent": 466,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        250.0,
+        16.0,
+        16.0,
+        16.0
+      ],
+      "id": 484,
+      "kind": "Image",
+      "parent": 482
+    },
+    {
+      "bounds": [
+        0.0,
+        56.0,
+        280.0,
+        24.0
+      ],
+      "id": 486,
+      "kind": "View",
+      "parent": 464
+    },
+    {
+      "bounds": [
+        20.0,
+        60.0,
+        16.0,
+        16.0
+      ],
+      "id": 490,
+      "kind": "Image",
+      "parent": 486
+    },
+    {
+      "bounds": [
+        42.0,
+        56.0,
+        223.0,
+        24.0
+      ],
+      "id": 488,
+      "kind": "Input",
+      "name": "Search sessions",
+      "parent": 486,
+      "role": "textbox"
+    },
+    {
+      "bounds": [
+        0.0,
+        80.0,
+        280.0,
+        388.0
+      ],
+      "id": 492,
+      "kind": "View",
+      "parent": 464
+    },
+    {
+      "bounds": [
+        0.0,
+        88.0,
+        276.0,
+        188.0
+      ],
+      "id": 494,
+      "kind": "View",
+      "parent": 492
+    },
+    {
+      "bounds": [
+        10.0,
+        88.0,
+        256.0,
+        28.0
+      ],
+      "id": 496,
+      "kind": "View",
+      "parent": 494,
+      "style": {
+        "background": "#0e0c0bff"
+      }
+    },
+    {
+      "bounds": [
+        0.0,
+        88.0,
+        274.0,
+        28.0
+      ],
+      "id": 498,
+      "kind": "View",
+      "name": "Collapse Pages",
+      "parent": 496,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        16.0,
+        92.0,
+        40.0,
+        20.0
+      ],
+      "id": 500,
+      "kind": "Text",
+      "parent": 498,
+      "text": {
+        "box": [
+          16.0,
+          94.0,
+          39.03672409057617,
+          16.0
+        ],
+        "color": "#9a978dff",
+        "content": "Pages",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 500
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        10.0,
+        117.0,
+        256.0,
+        30.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 504,
+      "kind": "View",
+      "name": "Issues and PRs",
+      "parent": 494,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        16.0,
+        125.0,
+        14.0,
+        14.0
+      ],
+      "id": 510,
+      "kind": "Image",
+      "parent": 504
+    },
+    {
+      "bounds": [
+        36.0,
+        122.0,
+        220.0,
+        20.0
+      ],
+      "clips": true,
+      "id": 506,
+      "kind": "Text",
+      "parent": 504,
+      "text": {
+        "box": [
+          36.0,
+          124.0,
+          94.242919921875,
+          16.0
+        ],
+        "color": "#c2beb4ff",
+        "content": "Issues and PRs",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        10.0,
+        149.0,
+        256.0,
+        30.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 512,
+      "kind": "View",
+      "name": "Scheduled tasks",
+      "parent": 494,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        16.0,
+        157.0,
+        14.0,
+        14.0
+      ],
+      "id": 518,
+      "kind": "Image",
+      "parent": 512
+    },
+    {
+      "bounds": [
+        36.0,
+        154.0,
+        220.0,
+        20.0
+      ],
+      "clips": true,
+      "id": 514,
+      "kind": "Text",
+      "parent": 512,
+      "text": {
+        "box": [
+          36.0,
+          156.0,
+          103.0693359375,
+          16.0
+        ],
+        "color": "#c2beb4ff",
+        "content": "Scheduled tasks",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        10.0,
+        181.0,
+        256.0,
+        30.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 520,
+      "kind": "View",
+      "name": "Archive",
+      "parent": 494,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        16.0,
+        189.0,
+        14.0,
+        14.0
+      ],
+      "id": 526,
+      "kind": "Image",
+      "parent": 520
+    },
+    {
+      "bounds": [
+        36.0,
+        186.0,
+        220.0,
+        20.0
+      ],
+      "clips": true,
+      "id": 522,
+      "kind": "Text",
+      "parent": 520,
+      "text": {
+        "box": [
+          36.0,
+          188.0,
+          46.8544921875,
+          16.0
+        ],
+        "color": "#c2beb4ff",
+        "content": "Archive",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        10.0,
+        213.0,
+        256.0,
+        30.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 528,
+      "kind": "View",
+      "name": "Stats",
+      "parent": 494,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        16.0,
+        221.0,
+        14.0,
+        14.0
+      ],
+      "id": 534,
+      "kind": "Image",
+      "parent": 528
+    },
+    {
+      "bounds": [
+        36.0,
+        218.0,
+        220.0,
+        20.0
+      ],
+      "clips": true,
+      "id": 530,
+      "kind": "Text",
+      "parent": 528,
+      "text": {
+        "box": [
+          36.0,
+          220.0,
+          32.23388671875,
+          16.0
+        ],
+        "color": "#c2beb4ff",
+        "content": "Stats",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        10.0,
+        245.0,
+        256.0,
+        30.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 536,
+      "kind": "View",
+      "name": "Integrations catalog",
+      "parent": 494,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        16.0,
+        253.0,
+        14.0,
+        14.0
+      ],
+      "id": 542,
+      "kind": "Image",
+      "parent": 536
+    },
+    {
+      "bounds": [
+        36.0,
+        250.0,
+        220.0,
+        20.0
+      ],
+      "clips": true,
+      "id": 538,
+      "kind": "Text",
+      "parent": 536,
+      "text": {
+        "box": [
+          36.0,
+          252.0,
+          124.512451171875,
+          16.0
+        ],
+        "color": "#c2beb4ff",
+        "content": "Integrations catalog",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        0.0,
+        292.0,
+        276.0,
+        28.0
+      ],
+      "id": 544,
+      "kind": "View",
+      "parent": 492
+    },
+    {
+      "bounds": [
+        10.0,
+        292.0,
+        256.0,
+        28.0
+      ],
+      "id": 546,
+      "kind": "View",
+      "parent": 544,
+      "style": {
+        "background": "#0e0c0bff"
+      }
+    },
+    {
+      "bounds": [
+        0.0,
+        292.0,
+        274.0,
+        28.0
+      ],
+      "id": 548,
+      "kind": "View",
+      "name": "Chats",
+      "parent": 546,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        16.0,
+        296.0,
+        38.0,
+        20.0
+      ],
+      "id": 550,
+      "kind": "Text",
+      "parent": 548,
+      "text": {
+        "box": [
+          16.0,
+          298.0,
+          37.2525520324707,
+          16.0
+        ],
+        "color": "#9a978dff",
+        "content": "Chats",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 500
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        0.0,
+        336.0,
+        276.0,
+        60.0
+      ],
+      "id": 580,
+      "kind": "View",
+      "parent": 492
+    },
+    {
+      "bounds": [
+        10.0,
+        336.0,
+        256.0,
+        28.0
+      ],
+      "id": 582,
+      "kind": "View",
+      "parent": 580,
+      "style": {
+        "background": "#0e0c0bff"
+      }
+    },
+    {
+      "bounds": [
+        0.0,
+        336.0,
+        274.0,
+        28.0
+      ],
+      "id": 584,
+      "kind": "View",
+      "name": "In work",
+      "parent": 582,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        16.0,
+        340.0,
+        47.0,
+        20.0
+      ],
+      "id": 586,
+      "kind": "Text",
+      "parent": 584,
+      "text": {
+        "box": [
+          16.0,
+          342.0,
+          46.41299819946289,
+          16.0
+        ],
+        "color": "#9a978dff",
+        "content": "In work",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 500
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        10.0,
+        365.0,
+        256.0,
+        30.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 590,
+      "kind": "View",
+      "parent": 580,
+      "style": {
+        "background": "#120f0eff"
+      }
+    },
+    {
+      "bounds": [
+        36.0,
+        370.0,
+        220.0,
+        20.0
+      ],
+      "id": 592,
+      "kind": "View",
+      "name": "Retry fix",
+      "parent": 590,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        36.0,
+        370.0,
+        220.0,
+        20.0
+      ],
+      "clips": true,
+      "id": 594,
+      "kind": "Text",
+      "parent": 592,
+      "text": {
+        "box": [
+          36.0,
+          372.0,
+          51.8642578125,
+          16.0
+        ],
+        "color": "#ebe7dcff",
+        "content": "Retry fix",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        0.0,
+        412.0,
+        276.0,
+        56.0
+      ],
+      "id": 554,
+      "kind": "View",
+      "parent": 492
+    },
+    {
+      "bounds": [
+        10.0,
+        412.0,
+        256.0,
+        28.0
+      ],
+      "id": 566,
+      "kind": "View",
+      "parent": 554,
+      "style": {
+        "background": "#0e0c0bff"
+      }
+    },
+    {
+      "bounds": [
+        0.0,
+        412.0,
+        274.0,
+        28.0
+      ],
+      "id": 568,
+      "kind": "View",
+      "name": "Projects",
+      "parent": 566,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        16.0,
+        416.0,
+        53.0,
+        20.0
+      ],
+      "id": 570,
+      "kind": "Text",
+      "parent": 568,
+      "text": {
+        "box": [
+          16.0,
+          418.0,
+          52.57743835449219,
+          16.0
+        ],
+        "color": "#9a978dff",
+        "content": "Projects",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 500
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        248.0,
+        414.0,
+        24.0,
+        24.0
+      ],
+      "id": 574,
+      "kind": "View",
+      "parent": 566
+    },
+    {
+      "bounds": [
+        248.0,
+        414.0,
+        24.0,
+        24.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 576,
+      "kind": "View",
+      "name": "Add project",
+      "parent": 574,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        252.0,
+        418.0,
+        16.0,
+        16.0
+      ],
+      "id": 578,
+      "kind": "Image",
+      "parent": 576
+    },
+    {
+      "bounds": [
+        0.0,
+        440.0,
+        274.0,
+        28.0
+      ],
+      "id": 556,
+      "kind": "View",
+      "parent": 554,
+      "style": {
+        "background": "#0e0c0bff"
+      }
+    },
+    {
+      "bounds": [
+        16.0,
+        444.0,
+        244.0,
+        20.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 558,
+      "kind": "View",
+      "name": "relay-desk",
+      "parent": 556,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        16.0,
+        447.0,
+        14.0,
+        14.0
+      ],
+      "id": 564,
+      "kind": "Image",
+      "parent": 558
+    },
+    {
+      "bounds": [
+        36.0,
+        444.0,
+        68.0,
+        20.0
+      ],
+      "id": 560,
+      "kind": "Text",
+      "parent": 558,
+      "text": {
+        "box": [
+          36.0,
+          446.0,
+          67.8957290649414,
+          16.0
+        ],
+        "color": "#ebe7dcff",
+        "content": "relay-desk",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 500
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        10.0,
+        868.0,
+        24.0,
+        24.0
+      ],
+      "id": 598,
+      "kind": "View",
+      "parent": 464
+    },
+    {
+      "bounds": [
+        10.0,
+        868.0,
+        24.0,
+        24.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 600,
+      "kind": "View",
+      "name": "Settings",
+      "parent": 598,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        14.0,
+        872.0,
+        16.0,
+        16.0
+      ],
+      "id": 602,
+      "kind": "Image",
+      "parent": 600
+    },
+    {
+      "bounds": [
+        279.0,
+        0.0,
+        1.0,
+        900.0
+      ],
+      "id": 604,
+      "kind": "View",
+      "parent": 464,
+      "style": {
+        "background": "#242323bf"
+      }
+    },
+    {
+      "bounds": [
+        280.0,
+        0.0,
+        1160.0,
+        900.0
+      ],
+      "id": 10,
+      "kind": "View",
+      "parent": 8
+    },
+    {
+      "bounds": [
+        280.0,
+        0.0,
+        1160.0,
+        48.0
+      ],
+      "id": 444,
+      "kind": "View",
+      "name": "Main navigation",
+      "parent": 10,
+      "role": "tablist"
+    },
+    {
+      "bounds": [
+        296.0,
+        12.0,
+        54.0,
+        25.0
+      ],
+      "id": 450,
+      "kind": "Text",
+      "parent": 444,
+      "text": {
+        "box": [
+          296.0,
+          15.0,
+          53.4775390625,
+          17.0
+        ],
+        "color": "#ebe7dcff",
+        "content": "Retry fix",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 17.5,
+          "size": 14.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        356.0,
+        15.0,
+        24.0,
+        18.0
+      ],
+      "corners": [
+        5.0,
+        5.0,
+        5.0,
+        5.0
+      ],
+      "id": 454,
+      "kind": "View",
+      "name": "Open session actions",
+      "parent": 444,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        360.0,
+        16.0,
+        16.0,
+        16.0
+      ],
+      "id": 456,
+      "kind": "Image",
+      "parent": 454
+    },
+    {
+      "bounds": [
+        380.0,
+        24.0,
+        994.0,
+        0.0
+      ],
+      "id": 458,
+      "kind": "View",
+      "parent": 444
+    },
+    {
+      "bounds": [
+        1374.0,
+        12.0,
+        24.0,
+        24.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 460,
+      "kind": "View",
+      "name": "Auto-discover dev server",
+      "parent": 444,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        1378.0,
+        16.0,
+        16.0,
+        16.0
+      ],
+      "id": 462,
+      "kind": "Image",
+      "parent": 460
+    },
+    {
+      "bounds": [
+        1406.0,
+        12.0,
+        24.0,
+        24.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 446,
+      "kind": "View",
+      "name": "Toggle work-status panel",
+      "parent": 444,
+      "role": "button",
+      "style": {
+        "background": "#120f0eff"
+      }
+    },
+    {
+      "bounds": [
+        1410.0,
+        16.0,
+        16.0,
+        16.0
+      ],
+      "id": 448,
+      "kind": "Image",
+      "parent": 446
+    },
+    {
+      "bounds": [
+        280.0,
+        48.0,
+        1160.0,
+        852.0
+      ],
+      "id": 12,
+      "kind": "View",
+      "parent": 10
+    },
+    {
+      "bounds": [
+        280.0,
+        48.0,
+        806.0,
+        852.0
+      ],
+      "id": 14,
+      "kind": "View",
+      "parent": 12
+    },
+    {
+      "bounds": [
+        280.0,
+        48.0,
+        806.0,
+        740.0
+      ],
+      "id": 16,
+      "kind": "View",
+      "parent": 14
+    },
+    {
+      "bounds": [
+        323.0,
+        48.0,
+        720.0,
+        476.0
+      ],
+      "id": 18,
+      "kind": "View",
+      "parent": 16
+    },
+    {
+      "bounds": [
+        323.0,
+        112.0,
+        720.0,
+        49.0
+      ],
+      "id": 192,
+      "kind": "View",
+      "parent": 18
+    },
+    {
+      "bounds": [
+        858.0,
+        112.0,
+        185.0,
+        49.0
+      ],
+      "corners": [
+        12.0,
+        12.0,
+        4.0,
+        12.0
+      ],
+      "id": 194,
+      "kind": "View",
+      "parent": 192,
+      "style": {
+        "background": "#2d1c12ff"
+      }
+    },
+    {
+      "bounds": [
+        879.0,
+        125.0,
+        143.0,
+        23.0
+      ],
+      "id": 196,
+      "kind": "Text",
+      "parent": 194,
+      "text": {
+        "box": [
+          879.0,
+          128.0,
+          142.857421875,
+          17.0
+        ],
+        "color": "#e1ddd2ff",
+        "content": "Так, виправ у retry.ts.",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 23.0,
+          "size": 14.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        323.0,
+        193.0,
+        720.0,
+        32.0
+      ],
+      "id": 20,
+      "kind": "View",
+      "parent": 18
+    },
+    {
+      "bounds": [
+        323.0,
+        193.0,
+        720.0,
+        32.0
+      ],
+      "corners": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "id": 22,
+      "kind": "View",
+      "name": "Worked · Changed 1 file +12 −2 · Ran 1 command · Explored codebase",
+      "parent": 20,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        324.0,
+        202.0,
+        14.0,
+        14.0
+      ],
+      "id": 44,
+      "kind": "Image",
+      "parent": 22
+    },
+    {
+      "bounds": [
+        344.0,
+        197.0,
+        52.0,
+        24.0
+      ],
+      "id": 24,
+      "kind": "Text",
+      "parent": 22,
+      "text": {
+        "box": [
+          344.0,
+          202.0,
+          51.86767578125,
+          15.0
+        ],
+        "color": "#ebe7dcff",
+        "content": "Worked ·",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 24.0,
+          "size": 12.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        402.0,
+        197.0,
+        84.0,
+        24.0
+      ],
+      "id": 28,
+      "kind": "Text",
+      "parent": 22,
+      "text": {
+        "box": [
+          402.0,
+          202.0,
+          83.160400390625,
+          15.0
+        ],
+        "color": "#ebe7dcff",
+        "content": "Changed 1 file",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 24.0,
+          "size": 12.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        490.0,
+        197.0,
+        24.0,
+        24.0
+      ],
+      "id": 32,
+      "kind": "Text",
+      "parent": 22,
+      "text": {
+        "box": [
+          490.0,
+          202.0,
+          23.5107421875,
+          15.0
+        ],
+        "color": "#76ad4fff",
+        "content": "+12",
+        "font": {
+          "features": "tabular-nums",
+          "letterSpacing": 0.0,
+          "lineHeight": 24.0,
+          "size": 12.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        518.0,
+        197.0,
+        16.0,
+        24.0
+      ],
+      "id": 36,
+      "kind": "Text",
+      "parent": 22,
+      "text": {
+        "box": [
+          518.0,
+          202.0,
+          15.673828125,
+          15.0
+        ],
+        "color": "#da5b4aff",
+        "content": "−2",
+        "font": {
+          "features": "tabular-nums",
+          "letterSpacing": 0.0,
+          "lineHeight": 24.0,
+          "size": 12.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        540.0,
+        197.0,
+        223.0,
+        24.0
+      ],
+      "id": 40,
+      "kind": "Text",
+      "parent": 22,
+      "text": {
+        "box": [
+          540.0,
+          202.0,
+          222.42431640625,
+          15.0
+        ],
+        "color": "#949187ff",
+        "content": "· Ran 1 command · Explored codebase",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 24.0,
+          "size": 12.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        323.0,
+        229.0,
+        720.0,
+        261.0
+      ],
+      "id": 46,
+      "kind": "View",
+      "parent": 18
+    },
+    {
+      "bounds": [
+        323.0,
+        229.0,
+        720.0,
+        46.0
+      ],
+      "id": 48,
+      "kind": "Text",
+      "parent": 46,
+      "text": {
+        "box": [
+          323.0,
+          232.0,
+          696.2449340820312,
+          40.0
+        ],
+        "color": "#e1ddd2ff",
+        "content": "Готово.  тепер зупиняється, щойно запит скасовано, і пауза між повторами переривається разом з ним.",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 23.0,
+          "size": 14.0,
+          "weight": 400
+        },
+        "lines": 2,
+        "partial": true
+      }
+    },
+    {
+      "bounds": [
+        381.1136779785156,
+        234.0,
+        66.76171875,
+        15.0
+      ],
+      "corners": [
+        6.0,
+        6.0,
+        6.0,
+        6.0
+      ],
+      "id": "48.0",
+      "kind": "Text",
+      "parent": 48,
+      "style": {
+        "background": "#27262685"
+      },
+      "text": {
+        "box": [
+          381.1136779785156,
+          234.0,
+          66.76171875,
+          15.0
+        ],
+        "color": "#99b985ff",
+        "content": "withRetry",
+        "font": {
+          "family": "ui-monospace",
+          "letterSpacing": 0.0,
+          "lineHeight": 15.0,
+          "size": 12.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        323.0,
+        285.0,
+        720.0,
+        23.0
+      ],
+      "id": 58,
+      "kind": "Text",
+      "parent": 46,
+      "text": {
+        "box": [
+          323.0,
+          288.0,
+          103.78662109375,
+          17.0
+        ],
+        "color": "#ebe7dcff",
+        "content": "Змінені файли",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 23.0,
+          "size": 14.0,
+          "weight": 700
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        323.0,
+        319.0,
+        720.0,
+        52.0
+      ],
+      "id": 62,
+      "kind": "View",
+      "parent": 46,
+      "role": "list"
+    },
+    {
+      "bounds": [
+        343.0,
+        319.0,
+        700.0,
+        24.0
+      ],
+      "id": 64,
+      "kind": "View",
+      "parent": 62
+    },
+    {
+      "bounds": [
+        327.0,
+        329.0,
+        5.0,
+        5.0
+      ],
+      "corners": [
+        9999.0,
+        9999.0,
+        9999.0,
+        9999.0
+      ],
+      "id": 66,
+      "kind": "View",
+      "parent": 64,
+      "style": {
+        "background": "#e1ddd2ff"
+      }
+    },
+    {
+      "bounds": [
+        343.0,
+        319.0,
+        700.0,
+        24.0
+      ],
+      "id": 68,
+      "kind": "Text",
+      "parent": 64,
+      "text": {
+        "box": [
+          461.6875,
+          322.0,
+          557.5960693359375,
+          17.0
+        ],
+        "color": "#e1ddd2ff",
+        "content": " (+12 −2): кидаємо  далі,  слухає сигнал,  з розкидом.",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 23.0,
+          "size": 14.0,
+          "weight": 400
+        },
+        "lines": 1,
+        "partial": true
+      }
+    },
+    {
+      "bounds": [
+        343.0,
+        324.0,
+        118.6875,
+        15.0
+      ],
+      "id": "68.0",
+      "kind": "Text",
+      "parent": 68,
+      "text": {
+        "box": [
+          343.0,
+          324.0,
+          118.6875,
+          15.0
+        ],
+        "color": "#99b985ff",
+        "content": "src/api/retry.ts",
+        "font": {
+          "family": "ui-monospace",
+          "letterSpacing": 0.0,
+          "lineHeight": 15.0,
+          "size": 12.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        595.4954833984375,
+        324.0,
+        74.1796875,
+        15.0
+      ],
+      "corners": [
+        6.0,
+        6.0,
+        6.0,
+        6.0
+      ],
+      "id": "68.1",
+      "kind": "Text",
+      "parent": 68,
+      "style": {
+        "background": "#27262685"
+      },
+      "text": {
+        "box": [
+          595.4954833984375,
+          324.0,
+          74.1796875,
+          15.0
+        ],
+        "color": "#99b985ff",
+        "content": "AbortError",
+        "font": {
+          "family": "ui-monospace",
+          "letterSpacing": 0.0,
+          "lineHeight": 15.0,
+          "size": 12.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        719.9904174804688,
+        324.0,
+        37.08984375,
+        15.0
+      ],
+      "corners": [
+        6.0,
+        6.0,
+        6.0,
+        6.0
+      ],
+      "id": "68.2",
+      "kind": "Text",
+      "parent": 68,
+      "style": {
+        "background": "#27262685"
+      },
+      "text": {
+        "box": [
+          719.9904174804688,
+          324.0,
+          37.08984375,
+          15.0
+        ],
+        "color": "#99b985ff",
+        "content": "sleep",
+        "font": {
+          "family": "ui-monospace",
+          "letterSpacing": 0.0,
+          "lineHeight": 15.0,
+          "size": 12.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        876.1513671875,
+        324.0,
+        51.92578125,
+        15.0
+      ],
+      "corners": [
+        6.0,
+        6.0,
+        6.0,
+        6.0
+      ],
+      "id": "68.3",
+      "kind": "Text",
+      "parent": 68,
+      "style": {
+        "background": "#27262685"
+      },
+      "text": {
+        "box": [
+          876.1513671875,
+          324.0,
+          51.92578125,
+          15.0
+        ],
+        "color": "#99b985ff",
+        "content": "backoff",
+        "font": {
+          "family": "ui-monospace",
+          "letterSpacing": 0.0,
+          "lineHeight": 15.0,
+          "size": 12.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        343.0,
+        347.0,
+        700.0,
+        24.0
+      ],
+      "id": 94,
+      "kind": "View",
+      "parent": 62
+    },
+    {
+      "bounds": [
+        327.0,
+        357.0,
+        5.0,
+        5.0
+      ],
+      "corners": [
+        9999.0,
+        9999.0,
+        9999.0,
+        9999.0
+      ],
+      "id": 96,
+      "kind": "View",
+      "parent": 94,
+      "style": {
+        "background": "#e1ddd2ff"
+      }
+    },
+    {
+      "bounds": [
+        343.0,
+        347.0,
+        700.0,
+        24.0
+      ],
+      "id": 98,
+      "kind": "Text",
+      "parent": 94,
+      "text": {
+        "box": [
+          469.10546875,
+          350.0,
+          371.2574462890625,
+          17.0
+        ],
+        "color": "#e1ddd2ff",
+        "content": " без змін: він уже передає  у .",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 23.0,
+          "size": 14.0,
+          "weight": 400
+        },
+        "lines": 1,
+        "partial": true
+      }
+    },
+    {
+      "bounds": [
+        343.0,
+        352.0,
+        126.10546875,
+        15.0
+      ],
+      "id": "98.0",
+      "kind": "Text",
+      "parent": 98,
+      "text": {
+        "box": [
+          343.0,
+          352.0,
+          126.10546875,
+          15.0
+        ],
+        "color": "#99b985ff",
+        "content": "src/api/client.ts",
+        "font": {
+          "family": "ui-monospace",
+          "letterSpacing": 0.0,
+          "lineHeight": 15.0,
+          "size": 12.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        656.0355224609375,
+        352.0,
+        81.59765625,
+        15.0
+      ],
+      "corners": [
+        6.0,
+        6.0,
+        6.0,
+        6.0
+      ],
+      "id": "98.1",
+      "kind": "Text",
+      "parent": 98,
+      "style": {
+        "background": "#27262685"
+      },
+      "text": {
+        "box": [
+          656.0355224609375,
+          352.0,
+          81.59765625,
+          15.0
+        ],
+        "color": "#99b985ff",
+        "content": "init.signal",
+        "font": {
+          "family": "ui-monospace",
+          "letterSpacing": 0.0,
+          "lineHeight": 15.0,
+          "size": 12.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        763.9953002929688,
+        352.0,
+        66.76171875,
+        15.0
+      ],
+      "corners": [
+        6.0,
+        6.0,
+        6.0,
+        6.0
+      ],
+      "id": "98.2",
+      "kind": "Text",
+      "parent": 98,
+      "style": {
+        "background": "#27262685"
+      },
+      "text": {
+        "box": [
+          763.9953002929688,
+          352.0,
+          66.76171875,
+          15.0
+        ],
+        "color": "#99b985ff",
+        "content": "withRetry",
+        "font": {
+          "family": "ui-monospace",
+          "letterSpacing": 0.0,
+          "lineHeight": 15.0,
+          "size": 12.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        323.0,
+        381.0,
+        720.0,
+        23.0
+      ],
+      "id": 118,
+      "kind": "Text",
+      "parent": 46,
+      "text": {
+        "box": [
+          323.0,
+          384.0,
+          98.74169921875,
+          17.0
+        ],
+        "color": "#ebe7dcff",
+        "content": "Що лишилось",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 23.0,
+          "size": 14.0,
+          "weight": 700
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        323.0,
+        415.0,
+        720.0,
+        75.0
+      ],
+      "id": 122,
+      "kind": "View",
+      "parent": 46,
+      "role": "list"
+    },
+    {
+      "bounds": [
+        343.0,
+        415.0,
+        700.0,
+        47.0
+      ],
+      "id": 124,
+      "kind": "View",
+      "parent": 122
+    },
+    {
+      "bounds": [
+        327.0,
+        425.0,
+        5.0,
+        5.0
+      ],
+      "corners": [
+        9999.0,
+        9999.0,
+        9999.0,
+        9999.0
+      ],
+      "id": 126,
+      "kind": "View",
+      "parent": 124,
+      "style": {
+        "background": "#e1ddd2ff"
+      }
+    },
+    {
+      "bounds": [
+        343.0,
+        415.0,
+        700.0,
+        47.0
+      ],
+      "id": 128,
+      "kind": "Text",
+      "parent": 124,
+      "text": {
+        "box": [
+          343.0,
+          418.0,
+          671.158203125,
+          40.0
+        ],
+        "color": "#e1ddd2ff",
+        "content": "Тест на скасування я не додав:  працює на справжніх таймерах, і перевести його на  краще окремою правкою.",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 23.0,
+          "size": 14.0,
+          "weight": 400
+        },
+        "lines": 2,
+        "partial": true
+      }
+    },
+    {
+      "bounds": [
+        556.6435546875,
+        420.0,
+        96.43359375,
+        15.0
+      ],
+      "id": "128.0",
+      "kind": "Text",
+      "parent": 128,
+      "text": {
+        "box": [
+          556.6435546875,
+          420.0,
+          96.43359375,
+          15.0
+        ],
+        "color": "#99b985ff",
+        "content": "retry.test.ts",
+        "font": {
+          "family": "ui-monospace",
+          "letterSpacing": 0.0,
+          "lineHeight": 15.0,
+          "size": 12.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        343.0,
+        443.0,
+        133.5234375,
+        15.0
+      ],
+      "corners": [
+        6.0,
+        6.0,
+        6.0,
+        6.0
+      ],
+      "id": "128.1",
+      "kind": "Text",
+      "parent": 128,
+      "style": {
+        "background": "#27262685"
+      },
+      "text": {
+        "box": [
+          343.0,
+          443.0,
+          133.5234375,
+          15.0
+        ],
+        "color": "#99b985ff",
+        "content": "vi.useFakeTimers()",
+        "font": {
+          "family": "ui-monospace",
+          "letterSpacing": 0.0,
+          "lineHeight": 15.0,
+          "size": 12.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        343.0,
+        466.0,
+        700.0,
+        24.0
+      ],
+      "id": 144,
+      "kind": "View",
+      "parent": 122
+    },
+    {
+      "bounds": [
+        327.0,
+        476.0,
+        5.0,
+        5.0
+      ],
+      "corners": [
+        9999.0,
+        9999.0,
+        9999.0,
+        9999.0
+      ],
+      "id": 146,
+      "kind": "View",
+      "parent": 144,
+      "style": {
+        "background": "#e1ddd2ff"
+      }
+    },
+    {
+      "bounds": [
+        343.0,
+        466.0,
+        700.0,
+        24.0
+      ],
+      "id": 148,
+      "kind": "Text",
+      "parent": 144,
+      "text": {
+        "box": [
+          465.46954345703125,
+          469.0,
+          344.306640625,
+          17.0
+        ],
+        "color": "#e1ddd2ff",
+        "content": " показує тільки , тож у PR піде одна зміна.",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 23.0,
+          "size": 14.0,
+          "weight": 400
+        },
+        "lines": 1,
+        "partial": true
+      }
+    },
+    {
+      "bounds": [
+        348.6000061035156,
+        471.0,
+        111.26953125,
+        15.0
+      ],
+      "corners": [
+        6.0,
+        6.0,
+        6.0,
+        6.0
+      ],
+      "id": "148.0",
+      "kind": "Text",
+      "parent": 148,
+      "style": {
+        "background": "#27262685"
+      },
+      "text": {
+        "box": [
+          348.6000061035156,
+          471.0,
+          111.26953125,
+          15.0
+        ],
+        "color": "#99b985ff",
+        "content": "git diff --stat",
+        "font": {
+          "family": "ui-monospace",
+          "letterSpacing": 0.0,
+          "lineHeight": 15.0,
+          "size": 12.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        571.4402465820312,
+        471.0,
+        59.34375,
+        15.0
+      ],
+      "id": "148.1",
+      "kind": "Text",
+      "parent": 148,
+      "text": {
+        "box": [
+          571.4402465820312,
+          471.0,
+          59.34375,
+          15.0
+        ],
+        "color": "#99b985ff",
+        "content": "retry.ts",
+        "font": {
+          "family": "ui-monospace",
+          "letterSpacing": 0.0,
+          "lineHeight": 15.0,
+          "size": 12.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        323.0,
+        506.0,
+        720.0,
+        18.0
+      ],
+      "id": 162,
+      "kind": "View",
+      "parent": 18
+    },
+    {
+      "bounds": [
+        323.0,
+        506.0,
+        720.0,
+        18.0
+      ],
+      "id": 164,
+      "kind": "View",
+      "parent": 162
+    },
+    {
+      "bounds": [
+        323.0,
+        508.0,
+        13.0,
+        13.0
+      ],
+      "id": 190,
+      "kind": "Image",
+      "parent": 164
+    },
+    {
+      "bounds": [
+        342.0,
+        506.0,
+        177.0,
+        18.0
+      ],
+      "id": 166,
+      "kind": "Text",
+      "parent": 164,
+      "text": {
+        "box": [
+          342.0,
+          508.0,
+          176.69677734375,
+          15.0
+        ],
+        "color": "#9a978dff",
+        "content": "Fixture stream, seeding speed",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 18.0,
+          "size": 12.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        523.0,
+        506.0,
+        49.0,
+        18.0
+      ],
+      "id": 170,
+      "kind": "Text",
+      "parent": 164,
+      "style": {
+        "opacity": 0.6000000238418579
+      },
+      "text": {
+        "box": [
+          523.0,
+          508.0,
+          48.046875,
+          15.0
+        ],
+        "color": "#9a978dff",
+        "content": "/ default",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 18.0,
+          "size": 12.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        578.0,
+        506.0,
+        4.0,
+        18.0
+      ],
+      "id": 174,
+      "kind": "Text",
+      "parent": 164,
+      "style": {
+        "opacity": 0.6000000238418579
+      },
+      "text": {
+        "box": [
+          578.0,
+          508.0,
+          3.67431640625,
+          15.0
+        ],
+        "color": "#9a978dff",
+        "content": "·",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 18.0,
+          "size": 12.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        588.0,
+        506.0,
+        29.0,
+        18.0
+      ],
+      "id": 178,
+      "kind": "Text",
+      "parent": 164,
+      "text": {
+        "box": [
+          588.0,
+          508.0,
+          28.717041015625,
+          15.0
+        ],
+        "color": "#9a978dff",
+        "content": "build",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 18.0,
+          "size": 12.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        623.0,
+        506.0,
+        4.0,
+        18.0
+      ],
+      "id": 182,
+      "kind": "Text",
+      "parent": 164,
+      "style": {
+        "opacity": 0.6000000238418579
+      },
+      "text": {
+        "box": [
+          623.0,
+          508.0,
+          3.67431640625,
+          15.0
+        ],
+        "color": "#9a978dff",
+        "content": "·",
+        "font": {
+          "features": "tabular-nums",
+          "letterSpacing": 0.0,
+          "lineHeight": 18.0,
+          "size": 12.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        633.0,
+        506.0,
+        26.0,
+        18.0
+      ],
+      "id": 186,
+      "kind": "Text",
+      "parent": 164,
+      "text": {
+        "box": [
+          633.0,
+          508.0,
+          25.8544921875,
+          15.0
+        ],
+        "color": "#9a978dff",
+        "content": "0.2s",
+        "font": {
+          "features": "tabular-nums",
+          "letterSpacing": 0.0,
+          "lineHeight": 18.0,
+          "size": 12.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        280.0,
+        788.0,
+        806.0,
+        112.0
+      ],
+      "id": 200,
+      "kind": "View",
+      "parent": 14
+    },
+    {
+      "bounds": [
+        323.0,
+        788.0,
+        720.0,
+        96.0
+      ],
+      "corners": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "id": 202,
+      "kind": "View",
+      "parent": 200,
+      "style": {
+        "background": "#161312ff"
+      }
+    },
+    {
+      "bounds": [
+        335.0,
+        788.0,
+        696.0,
+        1.0
+      ],
+      "id": 258,
+      "kind": "View",
+      "parent": 202,
+      "style": {
+        "background": "#ffffff0a"
+      }
+    },
+    {
+      "bounds": [
+        323.0,
+        788.0,
+        721.0,
+        97.0
+      ],
+      "corners": [
+        12.5,
+        12.5,
+        12.5,
+        12.5
+      ],
+      "id": 260,
+      "kind": "View",
+      "parent": 202
+    },
+    {
+      "bounds": [
+        323.0,
+        788.0,
+        720.0,
+        96.0
+      ],
+      "corners": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "id": 262,
+      "kind": "View",
+      "parent": 202
+    },
+    {
+      "bounds": [
+        323.0,
+        788.0,
+        720.0,
+        52.0
+      ],
+      "id": 204,
+      "kind": "View",
+      "parent": 202,
+      "testID": "chat-input"
+    },
+    {
+      "bounds": [
+        335.0,
+        804.0,
+        708.0,
+        21.0
+      ],
+      "id": 206,
+      "kind": "Input",
+      "name": "Plan, build, or ask. @ to mention, $ for skills, / for commands",
+      "parent": 204,
+      "role": "textbox"
+    },
+    {
+      "bounds": [
+        323.0,
+        840.0,
+        720.0,
+        44.0
+      ],
+      "id": 208,
+      "kind": "View",
+      "parent": 202
+    },
+    {
+      "bounds": [
+        333.0,
+        850.0,
+        24.0,
+        24.0
+      ],
+      "id": 242,
+      "kind": "View",
+      "name": "Add attachment",
+      "parent": 208,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        337.0,
+        854.0,
+        16.0,
+        16.0
+      ],
+      "id": 244,
+      "kind": "Image",
+      "parent": 242
+    },
+    {
+      "bounds": [
+        363.0,
+        850.0,
+        24.0,
+        24.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 246,
+      "kind": "View",
+      "name": "Permissions: ask every time",
+      "parent": 208,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        367.0,
+        854.0,
+        16.0,
+        16.0
+      ],
+      "id": 248,
+      "kind": "Image",
+      "parent": 246
+    },
+    {
+      "bounds": [
+        393.0,
+        850.0,
+        24.0,
+        24.0
+      ],
+      "id": 250,
+      "kind": "View",
+      "name": "Start a goal with the next message",
+      "parent": 208,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        397.0,
+        854.0,
+        16.0,
+        16.0
+      ],
+      "id": 252,
+      "kind": "Image",
+      "parent": 250
+    },
+    {
+      "bounds": [
+        417.0,
+        862.0,
+        230.0,
+        0.0
+      ],
+      "id": 210,
+      "kind": "View",
+      "parent": 208
+    },
+    {
+      "bounds": [
+        647.0,
+        846.0,
+        181.0,
+        32.0
+      ],
+      "id": 212,
+      "kind": "View",
+      "name": "Fixture stream, seeding speed",
+      "parent": 208,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        647.0,
+        853.0,
+        181.0,
+        18.0
+      ],
+      "id": 214,
+      "kind": "Text",
+      "parent": 212,
+      "text": {
+        "box": [
+          647.0,
+          855.0,
+          180.84869384765625,
+          15.0
+        ],
+        "color": "#ebe7dcff",
+        "content": "Fixture stream, seeding speed",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 18.0,
+          "size": 12.5,
+          "weight": 500
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        834.0,
+        846.0,
+        52.0,
+        32.0
+      ],
+      "id": 218,
+      "kind": "View",
+      "name": "Thinking: Default",
+      "parent": 208,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        834.0,
+        853.0,
+        4.0,
+        18.0
+      ],
+      "id": 220,
+      "kind": "Text",
+      "parent": 218,
+      "text": {
+        "box": [
+          834.0,
+          855.0,
+          3.77197265625,
+          15.0
+        ],
+        "color": "#99988e99",
+        "content": "/",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 18.0,
+          "size": 12.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        842.0,
+        853.0,
+        44.0,
+        18.0
+      ],
+      "id": 224,
+      "kind": "Text",
+      "parent": 218,
+      "text": {
+        "box": [
+          842.0,
+          855.0,
+          43.31170654296875,
+          15.0
+        ],
+        "color": "#9a978dff",
+        "content": "Default",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 18.0,
+          "size": 12.5,
+          "weight": 500
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        902.0,
+        846.0,
+        53.0,
+        32.0
+      ],
+      "id": 228,
+      "kind": "View",
+      "name": "Build",
+      "parent": 208,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        902.0,
+        854.0,
+        16.0,
+        16.0
+      ],
+      "id": 234,
+      "kind": "Image",
+      "parent": 228
+    },
+    {
+      "bounds": [
+        924.0,
+        853.0,
+        31.0,
+        18.0
+      ],
+      "id": 230,
+      "kind": "Text",
+      "parent": 228,
+      "text": {
+        "box": [
+          924.0,
+          855.0,
+          30.08331298828125,
+          15.0
+        ],
+        "color": "#ebe7dcff",
+        "content": "Build",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 18.0,
+          "size": 12.5,
+          "weight": 500
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        975.0,
+        850.0,
+        24.0,
+        24.0
+      ],
+      "id": 254,
+      "kind": "View",
+      "name": "Start dictation",
+      "parent": 208,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        979.0,
+        854.0,
+        16.0,
+        16.0
+      ],
+      "id": 256,
+      "kind": "Image",
+      "parent": 254
+    },
+    {
+      "bounds": [
+        1007.0,
+        848.0,
+        28.0,
+        28.0
+      ],
+      "id": 236,
+      "kind": "View",
+      "name": "Send message",
+      "parent": 208,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        1007.0,
+        848.0,
+        28.0,
+        28.0
+      ],
+      "corners": [
+        9999.0,
+        9999.0,
+        9999.0,
+        9999.0
+      ],
+      "id": 238,
+      "kind": "View",
+      "parent": 236,
+      "style": {
+        "background": "#292624ff"
+      }
+    },
+    {
+      "bounds": [
+        1013.0,
+        854.0,
+        16.0,
+        16.0
+      ],
+      "id": 240,
+      "kind": "Image",
+      "parent": 238
+    },
+    {
+      "bounds": [
+        1086.0,
+        48.0,
+        354.0,
+        852.0
+      ],
+      "id": 264,
+      "kind": "View",
+      "parent": 12
+    },
+    {
+      "bounds": [
+        1086.0,
+        48.0,
+        310.0,
+        852.0
+      ],
+      "id": 266,
+      "kind": "View",
+      "parent": 264
+    },
+    {
+      "bounds": [
+        1090.0,
+        48.0,
+        300.0,
+        296.0
+      ],
+      "corners": [
+        10.0,
+        10.0,
+        10.0,
+        10.0
+      ],
+      "id": 268,
+      "kind": "View",
+      "name": "Work status",
+      "parent": 266,
+      "role": "region",
+      "style": {
+        "background": "#0e0c0bff"
+      }
+    },
+    {
+      "bounds": [
+        1090.0,
+        48.0,
+        300.0,
+        296.0
+      ],
+      "corners": [
+        10.0,
+        10.0,
+        10.0,
+        10.0
+      ],
+      "id": 270,
+      "kind": "View",
+      "parent": 268
+    },
+    {
+      "bounds": [
+        1098.0,
+        56.0,
+        284.0,
+        24.0
+      ],
+      "id": 272,
+      "kind": "View",
+      "parent": 268
+    },
+    {
+      "bounds": [
+        1102.0,
+        62.0,
+        13.0,
+        13.0
+      ],
+      "id": 282,
+      "kind": "Image",
+      "parent": 272
+    },
+    {
+      "bounds": [
+        1123.0,
+        58.0,
+        231.0,
+        20.0
+      ],
+      "id": 274,
+      "kind": "Text",
+      "name": "Session",
+      "parent": 272,
+      "role": "heading",
+      "text": {
+        "box": [
+          1123.0,
+          60.0,
+          48.2899169921875,
+          16.0
+        ],
+        "color": "#ebe7dcff",
+        "content": "Session",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 19.5,
+          "size": 13.0,
+          "weight": 500
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        1361.0,
+        56.0,
+        21.0,
+        24.0
+      ],
+      "corners": [
+        4.0,
+        4.0,
+        4.0,
+        4.0
+      ],
+      "id": 284,
+      "kind": "View",
+      "name": "Choose sections",
+      "parent": 272,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        1365.0,
+        62.0,
+        13.0,
+        13.0
+      ],
+      "id": 286,
+      "kind": "Image",
+      "parent": 284
+    },
+    {
+      "bounds": [
+        1098.0,
+        82.0,
+        284.0,
+        64.0
+      ],
+      "id": 288,
+      "kind": "View",
+      "parent": 268
+    },
+    {
+      "bounds": [
+        1098.0,
+        82.0,
+        284.0,
+        26.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 294,
+      "kind": "View",
+      "name": "Open context panel",
+      "parent": 288,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        1102.0,
+        89.0,
+        13.0,
+        13.0
+      ],
+      "id": 300,
+      "kind": "Image",
+      "parent": 294
+    },
+    {
+      "bounds": [
+        1123.0,
+        85.0,
+        223.0,
+        20.0
+      ],
+      "clips": true,
+      "id": 296,
+      "kind": "Text",
+      "parent": 294,
+      "text": {
+        "box": [
+          1123.0,
+          87.0,
+          47.37890625,
+          16.0
+        ],
+        "color": "#9a978dff",
+        "content": "Context",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 19.5,
+          "size": 13.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        1346.0,
+        85.0,
+        32.0,
+        20.0
+      ],
+      "id": 302,
+      "kind": "Text",
+      "parent": 294,
+      "text": {
+        "box": [
+          1346.0,
+          87.0,
+          31.96044921875,
+          16.0
+        ],
+        "color": "#ebe7dcff",
+        "content": "0.1%",
+        "font": {
+          "features": "tabular-nums",
+          "letterSpacing": 0.0,
+          "lineHeight": 19.5,
+          "size": 13.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        1102.0,
+        111.0,
+        276.0,
+        4.0
+      ],
+      "clips": true,
+      "corners": [
+        9999.0,
+        9999.0,
+        9999.0,
+        9999.0
+      ],
+      "id": 290,
+      "kind": "View",
+      "parent": 288,
+      "style": {
+        "background": "#eaeadc24"
+      }
+    },
+    {
+      "bounds": [
+        1102.0,
+        111.0,
+        4.0,
+        4.0
+      ],
+      "corners": [
+        9999.0,
+        9999.0,
+        9999.0,
+        9999.0
+      ],
+      "id": 292,
+      "kind": "View",
+      "parent": 290,
+      "style": {
+        "background": "#9a978dff"
+      }
+    },
+    {
+      "bounds": [
+        1098.0,
+        120.0,
+        284.0,
+        26.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 306,
+      "kind": "View",
+      "parent": 288
+    },
+    {
+      "bounds": [
+        1102.0,
+        127.0,
+        13.0,
+        13.0
+      ],
+      "id": 312,
+      "kind": "Image",
+      "parent": 306
+    },
+    {
+      "bounds": [
+        1123.0,
+        123.0,
+        223.0,
+        20.0
+      ],
+      "clips": true,
+      "id": 308,
+      "kind": "Text",
+      "parent": 306,
+      "text": {
+        "box": [
+          1123.0,
+          125.0,
+          84.2080078125,
+          16.0
+        ],
+        "color": "#9a978dff",
+        "content": "Prompt cache",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 19.5,
+          "size": 13.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        1346.0,
+        123.0,
+        32.0,
+        20.0
+      ],
+      "id": 314,
+      "kind": "Text",
+      "parent": 306,
+      "text": {
+        "box": [
+          1346.0,
+          125.0,
+          31.96044921875,
+          16.0
+        ],
+        "color": "#ebe7dcff",
+        "content": "0.0%",
+        "font": {
+          "features": "tabular-nums",
+          "letterSpacing": 0.0,
+          "lineHeight": 19.5,
+          "size": 13.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        1098.0,
+        166.0,
+        284.0,
+        78.0
+      ],
+      "id": 318,
+      "kind": "View",
+      "parent": 268
+    },
+    {
+      "bounds": [
+        1098.0,
+        166.0,
+        284.0,
+        24.0
+      ],
+      "id": 346,
+      "kind": "View",
+      "parent": 318
+    },
+    {
+      "bounds": [
+        1102.0,
+        172.0,
+        13.0,
+        13.0
+      ],
+      "id": 352,
+      "kind": "Image",
+      "parent": 346
+    },
+    {
+      "bounds": [
+        1123.0,
+        168.0,
+        183.0,
+        20.0
+      ],
+      "id": 348,
+      "kind": "Text",
+      "name": "Project",
+      "parent": 346,
+      "role": "heading",
+      "text": {
+        "box": [
+          1123.0,
+          170.0,
+          44.0750732421875,
+          16.0
+        ],
+        "color": "#ebe7dcff",
+        "content": "Project",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 19.5,
+          "size": 13.0,
+          "weight": 500
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        1314.0,
+        168.0,
+        64.0,
+        20.0
+      ],
+      "id": 354,
+      "kind": "Text",
+      "parent": 346,
+      "text": {
+        "box": [
+          1314.0,
+          170.0,
+          63.9716796875,
+          16.0
+        ],
+        "color": "#ebe7dcff",
+        "content": "relay-desk",
+        "font": {
+          "features": "tabular-nums",
+          "letterSpacing": 0.0,
+          "lineHeight": 19.5,
+          "size": 13.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        1098.0,
+        192.0,
+        284.0,
+        52.0
+      ],
+      "id": 320,
+      "kind": "View",
+      "parent": 318
+    },
+    {
+      "bounds": [
+        1098.0,
+        192.0,
+        284.0,
+        26.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 322,
+      "kind": "View",
+      "name": "Open Git panel",
+      "parent": 320,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        1102.0,
+        199.0,
+        13.0,
+        13.0
+      ],
+      "id": 328,
+      "kind": "Image",
+      "parent": 322
+    },
+    {
+      "bounds": [
+        1123.0,
+        195.0,
+        255.0,
+        20.0
+      ],
+      "clips": true,
+      "id": 324,
+      "kind": "Text",
+      "parent": 322,
+      "text": {
+        "box": [
+          1123.0,
+          197.0,
+          28.97705078125,
+          16.0
+        ],
+        "color": "#9a978dff",
+        "content": "main",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 19.5,
+          "size": 13.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        1098.0,
+        218.0,
+        284.0,
+        26.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 330,
+      "kind": "View",
+      "name": "Open changes",
+      "parent": 320,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        1102.0,
+        225.0,
+        13.0,
+        13.0
+      ],
+      "id": 336,
+      "kind": "Image",
+      "parent": 330
+    },
+    {
+      "bounds": [
+        1123.0,
+        221.0,
+        209.0,
+        20.0
+      ],
+      "clips": true,
+      "id": 332,
+      "kind": "Text",
+      "parent": 330,
+      "text": {
+        "box": [
+          1123.0,
+          223.0,
+          83.92236328125,
+          16.0
+        ],
+        "color": "#9a978dff",
+        "content": "1 file changed",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 19.5,
+          "size": 13.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        1332.0,
+        221.0,
+        25.0,
+        20.0
+      ],
+      "id": 338,
+      "kind": "Text",
+      "parent": 330,
+      "text": {
+        "box": [
+          1332.0,
+          223.0,
+          24.3369140625,
+          16.0
+        ],
+        "color": "#76ad4fff",
+        "content": "+12",
+        "font": {
+          "features": "tabular-nums",
+          "letterSpacing": 0.0,
+          "lineHeight": 19.5,
+          "size": 13.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        1361.0,
+        221.0,
+        17.0,
+        20.0
+      ],
+      "id": 342,
+      "kind": "Text",
+      "parent": 330,
+      "text": {
+        "box": [
+          1361.0,
+          223.0,
+          16.224609375,
+          16.0
+        ],
+        "color": "#da5b4aff",
+        "content": "−2",
+        "font": {
+          "features": "tabular-nums",
+          "letterSpacing": 0.0,
+          "lineHeight": 19.5,
+          "size": 13.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        1098.0,
+        264.0,
+        284.0,
+        24.0
+      ],
+      "id": 358,
+      "kind": "View",
+      "parent": 268
+    },
+    {
+      "bounds": [
+        1098.0,
+        264.0,
+        284.0,
+        24.0
+      ],
+      "id": 360,
+      "kind": "View",
+      "parent": 358
+    },
+    {
+      "bounds": [
+        1098.0,
+        266.0,
+        284.0,
+        20.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 362,
+      "kind": "View",
+      "name": "Context sources",
+      "parent": 360,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        1102.0,
+        270.0,
+        13.0,
+        13.0
+      ],
+      "id": 372,
+      "kind": "Image",
+      "parent": 362
+    },
+    {
+      "bounds": [
+        1123.0,
+        266.0,
+        213.0,
+        20.0
+      ],
+      "id": 364,
+      "kind": "Text",
+      "parent": 362,
+      "text": {
+        "box": [
+          1123.0,
+          268.0,
+          101.07080078125,
+          16.0
+        ],
+        "color": "#ebe7dcff",
+        "content": "Context sources",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 19.5,
+          "size": 13.0,
+          "weight": 500
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        1336.0,
+        266.0,
+        42.0,
+        20.0
+      ],
+      "id": 368,
+      "kind": "Text",
+      "parent": 362,
+      "text": {
+        "box": [
+          1336.0,
+          268.0,
+          41.69140625,
+          16.0
+        ],
+        "color": "#ebe7dcff",
+        "content": "4 skills",
+        "font": {
+          "features": "tabular-nums",
+          "letterSpacing": 0.0,
+          "lineHeight": 19.5,
+          "size": 13.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        1098.0,
+        310.0,
+        284.0,
+        24.0
+      ],
+      "id": 374,
+      "kind": "View",
+      "parent": 268
+    },
+    {
+      "bounds": [
+        1098.0,
+        310.0,
+        284.0,
+        24.0
+      ],
+      "id": 376,
+      "kind": "View",
+      "parent": 374
+    },
+    {
+      "bounds": [
+        1098.0,
+        312.0,
+        284.0,
+        20.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 378,
+      "kind": "View",
+      "name": "Turn stats",
+      "parent": 376,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        1102.0,
+        316.0,
+        13.0,
+        13.0
+      ],
+      "id": 388,
+      "kind": "Image",
+      "parent": 378
+    },
+    {
+      "bounds": [
+        1123.0,
+        312.0,
+        228.0,
+        20.0
+      ],
+      "id": 380,
+      "kind": "Text",
+      "parent": 378,
+      "text": {
+        "box": [
+          1123.0,
+          314.0,
+          62.163818359375,
+          16.0
+        ],
+        "color": "#ebe7dcff",
+        "content": "Turn stats",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 19.5,
+          "size": 13.0,
+          "weight": 500
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        1351.0,
+        312.0,
+        27.0,
+        20.0
+      ],
+      "id": 384,
+      "kind": "Text",
+      "parent": 378,
+      "text": {
+        "box": [
+          1351.0,
+          314.0,
+          26.736328125,
+          16.0
+        ],
+        "color": "#ebe7dcff",
+        "content": "0.2s",
+        "font": {
+          "features": "tabular-nums",
+          "letterSpacing": 0.0,
+          "lineHeight": 19.5,
+          "size": 13.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        1396.0,
+        48.0,
+        44.0,
+        852.0
+      ],
+      "id": 390,
+      "kind": "View",
+      "name": "Panel surfaces",
+      "parent": 264,
+      "role": "navigation"
+    },
+    {
+      "bounds": [
+        1404.0,
+        56.0,
+        28.0,
+        28.0
+      ],
+      "id": 404,
+      "kind": "View",
+      "parent": 390
+    },
+    {
+      "bounds": [
+        1404.0,
+        56.0,
+        28.0,
+        28.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 406,
+      "kind": "View",
+      "name": "Context",
+      "parent": 404,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        1410.0,
+        62.0,
+        17.0,
+        17.0
+      ],
+      "id": 408,
+      "kind": "Image",
+      "parent": 406
+    },
+    {
+      "bounds": [
+        1404.0,
+        106.0,
+        28.0,
+        64.0
+      ],
+      "id": 410,
+      "kind": "View",
+      "parent": 390
+    },
+    {
+      "bounds": [
+        1404.0,
+        106.0,
+        28.0,
+        28.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 412,
+      "kind": "View",
+      "name": "Git",
+      "parent": 410,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        1410.0,
+        112.0,
+        17.0,
+        17.0
+      ],
+      "id": 414,
+      "kind": "Image",
+      "parent": 412
+    },
+    {
+      "bounds": [
+        1404.0,
+        142.0,
+        28.0,
+        28.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 416,
+      "kind": "View",
+      "name": "Walkthrough",
+      "parent": 410,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        1410.0,
+        148.0,
+        17.0,
+        17.0
+      ],
+      "id": 418,
+      "kind": "Image",
+      "parent": 416
+    },
+    {
+      "bounds": [
+        1404.0,
+        192.0,
+        28.0,
+        100.0
+      ],
+      "id": 420,
+      "kind": "View",
+      "parent": 390
+    },
+    {
+      "bounds": [
+        1404.0,
+        192.0,
+        28.0,
+        28.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 422,
+      "kind": "View",
+      "name": "Files",
+      "parent": 420,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        1410.0,
+        198.0,
+        17.0,
+        17.0
+      ],
+      "id": 424,
+      "kind": "Image",
+      "parent": 422
+    },
+    {
+      "bounds": [
+        1404.0,
+        228.0,
+        28.0,
+        28.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 426,
+      "kind": "View",
+      "name": "Terminal",
+      "parent": 420,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        1410.0,
+        234.0,
+        17.0,
+        17.0
+      ],
+      "id": 428,
+      "kind": "Image",
+      "parent": 426
+    },
+    {
+      "bounds": [
+        1404.0,
+        264.0,
+        28.0,
+        28.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 430,
+      "kind": "View",
+      "name": "Browser",
+      "parent": 420,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        1410.0,
+        270.0,
+        17.0,
+        17.0
+      ],
+      "id": 432,
+      "kind": "Image",
+      "parent": 430
+    },
+    {
+      "bounds": [
+        1404.0,
+        314.0,
+        28.0,
+        64.0
+      ],
+      "id": 434,
+      "kind": "View",
+      "parent": 390
+    },
+    {
+      "bounds": [
+        1404.0,
+        314.0,
+        28.0,
+        28.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 436,
+      "kind": "View",
+      "name": "Project knowledge",
+      "parent": 434,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        1410.0,
+        320.0,
+        17.0,
+        17.0
+      ],
+      "id": 438,
+      "kind": "Image",
+      "parent": 436
+    },
+    {
+      "bounds": [
+        1404.0,
+        350.0,
+        28.0,
+        28.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 440,
+      "kind": "View",
+      "name": "Workflows",
+      "parent": 434,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        1410.0,
+        356.0,
+        17.0,
+        17.0
+      ],
+      "id": 442,
+      "kind": "Image",
+      "parent": 440
+    },
+    {
+      "bounds": [
+        1418.0,
+        378.0,
+        0.0,
+        450.0
+      ],
+      "id": 392,
+      "kind": "View",
+      "parent": 390
+    },
+    {
+      "bounds": [
+        1404.0,
+        828.0,
+        28.0,
+        64.0
+      ],
+      "id": 394,
+      "kind": "View",
+      "parent": 390
+    },
+    {
+      "bounds": [
+        1404.0,
+        828.0,
+        28.0,
+        28.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 396,
+      "kind": "View",
+      "name": "Open the panel in its own window",
+      "parent": 394,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        1410.0,
+        834.0,
+        17.0,
+        17.0
+      ],
+      "id": 398,
+      "kind": "Image",
+      "parent": 396
+    },
+    {
+      "bounds": [
+        1404.0,
+        864.0,
+        28.0,
+        28.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 400,
+      "kind": "View",
+      "name": "Configure panels",
+      "parent": 394,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        1410.0,
+        870.0,
+        17.0,
+        17.0
+      ],
+      "id": 402,
+      "kind": "Image",
+      "parent": 400
+    }
+  ],
+  "scheme": "dark",
+  "source": "nsh",
+  "unit": "chat",
+  "viewport": {
+    "dpr": 2,
+    "height": 900.0,
+    "width": 1440.0
+  }
+}

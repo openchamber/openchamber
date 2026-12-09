@@ -1,0 +1,24 @@
+navigation "Panel surfaces" [ContextPanelRail ContextPanelRail.tsx]: missing in NSH (reference at 1396,48, 44×852)
+text "OpenChamber settings window." [SettingsWindow SettingsWindow.tsx]: missing in NSH (reference at 119,69.5, 230.69×18)
+heading "General" [SettingsPageLayout SettingsPageLayout.tsx]: missing in NSH (reference at 469,98.5, 1×1)
+text "OpenChamber Tools" [SettingsSection SettingsSection.tsx]: middle y +1.96 px
+text "General" [SettingsPageLayout SettingsPageLayout.tsx]: missing in NSH (reference at 469,101.5, 56.34×18)
+text "Create and steer sessions and worktrees…" [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.52 px
+text "Fan large tasks out to many agents in t…" [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.52 px
+text "OpenChamber shortens a long lead conver…" [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.52 px
+text "Create and run scheduled tasks." [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.52 px
+text "Session" [DraftKindToggle DraftKindToggle.tsx]: x -2.91 px
+text "/" [DraftKindToggle DraftKindToggle.tsx]: x -3.64 px
+text "Lead" [DraftKindToggle DraftKindToggle.tsx via TooltipTrigger]: x -2.66 px
+text "A lead runs a whole direction of work: …" [DraftKindToggle DraftKindToggle.tsx]: missing in NSH (reference at 940.91,421.5, 803.11×16)
+text "Open, read and click through pages in t…" [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.52 px
+text "Browser provider" [ToolOption OpenChamberToolsSettings.tsx]: middle y +1.52 px
+text "Fixture stream, seeding speed" [ModelControls ModelControls.tsx]: x -3.3 px
+text "/" [ModelControls ModelControls.tsx]: x -3.14 px
+text "Default" [ModelControls ModelControls.tsx]: x -2.92 px
+text "Let the agent list this folder's termin…" [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.52 px
+text "Let the agent run this project's action…" [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.52 px
+text "Let agents show charts, tables, diagram…" [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.33 px
+text "Let agents generate and edit images wit…" [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.33 px
+text "Let agents ask you for an API key, toke…" [ToolRow OpenChamberToolsSettings.tsx]: middle y +1.33 px
+23 hints; matched 38 of 40 controls and 70 of 73 texts

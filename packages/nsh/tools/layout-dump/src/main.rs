@@ -5,10 +5,15 @@
 //! widths, and the boxes that follow from them, are the real window's; on
 //! other systems the headless engine's approximate widths stand in.
 //!
-//!   layout-dump <bytecode> <unit> [--scheme light|dark] [--width 1280] [--height 800]
+//!   layout-dump <bytecode> <unit> [--scheme light|dark] [--width 1280] [--height 800] [--oc]
+//!
+//! `--oc` writes the reference stand's tree format instead (src/oc.rs), for
+//! `node scripts/reference/ref.mjs compare`.
 //!
 //! `<bytecode>` is the harness as `nsh build harness/Harness.tsx` compiles it;
 //! scripts/layout-dump.sh builds both and runs this. The JSON goes to stdout.
+
+mod oc;
 
 use std::{env, fs, path::PathBuf, process::ExitCode};
 
@@ -22,6 +27,7 @@ struct Args {
     dark: bool,
     width: f32,
     height: f32,
+    oc: bool,
 }
 
 fn main() -> ExitCode {
@@ -41,6 +47,7 @@ fn parse() -> Result<Args, String> {
     let mut positional = Vec::new();
     let mut scheme = "light".to_owned();
     let (mut width, mut height) = (1280.0, 800.0);
+    let mut oc = false;
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or_else(|| format!("{name} needs a value"));
@@ -48,6 +55,7 @@ fn parse() -> Result<Args, String> {
             "--scheme" => scheme = value("--scheme")?,
             "--width" => width = value("--width")?.parse().map_err(|_| "--width takes a number")?,
             "--height" => height = value("--height")?.parse().map_err(|_| "--height takes a number")?,
+            "--oc" => oc = true,
             _ => positional.push(arg),
         }
     }
@@ -56,7 +64,7 @@ fn parse() -> Result<Args, String> {
     if scheme != "light" && scheme != "dark" {
         return Err(format!("--scheme is light or dark, not {scheme}"));
     }
-    Ok(Args { bytecode: bytecode.into(), unit, dark: scheme == "dark", width, height })
+    Ok(Args { bytecode: bytecode.into(), unit, dark: scheme == "dark", width, height, oc })
 }
 
 fn run() -> Result<String, String> {
@@ -82,6 +90,12 @@ fn run() -> Result<String, String> {
     let mut app = start(config).map_err(|e| format!("the engine did not start: {e}"))?;
     app.settle();
     let screen = app.screen();
+    if args.oc {
+        let mut tree = oc::tree(screen, &engine(), args.width, args.height);
+        tree["unit"] = json!(args.unit);
+        tree["scheme"] = json!(if args.dark { "dark" } else { "light" });
+        return serde_json::to_string_pretty(&tree).map_err(|e| e.to_string());
+    }
     let nodes: Vec<Value> = screen.layout_nodes().iter().map(|node| describe(screen, node)).collect();
     let dump = json!({
         "source": "nsh",
@@ -91,6 +105,16 @@ fn run() -> Result<String, String> {
         "nodes": nodes,
     });
     serde_json::to_string_pretty(&dump).map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn engine() -> nsh_platform_macos::CoreTextEngine {
+    nsh_platform_macos::CoreTextEngine::default()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn engine() -> nsh_core::ApproxTextEngine {
+    nsh_core::ApproxTextEngine::default()
 }
 
 #[cfg(target_os = "macos")]
