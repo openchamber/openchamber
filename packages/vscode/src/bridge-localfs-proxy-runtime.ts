@@ -7,6 +7,8 @@ type ApiProxyResponsePayload = {
   bodyBase64: string;
 };
 
+export const MAX_LOCAL_FS_READ_BYTES = 50 * 1024 * 1024;
+
 export const base64EncodeUtf8 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
 
 export const collectHeaders = (headers: Headers): Record<string, string> => {
@@ -110,6 +112,10 @@ export const tryHandleLocalFsProxy = async (method: string, requestPath: string)
           mtimeMs: stats.mtimeMs,
         })),
       };
+    }
+
+    if (stats.size > MAX_LOCAL_FS_READ_BYTES) {
+      return buildProxyJsonError(413, 'File is too large to read');
     }
 
     if (fsProxyPath === '/api/fs/read') {

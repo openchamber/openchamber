@@ -209,6 +209,7 @@ The webview build emits each worker as one self-contained file. VS Code webviews
 
 - `bridge-localfs-proxy-runtime.ts`
   - Local `/api/fs/read` and `/api/fs/raw` proxy helpers and shared proxy utility helpers.
+  - A read or raw read over 50 MB is refused with 413 (`MAX_LOCAL_FS_READ_BYTES`), matching the desktop shell's `desktop_read_file` ceiling. Both routes buffer the whole file as base64 in one `api:proxy` answer, so without a cap a large file in a workspace can exhaust the extension host, which also runs the managed OpenCode process. `/api/fs/stat` is not capped, so the UI can still read a size above the ceiling.
   - `/api/fs/directory-stat` and `/api/fs/directory-stats` return 501 locally. Directory-availability probes remain unknown in VS Code rather than falling through to OpenCode.
   - Workspace-contained Markdown gallery images use these local filesystem
     routes without calling the server grant route. Grant requests for OpenCode
