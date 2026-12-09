@@ -28,6 +28,7 @@ export type TimelineScrollContainerProps = {
     onClick?: React.MouseEventHandler<HTMLDivElement>;
     'data-scrollbar'?: string;
     'data-scroll-shadow'?: string;
+    'data-orientation'?: string;
 };
 
 export interface MessageListHandle {

@@ -55,6 +55,7 @@ interface MessageListProps {
     listHeader?: React.ReactNode;
     listFooter?: React.ReactNode;
     scrollContainerProps?: TimelineScrollContainerProps;
+    stickyUserHeader?: boolean;
 }
 
 const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
@@ -74,13 +75,15 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
     listHeader,
     listFooter,
     scrollContainerProps,
+    stickyUserHeader: stickyUserHeaderProp,
 }, ref) => {
     streamPerfMark('react.message_list_render');
     streamPerfCount('ui.message_list.render');
     const showTurnChangedFiles = useUIStore((state) => state.showTurnChangedFiles);
     const showReasoningTraces = useUIStore((state) => state.showReasoningTraces);
     const collapsibleThinkingBlocks = useUIStore((state) => state.collapsibleThinkingBlocks);
-    const stickyUserHeader = useUIStore((state) => state.stickyUserHeader);
+    const stickyUserHeaderSetting = useUIStore((state) => state.stickyUserHeader);
+    const stickyUserHeader = stickyUserHeaderProp ?? stickyUserHeaderSetting;
     const reviewTransferDirection = useGlobalSessionsStore((state) => {
         return state.reviewTransferBySessionId.get(sessionKey) ?? null;
     });

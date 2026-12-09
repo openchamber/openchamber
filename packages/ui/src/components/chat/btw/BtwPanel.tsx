@@ -26,19 +26,30 @@ import { useStreamingStore } from '@/sync/streaming';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { destroyBtwSession, filterBtwTailMessages, promoteBtwSession, type BtwSessionRef } from '@/lib/btw';
 import type { BtwPanelState } from './useBtwPanelState';
-import { attachSyntheticContext } from '../lib/attachSyntheticContext';
 import { readSessionNotice } from '@/lib/opencode/session-notices';
 import { ChatSurfaceProvider } from '../ChatSurfaceContext';
 import { ChatTranscriptDirectoryContext } from '../chatColumnSession';
 import { useMobileAutocompleteMaxHeight } from '../useMobileAutocompleteMaxHeight';
-import ChatMessage from '../ChatMessage';
+import MessageList from '../MessageList';
+import type { TimelineScrollContainerProps } from '../timeline/types';
+import { useBtwTranscriptFollow } from '@/hooks/useBtwTranscriptFollow';
+import { AttachedOverlayScrollbar } from '@/components/ui/AttachedOverlayScrollbar';
+import { useScrollShadow } from '@/components/ui/useScrollShadow';
 import { PermissionCard } from '../PermissionCard';
 import { FormCard } from '../FormCard';
 import { useDropSettledFormDrafts } from '@/hooks/useDropSettledFormDrafts';
 import { SessionErrorNotice } from '../SessionErrorNotice';
-import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 
 const IDLE_SESSION_STATUS = { type: 'idle' as const };
+
+const BTW_BODY_STYLE: React.CSSProperties = { maxHeight: 'min(55vh, 520px)' };
+const BTW_SCROLL_CONTAINER_PROPS: TimelineScrollContainerProps = {
+    className: 'overlay-scrollbar-container min-h-0 w-full flex-1 overflow-y-auto overflow-x-hidden px-3 py-1',
+    // SAFETY: custom property the scroll-shadow styles read.
+    style: { '--scroll-shadow-size': '32px' } as React.CSSProperties,
+    'data-scroll-shadow': 'true',
+    'data-orientation': 'vertical',
+};
 
 const formCardKey = (form: FormRequest, directory: string, runtimeKey: string): string =>
     [runtimeKey, directory, form.sessionID, form.id].join('\u0000');
@@ -154,7 +165,7 @@ const useBtwSessionData = (
     const sessionRecoveredQuestions = useRecoveredQuestions(sessionId, directory);
 
     const tailRecords = React.useMemo(
-        () => attachSyntheticContext(filterBtwTailMessages(messageRecords, boundaryMessageID).filter((record) => !readSessionNotice(record.info))),
+        () => filterBtwTailMessages(messageRecords, boundaryMessageID).filter((record) => !readSessionNotice(record.info)),
         [boundaryMessageID, messageRecords],
     );
 
@@ -192,35 +203,6 @@ const useEscapeToExit = (onExit: () => void, enabled: boolean): void => {
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
     }, [enabled, onExit]);
-};
-
-const useAutoScroll = (
-    bodyRef: React.RefObject<HTMLDivElement | null>,
-    contentRef: React.RefObject<HTMLDivElement | null>,
-    contentReady: boolean,
-): ((event: React.UIEvent<HTMLDivElement>) => void) => {
-    const stickToBottomRef = React.useRef(true);
-    React.useEffect(() => {
-        if (!contentReady) return;
-        const content = contentRef.current;
-        const element = bodyRef.current;
-        if (element && stickToBottomRef.current) {
-            element.scrollTop = element.scrollHeight;
-        }
-        if (!content || typeof ResizeObserver === 'undefined') return;
-        const observer = new ResizeObserver(() => {
-            const body = bodyRef.current;
-            if (body && stickToBottomRef.current) {
-                body.scrollTop = body.scrollHeight;
-            }
-        });
-        observer.observe(content);
-        return () => observer.disconnect();
-    }, [bodyRef, contentReady, contentRef]);
-    return React.useCallback((event: React.UIEvent<HTMLDivElement>) => {
-        const element = event.currentTarget;
-        stickToBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
-    }, []);
 };
 
 const BtwFrame: React.FC<{
@@ -377,8 +359,6 @@ const BtwExpandedSheet: React.FC<{
 }> = ({ sessionRef, boundaryMessageID, actions, onTitleClick, titleClickLabel }) => {
     const data = useBtwSessionData(sessionRef.btwSessionId, sessionRef.directory, boundaryMessageID);
     const bodyRef = React.useRef<HTMLDivElement | null>(null);
-    const contentRef = React.useRef<HTMLDivElement | null>(null);
-    const handleBodyScroll = useAutoScroll(bodyRef, contentRef, !data.isEmpty);
     const BTW_FRAME_CHROME_PX = 48;
     const frameMaxHeight = useMobileAutocompleteMaxHeight(bodyRef, true, 520 + BTW_FRAME_CHROME_PX, 0, true);
 
@@ -387,11 +367,10 @@ const BtwExpandedSheet: React.FC<{
             <ChatSurfaceProvider mode="peek">
                 <ChatTranscriptDirectoryContext.Provider value={sessionRef.directory}>
                     <BtwMessages
+                        key={sessionRef.btwSessionId}
                         sessionRef={sessionRef}
                         data={data}
                         bodyRef={bodyRef}
-                        contentRef={contentRef}
-                        onBodyScroll={handleBodyScroll}
                     />
                 </ChatTranscriptDirectoryContext.Provider>
             </ChatSurfaceProvider>
@@ -403,11 +382,12 @@ const BtwMessages: React.FC<{
     sessionRef: BtwSessionRef;
     data: BtwSessionData;
     bodyRef: React.RefObject<HTMLDivElement | null>;
-    contentRef: React.RefObject<HTMLDivElement | null>;
-    onBodyScroll: (event: React.UIEvent<HTMLDivElement>) => void;
-}> = ({ sessionRef, data, bodyRef, contentRef, onBodyScroll }) => {
+}> = ({ sessionRef, data, bodyRef }) => {
     const { t } = useI18n();
     const runtimeKey = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
+    const follow = useBtwTranscriptFollow();
+    const scrollerRef = React.useMemo(() => ({ current: follow.scroller }), [follow.scroller]);
+    useScrollShadow(scrollerRef);
     useDropSettledFormDrafts({ sessionId: sessionRef.btwSessionId, directory: sessionRef.directory }, data.sessionForms, data.sessionRecoveredQuestions, runtimeKey);
 
     if (data.isEmpty) {
@@ -419,58 +399,61 @@ const BtwMessages: React.FC<{
         );
     }
 
-    return (
-        <ScrollableOverlay
-            ref={bodyRef}
-            onScroll={onBodyScroll}
-            useScrollShadow
-            scrollShadowSize={32}
-            data-scroll-shadow="true"
-            data-selection-menu-boundary="true"
-            outerClassName="max-h-[min(55vh,520px)] min-h-0"
-            className="px-3 py-1"
-            disableHorizontal
-        >
-            <div ref={contentRef}>
-                {data.messageRecords.map((record, index) => (
-                    <ChatMessage
-                        key={record.info.id}
-                        message={record}
-                        nextMessage={data.messageRecords[index + 1]}
-                        isInActiveTurn={index === data.messageRecords.length - 1}
-                        activeStreamingPhase={
-                            record.info.id === data.streamingMessageId ? data.activeStreamingPhase : null
-                        }
-                    />
-                ))}
-                {data.sessionForms.length > 0 || data.sessionPermissions.length > 0 || data.sessionRecoveredQuestions.length > 0 ? (
-                    <div>
-                        {data.sessionForms.map((form) => (
-                            <FormCard key={formCardKey(form, sessionRef.directory, runtimeKey)} form={form} keepDraft directory={sessionRef.directory} />
-                        ))}
-                        {data.sessionRecoveredQuestions.map((question) => (
-                            <FormCard key={formCardKey(question.form, question.directory, runtimeKey)} form={question.form} recovered={question} />
-                        ))}
-                        {data.sessionPermissions.map((permission) => (
-                            <PermissionCard key={permission.id} permission={permission} />
-                        ))}
-                    </div>
-                ) : null}
-                <SessionErrorNotice sessionId={sessionRef.btwSessionId} directory={sessionRef.directory} />
-                <div
-                    className={cn(
-                        'flex items-center gap-2 px-1 py-2 text-xs text-muted-foreground',
-                        !data.sessionIsWorking && 'invisible',
-                    )}
-                    aria-hidden={!data.sessionIsWorking}
-                >
-                    <PauseClock paused={!data.sessionIsWorking}>
-                        <Spinner className="size-3.5" />
-                    </PauseClock>
-                    <span>{t('chat.btw.working')}</span>
+    const footer = (
+        <>
+            {data.sessionForms.length > 0 || data.sessionPermissions.length > 0 || data.sessionRecoveredQuestions.length > 0 ? (
+                <div>
+                    {data.sessionForms.map((form) => (
+                        <FormCard key={formCardKey(form, sessionRef.directory, runtimeKey)} form={form} keepDraft directory={sessionRef.directory} />
+                    ))}
+                    {data.sessionRecoveredQuestions.map((question) => (
+                        <FormCard key={formCardKey(question.form, question.directory, runtimeKey)} form={question.form} recovered={question} />
+                    ))}
+                    {data.sessionPermissions.map((permission) => (
+                        <PermissionCard key={permission.id} permission={permission} />
+                    ))}
                 </div>
+            ) : null}
+            <SessionErrorNotice sessionId={sessionRef.btwSessionId} directory={sessionRef.directory} />
+            <div
+                className={cn(
+                    'flex items-center gap-2 px-1 py-2 text-xs text-muted-foreground',
+                    !data.sessionIsWorking && 'invisible',
+                )}
+                aria-hidden={!data.sessionIsWorking}
+            >
+                <PauseClock paused={!data.sessionIsWorking}>
+                    <Spinner className="size-3.5" />
+                </PauseClock>
+                <span>{t('chat.btw.working')}</span>
             </div>
-        </ScrollableOverlay>
+        </>
+    );
+
+    return (
+        <div
+            ref={bodyRef}
+            data-selection-menu-boundary="true"
+            className="overlay-scrollbar-wrapper relative flex min-h-0 w-full flex-col overflow-hidden"
+            style={BTW_BODY_STYLE}
+        >
+            <MessageList
+                sessionKey={sessionRef.btwSessionId}
+                messages={data.messageRecords}
+                sessionIsWorking={data.sessionIsWorking}
+                activeStreamingMessageId={data.streamingMessageId}
+                activeStreamingPhase={data.activeStreamingPhase}
+                isLoadingOlder={false}
+                directory={sessionRef.directory}
+                listFooter={footer}
+                registerList={follow.registerList}
+                endPinningReleased={follow.endPinningReleased}
+                onTimelineDataChange={follow.onTimelineDataChange}
+                stickyUserHeader={false}
+                scrollContainerProps={BTW_SCROLL_CONTAINER_PROPS}
+            />
+            <AttachedOverlayScrollbar scroller={follow.scroller} disableHorizontal />
+        </div>
     );
 };
 

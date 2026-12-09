@@ -1,10 +1,10 @@
 import { act } from 'react';
-import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { OpenCode } from '@opencode/client';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import type { Message, Metadata, Part, Session, ToolPart as ToolPartData } from '@/lib/opencode/model';
+import type { Message, Metadata, Part, Session, ToolPart as ToolPartData, UserMessage } from '@/lib/opencode/model';
 import { opencodeClient } from '@/lib/opencode/client';
 import { toolContentShellChars } from '@/lib/opencode/toolContentShells';
 import { SyncProvider } from '@/sync/sync-context';
@@ -13,18 +13,8 @@ import { I18nProvider } from '@/lib/i18n';
 import { ThemeSystemContext, type ThemeContextValue } from '@/contexts/theme-system-context';
 import { getDefaultTheme } from '@/lib/theme/themes';
 import { ChatColumnSessionContext } from '../chatColumnSession';
+import { writeExpandedToolsCache } from '../message/expandedToolsCache';
 import type { BtwPanelState } from './useBtwPanelState';
-
-const { default: ToolPart } = await import('../message/parts/ToolPart');
-
-// The real row inside the real panel; only the message chrome around it goes.
-mock.module('@/components/chat/ChatMessage', () => ({
-  default: ({ message }: { message: { parts: Part[] } }) => message.parts.map((part) => (
-    part.type === 'tool'
-      ? <ToolPart key={part.id} part={part} isExpanded isMobile={false} onToggle={() => {}} />
-      : null
-  )),
-}));
 
 const { BtwPanel } = await import('./BtwPanel');
 
@@ -86,6 +76,7 @@ const info: Message = {
   providerID: 'provider',
   agent: 'build',
 };
+const question: UserMessage = { id: 'msg_fork_question', sessionID: FORK_ID, role: 'user', time: { created: 1 } };
 
 const toolPart = (output: string, metadata: Metadata): ToolPartData => ({
   id: 'prt_tool',
@@ -124,6 +115,7 @@ beforeEach(() => {
     getComputedStyle: happyWindow.getComputedStyle.bind(happyWindow),
     ResizeObserver: happyWindow.ResizeObserver,
     MutationObserver: happyWindow.MutationObserver,
+    CSS: happyWindow.CSS,
     IS_REACT_ACT_ENVIRONMENT: true,
   };
   previous = Object.keys(globals).map(
@@ -174,9 +166,14 @@ const renderFork = async () => {
   const fork = stores.ensureChild(FORK_DIRECTORY, { bootstrap: false });
   fork.setState({
     session: [session],
-    message: { [FORK_ID]: [info] },
-    part: { [MESSAGE_ID]: [shelled] },
+    message: { [FORK_ID]: [question, info] },
+    part: {
+      [question.id]: [{ id: 'prt_question', sessionID: FORK_ID, messageID: question.id, type: 'text', text: 'run it' }],
+      [MESSAGE_ID]: [shelled],
+    },
   });
+  // The shared transcript mounts a tool body only when expanded.
+  writeExpandedToolsCache(MESSAGE_ID, new Set(['prt_tool']));
   await act(async () => { root.render(tree(true)); });
   return { parent, fork };
 };
