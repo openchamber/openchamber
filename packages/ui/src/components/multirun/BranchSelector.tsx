@@ -1,4 +1,5 @@
 import React from 'react';
+import { NewWorktreeBranchPicker } from '@/components/session/NewWorktreeBranchPicker';
 import {
   Select,
   SelectContent,
@@ -23,6 +24,7 @@ interface BranchSelectorProps {
   className?: string;
   disabled?: boolean;
   id?: string;
+  searchable?: boolean;
 }
 
 export interface BranchSelectorState {
@@ -90,6 +92,7 @@ export const BranchSelector: React.FC<BranchSelectorProps> = ({
   className,
   disabled,
   id,
+  searchable,
 }) => {
   const { t } = useI18n();
   const { localBranches, remoteBranches, isLoading, isGitRepository } = useBranchOptions(directory);
@@ -129,6 +132,25 @@ export const BranchSelector: React.FC<BranchSelectorProps> = ({
   }, [allBranches, directory, disabled, isLoading, onChange, value]);
 
   const isDisabled = disabled || !isGitRepository || isLoading;
+  const placeholder = isLoading
+    ? t('multiRun.branchSelector.status.loadingBranches')
+    : t('multiRun.branchSelector.placeholder.selectSourceBranch');
+
+  if (searchable && isGitRepository !== false) {
+    return (
+      <NewWorktreeBranchPicker
+        value={value}
+        placeholder={placeholder}
+        title={t('session.newWorktree.selectSourceBranch')}
+        localBranches={localBranches}
+        remoteBranches={remoteBranches}
+        isLoading={isLoading}
+        isMobile={false}
+        disabled={isDisabled}
+        onSelect={(branch) => onChange(branch.value)}
+      />
+    );
+  }
 
   return (
     <div>
@@ -141,7 +163,7 @@ export const BranchSelector: React.FC<BranchSelectorProps> = ({
           id={id}
           className={cn('min-w-0 max-w-full *:data-[slot=select-value]:truncate', className ?? 'w-fit')}
         >
-          <SelectValue placeholder={isLoading ? t('multiRun.branchSelector.status.loadingBranches') : t('multiRun.branchSelector.placeholder.selectSourceBranch')} />
+          <SelectValue placeholder={placeholder} />
         </SelectTrigger>
         <SelectContent className="max-h-[280px] max-w-[320px]">
           {isLoading ? (

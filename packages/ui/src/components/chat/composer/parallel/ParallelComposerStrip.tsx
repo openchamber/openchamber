@@ -91,6 +91,7 @@ function LaunchSettingsDialog({
                 onChange={parallel.setBaseBranch}
                 disabled={!state.isolate}
                 className="w-full"
+                searchable
               />
             </SettingsColumnBlock>
             <SettingsColumnBlock title={t('chat.parallel.settings.setupTitle')}>

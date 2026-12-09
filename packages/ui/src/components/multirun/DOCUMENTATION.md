@@ -14,6 +14,12 @@ This module owns multi-run selectors, lane cards and overview interactions. `lib
 
 ## Decisions
 
+### Why Launch settings uses the New Worktree picker
+
+Both fields choose the ref that a new worktree starts from. Sharing the picker
+keeps search and remote ref values consistent. The multi-run selector still
+loads the branch lists and resolves its own default.
+
 ### Why portal pickers and not container-only popups
 
 The composer clips its contents, so its model picker mounts over the page through a portal. The popup anchors to the trigger's start edge, including its right edge in RTL layouts.
