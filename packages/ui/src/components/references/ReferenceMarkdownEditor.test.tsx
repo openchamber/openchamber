@@ -3,6 +3,7 @@ import { Window } from 'happy-dom';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
+import { I18nProvider } from '@/lib/i18n';
 import { ReferenceMarkdownEditor } from './ReferenceMarkdownEditor';
 
 const wordModifier = /Mac/.test(navigator.platform) ? { altKey: true } : { ctrlKey: true };
@@ -44,15 +45,17 @@ describe('a host item text edited in the composer editor', () => {
     });
 
     const show = async (value = 'First line\n\nA `code` block stays Markdown.', onChange = (_value: string) => {}, autoFocus = false) => act(async () => root.render(
-        <ReferenceMarkdownEditor
-            value={value}
-            onChange={onChange}
-            autoFocus={autoFocus}
-            onSubmit={() => { saves += 1; }}
-            onCancel={() => { cancels += 1; }}
-            placeholder="Description"
-            aria-label="Description"
-        />,
+        <I18nProvider>
+            <ReferenceMarkdownEditor
+                value={value}
+                onChange={onChange}
+                autoFocus={autoFocus}
+                onSubmit={() => { saves += 1; }}
+                onCancel={() => { cancels += 1; }}
+                placeholder="Description"
+                aria-label="Description"
+            />
+        </I18nProvider>,
     ));
 
     const press = async (key: string, init: { ctrlKey?: boolean; metaKey?: boolean } = {}) => {

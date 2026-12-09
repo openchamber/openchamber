@@ -8,6 +8,7 @@ Every text area in the app offers the picker:
 - The shared `Textarea` primitive mounts `useEmojiPicker` for all its callers.
 - The hand-rolled textareas mount it themselves: commit message, project notes and memory, quote comments, form answers.
 - Comment fields offer it beside snippets (`comments/useCommentFieldPicker.tsx`).
+- The issue and pull request editor (`references/ReferenceMarkdownEditor.tsx`) offers it alone: host text has no snippets.
 - The chat composer offers it as a trigger kind.
 
 Single-line `Input` fields don't offer it. They are searches, names, URLs and keys, and many sit inside lists where the arrow keys and Enter already mean something.
