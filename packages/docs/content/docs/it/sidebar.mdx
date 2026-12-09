@@ -1,0 +1,57 @@
+---
+title: Sidebar
+description: Cosa elenca la sidebar e come è organizzata.
+---
+
+# Sidebar
+
+Dall'alto in basso la sidebar mostra **Chat**, **Fissate** se hai fissato qualcosa, **In lavorazione**, poi i tuoi progetti. Per vedere tutto in un unico elenco in ordine di tempo, scegli **Per data** sotto **Sessioni** nel menu di visualizzazione della sidebar. **Per progetto** riporta i progetti.
+
+## Una riga è un lavoro
+
+- **Una sessione nella cartella del progetto** è una riga. Ciò che ne è nato, come subagenti, revisioni automatiche e domande a margine, sta sotto di essa dietro la freccia a sinistra. Un semplice fork è una riga a sé.
+- **Un worktree** è una riga sotto il suo progetto, con tutte le sue sessioni sotto. Fai clic sulla riga per aprire l'ultima sessione in cui hai lavorato lì, o sulla freccia per vederle tutte. Vedi [Sessioni nei worktree](/it/worktrees/).
+- **Uno spazio isolato** funziona come un worktree.
+
+## Cosa mostra una riga
+
+Il lato sinistro di una riga mostra cos'è:
+
+- un'icona di branch: un worktree
+- l'icona dello spazio: uno spazio isolato
+- niente, o una freccia: una sessione nella cartella del progetto
+
+Il lato destro mostra cosa sta succedendo: in esecuzione, una nuova risposta o in attesa di te. Un segno colorato alla fine indica la pull request o la issue che il lavoro segue. Un'estensione può aggiungere accanto piccoli segni propri, e il tooltip della riga spiega cosa significa ciascuno.
+
+## Sessioni su altre macchine
+
+Sotto un progetto, espandi **Su** seguito dal [nome di una macchina](/it/remote-instances/) per aprirne le sessioni in questa finestra. OpenChamber raggruppa il checkout di una macchina con il tuo progetto quando usano lo stesso repository Git. Se la macchina è offline, il gruppo dice **offline** e mostra le sessioni come erano l'ultima volta. Aspetta che la macchina si ricolleghi prima di continuare lì una sessione.
+
+Se la macchina non ha ancora il progetto, scegli [Usa su una macchina…](/it/projects-on-machines/) dal menu del progetto. Usa [Sposta in](/it/move-session-to-machine/) nel menu di una sessione per continuarla su un'altra macchina.
+
+## Nomi dei worktree
+
+La riga di un worktree mostra il nome del compito, che l'agente sceglie appena il compito è chiaro. Fino ad allora mostra il branch. Se lo rinomini tu, il tuo nome resta. Una sessione che sposti in un nuovo worktree porta con sé il nome del suo compito.
+
+Per leggere i worktree per branch, attiva **Assegna i nomi dei worktree in base al branch** nel menu di visualizzazione. Il branch diventa il nome della riga, e il nome del compito passa sotto, nelle righe dettagliate.
+
+## In lavorazione e Fissate
+
+**In lavorazione** raccoglie il lavoro che non hai finito; vedi [Sessioni in lavorazione](/it/sessions-in-work/). Un lavoro che sta lì lascia il suo progetto. Per tenerlo in entrambi i posti, apri **Personalizza sezioni…** nel menu di visualizzazione e attiva **Anche nei progetti** sulla riga In lavorazione. **Fissate** raccoglie le sessioni e i worktree che hai fissato dal menu della riga.
+
+## Il menu di visualizzazione
+
+- **Sessioni**: per progetto o per data
+- **Ordina progetti**: manuale, dalla A alla Z, dalla Z alla A o dai più recenti
+- **Personalizza sezioni…**: l'ordine delle sezioni, un interruttore per mostrare o nascondere ciascuna tranne Progetti, **Anche nei progetti** sulle righe Fissate e In lavorazione, e **Anche in corso** sulla riga Fissate
+- **Righe dettagliate**: una seconda riga con il branch o il nome del compito, la pull request o la issue, e il progetto quando l'elenco mescola più progetti
+- **Assegna i nomi dei worktree in base al branch**
+- **Comprimi tutto** ed **Espandi tutto**
+
+Un elenco lungo termina con **Mostra altro**. **Mostra meno** lo richiude.
+
+## Sul telefono
+
+L'elenco è lo stesso. Il menu di visualizzazione non ha **Personalizza sezioni…**: al suo posto ha **Mostra la sezione fissati**, **Mostra nella sezione lavoro**, **Le fissate possono essere in corso** e **Mostra anche in lavoro sotto i progetti**. Le righe occupano due linee a meno che non disattivi **Righe dettagliate**, e per le azioni di una riga la scorri di lato.
+
+VS Code mantiene l'elenco che aveva prima di questo layout.

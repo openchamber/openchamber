@@ -1,0 +1,72 @@
+---
+title: Note, attività e piani del progetto
+description: Tieni note, un elenco di attività e piani salvati per ogni progetto.
+---
+
+# Note, attività e piani del progetto
+
+Ogni progetto ha il proprio spazio per note, un elenco di attività e piani salvati. Appartengono al progetto, non a una singola sessione, quindi restano lì mentre passi da una sessione all'altra. Li trovi nel pannello **Conoscenza del progetto** a destra (nel cassetto dello spazio di lavoro sul telefono), con le schede Note, Attività, Piani e, quando la memoria degli agenti è attiva, Memoria.
+
+Ogni sezione ha in alto lo stesso campo per aggiungere una voce. Scrivi e premi **Invio** o **Aggiungi** alla fine del campo; nelle note, **Maiusc+Invio** va a capo. Il testo non ancora aggiunto resta nel campo quando cambi scheda o pannello o ricarichi l'app, separatamente per ogni progetto. Il pulsante di ricerca accanto alle schede apre una barra di ricerca che cerca in tutte le sezioni insieme; ogni scheda mostra quanti risultati contiene. **Esc** chiude la ricerca e la azzera.
+
+Quando il pannello è largo, per esempio dopo averlo espanso, note, piani e memoria mostrano l'elenco a sinistra e la voce aperta a destra, così l'elenco resta visibile mentre leggi e modifichi.
+
+## Note
+
+Ogni nota è una scheda. La sua prima riga è il titolo, e le righe successive compaiono come breve anteprima con la formattazione Markdown. Fai clic su una scheda per aprire la nota nel pannello; l'elenco resta dov'era, e la freccia indietro all'inizio della barra degli strumenti della nota o **Esc** ti riportano lì. Una nota aperta è testo formattato che modifichi direttamente: i simboli Markdown come `#` e `**` compaiono solo sulla riga che stai modificando, e la nota si salva mentre scrivi. Una nota salvata da una chat riporta **Dalla chat**, e facendo clic lì si apre il messaggio da cui proviene.
+
+La puntina su una nota la aggiunge al contesto della sessione corrente, così l'agente la riceve con il tuo prossimo messaggio. Una nota fissata riporta **Nel contesto della sessione**. Le puntine appartengono a una sola sessione; le altre sessioni del progetto non le ricevono.
+
+## Attività
+
+Una semplice checklist. Aggiungi voci, spuntale e riordinale trascinandole. Fai clic sul testo di un'attività per modificarlo: **Invio** salva, **Esc** mantiene il testo precedente. Il menu della riga (clic destro, o **⋯** sul telefono) contiene anche **Modifica**, e su un'attività completata **Elimina completate** rimuove tutte quelle finite.
+
+Un'attività che un agente ha collegato a un piano mostra il nome del piano alla fine della riga; fai clic per aprire il piano. Un lucchetto indica che l'attività aspetta che altre vengano completate prima.
+
+Ogni attività ha un menu di **invio** per passarla all'agente:
+
+- inviala alla sessione corrente
+- avvia una nuova sessione con essa
+- avvia una nuova [sessione in un worktree](/it/worktrees/) con essa (solo quando il progetto è un repository git)
+
+## Piani
+
+Un posto dove conservare piani più lunghi come file salvati. Scrivi un titolo nel campo e premi **Invio** per creare un piano; si apre subito, così puoi scriverlo. Puoi anche importare un piano da un file Markdown o di testo con il pulsante di caricamento nello stesso campo.
+
+Fai clic su un piano per aprirlo nel pannello. Si apre pronto da leggere; il pulsante con l'occhio passa dalla lettura alla modifica del Markdown. **Implementa** invia il piano a una nuova sessione o a una [sessione in un worktree](/it/worktrees/) per realizzarlo, e il menu **⋯** contiene **Migliora**, la copia, la puntina, la sessione che lavora al piano e l'eliminazione. Le attività che un agente ha collegato al piano compaiono sotto il suo testo, dove puoi spuntarle.
+
+Come le note, anche un piano può essere fissato alla sessione corrente. Il menu della riga sposta un piano nella cartella dei piani del repository, così lo vede chiunque faccia pull del repository, o di nuovo tra i tuoi piani personali, e permette di eliminarlo.
+
+## Memoria
+
+La memoria è ciò che gli agenti conservano per sé tra una sessione e l'altra: le tue correzioni e preferenze, le decisioni e i loro motivi, i fatti sul progetto che è costato fatica scoprire. Gli agenti salvano voci mentre lavorano, e ogni nuova sessione riceve l'elenco dei titoli e apre una voce quando è pertinente. La scheda Memoria mostra cosa è salvato, con un selettore tra **Su di te**, che vedono tutti i progetti, e **Progetto**, che vede solo questo progetto. Le voci aggiunte o modificate dall'ultima volta che hai guardato sono contrassegnate come **nuovo** o **modificato**.
+
+Puoi modificare una voce mentre la leggi, o dimenticarla dal suo menu. **Riordina** avvia una sessione in cui un agente controlla ogni voce rispetto al progetto, unisce i duplicati, riscrive ciò che non è più valido e riporta cosa ha cambiato. Una voce che sembra un'istruzione per l'agente viene salvata ma esclusa da ciò che viene detto alle sessioni, e la scheda la mostra con un avviso.
+
+La memoria è disattivata per impostazione predefinita. Attivala in **Impostazioni → Generali → Strumenti di OpenChamber** con **Strumento di memoria agente**; disattivarla di nuovo nasconde la scheda e smette di dare l'elenco alle sessioni. Come lo strumento di conoscenza del progetto, richiede il server OpenCode di OpenChamber.
+
+## Eliminazione e annullamento
+
+Eliminare una nota, un piano o una memoria salvata mostra per qualche secondo un avviso con **Annulla**. La voce viene rimossa definitivamente solo allo scadere di quel tempo.
+
+## Agenti
+
+Gli agenti leggono e aggiornano le stesse note, attività e piani tramite lo strumento di conoscenza del progetto. Chiedi a un agente di annotare una decisione, aggiungere un'attività, spuntarne una o tenere aggiornato un piano, e la modifica compare nel pannello mentre avviene. Le note create da un agente sono contrassegnate come provenienti da un agente. Quando un agente scrive un piano per te, può aprirlo davanti a te, dove lo leggi, commenti le righe e lo invii a una sessione. I piani sono semplici file markdown, quindi gli agenti li leggono e li modificano come qualsiasi altro file. Iniziano un piano con una breve checklist dei passaggi e spuntano ciascuno man mano che lo implementano, e un piano aperto recepisce le modifiche entro un paio di secondi, così la sua anteprima mostra fin dove è arrivato il lavoro. Quell'avanzamento deriva da un'intestazione `## Steps` e dalle voci `- [ ]` sotto di essa. Conta solo quella sezione, quindi le checklist sotto altre intestazioni sono dettagli, e un piano senza quell'intestazione non mostra avanzamento.
+
+Un agente può collegare una nota o un'attività a un piano e rendere un'attività dipendente da altre attività dello stesso piano; un'attività senza piano non ha dipendenze. Può chiedere le attività pronte, cioè quelle non finite le cui dipendenze sono tutte completate. Eliminare un'attività la rimuove da quelle che dipendevano da essa, ed eliminare un piano scollega le sue note e attività. Un agente può anche impostare o rimuovere la sessione collegata a un piano.
+
+Un agente lavora sul progetto a cui appartiene la sua sessione, worktree inclusi. Se un agente modifica una nota o un piano mentre ci stai scrivendo, ciò che scrivi viene salvato sopra la modifica dell'agente. Agli agenti viene chiesto di inviare il testo che hanno letto insieme a una nota o un piano che sostituiscono per intero; se nel frattempo è cambiato, la scrittura viene rifiutata e l'agente lo rilegge.
+
+Lo strumento è attivo per impostazione predefinita. Disattivalo in **Impostazioni → Generali → Strumenti di OpenChamber** con **Strumento conoscenza del progetto**. Come gli altri strumenti di OpenChamber, è disponibile solo quando OpenChamber esegue il proprio server OpenCode, quindi non con un server esterno né nell'estensione per VS Code.
+
+## Tenere note e attività nel repository
+
+Note e attività vengono salvate nei dati di OpenChamber su questa macchina. Per sincronizzarle tramite Git, apri **Impostazioni → Progetti**, scegli il progetto e attiva **Mantieni note e attività nel repository** nella scheda Generale. Da quel momento vengono salvate in `.openchamber/notes-todos.json`; fai commit del file come di qualsiasi altro. L'opzione vale solo per questa macchina, quindi attivala su ogni macchina che deve usare il file.
+
+Attivare l'opzione sposta le tue note e attività nel file, dopo quelle già presenti. Disattivarla copia le voci del file di nuovo su questa macchina, e il file resta nel repository. I piani non fanno parte del file; per condividere un piano, spostalo nella cartella dei piani del repository. Se il file ha un conflitto Git, il pannello non può caricare né salvare note e attività finché non sistemi il file.
+
+## Correlati
+
+- [Sessioni nei worktree](/it/worktrees/): esegui un'attività in un branch tutto suo
+- [Progetti](/it/projects/): appartengono al progetto attivo
+- [Agent Control Tool](/it/agent-control-tool/): gli altri strumenti di OpenChamber che ricevono gli agenti

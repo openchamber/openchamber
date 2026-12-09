@@ -1,0 +1,73 @@
+---
+title: Obiettivi di sessione
+description: Trasforma un prompt in un obiettivo verso cui l'agente continua a lavorare in automatico.
+---
+
+# Obiettivi di sessione
+
+Un obiettivo trasforma un prompt in un traguardo. Invece di spronare l'agente con "continua" dopo ogni risposta, imposti l'obiettivo una volta e OpenChamber fa lavorare la sessione verso di esso in automatico, verificando i progressi con un revisore indipendente dopo ogni turno. Continua a lavorare anche mentre sei via.
+
+## Avviare un obiettivo
+
+1. Premi il pulsante con il bersaglio nel composer. Si illumina: la modalità obiettivo è armata.
+2. Scrivi il prompt e invialo. Quel messaggio diventa il traguardo dell'obiettivo.
+
+Funziona sia in una sessione esistente sia nella bozza di una nuova sessione: arma il bersaglio, scrivi il primo messaggio, invia, e la nuova sessione parte con l'obiettivo già attivo.
+
+### Altri modi per avviare un obiettivo
+
+- **Dalla risposta di un agente**: nella finestra "Avvia una nuova sessione da questa risposta", spunta **Esegui come obiettivo**. La risposta viene passata come incarico che la nuova sessione porta a termine (combinalo con **Crea worktree** per un'esecuzione isolata).
+- **Da un piano**: quando implementi un piano salvato in una nuova sessione o in un worktree, spunta **Esegui come obiettivo** nella finestra. L'obiettivo ha come traguardo il contenuto del piano, così il revisore giudica i progressi rispetto al piano vero e proprio.
+- **Secondo una pianificazione**: spunta **Esegui come obiettivo** su un'[attività pianificata](/it/scheduled-tasks/) perché le esecuzioni ricorrenti portino a termine il loro prompt.
+
+## Scrivere un traguardo autosufficiente
+
+Il revisore dei progressi vede solo il tuo traguardo e l'ultima risposta dell'agente, non la cronologia della chat. Quindi formula il messaggio dell'obiettivo in modo che chi non conosce la conversazione capisca com'è lo stato finale.
+
+- Bene: "Aggiungi i test per il modulo di esportazione e fai passare l'intera suite di test."
+- Meno bene: "Sistemalo" oppure "Continua con quell'idea."
+
+Per piccoli seguiti legati al contesto non ti serve un obiettivo: invia un messaggio normale.
+
+## Come funziona
+
+Dopo che l'agente si ferma e la sessione resta tranquilla per un momento, OpenChamber:
+
+1. Chiede a un modello piccolo ed economico di valutare l'ultimo turno rispetto al traguardo: continuare, fatto o bloccato?
+2. Se il verdetto è "continuare", invia un prompt di continuazione e l'agente riprende il lavoro.
+3. Se il traguardo è raggiunto in modo verificabile, l'obiettivo si completa e ricevi una notifica.
+4. Se il revisore stabilisce che l'agente ha bisogno di un tuo intervento, l'obiettivo si ferma come bloccato al primo verdetto di questo tipo.
+
+Ci sono anche dei limiti di sicurezza rigidi: un budget di token facoltativo, un tetto alle continuazioni automatiche e uno stop in caso di errori del turno. Se il contesto della sessione viene compattato a metà lavoro, l'obiettivo continua semplicemente: arrivare al limite della finestra di contesto è la prova che il lavoro non era finito.
+
+### Fermare e riprendere
+
+- Il **pulsante di stop** interrompe il turno in corso e mette in pausa l'obiettivo: il tuo "stop" esplicito vince sempre sul ciclo.
+- **Metti in pausa** sulla striscia dell'obiettivo fa lo stesso dall'altra direzione: mette in pausa l'obiettivo e ferma il turno in corso.
+- In pausa puoi chattare normalmente: il ciclo non si mette in mezzo.
+- **Riprendi** riarma il ciclo: su una sessione inattiva la spinta di continuazione parte subito; se l'agente sta lavorando, il ciclo si ricollega in silenzio alla sua pausa successiva.
+
+## Seguire e gestire
+
+- La striscia sopra il composer mostra l'ultima nota di avanzamento dell'obiettivo, lo stato e l'uso di token, con un pulsante pausa/riprendi integrato. Quando l'agente si è fermato e l'obiettivo è attivo, la striscia mostra **Valutazione…** con un indicatore che gira: è la finestra di quiete seguita dalla valutazione.
+- Il pulsante con il bersaglio resta illuminato mentre l'obiettivo è in corso (blu), diventa verde al completamento e rosso quando è bloccato o ha esaurito il budget. Premilo per aprire la finestra dell'obiettivo: modifica il traguardo o il budget, oppure rimuovi l'obiettivo. Un obiettivo completato è di sola lettura: rimuovilo, poi armane uno nuovo.
+- Nella barra laterale delle sessioni compare un piccolo bersaglio accanto alla data della sessione, colorato in base allo stato dell'obiettivo.
+
+## Notifiche
+
+Mentre un obiettivo è attivo, le notifiche "l'agente è pronto" di ogni turno vengono soppresse: farebbero solo da eco alle continuazioni del ciclo. Quando l'obiettivo si conclude (completato, bloccato o budget raggiunto) ricevi invece un'unica notifica finale, su desktop e come push sul telefono. Rispetta la stessa impostazione "notifica al completamento"; richieste di permesso, domande e notifiche di errore continuano a funzionare come sempre.
+
+## Budget di token
+
+In **Impostazioni → Chat → Obiettivo** puoi impostare un budget di token predefinito per i nuovi obiettivi. Quando un obiettivo raggiunge il suo budget si ferma come "budget raggiunto" invece di spendere ancora: puoi aumentare il budget e riprendere dalla finestra dell'obiettivo.
+
+## Da tenere a mente
+
+- Il ciclo dell'obiettivo gira nel server di OpenChamber, non nella scheda del browser. Chiudi la scheda, blocca il telefono: l'agente continua a lavorare e ricevi una notifica quando l'obiettivo si conclude. Il server (app desktop o processo `openchamber`) deve restare in esecuzione.
+- Gli obiettivi usano il provider e il modello della sessione stessa, comprese le chiamate al revisore: nulla esce dai provider che già usi.
+- Un solo obiettivo per sessione alla volta.
+
+## Correlati
+
+- [Attività pianificate](/it/scheduled-tasks/): esegui un prompt secondo una pianificazione; attiva lì "Esegui come obiettivo" perché un'esecuzione pianificata porti a termine il suo prompt
+- [Notifiche](/it/notifications/): come vieni a sapere che un obiettivo è finito

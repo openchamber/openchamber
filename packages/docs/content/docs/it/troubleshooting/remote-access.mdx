@@ -1,0 +1,47 @@
+---
+title: Accesso remoto
+description: Risolvi i problemi di tunnel, connessioni alle macchine e accesso da un altro dispositivo.
+---
+
+# Accesso remoto
+
+Quando non riesci a raggiungere OpenChamber dal telefono o da un'altra macchina, la soluzione dipende da come ti stai collegando.
+
+## Controlla prima le basi
+
+- apri prima `http://localhost:3000` sullo stesso computer: se non funziona, non è un problema remoto; vedi [Connessione a OpenCode](/it/troubleshooting/opencode-connection/)
+- verifica che il server sia in esecuzione con `openchamber status`
+
+## Un dispositivo abbinato non si collega
+
+- il codice QR o il link di abbinamento è **monouso**. Se è stato usato o è scaduto, creane uno nuovo da **Usa questo computer da un telefono o da un altro computer**. Scegli **Telefono (codice QR)** per un codice QR.
+- se il dispositivo è stato abbinato con **Solo rete di casa**, non può collegarsi da fuori quella rete: abbinalo di nuovo con **Ovunque**
+- se **Ovunque** non è disponibile quando crei un codice QR, cerca un avviso sul relay in **Impostazioni → Macchine → Chi può usare questo computer**
+- se un dispositivo è stato **revocato**, il suo token non esiste più: abbinalo di nuovo con un nuovo codice QR
+
+Vedi [Collega un dispositivo](/it/connect-devices/) e [Relay privato](/it/private-relay/) per come funzionano queste connessioni.
+
+## Il link del tunnel non funziona
+
+- esegui `openchamber tunnel status --all`
+- riavvia il tunnel dalla stessa istanza e porta
+- rigenera il link di connessione se quello precedente è già stato usato
+
+Vedi [Tunnel](/it/tunnels/) per la configurazione completa.
+
+## Una macchina non si collega
+
+In **Impostazioni → Macchine**, usa **Controlla di nuovo** per riprovare con una macchina offline o **Abbina di nuovo** quando l'accesso è stato revocato. Per [una connessione SSH](/it/ssh-hosts-proxying/) nell'app desktop, l'errore indica il passaggio che non è riuscito:
+
+- **auth** — la password SSH o della UI è stata rifiutata; inseriscila di nuovo
+- **install / start** — OpenChamber non è riuscito a installare o avviare il server sulla macchina remota; controlla i requisiti di quella macchina
+- **forwarding** — la connessione è attiva ma la porta non ti raggiunge; prova un'altra porta locale
+
+## Dietro un tuo server
+
+Se metti OpenChamber dietro un reverse proxy e si carica in modo strano o non si collega, vedi [Reverse proxy](/it/reverse-proxy/).
+
+## Correlati
+
+- [Collega un dispositivo](/it/connect-devices/) · [Relay privato](/it/private-relay/) · [Tunnel](/it/tunnels/) · [Macchine](/it/remote-instances/) · [Reverse proxy](/it/reverse-proxy/)
+- [Sicurezza](/it/security/) — proteggi la UI prima di esporla

@@ -1,0 +1,23 @@
+---
+title: Usa un progetto su un'altra macchina
+description: Prepara un progetto Git su un'altra macchina una volta sola o mantienilo aggiornato per le sessioni future.
+---
+
+# Usa un progetto su un'altra macchina
+
+Usa il menu di un progetto nella barra laterale per prepararlo su una [macchina che hai aggiunto](/it/remote-instances/).
+
+1. Seleziona **Usa su una macchina…** e scegli la macchina.
+2. Usa un checkout già presente, oppure lascia che OpenChamber cloni il repository Git con le credenziali Git della macchina stessa.
+3. Lascia disattivato **Mantienilo aggiornato** per una configurazione una tantum. Attivalo perché la macchina faccia fetch dal remote Git a intervalli regolari e prima di ogni nuova sessione. Le nuove sessioni su un progetto mantenuto partono nel proprio [worktree](/it/worktrees/) basato sull'ultima versione del branch predefinito.
+4. In **File ignorati da Git**, seleziona i file di cui la macchina ha bisogno, come `.env` se Git lo ignora. Seleziona **Usa su** seguito dal nome della macchina.
+
+Quando la finestra di dialogo dice **Pronto su** la macchina, puoi avviare lì una sessione, [spostarci una sessione](/it/move-session-to-machine/) o [chiedere a un agente di avviarne una](/it/agent-control-tool/#avvia-una-sessione-su-unaltra-macchina).
+
+## Quali file possono andare con il progetto
+
+Il checkout Git arriva dal repository. I file extra che selezioni devono essere file non tracciati che Git ignora. OpenChamber invia quei file tramite HTTPS, SSH o il [Relay privato](/it/private-relay/), mai in HTTP in chiaro attraverso la rete. Un file che esiste già a destinazione resta com'è. **Mantienilo aggiornato** recupera gli aggiornamenti Git; non continua a copiare i tuoi file locali ignorati.
+
+## Smetti di mantenere aggiornato un progetto
+
+Apri **Impostazioni → Macchine**, espandi la riga della macchina e seleziona **Smetti di mantenere** sul progetto. Il checkout e le sue sessioni restano sulla macchina.

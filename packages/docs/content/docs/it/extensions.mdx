@@ -1,0 +1,170 @@
+---
+title: Estensioni
+description: Installa estensioni di terze parti in OpenChamber, approva cosa possono fare, collega i loro account e rimuovile.
+---
+
+# Estensioni
+
+Usa **Impostazioni → Estensioni** per aggiungere a OpenChamber pannelli creati da altre persone. Un'estensione è una piccola pagina che sta sulla barra dei pannelli, accanto ai pannelli integrati. La barra è la fila di icone sul bordo destro della finestra; **Impostazioni → Generali → Posizione della barra dei pannelli** la sposta sul bordo inferiore, e i pannelli si aprono allora sotto la chat. Un'estensione può mostrarti dati di un altro servizio, allegare un'attività alla chat e, se lo consenti, avviare sessioni, inviare prompt o leggere file.
+
+Le estensioni funzionano in OpenChamber web, desktop e nell'app mobile; il telefono mostra una parte di ciascuna, vedi [Sul telefono](#sul-telefono). VS Code non le carica. Non sono la stessa cosa dei plugin di OpenCode.
+
+## Installane una
+
+Le estensioni contrassegnate come **Integrata** sono incluse nell'istanza di OpenChamber selezionata. Partono attive e ricevono i permessi dichiarati senza un dialogo di approvazione separato. Usa **Disattiva** o **Attiva** sulla loro scheda; le estensioni integrate non si possono rimuovere né aggiornare separatamente dall'app. La disattivazione conserva i loro dati e gli account collegati, e resta in vigore dopo gli aggiornamenti dell'app.
+
+Le loro impostazioni dell'account compaiono in **Impostazioni → Integrazioni → Integrazioni integrate**. Un servizio può comunque richiedere un token API o un accesso prima di poter usare il tuo account.
+
+1. Apri **Impostazioni → Estensioni**.
+2. Incolla una di queste nel campo **Cartella, ZIP o URL** e scegli **Aggiungi**:
+   - il percorso assoluto di una cartella su questo computer
+   - il percorso di un file `.zip`
+   - un link https a un repository git o a un file zip
+   - un indirizzo Git SSH, come `git@github.com:owner/extension.git`
+3. Se l'estensione chiede dei permessi, un dialogo li elenca. Scegli **Consenti e attiva**, oppure **Rimuovi** per toglierla di nuovo.
+
+Puoi anche trascinare un `.zip` sul campo, o sceglierne uno con il pulsante dell'archivio accanto; l'archivio viene caricato sul server di OpenChamber, quindi funziona anche con un'istanza remota. Sul desktop il pulsante della cartella apre un selettore nativo, e una cartella trascinata si installa dal suo percorso.
+
+L'icona dell'estensione compare sulla barra. Se non compare, vedi [Risoluzione dei problemi](/it/troubleshooting/).
+
+Un'installazione da cartella gira direttamente da quella cartella, così chi sviluppa un'estensione può modificarla e ricaricarla. Uno zip o un URL viene prima copiato nella cartella dati di OpenChamber; il file originale non viene toccato.
+
+## Repository privati e identità Git
+
+Le installazioni via SSH accettano `git@github.com:owner/extension.git` e `ssh://git@github.com/owner/extension.git`, con un `#branch-o-tag` facoltativo. Scegli Identità globale o un'identità Git salvata dal menu con l'impronta accanto al campo di installazione. La scelta viene mantenuta per i controlli degli aggiornamenti e per gli aggiornamenti; se cambi la chiave di quell'identità, vale dall'operazione successiva.
+
+Identità globale usa la configurazione Git/SSH e l'agente SSH dell'utente che esegue il server di OpenChamber selezionato. Su un'istanza remota, la chiave deve essere disponibile lì. Sblocca prima le chiavi protette da passphrase nell'agente SSH del processo del server. Gli URL HTTPS usano le credenziali HTTPS di Git invece di passare automaticamente a SSH. Sono supportati gli host Git su rete privata e gli alias di host SSH locali di `~/.ssh/config`.
+
+Un'identità Git il cui accesso è impostato su Account usa quell'account collegato per installazioni, controlli degli aggiornamenti e aggiornamenti via HTTPS, quindi un repository privato su quell'host non richiede sul server né una chiave SSH né un credential helper di Git. Se l'account è scollegato, l'installazione non riesce; non ripiega mai sulle credenziali Git del server.
+
+## Cosa può fare un'estensione
+
+Mostrare un pannello e leggere quale progetto e quale sessione sono aperti non richiede permessi. Tutto ciò che agisce per tuo conto sì, e vedi l'elenco completo una volta sola, al momento dell'installazione:
+
+- **Invia messaggi nelle tue sessioni**: scrive e invia prompt al modello, il che consuma token e può eseguire strumenti.
+- **Accedi a progetti e sessioni**: elenca i progetti registrati, i worktree e gli stati delle sessioni; crea e apre sessioni in quei progetti. Non espone il contenuto delle conversazioni.
+- **Leggi e scrivi i file del progetto**: qualsiasi file del progetto aperto.
+- **Leggi e scrivi file fuori dal progetto**: solo i percorsi elencati nel dialogo.
+- **Usa il tuo modello Small**: generazione di testo una tantum fuori dalle tue sessioni, con il modello scelto in Impostazioni → Sessioni → Modello piccolo. Consuma token.
+- **Connettiti a un servizio esterno**: con l'account che colleghi in Impostazioni → Integrazioni.
+- **Leggi la conversazione di una sessione**: solo quando esegui l'azione dell'estensione su quella sessione.
+- **Esegui un servizio locale**: un programma separato con pieno accesso come il tuo utente. Consentilo solo se ti fidi dell'autore. Quando l'estensione vuole essere avvisata di ciò che succede nelle tue sessioni, questa riga elenca anche i momenti di cui viene informata: un turno finisce, un turno fallisce, l'agente chiede un permesso, l'agente fa una domanda. Ne viene informata in ogni progetto, senza alcuna finestra aperta, e riceve solo identificatori: la sessione, il suo progetto e gli elementi che le hai collegato.
+- **Leggi ciò che l'agente dice in background**: la risposta finale di ogni turno, le domande che l'agente fa e ciò per cui chiede il permesso, in ogni progetto, inviati al servizio locale dell'estensione. Consentilo solo se ti fidi di dove l'estensione li invia.
+- **Avvia sessioni e invia messaggi**: il suo servizio locale lo fa da solo, senza alcuna finestra aperta, il che consuma token e può eseguire strumenti.
+- **Aggiungi a ciò che leggono gli agenti**: testo nelle istruzioni delle tue sessioni e skill offerte a ogni agente finché l'estensione è attiva.
+- **Aggiungi un plugin a OpenCode**: il plugin del pacchetto viene caricato nel tuo OpenCode finché l'estensione è attiva. Il codice del plugin gira dentro OpenCode con pieno accesso, come un servizio locale, quindi consentilo solo se ti fidi dell'autore.
+- **Riconosci i suoi link nelle chat**: identificatori come `DEMO-12` e link al sito dell'estensione diventano cliccabili nei tuoi messaggi in chat. Il dialogo elenca quali sono e dice se un clic li apre nell'estensione o li allega al tuo messaggio. I link che OpenChamber conosce già, come le pull request di GitHub e le issue di Linear, mantengono il loro comportamento abituale.
+- **Mostra contrassegni nella barra laterale**: piccole icone con un tooltip sulle sessioni e sui worktree indicati dall'estensione, per esempio un controllo fallito su un branch. Il dialogo dice se un clic apre il pannello dell'estensione o un link fornito dall'estensione.
+
+Un servizio locale può anche restare in esecuzione finché gira OpenChamber, oppure attivarsi secondo una pianificazione. Il dialogo lo dice sotto **Esegui un servizio locale**, e dice anche quando ciò che scrivi dopo `@` va al servizio. Un'estensione può aggiungere righe proprie al menu `@` e blocchi propri alle risposte dell'agente. Mettere in pausa l'estensione toglie tutto questo.
+
+Un'estensione che consegna le tue notifiche, su Slack, Matrix o un proprio server, lo dice anch'essa sotto **Esegui un servizio locale**, con una riga che inizia con **Consegna le tue notifiche**. Non esce nulla finché non colleghi un account per essa in [Impostazioni → Integrazioni](/it/integrations/#canali-di-notifica-delle-estensioni); da quel momento riceve ciò che riceverebbe il tuo telefono, e mettere in pausa l'estensione la ferma.
+
+Quando una versione più recente chiede più di quanto hai consentito, la scheda mostra **Richiede approvazione** e un pulsante **Rivedi i permessi**. Finché non consenti il nuovo elenco, quell'estensione resta disattivata.
+
+## Dove compare
+
+Il sito ha [una mappa di tutti i punti in cui un'estensione può aggiungere qualcosa](https://openchamber.dev/extensions/build/).
+
+Un'estensione può anche offrire una pagina a schermo intero, come una bacheca delle attività. Aprila dalla sua riga nella sezione **Pagine** della barra laterale. La riga compare solo quando un'estensione attiva e approvata offre una pagina. Selezionare una chat o premere di nuovo la riga ti riporta indietro; anche ricaricare, mettere in pausa, rimuovere o cambiare server chiude la pagina. Un'estensione non può aprire da sola una pagina a schermo intero.
+
+Le estensioni possono salvare dati propri sul server di OpenChamber collegato senza mettere file nel tuo progetto. I dati sopravvivono a ricaricamenti, aggiornamenti e reinstallazioni, e vengono eliminati quando rimuovi l'estensione. Una bacheca può seguire agenti che lavorano in progetti o worktree diversi, decidendo da sé gli stati delle proprie attività.
+
+Oltre al suo pannello sulla barra, un'estensione può aggiungere elementi in punti che usi già:
+
+- **Menu**: le azioni su un messaggio in chat, il menu di una sessione, il testo che selezioni in un messaggio, un file in File e le righe che selezioni in un diff.
+- **Il riquadro della chat**: il menu **+**, comandi slash come `/task ABC-12` che allegano qualcosa senza aprire nulla, e righe proprie nel menu `@`.
+- **La chat**: blocchi che un agente disegna nella sua risposta, come un grafico o la scheda di un ticket, e per i propri strumenti un'icona, un titolo e un layout dell'output propri, come hanno gli strumenti integrati di OpenChamber.
+- **Stato del lavoro**: una sezione propria nel pannello accanto alla chat.
+- **File**: un editor proprio per un tipo di file, come un disegno o un foglio di calcolo.
+- **La barra laterale**: piccoli contrassegni sulle righe di sessioni e worktree.
+
+È l'estensione a decidere quali di questi offrire; sono tutti disattivati finché non consenti l'estensione. Le azioni di sessione e i comandi slash compaiono anche nella palette dei comandi (⌘P o Ctrl+P) quando cerchi il loro nome o quello dell'estensione.
+
+Alcune estensioni mostrano un'immagine dal vivo invece di un pannello proprio: ciò in cui un agente sta lavorando sul server, come un browser o un simulatore. Fai clic nell'immagine o digita per prendere il controllo, oppure toccala su un touch screen, e la riga di stato dice **Hai il controllo**; le azioni dell'agente nel browser vengono rifiutate finché non premi **Ripassa all'agente**. Copia e incolla funzionano come sempre. Un altro dispositivo collegato nello stesso momento vede chi ha il controllo e non può prenderlo. Un'estensione di questo tipo può aggiungere controlli propri accanto all'immagine, per esempio una barra degli indirizzi sopra o una colonna di strumenti di fianco.
+
+## Sul telefono
+
+L'app mobile, e OpenChamber aperto nel browser di un telefono, caricano le estensioni installate sul server a cui si collegano. Anche lì c'è **Impostazioni → Estensioni**, per aggiungerle, approvarle, metterle in pausa e rimuoverle.
+
+Ciò che OpenChamber disegna da sé a partire da un'estensione compare su ogni telefono: i link nei messaggi in chat, il layout dei suoi strumenti nella chat, i loghi dei provider, le sue righe nel menu `@`, i contrassegni sulle righe della barra laterale e le sue schede account in **Impostazioni → Integrazioni**. Un tocco su un contrassegno apre quella riga e la scheda dell'estensione quando il suo pannello è fatto per il telefono (vedi sotto); altrimenti mostra il testo del contrassegno e apre il suo link, se il contrassegno ne ha uno.
+
+Anche queste parti di un'estensione compaiono senza che il suo autore debba fare altro:
+
+- i blocchi nelle risposte dell'agente
+- la sua sezione nella scheda **Stato del lavoro** dell'area di lavoro
+- il suo editor di file, quando apri un file corrispondente nella scheda **File**
+- i comandi slash nel riquadro della chat
+- le azioni di menu che girano in background e non aprono nulla: in **Altre azioni** di un messaggio, nel pannello del testo selezionato, nel menu a pressione prolungata di una sessione nell'elenco delle sessioni, con una pressione prolungata su una riga in **File** e sotto il campo di commento delle righe selezionate in un diff
+
+Un pannello richiede più spazio di quanto ne abbia un telefono, quindi compare solo quando l'autore dell'estensione dichiara che è impaginato per il telefono. Un'estensione di questo tipo ottiene:
+
+- una scheda propria nell'area di lavoro, dopo Stato del lavoro, Git, File, Terminale e Conoscenza del progetto. **Impostazioni → Generali → Schede del pannello dell'area di lavoro** la ordina e la nasconde insieme alle altre.
+- la sua voce nel menu **+** del riquadro di composizione
+- le sue azioni di menu che aprono il pannello o la finestra per allegare
+
+Per qualsiasi altra estensione questi restano fuori dal telefono, e i suoi menu elencano solo le azioni che girano in background. Un chip che ha allegato dice che l'estensione non si apre sul telefono, e i suoi link mantengono il loro significato abituale.
+
+Una pagina a schermo intero fa storia a sé: compare sotto **Altro** nell'elenco delle sessioni quando il suo autore dichiara la pagina stessa impaginata per il telefono, o quando la pagina riusa un pannello che lo è.
+
+## Un'estensione con un plugin di OpenCode
+
+Un'estensione può includere un plugin di OpenCode, così installi una cosa sola invece di due. Il suo dialogo dei permessi ha una riga che inizia con **Aggiungi un plugin a OpenCode**. Una volta che lo consenti, OpenChamber aggiunge il plugin all'OpenCode che esegue per te entro un paio di secondi, senza riavvio; disattivare o rimuovere l'estensione lo toglie allo stesso modo. Nel tuo `opencode.json` non viene scritto nulla, quindi il plugin non sopravvive mai all'estensione e non gira mai nell'OpenCode che avvii da un terminale.
+
+Quando non è stato OpenChamber ad avviare l'OpenCode con cui parla, o il tuo ambiente imposta un proprio `OPENCODE_CONFIG`, la configurazione di OpenChamber non raggiunge quell'OpenCode. La schermata dell'estensione lo dice e offre **Aggiungi alla configurazione globale**. Questo scrive la cartella del plugin nella tua configurazione globale di OpenCode: da quel momento gira in ogni OpenCode su questo computer, terminale compreso, resta attivo anche quando l'estensione è disattivata, e la gestisci tu in **Impostazioni → Plugin**. Se rimuovi l'estensione, OpenCode elenca quella voce come plugin non riuscito e continua a girare finché non elimini la voce da lì. Un OpenCode su un altro computer non può caricare una cartella da questo; la schermata lo dice.
+
+VS Code non carica estensioni, quindi l'OpenCode che esegue non riceve mai il plugin. Il telefono si collega a un server di OpenChamber, e il plugin gira nell'OpenCode di quel server. Una sessione dentro uno spazio isolato esegue un proprio OpenCode, che non riceve mai il plugin. In modalità enterprise il plugin conta come un servizio locale: l'estensione si installa solo da un repository elencato dal tuo amministratore.
+
+## Un'estensione come host Git
+
+Un'estensione può aggiungere un host Git accanto a GitHub, GitLab, Gitea, Forgejo e Gerrit. Il suo dialogo dei permessi ha allora una riga che inizia con **Agisce come host Git** e ne riporta il nome. La riga dice anche cosa gli invia OpenChamber: nomi di repository, branch e il testo di issue e pull request che scrivi.
+
+Una volta che lo consenti, l'host ottiene una scheda propria in **Impostazioni → Integrazioni**, accanto agli host integrati. Collega lì il tuo account con un token, e con l'indirizzo dell'host se la scheda lo chiede. Da quel momento un progetto il cui remote è su quell'host funziona come qualsiasi altro: le sue issue e pull request sono nella bacheca [Issue e PR](/it/issues-and-prs/) e nel menu **+** della chat, i suoi branch mostrano i badge delle pull request, e puoi avviare un worktree da una delle sue pull request. Vedi [Host Git](/it/github/) per cosa fa ciascuna di queste funzioni.
+
+Il tuo token resta in OpenChamber. L'estensione chiede a OpenChamber di chiamare l'host per suo conto, e OpenChamber aggiunge il token a ogni chiamata, solo per l'indirizzo che hai collegato. L'estensione non lo riceve mai.
+
+Mettere in pausa l'estensione toglie l'host finché non la riattivi, e il tuo account resta. Rimuovere l'estensione cancella l'account. VS Code non mostra host Git provenienti da estensioni.
+
+L'SDK di OpenChamber ha un esempio funzionante, `examples/source-control-provider`, da cui partire per costruirne uno. Vedi [Crea un'estensione](/it/sdk/).
+
+## Un'estensione come tracker
+
+Un'estensione può aggiungere un tracker di elementi di lavoro accanto a Linear: YouTrack, Jira, Plane o un tracker suo. Il suo dialogo dei permessi ha allora una riga che inizia con **Agisce come tracker** e ne riporta il nome. La riga dice anche cosa gli invia OpenChamber: le tue ricerche e gli elementi che apri, e che gli viene chiesto di cambiarne lo stato e di pubblicare commenti di sessione per te.
+
+Una volta che lo consenti, il tracker ottiene una scheda propria in **Impostazioni → Integrazioni**, sotto **Account delle estensioni**. Collega lì un account: con un token, oppure accedendo nel browser dopo aver inserito il client id dell'app che hai registrato nel tracker, e prima ancora l'indirizzo del server se la scheda lo chiede. Da quel momento i suoi elementi sono ovunque siano quelli di Linear: il menu **+** della chat e il selettore, Nuovo worktree, gli elementi collegati a una sessione e gli stati dal vivo degli elementi che segui. Un link incollato a uno dei suoi elementi viene riconosciuto allo stesso modo. Vedi [Linear](/it/integrations/#linear) per cosa fa ciascuna di queste funzioni.
+
+I tuoi token restano in OpenChamber. L'estensione chiede a OpenChamber di chiamare il tracker per suo conto, e OpenChamber aggiunge la credenziale a ogni chiamata, solo per il server che hai collegato. L'estensione non la riceve mai, e solo le sue chiamate di cambio di stato e di commento possono scrivere qualcosa lì.
+
+Mettere in pausa l'estensione toglie il tracker finché non la riattivi, e i tuoi account restano. Rimuovere l'estensione li cancella. VS Code non mostra tracker; sul telefono gli elementi del tracker compaiono, e gli account si collegano dall'app web o desktop.
+
+L'SDK di OpenChamber ha un esempio funzionante, `examples/tracker-provider`, con un tracker finto da far girare accanto. Vedi [Crea un'estensione](/it/sdk/).
+
+## Un'estensione come provider di utilizzo
+
+Un'estensione può aggiungere un provider di utilizzo accanto a quelli integrati: un provider che OpenChamber non legge da sé, o uno suo. Il suo dialogo dei permessi ha allora una riga che inizia con **Segnala l'utilizzo come un provider integrato** ed elenca i provider di OpenCode di cui legge le credenziali, come `openrouter`; un'estensione che non ne elenca nessuno lo dice.
+
+Una volta che lo consenti, la sua scheda sta dopo i provider integrati in **Impostazioni → Utilizzo**, con il nome e l'icona dell'estensione, e compare nei limiti di utilizzo dell'intestazione, in Stato del lavoro, nel popover del telefono e nella tray del desktop quando spunti **Mostra nel pannello di stato del lavoro**, come qualsiasi provider integrato. A ogni aggiornamento OpenChamber passa all'estensione la credenziale che OpenCode detiene per ciascun provider elencato, e nient'altro; una versione che elenca un altro provider chiede di nuovo la tua approvazione. L'estensione legge l'utilizzo da sé, e OpenChamber lo disegna come disegna un provider integrato.
+
+Mettere in pausa l'estensione toglie la scheda finché non la riattivi, e le tue impostazioni di Utilizzo per essa restano. Rimuovere l'estensione toglie la scheda per sempre. VS Code non mostra l'utilizzo proveniente da estensioni; sul telefono la scheda compare, e l'estensione si configura dall'app web o desktop. Una sessione dentro uno spazio isolato legge l'utilizzo dal server di quello spazio, che non ha estensioni.
+
+L'SDK di OpenChamber ha un esempio funzionante, `examples/quota-provider`, con un'API di utilizzo finta da far girare accanto. Vedi [Crea un'estensione](/it/sdk/).
+
+## Collega il suo account
+
+Un'estensione che parla con un servizio ottiene una scheda in **Impostazioni → Integrazioni**, sotto **Account delle estensioni**. A seconda del servizio, la scheda chiede un token API, un nome utente e un token, oppure un client id per un flusso di accesso. Scegli **Connetti**; **Disconnetti** cancella il token salvato. I campi aggiuntivi dichiarati dall'estensione si salvano da soli quando li lasci.
+
+Il token resta sul server di OpenChamber. La pagina dell'estensione non lo vede mai.
+
+## Aggiorna
+
+Le estensioni installate da un URL git possono aggiornarsi. Aprire **Impostazioni → Estensioni** controlla ciascuna al massimo una volta l'ora; **Controlla aggiornamenti** controlla subito. Una scheda con una versione più recente mostra **Aggiornamento disponibile** e un pulsante **Aggiorna**. L'aggiornamento mantiene permessi, account e impostazioni; se la nuova versione chiede di più, il dialogo di approvazione ricompare. Le installazioni da cartella e da zip non si aggiornano: sostituiscile a mano.
+
+Aggiungi `#v1.2.0` o `#stable` all'URL git quando installi per seguire un tag o un branch invece del branch predefinito.
+
+## Metti in pausa o rimuovi
+
+Ogni scheda ha un interruttore **Attivata**. Spento, l'estensione resta installata ma il suo pannello è nascosto e le sue chiamate sono bloccate. **Rimuovi** elimina un'installazione da zip o da URL dalla cartella dati di OpenChamber; per un'installazione da cartella cancella solo il percorso, e la tua cartella resta.
+
+## Crea la tua
+
+Tutto ciò che un'estensione può fare, e come crearne una, è in [Crea un'estensione](/it/sdk/).

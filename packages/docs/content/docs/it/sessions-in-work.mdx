@@ -1,0 +1,92 @@
+---
+title: Sessioni in lavorazione
+description: Tieni il lavoro che stai facendo in cima alla barra laterale finché non lo segni come completato.
+---
+
+# Sessioni in lavorazione
+
+Ogni sessione in cui invii un messaggio porta il suo lavoro nel blocco **In lavorazione** in cima alla barra laterale, e resta lì finché non lo segni come completato, per quanto tempo sia passato dall'ultima volta che l'hai aperta. I tuoi progetti conservano tutto ciò che hai mai fatto; In lavorazione contiene solo ciò che non hai finito.
+
+## Cos'è un lavoro
+
+La barra laterale elenca lavori, non singole sessioni. Un lavoro è:
+
+- **un worktree** con tutte le sue sessioni, mostrato come una sola riga con il nome dell'attività (vedi [Sessioni nei worktree](/it/worktrees/)), oppure
+- **una sessione nella cartella del progetto**, con ciò che ne è nato annidato sotto: i suoi subagenti, la sua revisione, i fork e le domande a margine che hai tenuto, e le sessioni che il suo agente ha avviato per te.
+
+Fai clic sulla riga per aprirla; la freccia a sinistra apre le sessioni che contiene.
+
+## Dove trovarlo
+
+Il blocco **In lavorazione** si trova nella barra laterale sotto Chat, sopra i tuoi progetti o l'elenco cronologico. Un lavoro che ci entra lascia il suo progetto, così ogni lavoro compare una sola volta. Per tenerlo anche sotto il suo progetto, apri **Personalizza sezioni…** nel menu di visualizzazione della barra laterale e attiva **Anche nei progetti** sulla riga In lavorazione. La ricerca lo elenca una sola volta, nel blocco In lavorazione.
+
+Ogni riga occupa una linea: il titolo e il suo stato, con un segno colorato quando ha una pull request o una issue. Le righe sono ordinate per attività più recente, quindi non mostrano la data. Passa il mouse su una riga per vedere progetto, branch, ora e link, oppure attiva **Righe dettagliate** nel menu di visualizzazione per mostrarli sotto il titolo. Le righe dettagliate valgono anche sotto i tuoi progetti; le sessioni dentro un lavoro restano su una sola linea.
+
+Le sessioni fissate hanno un blocco proprio, **Fissate**, sopra In lavorazione; per tenerle solo sotto i loro progetti, spegni l'interruttore Fissate in **Personalizza sezioni…**. Una sessione o un worktree fissato resta fuori da In lavorazione. Per far sì che quelli fissati possano essere in lavorazione come tutti gli altri, attiva **Anche in corso** sulla riga Fissate in **Personalizza sezioni…**, oppure **Le fissate possono essere in corso** nel menu di visualizzazione sul telefono. A quel punto compaiono in entrambi i blocchi, e l'impostazione vale su tutti i tuoi dispositivi. Disattivandola, quelli fissati escono da In lavorazione.
+
+L'elenco delle sessioni sul telefono è lo stesso. Il suo menu di visualizzazione ha **Mostra anche in lavoro sotto i progetti** come voce a sé. Le sue righe occupano due linee, a meno che tu non disattivi **Righe dettagliate**, e la freccia che apre un lavoro è sempre visibile, dato che non c'è nulla su cui passare il mouse.
+
+Se crei sezioni tue in **Personalizza sezioni…**, In lavorazione elenca solo i lavori che nessuna di esse mostra. Le sezioni filtrate per stato, come **In esecuzione** o **Richiede una risposta**, e i gruppi di progetti non tolgono lavori da In lavorazione. Nascondi una sezione e i suoi lavori tornano.
+
+## Come ci entrano le sessioni
+
+Invia un messaggio in una sessione e questa entra in In lavorazione. Vale per qualsiasi sessione di progetto, comprese quelle nei worktree. Un nuovo worktree entra appena lo crei, mentre la bozza che si apre al suo interno non è ancora stata inviata.
+
+Una sessione che hai segnato come completata torna quando invii un nuovo messaggio al suo interno.
+
+Le chat, le sessioni archiviate, le sessioni di revisione e le esecuzioni delle [attività pianificate](/it/scheduled-tasks/) non entrano mai da sole; fai un fork di un'esecuzione per continuare a lavorarci, e il fork ci entra. Un subagente non mette mai in lavorazione la sessione genitore.
+
+Dopo che [sposti una sessione su un'altra macchina](/it/move-session-to-machine/), l'originale esce da **In lavorazione**. Aprila dal progetto per trovare il link alla sessione sulla macchina di destinazione.
+
+## Nomi delle attività
+
+L'agente dà a ogni lavoro il nome della sua attività appena questa è chiara, in poche parole, come "Correzione del timeout del login". Un worktree conserva il nome nella descrizione del branch, così lo vedi ovunque apri il repository; una sessione nella cartella del progetto prende il nome come titolo. Se lo rinomini tu, il tuo nome resta: l'agente non rinomina mai un'attività a cui hai dato un nome.
+
+## Seguire e completare una sessione a mano
+
+- **Seguire:** passa il mouse su una riga e premi l'occhio, oppure scegli **Segna come in lavorazione** nel menu della sessione.
+- **Completare:** passa il mouse su una riga del blocco e premi la spunta, oppure scegli **Segna come completata** nel menu. Completare chiude l'intero lavoro: ogni sessione al suo interno che era ancora in lavorazione.
+
+Completare un worktree lo toglie da In lavorazione e lo lascia dov'è. Per archiviarlo anche quando lo segni come completato, attiva **Archivia un worktree quando lo contrassegni come completato** in **Impostazioni → Sessioni**: la cartella viene rimossa, e le sue sessioni, modifiche e il branch aspettano nella pagina Archivio, pronti per essere ripristinati. Se una sessione al suo interno è ancora in esecuzione, il worktree resta.
+
+Sul telefono, scorri una riga di lato per raggiungere la stessa azione.
+
+Le chat non hanno l'occhio: sono semplici conversazioni.
+
+### "Questo lavoro sembra completato"
+
+Con un [provider di classificazione](/it/classification-providers/) configurato, Jev controlla ogni turno di una sessione in lavorazione. Quando un turno sembra la fine del lavoro (l'agente riporta un lavoro finito, non sta proseguendo da solo, non aspetta una tua risposta e non propone altro), Jev lascia un indizio invece di chiudere qualcosa:
+
+- una spunta grigia sulla riga della sessione nella barra laterale
+- una striscia sopra il compositore: **Questo lavoro sembra completato.** con un pulsante **Segna come completato**
+
+L'indizio compare dopo che sei rimasto in silenzio per 10 minuti dopo il turno, così non ti disturba mentre passi da un passaggio all'altro. Premi **Segna come completato** se Jev ha ragione. Altrimenti continua pure: l'indizio sparisce con il tuo prossimo messaggio. Senza un provider di classificazione non c'è nessun indizio, e segni tu le sessioni come completate.
+
+## Riepilogo e suggerimento del prossimo messaggio
+
+Dopo che l'agente ha finito e la sessione resta silenziosa per un minuto, OpenChamber può scrivere due cose con il tuo Modello piccolo (vedi [Provider, modelli e agenti](/it/providers/)):
+
+- **Riepilogo:** un breve promemoria di cosa è stato fatto e a che punto sono le cose, mostrato sotto l'ultima risposta e nel tooltip della sessione nella barra laterale
+- **Suggerimento:** il prossimo messaggio che probabilmente invieresti, come riga in cima al compositore; facci clic per inserire il testo nel compositore, non viene mai inviato da solo
+
+Quando Jev è disponibile, OpenChamber gli chiede prima se il turno ne ha bisogno. Un semplice "grazie, è tutto" dopo un lavoro vero riceve comunque un riepilogo, ma il suggerimento viene saltato quando non resta nulla da fare, e il Modello piccolo non viene chiamato affatto quando nessuno dei due è utile. Senza Jev entrambi vengono generati dopo ogni turno, come prima.
+
+Attivali o disattivali in **Impostazioni → Chat → Assistenza della sessione**.
+
+## Impostazioni
+
+Apri **Impostazioni → Sessioni → Sessioni in lavoro**. **Mostra le sessioni in lavoro** è attivo per impostazione predefinita. Disattivalo e l'intera funzione si spegne: nessun blocco, e inviare un messaggio non mette più le sessioni in lavorazione.
+
+Per nascondere solo il blocco, spegni il suo interruttore in **Personalizza sezioni…** nel menu di visualizzazione della barra laterale. Sul telefono, usa **Mostra nella sezione lavoro** nel menu di visualizzazione.
+
+La pulizia delle sessioni mantiene le sessioni del blocco In lavorazione. Per lasciarle scadere come qualsiasi altra sessione, attiva **Includi le sessioni in In lavoro** in **Impostazioni → Sessioni → Conservazione delle sessioni**. È disattivato per impostazione predefinita, e le sessioni fissate restano in ogni caso.
+
+## Dove funziona
+
+Il blocco e il segnare a mano come in lavorazione o completato funzionano ovunque, VS Code incluso. Il tracciamento delle sessioni all'invio di un messaggio, l'indizio "sembra completato" e il filtro di Jev per i riepiloghi richiedono il server di OpenChamber, quindi funzionano nell'app desktop, nell'app web e sul telefono, ma non in VS Code. In VS Code segui le sessioni a mano.
+
+## Correlati
+
+- [Provider di classificazione (Jev)](/it/classification-providers/): configura l'indizio "sembra completato"
+- [Chat](/it/chats/): conversazioni che restano fuori dal lavoro
+- [Obiettivi della sessione](/it/session-goals/): tieni l'agente al lavoro verso un traguardo

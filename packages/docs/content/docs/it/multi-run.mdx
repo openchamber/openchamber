@@ -1,0 +1,34 @@
+---
+title: Esecuzione multipla
+description: Esegui lo stesso prompt su più modelli o sessioni contemporaneamente.
+---
+
+# Esecuzione multipla
+
+L'esecuzione multipla avvia più sessioni da un unico modulo: comodo per provare la stessa attività con modelli diversi e confrontare i risultati. Aprila dal selettore dei modelli del compositore (**Esegui su più modelli**) o dalla palette dei comandi (**Esegui in parallelo**).
+
+## Avvia un'esecuzione multipla
+
+1. Apri il launcher dell'esecuzione multipla.
+2. Scegli il progetto e dai un nome al gruppo di esecuzioni.
+3. Scrivi il prompt e scegli i modelli con cui eseguirlo.
+4. Scegli se **isolare le esecuzioni**.
+5. Avvia.
+
+Ogni modello riceve la propria sessione, e tutte partono con il tuo prompt.
+
+## Esecuzioni isolate
+
+Attiva **isola le esecuzioni** per dare a ogni esecuzione il proprio [worktree](/it/worktrees/) e il proprio branch, così non toccano mai gli stessi file. Richiede un repository git: l'opzione si disattiva automaticamente per le cartelle che non lo sono. Scegli il branch da cui partono le esecuzioni.
+
+Con l'isolamento disattivato, ogni esecuzione è una normale sessione nella cartella del progetto.
+
+## Confrontare i risultati
+
+Ogni esecuzione è una sessione normale che puoi aprire, leggere e tenere o scartare. Se hai avviato le esecuzioni per confrontare approcci diversi, rivedile fianco a fianco e porta avanti la migliore.
+
+Se una singola esecuzione non parte, le altre si avviano comunque: vedrai solo meno sessioni di quelle richieste.
+
+## Correlati
+
+- [Sessioni in worktree](/it/worktrees/) — come funziona l'isolamento dietro le quinte

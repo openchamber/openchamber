@@ -1,0 +1,43 @@
+---
+title: App mobili e PWA
+description: Installa l'app di OpenChamber su iOS o Android e collegala al tuo server.
+---
+
+# App mobili e PWA
+
+OpenChamber ha app native per iPhone e Android, così puoi seguire le sessioni, rispondere agli agenti e gestire il lavoro dal telefono: a casa via Wi-Fi o da ovunque tramite il [Relay privato](/it/private-relay/).
+
+## Installa l'app
+
+- **iPhone/iPad** — unisciti alla [beta su TestFlight](https://testflight.apple.com/join/5ek6GU1E)
+- **Android** — scarica l'APK dalla [build notturna Canary](https://github.com/openchamber/openchamber/releases/tag/canary)
+
+## Collegala al tuo server
+
+1. Sul computer che esegue OpenChamber, apri **Impostazioni › Macchine › Chi può usare questo computer**, premi **Usa questo computer da un telefono o da un altro computer** e scegli **Telefono (codice QR)**.
+2. Scegli **Ovunque** (o **Solo rete di casa** se userai il telefono solo a casa) e premi **Crea codice QR**.
+3. Nell'app mobile, tocca **Scansiona il codice QR** e inquadralo con la fotocamera.
+
+L'app si collega e ricorda il server. Il codice QR è monouso e ogni dispositivo riceve un proprio token revocabile: vedi [Collega un dispositivo](/it/connect-devices/) per capire come l'abbinamento resta sicuro.
+
+Puoi abbinare l'app a più server e passare dall'uno all'altro dall'elenco delle istanze; per ognuno l'app mostra se è raggiungibile e se sei collegato tramite la rete locale o il relay.
+
+## PWA (installazione dal browser)
+
+Preferisci fare a meno degli store? L'app web si installa direttamente dal browser:
+
+- **browser desktop** — usa l'opzione **Installa** nella barra degli indirizzi
+- **iPhone/iPad (Safari)** — Condividi → **Aggiungi alla schermata Home**
+- **Android (Chrome)** — menu → **Installa app** / **Aggiungi a schermata Home**
+
+Per raggiungere la PWA da fuori della tua rete ti serviranno un [tunnel](/it/tunnels/) e una [password della UI](/it/security/) robusta: le app native se ne occupano per te tramite il relay.
+
+## Impostazioni per dispositivi mobili
+
+In **Impostazioni → OpenChamber**, alcune opzioni regolano l'esperienza su mobile e da app installata: il nome dell'app installata, l'orientamento dello schermo e il comportamento della tastiera a schermo.
+
+## Correlati
+
+- [Collega un dispositivo](/it/connect-devices/) — abbinamento, codici QR monouso e gestione dei dispositivi
+- [Relay privato](/it/private-relay/) — come funziona l'accesso "Ovunque"
+- [Sicurezza](/it/security/) — proteggi la UI prima di esporla

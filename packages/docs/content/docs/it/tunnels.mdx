@@ -1,0 +1,138 @@
+---
+title: Tunnel
+description: Esponi OpenChamber in modo sicuro per l'accesso remoto e da mobile.
+---
+
+# Tunnel
+
+Un tunnel è un link al tuo OpenChamber, così puoi raggiungerlo da un normale browser su un'altra rete oppure, con Tailscale Serve, da qualsiasi dispositivo della tua tailnet. Usa `openchamber tunnel` per crearne uno per un'istanza in esecuzione.
+
+> Per collegare i **tuoi dispositivi** (l'app mobile, un altro desktop) di solito il tunnel non serve: [associali](/it/connect-devices/) e lascia che il [Private Relay](/it/private-relay/) con cifratura end-to-end gestisca l'accesso da fuori casa, senza alcuna configurazione.
+
+## Prerequisiti
+
+OpenChamber avvia la CLI del provider del tunnel sulla tua macchina. Prima installa il provider che vuoi usare:
+
+```bash
+brew install cloudflared
+brew install ngrok
+```
+
+Per Tailscale, installa l'[app Tailscale](https://tailscale.com/download) ed effettua l'accesso. Su un Mac basta l'app: OpenChamber trova il suo strumento da riga di comando dentro l'app.
+
+I tunnel rapidi di Cloudflare funzionano con `cloudflared`. Ngrok richiede un account ngrok e un authtoken dalla dashboard di ngrok:
+
+```bash
+ngrok config add-authtoken <your-ngrok-token>
+```
+
+## Avvio rapido
+
+1. Avvia OpenChamber:
+
+```bash
+openchamber
+```
+
+Se salti questo passaggio, `openchamber tunnel start` può avviare da solo un server CLI. In quel caso puoi passare opzioni del server come `--port`, `--host`, `--lan`, `--ui-password` e `--api-only`.
+
+2. Avvia un tunnel Cloudflare:
+
+```bash
+openchamber tunnel start --provider cloudflare --mode quick
+```
+
+Oppure avvia un tunnel Ngrok:
+
+```bash
+openchamber tunnel start --provider ngrok --mode quick
+```
+
+Oppure condividilo con i dispositivi della tua tailnet tramite Tailscale Serve:
+
+```bash
+openchamber tunnel start --provider tailscale --mode serve
+```
+
+3. Controlla lo stato:
+
+```bash
+openchamber tunnel status
+```
+
+Quando il tunnel è attivo, `status` mostra un URL pubblico. Aprilo, o scansiona il codice QR, per raggiungere OpenChamber da qualsiasi posto.
+
+Per impostazione predefinita, OpenChamber stampa un codice QR nelle sessioni TTY interattive. Usa `--qr` per forzare il codice QR, o `--no-qr` per disattivarlo.
+
+## Provider
+
+- `cloudflare`: modalità rapida, gestita remota e gestita locale
+- `ngrok`: modalità rapida
+- `tailscale`: modalità serve, raggiungibile solo dai dispositivi della tua tailnet, e modalità funnel, raggiungibile da tutto internet
+
+## Tailscale
+
+Entrambe le modalità usano l'indirizzo tailnet della tua macchina, come `https://laptop.example.ts.net`. Scegli la porta con `--https-port`: 443 (quella predefinita), 8443 o 10000. Cambiala quando Tailscale condivide già qualcos'altro sulla 443.
+
+La prima volta, Tailscale ti chiede di attivare HTTPS (per Serve) o Funnel per la tua tailnet. OpenChamber si ferma e mostra il link di Tailscale: aprilo, approva e avvia di nuovo il tunnel. Su Linux, Tailscale permette di condividere porte solo a root o al suo operatore; diventa operatore una volta per tutte con `sudo tailscale set --operator=$USER`.
+
+Fermare il tunnel rimuove ciò che OpenChamber ha condiviso tramite Tailscale e lascia intatto il resto della tua configurazione di Tailscale.
+
+## Modalità gestite
+
+### Gestita remota
+
+Usa un token e un hostname gestiti da Cloudflare:
+
+```bash
+openchamber tunnel start --provider cloudflare --mode managed-remote --token-file ~/.secrets/cf-token --hostname app.example.com
+```
+
+### Gestita locale
+
+Usa una configurazione locale di `cloudflared`:
+
+```bash
+openchamber tunnel start --provider cloudflare --mode managed-local --config ~/.cloudflared/config.yml
+```
+
+## Profili (managed-remote)
+
+Salva un profilo riutilizzabile:
+
+```bash
+openchamber tunnel profile add --provider cloudflare --mode managed-remote --name prod-main --hostname app.example.com --token-file ~/.secrets/cf-token
+```
+
+Avvia usando il profilo salvato:
+
+```bash
+openchamber tunnel start --profile prod-main
+```
+
+## Comandi utili
+
+```bash
+openchamber tunnel providers
+openchamber tunnel ready --provider cloudflare
+openchamber tunnel ready --provider ngrok
+openchamber tunnel doctor --provider cloudflare
+openchamber tunnel doctor --provider ngrok
+openchamber tunnel doctor --provider tailscale
+openchamber tunnel stop --port 3000
+```
+
+## Note sul comportamento
+
+- un solo tunnel attivo per istanza di OpenChamber (porta)
+- avviare una nuova modalità o un nuovo provider sulla stessa istanza sostituisce il tunnel precedente
+- generare un nuovo link di connessione revoca quello precedente non ancora usato
+- l'avvio automatico del tunnel conserva i flag del server come `--ui-password` e `--api-only` nelle impostazioni dell'istanza usate dai flussi di riavvio e aggiornamento
+
+## Correlati
+
+- [Collegare un dispositivo](/it/connect-devices/): associa i tuoi dispositivi senza un URL pubblico
+- [Sicurezza](/it/security/): proteggi l'interfaccia prima di esporla
+- [Tunnel desktop](/it/desktop-tunnels/): configurare i tunnel nell'app desktop senza avviare la CLI
+- [PWA e mobile](/it/mobile/): raggiungi OpenChamber dal telefono
+- [Risoluzione dei problemi](/it/troubleshooting/): se il link del tunnel non funziona

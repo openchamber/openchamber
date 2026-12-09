@@ -1,0 +1,48 @@
+---
+title: Host SSH e proxy
+description: Importa gli host SSH salvati e aggiungi inoltri di porta SSH extra nell'app desktop.
+---
+
+# Host SSH e proxy
+
+Usa **Impostazioni → Macchine** nell'app desktop per importare gli host SSH salvati e rendere disponibili porte extra attraverso la stessa connessione SSH.
+
+> Gli host SSH e il proxy SSH sono funzionalità **solo desktop**. Usano il client SSH del tuo computer.
+
+## Importa un host SSH
+
+OpenChamber può leggere gli host dalla tua configurazione SSH locale, la stessa usata da comandi come `ssh work-server`.
+
+1. Apri **Impostazioni → Macchine → Usa un'altra macchina da qui → SSH**.
+2. Apri **Da configurazione SSH** e scegli un host.
+3. Se l'host è un pattern, inserisci la destinazione reale, per esempio `deploy@app.example.com`.
+4. Seleziona **Connetti** nelle impostazioni della macchina.
+
+Quando la connessione è online, usa il menu della riga della macchina per [passare la finestra a essa o aprirne una separata](/it/remote-instances/#stato-e-azioni-della-macchina).
+
+## Aggiungi inoltri di porta extra
+
+Apri il menu della riga della macchina SSH e scegli **Modifica connessione → Impostazioni avanzate → Inoltri di porta**. Seleziona **Aggiungi inoltro** quando qualcosa da un lato della connessione SSH deve raggiungere una porta sull'altro lato.
+
+OpenChamber supporta tre tipi di inoltro:
+
+- **Locale (-L)** — apre una porta sul tuo computer che si collega a qualcosa sulla macchina remota.
+- **Remota (-R)** — apre una porta sulla macchina remota che si ricollega al tuo computer.
+- **Dinamica (-D)** — apre un proxy SOCKS locale attraverso la connessione SSH.
+
+Per la maggior parte delle anteprime di app e delle dashboard in esecuzione sulla macchina remota, usa **Locale (-L)**.
+
+## Usa il proxy SOCKS
+
+Scegli **Dinamica (-D)** quando vuoi che altri strumenti sul tuo computer navighino attraverso la macchina remota. OpenChamber apre una porta proxy SOCKS locale per quella connessione SSH.
+
+Quando la connessione è pronta, copia o usa l'indirizzo del proxy locale dalla riga dell'inoltro. Configura il browser o lo strumento in modo che lo usi come proxy SOCKS5.
+
+## Mantienilo privato
+
+Usa `127.0.0.1` o `localhost` come host di bind locale, a meno che tu non voglia intenzionalmente che altri dispositivi della tua rete raggiungano la porta inoltrata.
+
+## Correlati
+
+- [Macchine](/it/remote-instances/): collegati tramite SSH, indirizzo o link di abbinamento
+- [Accesso remoto](/it/troubleshooting/remote-access/) — quando SSH o l'accesso remoto non si collegano

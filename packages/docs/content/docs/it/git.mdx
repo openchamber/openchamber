@@ -1,0 +1,49 @@
+---
+title: Flussi di lavoro Git
+description: Prepara, committa e gestisci i branch senza uscire da OpenChamber.
+---
+
+# Flussi di lavoro Git
+
+OpenChamber ha una vista git integrata con cui rivedere le modifiche, fare commit e gestire i branch senza passare al terminale. Aprila dalla scheda **Git** nella barra laterale destra.
+
+## Rivedi e fai commit
+
+La vista git divide le modifiche in **staged** e **unstaged**:
+
+- fai clic sul **+** di un file per metterlo in stage, o sul **−** per toglierlo
+- metti in stage o togli dallo stage tutto un gruppo in una volta
+- fai clic su un file per vederne il diff
+
+Poi scrivi un messaggio di commit e fai il commit. Puoi chiedere a OpenChamber di **generare un messaggio di commit** dalle modifiche in stage: usa il modello della sessione corrente, quindi ti serve una sessione aperta.
+
+## Branch e cronologia
+
+La vista git copre anche il resto delle operazioni git di tutti i giorni:
+
+- crea, cambia, rinomina ed elimina branch
+- push, pull e fetch
+- sfoglia la cronologia e i diff di ogni commit
+- metti da parte (stash) e ripristina le modifiche
+
+## Pull request
+
+Con un account collegato sull'host del progetto, la scheda **PR** ti permette di aprire una pull request, aggiornarla, segnarla come pronta o fare il merge. OpenChamber può scriverne titolo e descrizione come fa per i messaggi di commit. Funziona su GitHub, Gitea, Forgejo e GitLab, dove la scheda apre merge request. Gerrit ha un modulo tutto suo, **Push per la revisione**. Il collegamento di un host è spiegato in [Host Git](/it/github/).
+
+## Push per la revisione su Gerrit
+
+In un progetto Gerrit il modulo della pull request diventa **Push per la revisione**. Fa il push dei tuoi commit su `refs/for/<branch>`, creando un change o un nuovo patchset di un change di cui hai già fatto il push. Il messaggio di commit è la descrizione del change, quindi il modulo mostra l'oggetto dell'ultimo commit invece di titolo e corpo. Scegli il branch di destinazione e, se vuoi, un topic, degli hashtag, **In lavorazione** e **Privata**. Funziona anche sul branch di destinazione stesso, il modo abituale di lavorare con Gerrit.
+
+Gerrit associa i commit ai change tramite la riga `Change-Id` che il suo hook commit-msg aggiunge a ogni messaggio. Se ne è privo solo l'ultimo commit, **Aggiungi Change-Id** modifica quel commit dopo avertelo chiesto; non viene fatto alcun push finché non lo fai tu. Se ne sono privi commit più vecchi, il push resta in attesa finché non installi l'hook e dai un Change-Id a ciascuno di essi.
+
+Dopo il primo push, il pannello offre **Carica patchset** ogni volta che i tuoi commit locali non vi sono ancora inclusi. Un change che fa parte di una catena di change mostra la sua posizione nella catena, per esempio **2 di 3**, accanto al suo badge.
+
+## Gestire i conflitti
+
+Se un merge, un rebase o un'integrazione incontra un conflitto, OpenChamber mostra cosa è bloccato e ti permette di risolverlo, anche affidandolo all'agente.
+
+## Correlati
+
+- [Host Git](/it/github/) — collega un host e inizia a lavorare dalle issue
+- [Sessioni in worktree](/it/worktrees/) — isola un branch nella sua cartella
+- [Identità Git](/it/git-identities/) — fai commit come la persona giusta per ogni repository

@@ -1,0 +1,45 @@
+---
+title: Private Relay
+description: Raggiungi il tuo server OpenChamber da ovunque tramite un relay cifrato end-to-end, senza porte, senza tunnel, senza configurazione.
+---
+
+# Private Relay
+
+Il Private Relay di OpenChamber permette ai tuoi dispositivi abbinati di raggiungere il tuo server da ovunque (rete cellulare, Wi-Fi di un bar, un'altra città) senza aprire porte, configurare un tunnel o esporre la tua macchina su internet. Si gestisce da solo: basta abbinare un dispositivo con **Ovunque** in [Collegare un dispositivo](/it/connect-devices/).
+
+## Come funziona
+
+Il tuo server apre una connessione in uscita verso l'infrastruttura di relay di OpenChamber e la tiene attiva. Quando uno dei tuoi dispositivi è fuori dalla tua rete, si collega anche lui al relay, e il relay passa il traffico cifrato tra i due. Niente sulla tua macchina resta in ascolto di connessioni in ingresso da internet.
+
+Quando è disponibile una connessione diretta, perché sei di nuovo a casa sullo stesso Wi-Fi, i tuoi dispositivi la preferiscono e saltano del tutto il relay.
+
+## Cosa il relay può e non può vedere
+
+Il relay è un corriere cieco, non un intermediario:
+
+- **Cifrato end-to-end.** Il tuo dispositivo e il tuo server concordano le chiavi di cifratura direttamente tra loro. Il relay inoltra traffico sigillato di cui non ha le chiavi: non può leggere il tuo codice, i tuoi prompt o le tue password.
+- **Possono collegarsi solo i tuoi dispositivi.** Un dispositivo deve avere un token emesso dal *tuo* server tramite l'[abbinamento monouso](/it/connect-devices/). Nessuno può scoprire il tuo server attraverso il relay o collegarvisi senza un token creato da te, e puoi revocare qualsiasi token in qualsiasi momento.
+- **I link di abbinamento sono monouso.** Un codice QR di abbinamento funziona esattamente una volta e scade se non viene usato, quindi un vecchio link finito in giro non vale nulla.
+- **Non si condivide nulla finché non lo scegli tu.** Il relay resta spento finché non lo attivi o non abbini un dispositivo tramite esso, e puoi disattivarlo in qualsiasi momento: i dispositivi collegati attraverso di esso vengono tagliati fuori subito.
+- **Le chiavi di relay del tuo server restano sulla tua macchina.** Stanno in `~/.config/openchamber/relay-identity.json`, che solo il tuo account utente può leggere. Chiunque abbia una copia di quel file può spacciarsi per il tuo server sul relay, quindi tienilo fuori da segnalazioni di bug, backup condivisi e repository di dotfile.
+
+## Quando è attivo
+
+Il relay gestisce da solo il proprio ciclo di vita, non c'è nessun interruttore da ricordare:
+
+- **Si avvia quando serve.** Creare un abbinamento **Ovunque** accende il relay, che si riattiva dopo un riavvio finché almeno un dispositivo abbinato ne ha bisogno.
+- **Si ferma da solo.** Quando nessun dispositivo e nessun abbinamento in sospeso usano più il relay, per esempio dopo che revochi l'ultimo dispositivo abbinato tramite relay, si spegne automaticamente.
+
+Per togliere l'accesso a un dispositivo abbinato, revocalo in **Impostazioni → Macchine → Chi può usare questo computer**.
+
+## Relay o tunnel?
+
+- Usa il **relay** per raggiungere il tuo server dai tuoi dispositivi abbinati. Non richiede configurazione e niente viene esposto pubblicamente.
+- Usa un [tunnel](/it/tunnels/) quando ti serve un semplice **URL pubblico**, per esempio per aprire OpenChamber in un normale browser su una macchina che non puoi abbinare, o per condividere l'accesso protetto da una [password dell'interfaccia](/it/security/).
+
+## Correlati
+
+- [Collegare un dispositivo](/it/connect-devices/) — abbina un dispositivo con un codice QR monouso
+- [App mobili](/it/mobile/) — installa l'app per iOS o Android
+- [Sicurezza](/it/security/) — password, passkey e nozioni di base sull'esposizione
+- [Accesso remoto](/it/troubleshooting/remote-access/) — quando una connessione non va a buon fine
