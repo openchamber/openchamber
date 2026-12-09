@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { EditorView } from '@codemirror/view';
 
 import type {
   ChangeRequestSubmitRequirement,
@@ -66,11 +67,20 @@ const setUp = async () => {
   const ordered = [githubLikeDescriptor(), changeHostDescriptor()];
   useSourceControlProviderRegistry.setState({ ordered, byId: new Map(ordered.map((entry) => [entry.id, entry])), status: 'ready', holdsList: true });
   const reviews: ReviewChangeRequestInput[] = [];
+  const comments: string[] = [];
   const base = createWebAPIs();
   const apis = (): RuntimeAPIs => ({
     ...base,
     sourceControl: {
       ...base.sourceControl,
+      changeRequestComment: async (input) => {
+        comments.push(input.body);
+        return {
+          status: 'succeeded', replayed: false, result: {},
+          actor: { provider: input.provider, instance: input.instance, providerAccountId: `${input.instance}#7` },
+          target: { repositoryId: input.repositoryId, bindingRevision: input.bindingRevision, primaryRemote: input.primaryRemote, project: { id: '1', owner: 'acme', name: 'app' } },
+        };
+      },
       changeRequestReview: async (input) => {
         reviews.push(input);
         return {
@@ -81,7 +91,7 @@ const setUp = async () => {
       },
     },
   });
-  return { apis, reviews };
+  return { apis, reviews, comments };
 };
 
 const render = async (apis: RuntimeAPIs, node: React.ReactNode) => {
@@ -100,6 +110,30 @@ const click = async (element: HTMLElement | undefined) => {
 };
 
 describe('reviewing a change request', () => {
+  test('the comment box is the shared Markdown editor in a field box and posts the text it holds', async () => {
+    const { apis, comments } = await setUp();
+    const { SourceBoardReply } = await import('./SourceBoardReply');
+    await render(apis(), <SourceBoardReply reference={pullOn('github')} context={context} onRefresh={() => undefined} />);
+    const editor = host.querySelector<HTMLElement>('.composer-editor');
+    if (!editor) throw new Error('Expected the shared comment editor');
+    expect(editor.className).toContain('typography-markdown');
+    expect(editor.getAttribute('data-chat-input')).toBe('reference-body');
+    // Always on the page with nothing around it, the box keeps a text field's edge and fill.
+    expect(editor.classList.contains('oc-field')).toBe(true);
+    const editorDOM = host.querySelector('.cm-editor');
+    if (!(editorDOM instanceof HTMLElement)) throw new Error('Expected the comment editor view');
+    const view = EditorView.findFromDOM(editorDOM);
+    if (!view) throw new Error('Expected the comment editor view');
+    await act(async () => { view.dispatch({ changes: { from: 0, insert: 'Nice work' } }); });
+    expect(buttonNamed('Comment')?.hasAttribute('disabled')).toBe(false);
+    const field = host.querySelector('.cm-content');
+    if (!(field instanceof HTMLElement)) throw new Error('Expected the comment editor');
+    await act(async () => {
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(comments).toEqual(['Nice work']);
+  });
+
   test('a verdict host keeps its two verdict buttons and sends a verdict', async () => {
     const { apis, reviews } = await setUp();
     const { SourceBoardReply } = await import('./SourceBoardReply');
