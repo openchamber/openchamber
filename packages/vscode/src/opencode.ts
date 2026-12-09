@@ -343,7 +343,7 @@ function assertSupportedOpenCodeBinary(binary: string): void {
 async function runOpenCodeServiceCommand(binary: string, args: string[], signal: AbortSignal): Promise<string | null> {
   const launch = resolveWindowsLaunchSpec(binary, ['service', ...args]);
   try {
-    const { stdout } = await execute(launch.binary, launch.args, { signal, encoding: 'utf8', windowsHide: true });
+    const { stdout } = await execute(launch.binary, launch.args, { signal, timeout: 10000, encoding: 'utf8', windowsHide: true });
     return stdout.trim() || null;
   } catch {
     return null;
