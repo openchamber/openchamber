@@ -3470,7 +3470,9 @@ dependencies = [
 name = "openchamber-native"
 version = "0.1.0"
 dependencies = [
+ "nsh-base",
  "nsh-core",
+ "serde_json",
 ]
 
 [[package]]

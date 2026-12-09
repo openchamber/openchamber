@@ -1,5 +1,13 @@
 {
   "extends": "./.nsh/tsconfig.json",
-  "include": ["**/*.ts", "**/*.tsx"],
-  "exclude": ["reference/**", "node_modules", ".nsh"]
+  "include": [
+    "**/*.ts",
+    "**/*.tsx"
+  ],
+  "exclude": [
+    "reference/**",
+    "tools/record-transcript/**",
+    "node_modules",
+    ".nsh"
+  ]
 }

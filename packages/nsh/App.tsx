@@ -1,18 +1,15 @@
-import { mount, Text, View } from "nsh";
+import { host, mount, Storage } from "nsh";
 import { Window } from "nsh/desktop";
-import { Native } from "openchamber-native";
 
-function Shell() {
-  return (
-    <View class="flex-1 items-center justify-center gap-2 bg-background">
-      <Text class="text-foreground">OpenChamber</Text>
-      <Text testID="native-version" class="text-foreground">{`native ${Native.version()}`}</Text>
-    </View>
-  );
-}
+import { ChatScreen } from "./src/chat/ChatScreen";
+import { fixtureSource } from "./src/sources/transcript-source";
+import { SELECTION_KEY } from "./src/perf/selection-probe";
+
+const fixtures = host.params.fixtures ? String(host.params.fixtures) : undefined;
+const onSelection = host.params.selectionProbe ? (text: string) => void Storage.setItem(SELECTION_KEY, text) : undefined;
 
 mount(() => (
   <Window id="main" title="OpenChamber">
-    {Shell}
+    {() => <ChatScreen source={fixtureSource({ dir: fixtures })} onSelection={onSelection} />}
   </Window>
 ));

@@ -10,3 +10,5 @@ keywords = ["nshm"]
 
 [dependencies]
 nsh-core = "=0.9.0"
+nsh-base = "=0.9.0"
+serde_json = "1"

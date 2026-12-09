@@ -32,9 +32,11 @@ const UNITS = {
   },
 };
 
+const STATIC = JSON.parse(readFileSync(path.join(root, "theme", "transcript.tokens.json"), "utf8"));
+
 const appearance = (scheme) => {
   const first = read(Object.keys(UNITS)[0], scheme);
-  const tokens = { background: first.root.background, foreground: first.root.color };
+  const tokens = { background: first.root.background, foreground: first.root.color, ...STATIC[scheme] };
   for (const [unit, reader] of Object.entries(UNITS)) Object.assign(tokens, reader(read(unit, scheme)));
   return tokens;
 };
