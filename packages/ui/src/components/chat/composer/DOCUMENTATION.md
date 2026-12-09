@@ -473,7 +473,11 @@ glyph in the muted text. Which glyph it shows:
   Steer, shell input, BTW, a waiting page and local or extension commands keep
   the send arrow because the action does not queue there.
   Ctrl/Cmd+Enter sends now instead of the setting's choice, as it does for
-  Enter.
+  Enter;
+- a confirmed outage: the action is disabled. Send keeps the arrow and is
+  labelled "Reconnect to send", and Stop is labelled "Reconnect to stop". The
+  clock is not shown, because nothing can queue while the server is
+  unavailable. Reconnecting leaves the draft in the composer.
 
 A run stays stoppable with the draft intact. Whether double Escape
 (`abort_run`, `hooks/useComposerAbortEscape.ts`) reaches a composer's session

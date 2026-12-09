@@ -13,7 +13,7 @@ import type { RuntimeAPIs } from '@/lib/api/types';
 import { I18nProvider } from '@/lib/i18n';
 import { VSCodeApp } from './VSCodeApp';
 import { ServerUnavailableScreen } from '@/components/connection/ServerUnavailableScreen';
-import { startServerAvailabilityWatch } from '@/lib/serverAvailability';
+import { startConnectionRecoveryWatch } from '@/components/connection/watchConnectionRecovery';
 import { initializeSharedPreferences } from './initializeSharedPreferences';
 import { installPenDragRelay } from '@/lib/penDragRelay';
 
@@ -32,7 +32,7 @@ export function renderVSCodeApp(apis: RuntimeAPIs) {
   }
 
   preloadMarkdownRenderer();
-  startServerAvailabilityWatch();
+  startConnectionRecoveryWatch();
 
   createRoot(rootElement).render(
     <StrictMode>

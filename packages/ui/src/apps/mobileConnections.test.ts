@@ -9,7 +9,7 @@ import { serveTestHttp } from '@/lib/test-http-server';
 
 import { accountMachineCandidates } from './mobileAccountMachines';
 import { resumeAutoConnect } from './mobileAutoConnectGate';
-import { autoConnectLastInstance, createMobilePasswordOperationTracker, findSavedConnectionByInstanceId, isActiveRuntimeConnection, loadMobileConnectionHeaders, loadMobileConnections, migrateLegacyInlineTokenRecords, reprobeActiveConnection, suppressAutoConnectUntilManualConnect, switchToSavedInstance, upsertMobileConnection, validateMobileConnectionSession, type MobileRelayConfig } from './mobileConnections';
+import { autoConnectLastInstance, createMobilePasswordOperationTracker, findSavedConnectionByInstanceId, isActiveRuntimeConnection, loadMobileConnectionHeaders, loadMobileConnections, migrateLegacyInlineTokenRecords, reprobeActiveConnection, resumeMobileConnection, suppressAutoConnectUntilManualConnect, switchToSavedInstance, upsertMobileConnection, validateMobileConnectionSession, type MobileRelayConfig } from './mobileConnections';
 import { forgetPushTokenForConnection, nativePushHasTarget, syncPushTokenToSavedConnections } from './mobilePushTokens';
 import { buildMobileHeaderValues } from './mobileRequestHeaders';
 
@@ -231,6 +231,106 @@ describe('mobile HTTP headers', () => {
     ])).toEqual({ 'x-proxy': 'second' });
     expect(() => buildMobileHeaderValues([{ name: 'X-Proxy', value: 'value\r\nInjected: yes' }])).toThrow();
   });
+});
+
+for (const route of ['/health', '/auth/session']) test(`warm direct resume reports HTTP 401 from ${route} on the open route before trying a fallback`, async () => {
+  installTestWindow();
+  const url = 'https://primary.example';
+  const fallback = 'https://fallback.example';
+  let rejected = false;
+  const requests: string[] = [];
+  const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const address = input instanceof Request ? input.url : input.toString();
+    requests.push(address);
+    if (rejected && address === `${url}${route}`) return new Response(null, { status: 401 });
+    return Response.json({ authenticated: true });
+  });
+  try {
+    await upsertMobileConnection({ label: 'Fixture', candidates: [{ kind: 'direct', url }, { kind: 'direct', url: fallback }], clientToken: 'test-token' });
+    expect(await autoConnectLastInstance()).toMatchObject({ status: 'connected' });
+    expect(getRuntimeApiBaseUrl()).toBe(url);
+    rejected = true;
+    requests.length = 0;
+    expect(await resumeMobileConnection(true, () => true)).toBe('needs-login');
+    expect(requests.some((request) => requestOrigin(request) === fallback)).toBe(false);
+  } finally {
+    switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+    fetchSpy.mockRestore();
+    restoreGlobals();
+  }
+});
+
+test('HTTP 403 on another saved route leaves a healthy warm connection alone', async () => {
+  installTestWindow();
+  const saved = 'https://saved-lan.example';
+  const active = 'https://open-route.example';
+  const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const address = input instanceof Request ? input.url : input.toString();
+    if (requestOrigin(address) === saved) return new Response(null, { status: 403 });
+    return Response.json({ authenticated: true });
+  });
+  try {
+    await upsertMobileConnection({ label: 'Fixture', candidates: [{ kind: 'direct', url: saved }, { kind: 'direct', url: active }], clientToken: 'test-token' });
+    expect(await autoConnectLastInstance()).toMatchObject({ status: 'connected' });
+    expect(getRuntimeApiBaseUrl()).toBe(active);
+    expect(await resumeMobileConnection(true, () => true)).toBe('unchanged');
+    expect(getRuntimeApiBaseUrl()).toBe(active);
+  } finally {
+    switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+    fetchSpy.mockRestore();
+    restoreGlobals();
+  }
+});
+
+test('HTTP 401 from a higher-priority saved route leaves a healthy warm direct connection alone', async () => {
+  installTestWindow();
+  const proxied = 'https://proxied.example';
+  const lan = 'https://lan.example';
+  let proxyRejects = false;
+  const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const address = input instanceof Request ? input.url : input.toString();
+    if (requestOrigin(address) === proxied) return proxyRejects ? new Response(null, { status: 401 }) : new Response(null, { status: 503 });
+    return Response.json({ authenticated: true });
+  });
+  try {
+    await upsertMobileConnection({ label: 'Fixture', candidates: [{ kind: 'direct', url: proxied }, { kind: 'direct', url: lan }], clientToken: 'test-token' });
+    expect(await autoConnectLastInstance()).toMatchObject({ status: 'connected' });
+    expect(getRuntimeApiBaseUrl()).toBe(lan);
+    proxyRejects = true;
+    expect(await resumeMobileConnection(true, () => true)).toBe('unchanged');
+    expect(getRuntimeApiBaseUrl()).toBe(lan);
+  } finally {
+    switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+    fetchSpy.mockRestore();
+    restoreGlobals();
+  }
+});
+
+for (const deniedRoute of [null, '/health', '/auth/session']) test(`resume exhausts both direct reprobes without abandoning the saved endpoint after ${deniedRoute ? `HTTP 403 from ${deniedRoute}` : 'a fetch error'}`, async () => {
+  installTestWindow(true);
+  const url = 'https://native.example';
+  const delays: number[] = [];
+  const timer = window.setTimeout;
+  Object.defineProperty(window, 'setTimeout', { value: (handler: () => void, delay?: number, ...args: unknown[]) => {
+    if (delay === 4000 || delay === 10000) { delays.push(delay); return timer(handler, 0, ...args); }
+    return timer(handler, delay, ...args);
+  } });
+  const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    if (!deniedRoute) throw new TypeError('Fixture offline');
+    const address = input instanceof Request ? input.url : input.toString();
+    return address.endsWith(deniedRoute) ? new Response(null, { status: 403 }) : Response.json({ authenticated: true });
+  });
+  try {
+    await upsertMobileConnection({ label: 'Fixture', candidates: [{ kind: 'direct', url }] });
+    switchRuntimeEndpoint({ apiBaseUrl: url, runtimeKey: url, clientToken: null });
+    expect(await resumeMobileConnection(true, () => true)).toBe('retained');
+    expect(delays).toEqual([4000, 10000]);
+    expect(getRuntimeApiBaseUrl()).toBe(url);
+  } finally {
+    switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+    fetchSpy.mockRestore();
+    restoreGlobals();
+  }
 });
 
 describe('direct address probing', () => {
@@ -709,7 +809,7 @@ describe('relay probe while the runtime is on the relay', () => {
     close() {}
   }
 
-  const connectThroughRuntimeTunnel = (answer: (path: string) => Promise<Response>) => {
+  const connectThroughRuntimeTunnel = (answer: (path: string) => Promise<Response>, runtimeKey = 'relay-device') => {
     const requests: string[] = [];
     let closed = 0;
     const tunnel: RelayTunnelClient = {
@@ -724,7 +824,7 @@ describe('relay probe while the runtime is on the relay', () => {
       close: () => { closed += 1; },
     };
     adoptRelayTunnel(liveRelay, tunnel);
-    switchRuntimeEndpoint({ apiBaseUrl: 'https://localhost', clientToken: null, runtimeKey: 'relay-device', relay: liveRelay });
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://localhost', clientToken: null, runtimeKey, relay: liveRelay });
     return { requests, closedCount: () => closed };
   };
 
@@ -765,6 +865,35 @@ describe('relay probe while the runtime is on the relay', () => {
       expect(dials).toEqual([]);
       expect(runtime.closedCount()).toBe(0);
       expect(getActiveRelayTunnel()?.getStatus().state).toBe('connected');
+    } finally {
+      restoreRelayGlobals();
+    }
+  });
+
+  test('a warm relay survives a fetch error and HTTP 403, but HTTP 401 requires login', async () => {
+    try {
+      installRelayWindow();
+      Object.assign(window, { Capacitor: { isNativePlatform: () => true } });
+      const timer = window.setTimeout;
+      Object.defineProperty(window, 'setTimeout', { value: (handler: () => void, delay?: number, ...args: unknown[]) => timer(handler, delay === 4000 || delay === 10000 ? 0 : delay, ...args) });
+      const key = `relay:${liveRelay.serverId}@${liveRelay.relayUrl}`;
+      let status: number | null = null;
+      const relay = connectThroughRuntimeTunnel(async () => {
+        if (status !== null) return new Response(null, { status });
+        throw new TypeError('Fixture offline');
+      }, key);
+
+      expect(await resumeMobileConnection(true, () => true)).toBe('retained');
+      expect(relay.requests.filter((path) => path === '/auth/session')).toHaveLength(3);
+      expect(relay.closedCount()).toBe(0);
+      expect(getRuntimeKey()).toBe(key);
+      status = 403;
+      expect(await resumeMobileConnection(true, () => true)).toBe('retained');
+      expect(relay.requests.filter((path) => path === '/auth/session')).toHaveLength(6);
+      expect(getRuntimeKey()).toBe(key);
+      status = 401;
+      expect(await resumeMobileConnection(true, () => true)).toBe('needs-login');
+      expect(relay.requests.filter((path) => path === '/auth/session')).toHaveLength(7);
     } finally {
       restoreRelayGlobals();
     }
@@ -953,6 +1082,64 @@ describe('relay probe while the runtime is on the relay', () => {
 
       expect(await reprobeActiveConnection({ fast: false })).toBe('unchanged');
       expect(getActiveRelayTunnel()?.getStatus().state).toBe('connected');
+    } finally {
+      proxy.close();
+      restoreRelayGlobals();
+    }
+  });
+
+  test('a LAN proxy that returns HTTP 401 does not force login on a healthy warm relay', async () => {
+    const proxy = await serveTestHttp((_request, response) => {
+      response.writeHead(401);
+      response.end();
+    });
+    try {
+      installRelayWindow();
+      const key = `relay:${liveRelay.serverId}@${liveRelay.relayUrl}`;
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify([
+        {
+          id: 'relay-device', label: 'Relay', lastUsedAt: 1, clientToken: 'relay-token',
+          candidates: [{ kind: 'direct', url: proxy.url.toString().replace(/\/$/, '') }, { kind: 'relay', relay: liveRelay }],
+        },
+      ]));
+      const runtime = connectThroughRuntimeTunnel(async () => Response.json({ authenticated: true, scope: 'client' }), key);
+
+      expect(await resumeMobileConnection(true, () => true)).toBe('unchanged');
+      expect(getRuntimeKey()).toBe(key);
+      expect(getActiveRelayTunnel()?.getStatus().state).toBe('connected');
+      expect(runtime.closedCount()).toBe(0);
+    } finally {
+      proxy.close();
+      restoreRelayGlobals();
+    }
+  });
+
+  test('a fallback LAN proxy without the server identity receives no session request', async () => {
+    const requests: string[] = [];
+    const proxy = await serveTestHttp((request, response) => {
+      requests.push(request.url ?? '');
+      if (request.url === '/login') {
+        response.setHeader('Content-Type', 'text/html');
+        response.end('<!doctype html><title>Sign in</title>');
+        return;
+      }
+      response.writeHead(307, { Location: '/login' });
+      response.end();
+    });
+    try {
+      installRelayWindow();
+      const key = `relay:${liveRelay.serverId}@${liveRelay.relayUrl}`;
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify([
+        {
+          id: 'relay-device', label: 'Relay', lastUsedAt: 1, clientToken: 'relay-token',
+          candidates: [{ kind: 'relay', relay: liveRelay }, { kind: 'direct', url: proxy.url.toString().replace(/\/$/, '') }],
+        },
+      ]));
+      connectThroughRuntimeTunnel(async () => new Response(null, { status: 503 }), key);
+
+      expect(await reprobeActiveConnection({ fast: false, warm: true })).toBe('unreachable');
+      expect(requests).toContain('/health');
+      expect(requests).not.toContain('/auth/session');
     } finally {
       proxy.close();
       restoreRelayGlobals();

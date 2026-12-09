@@ -1,4 +1,5 @@
 import React from 'react';
+import { isChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
 import { answerRenderedPage } from '@/lib/renderPageAnswer';
@@ -9,6 +10,7 @@ export function usePageDecline(sessionId: string, callId: string): [PageDecline,
     const { t } = useI18n();
     const [state, setState] = React.useState<PageDecline>('idle');
     const decline = React.useCallback(async () => {
+        if (isChatActionUnavailable()) return;
         setState('sending');
         try {
             await answerRenderedPage({ sessionId, callId, declined: true });

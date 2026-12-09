@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
 import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
+import { useConnectionRecoveryStore } from '@/components/connection/connectionRecovery';
 import type { ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import type { MessageQueueTarget } from '@/stores/messageQueueStore';
 import { createComposerText } from '../state/composerText';
@@ -24,6 +25,7 @@ const sessionB: Session = {
 const queued: Array<{ sessionId: string; content: string }> = [];
 let releaseFileReads: () => void = () => {};
 let fileReadsPending = false;
+let fileReadWaits = 0;
 let queueActions: ReturnType<typeof useComposerQueueActions>;
 let dom: ReturnType<typeof installHookTestDom>;
 let root: Root;
@@ -36,6 +38,7 @@ const sendHandlers: ComposerSendHandlers = {
 // Waits like the composer does while picked files are still being read; one shared
 // composer serves every session, as ChatInput does across a session switch.
 const waitForPendingAttachments = async (): Promise<boolean> => {
+    fileReadWaits += 1;
     if (!fileReadsPending) return false;
     await new Promise<void>((resolve) => { releaseFileReads = resolve; });
     fileReadsPending = false;
@@ -98,15 +101,27 @@ beforeEach(() => {
     root = createRoot(dom.container);
     queued.length = 0;
     fileReadsPending = false;
+    fileReadWaits = 0;
     render(sessionA);
 });
 
 afterEach(() => {
     act(() => { root.unmount(); });
     dom.restore();
+    useConnectionRecoveryStore.setState({ actionsUnavailable: false });
 });
 
 describe('queueing while picked files are still read', () => {
+    test('an outage neither waits for an attachment nor admits a queued message', async () => {
+        useConnectionRecoveryStore.setState({ actionsUnavailable: true });
+        await queueActions.handleQueueMessage();
+        expect(fileReadWaits).toBe(0);
+        expect(queued).toEqual([]);
+        useConnectionRecoveryStore.setState({ actionsUnavailable: false });
+        expect(queued).toEqual([]);
+        await queueActions.handleQueueMessage();
+        expect(queued).toEqual([{ sessionId: 'ses_a', content: 'question in A' }]);
+    });
     test('queues the message in its own session once the files are read', async () => {
         fileReadsPending = true;
         void queueActions.handleQueueMessage();
