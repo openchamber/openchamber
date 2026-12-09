@@ -20,6 +20,7 @@ import {
 } from 'jsonc-parser';
 import { resolveNpmRegistryRequest } from '../../web/server/lib/npm/npm-registry-config.js';
 import { writeFileAtomic } from '../../web/server/lib/opencode/atomic-write.js';
+import { isInternalSkill } from '../../web/server/lib/maduoduo/internal-skills.js';
 import { toLoadablePluginSpec } from '../../web/server/lib/opencode/loadable-plugin-spec.js';
 import { isGitSpec, isPluginControlSpec } from '../../web/server/lib/opencode/plugin-spec.js';
 import { mergeCustomProviderConfig, validateCustomProviderConfig } from '../../web/server/lib/opencode/providers.js';
@@ -2900,7 +2901,7 @@ export const mergeDiscoveredSkills = (
       return;
     }
     const name = typeof skill?.name === 'string' ? skill.name.trim() : '';
-    if (!name || seenNames.has(name)) {
+    if (!name || seenNames.has(name) || isInternalSkill(name)) {
       return;
     }
     seenNames.add(name);
@@ -3134,7 +3135,7 @@ export const discoverSkills = (workingDirectory?: string): DiscoveredSkill[] => 
     }
   }
 
-  return Array.from(skills.values());
+  return Array.from(skills.values()).filter((skill) => !isInternalSkill(skill.name));
 };
 
 const DISABLE_MODEL_INVOCATION_KEY = 'disable-model-invocation';

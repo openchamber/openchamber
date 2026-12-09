@@ -6,7 +6,8 @@ import { skillSwitchRequestSchema } from './config-v2.js';
 import { setSkillEnabled } from './skill-switch.js';
 import { buildSkillListResponse } from './external-skill-switches.js';
 import { asNonEmptyString, isRecord, isString } from '../shared/guards.js';
-import { appendInstalledSources, readInstalledSources, removeInstalledSources } from '../skills-catalog/installed-sources.js';
+import { isInternalSkill } from '../maduoduo/internal-skills.js';
+import { appendInstalledSources, isInstalledFromSource, readInstalledSources, removeInstalledSources } from '../skills-catalog/installed-sources.js';
 import { getSkillDirAt, serializeSkillWrite } from './skills.js';
 import { catalogInstallation, checkedInstallationId, validSkillFolder } from './catalog-installation.js';
 import { listMcpConfigs } from './mcp.js';
@@ -743,6 +744,9 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
   app.get<unknown, SkillParams>('/api/config/skills/:name', async (req, res) => {
     try {
       const skillName = req.params.name;
+      if (isInternalSkill(skillName)) {
+        return res.status(404).json({ error: 'Skill not found' });
+      }
       const { directory, error } = await resolveSkillsDirectory(req);
       if (error) {
         return res.status(400).json({ error });
@@ -767,6 +771,9 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
   app.get<unknown, SkillFileParams>('/api/config/skills/:name/files/*filePath', async (req, res) => {
     try {
       const skillName = req.params.name;
+      if (isInternalSkill(skillName)) {
+        return res.status(404).json({ error: 'Skill not found' });
+      }
       const filePath = decodeURIComponent(String(req.params.filePath));
       if (isUnsafeSkillRelativePath(filePath)) {
         return res.status(400).json({ error: 'Invalid file path' });
@@ -801,6 +808,9 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
   app.post<unknown, SkillParams>('/api/config/skills/:name', async (req, res) => {
     try {
       const skillName = req.params.name;
+      if (isInternalSkill(skillName)) {
+        return res.status(400).json({ error: 'Reserved skill name' });
+      }
       if (!hasMutationFields(req.body)) throw new TypeError('Cannot read skill fields');
       const { scope, source: skillSource, ...config } = req.body;
       const { directory, error } = await resolveSkillsDirectory(req);
@@ -825,6 +835,9 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
     try {
       const skillName = req.params.name;
       const updates = req.body;
+      if (isInternalSkill(skillName)) {
+        return res.status(404).json({ error: 'Skill not found' });
+      }
       const { directory, error } = await resolveSkillsDirectory(req);
       if (error) {
         return res.status(400).json({ error });
@@ -832,6 +845,9 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
 
       if (hasMutationFields(updates) && isString(updates.renameTo)) {
         const newName = updates.renameTo.trim();
+        if (isInternalSkill(newName)) {
+          return res.status(400).json({ error: 'Reserved skill name' });
+        }
         console.log(`[Server] Renaming skill: ${skillName} -> ${newName}`);
         console.log('[Server] Working directory:', directory);
         await renameSkill(skillName, newName, directory);
@@ -857,6 +873,9 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
   app.put<unknown, SkillFileParams>('/api/config/skills/:name/files/*filePath', async (req, res) => {
     try {
       const skillName = req.params.name;
+      if (isInternalSkill(skillName)) {
+        return res.status(404).json({ error: 'Skill not found' });
+      }
       const filePath = decodeURIComponent(String(req.params.filePath));
       if (isUnsafeSkillRelativePath(filePath)) {
         return res.status(400).json({ error: 'Invalid file path' });
@@ -894,6 +913,9 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
   app.delete<unknown, SkillFileParams>('/api/config/skills/:name/files/*filePath', async (req, res) => {
     try {
       const skillName = req.params.name;
+      if (isInternalSkill(skillName)) {
+        return res.status(404).json({ error: 'Skill not found' });
+      }
       const filePath = decodeURIComponent(String(req.params.filePath));
       if (isUnsafeSkillRelativePath(filePath)) {
         return res.status(400).json({ error: 'Invalid file path' });
@@ -929,6 +951,9 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
   app.delete<unknown, SkillParams>('/api/config/skills/:name', async (req, res) => {
     try {
       const skillName = req.params.name;
+      if (isInternalSkill(skillName)) {
+        return res.status(404).json({ error: 'Skill not found' });
+      }
       if (!validSkillFolder(skillName)) {
         return res.status(400).json({ error: 'Invalid skill folder name' });
       }

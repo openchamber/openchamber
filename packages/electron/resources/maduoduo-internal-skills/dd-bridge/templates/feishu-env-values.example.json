@@ -1,0 +1,10 @@
+{
+  "FEISHU_APP_ID": "cli_xxx",
+  "FEISHU_APP_SECRET": "",
+  "FEISHU_VERIFICATION_TOKEN": "",
+  "FEISHU_ENCRYPT_KEY": "",
+  "FEISHU_ALLOWED_OPEN_IDS": "ou_xxx",
+  "FEISHU_ALLOWED_CHAT_IDS": "oc_xxx",
+  "FEISHU_CARD_ACTIONS_ENABLED": "false",
+  "DD_BRIDGE_SESSION_DIRECTORIES": "C:\\Users\\example;C:\\Users\\example\\project"
+}

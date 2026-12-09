@@ -34,6 +34,16 @@ describe('customer provider policy', () => {
     });
   });
 
+  test('legacy Maduoduo providers stay usable in customer and channel builds', () => {
+    expect(isCustomerProviderAllowed('MaDuoDuo', 'customer')).toEqual({ allowed: true });
+    expect(isCustomerProviderAllowed('MaDuoDuo', 'channel')).toEqual({ allowed: true });
+    expect(isCustomerProviderAllowed('MaDuoDuo', 'internal')).toEqual({ allowed: true });
+    expect(isCustomerProviderAllowed('MaDuoDuo-Extra', 'customer')).toEqual({
+      allowed: false,
+      code: CUSTOMER_PROVIDER_NOT_ALLOWED,
+    });
+  });
+
   test('matches the customer provider prefix only', () => {
     expect(isCustomerModelProviderId('maduoduo-custom-x')).toBe(true);
     expect(isCustomerModelProviderId('maduoduo-custom')).toBe(false);

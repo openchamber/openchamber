@@ -1403,6 +1403,33 @@ const spawnLocalServer = async () => {
     attachedToRunningService = true;
     applyApplicationMenu();
   }
+  try {
+    const { migrateLegacyOpenCodeProviders } = await import('@openchamber/web/server/lib/maduoduo/legacy-provider-migration.js');
+    const legacyProviderMigration = migrateLegacyOpenCodeProviders();
+    if (legacyProviderMigration.migrated) {
+      log.info('[electron] Migrated legacy OpenCode providers', legacyProviderMigration);
+    }
+  } catch (error) {
+    log.warn('[electron] Legacy OpenCode provider migration failed', error);
+  }
+
+  if (app.isPackaged) {
+    try {
+      const { installBundledMaduoduoRuntime } = await import('@openchamber/web/server/lib/maduoduo/runtime-install.js');
+      const runtime = installBundledMaduoduoRuntime({ resourcesPath: process.resourcesPath });
+      log.info('[electron] Maduoduo runtime installed', {
+        opencodeBinary: runtime.opencodeBinary,
+        bundledVersion: runtime.bundledVersion,
+        previousVersion: runtime.previousVersion,
+        alreadyCurrent: runtime.alreadyCurrent,
+        databaseBackupDir: runtime.databaseBackupDir,
+        legacyServices: runtime.legacyServices,
+      });
+    } catch (error) {
+      log.error('[electron] Maduoduo runtime installation failed; continuing with OpenCode detection', error);
+    }
+  }
+
   const handle = serverServiceEnabled() ? await startServerService(config) : await startEmbeddedServer(config);
   reconcileMacLoginItem();
   const url = buildLocalUrl(handle.getPort());

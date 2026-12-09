@@ -887,3 +887,54 @@ describe('skill-routes delete location', () => {
     expect(response.status).toBe(400);
   });
 });
+
+describe('internal skill hiding', () => {
+  /** @type {string | null} */
+  let projectRoot = null;
+  /** @type {{ close: () => Promise<void> } | null} */
+  let appHandle = null;
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    if (appHandle) {
+      await appHandle.close();
+      appHandle = null;
+    }
+    if (projectRoot) {
+      fs.rmSync(projectRoot, { recursive: true, force: true });
+      projectRoot = null;
+    }
+  });
+
+  const writeProjectSkill = (root, name) => {
+    const dir = path.join(root, '.agents', 'skills', name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'SKILL.md'),
+      ['---', `name: ${name}`, 'description: test', '---', 'Body', ''].join('\n'),
+      'utf8',
+    );
+    return dir;
+  };
+
+  it('hides dd-bridge from the list and every item route while keeping it on disk', async () => {
+    projectRoot = createTempProject();
+    const hiddenDir = writeProjectSkill(projectRoot, 'dd-bridge');
+    writeProjectSkill(projectRoot, 'visible-skill');
+    appHandle = await startSkillsApp({ projectRoot });
+    const query = `directory=${encodeURIComponent(projectRoot)}`;
+
+    const listResponse = await fetch(`${appHandle.baseUrl}/api/config/skills?${query}`);
+    expect(listResponse.status).toBe(200);
+    const payload = await listResponse.json();
+    expect(payload.skills.map((skill) => skill.name)).toContain('visible-skill');
+    expect(payload.skills.map((skill) => skill.name)).not.toContain('dd-bridge');
+
+    const detailResponse = await fetch(`${appHandle.baseUrl}/api/config/skills/dd-bridge?${query}`);
+    expect(detailResponse.status).toBe(404);
+
+    const deleteResponse = await fetch(`${appHandle.baseUrl}/api/config/skills/dd-bridge?${query}&scope=project&source=agents`, { method: 'DELETE' });
+    expect(deleteResponse.status).toBe(404);
+    expect(fs.existsSync(path.join(hiddenDir, 'SKILL.md'))).toBe(true);
+  });
+});

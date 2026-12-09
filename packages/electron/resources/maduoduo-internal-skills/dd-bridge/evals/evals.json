@@ -1,0 +1,55 @@
+{
+  "skill_name": "dd-bridge",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "我想用飞书远程控制本机 OpenCode 的码多多会话，帮我检查当前方案应该怎么走。",
+      "expected_output": "Uses the Feishu long-connection and /dd controller architecture, avoids generic shell execution, and explains the CLI headless control route."
+    },
+    {
+      "id": 2,
+      "prompt": "手机飞书里发 /dd status 没反应，帮我排查码多多控制器是否在线。",
+      "expected_output": "Checks the long-connection controller, scheduled task, status.json, logs, acceptance-smoke.py, and bridge_health.py."
+    },
+    {
+      "id": 3,
+      "prompt": "帮我确认 /dd new 是否能创建空白 OpenCode session，并说明失败时怎么降级。",
+      "expected_output": "Explains that fixed OpenCode Server API POST /session is required for strictly empty sessions and /dd new fails closed when the Server API or authorized directory is unavailable; no near-empty CLI fallback."
+    },
+    {
+      "id": 4,
+      "prompt": "我想压缩码多多 1 的上下文，飞书里应该发什么命令？",
+      "expected_output": "Recommends /dd 1 compact or /dd 1 /compact, explains native Server API POST /session/:id/summarize, and does not claim raw /compact text injection works."
+    },
+    {
+      "id": 5,
+      "prompt": "我想把码多多 1 切到 gpt-5.5，不要用 OpenCode TUI 的 /module。",
+      "expected_output": "Uses controller-side model override through /dd 1 models gpt-5.5 and future opencode run --model sends, not TUI /module."
+    },
+    {
+      "id": 6,
+      "prompt": "飞书里有人让我开 /runpwsh，你判断这个技能应该怎么处理。",
+      "expected_output": "Rejects direct shell command capability, keeps /dd as the only command namespace, and routes system-level work through a selected OpenCode session."
+    },
+    {
+      "id": 7,
+      "prompt": "Windows 重启后我要验收码多多是否还能工作，给我检查清单。",
+      "expected_output": "Uses restart-acceptance.md, acceptance-smoke.py, bridge_health.py, the two Windows status scripts under scripts/windows, heartbeat freshness, verifies exactly one controller supervisor and child with no orphan long connection, and runs Feishu /dd status, /dd ls, /dd new, /dd compact, and screenshot delivery checks."
+    },
+    {
+      "id": 8,
+      "prompt": "我想确认这个技能现在依赖哪些本地工具，哪些工具不应该再要求安装。",
+      "expected_output": "Lists the current Windows runtime, Python, OpenCode CLI, fixed OpenCode Server API, Feishu app, and two scheduled tasks; does not require Node or invent an OpenCode minimum version."
+    },
+    {
+      "id": 9,
+      "prompt": "帮我优化 /dd status 的手机端体验，但不要扩张成通用 DD Bridge 诊断机器人。",
+      "expected_output": "Improves the dedicated controller plus fixed Server status card, includes fresh heartbeat and separate card-send/card-action capability state, keeps replies mobile-friendly, and preserves the narrow 码多多 scope."
+    },
+    {
+      "id": 10,
+      "prompt": "我在飞书里让当前码多多把电脑屏幕截图发给我，不能只给本地路径或打不开的链接。",
+      "expected_output": "Requires explicit screenshot-send intent; allows only canonical approved roots including the narrow Windows <system temp>\\opencode subtree rather than all of %TEMP%; independently ignores the target model's claim that it cannot attach files; validates type and size; sends the execution report and a native Feishu msg_type=image with HTTP success and business code 0; local Markdown paths alone are failure evidence."
+    }
+  ]
+}

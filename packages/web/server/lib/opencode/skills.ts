@@ -29,6 +29,7 @@ import {
 import { parseMdFile, parseMdFileAsync, writeMdFile } from './markdown-files.js';
 import { removeSkillDirectories } from '../skills-catalog/installed-skill-files.js';
 import { isString } from '../shared/guards.js';
+import { isInternalSkill } from '../maduoduo/internal-skills.js';
 import type { MarkdownDocument } from './markdown-files.js';
 import type { DiscoveredSkill, SkillSupportingFile } from './skill-files.js';
 import {
@@ -220,7 +221,7 @@ async function discoverSkills(workingDirectory: Directory, { parsedFiles = new M
     }
   }
 
-  return Array.from(skills.values());
+  return Array.from(skills.values()).filter((skill) => !isInternalSkill(skill.name));
 }
 
 function mergeDiscoveredSkills(primarySkills: readonly ListedSkill[] = [], fallbackSkills: readonly ListedSkill[] = []) {
@@ -229,7 +230,7 @@ function mergeDiscoveredSkills(primarySkills: readonly ListedSkill[] = [], fallb
 
   const appendSkill = (skill: ListedSkill) => {
     const name = isString(skill?.name) ? skill.name.trim() : '';
-    if (!name || seenNames.has(name)) {
+    if (!name || seenNames.has(name) || isInternalSkill(name)) {
       return;
     }
     seenNames.add(name);
