@@ -1,5 +1,6 @@
 import type { Part } from '@/lib/opencode/model';
 import { isShownInPlace } from '@/lib/opencode/tools';
+import { mcpAppViews } from '@/lib/opencode/mcp-apps';
 import { filterVisibleParts, isEmptyTextPart } from '../../message/partUtils';
 import { AFTER_LAST_PART, type TimelineRow } from './timelineRows';
 import type { ChatMessageEntry } from './types';
@@ -27,6 +28,7 @@ const DETAILED_TOOLS = new Set(['patch', 'edit', 'write', 'subagent', 'task']);
 const TURN_END_PX = 76;
 const TURN_END_WITHOUT_ANSWER_PX = 8;
 const SHOWN_PAGE_PX = 320;
+const MCP_APP_PX = 200;
 const NESTED_INDENT_PX = 20;
 const UNGROUPED_PX = 120;
 const PATCH_FILE_CHIP_PX = 155;
@@ -108,7 +110,7 @@ const messageRowHeight = (row: TurnRowOf<'turn-message'>, metrics: RowSizeMetric
         } else if (part.type === 'tool' && isShownInPlace(part.tool, part.state)) {
             height += SHOWN_PAGE_PX;
         } else if (part.type === 'tool') {
-            height += toolHeight(part, metrics);
+            height += toolHeight(part, metrics) + mcpAppViews(part).length * MCP_APP_PX;
         } else {
             height += metrics.lineHeight;
         }

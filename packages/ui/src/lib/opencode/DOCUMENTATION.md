@@ -244,6 +244,12 @@ generic rendering.
   provider filtering. Unsupported connection forms remain with OpenCode's
   connect flow. Unknown result or consent shapes fall back to generic rendering,
   and failed reads never become empty inventories.
+- MCP Apps (OpenCode's `mcp_apps` flag): `mcp-apps.ts` reads the view a tool
+  attached from the call's `metadata.mcpApp`, and from each completed row of a
+  Code Mode script's `metadata.toolCalls` whose own `metadata.mcpApp` carries
+  one (a row holds its inner call's metadata), keyed by the row's
+  index so a running script's updates keep each view. Only `ui://` views of
+  completed calls count. The host that draws them is `lib/mcpApps`.
 
 ## Decisions
 

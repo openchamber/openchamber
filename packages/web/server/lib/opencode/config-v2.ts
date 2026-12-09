@@ -725,10 +725,12 @@ export function writeCompactionSettings(config: ReadableConfig, update: Compacti
   return JSON.stringify([config.compaction, config.experimental]) !== before;
 }
 
-export function writeMcpSkillsEnabled(config: ReadableConfig, enabled: boolean) {
+export type ExperimentalConfigFlag = 'mcp_skills' | 'mcp_apps';
+
+export function writeExperimentalFlag(config: ReadableConfig, flag: ExperimentalConfigFlag, enabled: boolean) {
   const experimental = nestedRecord(config, 'experimental');
-  if (experimental.mcp_skills === enabled) return false;
-  experimental.mcp_skills = enabled;
+  if (experimental[flag] === enabled) return false;
+  experimental[flag] = enabled;
   config.experimental = experimental;
   return true;
 }

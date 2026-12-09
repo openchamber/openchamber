@@ -9,12 +9,12 @@ import {
 import {
   findWebSearchProjectOverride,
   writeCompactionSettings,
-  writeMcpSkillsEnabled,
+  writeExperimentalFlag,
   writeWarmingDuration,
   writeWarmingEnabled,
   writeWebSearchSelection,
 } from './config-v2.js';
-import type { CompactionUpdate, WebSearchSelection } from './config-v2.js';
+import type { CompactionUpdate, ExperimentalConfigFlag, WebSearchSelection } from './config-v2.js';
 import type { OpenCodeConfigLayer } from './config-files.js';
 
 export function setWebSearchSelection(selection: WebSearchSelection) {
@@ -49,10 +49,10 @@ export function setCompactionSettings(update: CompactionUpdate) {
   return { path: target.path, changed };
 }
 
-export function setMcpSkillsEnabled(enabled: boolean) {
+export function setExperimentalFlag(flag: ExperimentalConfigFlag, enabled: boolean) {
   const layers = readConfigLayers(null);
   const target = getJsonWriteTarget(layers, AGENT_SCOPE.USER);
-  const changed = writeMcpSkillsEnabled(target.config, enabled);
+  const changed = writeExperimentalFlag(target.config, flag, enabled);
   if (changed) writeConfig(target.config, target.path);
   return { path: target.path, changed };
 }

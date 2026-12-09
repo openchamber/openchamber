@@ -3,11 +3,11 @@ import { isBoolean, isString } from '../shared/object-guards.js';
 import type { Application } from '../shared/http-contracts.js';
 import type { createProjectDirectoryRuntime } from '../projects/project-directory-runtime.js';
 import { readConfigLayers } from './config-files.js';
-import { compactionUpdateSchema, parseWebSearchSelection } from './config-v2.js';
-import { applyMcpSkillsFlag } from './mcp-skills-apply.js';
+import { compactionUpdateSchema, parseWebSearchSelection, type ExperimentalConfigFlag } from './config-v2.js';
+import { applyExperimentalFlag } from './experimental-flag-apply.js';
 import { errorFields, isConfigObject, routeInputFields } from './route-inputs.js';
 import type { createSkillClientFactory } from './skill-body.js';
-import { getWebSearchSource, setCompactionSettings, setMcpSkillsEnabled, setWarmingEnabled, setWebSearchSelection } from './websearch-config.js';
+import { getWebSearchSource, setCompactionSettings, setExperimentalFlag, setWarmingEnabled, setWebSearchSelection } from './websearch-config.js';
 
 export const registerBehaviorConfigRoutes = (
   app: Application,
@@ -68,28 +68,34 @@ export const registerBehaviorConfigRoutes = (
     }
   });
 
-  app.get('/api/config/skill-mcp', (_req, res) => {
-    try {
-      const config = readConfigLayers(null).mergedConfig;
-      return res.json({ enabled: z.object({ mcp_skills: z.literal(true) }).safeParse(config.experimental).success });
-    } catch {
-      return res.sendStatus(500);
-    }
-  });
-  app.put('/api/config/skill-mcp', async (req, res) => {
-    const enabled = routeInputFields(req.body)?.enabled;
-    if (!isBoolean(enabled)) {
-      return res.status(400).json({ error: 'enabled must be a boolean' });
-    }
-    try {
-      const { changed, path: configPath } = setMcpSkillsEnabled(enabled);
-      if (changed) await applyMcpSkillsFlag(clientFor, configPath, enabled).catch((error) => console.warn('MCP skills apply on the next OpenCode start:', error));
-      return res.json({ success: true, changed });
-    } catch (error) {
-      console.error('Failed to save MCP skills:', error);
-      return res.status(500).json({ error: errorFields(error).message || 'Failed to save MCP skills' });
-    }
-  });
+  const experimentalFlagRoutes: ReadonlyArray<[string, ExperimentalConfigFlag]> = [
+    ['/api/config/skill-mcp', 'mcp_skills'],
+    ['/api/config/mcp-apps', 'mcp_apps'],
+  ];
+  for (const [route, flag] of experimentalFlagRoutes) {
+    app.get(route, (_req, res) => {
+      try {
+        const config = readConfigLayers(null).mergedConfig;
+        return res.json({ enabled: z.object({ [flag]: z.literal(true) }).safeParse(config.experimental).success });
+      } catch {
+        return res.sendStatus(500);
+      }
+    });
+    app.put(route, async (req, res) => {
+      const enabled = routeInputFields(req.body)?.enabled;
+      if (!isBoolean(enabled)) {
+        return res.status(400).json({ error: 'enabled must be a boolean' });
+      }
+      try {
+        const { changed, path: configPath } = setExperimentalFlag(flag, enabled);
+        if (changed) await applyExperimentalFlag(clientFor, configPath, flag, enabled).catch((error) => console.warn(`OpenCode applies ${flag} on its next start:`, error));
+        return res.json({ success: true, changed });
+      } catch (error) {
+        console.error(`Failed to save ${flag}:`, error);
+        return res.status(500).json({ error: errorFields(error).message || `Failed to save ${flag}` });
+      }
+    });
+  }
 
   app.put('/api/config/compaction', (req, res) => {
     const parsed = compactionUpdateSchema.safeParse(req.body ?? {});
