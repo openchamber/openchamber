@@ -20,7 +20,7 @@ import { axisTicks } from './axisTicks';
 import { ExtensionBlockFrame } from './ExtensionBlockFrame';
 import { useExtensionBlocks } from './useExtensionBlocks';
 import { localizedProblem } from './strayQuote';
-import { NoteOnlyButton, NoteToggle, ShortTextarea } from './NoteField';
+import { NoteField, NoteOnlyButton, NoteToggle, ShortTextarea } from './NoteField';
 import { FormContext, useBlockProps, type Chosen, type FormState, type NodeProps, type Notes } from './blockForm';
 import { Choice } from './ChoiceField';
 import { dispatchTabStep } from '../lib/scroll/timelineScrollIntent';
@@ -218,12 +218,10 @@ function CardNoteSlot({ decision, card, children }: { decision: string; card: Bl
   const place = noteSlot(card);
   if (!place || (form.disabled && !note)) return <>{children}</>;
   const element = open ? (
-    <ShortTextarea
+    <NoteField
       value={note}
-      placeholder={t('chat.uiBlock.note.placeholder')}
-      aria-label={t('chat.uiBlock.note.label')}
       disabled={form.disabled}
-      onChange={(event) => form.setNote(decision, event.target.value)}
+      onChange={(value) => form.setNote(decision, value)}
       rows={1}
       autoFocus={opened}
     />
@@ -1400,16 +1398,17 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
   const shownNote = note || savedFrameNote;
   const showNote = (host.kind === 'page' || frameName !== null) && Boolean(host.submit || shownNote);
   const slotPlace = React.useMemo(() => (root && showNote ? noteSlot(root) : null), [root, showNote]);
+  const sendButton = host.kind === 'page' && complete && decisions.length === 0 && (!frameName || (trimmedNote !== '' && !chosen.has(frameName))) && Boolean(host.submit || sent)
+    ? { label: host.answered?.button ?? t('chat.uiBlock.send'), variant: 'primary' }
+    : null;
   const noteElement = !showNote ? null : noteOpen || savedFrameNote ? (
-    <ShortTextarea
+    <NoteField
       value={shownNote}
-      placeholder={t('chat.uiBlock.note.placeholder')}
-      aria-label={t('chat.uiBlock.note.label')}
       disabled={disabled}
-      onChange={(event) => setNote(event.target.value)}
+      onChange={setNote}
+      onSubmit={() => sendButton && !offline && form.press(sendButton.label, undefined)}
       rows={2}
       autoFocus={noteOpened && !sent}
-      maxLength={4000}
     />
   ) : !disabled ? <NoteToggle onOpen={() => {
     setNoteOpen(true);
@@ -1420,9 +1419,6 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
     : null;
   const slot = slotPlace && noteElement ? { ...slotPlace, element: noteElement, trailing: noteOnly } : null;
   const canSendChosen = host.kind === 'reply' && !sent && chosen.size > 0;
-  const sendButton = host.kind === 'page' && complete && decisions.length === 0 && (!frameName || (trimmedNote !== '' && !chosen.has(frameName))) && Boolean(host.submit || sent)
-    ? { label: host.answered?.button ?? t('chat.uiBlock.send'), variant: 'primary' }
-    : null;
   const replyForm = host.kind === 'reply' && complete && decisions.length === 0 && fields.length > 0 && Boolean(host.submit || sent);
   const hasValue = answerNotes !== undefined
     || Object.values(answerValues).some((value) => (Array.isArray(value) ? value.length > 0 : value.trim() !== ''));
