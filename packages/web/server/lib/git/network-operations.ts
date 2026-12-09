@@ -12,7 +12,8 @@ import { createNetworkOperationPlanner, isChangeReviewRemote } from './network-o
 import { createNetworkOperationRegistry, expectedHydrationStatus, isSafeDisplayEndpoint } from './network-operation-registry.js';
 import { createGitRedactor, redactGitText } from './redaction.js';
 import { createGitlinksStream, SUBMODULE_DISCOVERY_LIMITS } from './submodule-discovery.js';
-import { createLfsFileScanner, discoverLfs, scanLfsPushObjects, resolveLfsPushConfig, LFS_CLIENT_MISSING_ERROR, LFS_DISCOVERY_LIMITS, SAFE_FILTERS } from './lfs-discovery.js';
+import { scanLfsPublication } from './lfs-publication-scan.js';
+import { createLfsFileScanner, discoverLfs, resolveLfsPushConfig, LFS_CLIENT_MISSING_ERROR, LFS_DISCOVERY_LIMITS, SAFE_FILTERS } from './lfs-discovery.js';
 import { checkoutAuxiliaryOf, hydrationError, hydrationFailure, parseHydrationSubmodules, resolveHydrationSubmodule, withDerivedFromRemote } from './hydration-results.js';
 import { fingerprintRemoteUrl, redactRemoteUrl } from '../source-control/url-redaction.js';
 import { birthtimeHoldsStill } from './directory-birthtime.js';
@@ -905,18 +906,18 @@ export function createNetworkOperations({
     throw operationError(transportFailureCode(detail), detail, 500, result);
   };
 
-  const refuseRemoteDefaultBranch = async (plan: ExistingPlan, controls: ExecutionControls, deadline: number) => {
+  const lsRemote = async (plan: ExistingPlan, controls: ExecutionControls, deadline: number, args: string[], patterns: string[] = []) => {
     const probe = await transport(plan, controls, deadline);
-    let output;
     try {
-      output = await commandResult(plan, controls, ['ls-remote', '--symref', '--', occupied(plan.rawEndpoint), 'HEAD'], probe, deadline);
+      return String((await commandResult(plan, controls, ['ls-remote', ...args, '--', occupied(plan.rawEndpoint), ...patterns], probe, deadline)).stdout);
     } finally {
       if (await safeRevoke(probe, plan.operationId)) rethrow(operationError('UNKNOWN', 'Git credential cleanup failed', 500));
     }
-    const defaultRef = /^ref: (\S+)\tHEAD$/m.exec(String(output.stdout))?.[1];
-    if (defaultRef === plan.target.destinationRef) {
-      throw operationError('INVALID_REQUEST', "The remote's default branch can't be deleted", 409);
-    }
+  };
+
+  const refuseRemoteDefaultBranch = async (plan: ExistingPlan, controls: ExecutionControls, deadline: number) => {
+    const defaultRef = /^ref: (\S+)\tHEAD$/m.exec(await lsRemote(plan, controls, deadline, ['--symref'], ['HEAD']))?.[1];
+    if (defaultRef === plan.target.destinationRef) throw operationError('INVALID_REQUEST', "The remote's default branch can't be deleted", 409);
   };
 
   const localIntegrationContext = async (directory: string, controls: ExecutionControls, deadline: number) => {
@@ -1569,10 +1570,8 @@ export function createNetworkOperations({
     const operationId = `${plan.operationId}:lfs-upload`;
     const recordId = `git:${operationId}`;
     try {
-      const objects = await localGit(plan.directory, ['rev-list', '--objects', '--no-object-names', occupied(plan.sourceSha), '--'], controls, deadline,
-        { maxOutputBytes: LFS_DISCOVERY_LIMITS.maxFilesBytes, rawOutput: true });
-      const pointers = await scanLfsPushObjects(objects, (args, input) => localGit(plan.directory, args, controls, deadline,
-        { input, maxOutputBytes: LFS_DISCOVERY_LIMITS.maxBatchBytes, rawOutput: true }));
+      const pointers = await scanLfsPublication(occupied(plan.sourceSha), (args, input, maxOutputBytes) => localGit(plan.directory, args, controls, deadline,
+        { input, maxOutputBytes, rawOutput: true }), () => lsRemote(plan, controls, deadline, ['--heads', '--tags']));
       if (!pointers.length) return false;
       const configRef = `${plan.sourceSha}:.lfsconfig`;
       const configObject = await localGit(plan.directory, ['cat-file', '--batch-check'], controls, deadline,

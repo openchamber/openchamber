@@ -256,7 +256,9 @@ const createLfsPublicationFixture = async ({ transport = 'https', timeoutMs, ord
     const uploadResult = { code: 0 };
     const refResult = { code: 0 };
     const binaryResult = { code: 0, stdout: 'git-lfs/3.7.1\n' };
-    const transfers = createSpawn([], ({ args }) => args.includes('version') ? binaryResult : args.includes('lfs') ? uploadResult : args.includes('push') ? refResult : { code: 0 });
+    // What the push endpoint lists for `ls-remote`; empty unless a test sets it.
+    const listedResult = { code: 0, stdout: '' };
+    const transfers = createSpawn([], ({ args }) => args.includes('ls-remote') ? listedResult : args.includes('version') ? binaryResult : args.includes('lfs') ? uploadResult : args.includes('push') ? refResult : { code: 0 });
     const parentEndpoint = transport === 'https' ? ENDPOINT : 'git@example.com:owner/repository.git';
     const validateGitAuxiliaryContext = vi.fn(async ({ rawEndpoint }) => ({
       endpoint: rawEndpoint, endpointFingerprint: fingerprintRemoteUrl(rawEndpoint),
@@ -280,7 +282,7 @@ const createLfsPublicationFixture = async ({ transport = 'https', timeoutMs, ord
       timeoutMs, auditStore,
       spawnImpl: (binary, args, options) => {
         calls.push({ args, options });
-        if (args.includes('lfs') || args.includes('push') || args.includes('fetch')) {
+        if (args.includes('lfs') || args.includes('push') || args.includes('fetch') || args.includes('ls-remote')) {
           return transfers.spawnImpl(binary, args, options);
         }
         return spawn(binary, args, options);
@@ -289,7 +291,7 @@ const createLfsPublicationFixture = async ({ transport = 'https', timeoutMs, ord
     const pushRequest = request('push', { directory: fixture.directory,
       remote: { name: 'publish', endpoint: { displayUrl: parentEndpoint, fingerprint: fingerprintRemoteUrl(parentEndpoint) } } });
     return { ...fixture, service, calls, oid, lfsEndpoint, pinned, parentEndpoint, pushRequest,
-      validateGitTransportContext, validateGitAuxiliaryContext, credentialResolver, broker, auditStore, uploadResult, refResult, binaryResult, transfers };
+      validateGitTransportContext, validateGitAuxiliaryContext, credentialResolver, broker, auditStore, uploadResult, refResult, binaryResult, listedResult, transfers };
 };
 
 describe('Git network operations', () => {
@@ -633,6 +635,62 @@ describe('Git network operations', () => {
     expect(upload.args.slice(upload.args.indexOf('lfs'))).toEqual(['lfs', 'push', '--object-id', 'openchamber-lfs', fixture.oid]);
     expect(upload.args).toContain(`lfs.pushurl=${fixture.lfsEndpoint}`);
     expect(upload.args).not.toContain(unrelated);
+    expect(fixture.calls.some((call) => call.args.includes('ls-remote'))).toBe(false);
+  });
+
+  // A history with more LFS pointers than one publication scan accepts, then
+  // one new commit with one new pointer on top of it.
+  const createLongLfsHistory = async () => {
+    const fixture = await createLfsPublicationFixture();
+    await fixture.git('checkout', '-q', 'feature');
+    for (let index = 0; index <= LFS_DISCOVERY_LIMITS.maxPublicRecords; index += 1) {
+      await fs.writeFile(path.join(fixture.directory, `published-${index}.bin`),
+        `version https://git-lfs.github.com/spec/v1\noid sha256:${index.toString(16).padStart(64, '0')}\nsize 12\n`);
+    }
+    await fixture.git('add', '.');
+    await fixture.git('commit', '-m', 'published LFS history');
+    const published = await fixture.git('rev-parse', 'HEAD');
+    const added = 'f'.repeat(64);
+    await fs.writeFile(path.join(fixture.directory, 'added.bin'), `version https://git-lfs.github.com/spec/v1\noid sha256:${added}\nsize 12\n`);
+    await fixture.git('add', '.');
+    await fixture.git('commit', '-m', 'one new LFS file');
+    return { ...fixture, published, added };
+  };
+
+  it('leaves history the push endpoint lists out of the LFS publication scan', async () => {
+    const fixture = await createLongLfsHistory();
+    fixture.listedResult.stdout = `${fixture.published}\trefs/heads/published\n${'c'.repeat(40)}\trefs/heads/elsewhere\n`;
+    const plan = await fixture.service.plan(fixture.pushRequest);
+    const result = await fixture.service.execute(plan.operationId);
+    expect(result, JSON.stringify(result)).toMatchObject({ state: 'succeeded' });
+    const listing = fixture.calls.find((call) => call.args.includes('ls-remote'));
+    expect(listing.args.slice(listing.args.indexOf('ls-remote'))).toEqual(['ls-remote', '--heads', '--tags', '--', fixture.parentEndpoint]);
+    const upload = fixture.calls.find((call) => call.args.includes('--object-id'));
+    expect(upload.args.slice(upload.args.indexOf('lfs'))).toEqual(['lfs', 'push', '--object-id', 'openchamber-lfs', fixture.added]);
+    expect(fixture.calls.some((call) => call.args.includes('push') && !call.args.includes('lfs'))).toBe(true);
+  });
+
+  // Tracking refs say what some server had at the last fetch or push, not what
+  // the current push endpoint has now, so they never shrink the scan.
+  it.each([
+    ['a separate fetch URL', () => ''],
+    ['a changed remote URL', () => `${'c'.repeat(40)}\trefs/heads/published\n`],
+    ['a deleted remote branch', ({ base }) => `${base}\trefs/heads/main\n`],
+    ['an unreachable push endpoint', () => null],
+  ])('fails publication instead of trusting tracking refs from %s', async (_case, listed) => {
+    const fixture = await createLongLfsHistory();
+    await fixture.git('update-ref', 'refs/remotes/publish/published', fixture.published);
+    const base = await fixture.git('rev-list', '--max-parents=0', 'HEAD');
+    const stdout = listed({ base });
+    if (stdout === null) Object.assign(fixture.listedResult, { code: 128, stdout: '', stderr: 'fatal: unable to access' });
+    else fixture.listedResult.stdout = stdout;
+    const plan = await fixture.service.plan(fixture.pushRequest);
+    const result = await fixture.service.execute(plan.operationId);
+    expect(result, JSON.stringify(result)).toMatchObject({ state: 'failed', error: { code: 'INVALID_REQUEST' } });
+    expect(result.error.message).toMatch(/Git refs were not published/);
+    expect(fixture.calls.some((call) => call.args.includes('ls-remote'))).toBe(true);
+    expect(fixture.calls.some((call) => call.args.includes('--object-id'))).toBe(false);
+    expect(fixture.calls.some((call) => call.args.includes('push'))).toBe(false);
   });
 
   it.each(['missing', 'system', 'wrong-endpoint', 'wrong-credential', 'client-missing'])('blocks LFS and Git publication for %s', async (problem) => {
