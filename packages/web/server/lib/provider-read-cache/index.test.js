@@ -152,6 +152,37 @@ describe('provider read cache', () => {
     expect(calls.list).toBe(4);
   });
 
+  it('starts a fresh provider read when a write made the shared one stale', async () => {
+    const cache = createProviderReadCache({ trackerIds: ['linear'], now: () => 1_000 });
+    const app = express();
+    app.use(cache.middleware);
+    let reads = 0;
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    app.get('/api/tracker/linear/items/get', async (_req, res) => {
+      reads += 1;
+      const version = reads;
+      if (version === 1) await gate;
+      res.json({ connected: true, item: { identifier: 'ENG-12', comments: version === 1 ? [] : [{ id: 'c-2' }] } });
+    });
+    app.post('/api/tracker/linear/comments', (_req, res) => res.json({ connected: true, comment: { id: 'c-2' } }));
+
+    const stale = request(app).get('/api/tracker/linear/items/get').then((response) => response);
+    await vi.waitFor(() => expect(reads).toBe(1));
+    await request(app).post('/api/tracker/linear/comments').send({ identifier: 'ENG-12', body: 'Fixed' }).expect(200);
+
+    const fresh = await request(app).get('/api/tracker/linear/items/get').expect(200);
+    expect(fresh.body.item.comments).toEqual([{ id: 'c-2' }]);
+    expect(reads).toBe(2);
+
+    release();
+    expect((await stale).body.item.comments).toEqual([]);
+
+    const cached = await request(app).get('/api/tracker/linear/items/get').expect(200);
+    expect(cached.body.item.comments).toEqual([{ id: 'c-2' }]);
+    expect(reads).toBe(2);
+  });
+
   it('forgets a provider\'s answers when asked to refresh, and only that provider\'s', async () => {
     const { app, calls } = setup();
     await request(app).get('/api/source-control/github/pulls/list').expect(200);
