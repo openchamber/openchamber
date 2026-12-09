@@ -104,13 +104,14 @@ test('keyboard input follows the window focus, whether or not the app window is 
   const inBackground = { debugger: debuggerSession, isFocused: () => false, focusedFrame: { url: 'https://example.com/form' } };
   await driver.run(inBackground, 'insertText', { text: 'typed' });
   await driver.run(inBackground, 'press', { key: 'Enter' });
-  assert.equal(sent(), 3);
+  const sentWhileFocused = sent();
+  assert.ok(sentWhileFocused > 0);
 
   // An active window still reports the page focused right after focus moved to the chat composer.
   const focusJustLeft = { debugger: debuggerSession, isFocused: () => true, focusedFrame: null };
   await assert.rejects(driver.run(focusJustLeft, 'insertText', { text: 'private' }), /lost keyboard focus/);
   await assert.rejects(driver.run(focusJustLeft, 'press', { key: 'Enter' }), /lost keyboard focus/);
-  assert.equal(sent(), 3);
+  assert.equal(sent(), sentWhileFocused);
 });
 
 test('a key press that outlives its deadline sends no key release', async (t) => {
@@ -133,21 +134,209 @@ test('a key press that outlives its deadline sends no key release', async (t) =>
   assert.deepEqual(events.map(({ params }) => params.type), ['keyDown']);
 });
 
+const typingTarget = { frameId: 'fixture', expression: 'document.querySelector("input")' };
+const typingTargetReply = (method) => {
+  if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'fixture' } } };
+  if (method === 'Page.createIsolatedWorld') return { executionContextId: 1 };
+  if (method === 'Runtime.evaluate') return { result: { objectId: 'input' } };
+  if (method === 'Runtime.callFunctionOn') return { result: { value: true } };
+  return {};
+};
+
+test('typing uses keyboard events for printable text and direct insertion for other text', async () => {
+  const commands = [];
+  const debuggerSession = new EventEmitter();
+  debuggerSession.isAttached = () => true;
+  debuggerSession.sendCommand = async (method, params) => { commands.push({ method, params }); return typingTargetReply(method); };
+  const contents = { debugger: debuggerSession, focusedFrame: { url: 'https://example.com/' } };
+  const driver = createBrowserPanelDriver();
+
+  await driver.run(contents, 'insertText', { ...typingTarget, text: 'A+Привіт', expiresAt: Date.now() + 10_000 });
+  const input = commands.filter(({ method }) => method.startsWith('Input.'));
+  assert.deepEqual(input.map(({ method, params }) => [method, params.type, params.key, params.text]), [
+    ['Input.dispatchKeyEvent', 'rawKeyDown', 'Shift', undefined],
+    ['Input.dispatchKeyEvent', 'keyDown', 'A', 'A'],
+    ['Input.dispatchKeyEvent', 'keyUp', 'A', undefined],
+    ['Input.dispatchKeyEvent', 'keyUp', 'Shift', undefined],
+    ['Input.dispatchKeyEvent', 'rawKeyDown', 'Shift', undefined],
+    ['Input.dispatchKeyEvent', 'keyDown', '+', '+'],
+    ['Input.dispatchKeyEvent', 'keyUp', '+', undefined],
+    ['Input.dispatchKeyEvent', 'keyUp', 'Shift', undefined],
+    ['Input.insertText', undefined, undefined, 'Привіт'],
+  ]);
+  assert.equal(input[5].params.code, 'Equal');
+});
+
+test('typing stops when a page moves focus into another frame', async () => {
+  const commands = [];
+  let focusedFrame = { frameToken: 'first', processId: 1 };
+  const debuggerSession = new EventEmitter();
+  debuggerSession.isAttached = () => true;
+  debuggerSession.sendCommand = async (method, params) => {
+    commands.push({ method, params });
+    if (method === 'Input.dispatchKeyEvent' && params.type === 'keyDown') {
+      focusedFrame = { frameToken: 'second', processId: 1 };
+    }
+    return typingTargetReply(method);
+  };
+  const contents = { debugger: debuggerSession, get focusedFrame() { return focusedFrame; } };
+  const driver = createBrowserPanelDriver();
+  await assert.rejects(driver.run(contents, 'insertText', { ...typingTarget, text: 'abc', expiresAt: Date.now() + 10_000 }), /lost keyboard focus/);
+  assert.deepEqual(commands.filter(({ method }) => method === 'Input.dispatchKeyEvent').map(({ params }) => params.key), ['a']);
+});
+
+test('typing stops when another field in the same frame takes focus', async () => {
+  const commands = [];
+  let fieldFocused = true;
+  const debuggerSession = new EventEmitter();
+  debuggerSession.isAttached = () => true;
+  debuggerSession.sendCommand = async (method, params) => {
+    commands.push({ method, params });
+    if (method === 'Input.dispatchKeyEvent' && params.type === 'keyDown') fieldFocused = false;
+    if (method === 'Runtime.callFunctionOn') return { result: { value: fieldFocused } };
+    return typingTargetReply(method);
+  };
+  const contents = { debugger: debuggerSession, focusedFrame: { frameToken: 'first', processId: 1 } };
+  const driver = createBrowserPanelDriver();
+  await assert.rejects(driver.run(contents, 'insertText', { ...typingTarget, text: 'abc', expiresAt: Date.now() + 10_000 }), /text field lost keyboard focus/);
+  assert.deepEqual(commands.filter(({ method }) => method === 'Input.dispatchKeyEvent').map(({ params }) => params.key), ['a']);
+});
+
+test('a field-bound key does not go to another field', async () => {
+  const commands = [];
+  const debuggerSession = new EventEmitter();
+  debuggerSession.isAttached = () => true;
+  debuggerSession.sendCommand = async (method, params) => {
+    commands.push({ method, params });
+    if (method === 'Runtime.callFunctionOn') return { result: { value: false } };
+    return typingTargetReply(method);
+  };
+  const contents = { debugger: debuggerSession, focusedFrame: { frameToken: 'first', processId: 1 } };
+  const driver = createBrowserPanelDriver();
+  await assert.rejects(driver.run(contents, 'press', { ...typingTarget, key: 'Delete', expiresAt: Date.now() + 10_000 }), /text field lost keyboard focus/);
+  assert.equal(commands.filter(({ method }) => method === 'Input.dispatchKeyEvent').length, 0);
+});
+
+test('a field-bound Enter can finish after its keydown changes focus', async () => {
+  const commands = [];
+  let fieldFocused = true;
+  const debuggerSession = new EventEmitter();
+  debuggerSession.isAttached = () => true;
+  debuggerSession.sendCommand = async (method, params) => {
+    commands.push({ method, params });
+    if (method === 'Input.dispatchKeyEvent' && params.type === 'keyDown') fieldFocused = false;
+    if (method === 'Runtime.callFunctionOn') return { result: { value: fieldFocused } };
+    return typingTargetReply(method);
+  };
+  const contents = { debugger: debuggerSession, focusedFrame: { frameToken: 'first', processId: 1 } };
+  const driver = createBrowserPanelDriver();
+  await driver.run(contents, 'press', { ...typingTarget, key: 'Enter', expiresAt: Date.now() + 10_000 });
+  assert.deepEqual(commands.filter(({ method }) => method === 'Input.dispatchKeyEvent').map(({ params }) => params.type), ['keyDown']);
+});
+
+test('a field-bound key does not hide a debugger failure on release', async () => {
+  let checks = 0;
+  const debuggerSession = new EventEmitter();
+  debuggerSession.isAttached = () => true;
+  debuggerSession.sendCommand = async (method) => {
+    if (method === 'Runtime.callFunctionOn' && ++checks === 2) throw new Error('debugger disconnected');
+    return typingTargetReply(method);
+  };
+  const contents = { debugger: debuggerSession, focusedFrame: { frameToken: 'first', processId: 1 } };
+  const driver = createBrowserPanelDriver();
+  await assert.rejects(driver.run(contents, 'press', { ...typingTarget, key: 'Enter', expiresAt: Date.now() + 10_000 }), /debugger disconnected/);
+});
+
+test('typing inserts long text at once', async () => {
+  const commands = [];
+  const debuggerSession = new EventEmitter();
+  debuggerSession.isAttached = () => true;
+  debuggerSession.sendCommand = async (method, params) => { commands.push({ method, params }); return typingTargetReply(method); };
+  const contents = { debugger: debuggerSession, focusedFrame: { url: 'https://example.com/' } };
+  const driver = createBrowserPanelDriver();
+  const text = 'a'.repeat(513);
+  await driver.run(contents, 'insertText', { ...typingTarget, text, expiresAt: Date.now() + 10_000 });
+  assert.deepEqual(commands.filter(({ method }) => method.startsWith('Input.')), [{ method: 'Input.insertText', params: { text } }]);
+});
+
+test('an older renderer without a field target keeps single insertion', async () => {
+  const commands = [];
+  const debuggerSession = new EventEmitter();
+  debuggerSession.isAttached = () => true;
+  debuggerSession.sendCommand = async (method, params) => { commands.push({ method, params }); return {}; };
+  const contents = { debugger: debuggerSession, focusedFrame: { url: 'https://example.com/' } };
+  const driver = createBrowserPanelDriver();
+  await driver.run(contents, 'insertText', { text: 'abc', expiresAt: Date.now() + 10_000 });
+  assert.deepEqual(commands.filter(({ method }) => method.startsWith('Input.')), [{ method: 'Input.insertText', params: { text: 'abc' } }]);
+});
+
+test('typing stops after a dialog opens even if the key event returns later', async () => {
+  const commands = [];
+  const keyReturned = Promise.withResolvers();
+  const debuggerSession = new EventEmitter();
+  debuggerSession.isAttached = () => true;
+  debuggerSession.sendCommand = async (method, params) => {
+    commands.push({ method, params });
+    if (method === 'Input.dispatchKeyEvent' && params.type === 'keyDown') {
+      debuggerSession.emit('message', {}, 'Page.javascriptDialogOpening', { type: 'alert', message: 'stop', url: 'https://example.com/' });
+      await keyReturned.promise;
+    }
+    return typingTargetReply(method);
+  };
+  const contents = { debugger: debuggerSession, focusedFrame: { url: 'https://example.com/' } };
+  const driver = createBrowserPanelDriver();
+  const result = await driver.run(contents, 'insertText', { ...typingTarget, text: 'abc', expiresAt: Date.now() + 10_000 });
+  assert.equal(result.dialog.message, 'stop');
+  keyReturned.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(commands.filter(({ method }) => method === 'Input.dispatchKeyEvent').map(({ params }) => params.key), ['a']);
+});
+
+test('typing continues after an agent tab automatically answers a dialog', async () => {
+  const commands = [];
+  const debuggerSession = new EventEmitter();
+  debuggerSession.isAttached = () => true;
+  debuggerSession.sendCommand = async (method, params) => {
+    commands.push({ method, params });
+    if (method === 'Input.dispatchKeyEvent' && params.type === 'keyDown' && params.key === 'a') {
+      debuggerSession.emit('message', {}, 'Page.javascriptDialogOpening', { type: 'alert', message: 'stop', url: 'https://example.com/' });
+    }
+    return typingTargetReply(method);
+  };
+  const contents = { debugger: debuggerSession, focusedFrame: { url: 'https://example.com/' } };
+  const driver = createBrowserPanelDriver();
+  await driver.run(contents, 'dialogPolicy', { auto: true });
+  await driver.run(contents, 'insertText', { ...typingTarget, text: 'abc', expiresAt: Date.now() + 10_000 });
+  assert.deepEqual(commands.filter(({ method, params }) => method === 'Input.dispatchKeyEvent' && params.type === 'keyDown').map(({ params }) => params.key), ['a', 'b', 'c']);
+  assert.equal((await driver.run(contents, 'takeAnsweredDialogs', {}))[0].answer, 'dismissed');
+});
+
 test('annotation messages cross CDP as data in the overlay context', async () => {
   const overlayContextId = 41;
   const overlayStarted = Promise.withResolvers();
   const overlayClosed = Promise.withResolvers();
   const declarationFor = [];
   const received = [];
+  let worldCreated = false;
+  let bindingContextId = null;
   const debuggerSession = new EventEmitter();
   debuggerSession.isAttached = () => true;
   debuggerSession.sendCommand = async (method, params) => {
+    assert.notEqual(method, 'Runtime.enable');
     switch (method) {
       case 'Page.getFrameTree':
         return { frameTree: { frame: { id: 'fixture' } } };
       case 'Page.createIsolatedWorld':
+        worldCreated = true;
         return { executionContextId: overlayContextId };
+      case 'Runtime.addBinding':
+        // Without Runtime.enable only a binding bound to an existing context id reaches the overlay world.
+        assert.equal(worldCreated, true);
+        assert.equal(params.executionContextName, undefined);
+        bindingContextId = params.executionContextId;
+        return {};
       case 'Runtime.evaluate':
+        assert.equal(bindingContextId, overlayContextId);
         if (!params.awaitPromise) return { exceptionDetails: {} };
         overlayStarted.resolve();
         return overlayClosed.promise;
@@ -182,4 +371,45 @@ test('annotation messages cross CDP as data in the overlay context', async () =>
     await overlay;
   }
   assert.deepEqual(await driver.run(contents, 'annotationSend', { message: messages[0] }), { delivered: false, submitting: false });
+});
+
+test('a panel page gets Chrome client-hint metadata before it runs', async () => {
+  const commands = [];
+  const debuggerSession = new EventEmitter();
+  debuggerSession.isAttached = () => true;
+  debuggerSession.sendCommand = async (method, params) => {
+    commands.push({ method, params });
+    return {};
+  };
+  const contents = {
+    debugger: debuggerSession,
+    getUserAgent: () => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.8078.75 Safari/537.36',
+  };
+  await createBrowserPanelDriver().run(contents, 'emulate', { pageBackground: true });
+  const override = commands.find(({ method }) => method === 'Emulation.setUserAgentOverride');
+  assert.equal(override.params.userAgent.includes('Chrome/156.0.0.0'), true);
+  assert.equal(override.params.userAgentMetadata.brands.some((brand) => brand.brand === 'Google Chrome'), true);
+  assert.equal(override.params.userAgentMetadata.brands.find((brand) => brand.brand === 'Google Chrome').version, '156');
+});
+
+test('a click approaches the target then holds the press', async () => {
+  const commands = [];
+  const debuggerSession = new EventEmitter();
+  debuggerSession.isAttached = () => true;
+  debuggerSession.sendCommand = async (method, params) => {
+    commands.push({ method, params });
+    if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'top' } } };
+    return {};
+  };
+  await createBrowserPanelDriver().run({ debugger: debuggerSession }, 'click', { x: 40, y: 20, frameId: 'top' });
+  const mouse = commands.filter(({ method }) => method === 'Input.dispatchMouseEvent');
+  const moved = mouse.filter(({ params }) => params.type === 'mouseMoved');
+  assert.ok(moved.length >= 4);
+  assert.ok(moved[0].params.x < moved.at(-1).params.x);
+  assert.equal(moved.at(-1).params.x, 40);
+  assert.equal(moved.at(-1).params.y, 20);
+  assert.equal(mouse.at(-2).params.type, 'mousePressed');
+  assert.equal(mouse.at(-2).params.force, 0.5);
+  assert.equal(mouse.at(-1).params.type, 'mouseReleased');
+  assert.equal(mouse.at(-1).params.force, 0);
 });

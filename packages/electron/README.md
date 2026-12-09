@@ -675,12 +675,20 @@ The server (`packages/web/server/lib/fs/ripgrep.js`) looks for ripgrep in this o
   drops session cookies (no expiry) on quit, and many sign-ins live in one, so
   before quitting they are rewritten with an expiry (`browser-panel-cookies.mjs`),
   as Chrome keeps them when it continues where you left off.
-  Pages see a plain Chrome user agent, without the `OpenChamber/` and
-  `Electron/` tokens, because some sites refuse Electron. Google's sign-in
+  Pages see a reduced Chrome user agent (`Chrome/<major>.0.0.0`), without the
+  `OpenChamber/` and `Electron/` tokens, because some sites refuse Electron.
+  Chrome 101+ puts only the major version in the UA string, so the panel does
+  too. Navigation and
+  subresource requests to `https:` and to `localhost`/`127.0.0.1` also send
+  `sec-ch-ua`, `sec-ch-ua-mobile`, and `sec-ch-ua-platform` with a Google
+  Chrome brand, and the session's default `Accept-Language` is the app locale
+  followed by the OS language list so it matches `navigator.languages`; a value
+  the page sets itself is kept. Google's sign-in
   hosts (`accounts.google.com`, `accounts.youtube.com`) are the exception:
   Google rejects an embedded browser that claims to be Chrome ("This browser
   or app may not be secure") and lets one that names Electron through, so
-  requests to those hosts get the `Electron/` token back in their header.
+  requests to those hosts get the `Electron/` token back in their header and
+  no `sec-ch-ua*` headers.
 - `window.open` from a page in that session (`browserPanelWindowOpenTarget`): a
   scripted popup opens as a sandboxed child window of the app window, keeping
   `window.opener`, so a Google, GitHub or SSO sign-in can post its result back;
@@ -691,8 +699,13 @@ The server (`packages/web/server/lib/fs/ripgrep.js`) looks for ripgrep in this o
   it is sent and starts it again itself; later navigations keep that agent. A
   form posted into a new window is not repeated and keeps Electron's agent.
   Chromium reports `window.open(url)` without window features as a new tab, the
-  same as a target=_blank link, so the session's preload (`browser-panel-preload.cjs`, exposes nothing) marks every
-  `window.open` that keeps its opener as a popup. A popup that is not a POST
+  same as a target=_blank link; main tells them apart by whether the created
+  page kept `window.opener` (`browser-panel-window-open.mjs`), so a bare
+  `window.open(url)` still opens a popup with its opener while `window.open`
+  stays the native function. The session's preload (`browser-panel-preload.cjs`)
+  exposes nothing; it fills `chrome.app` on `window.chrome`, creating that
+  object in frames where Chromium leaves none, so an iframe has it the same as
+  the top page. A popup that is not a POST
   and opens while an agent's click, hover, typing or dialog answer runs on
   the page, or within 5 seconds after that action (`browser-panel-agent-actions.mjs`), becomes a background panel tab
   owned by the acting session instead, without `window.opener`, so the agent

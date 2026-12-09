@@ -223,8 +223,9 @@ itself; it can only ask and wait.
   `BrowserPane`), and an action that gets no answer in 12 s fails. An element
   with something drawn over its centre is refused with what covers it, since a
   real click would land on the cover. `browser.type` selects the field's
-  content and inserts the text, so it replaces what was there, then reads the
-  value back. An HTML drag (the source or an ancestor `draggable`, as links and
+  content and replaces it, then reads the value back. The desktop driver sends
+  keyboard events for US printable characters; other text and input over 512
+  UTF-16 code units use direct insertion. An HTML drag (the source or an ancestor `draggable`, as links and
   images are by default) runs as the page's own drag events with one
   `DataTransfer`: a real one starts the system's drag session in the app's
   window, which Electron does not let a guest's debugger intercept, and the

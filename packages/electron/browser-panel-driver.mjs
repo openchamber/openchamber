@@ -1,6 +1,8 @@
 
 import { z } from 'zod';
 
+import { browserPanelEmulationOverride } from './browser-panel-security.mjs';
+
 const ISOLATED_WORLD = 'openchamber-agent';
 
 const ANNOTATION_WORLD = 'openchamber-annotation';
@@ -8,6 +10,7 @@ const ANNOTATION_BINDING = '__openchamberAnnotationSend';
 const ANNOTATION_RECEIVER = '__openchamberAnnotationReceive';
 const MAX_ANNOTATION_MESSAGES = 20;
 const MAX_ANNOTATION_WAIT_MS = 25_000;
+const MAX_KEYED_TEXT_LENGTH = 512;
 
 const annotationSendSchema = z.object({ message: z.record(z.string(), z.json()) }).passthrough();
 const annotationWaitSchema = z.object({ sessionId: z.number(), timeoutMs: z.number().optional() }).passthrough();
@@ -39,6 +42,13 @@ const MODIFIER_BITS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
 const SHIFTED_US_KEYS = {
   '1': '!', '2': '@', '3': '#', '4': '$', '5': '%', '6': '^', '7': '&', '8': '*', '9': '(', '0': ')',
   '`': '~', '-': '_', '=': '+', '[': '{', ']': '}', '\\': '|', ';': ':', "'": '"', ',': '<', '.': '>', '/': '?',
+};
+
+const UNSHIFTED_US_KEYS = new Map(Object.entries(SHIFTED_US_KEYS).map(([base, shifted]) => [shifted, base]));
+
+const US_PUNCTUATION_KEYS = {
+  '`': ['Backquote', 192], '-': ['Minus', 189], '=': ['Equal', 187], '[': ['BracketLeft', 219], ']': ['BracketRight', 221],
+  '\\': ['Backslash', 220], ';': ['Semicolon', 186], "'": ['Quote', 222], ',': ['Comma', 188], '.': ['Period', 190], '/': ['Slash', 191],
 };
 
 // external: https://www.electronjs.org/docs/latest/api/web-contents#contentssendinputeventinputevent macOS editing shortcuts require the corresponding edit command as well as synthesized keys.
@@ -75,6 +85,8 @@ export const keyEventsFor = (combo, platform = process.platform) => {
     } else if (/[0-9]/.test(keyName)) {
       code = `Digit${keyName}`;
       keyCode = keyName.charCodeAt(0);
+    } else if (US_PUNCTUATION_KEYS[keyName]) {
+      [code, keyCode] = US_PUNCTUATION_KEYS[keyName];
     } else {
       code = '';
       keyCode = 0;
@@ -100,10 +112,38 @@ export const keyEventsFor = (combo, platform = process.platform) => {
   return [down, { ...base, type: 'keyUp' }];
 };
 
+const textKeyEventsFor = (character) => {
+  if (character === ' ') return keyEventsFor('Space');
+  let base = character;
+  let shifted = false;
+  if (/^[A-Z]$/.test(character)) {
+    base = character.toLowerCase();
+    shifted = true;
+  } else {
+    const unshifted = UNSHIFTED_US_KEYS.get(character);
+    if (unshifted) {
+      base = unshifted;
+      shifted = true;
+    }
+  }
+  if (!/^[a-z0-9]$/.test(base) && !US_PUNCTUATION_KEYS[base]) return null;
+  const events = keyEventsFor(`${shifted ? 'Shift+' : ''}${base}`);
+  if (!shifted) return events;
+  const shift = { key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16, nativeVirtualKeyCode: 16 };
+  return [
+    { ...shift, modifiers: MODIFIER_BITS.Shift, type: 'rawKeyDown' },
+    ...events,
+    { ...shift, modifiers: 0, type: 'keyUp' },
+  ];
+};
+
 // external: https://source.chromium.org/chromium/chromium/src/+/main:content/browser/web_contents/web_contents_impl.cc?q=WebContentsImpl::GetFocusedFrame focusedFrame is null unless the window's keyboard focus is inside this page, the same state Chromium routes a key by. isFocused() is false in a window that is not the active one and stays true for a few milliseconds after focus left the page.
 const holdsKeyboardFocus = (contents) => contents.focusedFrame != null;
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const CLICK_APPROACH_STEPS = 4;
+const CLICK_APPROACH_MS = 16;
+const CLICK_HOLD_MS = 55;
 
 const OWNER_CONTENT_ORIGIN = `function () {
   var rect = this.getBoundingClientRect();
@@ -127,6 +167,7 @@ export const createBrowserPanelDriver = () => {
    *   dialogListeners: Set<(dialog: object) => void>,
    *   autoAnswer: boolean,
    *   accept: boolean,
+   *   dialogVersion: number,
    *   answered: object[],
    *   ready: Promise<void>,
    *   annotation: null | AnnotationChannel,
@@ -151,6 +192,18 @@ export const createBrowserPanelDriver = () => {
 
   const prepareSession = async (state, sessionId) => {
     await send(state, 'Page.enable', {}, sessionId);
+    const userAgent = state.contents.getUserAgent?.() ?? '';
+    if (userAgent) {
+      await send(state, 'Emulation.setUserAgentOverride', browserPanelEmulationOverride({
+        url: state.contents.getURL?.() ?? '',
+        userAgent,
+        electronVersion: process.versions.electron,
+        chromeVersion: process.versions.chrome,
+        platform: process.platform,
+        arch: process.arch,
+        platformVersion: process.getSystemVersion?.() ?? '',
+      }), sessionId);
+    }
     await send(state, 'Target.setAutoAttach', {
       autoAttach: true,
       waitForDebuggerOnStart: false,
@@ -172,11 +225,28 @@ export const createBrowserPanelDriver = () => {
       state.sessions.delete(params.sessionId);
       return;
     }
+    if (method === 'Page.frameNavigated') {
+      if (params.frame?.parentId) return;
+      const userAgent = state.contents.getUserAgent?.() ?? '';
+      if (userAgent) {
+        void send(state, 'Emulation.setUserAgentOverride', browserPanelEmulationOverride({
+          url: params.frame?.url ?? '',
+          userAgent,
+          electronVersion: process.versions.electron,
+          chromeVersion: process.versions.chrome,
+          platform: process.platform,
+          arch: process.arch,
+          platformVersion: process.getSystemVersion?.() ?? '',
+        }), fromSession);
+      }
+      return;
+    }
     if (method === 'Page.javascriptDialogOpening') {
       if (state.autoAnswer) {
         answerAutomatically(state, fromSession, params);
         return;
       }
+      state.dialogVersion += 1;
       state.dialog = {
         sessionId: fromSession,
         type: String(params.type || 'alert'),
@@ -221,10 +291,10 @@ export const createBrowserPanelDriver = () => {
       const [top] = await listFrames(state);
       annotationSessions += 1;
       const worldName = `${ANNOTATION_WORLD}-${annotationSessions}`;
-      await send(state, 'Runtime.enable');
-      await send(state, 'Runtime.addBinding', { name: ANNOTATION_BINDING, executionContextName: worldName });
       const world = await send(state, 'Page.createIsolatedWorld', { frameId: top.frameId, worldName });
       annotation.contextId = world.executionContextId;
+      // external: https://source.chromium.org/chromium/chromium/src/+/main:v8/src/inspector/v8-runtime-agent-impl.cc A binding named by executionContextName reaches only contexts created while Runtime is enabled; one bound by executionContextId installs at once and reports bindingCalled without Runtime.enable, which pages can detect.
+      await send(state, 'Runtime.addBinding', { name: ANNOTATION_BINDING, executionContextId: world.executionContextId });
       if (cancelled()) return { value: null };
       let reply;
       try {
@@ -302,7 +372,7 @@ export const createBrowserPanelDriver = () => {
     const created = (async () => {
       if (!contents.debugger.isAttached()) contents.debugger.attach('1.3');
       /** @type {DriverState} */
-      const state = { contents, sessions: new Map(), dialog: null, dialogListeners: new Set(), autoAnswer: false, accept: false, answered: [], ready: Promise.resolve(), annotation: null, annotationEnded: Promise.resolve(), annotationCancelledUpTo: 0 };
+      const state = { contents, sessions: new Map(), dialog: null, dialogListeners: new Set(), autoAnswer: false, accept: false, dialogVersion: 0, answered: [], ready: Promise.resolve(), annotation: null, annotationEnded: Promise.resolve(), annotationCancelledUpTo: 0 };
       const listener = onMessage(state);
       contents.debugger.on('message', listener);
       contents.debugger.once('detach', () => {
@@ -377,6 +447,51 @@ export const createBrowserPanelDriver = () => {
     return byValue ? reply.result.value : reply.result;
   };
 
+  const createInputGuard = async (state, args) => {
+    const dialogVersion = state.dialogVersion;
+    const initialFrame = state.contents.focusedFrame;
+    const frameToken = initialFrame?.frameToken;
+    const frameProcess = initialFrame?.processId;
+    const checkFrame = () => {
+      if (Date.now() >= args.expiresAt) throw new Error('Browser keyboard action expired');
+      const focused = state.contents.focusedFrame;
+      if (!initialFrame || !focused || focused.frameToken !== frameToken || focused.processId !== frameProcess) {
+        throw new Error('Browser page lost keyboard focus');
+      }
+    };
+    checkFrame();
+    const frame = await frameById(state, args.frameId);
+    const target = await evaluateInFrame(state, frame, args.expression, { byValue: false });
+    if (!target?.objectId) throw new Error('The text field is gone; take a new snapshot');
+    return {
+      check: async () => {
+        if (state.dialogVersion !== dialogVersion) return false;
+        checkFrame();
+        const reply = await send(state, 'Runtime.callFunctionOn', {
+          objectId: target.objectId,
+          functionDeclaration: `function () {
+            if (!this.isConnected) return false;
+            var root = this.getRootNode();
+            var active = root.activeElement;
+            if (active !== this && !(active && active.isContentEditable && active.contains(this))) return false;
+            while (root instanceof ShadowRoot) {
+              var host = root.host;
+              root = host.getRootNode();
+              if (root.activeElement !== host) return false;
+            }
+            return true;
+          }`,
+          returnByValue: true,
+        }, frame.sessionId);
+        if (state.dialogVersion !== dialogVersion) return false;
+        checkFrame();
+        if (reply.exceptionDetails || reply.result?.value !== true) throw new Error('Browser text field lost keyboard focus');
+        return true;
+      },
+      release: () => { void send(state, 'Runtime.releaseObject', { objectId: target.objectId }, frame.sessionId).catch(() => {}); },
+    };
+  };
+
   const ownerOrigin = async (state, frame, parent) => {
     const owner = await send(state, 'DOM.getFrameOwner', { frameId: frame.frameId }, parent.sessionId);
     const resolved = await send(state, 'DOM.resolveNode', { backendNodeId: owner.backendNodeId }, parent.sessionId);
@@ -422,9 +537,23 @@ export const createBrowserPanelDriver = () => {
     y: at.y,
     button: type === 'mouseMoved' ? 'none' : 'left',
     buttons: type === 'mousePressed' ? 1 : 0,
+    force: type === 'mousePressed' || extra.buttons === 1 ? 0.5 : 0,
     clickCount: type === 'mouseMoved' ? 0 : 1,
     ...extra,
   }, at.sessionId);
+
+  const approach = async (state, at) => {
+    const from = { sessionId: at.sessionId, x: Math.max(0, at.x - 11), y: Math.max(0, at.y - 7) };
+    await mouse(state, 'mouseMoved', from);
+    for (let step = 1; step <= CLICK_APPROACH_STEPS; step += 1) {
+      await delay(CLICK_APPROACH_MS);
+      await mouse(state, 'mouseMoved', {
+        sessionId: at.sessionId,
+        x: from.x + ((at.x - from.x) * step) / CLICK_APPROACH_STEPS,
+        y: from.y + ((at.y - from.y) * step) / CLICK_APPROACH_STEPS,
+      });
+    }
+  };
 
   const drag = async (state, from, to) => {
     if (from.sessionId !== to.sessionId) throw new Error('Both ends of a drag must be in the same frame of the page');
@@ -482,8 +611,9 @@ export const createBrowserPanelDriver = () => {
         const at = await inputTarget(state, args, 'click');
         const clickCount = Number.isInteger(args.clickCount) && args.clickCount > 0 ? Math.min(args.clickCount, 3) : 1;
         return watchingDialog(state, async () => {
-          await mouse(state, 'mouseMoved', at);
+          await approach(state, at);
           await mouse(state, 'mousePressed', at, { clickCount });
+          await delay(CLICK_HOLD_MS);
           await mouse(state, 'mouseReleased', at, { clickCount });
         });
       }
@@ -499,21 +629,71 @@ export const createBrowserPanelDriver = () => {
       case 'press': {
         const events = keyEventsFor(args.key);
         return watchingDialog(state, async () => {
-          for (const event of events) {
-            if (Date.now() >= args.expiresAt) throw new Error('Browser keyboard action expired');
-            if (!holdsKeyboardFocus(contents)) {
-              if (event.type === 'keyUp') break;
-              throw new Error('Browser page lost keyboard focus');
+          const guard = args.frameId && args.expression
+            ? await createInputGuard(state, args)
+            : null;
+          try {
+            for (const event of events) {
+              if (Date.now() >= args.expiresAt) throw new Error('Browser keyboard action expired');
+              if (guard) {
+                let focused;
+                try {
+                  focused = await guard.check();
+                } catch (error) {
+                  const lostFocus = error instanceof Error && (error.message === 'Browser page lost keyboard focus' || error.message === 'Browser text field lost keyboard focus');
+                  if (event.type === 'keyUp' && lostFocus) break;
+                  throw error;
+                }
+                if (!focused) break;
+              } else if (!holdsKeyboardFocus(contents)) {
+                if (event.type === 'keyUp') break;
+                throw new Error('Browser page lost keyboard focus');
+              }
+              await send(state, 'Input.dispatchKeyEvent', event);
             }
-            await send(state, 'Input.dispatchKeyEvent', event);
+          } finally {
+            guard?.release();
           }
         });
       }
       case 'insertText':
         return watchingDialog(state, async () => {
-          if (Date.now() >= args.expiresAt) throw new Error('Browser keyboard action expired');
-          if (!holdsKeyboardFocus(contents)) throw new Error('Browser page lost keyboard focus');
-          return send(state, 'Input.insertText', { text: String(args.text ?? '') });
+          const text = String(args.text ?? '');
+          if (!args.frameId || !args.expression) {
+            if (Date.now() >= args.expiresAt) throw new Error('Browser keyboard action expired');
+            if (!holdsKeyboardFocus(contents)) throw new Error('Browser page lost keyboard focus');
+            return send(state, 'Input.insertText', { text });
+          }
+          const guard = await createInputGuard(state, args);
+          try {
+            let fallback = '';
+            const flushFallback = async () => {
+              if (!fallback) return true;
+              if (!await guard.check()) return false;
+              await send(state, 'Input.insertText', { text: fallback });
+              fallback = '';
+              return true;
+            };
+            if (text.length > MAX_KEYED_TEXT_LENGTH) {
+              if (await guard.check()) await send(state, 'Input.insertText', { text });
+              return;
+            }
+            for (const character of text) {
+              const events = textKeyEventsFor(character);
+              if (!events) {
+                fallback += character;
+                continue;
+              }
+              if (!await flushFallback()) return;
+              for (const event of events) {
+                if (!await guard.check()) return;
+                await send(state, 'Input.dispatchKeyEvent', event);
+              }
+            }
+            await flushFallback();
+          } finally {
+            guard.release();
+          }
         });
       case 'setFiles': {
         const frame = await frameById(state, String(args.frameId ?? ''));

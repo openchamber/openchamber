@@ -159,12 +159,21 @@ describe('page driver', () => {
     fake.frames[0].win.document.body.insertAdjacentHTML('beforeend', '<input id="q" value="old">');
     const result = await fakeDriver(fake).type({ selector: '#q', value: 'new', submit: true });
 
-    expect(fake.steps.filter((step) => ['insertText', 'press'].includes(step.op)).map((step) => step.args)).toEqual([
-      { text: 'new', expiresAt: INPUT_DEADLINE },
-      { key: 'Enter', expiresAt: INPUT_DEADLINE },
+    expect(fake.steps.filter((step) => ['insertText', 'press'].includes(step.op)).map((step) => step.args)).toMatchObject([
+      { text: 'new', frameId: 'top', expiresAt: INPUT_DEADLINE },
+      { key: 'Enter', frameId: 'top', expiresAt: INPUT_DEADLINE },
     ]);
     // The fake inserts nothing, so the field still holds what it had.
     expect(result).toMatchObject({ typed: true, selector: '#q', value: 'old' });
+  });
+
+  test('clearing a field sends its target with Delete', async () => {
+    const fake = twoFrames();
+    fake.frames[0].win.document.body.insertAdjacentHTML('beforeend', '<input id="q" value="old">');
+    await fakeDriver(fake).type({ selector: '#q', value: '' });
+    const pressed = fake.steps.find((step) => step.op === 'press')?.args;
+    expect(pressed).toMatchObject({ key: 'Delete', frameId: 'top', expiresAt: INPUT_DEADLINE });
+    expect(pressed?.expression).toBeTruthy();
   });
 
   test('typing inside an outer action keeps its deadline and stops once it passed', async () => {
