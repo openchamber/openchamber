@@ -14,11 +14,13 @@ export function GitOperationStatus({ entry, onRefresh, onCancel, className }: {
   const { t } = useI18n();
   if (!entry) return null;
   const restored = entry.pending ?? [];
+  const runningReads = entry.executing ? [] : entry.reads.filter(({ operation, availability }) => availability === 'available'
+    && operation.state === 'running');
   const settledReads = entry.reads.filter(({ operation, availability }) => availability === 'unavailable'
     || (operation.state !== 'planned' && operation.state !== 'running' && operation.state !== 'succeeded'));
   const problem = entry.problem === 'reconciling' && !restored.length ? null : entry.problem;
   const unreadRestored = restored.filter((reference) => !entry.reads.some((read) => read.operation.operationId === reference.operationId));
-  if (!settledReads.length && !unreadRestored.length && !problem) return null;
+  if (!runningReads.length && !settledReads.length && !unreadRestored.length && !problem) return null;
   const last = entry.reads.at(-1);
   const canCancel = last?.availability === 'unavailable' && (last.operation.state === 'planned' || last.operation.state === 'running');
   const unknown = Boolean(unreadRestored.length || settledReads.some(({ operation, availability }) => availability === 'unavailable'
@@ -32,6 +34,9 @@ export function GitOperationStatus({ entry, onRefresh, onCancel, className }: {
     >
       <ScrollableOverlay outerClassName="max-h-48" className="space-y-1" disableHorizontal>
         {problem ? <p className="text-[var(--status-warning)]">{t(`gitView.operation.recovery.${problem}`)}</p> : null}
+        {runningReads.map(({ operation }) => (
+          <p key={operation.operationId} className="text-foreground">{t(`gitView.operation.state.${operation.state}`)}</p>
+        ))}
         {unreadRestored.map((reference) => (
           <div key={reference.operationId} className="space-y-1 text-muted-foreground">
             <p>{t('gitView.operation.state.unavailable')}</p>
@@ -69,7 +74,7 @@ export function GitOperationStatus({ entry, onRefresh, onCancel, className }: {
         {unknown ? <p className="text-[var(--status-warning)]">{t('gitView.operation.unknownHint')}</p> : null}
         {unknown ? <p className="text-muted-foreground">{t('gitView.operation.recovery.inspect')}</p> : null}
       </ScrollableOverlay>
-      {unknown || problem ? <div className="mt-3 flex flex-wrap gap-2">
+      {unknown || problem || runningReads.length ? <div className="mt-3 flex flex-wrap gap-2">
         <ButtonTooltip sideOffset={8} label={t('contextTooltips.git.checkOperation')}>
           <Button variant="outline" size="sm" disabled={entry.checking} onClick={onRefresh}>{t('gitView.operation.refresh')}</Button>
         </ButtonTooltip>
