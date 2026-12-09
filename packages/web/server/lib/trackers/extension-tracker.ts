@@ -285,7 +285,10 @@ export function createExtensionTracker({
 
   const connectedNow = async () => currentAccount(await accounts.read(id)) !== null || await serviceAccount() !== null;
 
-  const resolveSender = async (expectedAccount: string | null = null) => {
+  const resolveSender = async (expectedAccount: string | null = null, write = false) => {
+    const accountChanged = () => routeError(409, 'ACCOUNT_MISMATCH', write
+      ? 'The tracker account changed while this write was in flight. Write again.'
+      : 'The tracker account changed while this read was in flight. Read again.');
     requireLive();
     const stored = await accounts.read(id);
     const current = currentAccount(stored);
@@ -294,7 +297,7 @@ export function createExtensionTracker({
       const service = await serviceAccount();
       if (!service) return null;
       if (expectedAccount !== null && service.account.id !== expectedAccount) {
-        throw routeError(409, 'ACCOUNT_MISMATCH', 'The tracker account changed while this write was in flight. Write again.');
+        throw accountChanged();
       }
       return {
         instance: service.instance,
@@ -303,9 +306,7 @@ export function createExtensionTracker({
         }),
       };
     }
-    if (expectedAccount !== null && account.id !== expectedAccount) {
-      throw routeError(409, 'ACCOUNT_MISMATCH', 'The tracker account changed while this write was in flight. Write again.');
-    }
+    if (expectedAccount !== null && account.id !== expectedAccount) throw accountChanged();
     return {
       instance: stored.instance,
       send: async <K extends TrackerProviderMethod>(method: K, input: TrackerProviderInputs[K]) => {
@@ -328,7 +329,7 @@ export function createExtensionTracker({
   };
 
   const forwardAs = async <K extends TrackerProviderMethod>(method: K, input: TrackerProviderInputs[K], expectedAccount: string | null = null) => {
-    const sender = await resolveSender(expectedAccount);
+    const sender = await resolveSender(expectedAccount, isTrackerProviderWriteMethod(method));
     return sender ? sender.send(method, input) : null;
   };
 
@@ -598,9 +599,9 @@ export function createExtensionTracker({
       completeAuthorization,
     }),
 
-    list: async ({ query, cursor, state, people, priority, containerId }: TrackerListOptions = {}) => withinReadBudget((async () => {
+    list: async ({ query, cursor, state, people, priority, containerId, savedFilter, account: expectedAccount = null }: TrackerListOptions = {}) => withinReadBudget((async () => {
       const direct = directIdentifierOf(query);
-      const sender = await resolveSender();
+      const sender = await resolveSender(expectedAccount);
       if (!sender) return connected(null);
       if (direct) {
         if (direct.linked && (!sender.instance || !isText(query) || hostOf(query.trim()) !== hostOf(sender.instance))) return connected({ items: [], cursor: null, hasMore: false });
@@ -608,7 +609,16 @@ export function createExtensionTracker({
         if (data.item) return connected({ items: [withProvider(summaryOf(data.item))], cursor: null, hasMore: false });
         if (direct.linked) return connected({ items: [], cursor: null, hasMore: false });
       }
-      const data = await sender.send('items.list', json({ query, cursor, state: state ?? 'open', people: people ?? 'any', priority: priority ?? 'all', containerId: containerId ?? null }));
+      const listInput: Parameters<typeof json>[0] = {
+        query,
+        cursor,
+        state: state ?? 'open',
+        people: people ?? 'any',
+        priority: priority ?? 'all',
+        containerId: containerId ?? null,
+      };
+      if (savedFilter) listInput.savedFilter = savedFilter;
+      const data = await sender.send('items.list', json(listInput));
       return connected({ items: data.items.map((item) => withProvider(item)), cursor: data.cursor, hasMore: data.hasMore });
     })()),
     get: async (itemId: string) => withinReadBudget((async () => {
@@ -616,6 +626,7 @@ export function createExtensionTracker({
       return connected(data && { item: withProvider(data.item) });
     })()),
     states: async (containerId: string) => connected(await forwardAs('states.list', { containerId })),
+    filters: async ({ account = null }: { account?: string | null } = {}) => connected(await forwardAs('filters.list', {}, account)),
     updateState: async ({ id: itemId, stateId }: { id: string; stateId: string }) => {
       const data = await forwardAs('items.updateState', { id: itemId, stateId });
       return connected(data && { item: withProvider(data.item) });

@@ -709,3 +709,21 @@ capped at 12 rem. A `labels` section (the pull request pickers, see
 loaded and reads nothing. It starts as one collapsed row with the chosen labels
 as chips, because those pickers are small, and opens a list capped at seven
 rows (14 rem, 19.25 rem on touch).
+
+## A remembered saved filter waits for the list
+
+The filter menu narrows a tracker board by a saved filter the provider declares.
+The choice is remembered per runtime, tracker and signed-in account in
+`trackerFilterMemory`, apart from the read that lists the filters; Status, People
+and Priority stay remembered per tracker only, shared across runtimes and
+accounts. `useTrackerSavedFilters` therefore reports whether that
+read has settled: while it is loading or has failed, `normalizedTrackerFilter`
+keeps the remembered id instead of reading the empty list as "no such filter".
+The first `items.list` already carries the id, so a remembered choice never
+starts with an unfiltered read after an account or runtime switch, and only a
+settled list drops an id the provider no longer offers. Until the name is read,
+the trigger and the menu group fall back to the group label, so an applied
+scope is never drawn as no filter at all. Refresh clears the cached lists, and
+a read started before it answers only its own caller: the value cache writes an
+answer only while that read is still the key's current one, so a stale empty
+list cannot drop the remembered id.

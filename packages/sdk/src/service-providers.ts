@@ -1,7 +1,8 @@
+import type { TrackerProviderRequest } from './tracker-provider-types.ts';
+
 export type { SourceControlReviewState, SourceControlReviewSummary } from './source-control-reviews.ts';
-import type { TrackerProviderPriority } from './tracker-provider-items.ts';
 export type { TrackerProviderComment, TrackerProviderContainer, TrackerProviderField, TrackerProviderItem, TrackerProviderItemState, TrackerProviderItemSummary, TrackerProviderLabel, TrackerProviderPerson, TrackerProviderPriority, TrackerProviderProgress, TrackerProviderStateCategory } from './tracker-provider-items.ts';
-export type { TrackerProviderAccountData, TrackerProviderCommentData, TrackerProviderContainersData, TrackerProviderDataByMethod, TrackerProviderItemData, TrackerProviderListData, TrackerProviderLiveSummariesData, TrackerProviderLiveSummary, TrackerProviderProbeData, TrackerProviderStatesData, TrackerProviderStatusData, TrackerProviderWorkflowState } from './tracker-provider-answers.ts';
+export type { TrackerProviderAccountData, TrackerProviderCommentData, TrackerProviderContainersData, TrackerProviderDataByMethod, TrackerProviderItemData, TrackerProviderListData, TrackerProviderLiveSummariesData, TrackerProviderLiveSummary, TrackerProviderProbeData, TrackerProviderSavedFiltersData, TrackerProviderStatesData, TrackerProviderStatusData, TrackerProviderWorkflowState } from './tracker-provider-answers.ts';
 
 export const BROWSER_PROVIDER_PATH = '/browser-control';
 
@@ -677,6 +678,7 @@ export const TRACKER_PROVIDER_METHODS = [
   'items.liveSummaries',
   'states.list',
   'containers.list',
+  'filters.list',
   'comments.create',
 ] as const;
 export type TrackerProviderMethod = (typeof TRACKER_PROVIDER_METHODS)[number];
@@ -691,6 +693,7 @@ export const TRACKER_PROVIDER_IDLE_MS = 10 * 60_000;
 export { TRACKER_PROVIDER_LIST_MAX } from './tracker-provider-items.ts';
 export const TRACKER_PROVIDER_LIVE_SUMMARIES_MAX = 50;
 export const TRACKER_PROVIDER_CONTAINERS_MAX = 500;
+export const TRACKER_PROVIDER_SAVED_FILTERS_MAX = 100;
 export const TRACKER_OUTBOUND_PATH = '/tracker/outbound';
 export const TRACKER_OUTBOUND_TIMEOUT_MS = 20_000;
 
@@ -704,54 +707,7 @@ export const trackerProviderTimeoutMs = (method: TrackerProviderMethod): number 
   return TRACKER_PROVIDER_READ_TIMEOUT_MS;
 };
 
-export type TrackerProviderAccount = { id: string; login: string | null };
-
-export type TrackerProviderSession = {
-  instance: string;
-  handle: string;
-  account: TrackerProviderAccount | null;
-};
-
-/** `auth.status` carries no instance for a tracker whose server the user would type: the service answers the one it is signed into. */
-export type TrackerProviderStatusSession = Omit<TrackerProviderSession, 'instance'> & { instance: string | null };
-
-export type TrackerProviderInputs = {
-  'auth.probe': Record<string, never>;
-  'auth.verify': Record<string, never>;
-  'auth.status': Record<string, never>;
-  'items.list': {
-    query?: string;
-    cursor?: string;
-    state: string;
-    people: 'any' | 'me' | 'created';
-    priority: 'all' | TrackerProviderPriority;
-    containerId: string | null;
-  };
-  'items.get': { id: string };
-  'items.updateState': { id: string; stateId: string };
-  'items.liveSummaries': { identifiers: string[] };
-  'states.list': { containerId: string };
-  'containers.list': Record<string, never>;
-  'comments.create': { identifier: string; body: string };
-};
-
-type TrackerProviderRequestOf<M extends TrackerProviderMethod, S> = {
-  v: typeof TRACKER_PROVIDER_WIRE_VERSION;
-  requestId: string;
-  method: M;
-  provider: string;
-  session: S;
-  input: SourceControlJsonObject;
-};
-
-export type TrackerProviderRequest =
-  | TrackerProviderRequestOf<Exclude<TrackerProviderMethod, 'auth.status'>, TrackerProviderSession>
-  | TrackerProviderRequestOf<'auth.status', TrackerProviderStatusSession>;
-
-export type TrackerProviderError = SourceControlProviderError;
-export type TrackerProviderResult =
-  | { ok: true; data: SourceControlJson }
-  | { ok: false; error: TrackerProviderError };
+export type * from './tracker-provider-types.ts';
 
 export const isTrackerProviderMethod = (value: string): value is TrackerProviderMethod => (
   TRACKER_PROVIDER_METHODS.some((method) => method === value)

@@ -464,9 +464,9 @@ describe('tracker provider contract', () => {
     expect(readTrackerProviderRequest(call({ session: { ...session, instance: null } }))).toBeNull();
   });
 
-  test('the ten methods, the two writes and their deadlines', () => {
+  test('the eleven methods, the two writes and their deadlines', () => {
     expect(TRACKER_PROVIDER_METHODS).toEqual([
-      'auth.probe', 'auth.verify', 'auth.status', 'items.list', 'items.get', 'items.updateState', 'items.liveSummaries', 'states.list', 'containers.list', 'comments.create',
+      'auth.probe', 'auth.verify', 'auth.status', 'items.list', 'items.get', 'items.updateState', 'items.liveSummaries', 'states.list', 'containers.list', 'filters.list', 'comments.create',
     ]);
     expect(trackerProviderTimeoutMs('auth.status')).toBe(15_000);
     expect(TRACKER_PROVIDER_WRITE_METHODS).toEqual(['items.updateState', 'comments.create']);
@@ -546,6 +546,11 @@ describe('tracker provider contract', () => {
     expect(schemas.data['containers.list'].safeParse({ containers: [{ id: 'e-1', key: null, name: 'Epic', kind: 'epic' }] }).success).toBe(false);
     expect(schemas.data['containers.list'].safeParse({ containers: [{ id: 'b-1', key: null, name: 'Board', kind: 'board', parent: { id: 'p-1', key: 'PROJ', name: 'Project', kind: 'project' } }] }).success).toBe(false);
     expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, container: { id: 'p-1', key: 'PROJ', name: 'Project', kind: 'project' } }], cursor: null, hasMore: false }).success).toBe(true);
+    expect(schemas.data['filters.list'].safeParse({ filters: [{ id: 'f-1', name: 'My queue' }] }).success).toBe(true);
+    expect(schemas.data['filters.list'].safeParse({ filters: [] }).success).toBe(true);
+    expect(schemas.data['filters.list'].safeParse({ filters: [{ id: 'f-1' }] }).success).toBe(false);
+    expect(schemas.data['filters.list'].safeParse({ filters: [{ id: 'f-1', name: 'My queue', jql: 'project = X' }] }).success).toBe(false);
+    expect(schemas.data['filters.list'].safeParse({ filters: Array.from({ length: 101 }, (_, index) => ({ id: `f-${index}`, name: `Filter ${index}` })) }).success).toBe(false);
     expect(schemas.data['comments.create'].safeParse({ comment: { id: 'c-9' } }).success).toBe(true);
     expect(schemas.data['comments.create'].safeParse({ comment: null }).success).toBe(true);
     expect(schemas.data['comments.create'].safeParse({ comment: { id: 'c-9', body: 'echo' } }).success).toBe(false);

@@ -71,6 +71,7 @@ const harness = async ({ guest = trackerGuest(), server = async () => new Respon
     'items.liveSummaries': (request) => ({ ok: true, data: { items: request.input.identifiers.map((identifier) => ({ identifier, title: `Item ${identifier}`, state: { name: 'Open', category: 'todo' } })) } }),
     'states.list': () => ({ ok: true, data: { states: [{ id: 's-1', name: 'Open', category: 'todo', position: 0 }] } }),
     'containers.list': () => ({ ok: true, data: { containers: [{ id: 'p-1', key: 'PROJ', name: 'Project' }, { id: 'p-2', key: 'OPS', name: 'Ops' }] } }),
+    'filters.list': () => ({ ok: true, data: { filters: [{ id: 'f-1', name: 'My queue' }, { id: 'f-2', name: 'Reported by me' }] } }),
     'comments.create': () => ({ ok: true, data: { comment: { id: 'c-1' } } }),
   };
   let proxyFailure = null;
@@ -280,25 +281,45 @@ describe('reading and writing through an extension tracker', () => {
     expect(await h.tracker.liveSummaries(['PROJ-1'])).toEqual({ connected: false });
     expect(await h.tracker.mapping.get()).toEqual({ connected: false });
     expect(await h.tracker.mapping.set({ defaultProjectPath: '/repo', containerProjectPaths: {} })).toEqual({ connected: false });
+    expect(await h.tracker.filters()).toEqual({ connected: false });
     expect(h.calls).toHaveLength(0);
   });
 
   it('forwards reads as the current account and sets the provider on every item, parent and child', async () => {
     const h = await harness();
     await connect(h);
-    const list = await h.tracker.list({ query: 'login', state: 'todo', people: 'me', priority: 'all', containerId: null });
+    const list = await h.tracker.list({ query: 'login', state: 'todo', people: 'me', priority: 'all', containerId: null, savedFilter: 'f-1' });
     expect(list).toMatchObject({ connected: true, hasMore: false, cursor: null, items: [{ provider: 'ext-youtrack', identifier: 'PROJ-1', fields: [{ id: 'f-1', label: 'Story points', value: '5' }] }] });
     const listCall = h.calls.at(-1).request;
-    expect(listCall).toMatchObject({ method: 'items.list', session: { instance: INSTANCE, account: { id: 'u-1', login: 'mona' } }, input: { query: 'login', state: 'todo', people: 'me', priority: 'all', containerId: null } });
+    expect(listCall).toMatchObject({ method: 'items.list', session: { instance: INSTANCE, account: { id: 'u-1', login: 'mona' } }, input: { query: 'login', state: 'todo', people: 'me', priority: 'all', containerId: null, savedFilter: 'f-1' } });
     expect(h.calls.at(-1).params.granted).toEqual(['service']);
     const got = await h.tracker.get('id-PROJ-1');
     expect(got.item).toMatchObject({ provider: 'ext-youtrack', parent: { provider: 'ext-youtrack', identifier: 'PROJ-0' }, children: [{ provider: 'ext-youtrack', identifier: 'PROJ-2' }] });
     expect(await h.tracker.states('p-1')).toEqual({ connected: true, states: [{ id: 's-1', name: 'Open', category: 'todo', position: 0 }] });
     const updated = await h.tracker.updateState({ id: 'id-PROJ-1', stateId: 's-9' });
     expect(updated.item).toMatchObject({ provider: 'ext-youtrack', state: { id: 's-9', category: 'done' } });
-    // Defaults the shell leaves out are filled in before the service sees them.
+    // Defaults the shell leaves out are filled in before the service sees them, and an unscoped
+    // list keeps the payload every provider knew before saved filters existed.
     await h.tracker.list();
     expect(h.calls.at(-1).request.input).toEqual({ state: 'open', people: 'any', priority: 'all', containerId: null });
+    // The id is opaque: surrounding whitespace is part of it.
+    await h.tracker.list({ savedFilter: '  f-1  ' });
+    expect(h.calls.at(-1).request.input).toMatchObject({ savedFilter: '  f-1  ' });
+    expect(await h.tracker.filters()).toEqual({ connected: true, filters: [{ id: 'f-1', name: 'My queue' }, { id: 'f-2', name: 'Reported by me' }] });
+    expect(h.calls.at(-1).request).toMatchObject({ method: 'filters.list', input: {}, session: { instance: INSTANCE, account: { id: 'u-1', login: 'mona' } } });
+  });
+
+  it('refuses a read bound to an account that is no longer current', async () => {
+    const h = await harness();
+    await connect(h);
+    h.answers['auth.verify'] = () => ({ ok: true, data: { account: { id: 'u-2', login: 'bob' } } });
+    await connect(h, { token: 'secret-2' });
+    const sent = h.calls.length;
+    await expect(h.tracker.filters({ account: 'u-1' })).rejects.toMatchObject({ status: 409, code: 'ACCOUNT_MISMATCH' });
+    await expect(h.tracker.list({ savedFilter: 'f-1', account: 'u-1' })).rejects.toMatchObject({ status: 409, code: 'ACCOUNT_MISMATCH' });
+    expect(h.calls).toHaveLength(sent);
+    await h.tracker.filters({ account: 'u-2' });
+    expect(h.calls.at(-1).request).toMatchObject({ method: 'filters.list', session: { account: { id: 'u-2', login: 'bob' } } });
   });
 
   it('a provider with long fields pages under the response limit, and the list route returns both pages with their fields', async () => {

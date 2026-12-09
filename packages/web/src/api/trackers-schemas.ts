@@ -17,6 +17,7 @@ import type {
   TrackerMappingResult,
   TrackerPerson,
   TrackerPreferences,
+  TrackerSavedFiltersResult,
   TrackerSessionStatusPostResult,
   TrackerStatesResult,
   TrackerWorkflowState,
@@ -47,6 +48,7 @@ export async function requestJson<T>(fetch: TrackerFetch, path: string, request:
 
 const text = z.string().trim().min(1);
 const title = z.string().trim().max(4_096).catch('');
+const opaqueText = z.string().min(1).max(1_024);
 const optionalText = z.string().trim().nullish().catch(null).transform((value) => value || null);
 
 const categorySchema = z.enum(['triage', 'backlog', 'todo', 'in-progress', 'done', 'canceled']);
@@ -157,6 +159,13 @@ const workflowStateSchema: z.ZodType<TrackerWorkflowState> = z.object({
 export const statesResultSchema: z.ZodType<TrackerStatesResult> = z.union([
   disconnected,
   z.object({ connected: z.literal(true), states: listOf(workflowStateSchema) }),
+]);
+
+const savedFilterSchema = z.object({ id: opaqueText, name: z.string().min(1).max(256) }).strict();
+
+export const savedFiltersResultSchema: z.ZodType<TrackerSavedFiltersResult> = z.union([
+  disconnected,
+  z.object({ connected: z.literal(true), filters: z.array(savedFilterSchema).max(100) }),
 ]);
 
 const accountSchema: z.ZodType<TrackerAccount> = z.object({

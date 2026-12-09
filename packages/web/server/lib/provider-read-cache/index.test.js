@@ -240,6 +240,23 @@ describe('provider read cache', () => {
     expect(calls).toEqual({ tracker: 3, legacy: 3 });
   });
 
+  it('keeps the account in a scoped tracker list key, so one account never answers another', async () => {
+    const cache = createProviderReadCache({ trackerIds: ['linear'], now: () => 1_000 });
+    const app = express();
+    app.use(cache.middleware);
+    const calls = [];
+    app.get('/api/tracker/linear/items/list', (req, res) => {
+      calls.push(`${String(req.query.account)}:${String(req.query.savedFilter)}`);
+      res.json({ connected: true, items: [], cursor: null, hasMore: false });
+    });
+    await request(app).get('/api/tracker/linear/items/list').query({ savedFilter: 'f-1', account: 'u-1' }).expect(200);
+    await request(app).get('/api/tracker/linear/items/list').query({ savedFilter: 'f-1', account: 'u-1' }).expect(200);
+    expect(calls).toEqual(['u-1:f-1']);
+    // The same filter ID in the other account is another read.
+    await request(app).get('/api/tracker/linear/items/list').query({ savedFilter: 'f-1', account: 'u-2' }).expect(200);
+    expect(calls).toEqual(['u-1:f-1', 'u-2:f-1']);
+  });
+
   it('forgets one tracker item by its identifier and reports it', async () => {
     const refreshed = [];
     const cache = createProviderReadCache({

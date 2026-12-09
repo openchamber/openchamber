@@ -315,6 +315,28 @@ test('a failing batch is asked again only after a growing pause, and an answer e
     stop();
 });
 
+test('a read that a clear or a forced read replaced never writes over the newer answer', async () => {
+    const cache = createValueCache<string[]>();
+    const old = deferred<string[]>();
+    const oldRead = cache.ensure('k', () => old.promise);
+    cache.clear();
+    await cache.ensure('k', async () => ['f-1']);
+    expect(cache.read('k')).toEqual({ status: 'ready', value: ['f-1'] });
+
+    old.resolve([]);
+    expect(await oldRead).toEqual([]);
+    await flush();
+    expect(cache.read('k')).toEqual({ status: 'ready', value: ['f-1'] });
+
+    const background = deferred<string[]>();
+    const backgroundRead = cache.ensure('j', () => background.promise);
+    const forced = cache.ensure('j', async () => ['new'], { force: true });
+    background.resolve(['old']);
+    await backgroundRead;
+    expect(await forced).toEqual(['new']);
+    expect(cache.read('j')).toEqual({ status: 'ready', value: ['new'] });
+});
+
 test('a failed batch fails each of its keys', async () => {
     const cache = createValueCache<string>();
     cache.ensureMany(['a', 'b'], async () => {
