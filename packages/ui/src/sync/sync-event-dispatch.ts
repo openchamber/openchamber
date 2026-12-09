@@ -38,7 +38,7 @@ import { sessionEvents } from "@/lib/sessionEvents"
 import { fileTreeChanges } from "@/lib/fileTreeChanges"
 import { notifyWatchedFileChanged } from "@/lib/watchedFiles"
 import { getImperativeSessionMessageLoader } from "./session-message-loader"
-import { notifyServerConnect } from "./server-connect"
+import { notifyServerConnect, notifyServerRestart } from "./server-connect"
 import { claimFirstServerConnect, notifyFirstServerConnect } from "./first-server-connect"
 import { type EventRoutingIndex, normalizeEventDirectory, resolveDirectoryFromRoutingIndex, resolveCachedSessionDirectory, findSessionInChildStores, updateRoutingIndexFromEvent, resolveMaterializationSessionID } from "./event-routing-index"
 import { type DirectoryEventBatch, getDirectoryEventState, type SessionMove } from "./directory-event-batch"
@@ -229,6 +229,7 @@ export function handleEvent(
             .catch(() => undefined)
         }
         void reconcileActivityAfterGap(childStores)
+        notifyServerRestart(expectedRuntimeKey)
       }
     }
     return

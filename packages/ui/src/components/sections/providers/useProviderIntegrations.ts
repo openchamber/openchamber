@@ -2,8 +2,10 @@ import React from 'react';
 import { useI18n } from '@/lib/i18n';
 import { opencodeClient } from '@/lib/opencode/client';
 import { loadIntegrationCatalog, peekIntegrationCatalog, subscribeCredentialChanges, type IntegrationCatalog } from '@/lib/opencode/integration-catalog';
-import { captureRuntimeInstance } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { subscribeToConfigCatalogInvalidation } from '@/sync/sync-refs';
+import { subscribeStreamGap } from '@/sync/stream-gap';
+import { subscribeServerRestart } from '@/sync/server-connect';
 import { toast } from '@/components/ui';
 
 export function useProviderIntegrations(directory: string | null, runtimeKey: string) {
@@ -47,11 +49,18 @@ export function useProviderIntegrations(directory: string | null, runtimeKey: st
     const refresh = () => { void loadIntegrations(settled); };
     const unsubscribeConfig = subscribeToConfigCatalogInvalidation(directory ?? opencodeClient.getDirectory(), refresh);
     const unsubscribeCredentials = subscribeCredentialChanges(refresh, directory);
+    const refreshForRuntime = (eventRuntimeKey: string) => {
+      if (eventRuntimeKey === runtimeKey && getRuntimeKey() === runtimeKey) refresh();
+    };
+    const unsubscribeGap = subscribeStreamGap(refreshForRuntime);
+    const unsubscribeRestart = subscribeServerRestart(refreshForRuntime);
     void loadIntegrations(false);
     return () => {
       revision += 1;
       unsubscribeConfig();
       unsubscribeCredentials();
+      unsubscribeGap();
+      unsubscribeRestart();
     };
   }, [directory, runtimeKey, reloadRevision, t]);
 
