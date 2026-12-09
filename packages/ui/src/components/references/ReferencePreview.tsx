@@ -607,7 +607,7 @@ const RepositoryPreview: React.FC<{
                 <dl className="grid grid-cols-[max-content_minmax(0,1fr)] items-center gap-x-4 gap-y-1.5">
                     {reference.author ? (
                         <MetaRow label={t('references.picker.preview.author')}>
-                            <span className="inline-flex items-center gap-1.5">
+                            <span className="flex items-center gap-1.5">
                                 {reference.author.avatarUrl && !authorBroken ? (
                                     <img src={reference.author.avatarUrl} alt="" className="size-4 rounded-full" loading="lazy" onError={onError} />
                                 ) : reference.author.avatarUrl ? (
@@ -626,7 +626,7 @@ const RepositoryPreview: React.FC<{
                             {reference.category.answerable ? (
                                 <MetaRow label={t('references.picker.preview.answer')}>
                                     {reference.answered ? (
-                                        <span className="inline-flex items-center gap-1">
+                                        <span className="flex items-center gap-1">
                                             <Icon name="checkbox-circle" className="size-3.5 text-[var(--status-success)]" />
                                             {t('references.picker.state.answered')}
                                         </span>
