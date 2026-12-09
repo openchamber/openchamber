@@ -22,7 +22,7 @@ Di norma OpenChamber gestisce un proprio server su una porta assegnata. La porta
 
 Se usi anche la CLI o la TUI di OpenCode, puoi collegare OpenChamber allo stesso servizio locale in background `opencode serve --service` senza impostare variabili d'ambiente.
 
-1. Apri **Impostazioni → Generali → OpenCode CLI**.
+1. Apri **Impostazioni → Generali → Server OpenCode**.
 2. Attiva **Usa il servizio OpenCode condiviso**.
 
 OpenChamber legge l'indirizzo e la password del servizio in esecuzione dal file `service.json` di OpenCode e passa a quel servizio. Se non c'è nessun servizio in esecuzione e un binario della CLI di OpenCode è installato, OpenChamber avvia `opencode serve --service` per te. In modalità enterprise, OpenChamber si collega solo a un servizio locale già in esecuzione e non ne avvia uno da solo.
@@ -37,7 +37,7 @@ Dopo `opencode update`, il servizio in esecuzione mantiene la vecchia versione f
 
 Quando OpenChamber si collega a un server esterno locale (tramite **Usa il servizio OpenCode condiviso** oppure tramite `OPENCODE_HOST` e `OPENCODE_SKIP_START`), non può iniettare i suoi plugin gestiti all'avvio del server. Mette invece a disposizione un'unica cartella di plugin da registrare nella configurazione globale di OpenCode:
 
-1. Apri **Impostazioni → Generali → OpenCode CLI**.
+1. Apri **Impostazioni → Generali → Server OpenCode**.
 2. Nel banner informativo, seleziona **Aggiungi alla configurazione di OpenCode**.
 
 Se il tuo `opencode.json` globale è in sola lettura o gestito dalla tua organizzazione, seleziona **Copia percorso** nello stesso banner e aggiungi quel percorso all'elenco `plugins` nella configurazione di OpenCode gestita.
