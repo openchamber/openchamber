@@ -1031,6 +1031,23 @@
           }
         },
         {
+          "label": "Model provider",
+          "link": "/sdk/model-provider/",
+          "translations": {
+            "nl": "Modelprovider",
+            "uk": "Провайдер моделей",
+            "zh-CN": "模型提供商",
+            "es": "Proveedor de modelos",
+            "pt-BR": "Provedor de modelos",
+            "ko": "모델 프로바이더",
+            "pl": "Dostawca modeli",
+            "fr": "Fournisseur de modèles",
+            "ja": "モデルプロバイダー",
+            "de": "Modellanbieter",
+            "tr": "Model sağlayıcısı"
+          }
+        },
+        {
           "label": "Example",
           "link": "/sdk/example/",
           "translations": {
