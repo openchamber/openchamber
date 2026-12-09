@@ -76,13 +76,19 @@ describe('createGuestStatusViewReader', () => {
   });
 
   test('keeps the header controls while they do not change', async () => {
-    const withControls = (cpu: string) => JSON.stringify({ ...view(cpu), controls: [{ kind: 'button', id: 'refresh', label: 'Refresh' }] });
-    const reader = createGuestStatusViewReader('monitor', '/status', { directory: null, sessionId: null, locale: 'en' }, answering([withControls('1%'), withControls('2%')]).read);
+    const payload = { ...view('1%'), controls: [{ kind: 'button', id: 'refresh', label: 'Refresh' }] };
+    const service = answering([JSON.stringify({ ...payload, summary: '1% CPU' }), JSON.stringify({ ...payload, summary: 'Low load' }), JSON.stringify(payload)]);
+    const reader = createGuestStatusViewReader('monitor', '/status', { directory: null, sessionId: null, locale: 'en' }, service.read);
     const first = await reader();
     const next = await reader();
-    if (!first.ok || !next.ok) throw new Error('expected two views');
+    const cleared = await reader();
+    if (!first.ok || !next.ok || !cleared.ok) throw new Error('expected three views');
+    expect(first.view.summary).toBe('1% CPU');
+    expect(next.view.summary).toBe('Low load');
     expect(next.view).not.toBe(first.view);
+    expect(next.view.rows[1]).toBe(first.view.rows[1]);
     expect(next.view.controls).toBe(first.view.controls);
+    expect(cleared.view.summary).toBeUndefined();
   });
 
   test('tells a service that did not answer from an answer it cannot draw', async () => {

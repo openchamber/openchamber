@@ -96,6 +96,7 @@ export const createGuestStatusViewReader = (
     const controlsJson = JSON.stringify(parsed.controls ?? null);
     const controls = lastView && controlsJson === lastControlsJson ? lastView.controls : parsed.controls;
     const view: GuestStatusView = {
+      ...parsed,
       rows: parsed.rows.map((row) => {
         const json = JSON.stringify(row);
         const previous = lastRows.get(row.id);
