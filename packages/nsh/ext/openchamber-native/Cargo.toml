@@ -1,0 +1,12 @@
+[package]
+name = "openchamber-native"
+version = "0.1.0"
+edition = "2024"
+publish = false
+keywords = ["nshm"]
+
+# A crate of its own, not a member of any outer workspace.
+[workspace]
+
+[dependencies]
+nsh-core = "=0.9.0"

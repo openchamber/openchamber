@@ -1,0 +1,27 @@
+#!/bin/sh
+# Runs the NSH CLI this package is pinned to, with the machine's shared
+# build directories. Every command in DOCUMENTATION.md goes through it.
+#
+#   OPENCHAMBER_NSH_HOME  where the pinned CLI, NSH's home and the shared
+#                         Cargo target live (default: ~/.openchamber-nsh)
+#   CARGO_TARGET_DIR      overrides the shared target (default:
+#                         $OPENCHAMBER_NSH_HOME/target)
+set -eu
+
+NSH_PINNED_VERSION=0.9.0
+home="${OPENCHAMBER_NSH_HOME:-$HOME/.openchamber-nsh}"
+bin="$home/nsh-$NSH_PINNED_VERSION/bin/nsh"
+
+if [ ! -x "$bin" ]; then
+  echo "nsh $NSH_PINNED_VERSION is not installed in $home; run packages/nsh/scripts/setup.sh" >&2
+  exit 1
+fi
+
+# NSH's own home (installed nshm, shared nshm builds, the TypeScript it
+# downloads) stays apart from a global ~/.nsh another project may use.
+export NSH_HOME="$home/home"
+# One Cargo target for every checkout and worktree of this repository on
+# the machine: a new worktree compiles only its own crates and links.
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$home/target}"
+
+exec "$bin" "$@"

@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "openchamber-native",
+      "version": "0.1.0",
+      "path": "ext/openchamber-native",
+      "module": "openchamber-native"
+    }
+  ]
+}
