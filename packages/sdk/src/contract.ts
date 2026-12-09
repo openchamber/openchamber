@@ -204,7 +204,7 @@ export type HostReadyContext = {
   block?: GuestBlockCall;
   popover?: GuestPopoverContext;
   features?: GuestSessionLinkFeatures & GuestModelPickerFeatures & Partial<Record<
-    'deviceStorage' | 'statusControls' | 'popovers' | 'lateGenerateResults' | 'microphone' | 'openSessionAnchor' | 'serviceBytes', true
+    'deviceStorage' | 'statusControls' | 'popovers' | 'lateGenerateResults' | 'microphone' | 'openSessionAnchor' | 'serviceBytes' | 'urlSchemes', true
   >>;
   device?: HostDevice;
 };

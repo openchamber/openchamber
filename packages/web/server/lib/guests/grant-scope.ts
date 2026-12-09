@@ -16,6 +16,9 @@ export const guestGrantScope = (guest: Partial<OpenChamberManifest['contributes'
   if (Array.isArray(guest.origins) && guest.origins.length > 0) {
     scope.origins = sortedUnique(guest.origins);
   }
+  if (Array.isArray(guest.urlSchemes) && guest.urlSchemes.length > 0) {
+    scope.urlSchemes = sortedUnique(guest.urlSchemes);
+  }
   if (guest.integration) {
     const api = resolveIntegrationApi(guest.integration);
     if (api?.apiOrigin) {
@@ -143,6 +146,9 @@ export const effectiveGrants = (granted: GuestCapability[], stored: CapabilitySc
   }
   if (capability === 'origins') {
     return !!stored?.origins && sameList(stored.origins, current.origins ?? []);
+  }
+  if (capability === 'urlSchemes') {
+    return !!stored?.urlSchemes && sameList(stored.urlSchemes, current.urlSchemes ?? []);
   }
   if (capability === 'wake') {
     return !!stored?.wake && sameList(stored.wake, current.wake ?? []);

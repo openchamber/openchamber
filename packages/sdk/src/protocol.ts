@@ -6,6 +6,7 @@ import { GUEST_COMMIT_SHA, GUEST_WALKTHROUGH_BASE_MAX } from './navigation.ts';
 import { serviceBytesResultPayloadSchema, serviceRequestPayloadSchema } from './service-bytes-schemas.ts';
 import { guestOpenSessionPayloadSchema, guestOpenSurfacePayloadSchema } from './navigation-schemas.ts';
 import { guestLinkItemSchema, guestToolItemSchema } from './open-item-schemas.ts';
+import { deviceContextSchema, hostFeaturesSchema } from './ready-schemas.ts';
 import { GUEST_MICROPHONE_END_REASONS, GUEST_MICROPHONE_FRAME_MAX, GUEST_MICROPHONE_SAMPLE_RATE_MAX, GUEST_MICROPHONE_SAMPLE_RATE_MIN } from './microphone.ts';
 import { pickModelRequestSchema, pickModelResultSchema } from './model-picker-schemas.ts';
 import { GUEST_SHELL_END_STATUSES, GUEST_SHELL_ID_MAX, GUEST_SHELLS_MAX, GUEST_SHELL_OUTPUT_TAIL_MAX } from './shells.ts';
@@ -15,8 +16,6 @@ import { envelope } from './wire-schemas.ts';
 import {
   SERVICE_STATUS_VALUES,
   ATTACH_PROVIDER_ID,
-  DEVICE_FORM_FACTORS,
-  DEVICE_POINTERS,
   GUEST_ACCOUNT_MAX,
   GUEST_ATTACH_AUTHOR_MAX,
   GUEST_BADGE_MAX,
@@ -286,15 +285,6 @@ const diffItemSchema = z.object({
 
 export const guestItemSchema = z.union([messageItemSchema, sessionItemSchema, selectionItemSchema, fileItemSchema, diffItemSchema, guestLinkItemSchema, guestToolItemSchema, attachPayloadSchema]);
 
-const devicePixels = z.number().finite().min(0);
-
-const deviceContextSchema = z.object({
-  formFactor: z.enum(DEVICE_FORM_FACTORS),
-  pointer: z.enum(DEVICE_POINTERS),
-  insets: z.object({ top: devicePixels, right: devicePixels, bottom: devicePixels, left: devicePixels }),
-  keyboard: devicePixels,
-});
-
 const readyPayloadSchema = z.object({
   theme: z.object({
     mode: z.enum(['light', 'dark']),
@@ -309,16 +299,7 @@ const readyPayloadSchema = z.object({
   item: guestItemSchema.nullable(),
   block: z.object({ name: z.string().min(1), args: z.record(z.string(), z.string()), answered: z.string().nullable() }).optional(),
   popover: z.object({ id: z.string().min(1).max(80), data: guestPopoverDataSchema }).strict().optional(),
-  features: z.object({
-    deviceStorage: z.literal(true).optional(),
-    statusControls: z.literal(true).optional(),
-    popovers: z.literal(true).optional(),
-    lateGenerateResults: z.literal(true).optional(), modelPicker: z.literal(true).optional(),
-    microphone: z.literal(true).optional(),
-    sessionLinks: z.literal(true).optional(),
-    serviceBytes: z.literal(true).optional(),
-    openSessionAnchor: z.literal(true).optional(),
-  }).optional(),
+  features: hostFeaturesSchema.optional(),
   device: deviceContextSchema.optional(),
 });
 

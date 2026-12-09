@@ -62,6 +62,17 @@ describe('confirmed desktop app links', () => {
     expect(browserOpened).toEqual([]);
   });
 
+  test('a desktop window without the native opener reports an app link as not opened', async () => {
+    const browserOpened: string[] = [];
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+      __OPENCHAMBER_DESKTOP__: {},
+      open: (url: string) => { browserOpened.push(url); },
+    } });
+    expect(await openConfirmedAppLinkUrl('slack://channel?team=T1')).toBe(false);
+    expect(await openExternalUrl('https://example.test/')).toBe(true);
+    expect(browserOpened).toEqual(['https://example.test/']);
+  });
+
   test('keeps browser app-link handling when there is no desktop bridge', async () => {
     const browserOpened: string[] = [];
     Object.defineProperty(globalThis, 'window', { configurable: true, value: {
@@ -116,6 +127,7 @@ describe('isAppLinkUrl', () => {
     expect(isAppLinkUrl('devtools://devtools/bundled/inspector.html')).toBe(false);
     expect(isAppLinkUrl('ms-msdt:/id%20PCWDiagnostic')).toBe(false);
     expect(isAppLinkUrl('search-ms:query=report')).toBe(false);
+    expect(isAppLinkUrl('search:query=report&crumb=location:C%3A')).toBe(false);
     expect(isAppLinkUrl('shell:AppsFolder')).toBe(false);
   });
 

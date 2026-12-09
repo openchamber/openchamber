@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { OPENCHAMBER_SDK_MANIFEST_API_VERSIONS } from './api-version.ts';
 import { sourceControlCapabilitiesSchema } from './source-control-capabilities.ts';
+import { GUEST_URL_SCHEMES_MAX, isApprovableOrigin, isAppUrlScheme, isHttpsOrigin } from './external-addresses.ts';
 import { OPENCHAMBER_ENGINE_PATTERN } from './host-version.ts';
 import { inspectManifestDocument, type HostTooOld } from './manifest-document.ts';
 import {
@@ -91,27 +92,6 @@ import {
   isFileEditorPattern,
 } from './file-editor.ts';
 import { toolRuleIssues, toolsSchema } from './tool-presentation-schemas.ts';
-
-const APPROVABLE_HOSTNAME = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
-const isApprovableOrigin = (value: string): boolean => {
-  if (!isHttpsOrigin(value)) return false;
-  return APPROVABLE_HOSTNAME.test(new URL(value).hostname);
-};
-
-const isHttpsOrigin = (value: string): boolean => {
-  try {
-    const parsed = new URL(value);
-    return parsed.protocol === 'https:'
-      && parsed.username === ''
-      && parsed.password === ''
-      && parsed.pathname === '/'
-      && parsed.search === ''
-      && parsed.hash === ''
-      && value === parsed.origin;
-  } catch {
-    return false;
-  }
-};
 
 const isSafeApiPath = (value: string): boolean => {
   if (!value.startsWith('/') || value.includes('\0') || value.includes('\\') || value.includes('://')) {
@@ -623,6 +603,9 @@ const contributesSchema = z.object({
   origins: z.array(z.string().trim().refine(isApprovableOrigin)).min(1).max(GUEST_ORIGINS_MAX)
     .refine((origins) => new Set(origins).size === origins.length, { message: 'origins must be unique' })
     .optional(),
+  urlSchemes: z.array(z.string().refine(isAppUrlScheme)).min(1).max(GUEST_URL_SCHEMES_MAX)
+    .refine((schemes) => new Set(schemes).size === schemes.length, { message: 'URL schemes must be unique' })
+    .optional(),
   actions: actionsSchema.optional(),
   commands: commandsSchema.optional(),
   tools: toolsSchema.optional(),
@@ -673,6 +656,7 @@ const runtimeContributions = (contributes: z.output<typeof contributesSchema>): 
     && contributes.mentions === undefined && contributes.waits === undefined) declared.push('service');
   if (contributes.filesystem !== undefined) declared.push('filesystem');
   if (contributes.origins !== undefined) declared.push('origins');
+  if (contributes.urlSchemes !== undefined) declared.push('urlSchemes');
   if (contributes.actions !== undefined) declared.push('actions');
   if (contributes.commands !== undefined) declared.push('commands');
   return declared;
@@ -955,6 +939,12 @@ const failureFromIssue = (issue: { path: ReadonlyArray<PropertyKey>; code: strin
     return fail(
       'invalid-origins',
       `contributes.origins lists 1 to ${GUEST_ORIGINS_MAX} unique https origins like "https://fonts.example.com", without a path.`,
+    );
+  }
+  if (path.startsWith('contributes.urlSchemes')) {
+    return fail(
+      'invalid-url-schemes',
+      `contributes.urlSchemes lists 1 to ${GUEST_URL_SCHEMES_MAX} unique lowercase URL schemes without ":", like "slack". http, https, mailto, file, javascript and other schemes a browser or OpenChamber reserves are refused.`,
     );
   }
   if (path.startsWith('contributes.actions')) {

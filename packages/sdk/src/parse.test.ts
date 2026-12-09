@@ -260,6 +260,38 @@ describe('parseManifest', () => {
     }
   });
 
+  test('accepts declared app URL schemes and derives the urlSchemes grant', () => {
+    const result = parseManifest({
+      apiVersion: 1,
+      contributes: { panel: validBlock.contributes.panel, urlSchemes: ['slack', 'x-github-client', 'ms-teams'] },
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.manifest.contributes.urlSchemes).toEqual(['slack', 'x-github-client', 'ms-teams']);
+      expect(requestedGuestCapabilities(result.manifest.contributes)).toEqual(['urlSchemes']);
+    }
+  });
+
+  test('rejects URL schemes a browser or OpenChamber reserves, malformed ones and repeats', () => {
+    const reserved = ['http', 'https', 'mailto', 'file', 'javascript', 'data', 'blob', 'about', 'chrome-extension', 'intent', 'ms-msdt', 'search', 'openchamber', 'capacitor'];
+    const malformed = ['Slack', 'slack:', 'slack://', ' slack', '1password', 's', 'a'.repeat(33), 'sl ack'];
+    for (const bad of [...reserved.map((scheme) => [scheme]), ...malformed.map((scheme) => [scheme]), ['slack', 'slack'], [], new Array(9).fill(0).map((_, i) => `app${i}`)]) {
+      const result = parseManifest({ apiVersion: 1, contributes: { panel: validBlock.contributes.panel, urlSchemes: bad } });
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.code).toBe('invalid-url-schemes');
+    }
+  });
+
+  test('urlSchemes needs a panel or background entry', () => {
+    const result = parseManifest({
+      apiVersion: 1,
+      id: 'desk', name: 'Desk', icon: 'robot-2',
+      contributes: { tools: [{ match: 'desk_*' }], urlSchemes: ['slack'] },
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.message).toContain('contributes.urlSchemes');
+  });
+
   test('accepts object socket bindings with per-platform candidates', () => {
     const result = parseManifest({
       apiVersion: 1,
