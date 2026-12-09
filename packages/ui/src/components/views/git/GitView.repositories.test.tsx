@@ -1021,6 +1021,12 @@ test('a comment on a file of the one repository inside a folder is kept under it
   });
 }, 120_000);
 
+const item = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((entry) => entry.textContent?.trim() === label);
+const pressIn = (title: string, label: string) => [...document.querySelectorAll<HTMLElement>('[role="dialog"]')]
+  .filter((dialog) => dialog.textContent?.includes(title))
+  .flatMap((dialog) => [...dialog.querySelectorAll<HTMLButtonElement>('button')])
+  .find((entry) => entry.textContent?.trim() === label);
+
 test('stash and retry acts in the repository the merge was refused in, after another repository became active', async () => {
   const root = '/project-stash-retry';
   const [api, web] = [`${root}/api`, `${root}/web`];
@@ -1037,17 +1043,13 @@ test('stash and retry acts in the repository the merge was refused in, after ano
       }
       if (url.pathname === '/api/git/branch-base') return Response.json({ base: 'main' });
       if (url.pathname === '/api/git/merge') return Response.json({ error: 'Your local changes would be overwritten by merge' }, { status: 500 });
+      if (url.pathname === '/api/git/stashes') return Response.json({ stashes: [] });
       if (url.pathname !== '/api/git/stash') return remote(request);
       posted.push({ route: 'stash', directory, body: {} });
       return Response.json({ success: true });
     },
   });
   await view.until(() => view.repositoryRows().length === 3);
-  const item = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((entry) => entry.textContent?.trim() === label);
-  const pressIn = (title: string, label: string) => [...document.querySelectorAll<HTMLElement>('[role="dialog"]')]
-    .filter((dialog) => dialog.textContent?.includes(title))
-    .flatMap((dialog) => [...dialog.querySelectorAll<HTMLButtonElement>('button')])
-    .find((entry) => entry.textContent?.trim() === label);
 
   await view.activate(api);
   await view.click(view.button('Repository views'));
@@ -1064,6 +1066,240 @@ test('stash and retry acts in the repository the merge was refused in, after ano
   await view.until(() => view.posted.some((post) => post.route === 'stash'));
 
   expect(view.posted.filter((post) => post.route === 'stash').map((post) => post.directory)).toEqual([api]);
+}, 120_000);
+
+type Stash = { hash: string; message: string };
+
+// Each stash and retry names its stash with an id of its own; the assertions compare the rest.
+const messagesOf = (list: Stash[]) => list.map((entry) => entry.message.replace(/ \[[0-9a-f]{8}\]$/, ''));
+
+// Update branch on `feature` with README.md changed, through the stash dialog.
+// `stashes` is the list every worktree shares, newest first; `push` adds to it
+// and returns whether it stashed anything.
+const updateBranchWithStash = async (root: string, stashes: Stash[], push: (message: string) => boolean, { listFailsBeforePush = false, listFailsAfterPush = false, pushFails = false, retryFails = false, retryConflicts = false, popFails = false } = {}) => {
+  const popped: string[] = [];
+  let merges = 0;
+  let pushed = false;
+  const remote = remoteRoutes(root);
+  const toasts = await recordToasts();
+  const view = await mountGitView({
+    root, complete: true,
+    statuses: [[root, status('feature', [changed('README.md')])]],
+    routes: (request) => {
+      const { url, body } = request;
+      if (url.pathname === '/api/git/branches') {
+        return Response.json({ all: ['feature', 'main'], current: 'feature', branches: { main: { commit: 'abc1234' }, feature: { commit: 'def5678' } } });
+      }
+      if (url.pathname === '/api/git/branch-base') return Response.json({ base: 'main' });
+      if (url.pathname === '/api/git/stashes') {
+        if (pushed ? listFailsAfterPush : listFailsBeforePush) return Response.json({ error: 'Failed to list stashes' }, { status: 500 });
+        return Response.json({ stashes: stashes.map((entry, index) => ({ ...entry, ref: `stash@{${index}}`, relativeTime: 'now' })) });
+      }
+      if (url.pathname === '/api/git/stash') {
+        pushed = true;
+        const message = body.message ?? '';
+        const created = push(message);
+        // A failed push may still have stashed: the reply can be lost on its way back.
+        if (pushFails) return Response.json({ error: 'Bad Gateway' }, { status: 502 });
+        return Response.json({ success: true, created, message, output: '' });
+      }
+      if (url.pathname === '/api/git/merge') {
+        merges += 1;
+        if (merges === 1) return Response.json({ error: 'Your local changes would be overwritten by merge' }, { status: 500 });
+        if (retryFails) return Response.json({ error: 'fatal: refusing to merge unrelated histories' }, { status: 500 });
+        if (retryConflicts) return Response.json({ success: false, conflict: true, conflictFiles: ['README.md'] });
+        return Response.json({ success: true, conflict: false });
+      }
+      if (url.pathname === '/api/git/stash/pop') {
+        if (popFails) return Response.json({ error: 'error: could not restore untracked files from stash' }, { status: 500 });
+        // git resolves a position when the command runs, and a hash to its own entry.
+        const index = stashes.findIndex((entry, position) => body.ref === entry.hash || body.ref === `stash@{${position}}`);
+        if (index < 0) return Response.json({ error: 'This stash is no longer in the list' }, { status: 500 });
+        popped.push(...messagesOf(stashes.splice(index, 1)));
+        return Response.json({ success: true, ref: body.ref });
+      }
+      return remote(request);
+    },
+  });
+  await view.until(() => Boolean(view.button('Stage README.md')));
+
+  await view.click(view.button('Repository views'));
+  await view.until(() => Boolean(item('Update branch')));
+  await view.click(item('Update branch'));
+  await view.until(() => pressIn('Update branch', 'Merge')?.disabled === false);
+  await view.click(pressIn('Update branch', 'Merge'));
+  await view.until(() => Boolean(pressIn('Uncommitted Changes', 'Merge')));
+  await view.click(pressIn('Uncommitted Changes', 'Merge'));
+  // The dialog closes when the retry ends, and stays with its Merge button back when the retry fails.
+  await view.until(() => !document.querySelector('[aria-label="Restore stashed changes after operation"]') || Boolean(pressIn('Uncommitted Changes', 'Merge')));
+  return { popped, merges, toasts };
+};
+
+test('stash and retry restores the stash it made, though another worktree stashed right after it', async () => {
+  const stashes: Stash[] = [];
+  const { popped, toasts } = await updateBranchWithStash('/project-stash-restore', stashes, (message) => {
+    stashes.unshift({ hash: 'a'.repeat(40), message: `On feature: ${message}` });
+    stashes.unshift({ hash: 'b'.repeat(40), message: 'On other-task: Other worktree stash' });
+    return true;
+  });
+
+  expect(popped).toEqual(['On feature: Auto-stash before merge with main']);
+  expect(messagesOf(stashes)).toEqual(['On other-task: Other worktree stash']);
+  expect(toasts).toEqual(['success: Merged main into feature', 'success: Stashed changes restored']);
+}, 120_000);
+
+// Another worktree updates against the same branch at the same moment: its auto-stash
+// lands between this retry's two list reads with the same operation and branch label.
+const sameLabelStashLandsToo = (stashes: Stash[]) => (message: string) => {
+  stashes.unshift({ hash: 'a'.repeat(40), message: `On feature: ${message}` });
+  stashes.unshift({ hash: 'b'.repeat(40), message: 'On other-task: Auto-stash before merge with main [0000beef]' });
+  return true;
+};
+
+test('stash and retry restores only its own stash when another worktree auto-stashed against the same branch meanwhile', async () => {
+  const stashes: Stash[] = [];
+  const { popped, toasts } = await updateBranchWithStash('/project-stash-same-label', stashes, sameLabelStashLandsToo(stashes));
+
+  expect(popped).toEqual(['On feature: Auto-stash before merge with main']);
+  expect(stashes).toEqual([{ hash: 'b'.repeat(40), message: 'On other-task: Auto-stash before merge with main [0000beef]' }]);
+  expect(toasts).toEqual(['success: Merged main into feature', 'success: Stashed changes restored']);
+}, 120_000);
+
+test('stash and retry restores only its own stash when the merge fails, though another worktree auto-stashed against the same branch meanwhile', async () => {
+  const stashes: Stash[] = [];
+  const { popped, toasts } = await updateBranchWithStash('/project-stash-same-label-failed', stashes, sameLabelStashLandsToo(stashes), { retryFails: true });
+
+  expect(popped).toEqual(['On feature: Auto-stash before merge with main']);
+  expect(stashes).toEqual([{ hash: 'b'.repeat(40), message: 'On other-task: Auto-stash before merge with main [0000beef]' }]);
+  expect(toasts).toEqual(['error: fatal: refusing to merge unrelated histories']);
+}, 120_000);
+
+test('stash and retry keeps its own stash and says to restore it by hand when the merge conflicts, and leaves the other worktree stash alone', async () => {
+  const stashes: Stash[] = [];
+  const { popped, toasts } = await updateBranchWithStash('/project-stash-same-label-conflict', stashes, sameLabelStashLandsToo(stashes), { retryConflicts: true });
+
+  expect(popped).toEqual([]);
+  expect(messagesOf(stashes)).toEqual(['On other-task: Auto-stash before merge with main', 'On feature: Auto-stash before merge with main']);
+  expect(toasts).toEqual(['info: Restore the stash manually']);
+}, 120_000);
+
+test('stash and retry restores no stash and says to restore by hand when two new stashes carry its name', async () => {
+  const stashes: Stash[] = [];
+  const { popped, toasts } = await updateBranchWithStash('/project-stash-ambiguous', stashes, (message) => {
+    stashes.unshift({ hash: 'a'.repeat(40), message: `On feature: ${message}` });
+    stashes.unshift({ hash: 'd'.repeat(40), message: `On feature: ${message}` });
+    return true;
+  });
+
+  expect(popped).toEqual([]);
+  expect(stashes.map((entry) => entry.hash)).toEqual(['d'.repeat(40), 'a'.repeat(40)]);
+  expect(toasts).toEqual(['success: Merged main into feature', 'info: Restore the stash manually']);
+}, 120_000);
+
+// The push stashes nothing, and another worktree's stash with the same label lands between the two list reads.
+const otherWorktreeStashesInstead = (stashes: Stash[]) => () => {
+  stashes.unshift({ hash: 'b'.repeat(40), message: 'On other-task: Auto-stash before merge with main [0000beef]' });
+  return false;
+};
+
+test('stash and retry restores no stash when its push stashed nothing, though another worktree auto-stashed against the same branch meanwhile', async () => {
+  const stashes: Stash[] = [];
+  const { popped, toasts } = await updateBranchWithStash('/project-stash-nothing', stashes, otherWorktreeStashesInstead(stashes));
+
+  expect(popped).toEqual([]);
+  expect(messagesOf(stashes)).toEqual(['On other-task: Auto-stash before merge with main']);
+  expect(toasts).toEqual(['success: Merged main into feature']);
+}, 120_000);
+
+test('stash and retry restores no stash when its push stashed nothing and the merge then fails, though another worktree auto-stashed against the same branch meanwhile', async () => {
+  const stashes: Stash[] = [];
+  const { popped, toasts } = await updateBranchWithStash('/project-stash-nothing-failed', stashes, otherWorktreeStashesInstead(stashes), { retryFails: true });
+
+  expect(popped).toEqual([]);
+  expect(messagesOf(stashes)).toEqual(['On other-task: Auto-stash before merge with main']);
+  expect(toasts).toEqual(['error: fatal: refusing to merge unrelated histories']);
+}, 120_000);
+
+test('stash and retry still merges when the stash list cannot be read after the push, and says to restore the stash by hand', async () => {
+  const stashes: Stash[] = [];
+  const { popped, merges, toasts } = await updateBranchWithStash('/project-stash-unlisted', stashes, (message) => {
+    stashes.unshift({ hash: 'a'.repeat(40), message: `On feature: ${message}` });
+    return true;
+  }, { listFailsAfterPush: true });
+
+  expect(merges).toBe(2);
+  expect(popped).toEqual([]);
+  expect(messagesOf(stashes)).toEqual(['On feature: Auto-stash before merge with main']);
+  expect(toasts).toEqual(['success: Merged main into feature', 'info: Restore the stash manually']);
+}, 120_000);
+
+test('stash and retry says to restore the stash by hand when the stash list cannot be read after the push and the merge then fails', async () => {
+  const stashes: Stash[] = [];
+  const { popped, merges, toasts } = await updateBranchWithStash('/project-stash-unlisted-failed', stashes, (message) => {
+    stashes.unshift({ hash: 'a'.repeat(40), message: `On feature: ${message}` });
+    return true;
+  }, { listFailsAfterPush: true, retryFails: true });
+
+  expect(merges).toBe(2);
+  expect(popped).toEqual([]);
+  expect(messagesOf(stashes)).toEqual(['On feature: Auto-stash before merge with main']);
+  expect(toasts).toEqual(['info: Restore the stash manually', 'error: fatal: refusing to merge unrelated histories']);
+}, 120_000);
+
+test('stash and retry says to restore the stash by hand when the merge fails and its stash then does not pop', async () => {
+  const stashes: Stash[] = [];
+  const { popped, merges, toasts } = await updateBranchWithStash('/project-stash-pop-failed', stashes, (message) => {
+    stashes.unshift({ hash: 'a'.repeat(40), message: `On feature: ${message}` });
+    return true;
+  }, { retryFails: true, popFails: true });
+
+  expect(merges).toBe(2);
+  expect(popped).toEqual([]);
+  expect(messagesOf(stashes)).toEqual(['On feature: Auto-stash before merge with main']);
+  expect(toasts).toEqual(['info: Restore the stash manually', 'error: fatal: refusing to merge unrelated histories']);
+}, 120_000);
+
+test('stash and retry says to restore the stash by hand when the reply to its push is lost after the stash was made', async () => {
+  const stashes: Stash[] = [];
+  const { popped, merges, toasts } = await updateBranchWithStash('/project-stash-reply-lost', stashes, (message) => {
+    stashes.unshift({ hash: 'a'.repeat(40), message: `On feature: ${message}` });
+    return true;
+  }, { pushFails: true });
+
+  expect(merges).toBe(1);
+  expect(popped).toEqual([]);
+  expect(messagesOf(stashes)).toEqual(['On feature: Auto-stash before merge with main']);
+  expect(toasts).toEqual(['error: Bad Gateway', 'info: Restore the stash manually']);
+}, 120_000);
+
+test('stash and retry gives no hint to restore when its push fails and stashed nothing, though an older auto-stash against the same branch is listed', async () => {
+  const stashes: Stash[] = [{ hash: 'c'.repeat(40), message: 'On feature: Auto-stash before merge with main [0000beef]' }];
+  const { merges, toasts } = await updateBranchWithStash('/project-stash-push-failed', stashes, () => false, { pushFails: true });
+
+  expect(merges).toBe(1);
+  expect(messagesOf(stashes)).toEqual(['On feature: Auto-stash before merge with main']);
+  expect(toasts).toEqual(['error: Bad Gateway']);
+}, 120_000);
+
+test('stash and retry says to restore the stash by hand when its push fails and the stash list cannot be read after it', async () => {
+  const stashes: Stash[] = [];
+  const { merges, toasts } = await updateBranchWithStash('/project-stash-push-unknown', stashes, () => false, { pushFails: true, listFailsAfterPush: true });
+
+  expect(merges).toBe(1);
+  expect(toasts).toEqual(['error: Bad Gateway', 'info: Restore the stash manually']);
+}, 120_000);
+
+test('stash and retry stashes nothing and does not merge when the stash list cannot be read before the push', async () => {
+  const stashes: Stash[] = [];
+  const { popped, merges, toasts } = await updateBranchWithStash('/project-stash-unlisted-before', stashes, (message) => {
+    stashes.unshift({ hash: 'a'.repeat(40), message: `On feature: ${message}` });
+    return true;
+  }, { listFailsBeforePush: true });
+
+  expect(merges).toBe(1);
+  expect(popped).toEqual([]);
+  expect(stashes).toEqual([]);
+  expect(toasts).toEqual(['error: Failed to list stashes']);
 }, 120_000);
 
 test('a folder whose repositories are never picked automatically lists them with no header and no commit box, and a click on one makes it active', async () => {

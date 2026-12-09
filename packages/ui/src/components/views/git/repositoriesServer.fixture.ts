@@ -6,7 +6,7 @@ export type Posted = {
   route: string;
   directory: string | null;
   body: {
-    paths?: string[]; path?: string; action?: string; mode?: string; message?: string; files?: string[]; stageFiles?: string[]; addAll?: boolean; directory?: string;
+    paths?: string[]; path?: string; action?: string; mode?: string; message?: string; ref?: string; files?: string[]; stageFiles?: string[]; addAll?: boolean; directory?: string;
     operation?: string; fetchScope?: string; transportMode?: string; repositoryId?: string; bindingRevision?: number; configRevision?: string;
     pull?: { destinationRef: string }; fetch?: RemoteRef; push?: RemoteRef; configureUpstream?: boolean;
   };

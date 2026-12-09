@@ -2414,19 +2414,6 @@ export async function continueMerge(directory: string): Promise<{ success: boole
   return completeStatusMutation(directory, response);
 }
 
-export async function stash(
-  directory: string,
-  options?: { message?: string; includeUntracked?: boolean }
-): Promise<{ success: boolean }> {
-  await stashGitChanges(directory, { message: options?.message });
-  return { success: true };
-}
-
-export async function stashPop(directory: string): Promise<{ success: boolean }> {
-  await popGitStash(directory, { ref: 'stash@{0}' });
-  return { success: true };
-}
-
 export async function getConflictDetails(directory: string): Promise<MergeConflictDetails> {
   const response = await runtimeFetch(buildUrl(`${API_BASE}/conflict-details`, directory));
   if (!response.ok) {

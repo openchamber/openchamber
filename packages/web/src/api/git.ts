@@ -91,8 +91,6 @@ export const createWebGitAPI = (): GitAPI => ({
   cherryPick: gitApiHttp.cherryPick,
   revertCommit: gitApiHttp.revertCommit,
   resetToCommit: gitApiHttp.resetToCommit,
-  stash: gitApiHttp.stash,
-  stashPop: gitApiHttp.stashPop,
   getConflictDetails: gitApiHttp.getConflictDetails,
   worktree: {
     list: gitApiHttp.listGitWorktrees,
