@@ -1015,6 +1015,7 @@ shows one list per kind with every entry marked Team or Only me, and
 - `projects/useProjectSetup.ts` reads with `fetchProjectSetup`, which throws.
   A failed read shows a retry, never an empty list that a later save would
   write back over the files.
+- Settings → Projects keeps the page mounted when another project is picked, and a save on the previous project can finish after the switch. The reload that follows a save reads the project the page shows when the reload starts, so the setup the page loads always belongs to the project it shows.
 
 The Settings page keeps its tab in `projects/projectSettingsTabs.ts` so a search
 result can open the tab that holds its target (`prepareSettingsSearchTarget`).
