@@ -61,8 +61,9 @@ same token.
    provider puts the borrowed account's secret (a key, or a sign-in's access
    token) wherever the active account's stands in the request headers, and
    the borrowed account's workspace in place of the active one's. The
-   borrow ends at `resetAt`, or as soon as another account is active; the next
-   request then goes out as OpenCode built it.
+   borrow ends at `resetAt`, as soon as another account is active, or when the
+   borrowed account runs out too and the server has nothing else to offer; the
+   next request then goes out as OpenCode built it.
 6. The plugin reports the ticket's outcome, and whether it borrowed, to
    `POST .../limit-failover/settle`. An applied move is broadcast as
    `openchamber:limit-failover` with `borrowed`, which picks the toast's
@@ -115,6 +116,15 @@ account out it switched accounts first.
 - A borrowed account belongs to the account that was active when it was
   borrowed. Once another account is active the borrow is dropped, so the
   user's pick in Settings always wins.
+- A borrowed account that runs out too, with no other account or model left
+  (`none` with `exhausted`, which `decide` answers only for a failure it
+  counted), ends the borrow, and the plugin retries the request once on the
+  active account. A short throttle of the borrowed account is a plain `none`
+  and keeps the borrow. The turn then ends with the active account's own limit error, and
+  later requests go out as the active account. Otherwise the turn would show
+  the borrowed account's error, naming its workspace, and every request would
+  keep going out as that exhausted account until the active one's reset, which
+  a user who just switched to a fresh account reads as stuck on the old one.
 - The plugin reports the account in use when the hook runs: the borrowed one
   while a borrow holds, else the active one. A request that went out before
   the move reports the new account, which the one-retry grace below covers.

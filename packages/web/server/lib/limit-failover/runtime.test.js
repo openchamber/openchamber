@@ -154,19 +154,19 @@ describe('limit failover decisions', () => {
     now += 1_000;
     // B was never made active, so a failure on B is B's own: no grace retry.
     const onB = quotaReport({ sessionID: 'ses_2', credentials: [ACCOUNT_B, ACCOUNT_A], activeCredentialID: ACCOUNT_B.id });
-    await expect(runtime.decide(onB)).resolves.toEqual({ action: 'none' });
+    await expect(runtime.decide(onB)).resolves.toEqual({ action: 'none', exhausted: true });
   });
 
   it('leaves a provider the user did not opt in alone', async () => {
     const { runtime } = createRuntime({ settings: { accountSwitchProviders: ['openai'] } });
-    await expect(runtime.decide(quotaReport())).resolves.toEqual({ action: 'none' });
+    await expect(runtime.decide(quotaReport())).resolves.toEqual({ action: 'none', exhausted: true });
   });
 
   it('ignores invalid stored selections and non-array account settings', async () => {
     const { runtime } = createRuntime({
       settings: { accountSwitchProviders: 'anthropic', fallbackModel: 123, fallbackVariant: {} },
     });
-    await expect(runtime.decide(quotaReport())).resolves.toEqual({ action: 'none' });
+    await expect(runtime.decide(quotaReport())).resolves.toEqual({ action: 'none', exhausted: true });
     const fallback = createRuntime({
       settings: { fallbackModel: 'openai/gpt-5.6', fallbackVariant: 123 },
     });
@@ -214,7 +214,7 @@ describe('limit failover decisions', () => {
     const { runtime } = createRuntime({ settings: { fallbackModel: 'anthropic/claude-sonnet' } });
     await expect(applied(runtime, quotaReport()))
       .resolves.toMatchObject({ action: 'switch-model', model: { providerID: 'anthropic', id: 'claude-sonnet' } });
-    await expect(runtime.decide(quotaReport({ modelID: 'claude-sonnet' }))).resolves.toEqual({ action: 'none' });
+    await expect(runtime.decide(quotaReport({ modelID: 'claude-sonnet' }))).resolves.toEqual({ action: 'none', exhausted: true });
   });
 
   it('skips an account that ran out until its reset, then offers it again', async () => {
@@ -227,7 +227,7 @@ describe('limit failover decisions', () => {
       .resolves.toMatchObject({ action: 'use-credential', credentialID: ACCOUNT_C.id });
     now += 2 * 60_000;
     await expect(applied(runtime, quotaReport({ credentials: three, activeCredentialID: ACCOUNT_C.id })))
-      .resolves.toEqual({ action: 'none' });
+      .resolves.toEqual({ action: 'none', exhausted: true });
     now += DEFAULT_EXHAUSTION_MS;
     await expect(applied(runtime, quotaReport({ credentials: three, activeCredentialID: ACCOUNT_C.id })))
       .resolves.toMatchObject({ action: 'use-credential', credentialID: ACCOUNT_A.id });
@@ -258,7 +258,7 @@ describe('limit failover decisions', () => {
     const stale = quotaReport({ sessionID: 'ses_2', credentials: [ACCOUNT_B, ACCOUNT_A], activeCredentialID: ACCOUNT_B.id });
     await expect(runtime.decide(stale)).resolves.toEqual({ action: 'retry' });
     // A second failure on B from the same session is real: B has run out too.
-    await expect(runtime.decide(stale)).resolves.toEqual({ action: 'none' });
+    await expect(runtime.decide(stale)).resolves.toEqual({ action: 'none', exhausted: true });
   });
 
   it('switches once when two sessions report the same account together', async () => {
@@ -677,6 +677,45 @@ describe('limit failover plugin', () => {
       const sent = modelRequest();
       await hooks['http.request'](sent);
       expect(sent.request.headers.get('authorization')).toBe('Bearer secret-a');
+    });
+  });
+
+  it('goes back to the active account when the borrowed one runs out too, and ends the turn on it', async () => {
+    const plugin = await loadPlugin();
+    const { ctx, hooks } = consoleContext();
+    await plugin.setup(ctx);
+    await withCallbackEnv(async () => {
+      const answers = [{ action: 'use-credential', credentialID: ACCOUNT_B.id, resetAt: Date.now() + 3_600_000, ticket: 'b11' }, { settled: true }, { action: 'none', exhausted: true }];
+      const fetchMock = vi.fn(async () => new Response(JSON.stringify(answers.shift())));
+      vi.stubGlobal('fetch', fetchMock);
+      await hooks.retry(goLimit());
+
+      // B's request failed too, and the server has no other account or model to offer.
+      const borrowedFailure = goLimit();
+      await hooks.retry(borrowedFailure);
+      expect(JSON.parse(fetchMock.mock.calls[2][1].body).activeCredentialID).toBe(ACCOUNT_B.id);
+      expect(borrowedFailure.decision).toEqual({ retry: true, delay: 0 });
+      const sent = modelRequest();
+      await hooks['http.request'](sent);
+      expect(sent.request.headers.get('authorization')).toBe('Bearer secret-a');
+    });
+  });
+
+  it('keeps borrowing through a short throttle of the borrowed account', async () => {
+    const plugin = await loadPlugin();
+    const { ctx, hooks } = consoleContext();
+    await plugin.setup(ctx);
+    await withCallbackEnv(async () => {
+      const answers = [{ action: 'use-credential', credentialID: ACCOUNT_B.id, resetAt: Date.now() + 3_600_000, ticket: 'b12' }, { settled: true }, { action: 'none' }];
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(answers.shift()))));
+      await hooks.retry(goLimit());
+
+      const throttled = { ...retryEvent('provider.rate-limit', { providerID: 'opencode-go', id: 'glm' }), decision: { retry: true, delay: 4_000 } };
+      await hooks.retry(throttled);
+      expect(throttled.decision).toEqual({ retry: true, delay: 4_000 });
+      const sent = modelRequest();
+      await hooks['http.request'](sent);
+      expect(sent.request.headers.get('authorization')).toBe('Bearer secret-b');
     });
   });
 
