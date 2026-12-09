@@ -113,7 +113,7 @@ test('a question card leads with the recommended option, keeps its background fo
   expect(host.textContent).toContain('From Relay cleanup · 5min ago');
   expect(host.textContent).toContain('Keep it for one more release?');
   const options = buttons().filter((button) => button.hasAttribute('aria-pressed'));
-  expect(options.map((button) => button.textContent)).toEqual(['KeepRecommended', 'Drop']);
+  expect(options.map((button) => button.textContent)).toEqual(['Keep Recommended', 'Drop']);
 
   const about = Array.from(host.querySelectorAll('div')).find((node) => node.id && node.textContent?.includes('before 2.0'));
   expect(about?.hidden).toBe(true);
