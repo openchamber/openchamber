@@ -705,6 +705,21 @@ describe('limit reset use route', () => {
     expect(response.body.code).toBe('RESET_FAILED');
   });
 
+  it('keeps the last Claude list through a 429 and asks Anthropic again only after the shared cooldown', async () => {
+    const asked = upstreamAnswering({ body: usage([grant({})], 'full_nov_2026') }, { status: 429, body: {} });
+
+    const first = await list('claude');
+    const limited = await list('claude');
+    const cooling = await list('claude');
+    const usageDuringCooldown = await readClaudeUsage();
+
+    expect(limited.status).toBe(200);
+    expect(limited.body).toEqual(first.body);
+    expect(cooling.body).toEqual(first.body);
+    expect(usageDuringCooldown.error).toBe('Rate limited. Retrying soon.');
+    expect(asked.length).toBe(2);
+  });
+
   it('spends the reset Anthropic uses next, as Claude Code, in the account the token belongs to', async () => {
     const account = await claudeAccountShown();
     const asked = upstreamAnswering(

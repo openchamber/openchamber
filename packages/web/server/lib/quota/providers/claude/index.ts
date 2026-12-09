@@ -17,7 +17,7 @@ export const providerName = 'Claude';
 
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 const OAUTH_BETA_HEADER = 'oauth-2025-04-20';
-const COOLDOWN = { fallbackMs: 5 * 60 * 1000, maxMs: 60 * 60 * 1000 };
+export const CLAUDE_COOLDOWN = { fallbackMs: 5 * 60 * 1000, maxMs: 60 * 60 * 1000 };
 const RATE_LIMITED_ERROR = 'Rate limited. Retrying soon.';
 const REQUEST_TIMEOUT_MS = 15_000;
 const SESSION_EXPIRED_ERROR = 'Claude session expired. Open Claude Code to sign in again.';
@@ -85,7 +85,7 @@ export const readClaudeAccountUsage = async ({ accessToken }: { accessToken: str
   const response = await requestUsage(accessToken, AbortSignal.any([deadline, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]), 'error');
   if (response.status === 401) return { status: 'expired' } as const;
   if (response.status === 403) return { status: 'unsupported' } as const;
-  if (response.status === 429) return { status: 'cooldown', ...startCooldown(providerId, accessToken, response, COOLDOWN) } as const;
+  if (response.status === 429) return { status: 'cooldown', ...startCooldown(providerId, accessToken, response, CLAUDE_COOLDOWN) } as const;
   if (!response.ok) return { status: 'transient' } as const;
   const payload = accountQuotaPayload.safeParse(await response.json());
   if (!payload.success) return { status: 'transient' } as const;
@@ -133,7 +133,7 @@ const fetchQuotaUncoalesced = async (context: ClaudeCredentialContext, isCurrent
   if (!isCurrent()) return failure(ACCOUNT_CHANGED_ERROR);
 
   if (response.status === 429) {
-    startCooldown(providerId, credential.accessToken, response, COOLDOWN);
+    startCooldown(providerId, credential.accessToken, response, CLAUDE_COOLDOWN);
     return cachedResultFor(fingerprint, credential)
       ?? failure(RATE_LIMITED_ERROR);
   }
