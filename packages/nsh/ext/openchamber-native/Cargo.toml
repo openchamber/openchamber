@@ -9,4 +9,15 @@ keywords = ["nshm"]
 [workspace]
 
 [dependencies]
+nsh-base = "=0.9.0"
 nsh-core = "=0.9.0"
+# The OpenCode client of opencode-rune (MIT): HTTP reads, writes and the
+# `/api/event` stream on its own threads, and the transcript model the events
+# apply to. Pinned to one commit; DATA.md says what moving it takes.
+opencode-kit = { git = "https://github.com/anomalyco/opencode-rune", rev = "e3c954cece700cbe72b341675aa8db4b9071e4f1" }
+# opencode-kit's net-trust builds its TLS config on rustls' ring provider,
+# which its own workspace turns on elsewhere; NSH's crates use ring too.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+serde_json = "1"
+# Only `Notify`, which wakes the engine task from opencode-kit's threads.
+tokio = { version = "1", default-features = false, features = ["sync"] }
