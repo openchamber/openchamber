@@ -16,11 +16,11 @@ import { WARMUP } from "../verify/run.mjs"
 import { acquireSlot } from "../verify/slots.mjs"
 import { DEFAULT_MODEL, prepareStandTools } from "../verify/stand.mjs"
 import { runStep } from "../verify/steps.mjs"
-import { capture } from "./capture.mjs"
+import { capture, captureUnit } from "./capture.mjs"
 import { cropCapture } from "./crop.mjs"
 import { createPool } from "./pool.mjs"
 import { paths, runningPid } from "./home.mjs"
-import { REPO_ROOT, buildKey, captureDir, reactRevision, standRevision } from "./key.mjs"
+import { REPO_ROOT, buildKey, captureDir, reactRevision, standRevision, unitRevision } from "./key.mjs"
 import { processTreeMemory } from "./memory.mjs"
 
 /** Takes the pid file, or throws when a live daemon holds it. A dead holder's file is taken over. */
@@ -75,6 +75,34 @@ export const serve = async ({ max, idleMinutes, chrome }) => {
   let control = null
   const inflight = new Map()
   let stopping = null
+  // Unit fixture pages, one Vite per checkout that asks (a writer's worktree reads its own fixtures).
+  const fixtureServers = new Map()
+  const fixtureServer = (checkout) => {
+    let entry = fixtureServers.get(checkout)
+    if (!entry) {
+      const configFile = join(checkout, "packages/nsh/reference/react/vite.config.mjs")
+      if (!existsSync(configFile)) throw new Error(`${checkout} has no unit fixture page (packages/nsh/reference/react)`)
+      entry = { used: Date.now(), starting: (async () => {
+        const { createServer: createVite } = await import("vite")
+        const server = await createVite({ configFile, logLevel: "warn", server: { host: "127.0.0.1", strictPort: false } })
+        await server.listen()
+        log(`fixture page of ${checkout} at ${server.resolvedUrls.local[0]}`)
+        return server
+      })() }
+      entry.starting.catch(() => fixtureServers.delete(checkout))
+      fixtureServers.set(checkout, entry)
+    }
+    entry.used = Date.now()
+    return entry.starting
+  }
+  const fixtureSweep = setInterval(() => {
+    for (const [checkout, entry] of fixtureServers) {
+      if (Date.now() - entry.used < idleMinutes * 60_000) continue
+      fixtureServers.delete(checkout)
+      void entry.starting.then((server) => server.close()).catch(() => undefined)
+    }
+  }, 30_000)
+  fixtureSweep.unref()
 
   const stopAll = () => {
     stopping ??= (async () => {
@@ -82,6 +110,8 @@ export const serve = async ({ max, idleMinutes, chrome }) => {
       writeState(state)
       log("stopping")
       try {
+        clearInterval(fixtureSweep)
+        for (const entry of fixtureServers.values()) await entry.starting.then((server) => server.close()).catch(() => undefined)
         await browser?.stop().catch((error) => log(`Chrome did not stop cleanly: ${error.message}`))
         await pool?.close().catch((error) => log(`a namespace did not stop cleanly: ${error.message}`))
       } finally {
@@ -101,35 +131,57 @@ export const serve = async ({ max, idleMinutes, chrome }) => {
 
   const describe = () => ({ ...state, uptimeSeconds: Math.round((Date.now() - startedAt) / 1000), pool: pool?.describe() ?? null, reading: [...inflight.keys()], memory: processTreeMemory(process.pid) })
 
-  const read = async (request) => {
-    if (state.state !== "ready") throw new Error(`The reference stand is ${state.state}`)
-    // One stand per machine draws one checkout's app; a caller in another checkout would get that one's.
-    if (request.checkout && request.checkout !== REPO_ROOT) throw new Error(`The reference stand runs the app of ${REPO_ROOT}, not of ${request.checkout}. Read from that checkout, or restart the stand from yours: ref.mjs down && ref.mjs up`)
-    const key = buildKey(request)
-    const revision = reactRevision()
-    if (standRevision() !== standRev) throw new Error("The server or the reference tool changed since the reference stand started, and it runs the code it started with. Restart it: ref.mjs down && ref.mjs up")
-    const dir = captureDir(revision.rev, key)
-    const respond = (meta, cached) => {
-      const result = { cached, dir, shot: join(dir, "shot.png"), tree: join(dir, "tree.json"), owners: join(dir, "owners.json"), meta: join(dir, "meta.json"), settled: meta.settled, timings: meta.timings }
-      if (!request.crop) return result
-      return { ...result, crop: cropCapture(dir, request.crop, request.index ?? 0) }
-    }
-    if (existsSync(join(dir, "meta.json"))) return respond(JSON.parse(readFileSync(join(dir, "meta.json"), "utf8")), true)
-    const id = `${revision.rev}/${key.slug}-${key.hash}`
+  /** A read in flight is shared by every caller of the same key. */
+  const once = (id, run) => {
     let pending = inflight.get(id)
     if (!pending) {
-      pending = (async () => {
-        const namespace = await pool.acquire()
-        try {
-          log(`reading ${key.target}${key.state ? `.${key.state}` : ""} ${key.theme} ${key.lang} ${key.width}x${key.height} in ns${namespace.index}`)
-          return await capture({ key, revision, namespace, browser, vocabulary, dir })
-        } finally {
-          pool.release(namespace)
-        }
-      })().finally(() => inflight.delete(id))
+      pending = run().finally(() => inflight.delete(id))
       inflight.set(id, pending)
     }
-    return respond(await pending, false)
+    return pending
+  }
+
+  const result = (dir, meta, cached, request) => {
+    const files = { cached, dir, shot: join(dir, "shot.png"), tree: join(dir, "tree.json"), owners: join(dir, "owners.json"), meta: join(dir, "meta.json"), settled: meta.settled, timings: meta.timings }
+    if (meta.unit) files.unitLayout = join(dir, "unit-layout.json")
+    if (!request.crop) return files
+    return { ...files, crop: cropCapture(dir, request.crop, request.index ?? 0) }
+  }
+
+  // A unit's fixture page needs no namespace: it reads no server.
+  const readUnit = async (request, key) => {
+    const checkout = request.checkout ?? REPO_ROOT
+    const revision = unitRevision(checkout)
+    const dir = captureDir(revision.rev, key)
+    if (existsSync(join(dir, "meta.json"))) return result(dir, JSON.parse(readFileSync(join(dir, "meta.json"), "utf8")), true, request)
+    const meta = await once(`${revision.rev}/${key.slug}-${key.hash}`, async () => {
+      const server = await fixtureServer(checkout)
+      log(`reading unit ${key.unit} ${key.theme} of ${checkout}`)
+      return captureUnit({ key, revision, revisionNow: () => unitRevision(checkout), browser, fixtureUrl: server.resolvedUrls.local[0], dir })
+    })
+    return result(dir, meta, false, request)
+  }
+
+  const read = async (request) => {
+    if (state.state !== "ready") throw new Error(`The reference stand is ${state.state}`)
+    if (standRevision() !== standRev) throw new Error("The server or the reference tool changed since the reference stand started, and it runs the code it started with. Restart it: ref.mjs down && ref.mjs up")
+    const key = buildKey(request)
+    if (key.unit) return readUnit(request, key)
+    // One stand per machine draws one checkout's app; a caller in another checkout would get that one's.
+    if (request.checkout && request.checkout !== REPO_ROOT) throw new Error(`The reference stand runs the app of ${REPO_ROOT}, not of ${request.checkout}. Read from that checkout, or restart the stand from yours: ref.mjs down && ref.mjs up`)
+    const revision = reactRevision()
+    const dir = captureDir(revision.rev, key)
+    if (existsSync(join(dir, "meta.json"))) return result(dir, JSON.parse(readFileSync(join(dir, "meta.json"), "utf8")), true, request)
+    const meta = await once(`${revision.rev}/${key.slug}-${key.hash}`, async () => {
+      const namespace = await pool.acquire()
+      try {
+        log(`reading ${key.target}${key.state ? `.${key.state}` : ""} ${key.theme} ${key.lang} ${key.width}x${key.height} in ns${namespace.index}`)
+        return await capture({ key, revision, namespace, browser, vocabulary, dir })
+      } finally {
+        pool.release(namespace)
+      }
+    })
+    return result(dir, meta, false, request)
   }
 
   control = createServer(async (incoming, outgoing) => {

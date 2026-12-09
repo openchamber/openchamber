@@ -18,7 +18,56 @@ export const TOLERANCE = Object.freeze({
   letterSpacingPx: 0.05,
   radiusPx: 0.5,
   paddingPx: 1,
+  opacity: 0.001,
 })
+
+const box = (bounds) => (Array.isArray(bounds) ? bounds : [bounds.x, bounds.y, bounds.width, bounds.height])
+const firstFamily = (family) => family?.split(",")[0].replace(/["']/g, "").trim()
+
+/**
+ * A tree in the shape this file compares (`oc-layout/1`). The unit dumps of
+ * packages/nsh are taken as they are: the React one (`units/<unit>/react.*.layout.json`,
+ * nodes by test id relative to the fixture, text on the node) and the NSH one
+ * (`tools/layout-dump`, every view, text views with `text.text`, the fixture
+ * as the node with test id `fixture`).
+ */
+export const normalizeTree = (tree) => {
+  if (!Array.isArray(tree.nodes)) throw new Error("Not a layout tree: no nodes")
+  // Bounds as [x, y, width, height] are this shape already; the unit dumps write { x, y, width, height }.
+  if (tree.format === "oc-layout/1" || tree.nodes.every((node) => Array.isArray(node.bounds))) return tree
+  const style = (node) => {
+    const result = {}
+    if (node.background) result.background = node.background
+    if (node.border?.width) result.border = { widths: [node.border.width, node.border.width, node.border.width, node.border.width], color: node.border.color }
+    if (node.padding) result.padding = [null, node.padding.right ?? null, null, node.padding.left ?? null]
+    return result
+  }
+  const convert = (node, id, parent) => {
+    const converted = { id, parent, kind: node.kind, bounds: box(node.bounds) }
+    if (node.testID) converted.testID = node.testID
+    if (node.radius) converted.corners = [node.radius, node.radius, node.radius, node.radius]
+    if (node.hidden) converted.hidden = true
+    if (node.effectiveOpacity !== undefined && node.effectiveOpacity < 1) converted.effectiveOpacity = node.effectiveOpacity
+    const painted = style(node)
+    if (Object.keys(painted).length) converted.style = painted
+    // The React unit dump keeps a node's text and its extent on the node; the NSH one in a text view.
+    if (node.textBounds && node.text) {
+      converted.text = { content: node.text, box: box(node.textBounds ?? node.bounds), color: node.color, font: { ...node.font, family: firstFamily(node.font?.family) } }
+    } else if (node.text?.text) {
+      converted.text = { content: node.text.text, color: node.text.color, font: { size: node.text.fontSize, weight: node.text.fontWeight, lineHeight: node.text.lineHeight } }
+    }
+    return converted
+  }
+  if (tree.root && !tree.nodes.some((node) => node.parent !== undefined)) {
+    // The React unit dump: nodes relative to the fixture, which is the root.
+    return { format: "oc-layout/1", source: tree.source, nodes: [{ id: 0, parent: null, kind: "Root", bounds: [0, 0, tree.root.width, tree.root.height] }, ...tree.nodes.map((node, index) => convert(node, index + 1, 0))] }
+  }
+  const fixture = tree.nodes.find((node) => node.testID === "fixture")
+  // tools/layout-dump reports no borders or padding: absent there is unknown, not none.
+  const normalized = { format: "oc-layout/1", source: tree.source, unreported: ["border", "padding"], nodes: tree.nodes.map((node) => convert(node, node.id, node.parent)) }
+  if (fixture) normalized.crop = { bounds: box(fixture.bounds) }
+  return normalized
+}
 
 const round = (value) => Math.round(value * 100) / 100
 const signed = (value) => `${value > 0 ? "+" : ""}${round(value)}`
@@ -28,15 +77,16 @@ const fileName = (file) => file?.split("/").pop() ?? null
 const rootOf = (tree) => tree.nodes.find((node) => node.parent === null || node.parent === undefined) ?? null
 
 /** Comparable facets of a tree's nodes: controls (by testID or role and name) and texts. */
-const facets = (tree, absolute) => {
+const facets = (tree, absolute, widthPx) => {
   const root = rootOf(tree)
-  const [ox, oy] = absolute || !root ? [0, 0] : (tree.crop?.bounds ?? root.bounds)
+  const [ox, oy] = absolute ? [0, 0] : (tree.crop?.bounds ?? root?.bounds ?? [0, 0])
   const owners = new Map((tree.owners ?? []).map((owner) => [owner.id, owner]))
   const shift = ([x, y, width, height]) => [round(x - ox), round(y - oy), width, height]
   const controls = []
   const texts = []
   for (const node of tree.nodes) {
-    if (node === root) continue
+    // The fixture is the origin of a unit's dumps, not one of its nodes.
+    if (node === root || node.testID === "fixture") continue
     // The nearest owner outside the shared primitives (components/ui) is the one a writer ports.
     const chain = (node.chain ?? (node.owner === undefined ? [] : [node.owner])).map((id) => owners.get(id)).filter(Boolean)
     const author = chain.find((owner) => !owner.file?.includes("/components/ui/")) ?? chain[0]
@@ -45,7 +95,7 @@ const facets = (tree, absolute) => {
     const role = node.role ? String(node.role).toLowerCase() : null
     if (node.testID || (role && node.name)) {
       const key = node.testID ? `id:${node.testID}` : `${role}[${node.name}]`
-      controls.push({ node, key, bounds: shift(node.bounds), label: `${node.testID ? `#${node.testID}` : `${role} "${short(node.name)}"`}${where}` })
+      controls.push({ node, widthPx, key, bounds: shift(node.bounds), label: `${node.testID ? `#${node.testID}` : `${role} "${short(node.name)}"`}${where}` })
     }
     const content = node.text?.content?.replace(/\s+/g, " ").trim()
     if (content) texts.push({ node, key: `text:${content}`, bounds: shift(node.text.box ?? node.bounds), label: `text "${short(content)}"${where}` })
@@ -101,20 +151,24 @@ const geometry = (hints, reference, nsh, tolerance) => {
   for (const [index, axis] of ["x", "y", "width", "height"].entries()) {
     const delta = nsh.bounds[index] - reference.bounds[index]
     const allowed = tolerance(axis, reference.bounds[index])
-    if (Math.abs(delta) > allowed) hints.push(`${axis === "width" ? "w" : axis === "height" ? "h" : axis} ${signed(delta)} px`)
+    if (Math.abs(delta) > allowed) hints.push(`${axis === "width" ? "w" : axis === "height" ? "h" : axis === "y" && !reference.bounds[3] ? "middle y" : axis} ${signed(delta)} px`)
   }
 }
 
-const compareControl = (reference, nsh) => {
+const compareControl = (reference, nsh, unreported) => {
   const hints = []
-  geometry(hints, reference, nsh, () => TOLERANCE.boxPx)
+  geometry(hints, reference, nsh, (axis) => (axis === "width" ? reference.widthPx : TOLERANCE.boxPx))
+  if (nsh.node.hidden && !reference.node.hidden) hints.push("hidden")
+  const opacityA = reference.node.effectiveOpacity ?? 1
+  const opacityB = nsh.node.effectiveOpacity ?? 1
+  if (Math.abs(opacityA - opacityB) > TOLERANCE.opacity) hints.push(`opacity ${round(opacityB)} instead of ${round(opacityA)}`)
   const a = reference.node.style ?? {}
   const b = nsh.node.style ?? {}
   const background = colorHint("background", a.background, a.backgroundTokens, b.background, b.backgroundTokens ?? b.backgroundToken)
   if (background) hints.push(background)
   const borderA = a.border?.widths?.some(Boolean) ? a.border : null
   const borderB = b.border?.widths?.some(Boolean) ? b.border : null
-  if (borderA || borderB) {
+  if ((borderA || borderB) && !unreported.has("border")) {
     const widths = (border) => (border?.widths ?? [0, 0, 0, 0]).join(" ")
     if (widths(borderA) !== widths(borderB)) hints.push(`border ${widths(borderB)} instead of ${widths(borderA)}`)
     const border = colorHint("border color", borderA?.color, borderA?.colorTokens, borderB?.color, borderB?.colorTokens ?? borderB?.colorToken)
@@ -122,7 +176,8 @@ const compareControl = (reference, nsh) => {
   }
   const corners = (node) => node.corners ?? [0, 0, 0, 0]
   if (corners(reference.node).some((radius, index) => Math.abs(radius - corners(nsh.node)[index]) > TOLERANCE.radiusPx)) hints.push(`radius ${corners(nsh.node).join(" ")} instead of ${corners(reference.node).join(" ")}`)
-  if (a.padding && b.padding && a.padding.some((value, index) => Math.abs(value - b.padding[index]) > TOLERANCE.paddingPx)) hints.push(`padding ${b.padding.join(" ")} instead of ${a.padding.join(" ")}`)
+  // A side that knows only some sides of its padding (the unit dumps: left and right) compares those.
+  if (a.padding && b.padding && !unreported.has("padding") && a.padding.some((value, index) => value !== null && b.padding[index] !== null && Math.abs(value - b.padding[index]) > TOLERANCE.paddingPx)) hints.push(`padding ${b.padding.map((value) => value ?? "?").join(" ")} instead of ${a.padding.map((value) => value ?? "?").join(" ")}`)
   return hints
 }
 
@@ -142,7 +197,10 @@ const compareText = (reference, nsh) => {
   const b = nsh.node.text
   // A partial text is an element's own text beside children that paint: its extent is not the text's.
   const partial = a.partial || b.partial
-  geometry(hints, reference, nsh, (axis, value) => (axis === "width" ? (partial ? Infinity : Math.max(TOLERANCE.textPx, value * TOLERANCE.textRatio)) : TOLERANCE.textPx))
+  // Vertically a text is compared by its middle: one side may give the glyphs' extent and the
+  // other the line box around them, which adds the same leading above and below.
+  const middle = (item) => [item.bounds[0], item.bounds[1] + item.bounds[3] / 2, item.bounds[2], 0]
+  geometry(hints, { bounds: middle(reference) }, { bounds: middle(nsh) }, (axis, value) => (axis === "width" ? (partial ? Infinity : Math.max(TOLERANCE.textPx, value * TOLERANCE.textRatio)) : TOLERANCE.textPx))
   const fontA = a.font ?? {}
   const fontB = b.font ?? {}
   fontHints(hints, fontA, fontB)
@@ -174,14 +232,17 @@ const compareText = (reference, nsh) => {
  * reference does not have. Positions are relative to each tree's root (the
  * crop for a crop) unless `absolute`.
  */
-export const compareTrees = (reference, nsh, { absolute = false } = {}) => {
-  const left = facets(reference, absolute)
-  const right = facets(nsh, absolute)
+export const compareTrees = (referenceTree, nshTree, { absolute = false, widthPx = TOLERANCE.boxPx } = {}) => {
+  const reference = normalizeTree(referenceTree)
+  const nsh = normalizeTree(nshTree)
+  const unreported = new Set([...(reference.unreported ?? []), ...(nsh.unreported ?? [])])
+  const left = facets(reference, absolute, widthPx)
+  const right = facets(nsh, absolute, widthPx)
   const controls = pair(left.controls, right.controls)
   const texts = pair(left.texts, right.texts)
   const hints = []
   const at = (item) => item.bounds
-  for (const [a, b] of controls.pairs) for (const hint of compareControl(a, b)) hints.push({ kind: "control", at: at(a), label: a.label, hint })
+  for (const [a, b] of controls.pairs) for (const hint of compareControl(a, b, unreported)) hints.push({ kind: "control", at: at(a), label: a.label, hint })
   for (const [a, b] of texts.pairs) for (const hint of compareText(a, b)) hints.push({ kind: "text", at: at(a), label: a.label, hint })
   for (const item of [...controls.missing, ...texts.missing]) hints.push({ kind: "missing", at: at(item), label: item.label, hint: `missing in NSH (reference at ${at(item).slice(0, 2).join(",")}, ${at(item)[2]}×${at(item)[3]})` })
   for (const item of [...controls.extra, ...texts.extra]) hints.push({ kind: "extra", at: at(item), label: item.label, hint: `not in the reference (NSH at ${at(item).slice(0, 2).join(",")})` })
@@ -190,7 +251,7 @@ export const compareTrees = (reference, nsh, { absolute = false } = {}) => {
     matched: { controls: controls.pairs.length, texts: texts.pairs.length },
     reference: { controls: left.controls.length, texts: left.texts.length },
     nsh: { controls: right.controls.length, texts: right.texts.length },
-    tolerance: TOLERANCE,
+    tolerance: { ...TOLERANCE, widthPx },
     hints,
   }
 }

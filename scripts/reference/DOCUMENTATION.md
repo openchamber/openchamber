@@ -12,6 +12,7 @@ node scripts/reference/ref.mjs get screen:chat --theme light --lang uk --width 1
 node scripts/reference/ref.mjs get scenario:composer.send.enter@6     # the state after step 6 of a net scenario
 node scripts/reference/ref.mjs get screen:chat --crop owner=ChatInput.tsx
 node scripts/reference/ref.mjs get screen:home --crop 'ax=button[New session]'
+node scripts/reference/ref.mjs unit button                             # a packages/nsh unit's React evidence, light and dark
 node scripts/reference/ref.mjs compare <tree.json> <nsh-layout.json> # hints, exit 1 when any
 node scripts/reference/ref.mjs screens                                # named screens and their states
 ```
@@ -32,6 +33,7 @@ Targets:
 
 - `screen:<name>` with an optional `--state <name>`: the named screens in `screens.json`, each a list of steps with states that add steps on top (`screen:chat --state typed`). Add a screen there when several writers need the same state.
 - `scenario:<zone.feature.scenario>[@<n>]`: a behavior-net scenario from `scripts/verify/zones`, whole or up to step `n`. `bun run verify -- --list` prints them.
+- `unit:<name>`: a unit's fixture page of packages/nsh (`packages/nsh/reference/react`), light or dark, 1280×800 by default, with no steps. Its read also holds `unit-layout.json`, the unit dump packages/nsh's tests and theme writer read, and `window.png`; `shot.png` and `tree.json` are cut to the fixture. `ref.mjs unit <name>` writes both schemes into `packages/nsh/units/<name>/` as `react.{light,dark}.png` and `.layout.json` (`--out` elsewhere). The stand serves the fixture page of the checkout that asks, with one Vite per checkout started on its first unit read and stopped after `--idle` minutes, so a writer's worktree reads its own fixtures; the cache key is the content of that page (packages/ui, packages/sdk, packages/nsh/src and the page) and of this tool's reader.
 - `--steps <file.json>`: steps played after the target, in the net's step language (`scripts/verify/DOCUMENTATION.md`, *Steps*), for a state no screen or scenario reaches.
 
 `--theme` is `dark` (default), `light`, or a theme id such as `openchamber-low-contrast-light`; `--lang` is a locale code the app knows (`en` default, `uk`, `ar` and so on); `--width` and `--height` set the window in CSS pixels (1440×900 default).
@@ -44,7 +46,7 @@ Crop selectors pick in the read's tree, so a crop of a cached read needs no stan
 - `key.mjs` owns the key, the React revision and the cache paths; `home.mjs` the daemon's files.
 - `daemon.mjs` is the stand: the pid file, the control socket, the heavy-run slot, the pool, Chrome, the warm-up and the reads in progress.
 - `pool.mjs` owns the namespaces and the proxy in front of each (*Namespaces*).
-- `capture.mjs` plays one read; `collect.mjs` reads a page (screenshot, accessibility, tree, owners); `crop.mjs` and `png.mjs` cut a read to one component; `compare.mjs` compares an NSH tree with a reference.
+- `capture.mjs` plays one read, of the app or of a unit's fixture page; `unit-dump.mjs` writes packages/nsh's unit dump (moved here from `packages/nsh/reference/capture.mjs`); `collect.mjs` reads a page (screenshot, accessibility, tree, owners); `crop.mjs` and `png.mjs` cut a read to one component; `compare.mjs` compares an NSH tree with a reference.
 - `memory.mjs` sums the stand's process tree for `status`.
 - The stand itself is `scripts/verify/stand.mjs` and `browser.mjs`, the steps are `scripts/verify/steps.mjs`, the page's fixed clock and the wait for a still page are `scripts/lib/steady-page.mjs`, shared with `scripts/design/shots.mjs`.
 
@@ -104,12 +106,13 @@ text "Build" [ModelControls ModelControls.tsx]: color #8a8a8aff not from token -
 4 hints; matched 8 of 9 controls and 4 of 4 texts
 ```
 
-A label names the nearest owner outside the shared primitives (`components/ui`), the component a writer ports, and the primitive it went through. Nodes are matched in tree order by `testID`, else by role and name (controls), and separately by text (texts), so a button and the label inside it are each compared once. Positions are taken from each tree's root, or from the crop's box for a crop, so a component rendered alone on the NSH side compares with its crop; `--absolute` compares window positions. `--json` prints the hints with their kind and position.
+A label names the nearest owner outside the shared primitives (`components/ui`), the component a writer ports, and the primitive it went through. Both files may be this tool's trees or packages/nsh's unit dumps as they are: the React one (`units/<unit>/react.*.layout.json`) and the NSH one (`tools/layout-dump`); the comparer converts them (`normalizeTree`). The NSH dump has no borders or padding, so those are not compared against it. Nodes are matched in tree order by `testID`, else by role and name (controls), and separately by text (texts), so a button and the label inside it are each compared once. Positions are taken from each tree's root, or from the crop's box for a crop, so a component rendered alone on the NSH side compares with its crop; `--absolute` compares window positions. `--json` prints the hints with their kind and position.
 
 | What | Allowed difference |
 |---|---|
-| A control's x, y, width, height | 1 px |
-| A text's x, y, height | 1 px |
+| A control's x, y, width, height | 1 px (`--width-tolerance` widens widths) |
+| A control's effective opacity, hidden | 0.001; hidden only on the NSH side is a hint |
+| A text's x and vertical middle | 1 px; its height is not compared, since one side may give the glyphs' extent and the other the line box |
 | A text's width | the larger of 1 px and 3.5 % (*Why text width has a tolerance*); none for a partial text |
 | Font size, weight, family | none |
 | Line height | 0.5 px |

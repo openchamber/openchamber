@@ -86,10 +86,11 @@ export const encodePng = ({ width, height, channels, pixels }) => {
 /** The part of `png` inside `[x, y, width, height]` in device pixels, clamped to the image. */
 export const cropPng = (png, [x, y, width, height]) => {
   const image = decodePng(png)
-  const left = Math.max(0, Math.floor(x))
-  const top = Math.max(0, Math.floor(y))
-  const right = Math.min(image.width, Math.ceil(x + width))
-  const bottom = Math.min(image.height, Math.ceil(y + height))
+  // Rounded as Chrome rounds a screenshot's clip, so a crop and a clipped screenshot are the same size.
+  const left = Math.max(0, Math.round(x))
+  const top = Math.max(0, Math.round(y))
+  const right = Math.min(image.width, Math.round(x + width))
+  const bottom = Math.min(image.height, Math.round(y + height))
   if (right <= left || bottom <= top) throw new Error("The crop lies outside the screenshot")
   const stride = image.width * image.channels
   const rowBytes = (right - left) * image.channels

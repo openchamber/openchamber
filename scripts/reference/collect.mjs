@@ -212,12 +212,13 @@ const collectExpression = () => `(() => {
   }
 
   const nodes = [{ id: 0, parent: null, kind: "Root", bounds: [0, 0, innerWidth, innerHeight] }]
-  const walk = (element, parentId) => {
+  const walk = (element, parentId, parentOpacity = 1) => {
     if (SKIP.has(element.tagName)) return
     const rect = element.getBoundingClientRect()
     const style = getComputedStyle(element)
     if (style.display === "none") return
     const svg = element.tagName === "svg" || element instanceof SVGSVGElement
+    const opacity = parentOpacity * Number(style.opacity)
     const shown = visible(element, rect)
     let id = parentId
     if (shown) {
@@ -252,6 +253,7 @@ const collectExpression = () => `(() => {
         if (padding.some(Boolean)) stylePart.padding = padding
         if ((style.display.includes("flex") || style.display.includes("grid")) && (px(style.rowGap) || px(style.columnGap))) stylePart.gap = [px(style.rowGap), px(style.columnGap)]
         if (Number(style.opacity) < 1) stylePart.opacity = Number(style.opacity)
+        if (opacity < 1) node.effectiveOpacity = Math.round(opacity * 1000) / 1000
         if (shadow) stylePart.shadow = true
         if (Object.keys(stylePart).length) node.style = stylePart
         if (overflow.some((value) => value !== "visible")) node.clips = true
@@ -262,8 +264,8 @@ const collectExpression = () => `(() => {
       }
     }
     if (svg) return
-    if (element.shadowRoot) for (const child of element.shadowRoot.children) walk(child, id)
-    for (const child of element.children) walk(child, id)
+    if (element.shadowRoot) for (const child of element.shadowRoot.children) walk(child, id, opacity)
+    for (const child of element.children) walk(child, id, opacity)
   }
   walk(document.body, 0)
   delete globalThis.__ocRefAx

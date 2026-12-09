@@ -68,3 +68,21 @@ test("a PNG crop keeps the pixels of its rectangle", () => {
   assert.equal(cropped.pixels.readUInt32BE(0), pixels.readUInt32BE((1 * width + 1) * 4))
   assert.equal(cropped.pixels.readUInt32BE(12), pixels.readUInt32BE((2 * width + 2) * 4))
 })
+
+test("the unit dumps of packages/nsh compare as they are", () => {
+  const react = {
+    source: "react", unit: "button", scheme: "light", scale: 2, root: { width: 200, height: 60, background: "#fdfcfaff", color: "#262521ff" },
+    nodes: [{ testID: "default-default", effectiveOpacity: 1, kind: "view", bounds: { x: 16, y: 18, width: 68.83, height: 32 }, background: "#f6ebe3ff", color: "#934113ff", border: { width: 1, color: "#b552191f" }, radius: 7, padding: { left: 12, right: 12 }, text: "Button", textBounds: { x: 29, y: 26, width: 42.83, height: 16 }, font: { size: 13.5, weight: 500, lineHeight: 20, family: "-apple-system, system-ui" } }],
+  }
+  const nsh = (x) => ({
+    source: "nsh", unit: "button", scheme: "light",
+    nodes: [
+      { id: 6, parent: 4, kind: "View", testID: "fixture", bounds: { x: 100, y: 50, width: 200, height: 60 }, background: "#fdfcfaff", effectiveOpacity: 1, hidden: false, radius: 0 },
+      { id: 10, parent: 6, kind: "View", testID: "default-default", bounds: { x: 100 + x, y: 68, width: 69, height: 32 }, background: "#f6ebe3ff", effectiveOpacity: 1, hidden: false, radius: 7 },
+      { id: 12, parent: 10, kind: "Text", testID: null, bounds: { x: 129, y: 74, width: 43, height: 20 }, effectiveOpacity: 1, hidden: false, radius: 0, text: { text: "Button", color: "#934113ff", fontSize: 13.5, fontWeight: 500, lineHeight: 20 } },
+    ],
+  })
+  // No border in the NSH dump is unknown, and a text's line box and glyph extent share their middle.
+  assert.deepEqual(compareTrees(react, nsh(16)).hints, [])
+  assert.deepEqual(compareTrees(react, nsh(19)).hints.map(({ label, hint }) => `${label}: ${hint}`), ["#default-default: x +3 px"])
+})

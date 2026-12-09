@@ -6,7 +6,7 @@
  */
 
 import { spawn } from "node:child_process"
-import { existsSync, mkdirSync, openSync, readFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs"
 import { request } from "node:http"
 import { join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -16,7 +16,7 @@ import { wait } from "../perf/cdp.mjs"
 import { compareTrees, formatHints } from "./compare.mjs"
 import { cropCapture } from "./crop.mjs"
 import { alive, paths, runningPid } from "./home.mjs"
-import { DEFAULTS, REPO_ROOT, buildKey, captureDir, reactRevision } from "./key.mjs"
+import { DEFAULTS, REPO_ROOT, buildKey, captureDir, reactRevision, unitRevision } from "./key.mjs"
 
 const HELP = `Usage: node scripts/reference/ref.mjs <command> [options]
 
@@ -30,23 +30,31 @@ const HELP = `Usage: node scripts/reference/ref.mjs <command> [options]
   status      The stand's state, namespaces and memory, as JSON.
   screens     The named screens and their states.
 
+  unit <name> [--out <dir>]
+      Write a unit's React evidence for packages/nsh: react.{light,dark}.png
+      and react.{light,dark}.layout.json in packages/nsh/units/<name>/ of this
+      checkout, from its fixture page (unit:<name>, below).
+
   get <target> [--state <name>] [--theme <dark|light|theme id>] [--lang <code>]
       [--width <px>] [--height <px>] [--steps <file.json>]
       [--crop <selector> [--index <n>]]
       Read a state and print the paths of shot.png, tree.json, owners.json and
-      meta.json as JSON. <target> is screen:<name> or
-      scenario:<zone.feature.scenario>[@<step>]. A read someone made before
+      meta.json as JSON. <target> is screen:<name>,
+      scenario:<zone.feature.scenario>[@<step>] or unit:<name> (a unit's
+      fixture page of packages/nsh, light or dark, with unit-layout.json). A read someone made before
       comes from the cache without the stand. --crop cuts one component out:
       owner=<component or file>, ax=<role>[<name>], text=<text>, testid=<id>.
 
   compare <reference tree.json> <nsh layout.json> [--json] [--absolute]
+      [--width-tolerance <px>]
       Print what the NSH tree does differently, one hint per line; exit 1
-      when there is any.`
+      when there is any. Takes this tool's trees and packages/nsh's unit
+      dumps (react.*.layout.json, tools/layout-dump) as they are.`
 
 const parseArgs = (argv) => {
   const [command, ...rest] = argv
   const options = { command, positional: [], max: 4, idle: 10, wait: true, json: false, absolute: false, index: 0 }
-  const numeric = new Set(["max", "idle", "width", "height", "index"])
+  const numeric = new Set(["max", "idle", "width", "height", "index", "width-tolerance"])
   for (let index = 0; index < rest.length; index += 1) {
     const value = rest[index]
     if (value === "--help") options.command = "help"
@@ -55,7 +63,7 @@ const parseArgs = (argv) => {
     else if (value === "--absolute") options.absolute = true
     else if (value.startsWith("--")) {
       const name = value.slice(2)
-      if (!["max", "idle", "chrome", "state", "theme", "lang", "width", "height", "steps", "crop", "index"].includes(name)) throw new Error(`Unknown option: ${value}`)
+      if (!["max", "idle", "chrome", "state", "theme", "lang", "width", "height", "steps", "crop", "index", "out", "width-tolerance"].includes(name)) throw new Error(`Unknown option: ${value}`)
       const next = rest[++index]
       if (next === undefined) throw new Error(`${value} needs a value`)
       options[name] = numeric.has(name) ? Number(next) : next
@@ -126,25 +134,46 @@ const get = async (options) => {
     extra: options.steps ? JSON.parse(readFileSync(resolve(options.steps), "utf8")) : [],
     theme: options.theme ?? DEFAULTS.theme,
     lang: options.lang ?? DEFAULTS.lang,
-    width: options.width ?? DEFAULTS.width,
-    height: options.height ?? DEFAULTS.height,
+    width: options.width,
+    height: options.height,
   }
   const key = buildKey(params)
-  const dir = captureDir(reactRevision().rev, key)
+  const dir = captureDir((key.unit ? unitRevision(REPO_ROOT) : reactRevision()).rev, key)
   if (existsSync(join(dir, "meta.json"))) {
     const meta = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8"))
     const result = { cached: true, dir, shot: join(dir, "shot.png"), tree: join(dir, "tree.json"), owners: join(dir, "owners.json"), meta: join(dir, "meta.json"), settled: meta.settled }
+    if (meta.unit) result.unitLayout = join(dir, "unit-layout.json")
     return options.crop ? { ...result, crop: cropCapture(dir, options.crop, options.index) } : result
   }
   if (!runningPid()) throw new Error("Nobody has read this state yet and no reference stand runs. Start it: node scripts/reference/ref.mjs up")
   return call("POST", "/read", { ...params, checkout: REPO_ROOT, crop: options.crop ?? null, index: options.index })
 }
 
+/**
+ * A unit's React evidence for packages/nsh: `react.{light,dark}.png` and
+ * `react.{light,dark}.layout.json` in `units/<unit>/` of this checkout (or
+ * `--out`), from reads of `unit:<unit>` in both schemes.
+ */
+const unit = async (options) => {
+  const [name] = options.positional
+  if (!name) throw new Error("unit needs a unit name, as registered in packages/nsh/reference/react/fixtures/index.ts")
+  const out = resolve(options.out ?? join(REPO_ROOT, "packages/nsh/units", name))
+  mkdirSync(out, { recursive: true })
+  const written = {}
+  for (const scheme of ["light", "dark"]) {
+    const read = await get({ ...options, positional: [`unit:${name}`], theme: scheme, crop: undefined })
+    copyFileSync(read.shot, join(out, `react.${scheme}.png`))
+    copyFileSync(read.unitLayout, join(out, `react.${scheme}.layout.json`))
+    written[scheme] = { cached: read.cached, png: join(out, `react.${scheme}.png`), layout: join(out, `react.${scheme}.layout.json`), tree: read.tree }
+  }
+  return { unit: name, out, ...written }
+}
+
 const compare = (options) => {
   const [referenceFile, nshFile] = options.positional
   if (!referenceFile || !nshFile) throw new Error("compare needs a reference tree.json and an NSH layout JSON")
   const read = (file) => JSON.parse(readFileSync(resolve(file), "utf8"))
-  const result = compareTrees(read(referenceFile), read(nshFile), { absolute: options.absolute })
+  const result = compareTrees(read(referenceFile), read(nshFile), { absolute: options.absolute, widthPx: options["width-tolerance"] })
   if (options.json) console.log(JSON.stringify(result, null, 1))
   else console.log(formatHints(result))
   return result.hints.length ? 1 : 0
@@ -160,6 +189,7 @@ const main = async () => {
     case "status": print(await status() ?? { state: runningPid() ? "not answering" : "not running" }); return 0
     case "screens": console.log(JSON.stringify(JSON.parse(readFileSync(new URL("./screens.json", import.meta.url), "utf8")), null, 1)); return 0
     case "get": print(await get(options)); return 0
+    case "unit": print(await unit(options)); return 0
     case "compare": return compare(options)
     default: console.log(HELP); return options.command === "help" || !options.command ? 0 : 2
   }
