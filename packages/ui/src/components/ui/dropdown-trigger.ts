@@ -23,3 +23,5 @@ export const dropdownTriggerVariants = cva(
     },
   },
 );
+
+export const INLINE_DROPDOWN_TRIGGER_CLASS = 'inline-grid h-8 w-max max-w-full min-w-0 grid-flow-col auto-cols-max items-center rounded-md border-0 bg-transparent dark:bg-transparent shadow-none select-none transition-colors data-[popup-open]:bg-interactive-hover/50';

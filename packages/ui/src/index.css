@@ -1501,8 +1501,7 @@ diffs-container {
    the harness). With the footer around it that is a composer narrower than
    about 287px. */
 @container model-controls (max-width: 110.9px) {
-  :root:not(.vscode-runtime) .model-controls__variant-trigger,
-  :root:not(.vscode-runtime) .model-controls__variant-inline {
+  :root:not(.vscode-runtime) .model-controls__variant-trigger {
     display: none;
   }
 }

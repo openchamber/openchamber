@@ -847,6 +847,24 @@ describe('ModelControls effort restore', () => {
     }
   });
 
+  test('choosing a level in the thinking menu next to the model applies it', async () => {
+    useSessionUIStore.setState({ currentSessionId: null });
+    useConfigStore.setState({ currentVariantSelection: { override: undefined, inherited: undefined } });
+
+    const { dom, cleanup } = await renderModelControls();
+    try {
+      const variantTrigger = dom.container.querySelector('.model-controls__variant-trigger');
+      expect(variantTrigger?.closest('.model-controls__model-trigger')).toBeNull();
+      const highItem = Array.from(dom.container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'High');
+      await act(async () => highItem?.click());
+
+      expect(useConfigStore.getState().currentVariantSelection.override).toBe('high');
+      expect(useUIStore.getState().lastUsedEfforts).toEqual({ [`${PROVIDER_ID}/${MODEL_ID}`]: 'high' });
+    } finally {
+      await cleanup();
+    }
+  });
+
   test('choosing Default in the picker remembers it as a real choice', async () => {
     useSessionUIStore.setState({ currentSessionId: null });
     useConfigStore.setState({ currentVariantSelection: { override: 'high', inherited: undefined } });

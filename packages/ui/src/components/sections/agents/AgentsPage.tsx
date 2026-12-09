@@ -31,7 +31,6 @@ import {
   SettingsChipGroup,
   SETTINGS_NUMBER_INPUT_CLASS,
   SETTINGS_ICON_BUTTON_CLASS,
-  SETTINGS_CUSTOM_TRIGGER_CLASS,
   SETTINGS_HELPER_CLASS,
 } from '@/components/sections/shared/SettingsSection';
 import {
@@ -556,7 +555,6 @@ export const AgentsPage: React.FC = () => {
               setVariant('');
               requestSave();
             }}
-            className={SETTINGS_CUSTOM_TRIGGER_CLASS}
           />
         </SettingsFieldRow>
 

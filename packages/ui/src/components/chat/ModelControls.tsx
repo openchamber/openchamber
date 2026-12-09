@@ -32,6 +32,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { ArrowsMerge } from '@/components/icons/ArrowsMerge';
 import type { IconName } from "@/components/icon/icons";
 import { ModelPickerCardBody, ModelPickerList, type ModelPickerEntry } from '@/components/model-picker/ModelPickerList';
+import { ThinkingLevelMenu } from '@/components/model-picker/ThinkingLevelMenu';
 import { useIsVSCodeRuntime } from '@/hooks/useRuntimeAPIs';
 import { isDesktopShell } from '@/lib/desktop';
 import { useAgentColors } from '@/hooks/useAgentColors';
@@ -478,7 +479,9 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
     const modelMenuSide = usePopupSideOnOpen(agentMenuOpen, modelTriggerRef, 'top');
     const agentMenuSide = usePopupSideOnOpen(isAgentSelectorOpen, agentTriggerRef, 'top');
     useWidthMorph(modelTriggerRef);
+    const variantTriggerRef = React.useRef<HTMLDivElement>(null);
     useWidthMorph(agentTriggerRef);
+    useWidthMorph(variantTriggerRef);
     const setAgentMenuOpen = selection ? onModelSelectorOpenChange ?? setLocalModelSelectorOpen : setModelSelectorOpen;
     const handleModelMenuOpenChange = useOpenWhenReady(controlledSessionId ?? currentSessionId, isReady, isUnavailable, setAgentMenuOpen);
     const handleAgentMenuOpenChange = useOpenWhenReady(controlledSessionId ?? currentSessionId, canSelectAgent, agentsUnavailable, setIsAgentSelectorOpen);
@@ -2170,22 +2173,6 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                                             </span>
                                         </span>
                                     )}
-                                    {modelSelectionReady && isReady && hasVariants && !isAutoSelected && (
-                                        <span className="model-controls__variant-inline flex flex-shrink-0 items-center gap-1">
-                                            <Icon name="brain-ai-3" className={cn('model-controls__variant-icon flex-shrink-0 text-muted-foreground', controlIconSize)} />
-                                            <span aria-hidden="true" className={cn('model-controls__variant-slash text-muted-foreground/60', controlTextSize)}>/</span>
-                                            <span
-                                                className={cn(
-                                                    'model-controls__variant-label',
-                                                    controlTextSize,
-                                                    'font-medium min-w-0 truncate lowercase max-w-[120px]',
-                                                    getEffortToneClass(currentVariant),
-                                                )}
-                                            >
-                                                {currentVariant ? formatEffortLabel(currentVariant) : t('chat.modelControls.default')}
-                                            </span>
-                                        </span>
-                                    )}
                                 </div>
                             </DropdownMenuTrigger>
                         </TooltipTrigger>
@@ -2447,12 +2434,11 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
     };
 
     const renderVariantSelector = () => {
-        if (!isCompact || !isReady || !hasVariants || isAutoSelected) {
+        if (!isReady || !hasVariants || isAutoSelected) {
             return null;
         }
 
         const displayVariant = currentVariant ? formatEffortLabel(currentVariant) : t('chat.modelControls.default');
-        const isDefault = !currentVariant;
         const isGreyEffort = getEffortTone(currentVariant) === 'default';
         const triggerLabel = (
             <>
@@ -2465,14 +2451,14 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                         'font-medium min-w-0 truncate lowercase',
                         getEffortToneClass(currentVariant),
                         isGreyEffort ? 'group-hover:text-foreground' : 'group-hover:opacity-100',
-                        isMobile && 'max-w-[60px]',
+                        isMobile ? 'max-w-[60px]' : 'max-w-[120px]',
                     )}
                 >
                     {displayVariant}
                 </span>
             </>
         );
-        const isInherited = !selection && !isDefault && currentVariantSelection.override === undefined;
+        const isInherited = !selection && Boolean(currentVariant) && currentVariantSelection.override === undefined;
         const agentVariant = currentAgent?.model?.providerID === currentProviderId
             && currentAgent.model.id === currentModelId
             ? currentAgent.model.variant
@@ -2489,20 +2475,33 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                 ? t('chat.modelControls.inheritedVariantTooltip', { variant: displayVariant })
                 : `${t('chat.modelControls.thinking')}: ${displayVariant}`;
 
+        if (!isCompact) {
+            return (
+                <ThinkingLevelMenu
+                    variants={displayVariants}
+                    value={currentVariant}
+                    onSelect={handleVariantSelect}
+                    triggerIsButton={false}
+                    contentProps={{ side: 'top', align: 'end', alignOffset: -40 }}
+                    tooltip={<TooltipLabelWithShortcut label={tooltipText} shortcut={thinkingShortcut} />}
+                    trigger={(
+                        <div ref={variantTriggerRef} aria-label={tooltipText} className={cn('model-controls__variant-trigger group flex flex-shrink-0 items-center gap-1 cursor-pointer select-none hover:bg-transparent overflow-hidden', buttonHeight)}>
+                            {triggerLabel}
+                        </div>
+                    )}
+                    keyHints={{ shortcut: thinkingShortcut }}
+                />
+            );
+        }
+
         return (
             <button
                 type="button"
                 onClick={() => setActiveMobilePanel('variant')}
                 onMouseDown={(event) => event.preventDefault()}
-                onPointerDownCapture={(event) => {
-                    if (event.pointerType === 'touch') event.preventDefault();
-                }}
+                onPointerDownCapture={(event) => { if (event.pointerType === 'touch') event.preventDefault(); }}
                 aria-label={tooltipText}
-                className={cn(
-                    'model-controls__variant-trigger group -my-[5px] flex flex-shrink-0 items-center gap-1 px-1.5 focus:outline-none',
-                    buttonHeight,
-                    'cursor-pointer hover:bg-transparent',
-                )}
+                className={cn('model-controls__variant-trigger group -my-[5px] flex flex-shrink-0 items-center gap-1 px-1.5 focus:outline-none cursor-pointer hover:bg-transparent', buttonHeight)}
             >
                 {triggerLabel}
             </button>

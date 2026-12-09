@@ -4,6 +4,7 @@ import {
     DropdownMenuContent,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { ThinkingLevelMenu } from '@/components/model-picker/ThinkingLevelMenu';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { Icon } from '@/components/icon/Icon';
@@ -15,7 +16,7 @@ import { useOpenCodeReadiness } from '@/hooks/useOpenCodeReadiness';
 import { useDeviceInfo } from '@/lib/device';
 import { isRightToLeft, useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
+import { dropdownTriggerVariants, INLINE_DROPDOWN_TRIGGER_CLASS } from '@/components/ui/dropdown-trigger';
 import { selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { ModelPickerList, type ModelPickerEntry, type ModelPickerProvider } from '@/components/model-picker/ModelPickerList';
@@ -327,6 +328,9 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
         );
     }
 
+    const showVariantMenu = !compact && displayReady && Boolean(onVariantChange) && currentVariants.length > 0 && !isAutoSelected;
+    const chevron = <Icon name="arrow-down-s" className="size-4 flex-shrink-0 text-muted-foreground" />;
+
     const trigger = (
         <DropdownMenuTrigger asChild>
             <button
@@ -334,7 +338,9 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                 disabled={!canOpen}
                 className={cn(
                     className,
-                    'inline-grid h-8 w-max max-w-full min-w-0 grid-flow-col auto-cols-max items-center gap-1.5 rounded-md border-0 bg-transparent dark:bg-transparent px-1.5 -ms-1.5 shadow-none select-none transition-colors',
+                    INLINE_DROPDOWN_TRIGGER_CLASS,
+                    'gap-1.5 ps-1.5',
+                    showVariantMenu ? 'pe-0.5' : '-ms-1.5 pe-1.5',
                     canOpen ? 'cursor-pointer hover:bg-interactive-hover/50' : 'opacity-60 cursor-not-allowed',
                 )}
                 title={compact && displayReady && !triggerTooltip ? triggerLabel : undefined}
@@ -360,21 +366,14 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                                 {triggerLabel}
                             </span>
                         )}
-                        {!compact && onVariantChange && currentVariants.length > 0 && !isAutoSelected && (
-                            <span className="flex flex-shrink-0 items-center gap-1">
-                                <span aria-hidden="true" className="typography-meta text-muted-foreground/60">/</span>
-                                <span className={cn('typography-meta font-medium whitespace-nowrap lowercase', getEffortToneClass(normalizedVariant))}>
-                                    {normalizedVariant ? formatEffortLabel(normalizedVariant) : t('chat.modelControls.default')}
-                                </span>
-                            </span>
-                        )}
                     </>
                 )}
+                {!compact && !showVariantMenu && chevron}
             </button>
         </DropdownMenuTrigger>
     );
 
-    return (
+    const modelMenu = (
         <DropdownMenu open={canOpen && isDropdownOpen} onOpenChange={(open) => {
             if (!open) closePicker();
             else if (canOpen) setIsDropdownOpen(true);
@@ -384,5 +383,38 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                 {picker}
             </DropdownMenuContent>
         </DropdownMenu>
+    );
+
+    if (!showVariantMenu || !onVariantChange) return modelMenu;
+
+    const variantLabel = normalizedVariant ? formatEffortLabel(normalizedVariant) : t('chat.modelControls.default');
+    return (
+        <span className="-ms-1.5 inline-grid w-max max-w-full min-w-0 grid-flow-col auto-cols-max items-center">
+            {modelMenu}
+            <ThinkingLevelMenu
+                variants={currentVariants}
+                value={normalizedVariant}
+                onSelect={onVariantChange}
+                contentProps={{ portalToBody: dropdownPortalToBody }}
+                trigger={(
+                    <button
+                        type="button"
+                        disabled={!canOpen}
+                        aria-label={`${t('chat.modelControls.thinking')}: ${variantLabel}`}
+                        className={cn(
+                            INLINE_DROPDOWN_TRIGGER_CLASS,
+                            'flex-shrink-0 gap-1 ps-1 pe-1.5',
+                            canOpen ? 'cursor-pointer hover:bg-interactive-hover/50' : 'opacity-60 cursor-not-allowed',
+                        )}
+                    >
+                        <span aria-hidden="true" className="typography-meta text-muted-foreground/60">/</span>
+                        <span className={cn('typography-meta font-medium whitespace-nowrap lowercase', getEffortToneClass(normalizedVariant))}>
+                            {variantLabel}
+                        </span>
+                        {chevron}
+                    </button>
+                )}
+            />
+        </span>
     );
 };

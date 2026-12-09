@@ -33,7 +33,6 @@ import {
 import {
   SettingsSection,
   SettingsFieldRow,
-  SETTINGS_CUSTOM_TRIGGER_CLASS,
 } from '@/components/sections/shared/SettingsSection';
 
 interface CommandFormState {
@@ -366,7 +365,6 @@ export const CommandsPage: React.FC = () => {
               setAgent(agentName);
               requestSave();
             }}
-            className={SETTINGS_CUSTOM_TRIGGER_CLASS}
           />
         </SettingsFieldRow>
 
@@ -386,7 +384,6 @@ export const CommandsPage: React.FC = () => {
               }
               requestSave();
             }}
-            className={SETTINGS_CUSTOM_TRIGGER_CLASS}
           />
         </SettingsFieldRow>
 

@@ -230,6 +230,13 @@ OpenCode access.
 
 ## Decisions
 
+### Why effort keeps its own menu beside the model and not only the picker chip
+
+The model trigger once carried "/ medium" inside it, and effort changed only by
+clicking the chip on a row of the model picker. People missed the direct pick:
+a click on the level now opens a menu of levels, while the chip in the picker
+still cycles. Settings' `ModelSelector` draws the same pair of triggers.
+
 ### Why composer highlighting uses positional emphasis and not every delimiter
 
 Emphasis requires word boundaries so ordinary arithmetic and identifiers stay

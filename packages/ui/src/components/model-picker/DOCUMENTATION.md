@@ -10,6 +10,9 @@ Recent, one section per provider), keyboard navigation from the search field,
 the details card, starring, collapsing and reordering. Callers own the menu
 around it, the footer's text and what a pick does.
 
+`ThinkingLevelMenu` is the menu of effort levels that sits beside a model
+trigger, in the composer and in Settings' `ModelSelector`.
+
 ## Invariants
 
 - The list is one virtual list. Every row, section captions included, is an
