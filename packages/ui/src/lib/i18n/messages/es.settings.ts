@@ -1502,6 +1502,7 @@ export const settingsDict = {
   "settings.openchamber.keyboardShortcuts.action.cycle_thinking_variant.label": "Cambiar variante de pensamiento",
   "settings.openchamber.keyboardShortcuts.action.save_file.label": "Guardar archivo",
   "settings.openchamber.keyboardShortcuts.action.find_in_file.label": "Buscar",
+  "settings.openchamber.keyboardShortcuts.action.find_in_files.label": "Buscar en archivos",
   "settings.openchamber.keyboardShortcuts.action.permission_allow_once.label": "Permitir una vez",
   "settings.openchamber.keyboardShortcuts.action.permission_allow_always.label": "Permitir siempre",
   "settings.openchamber.keyboardShortcuts.action.permission_deny.label": "Denegar permiso",

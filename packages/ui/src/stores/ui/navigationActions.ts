@@ -28,6 +28,7 @@ export const createNavigationActions: UIStoreSlice<
   | 'setIsMobile'
   | 'toggleCommandPalette'
   | 'setCommandPaletteOpen'
+  | 'setFileContentSearchOpen'
   | 'toggleHelpDialog'
   | 'setHelpDialogOpen'
   | 'setProjectActionsDialogOpen'
@@ -137,6 +138,10 @@ export const createNavigationActions: UIStoreSlice<
 
   setCommandPaletteOpen: (open) => {
     set({ isCommandPaletteOpen: open });
+  },
+
+  setFileContentSearchOpen: (open) => {
+    set({ isFileContentSearchOpen: open });
   },
 
   toggleHelpDialog: () => {

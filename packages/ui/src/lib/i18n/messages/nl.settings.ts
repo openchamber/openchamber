@@ -1535,6 +1535,7 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.cycle_thinking_variant.label': 'Denkvariant doorlopen',
   'settings.openchamber.keyboardShortcuts.action.save_file.label': 'Bestand opslaan',
   'settings.openchamber.keyboardShortcuts.action.find_in_file.label': 'Zoeken',
+  'settings.openchamber.keyboardShortcuts.action.find_in_files.label': 'Zoeken in bestanden',
   'settings.openchamber.keyboardShortcuts.action.permission_allow_once.label': 'Toestemming eenmalig geven',
   'settings.openchamber.keyboardShortcuts.action.permission_allow_always.label': 'Toestemming altijd geven',
   'settings.openchamber.keyboardShortcuts.action.permission_deny.label': 'Toestemming weigeren',

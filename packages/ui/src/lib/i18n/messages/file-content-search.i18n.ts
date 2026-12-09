@@ -1,4 +1,4 @@
-/** Find in files in the sidebar files tree (search mode menu, regex toggle, result rows) — merged into each locale's main dictionary. */
+/** Find in files: the sidebar files tree (search mode menu, regex toggle, result rows) and the standalone content-search palette — merged into each locale's main dictionary. */
 export const fileContentSearchI18n = {
   en: {
     'sidebarFilesTree.search.mode.aria': 'Search mode',
@@ -12,6 +12,10 @@ export const fileContentSearchI18n = {
     'sidebarFilesTree.contentSearch.unavailable': 'This server cannot search file contents: it has no ripgrep.',
     'sidebarFilesTree.contentSearch.invalidPattern': 'This regular expression is not valid.',
     'sidebarFilesTree.contentSearch.failed': 'The search failed: {message}',
+    'fileContentSearchPalette.title': 'Find in files',
+    'fileContentSearchPalette.description': 'Search the contents of files in the current project.',
+    'fileContentSearchPalette.hiddenFiles': 'Include hidden files',
+    'fileContentSearchPalette.ignoredFiles': 'Include ignored files',
   },
   de: {
     'sidebarFilesTree.search.mode.aria': 'Suchmodus',
@@ -25,6 +29,10 @@ export const fileContentSearchI18n = {
     'sidebarFilesTree.contentSearch.unavailable': 'Dieser Server kann keine Dateiinhalte durchsuchen: ripgrep fehlt.',
     'sidebarFilesTree.contentSearch.invalidPattern': 'Dieser reguläre Ausdruck ist ungültig.',
     'sidebarFilesTree.contentSearch.failed': 'Die Suche ist fehlgeschlagen: {message}',
+    'fileContentSearchPalette.title': 'In Dateien suchen',
+    'fileContentSearchPalette.description': 'Durchsucht den Inhalt der Dateien im aktuellen Projekt.',
+    'fileContentSearchPalette.hiddenFiles': 'Versteckte Dateien einbeziehen',
+    'fileContentSearchPalette.ignoredFiles': 'Ignorierte Dateien einbeziehen',
   },
   fr: {
     'sidebarFilesTree.search.mode.aria': 'Mode de recherche',
@@ -38,6 +46,10 @@ export const fileContentSearchI18n = {
     'sidebarFilesTree.contentSearch.unavailable': 'Ce serveur ne peut pas rechercher dans le contenu des fichiers : ripgrep est absent.',
     'sidebarFilesTree.contentSearch.invalidPattern': "Cette expression régulière n'est pas valide.",
     'sidebarFilesTree.contentSearch.failed': 'La recherche a échoué : {message}',
+    'fileContentSearchPalette.title': 'Rechercher dans les fichiers',
+    'fileContentSearchPalette.description': 'Recherche dans le contenu des fichiers du projet actuel.',
+    'fileContentSearchPalette.hiddenFiles': 'Inclure les fichiers masqués',
+    'fileContentSearchPalette.ignoredFiles': 'Inclure les fichiers ignorés',
   },
   nl: {
     'sidebarFilesTree.search.mode.aria': 'Zoekmodus',
@@ -51,6 +63,10 @@ export const fileContentSearchI18n = {
     'sidebarFilesTree.contentSearch.unavailable': 'Deze server kan niet in bestandsinhoud zoeken: ripgrep ontbreekt.',
     'sidebarFilesTree.contentSearch.invalidPattern': 'Deze reguliere expressie is ongeldig.',
     'sidebarFilesTree.contentSearch.failed': 'De zoekopdracht is mislukt: {message}',
+    'fileContentSearchPalette.title': 'Zoeken in bestanden',
+    'fileContentSearchPalette.description': 'Zoekt in de inhoud van bestanden in het huidige project.',
+    'fileContentSearchPalette.hiddenFiles': 'Verborgen bestanden opnemen',
+    'fileContentSearchPalette.ignoredFiles': 'Genegeerde bestanden opnemen',
   },
   es: {
     'sidebarFilesTree.search.mode.aria': 'Modo de búsqueda',
@@ -64,6 +80,10 @@ export const fileContentSearchI18n = {
     'sidebarFilesTree.contentSearch.unavailable': 'Este servidor no puede buscar en el contenido de los archivos: no tiene ripgrep.',
     'sidebarFilesTree.contentSearch.invalidPattern': 'Esta expresión regular no es válida.',
     'sidebarFilesTree.contentSearch.failed': 'La búsqueda falló: {message}',
+    'fileContentSearchPalette.title': 'Buscar en archivos',
+    'fileContentSearchPalette.description': 'Busca en el contenido de los archivos del proyecto actual.',
+    'fileContentSearchPalette.hiddenFiles': 'Incluir archivos ocultos',
+    'fileContentSearchPalette.ignoredFiles': 'Incluir archivos ignorados',
   },
   ja: {
     'sidebarFilesTree.search.mode.aria': '検索モード',
@@ -77,6 +97,10 @@ export const fileContentSearchI18n = {
     'sidebarFilesTree.contentSearch.unavailable': 'このサーバーには ripgrep がないため、ファイルの内容を検索できません。',
     'sidebarFilesTree.contentSearch.invalidPattern': 'この正規表現は無効です。',
     'sidebarFilesTree.contentSearch.failed': '検索に失敗しました: {message}',
+    'fileContentSearchPalette.title': 'ファイル内を検索',
+    'fileContentSearchPalette.description': '現在のプロジェクト内のファイルの内容を検索します。',
+    'fileContentSearchPalette.hiddenFiles': '隠しファイルを含める',
+    'fileContentSearchPalette.ignoredFiles': '無視ファイルを含める',
   },
   ko: {
     'sidebarFilesTree.search.mode.aria': '검색 모드',
@@ -90,6 +114,10 @@ export const fileContentSearchI18n = {
     'sidebarFilesTree.contentSearch.unavailable': '이 서버에는 ripgrep이 없어 파일 내용을 검색할 수 없습니다.',
     'sidebarFilesTree.contentSearch.invalidPattern': '이 정규식은 올바르지 않습니다.',
     'sidebarFilesTree.contentSearch.failed': '검색에 실패했습니다: {message}',
+    'fileContentSearchPalette.title': '파일에서 찾기',
+    'fileContentSearchPalette.description': '현재 프로젝트의 파일 내용을 검색합니다.',
+    'fileContentSearchPalette.hiddenFiles': '숨김 파일 포함',
+    'fileContentSearchPalette.ignoredFiles': '무시된 파일 포함',
   },
   pl: {
     'sidebarFilesTree.search.mode.aria': 'Tryb wyszukiwania',
@@ -103,6 +131,10 @@ export const fileContentSearchI18n = {
     'sidebarFilesTree.contentSearch.unavailable': 'Ten serwer nie może przeszukiwać zawartości plików: brak ripgrep.',
     'sidebarFilesTree.contentSearch.invalidPattern': 'To wyrażenie regularne jest nieprawidłowe.',
     'sidebarFilesTree.contentSearch.failed': 'Wyszukiwanie nie powiodło się: {message}',
+    'fileContentSearchPalette.title': 'Szukaj w plikach',
+    'fileContentSearchPalette.description': 'Przeszukuje zawartość plików w bieżącym projekcie.',
+    'fileContentSearchPalette.hiddenFiles': 'Uwzględnij ukryte pliki',
+    'fileContentSearchPalette.ignoredFiles': 'Uwzględnij ignorowane pliki',
   },
   'pt-BR': {
     'sidebarFilesTree.search.mode.aria': 'Modo de busca',
@@ -116,6 +148,10 @@ export const fileContentSearchI18n = {
     'sidebarFilesTree.contentSearch.unavailable': 'Este servidor não consegue buscar no conteúdo dos arquivos: ele não tem o ripgrep.',
     'sidebarFilesTree.contentSearch.invalidPattern': 'Esta expressão regular não é válida.',
     'sidebarFilesTree.contentSearch.failed': 'A busca falhou: {message}',
+    'fileContentSearchPalette.title': 'Buscar nos arquivos',
+    'fileContentSearchPalette.description': 'Busca no conteúdo dos arquivos do projeto atual.',
+    'fileContentSearchPalette.hiddenFiles': 'Incluir arquivos ocultos',
+    'fileContentSearchPalette.ignoredFiles': 'Incluir arquivos ignorados',
   },
   uk: {
     'sidebarFilesTree.search.mode.aria': 'Режим пошуку',
@@ -129,6 +165,10 @@ export const fileContentSearchI18n = {
     'sidebarFilesTree.contentSearch.unavailable': 'Цей сервер не може шукати у вмісті файлів: на ньому немає ripgrep.',
     'sidebarFilesTree.contentSearch.invalidPattern': 'Цей регулярний вираз недійсний.',
     'sidebarFilesTree.contentSearch.failed': 'Пошук не вдався: {message}',
+    'fileContentSearchPalette.title': 'Пошук у файлах',
+    'fileContentSearchPalette.description': 'Шукає у вмісті файлів поточного проєкту.',
+    'fileContentSearchPalette.hiddenFiles': 'Включити приховані файли',
+    'fileContentSearchPalette.ignoredFiles': 'Включити ігноровані файли',
   },
   'zh-CN': {
     'sidebarFilesTree.search.mode.aria': '搜索模式',
@@ -142,6 +182,10 @@ export const fileContentSearchI18n = {
     'sidebarFilesTree.contentSearch.unavailable': '此服务器没有 ripgrep，无法搜索文件内容。',
     'sidebarFilesTree.contentSearch.invalidPattern': '此正则表达式无效。',
     'sidebarFilesTree.contentSearch.failed': '搜索失败：{message}',
+    'fileContentSearchPalette.title': '在文件中查找',
+    'fileContentSearchPalette.description': '在当前项目的文件内容中搜索。',
+    'fileContentSearchPalette.hiddenFiles': '包含隐藏文件',
+    'fileContentSearchPalette.ignoredFiles': '包含忽略文件',
   },
   'zh-TW': {
     'sidebarFilesTree.search.mode.aria': '搜尋模式',
@@ -155,6 +199,10 @@ export const fileContentSearchI18n = {
     'sidebarFilesTree.contentSearch.unavailable': '此伺服器沒有 ripgrep，無法搜尋檔案內容。',
     'sidebarFilesTree.contentSearch.invalidPattern': '此正規表示式無效。',
     'sidebarFilesTree.contentSearch.failed': '搜尋失敗：{message}',
+    'fileContentSearchPalette.title': '在檔案中尋找',
+    'fileContentSearchPalette.description': '在目前專案的檔案內容中搜尋。',
+    'fileContentSearchPalette.hiddenFiles': '包含隱藏檔案',
+    'fileContentSearchPalette.ignoredFiles': '包含忽略檔案',
   },
   tr: {
     'sidebarFilesTree.search.mode.aria': 'Arama modu',
@@ -168,6 +216,10 @@ export const fileContentSearchI18n = {
     'sidebarFilesTree.contentSearch.unavailable': 'Bu sunucu dosya içeriklerinde arama yapamıyor: ripgrep yok.',
     'sidebarFilesTree.contentSearch.invalidPattern': 'Bu düzenli ifade geçersiz.',
     'sidebarFilesTree.contentSearch.failed': 'Arama başarısız oldu: {message}',
+    'fileContentSearchPalette.title': 'Dosyalarda ara',
+    'fileContentSearchPalette.description': 'Geçerli projedeki dosyaların içeriğinde arama yapar.',
+    'fileContentSearchPalette.hiddenFiles': 'Gizli dosyaları dahil et',
+    'fileContentSearchPalette.ignoredFiles': 'Yok sayılan dosyaları dahil et',
   },
   ar: {
     'sidebarFilesTree.search.mode.aria': 'وضع البحث',
@@ -181,6 +233,10 @@ export const fileContentSearchI18n = {
     'sidebarFilesTree.contentSearch.unavailable': 'لا يستطيع هذا الخادم البحث في محتوى الملفات: ripgrep غير متوفر عليه.',
     'sidebarFilesTree.contentSearch.invalidPattern': 'هذا التعبير النمطي غير صالح.',
     'sidebarFilesTree.contentSearch.failed': 'فشل البحث: {message}',
+    'fileContentSearchPalette.title': 'البحث في الملفات',
+    'fileContentSearchPalette.description': 'يبحث في محتويات ملفات المشروع الحالي.',
+    'fileContentSearchPalette.hiddenFiles': 'تضمين الملفات المخفية',
+    'fileContentSearchPalette.ignoredFiles': 'تضمين الملفات المتجاهلة',
   },
   he: {
     'sidebarFilesTree.search.mode.aria': 'מצב חיפוש',
@@ -194,5 +250,9 @@ export const fileContentSearchI18n = {
     'sidebarFilesTree.contentSearch.unavailable': 'שרת זה לא יכול לחפש בתוכן הקבצים: אין בו ripgrep.',
     'sidebarFilesTree.contentSearch.invalidPattern': 'הביטוי הרגולרי הזה אינו תקין.',
     'sidebarFilesTree.contentSearch.failed': 'החיפוש נכשל: {message}',
+    'fileContentSearchPalette.title': 'חיפוש בקבצים',
+    'fileContentSearchPalette.description': 'מחפש בתוכן הקבצים בפרויקט הנוכחי.',
+    'fileContentSearchPalette.hiddenFiles': 'כלול קבצים מוסתרים',
+    'fileContentSearchPalette.ignoredFiles': 'כלול קבצים מתעלמים',
   },
 } as const;
