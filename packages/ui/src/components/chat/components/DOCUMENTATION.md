@@ -58,3 +58,7 @@ The scroll pill keeps a compact one-line status presentation because the status 
 ### Why delay the background-work tooltip and not show it immediately
 
 The button sits beside status text the reader follows while the agent works. The delay keeps passing pointer movement from covering that text with a tooltip.
+
+### Why the status chip grows instead of keeping a fixed height
+
+The reply-start arrow draws at the start of the status chip while the session works at the live edge, and a phone's touch-target floor makes that button taller than the chip's 28 px. The chip takes `min-h-7` rather than `h-7` so it grows with the arrow, and drops its start inset while the arrow fills that slot.

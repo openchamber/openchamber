@@ -43,7 +43,6 @@ import {
     lastRowBelowView,
     resolveTimelineIsAtEnd,
     TIMELINE_FOLLOW_REARM_THRESHOLD_PX,
-    type TimelineListMeasurementState,
     type TimelineScrollMode,
 } from '@/components/chat/lib/scroll/timelineScrollAnchoring';
 import { followScrollBehavior, pinEndAtRest, resolvePageRevealTarget } from '@/components/chat/lib/scroll/followScroll';
@@ -59,29 +58,9 @@ import {
     onRowExpand,
     onTabStep,
 } from '@/components/chat/lib/scroll/timelineScrollIntent';
+import type { TimelineListHandle } from '@/components/chat/lib/scroll/timelineListHandle';
 
-export interface TimelineListHandle {
-    getState: () => TimelineListMeasurementState & {
-        readonly scroll: number;
-        readonly contentLength: number;
-        readonly listen?: (
-            listenerType: 'totalSize',
-            callback: (value: number) => void,
-        ) => () => void;
-    };
-    getScrollableNode: () => HTMLElement | null;
-    readonly rows?: () => readonly unknown[];
-    readonly releaseEnd?: () => void;
-    readonly resumeEnd?: () => void;
-    scrollToEnd: (options?: { animated?: boolean }) => unknown;
-    scrollToOffset: (params: { offset: number; animated?: boolean }) => unknown;
-    scrollToIndex: (params: {
-        index: number;
-        animated?: boolean;
-        viewPosition?: number;
-        viewOffset?: number;
-    }) => unknown;
-}
+export type { TimelineListHandle };
 
 export type LinkedMessageState = 'exists' | 'missing' | 'unknown';
 
