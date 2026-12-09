@@ -441,6 +441,38 @@ describe('TextSelectionMenu render subscriptions', () => {
     containerRef.current = null;
   });
 
+  test('the mobile toolbar offers no Quote, and Comment opens with the selected passage', async () => {
+    const isMobileBefore = useUIStore.getState().isMobile;
+    const host = document.createElement('div');
+    const frame = document.createElement('iframe');
+    host.appendChild(frame);
+    document.body.appendChild(host);
+    containerRef.current = host;
+    const controller = createMobileCommentDraftController();
+    controller.setScope({ runtimeKey: getRuntimeKey(), directory, sessionKey: sessionId });
+    try {
+      useUIStore.setState({ isMobile: true });
+      await render(true, controller);
+      await act(async () => {
+        dispatchFrameSelection(frame, { text: 'picked words', rect: { top: 10, left: 20, width: 80, height: 16 } });
+      });
+
+      const labels = Array.from(document.querySelectorAll('button')).map((button) => button.textContent);
+      expect(labels).toContain('Comment');
+      expect(labels).not.toContain('Quote');
+      expect(document.querySelector('[aria-label="Add to current chat"]')).toBeNull();
+
+      const comment = Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Comment');
+      await act(async () => { comment?.click(); });
+      const state = controller.getState();
+      expect(state.status).toBe('open');
+      if (state.status === 'open') expect(state.quote.markdownText).toContain('picked words');
+    } finally {
+      await act(async () => useUIStore.setState({ isMobile: isMobileBefore }));
+      containerRef.current = null;
+    }
+  });
+
   test('closes when its session is hidden, and stays closed when the session is shown again', async () => {
     const host = document.createElement('div');
     const frame = document.createElement('iframe');
