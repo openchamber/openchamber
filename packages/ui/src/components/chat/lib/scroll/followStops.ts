@@ -1,4 +1,4 @@
-const REPLY_START_GAP_PX = 16;
+import { REPLY_START_GAP_PX } from './scrollGaps';
 
 interface FollowStop {
     readonly element: HTMLElement;

@@ -132,6 +132,7 @@ export const useTranscriptList = ({
             listRef.current = {
                 getState: () => built.getState(),
                 getScrollableNode: () => scroller,
+                nodeForKey: (key) => built.nodeForKey(key),
                 rows: () => rowsRef.current.rows,
                 resumeEnd: () => {
                     releasedAheadRef.current = false;

@@ -7,7 +7,10 @@ import {
     type MessageViewportAnchor,
     type ViewportAnchorAlignment,
 } from '../lib/scroll/messageViewportAnchor';
-import type { MessageListHandle } from './types';
+import { MESSAGE_JUMP_GAP_PX, REPLY_START_GAP_PX } from '../lib/scroll/scrollGaps';
+import { findReplyStartRows, type ReplyStartRow } from '../lib/turns/replyStarts';
+import { findReplyProseElement } from '../message/replyProse';
+import type { MessageListHandle, RenderRow } from './types';
 import type { UnreadReplyRow } from '../lib/turns/unreadReply';
 import type { useTimelineRowIndexes } from './useTimelineRowIndexes';
 import { useNavigationSettle } from './useNavigationSettle';
@@ -24,7 +27,7 @@ export const useMessageListHandle = (
     }: {
         sessionKey: string;
         listRef: React.RefObject<TimelineListHandle | null>;
-        rows: readonly unknown[];
+        rows: readonly RenderRow[];
         indexes: ReturnType<typeof useTimelineRowIndexes>;
         expandTurnActivity: (turnId: string) => boolean;
         unreadReply: UnreadReplyRow | null;
@@ -86,7 +89,21 @@ export const useMessageListHandle = (
         return true;
     }, [listRef, rows.length]);
 
-    const { cancelNavigationRef, settleNavigationTarget } = useNavigationSettle(sessionKey, resolveScrollContainer);
+    const { cancelNavigationRef, settleNavigationTarget } = useNavigationSettle(sessionKey, resolveScrollContainer, listRef);
+
+    const replyStarts = React.useMemo(() => findReplyStartRows(rows), [rows]);
+
+    const rowNode = React.useCallback((key: string): HTMLElement | null => {
+        const list = listRef.current;
+        if (list?.nodeForKey) return list.nodeForKey(key);
+        return list?.getScrollableNode()?.querySelector<HTMLElement>(`[data-list-row="${CSS.escape(key)}"]`) ?? null;
+    }, [listRef]);
+
+    const replyStartInset = React.useCallback((start: ReplyStartRow): number => {
+        const header = start.headKey ? rowNode(start.headKey)?.querySelector<HTMLElement>('[data-turn-sticky-header]') : null;
+        const height = header?.getBoundingClientRect().height ?? 0;
+        return height > 0 ? height + REPLY_START_GAP_PX : MESSAGE_JUMP_GAP_PX;
+    }, [rowNode]);
 
     const scrollMessageElementIntoView = React.useCallback((messageId: string, behavior: ScrollBehavior = 'auto') => {
         const container = resolveScrollContainer();
@@ -100,8 +117,7 @@ export const useMessageListHandle = (
 
         const containerRect = container.getBoundingClientRect();
         const messageRect = messageElement.getBoundingClientRect();
-        const offset = 50;
-        const top = messageRect.top - containerRect.top + container.scrollTop - offset;
+        const top = messageRect.top - containerRect.top + container.scrollTop - MESSAGE_JUMP_GAP_PX;
         container.scrollTo({ top, behavior });
         return true;
     }, [findMessageElement, resolveScrollContainer]);
@@ -155,14 +171,14 @@ export const useMessageListHandle = (
                 const turnElement = findTurnElement();
                 if (turnElement) {
                     turnElement.scrollIntoView({ behavior, block: 'start' });
-                    if (behavior !== 'smooth') settleNavigationTarget(findTurnElement, 0);
+                    if (behavior !== 'smooth') settleNavigationTarget(findTurnElement, () => 0);
                     return true;
                 }
 
                 if (!scrollHistoryIndexIntoView(index)) {
                     return false;
                 }
-                if (behavior !== 'smooth') settleNavigationTarget(findTurnElement, 0);
+                if (behavior !== 'smooth') settleNavigationTarget(findTurnElement, () => 0);
                 return true;
             },
 
@@ -178,13 +194,68 @@ export const useMessageListHandle = (
                 const didScroll = scrollMessageElementIntoView(messageId, behavior)
                     || scrollHistoryIndexIntoView(index);
                 if (didScroll && behavior !== 'smooth') {
-                    settleNavigationTarget(() => findMessageElement(messageId), 50);
+                    settleNavigationTarget(() => findMessageElement(messageId), () => MESSAGE_JUMP_GAP_PX);
                 }
                 return didScroll;
             },
 
+            findPreviousReplyStart: () => {
+                const container = resolveScrollContainer();
+                if (!container || replyStarts.length === 0) return null;
+                const containerRect = container.getBoundingClientRect();
+                const rowTop = (start: ReplyStartRow) => rowNode(start.rowKey)?.getBoundingClientRect().top;
+                let low = 0;
+                let high = replyStarts.length - 1;
+                let last = -1;
+                while (low <= high) {
+                    const middle = (low + high) >> 1;
+                    const top = rowTop(replyStarts[middle]);
+                    if (top !== undefined && top < containerRect.bottom) {
+                        last = middle;
+                        low = middle + 1;
+                    } else {
+                        high = middle - 1;
+                    }
+                }
+                for (let position = last; position >= 0; position -= 1) {
+                    const start = replyStarts[position];
+                    const node = rowNode(start.rowKey);
+                    if (!node) continue;
+                    const built = node.parentElement?.hasAttribute('data-row-built') ?? true;
+                    const prose = built ? findReplyProseElement(node) : null;
+                    if (built && !prose) continue;
+                    const top = (prose ?? node).getBoundingClientRect().top;
+                    if (top - containerRect.top < replyStartInset(start) - 1) return start.messageId;
+                }
+                return null;
+            },
+
+            scrollToReplyStart: (messageId: string) => {
+                cancelNavigationRef.current?.();
+                const container = resolveScrollContainer();
+                const start = replyStarts.find((candidate) => candidate.messageId === messageId);
+                if (!container || !start) return false;
+                const findProse = () => {
+                    const node = rowNode(start.rowKey);
+                    return node ? findReplyProseElement(node) : null;
+                };
+                const readInset = () => replyStartInset(start);
+                let prose = findProse();
+                if (!prose) {
+                    const index = rowIndexByKey.get(start.rowKey);
+                    if (index === undefined || !scrollHistoryIndexIntoView(index)) return false;
+                    prose = findProse();
+                }
+                if (prose) {
+                    const top = prose.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop - readInset();
+                    container.scrollTo({ top: Math.max(0, top), behavior: 'auto' });
+                }
+                settleNavigationTarget(findProse, readInset, { rearmOnMeasurement: true });
+                return true;
+            },
+
             holdViewportAnchor: (anchor) => {
-                settleNavigationTarget(() => findAnchorElement(anchor), anchor.offsetTop);
+                settleNavigationTarget(() => findAnchorElement(anchor), () => anchor.offsetTop);
             },
 
             isHistoryVirtualized: () => true,
@@ -229,5 +300,5 @@ export const useMessageListHandle = (
         return () => {
             if (objectRef.current === handle) objectRef.current = null;
         };
-    }, [alignViewportAnchor, cancelNavigationRef, findAnchorElement, findMessageElement, listRef, messageIndexMap, resolveScrollContainer, revealFoldedMessage, rowIndexByKey, scrollHistoryIndexIntoView, scrollMessageElementIntoView, settleNavigationTarget, turnIndexMap, unreadReply, ref]);
+    }, [alignViewportAnchor, cancelNavigationRef, findAnchorElement, findMessageElement, listRef, messageIndexMap, replyStartInset, replyStarts, resolveScrollContainer, revealFoldedMessage, rowIndexByKey, rowNode, scrollHistoryIndexIntoView, scrollMessageElementIntoView, settleNavigationTarget, turnIndexMap, unreadReply, ref]);
 };
