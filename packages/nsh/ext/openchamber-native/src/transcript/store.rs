@@ -285,6 +285,14 @@ impl Store {
             self.messages[at] = message;
             return changed;
         }
+        let mut orphans: Vec<String> = self
+            .parts
+            .values()
+            .filter(|entry| entry.part.message_id == message.id && !message.parts.contains(&entry.part.id))
+            .map(|entry| entry.part.id.clone())
+            .collect();
+        orphans.sort();
+        message.parts.extend(orphans);
         self.index.insert(message.id.clone(), self.messages.len());
         self.messages.push(message);
         true
@@ -364,12 +372,16 @@ impl Store {
                 }
                 Event::PartsReplaced { message_id, parts } => {
                     if let Some(&at) = self.index.get(&message_id) {
+                        let kept: Vec<String> = parts.iter().map(|part| part.id.clone()).collect();
                         for id in std::mem::take(&mut self.messages[at].parts) {
-                            self.parts.remove(&id);
+                            if !kept.contains(&id) {
+                                self.parts.remove(&id);
+                            }
                         }
                         for part in parts {
                             self.insert_part(part);
                         }
+                        self.messages[at].parts = kept;
                         if !touched_messages.contains(&message_id) {
                             touched_messages.push(message_id);
                         }
@@ -429,12 +441,12 @@ impl Store {
                 }
             }
         }
-        for id in touched_messages {
-            if let Some(&at) = self.index.get(&id) {
-                let message = self.shell_of_message(&self.messages[at]);
-                changes.insert(0, TranscriptChange { kind: "message".into(), message: Some(message), ..Default::default() });
-            }
-        }
+        let messages: Vec<TranscriptChange> = touched_messages
+            .iter()
+            .filter_map(|id| self.index.get(id))
+            .map(|&at| TranscriptChange { kind: "message".into(), message: Some(self.shell_of_message(&self.messages[at])), ..Default::default() })
+            .collect();
+        changes.splice(0..0, messages);
         if changes.is_empty() {
             return;
         }
@@ -582,6 +594,49 @@ mod tests {
         assert_eq!(signals.text.get_untracked().as_ref(), "Hello");
         assert_eq!(signals.revision.get_untracked(), 0);
         assert_eq!(store.messages()[1].parts[0].kind.as_ref(), "text");
+    }
+
+    fn text_part(id: &str, message: &str, text: &str) -> Part {
+        crate::transcript::model::part_from_json(&json!({ "id": id, "messageID": message, "type": "text", "text": text })).unwrap()
+    }
+
+    fn assistant(id: &str) -> Message {
+        crate::transcript::model::message_from_json(&json!({ "id": id, "role": "assistant", "time": { "created": 3 } })).unwrap()
+    }
+
+    #[test]
+    fn a_part_before_its_message_joins_it() {
+        let mut store = Store::default();
+        store.open(&history()).unwrap();
+        store.apply(vec![Event::PartUpdated(text_part("prt_9", "msg_9", "early")), Event::MessageUpdated(assistant("msg_9"))]);
+        assert_eq!(store.messages()[2].parts.len(), 1);
+    }
+
+    #[test]
+    fn replaced_parts_keep_their_signals() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let mut store = Store::default();
+        store.open(&history()).unwrap();
+        let owner = store.owner();
+        let part = store.parts.get_mut("prt_2").unwrap();
+        part.signals = Some(owner.run(|| PartSignals { text: signal(SharedString::from("")), live: signal(false), revision: signal(0_u32) }));
+        let signals = part.signals.unwrap();
+        store.apply(vec![Event::PartsReplaced { message_id: "msg_2".into(), parts: vec![text_part("prt_2", "msg_2", "NEW")] }]);
+        for write in store.take_writes() {
+            write();
+        }
+        assert_eq!(signals.text.get_untracked().as_ref(), "NEW");
+    }
+
+    #[test]
+    fn new_messages_are_reported_in_order() {
+        let mut store = Store::default();
+        store.open(&history()).unwrap();
+        let user = crate::transcript::model::message_from_json(&json!({ "id": "msg_7", "role": "user", "time": { "created": 7 } })).unwrap();
+        store.apply(vec![Event::MessageUpdated(user), Event::MessageUpdated(assistant("msg_8"))]);
+        let ids: Vec<String> = store.messages().iter().map(|m| m.id.to_string()).collect();
+        assert_eq!(&ids[2..], ["msg_7", "msg_8"]);
     }
 
     #[test]

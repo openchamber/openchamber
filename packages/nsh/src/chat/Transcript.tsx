@@ -43,7 +43,7 @@ export function Transcript(props: { store: TranscriptStore }) {
         if (last !== null) travelled += Math.abs(y - last);
         last = y;
         const now = Date.now();
-        if (now - logged >= 1000) {
+        if (now - logged >= 250) {
           logged = now;
           Perf.log(`scroll ${Math.round(travelled)} ${Math.round(y)}`);
         }

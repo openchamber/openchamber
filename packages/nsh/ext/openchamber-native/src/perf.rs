@@ -11,7 +11,7 @@ use nsh_core::prelude::*;
 /// What a perf run asks the app to do.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct PerfFlags {
-    /// Log the distance the transcript scrolls, about once a second
+    /// Log the distance the transcript scrolls, at most every 250 ms
     /// (`OPENCHAMBER_NSH_SCROLL_LOG=1`).
     pub scroll_log: bool,
     /// Send the recorded prompt this many milliseconds after the window

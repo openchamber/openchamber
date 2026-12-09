@@ -348,7 +348,7 @@ pub fn event_from_json(event: &Value) -> Option<Event> {
             let kind = status.get("type").and_then(Value::as_str).or_else(|| status.as_str()).unwrap_or("idle");
             Event::Busy(kind != "idle")
         }
-        "session.idle" => Event::Busy(false),
+        "session.idle" | "session.error" => Event::Busy(false),
         _ => return None,
     })
 }
