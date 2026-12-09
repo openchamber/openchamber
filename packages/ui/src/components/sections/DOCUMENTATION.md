@@ -812,10 +812,20 @@ sentence. `trackerSettings.i18n.test.ts` holds every key these files name to
 the English dictionary. A written-off account
 arrives as `connected: false` with the account in `accounts` (`status:
 'invalid'`): the card shows the attention line, the server it was on, the
-connect form again and Disconnect, which removes it and frees the server. The
-card's description names the extension; its title is the tracker's label. Hosted and Capacitor mobile show
-no extension-account cards, as for channels: accounts are connected from web
-or desktop, and the phone shows the tracker's items once they are.
+connect form again and Disconnect, which removes it and frees the server. A
+tracker whose extension signs in itself (`tracker.login` on the catalog row)
+reads its status again each time the card mounts, because the sign-in happens
+in the extension and nothing tells the app. It shows the manifest's hint once
+an answer reports no account and no card account is listed (a card account
+pins the server, so signing in to the extension would not help), the status
+read's error instead of the hint when the read failed, both above any connect
+forms it also declares, and the service's account (`method: 'service'`)
+without Disconnect: that sign-in ends in the extension, so Disconnect appears
+only for accounts the card connected. The
+card's description names the extension; its title is the tracker's label. The
+same card is used by the web, desktop, hosted mobile and Capacitor Integrations
+pages (`GuestIntegrationsSection`); only VS Code, which has no tracker runtime,
+leaves it out.
 
 ### Why the extension tracker card sits under Extension accounts
 

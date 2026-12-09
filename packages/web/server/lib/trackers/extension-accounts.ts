@@ -47,6 +47,7 @@ const clientSchema = z.object({
 }).strict();
 
 const sessionRecordSchema = z.object({
+  instance: text(2_048).nullable().optional(),
   identifier: text(128),
   sessionOrigin: text(2_048).nullable(),
   started: z.boolean(),
@@ -120,6 +121,11 @@ const publicViewOf = (tracker: StoredTracker | null) => {
 };
 
 const sameTarget = (a: TrackerOAuthTarget, b: TrackerOAuthTarget) => Boolean(a && b) && a.authorizeUrl === b.authorizeUrl && a.tokenUrl === b.tokenUrl;
+
+const moveServer = (tracker: StoredTracker, instance: string) => {
+  if (tracker.instance !== null && tracker.instance !== instance) delete tracker.mapping;
+  tracker.instance = instance;
+};
 
 const clearIfEmpty = (tracker: StoredTracker) => {
   if (tracker.accounts.length > 0) return;
@@ -223,7 +229,7 @@ export const createTrackerAccounts = ({ persistPath, now = Date.now, fsImpl = fs
       };
       if (account.name) stored.name = account.name;
       if (account.avatarUrl) stored.avatarUrl = account.avatarUrl;
-      tracker.instance = instance;
+      moveServer(tracker, instance);
       tracker.accounts = [...tracker.accounts.filter((candidate) => candidate.id !== account.id), stored];
       tracker.activeAccountId = account.id;
       return { result: publicViewOf(tracker) };
@@ -238,7 +244,7 @@ export const createTrackerAccounts = ({ persistPath, now = Date.now, fsImpl = fs
       const client: StoredClient = { id: clientId, target: { ...target } };
       if (clientSecret) client.secret = clientSecret;
       else if (previous?.secret && previous.id === clientId && sameTarget(previous.target, target)) client.secret = previous.secret;
-      tracker.instance = instance;
+      moveServer(tracker, instance);
       tracker.client = client;
       return { result: publicViewOf(tracker) };
     }),
@@ -256,7 +262,7 @@ export const createTrackerAccounts = ({ persistPath, now = Date.now, fsImpl = fs
       return { result: true };
     }),
 
-    removeAccount: (providerId: string, accountId: string) => {
+    removeAccount: (providerId: string, accountId: string, { keepServer = false }: { keepServer?: boolean } = {}) => {
       pendingConnections.delete(providerId);
       return mutate((store) => {
         const tracker = store.trackers[providerId];
@@ -265,10 +271,20 @@ export const createTrackerAccounts = ({ persistPath, now = Date.now, fsImpl = fs
         if (tracker.activeAccountId === accountId) {
           tracker.activeAccountId = tracker.accounts.find((candidate) => candidate.status === 'valid')?.id ?? null;
         }
-        clearIfEmpty(tracker);
+        if (!keepServer) clearIfEmpty(tracker);
         return { result: true };
       });
     },
+
+    pinServer: (providerId: string, instance: string) => mutate((store) => {
+      const tracker = store.trackers[providerId];
+      if (tracker?.instance === instance) return { wrote: false, result: { instance, changed: false } };
+      if (tracker && tracker.accounts.length > 0) return { wrote: false, result: { instance: tracker.instance, changed: false } };
+      const next = trackerIn(store, providerId);
+      if (next.instance !== null) delete next.client;
+      moveServer(next, instance);
+      return { result: { instance, changed: true } };
+    }),
 
     markInvalid: (providerId: string, accountId: string, reason: string, expectedRevision?: string) => mutate((store) => {
       const tracker = store.trackers[providerId];
@@ -309,13 +325,15 @@ export const createTrackerAccounts = ({ persistPath, now = Date.now, fsImpl = fs
     }),
 
     sessionRecord: async (providerId: string, sessionId: string) => (await readStore()).trackers[providerId]?.sessions?.[sessionId] ?? null,
-    writeSessionRecord: (providerId: string, sessionId: string, record: SessionRecord) => mutate<SessionRecord | false>((store) => {
+    writeSessionRecord: (providerId: string, sessionId: string, record: SessionRecord & { instance: string | null }) => mutate<SessionRecord | false>((store) => {
       const tracker = store.trackers[providerId];
       if (!tracker) return { wrote: false, result: false };
       const previous = tracker.sessions?.[sessionId] ?? null;
+      if (previous && previous.instance !== record.instance) return { wrote: false, result: false };
       const sessions = { ...(tracker.sessions ?? {}) };
       delete sessions[sessionId];
       sessions[sessionId] = {
+        instance: record.instance,
         identifier: record.identifier,
         sessionOrigin: record.sessionOrigin,
         started: previous?.started === true || record.started === true,

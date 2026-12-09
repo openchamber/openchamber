@@ -6,7 +6,7 @@ This module owns the short-lived shared answers for provider reads on the source
 
 The prefixes are built from the two registries: `/api/source-control/<id>` per source-control provider, `/api/tracker/<id>` per tracker, plus the legacy `/api/linear` alias, which is the same provider as `/api/tracker/linear`.
 
-`createProviderReadCache({ sourceControlProviderIds, trackerIds, now, onChange, onItemRefresh })` returns `{ middleware, clear }`. `sourceControlProviderIds` defaults to the registered source-control ids. `trackerIds` is a list, or a function answering the list as it is now, for a registry that changes while the server runs. `onChange(provider)` reports that a provider's answers were forgotten after a change or a refresh without a scope, so the live state the server follows is read again. `onItemRefresh(provider, item)` reports the one item a scoped refresh named.
+`createProviderReadCache({ sourceControlProviderIds, trackerIds, now, onChange, onItemRefresh })` returns `{ middleware, clear }`. `sourceControlProviderIds` defaults to the registered source-control ids. `trackerIds` is a list, a function answering the list as it is now, or the tracker registry itself (`{ list, uncached }`), for a registry that changes while the server runs. A tracker the registry marks `uncached(id)` has its reads always reach the route, neither kept nor joined: an extension tracker whose own service holds the sign-in, which can change account or server without a host route that would clear the cache. `onChange(provider)` reports that a provider's answers were forgotten after a change or a refresh without a scope, so the live state the server follows is read again. `onItemRefresh(provider, item)` reports the one item a scoped refresh named.
 
 ## Invariants
 

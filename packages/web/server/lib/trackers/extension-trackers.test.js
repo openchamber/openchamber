@@ -83,6 +83,12 @@ describe('extension trackers follow the catalog', () => {
     expect(h.emitChanged).toHaveBeenCalledTimes(2);
     expect(h.sessionStatus.forget).toHaveBeenCalledWith('ext-youtrack');
     expect(h.revokeGuest).not.toHaveBeenCalled();
+    expect(h.registry.uncached('ext-youtrack')).toBe(false);
+
+    // A tracker its own service signs in is marked so its reads are never shared from the cache.
+    h.state.catalog = [guestRow({ version: '1.2.0', tracker: { ...contribution, auth: { ...contribution.auth, login: { kind: 'service', hint: 'Sign in in the panel' } } } })];
+    await h.trackers.reconcile();
+    expect(h.registry.uncached('ext-youtrack')).toBe(true);
   });
 
   it('a replacement keeps what the old adapter started: a connect in flight still commits', async () => {

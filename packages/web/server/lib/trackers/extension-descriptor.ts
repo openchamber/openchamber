@@ -70,7 +70,7 @@ export function buildExtensionTrackerDescriptor({ guestId, contribution, instanc
   if (contribution?.wire !== 1) fail('unsupported wire version');
   const { label, capabilities, stateFilters, identifier, urls, auth } = contribution;
   if (!IDENTIFIER_GROUPS[identifier]) fail(`unknown identifier shape: ${String(identifier)}`);
-  if (!auth?.token && !auth?.oauth) fail('the tracker declares no way to sign in');
+  if (!auth?.token && !auth?.oauth && !auth?.login) fail('the tracker declares no way to sign in');
   const templates = urls?.item;
   if (!Array.isArray(templates) || templates.length === 0 || templates.length > TEMPLATES_MAX) fail('link templates are invalid');
 

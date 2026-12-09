@@ -97,7 +97,7 @@ export function createExtensionTrackers({
         now,
         warn,
       });
-      registry.attachExtension({ descriptor, load: async () => adapter });
+      registry.attachExtension({ descriptor, load: async () => adapter, uncached: Boolean(guest.tracker.auth.login) });
       registered.set(id, { descriptorKey, key, descriptor, adapter, guestId: guest.id });
       changed = true;
     }

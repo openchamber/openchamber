@@ -5,6 +5,8 @@ import type { TrackerCapabilities } from './tracker-capabilities.ts';
 export type { TrackerCapabilities } from './tracker-capabilities.ts';
 import type { ParseManifestErrorCode } from './parse-errors.ts';
 export type { ParseManifestErrorCode } from './parse-errors.ts';
+import type { TrackerAuth } from './tracker-auth.ts';
+export type { TrackerAuth, TrackerOAuth, TrackerTokenAuth } from './tracker-auth.ts';
 import type { FileEditorContribution } from './file-editor.ts';
 import { GUEST_STATUS_SOURCE_INTERVAL_DEFAULT, type StatusSectionSource } from './status-view.ts';
 import type { PublicSessionEvents, SessionEventsContribution } from './session-events.ts';
@@ -360,25 +362,11 @@ export const TRACKER_STATE_FILTERS_MAX = 16;
 export const TRACKER_IDENTIFIER_KINDS = ['key-number', 'number', 'short-code'] as const;
 export type TrackerIdentifierKind = (typeof TRACKER_IDENTIFIER_KINDS)[number];
 
-export type TrackerTokenAuth = {
-  header: 'authorization' | 'private-token';
-  scheme: 'bearer' | 'token' | 'basic' | 'none';
-  username?: boolean;
-  scopes?: string[];
-  createPath?: string;
-};
-
-export type TrackerOAuth = {
-  authorizeUrl: string;
-  tokenUrl: string;
-  scopes?: string[];
-};
-
 export type TrackerContribution = {
   wire: 1;
   label: string;
   instances: { kind: 'fixed'; origin: string } | { kind: 'user'; label: string; placeholder?: string };
-  auth: { token?: TrackerTokenAuth; oauth?: TrackerOAuth };
+  auth: TrackerAuth;
   capabilities: TrackerCapabilities;
   stateFilters: string[];
   identifier: TrackerIdentifierKind;
@@ -391,6 +379,7 @@ export type PublicTracker = {
   authMethods: Array<'oauth' | 'token'>;
   token?: { scheme: 'bearer' | 'token' | 'basic' | 'none'; username: boolean; scopes: string[]; createPath?: string };
   oauth?: { scopes: string[] };
+  login?: { hint: string };
 };
 
 export const toPublicTracker = (contribution: TrackerContribution): PublicTracker => {
@@ -411,6 +400,7 @@ export const toPublicTracker = (contribution: TrackerContribution): PublicTracke
     if (contribution.auth.token.createPath) view.token.createPath = contribution.auth.token.createPath;
   }
   if (contribution.auth.oauth) view.oauth = { scopes: [...(contribution.auth.oauth.scopes ?? [])] };
+  if (contribution.auth.login) view.login = { hint: contribution.auth.login.hint };
   return view;
 };
 
