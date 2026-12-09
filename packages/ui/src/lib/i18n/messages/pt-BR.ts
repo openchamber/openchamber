@@ -2570,6 +2570,8 @@ export const dict: Record<I18nKey, string> = {
   "chat.promptNavigator.aria": "Navegação de prompts",
   "chat.promptNavigator.currentPrompt": "Prompt atual",
   "chat.promptNavigator.loadMore": "Carregar mais prompts",
+  "chat.promptNavigator.searchPlaceholder": "Buscar prompts...",
+  "chat.promptNavigator.emptySearch": "Nenhum prompt correspondente",
   "chat.timeline.relative.justNow": "agora mesmo",
   "chat.timeline.relative.minutesAgo": "há {count}m",
   "chat.timeline.relative.hoursAgo": "há {count}h",
