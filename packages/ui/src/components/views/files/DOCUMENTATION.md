@@ -117,6 +117,15 @@ look like a new file on every poll and never reload after an external write
 (`fileStatSnapshotForRequestedPath`). Pruning stale open paths
 (`removeUnselectedOpenPath`) never removes the path on screen.
 
+Saving the open file from the text editor never reloads it. The watch reports the save's own
+write, and the check it starts skips a file with unsaved changes, so the save
+records the written file's size and time before it marks the file saved; a
+check that answers after that sees no change. Recording them afterwards in the
+background saves one round trip but leaves a gap where a check compares the new
+file with the old stat: above 200 KB the check compares only size and time, so
+the file was read again and the editor remounted, lost focus and dropped the
+keys typed meanwhile, on every autosave where the watch answered first.
+
 A pending line jump (`pendingFileNavigationStep`) selects its file only until
 that file has been on screen. If the user then switches tabs while it loads,
 the jump leaves the other tab alone and runs when its file is selected again.
