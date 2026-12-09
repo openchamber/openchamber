@@ -228,17 +228,17 @@ test('only an active top-level challenge can be answered, and starting another n
 
 test('the default HTTPS port is 443 and may be explicit', () => {
   const { auth, host, page } = setup();
-  assert.equal(certificateError(auth.app, page, { url: 'https://router.test/' }), false);
+  assert.equal(certificateError(auth.app, page, { url: 'https://192.0.2.1/' }), false);
   const { requestId, site: requestedSite } = host.sent[0].payload.detail;
-  assert.equal(requestedSite, 'router.test:443');
+  assert.equal(requestedSite, '192.0.2.1:443');
   assert.equal(auth.respondToCertificate(host, { requestId, trust: true }), true);
-  assert.equal(certificateError(auth.app, page, { url: 'https://router.test:443/new-page' }), true);
-  assert.equal(certificateError(auth.app, page, { url: 'https://router.test:444/' }), false);
+  assert.equal(certificateError(auth.app, page, { url: 'https://192.0.2.1:443/new-page' }), true);
+  assert.equal(certificateError(auth.app, page, { url: 'https://192.0.2.1:444/' }), false);
 });
 
-test('only IP literals and the listed local names can prompt or receive trust', () => {
+test('only IP literals can prompt or receive trust, every DNS name fails closed', () => {
   const { auth, host, page } = setup();
-  for (const hostname of ['192.0.2.1', '[2001:db8::1]', 'router', 'localhost', 'r.localhost', 'r.local', 'r.home.arpa', 'r.internal', 'r.lan', 'r.test', 'RouteR.HoMe.ArPa.']) {
+  for (const hostname of ['192.0.2.1', '192.168.1.1', '[2001:db8::1]', '[fd00::1]']) {
     const url = `https://${hostname}:4747/`;
     const count = host.sent.length;
     assert.equal(certificateError(auth.app, page, { url, error: nameInvalid }), false, hostname);
@@ -248,12 +248,26 @@ test('only IP literals and the listed local names can prompt or receive trust', 
     assert.equal(certificateError(auth.app, page, { url, error: nameInvalid }), true, hostname);
   }
   const count = host.sent.length;
-  for (const hostname of ['github.com', 'example.dev', '192.168.0.1.nip.io', 'GITHUB.COM.', 'router.local.example.com', 'notlocal.com']) {
+  for (const hostname of [
+    'router.lan', 'nas.local', 'host.home.arpa', 'printer', 'r.localhost', 'r.internal', 'r.test', 'RouteR.HoMe.ArPa.',
+    'github.com', 'example.dev', '192.168.0.1.nip.io', 'GITHUB.COM.', 'router.local.example.com', 'notlocal.com',
+  ]) {
     for (const error of [authorityInvalid, nameInvalid, dateInvalid]) {
       assert.equal(certificateError(auth.app, page, { url: `https://${hostname}:4747/`, error }), false, hostname);
       assert.equal(host.sent.length, count, hostname);
     }
   }
+  // loopback keeps its own rule (an untrusted issuer loads), but its other errors get no prompt either
+  for (const error of [nameInvalid, dateInvalid]) {
+    assert.equal(certificateError(auth.app, page, { url: 'https://localhost:4747/', error }), false, error);
+  }
+  for (const url of ['https://router.lan/', 'https://printer/']) {
+    assert.equal(certificateError(auth.app, page, { url }), false, url);
+    assert.equal(host.sent.length, count, url);
+  }
+  assert.equal(certificateError(auth.app, page, { url: 'https://192.168.1.1/' }), false);
+  assert.equal(certificateError(auth.app, page, { url: 'https://[fd00::1]/' }), false);
+  assert.equal(host.sent.length, count + 2);
 });
 
 test('no panel partition inherits another panel partition’s trust', () => {
@@ -287,7 +301,7 @@ test('the latest certificate request wins in one tab and a second tab keeps its 
   const { auth, host, page } = setup();
   const secondTab = fakePage(host, panelSession, 8);
   certificateError(auth.app, page);
-  certificateError(auth.app, secondTab, { url: 'https://other.test/' });
+  certificateError(auth.app, secondTab, { url: 'https://192.0.2.9/' });
   certificateError(auth.app, page, { cert: differentCertificate });
   const [stale, independent, latest] = host.sent.map(({ payload }) => payload.detail.requestId);
   assert.equal(auth.respondToCertificate(host, { requestId: stale, trust: true }), false);

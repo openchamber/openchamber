@@ -40,13 +40,9 @@ const OVERRIDABLE_CERTIFICATE_ERRORS = new Set([
   'net::ERR_CERT_COMMON_NAME_INVALID',
   'net::ERR_CERT_DATE_INVALID',
 ]);
-const LOCAL_HOST_SUFFIXES = ['.localhost', '.local', '.home.arpa', '.internal', '.lan', '.test'];
 
-const isCertificateExceptionHost = (hostname) => {
-  const host = hostname.toLowerCase().replace(/\.$/, '');
-  const address = host.startsWith('[') ? host.slice(1, -1) : host;
-  return Boolean(host) && (isIP(address) !== 0 || !host.includes('.') || LOCAL_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix)));
-};
+// Only IP literals can be trusted: Electron does not say whether a DNS name enforces HSTS, which an exception would bypass, and HSTS never applies to an IP literal (RFC 6797 section 8.1.1).
+const isCertificateExceptionHost = (hostname) => isIP(hostname.startsWith('[') ? hostname.slice(1, -1) : hostname) !== 0;
 
 export const browserPanelCertificateException = ({ url, error, fingerprint }) => {
   if (!OVERRIDABLE_CERTIFICATE_ERRORS.has(error) || !fingerprint) return null;
