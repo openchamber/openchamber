@@ -565,6 +565,12 @@ const noticeCases: { name: string; notice: SessionNotice; icon: string; disclosu
     { name: 'lead handover', notice: { kind: 'lead-handover', title: 'Review', text: 'Wake' }, icon: 'lead', disclosure: false },
     { name: 'single lead answer', notice: { kind: 'lead-answer', answers: [{ question: 'Ready?', answer: 'Yes' }], suggestions: [], text: 'Wake' }, icon: 'survey', disclosure: false },
     { name: 'lead reply with suggestions', notice: { kind: 'lead-answer', answers: [{ question: 'Ready?', answer: 'Yes' }], suggestions: [{ item: 'Ship', accepted: true }, { item: 'Wait', accepted: false }], text: 'Wake' }, icon: 'survey', disclosure: true },
+    { name: 'codemode completed', notice: { kind: 'codemode', jobID: 'cm_1', state: 'completed', exitCode: 0, output: '```text\nAll green\n```', text: 'Wake' }, icon: 'braces', disclosure: true },
+    { name: 'codemode completed non-zero exit', notice: { kind: 'codemode', jobID: 'cm_2', state: 'completed', exitCode: 1, output: '```text\nFailed test\n```', text: 'Wake' }, icon: 'error-warning', disclosure: true },
+    { name: 'codemode failed', notice: { kind: 'codemode', jobID: 'cm_3', state: 'error', output: '```text\nTypeError\n```', text: 'Wake' }, icon: 'error-warning', disclosure: true },
+    { name: 'codemode stopped', notice: { kind: 'codemode', jobID: 'cm_4', state: 'cancelled', output: '```text\nInterrupted\n```', text: 'Wake' }, icon: 'close-circle', disclosure: true },
+    { name: 'codemode shell result with signal, killed reason and full output path', notice: { kind: 'codemode', jobID: 'cm_6', state: 'completed', signal: 'SIGKILL', output: '', shell: { output: 'partial', killed: 'timeout', fullOutputPath: '/tmp/out.log' }, text: 'Wake' }, icon: 'error-warning', disclosure: true },
+    { name: 'codemode empty', notice: { kind: 'codemode', jobID: 'cm_5', state: 'completed', output: '', text: 'Wake' }, icon: 'braces', disclosure: false },
 ];
 
 for (const { name, notice, icon, disclosure } of noticeCases) {

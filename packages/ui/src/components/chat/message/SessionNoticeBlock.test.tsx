@@ -10,7 +10,8 @@ mock.module('@/hooks/useEffectiveDirectory', () => ({
 
 import { ChatSurfaceProvider } from '@/components/chat/ChatSurfaceContext';
 import { I18nProvider } from '@/lib/i18n';
-import type { PageAnswerNotice, PullRequestNotice } from '@/lib/opencode/session-notices';
+import { useI18nStore } from '@/lib/i18n/store';
+import type { CodemodeNotice, PageAnswerNotice, PullRequestNotice } from '@/lib/opencode/session-notices';
 import { SessionNoticeBlock } from './SessionNoticeBlock';
 
 const url = 'https://github.com/acme/app/pull/7';
@@ -157,5 +158,117 @@ describe('SessionNoticeBlock: the answer to a page shown with answerLater', () =
     await render({ kind: 'page-answer', title: 'Schema', outcome: 'declined', summary: '', details: '', text: envelope });
     expect(host.textContent).toContain('You declined Schema');
     expect(host.querySelector('[aria-expanded]')).toBeNull();
+  });
+});
+
+describe('SessionNoticeBlock: a background Code Mode script result', () => {
+  const globalNames = ['window', 'document', 'HTMLElement', 'Element', 'Node', 'IS_REACT_ACT_ENVIRONMENT'];
+  let windowInstance: Window;
+  let globalDescriptors: Map<string, PropertyDescriptor | undefined>;
+  let host: HTMLDivElement;
+  let root: Root;
+
+  const render = async (notice: CodemodeNotice) => {
+    await act(async () => root.render(
+      <I18nProvider>
+        <SessionNoticeBlock notice={notice} blockId="notice:cm_1" />
+      </I18nProvider>,
+    ));
+  };
+
+  beforeEach(() => {
+    windowInstance = new Window();
+    globalDescriptors = new Map(globalNames.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+    Object.assign(globalThis, {
+      window: windowInstance,
+      document: windowInstance.document,
+      HTMLElement: windowInstance.HTMLElement,
+      Element: windowInstance.Element,
+      Node: windowInstance.Node,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+  });
+
+  afterEach(async () => {
+    try {
+      await act(async () => root.unmount());
+    } finally {
+      windowInstance.close();
+      for (const [name, descriptor] of globalDescriptors) {
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+        else Reflect.deleteProperty(globalThis, name);
+      }
+    }
+  });
+
+  const rawEnvelope = '<background-result kind="codemode" id="cm_1" state="completed">\n{"exitCode":0,"output":"a\\nb"}\n</background-result>';
+
+  test('renders completed, non-zero exit, failed, stopped, and empty script notices with clear status', async () => {
+    await render({ kind: 'codemode', jobID: 'cm_1', state: 'completed', exitCode: 0, output: '```text\nline 1\nline 2\n```', text: rawEnvelope });
+    expect(host.textContent).toContain('Script finished');
+    expect(host.textContent).toContain('line 1 line 2');
+    expect(host.textContent).not.toContain('background-result');
+    expect(host.querySelector('[aria-expanded]')).not.toBeNull();
+
+    await render({ kind: 'codemode', jobID: 'cm_1', state: 'completed', exitCode: 1, output: '```text\nFAIL\n```', text: rawEnvelope });
+    expect(host.textContent).toContain('Script finished (exit 1)');
+    expect(host.querySelector('use[href="#oc-error-warning"]')).not.toBeNull();
+
+    await render({ kind: 'codemode', jobID: 'cm_1', state: 'completed', signal: 'SIGTERM', output: '', shell: { output: 'partial' }, text: rawEnvelope });
+    expect(host.textContent).toContain('Script finished (SIGTERM)');
+    expect(host.querySelector('use[href="#oc-error-warning"]')).not.toBeNull();
+
+    await render({ kind: 'codemode', jobID: 'cm_1', state: 'completed', output: '', shell: { output: '', killed: 'daemon stopped' }, text: rawEnvelope });
+    expect(host.textContent).toContain('Script finished (command interrupted)');
+    expect(host.querySelector('use[href="#oc-error-warning"]')).not.toBeNull();
+
+    await render({ kind: 'codemode', jobID: 'cm_1', state: 'error', output: '```text\nTypeError: boom\n```', text: rawEnvelope });
+    expect(host.textContent).toContain('Script failed');
+    expect(host.querySelector('use[href="#oc-error-warning"]')).not.toBeNull();
+
+    await render({ kind: 'codemode', jobID: 'cm_1', state: 'cancelled', output: '```text\nInterrupted\n```', text: rawEnvelope });
+    expect(host.textContent).toContain('Script stopped');
+    expect(host.querySelector('use[href="#oc-close-circle"]')).not.toBeNull();
+
+    await render({ kind: 'codemode', jobID: 'cm_1', state: 'completed', output: '', text: rawEnvelope });
+    expect(host.textContent).toContain('Script finished');
+    expect(host.querySelector('[aria-expanded]')).toBeNull();
+
+    await render({ kind: 'codemode', jobID: 'cm_1', state: 'completed', exitCode: 0, output: '', shell: { output: '' }, text: rawEnvelope });
+    expect(host.querySelector('[aria-expanded]')).toBeNull();
+  });
+
+  test('labels the signal, killed reason and full output path in the selected language, keeping their values', async () => {
+    const shellNotice: CodemodeNotice = {
+      kind: 'codemode',
+      jobID: 'cm_1',
+      state: 'completed',
+      signal: 'SIGKILL',
+      output: '',
+      shell: { output: 'partial', killed: 'timeout', fullOutputPath: '/tmp/out.log', tail: 'Logs: done' },
+      text: rawEnvelope,
+    };
+    await render(shellNotice);
+    expect(host.textContent).toContain('Signal: SIGKILL');
+    expect(host.textContent).toContain('Killed: timeout');
+    expect(host.textContent).toContain('Full output: /tmp/out.log');
+    expect(host.textContent).toContain('Logs: done');
+
+    const previousLocale = useI18nStore.getState().locale;
+    try {
+      await act(async () => {
+        useI18nStore.getState().setLocale('uk');
+        await import('@/lib/i18n/messages/uk');
+      });
+      expect(host.textContent).toContain('Сигнал: SIGKILL');
+      expect(host.textContent).toContain('Перервано: timeout');
+      expect(host.textContent).toContain('Повний вивід: /tmp/out.log');
+      expect(host.textContent).not.toContain('Full output');
+    } finally {
+      await act(async () => useI18nStore.getState().setLocale(previousLocale));
+    }
   });
 });

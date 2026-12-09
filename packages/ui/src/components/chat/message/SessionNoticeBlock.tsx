@@ -17,10 +17,10 @@ import { ReasoningTimelineBlock } from './parts/ReasoningPart';
 import { SESSION_NOTICE_ROW_TEXT_CLASS as ROW_TEXT_CLASS, sessionNoticeLine } from './sessionNoticePresentation';
 import { NAME_SLOT, readWake, WORKFLOW_REPORT_ICONS } from './wake';
 
-const PlainNoticeLine: React.FC<{ icon: IconName; title: string }> = ({ icon, title }) => (
+const PlainNoticeLine: React.FC<{ icon: IconName; iconClass?: string; title: string }> = ({ icon, iconClass, title }) => (
     <div className="flex w-full min-w-0 items-center gap-1.5 py-1.5 sm:py-1 ps-px pe-2">
         <span className="flex-shrink-0" style={{ color: 'var(--tools-icon)' }}>
-            <Icon name={icon} className="h-3.5 w-3.5" />
+            <Icon name={icon} className={cn('h-3.5 w-3.5', iconClass)} />
         </span>
         <span className={cn(ROW_TEXT_CLASS, 'min-w-0 truncate')} style={{ color: 'var(--tools-description)' }} title={title} dir="auto">
             {title}
@@ -67,7 +67,7 @@ export const SessionNoticeBlock: React.FC<{ notice: SessionNotice; blockId: stri
     const { t } = useI18n();
     const openChatLink = useOpenChatLink(useEffectiveDirectory() ?? '');
     const line = sessionNoticeLine(notice, t, useRepositoryUrlMatcher());
-    if (line.mode === 'plain') return <PlainNoticeLine icon={line.icon} title={line.title} />;
+    if (line.mode === 'plain') return <PlainNoticeLine icon={line.icon} iconClass={line.iconClass} title={line.title} />;
     if (line.mode === 'link') {
         return (
             <a
