@@ -1,6 +1,9 @@
 import express from 'express';
+import { z } from 'zod';
 import { deleteManagedCredential, getManagedCredentialStatus, normalizers, readManagedCredential, writeManagedCredential } from './credentials/providers.js';
 import { importCursorCredential, validateCursorCredential } from './providers/cursor.js';
+import { claimClaudeLimitReset, listClaudeLimitResets } from './providers/claude/limit-reset-claim.js';
+import { claimCodexLimitReset, listCodexLimitResets } from './providers/codex-limit-reset-claim.js';
 import { fetchExeDevUsage } from './providers/exe-dev.js';
 import { aliases as zaiAliases, giftResetTypes as zaiGiftResetTypes, useZaiGiftReset } from './providers/zai.js';
 import { asNonEmptyString } from '../shared/guards.js';
@@ -55,6 +58,14 @@ const hasGiftResetFields = (value: unknown): value is { recordId?: unknown; rese
 
 const isGiftResetType = (value: unknown): value is string =>
   typeof value === 'string' && zaiGiftResetTypes.includes(value);
+
+const limitResetTargetSchema = z.object({
+  kind: z.enum(['session', 'weekly', 'model', 'general']),
+  model: z.string().min(1).max(200).optional(),
+  account: z.string().min(1).max(128),
+});
+
+const limitResetClaimsInFlight = new Set<string>();
 
 const validators: CredentialValidators = {
   'exe-dev': fetchExeDevUsage,
@@ -186,6 +197,52 @@ export function registerQuotaRoutes(app: Application, { getQuotaProviders }: Quo
       }
       console.error('Failed to activate gift reset:', error);
       res.status(502).json({ error: message || 'Failed to activate gift reset' });
+    }
+  });
+
+  app.get('/api/quota/:providerId/limit-resets', async (req, res) => {
+    if (isHubRequest(req) && isEnterpriseMode()) return res.status(403).json({ code: 'enterprise_mode', error: ENTERPRISE_MODE_ERROR });
+    const { providerId } = req.params;
+    if (providerId !== 'claude' && providerId !== 'codex') {
+      return res.status(404).json({ code: 'UNSUPPORTED_PROVIDER', error: 'Unsupported quota provider' });
+    }
+    try {
+      res.json(providerId === 'claude' ? await listClaudeLimitResets() : await listCodexLimitResets());
+    } catch (error) {
+      if (error instanceof QuotaRouteError) return res.status(error.status).json({ code: error.code, error: error.message });
+      console.error('Failed to read limit resets:', error);
+      res.status(502).json({ code: 'RESETS_UNREADABLE', error: 'Failed to read the limit resets' });
+    }
+  });
+
+  app.post('/api/quota/:providerId/limit-reset/use', express.json({ limit: '16kb' }), async (req, res) => {
+    if (isHubRequest(req) && isEnterpriseMode()) return res.status(403).json({ code: 'enterprise_mode', error: ENTERPRISE_MODE_ERROR });
+    const { providerId } = req.params;
+    if (providerId !== 'claude' && providerId !== 'codex') {
+      return res.status(404).json({ code: 'UNSUPPORTED_PROVIDER', error: 'Unsupported quota provider' });
+    }
+    if (!req.is('application/json')) {
+      return res.status(415).json({ code: 'INVALID_REQUEST', error: 'A limit reset request must be JSON' });
+    }
+    const target = limitResetTargetSchema.safeParse(req.body);
+    if (!target.success || (providerId === 'codex' && (target.data.kind !== 'general' || target.data.model !== undefined))) {
+      return res.status(400).json({ code: 'INVALID_REQUEST', error: 'Invalid limit reset request' });
+    }
+    if (limitResetClaimsInFlight.has(providerId)) {
+      return res.status(409).json({ code: 'RESET_REFUSED', error: 'A limit reset is already being used. Wait for it to finish.' });
+    }
+    limitResetClaimsInFlight.add(providerId);
+    try {
+      if (providerId === 'claude') await claimClaudeLimitReset(target.data);
+      else await claimCodexLimitReset(target.data.account);
+      res.json({ success: true });
+    } catch (error) {
+      if (error instanceof QuotaRouteError) return res.status(error.status).json({ code: error.code, error: error.message });
+      const timedOut = error instanceof DOMException && error.name === 'TimeoutError';
+      console.error('Failed to use a limit reset:', error);
+      res.status(502).json({ code: 'RESET_FAILED', error: timedOut ? 'The request timed out before the reset was asked for. No reset was used.' : 'Failed to use the limit reset' });
+    } finally {
+      limitResetClaimsInFlight.delete(providerId);
     }
   });
 }

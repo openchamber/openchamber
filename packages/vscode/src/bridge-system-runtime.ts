@@ -13,6 +13,7 @@ import { OpenCode } from '@opencode/client';
 import { asSessionId, asSessionIdList, asSessionMetadata, asTimestamp, parseJson, type JsonValue, type SessionArchiveOnOpenCode, type SessionMetadataOnOpenCode, type SessionStateStore } from './openchamberSessionState';
 import type { OpenCodeManager } from './opencode';
 import { activateQuotaGiftReset, fetchQuotaForProvider, listConfiguredQuotaProviders, type QuotaGiftResetType } from './quotaProviders';
+import { handleQuotaLimitResetsBridge } from './bridge-quota-limit-resets';
 import { credentialStatus, deleteCredential, importCursorCredential, normalizeCredential, readCredential, validateCredential, writeCredential, type ManagedProvider } from './quotaCredentials';
 import { getSessionActivitySnapshot } from './sessionActivityWatcher';
 import { sessionNotificationSchema } from './sessionNotifications';
@@ -679,6 +680,7 @@ export async function handleSystemBridgeMessage(
       }
     }
 
+    case 'api:quota:limitResets:get': return handleQuotaLimitResetsBridge(id, type, payload);
     case 'api:quota:giftReset:use': {
       // SAFETY: bridge payloads are untrusted JSON from the webview; the cast
       // only reads the expected fields, and activateQuotaGiftReset re-validates

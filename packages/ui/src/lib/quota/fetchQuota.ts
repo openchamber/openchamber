@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { ProviderResult, QuotaProviderId } from '@/types';
+import type { ProviderResult, QuotaProviderId, UsageLimitReset } from '@/types';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 
 const windowSchema = z.object({
@@ -36,6 +36,17 @@ const consoleBudgetsSchema = z.object({
     models: z.array(z.string()),
     inputPriceAtLeast: z.number().nullable(),
   })),
+});
+
+const limitResetListSchema = z.object({
+  limitResets: z.array(z.object({
+    kind: z.enum(['session', 'weekly', 'model', 'general']),
+    model: z.string().optional(),
+    count: z.number().int().positive(),
+    expiresAt: z.number().nullable(),
+    spendable: z.boolean().optional(),
+  })).catch([]),
+  account: z.string().catch(''),
 });
 
 export type QuotaGiftResetType = 'FIVE_HOUR' | 'WEEK';
@@ -134,18 +145,33 @@ export const fetchQuota = async (
   }
 };
 
-export const activateGiftReset = async (
-  providerId: QuotaProviderId,
-  recordId: number,
-  resetType: QuotaGiftResetType,
-  grantType?: string,
-  { signal, timeoutMs = 30_000, machine = null }: { signal?: AbortSignal; timeoutMs?: number; machine?: string | null } = {},
+export class QuotaActionError extends Error {
+  declare status: number;
+  declare code: string | undefined;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = 'QuotaActionError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+type QuotaActionBody =
+  | { recordId: number; resetType: QuotaGiftResetType; grantType: string | undefined }
+  | (Pick<UsageLimitReset, 'kind' | 'model'> & { account: string });
+
+const postQuotaAction = async (
+  path: string,
+  body: QuotaActionBody,
+  errors: { timedOut: string; failed: string },
+  { signal, timeoutMs, machine }: { signal?: AbortSignal; timeoutMs: number; machine: string | null },
 ): Promise<void> => {
   const controller = new AbortController();
   const abort = () => controller.abort(new DOMException('The operation was aborted.', 'AbortError'));
   if (signal?.aborted) abort();
   else signal?.addEventListener('abort', abort, { once: true });
-  const timer = setTimeout(() => controller.abort(new DOMException('Gift reset request timed out', 'TimeoutError')), timeoutMs);
+  const timer = setTimeout(() => controller.abort(new DOMException(errors.timedOut, 'TimeoutError')), timeoutMs);
   let rejectAborted: () => void = () => {};
   const aborted = new Promise<never>((_resolve, reject) => {
     rejectAborted = () => reject(controller.signal.reason);
@@ -154,18 +180,18 @@ export const activateGiftReset = async (
   });
   const readResult = async () => {
     controller.signal.throwIfAborted();
-    const response = await runtimeFetch(`/api/quota/${encodeURIComponent(providerId)}/gift-reset/use`, {
+    const response = await runtimeFetch(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ recordId, resetType, grantType }),
+      body: JSON.stringify(body),
       signal: controller.signal,
       directory: quotaDirectory(machine),
     });
-    const payload = await response.json();
     if (!response.ok) {
-      const failure = z.object({ error: z.string() }).safeParse(payload);
-      throw new Error(failure.success ? failure.data.error : `Failed to activate gift reset (${response.status})`);
+      const failure = z.object({ error: z.string(), code: z.string().optional() }).safeParse(await response.json().catch(() => null));
+      throw new QuotaActionError(failure.success ? failure.data.error : `${errors.failed} (${response.status})`, response.status, failure.data?.code);
     }
+    await response.json();
   };
   try {
     await Promise.race([readResult(), aborted]);
@@ -174,4 +200,40 @@ export const activateGiftReset = async (
     signal?.removeEventListener('abort', abort);
     controller.signal.removeEventListener('abort', rejectAborted);
   }
+};
+
+export const activateGiftReset = (
+  providerId: QuotaProviderId,
+  recordId: number,
+  resetType: QuotaGiftResetType,
+  grantType?: string,
+  { signal, timeoutMs = 30_000, machine = null }: { signal?: AbortSignal; timeoutMs?: number; machine?: string | null } = {},
+): Promise<void> => postQuotaAction(
+  `/api/quota/${encodeURIComponent(providerId)}/gift-reset/use`,
+  { recordId, resetType, grantType },
+  { timedOut: 'Gift reset request timed out', failed: 'Failed to activate gift reset' },
+  { signal, timeoutMs, machine },
+);
+
+export const spendLimitReset = (
+  providerId: QuotaProviderId,
+  reset: Pick<UsageLimitReset, 'kind' | 'model'>,
+  account: string,
+  machine: string | null,
+): Promise<void> => postQuotaAction(
+  `/api/quota/${encodeURIComponent(providerId)}/limit-reset/use`,
+  { kind: reset.kind, model: reset.model, account },
+  { timedOut: 'The request timed out. Refresh usage to see whether the reset was used.', failed: 'Failed to use the limit reset' },
+  { timeoutMs: 60_000, machine },
+);
+
+export type LimitResetList = { limitResets: UsageLimitReset[]; account: string };
+
+export const fetchLimitResets = async (providerId: QuotaProviderId, { machine = null, signal }: { machine?: string | null; signal?: AbortSignal } = {}): Promise<LimitResetList> => {
+  const response = await runtimeFetch(`/api/quota/${encodeURIComponent(providerId)}/limit-resets`, { signal, directory: quotaDirectory(machine) });
+  if (!response.ok) {
+    const failure = z.object({ error: z.string(), code: z.string().optional() }).safeParse(await response.json().catch(() => null));
+    throw new QuotaActionError(failure.success ? failure.data.error : `Failed to read the limit resets (${response.status})`, response.status, failure.data?.code);
+  }
+  return limitResetListSchema.parse(await response.json());
 };

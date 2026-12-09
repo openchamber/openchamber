@@ -969,6 +969,61 @@ The provider body uses `hidden` to leave the layout, tab order and accessibility
 tree. Unmounting it on a provider fold would reset the pending state of a gift
 reset already underway, making a second press possible on reopening.
 
+## Limit resets
+
+Under a provider's limit rows, inside the same fold, the Usage section lists the
+limit resets the account still holds (Claude's "Limit resets", Codex's banked
+resets), one row per kind of reset: what it restores,
+when the first of them ends, and how many are left. The end time takes the
+format of the reset time on the limit rows above it (`formatQuotaResetShort`,
+so the hour shows in the last week). When the row is tight the name truncates
+and the date and count stay whole; the row's tooltip carries the full name and
+the full date.
+The count is muted text like the other values. The server groups and counts
+them (`packages/web/server/lib/quota/DOCUMENTATION.md`, *Limit resets*); the
+panel only words the kind.
+
+The list is not part of the usage result. `components/usage/useLimitResets.ts`
+reads it for Claude and Codex from the session's machine
+(`GET /api/quota/<provider>/limit-resets`) only while someone looks at it: when
+the panel is visible and the Usage section is open, when the section's refresh
+is pressed while it is open, and after a spend. Usage polling never asks for it,
+because the Claude list is only given to a request that names itself Claude
+Code. A failed read keeps the provider's last list for that machine, and another
+machine's list never shows. A provider that reports none gets no row; one that
+reports resets and no limits still gets its fold, with the reset rows alone.
+
+A row whose reset can be spent now (`spendable`) carries a quiet icon button
+before the count (`components/usage/UsageLimitResetButton.tsx`). It asks first,
+in a dialog with a sentence that says what this kind of reset restores and that
+it cannot be undone; only the dialog's action sends the request, and a second
+press while one is running does nothing. The button spins until the request and
+the read after it have settled, and a toast says one of three things: the reset
+was used; it was not, with what the provider answered; or it could not be
+confirmed (the server's `RESET_UNCONFIRMED`, a 5xx that carries no code, or no
+answer from the server at all), under a title that does not claim the reset was
+kept. A 4xx without a code was answered in front of the route, an expired UI
+session for one, and reads as not used. The spend goes to the machine whose usage
+is shown and names the sign-in marker the list came with. After a spend,
+confirmed or not, that machine's usage and reset list are read afresh; the usage
+replaces what was shown even when the provider fails that read. The dialog is a sibling of the row, outside the
+row's tooltip, and carries `data-work-status-popup`, so a press in it does not
+close the floating card. VS Code draws no button: its webview has no bridge for the
+spend route.
+
+### Why the reset button asks first when the gift button does not
+
+The Z.ai gift button sits on the limit it refills and is disabled while that
+limit is nearly full, so a stray press costs little. A Claude or Codex reset can
+be spent at any usage and is worth a week's allowance, and the row it sits on is
+a count, not a limit; one press without a question would be too easy to regret.
+
+### Why only the work status panel lists them
+
+The usage page and the phone's popover could read the list too. They were asked for here, next to the limits a reset would restore
+while the work is running; the other surfaces stay as they are until someone
+needs the count there.
+
 ## Actions
 
 Rows that name something the app can already show are buttons:
