@@ -40,6 +40,18 @@ describe('office document frame', () => {
     // The closing tag in the file's styles stays text inside the style element.
     expect(page).not.toContain('</style><script>steal');
   });
+
+  test('builds the page on a plain HTTP origin, which has no randomUUID', () => {
+    const secure = crypto.randomUUID;
+    Object.defineProperty(crypto, 'randomUUID', { configurable: true, value: undefined });
+    try {
+      const page = officeFrameDocument('<p>Text</p>');
+      const nonce = page.match(/nonce-([0-9a-f-]+)/)?.[1];
+      expect(page).toContain(`<script nonce="${nonce}">`);
+    } finally {
+      Object.defineProperty(crypto, 'randomUUID', { configurable: true, value: secure });
+    }
+  });
 });
 
 describe('links in a document', () => {

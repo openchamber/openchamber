@@ -1,3 +1,4 @@
+import { generateUuid } from '@/lib/uuid';
 
 const REMOVED_ELEMENTS = [
   'script', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'link', 'meta', 'base', 'form',
@@ -102,7 +103,7 @@ const parentOrigin = (): string => {
 };
 
 export const officeFrameDocument = (body: string, styles: string = ''): string => {
-  const nonce = crypto.randomUUID();
+  const nonce = generateUuid();
   const policy = `default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'`;
   return `<!doctype html><html><head><meta charset="utf-8">`
     + `<meta http-equiv="Content-Security-Policy" content="${policy}">`
