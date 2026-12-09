@@ -787,8 +787,7 @@ export type {
   TrackerProviderRequest,
   TrackerProviderResult,
   TrackerProviderSession,
-  TrackerProviderStateCategory,
-  TrackerProviderStatesData, TrackerProviderStatusData, TrackerProviderStatusSession,
+  TrackerProviderStateCategory, TrackerProviderStatesData, TrackerProviderStatusData, TrackerProviderStatusSession,
   TrackerProviderWorkflowState,
   QuotaProviderCredential,
   QuotaProviderDataByMethod,
@@ -802,6 +801,7 @@ export type {
   QuotaProviderWindow,
   QuotaProviderWindowValue,
 } from './service-providers.ts';
+export type { TrackerProviderSavedFilter, TrackerProviderSavedFiltersData } from './tracker-provider-answers.ts';
 export {
   SURFACE_AGENT_ACTIVE_HEADER,
   SURFACE_AGENT_HOLD_MS,

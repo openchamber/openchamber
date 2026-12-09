@@ -99,6 +99,7 @@ describe('a tracker comment and the detail read it starts', () => {
                 return read;
             },
             states: unreachable,
+            savedFilters: unreachable,
             updateState: unreachable,
             commentCreate: async (_provider: string, input: TrackerCommentCreateInput): Promise<TrackerCommentCreateResult> => {
                 posted.push(input);

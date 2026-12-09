@@ -11,6 +11,8 @@ export type TrackerProviderItemData = { item: TrackerProviderItem | null };
 export type TrackerProviderStatesData = { states: TrackerProviderWorkflowState[] };
 export type TrackerProviderLiveSummariesData = { items: TrackerProviderLiveSummary[] };
 export type TrackerProviderContainersData = { containers: TrackerProviderContainer[] };
+export type TrackerProviderSavedFilter = { id: string; name: string };
+export type TrackerProviderSavedFiltersData = { filters: TrackerProviderSavedFilter[] };
 export type TrackerProviderCommentData = { comment: { id: string } | null };
 
 export type TrackerProviderDataByMethod = {
@@ -23,5 +25,6 @@ export type TrackerProviderDataByMethod = {
   'items.liveSummaries': TrackerProviderLiveSummariesData;
   'states.list': TrackerProviderStatesData;
   'containers.list': TrackerProviderContainersData;
+  'filters.list': TrackerProviderSavedFiltersData;
   'comments.create': TrackerProviderCommentData;
 };
