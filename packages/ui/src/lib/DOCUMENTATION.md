@@ -325,3 +325,9 @@ A link moved between machines picks up characters it never holds: line breaks fr
 ### Why a connect link's request headers refuse the whole link and go to one origin only
 
 A connect link may carry request headers for an instance behind an auth proxy (`pairingHeaders.ts`). Their values are credentials anyone holding the link can read, so the rules sit in the parser rather than in the screens: a forbidden name (`Host`, `Cookie`, `Origin`, `Referer`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Upgrade`, `Authorization`, `Content-Type`, `Accept`, any `Sec-*` or `Proxy-*`, matched case-insensitively, or the same name twice in different case), a malformed name or value, a second address or a relay leg, and plain `http://` to a public address each refuse the link. Dropping the bad headers and connecting anyway was rejected: half a proxy setup fails at the same place, and a silent drop hides why. The single direct origin is what the confirmation names, the redeem refuses redirects, and the stored host has no relay leg, so the headers reach no other route. Electron main imports the same module for the `openchamber://connect` prompt, so the prompt never names headers the renderer would refuse. Mobile does not carry link headers through its transports and says so instead of connecting without them.
+
+# Electron runtime capabilities
+
+`desktopRuntime.ts` reads Electron shell identity and the native alpha-channel
+capability from the preload globals. Shared theme rendering uses that capability
+without importing desktop settings or transport code.

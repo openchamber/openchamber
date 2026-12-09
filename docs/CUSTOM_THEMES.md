@@ -244,6 +244,12 @@ A web page can offer an install button for the desktop app: `openchamber://theme
 
 Type `/new-theme` and what you want in a chat, for example `/new-theme a dark forest theme with my photo ~/Pictures/forest.jpg as the background`. The agent writes the file into the themes folder; select the theme in **Settings → Appearance**, and its later edits apply live.
 
+### See-through windows on Linux
+
+On Linux, start the desktop app with `OPENCHAMBER_TRANSPARENT_WINDOW=1` and keep the default title bar (not the native one in Settings) to let the desktop show through the window. The amount comes from the theme's own colors: give `colors.surface.background`, `colors.surface.muted` or `colors.surface.elevated` an alpha, such as `#101418cc` or `rgb(16 20 24 / 0.8)`, and those surfaces show that much of the desktop. Docked panels are cards on the `surface.background` canvas, so the canvas behind a panel adds to its fill. A theme whose surface colors are opaque, or whose alpha OpenChamber cannot read (a `var()` or `color-mix()`), stays opaque.
+
+Without the environment variable, with the native title bar, and on other platforms and runtimes, the window stays opaque and the theme renders as it always has. In a see-through window text and icons drop their alpha so they stay readable, and the composer and the sidebar while it peeks over the chat keep opaque fills, because messages scroll under them.
+
 ## Tune the theme in the app
 
 - Start with the backgrounds. Keep `surface.muted`, used by the sidebar, a little
