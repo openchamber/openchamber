@@ -377,29 +377,28 @@ Set `opencode.url` in `flake.nix` to the same `vX.Y.Z` tag and run
 `flake.lock` in the bump. OpenChamber's Bun cache derives from `bun.lock` through
 bun2nix; OpenCode's dependency hashes come from the pinned upstream source.
 There is no hash-baking workflow to repair a mismatched pin after merge.
-Run `nix build --no-link .#openchamber .#openchamber-desktop`; `nix-eval` CI
-also evaluates and builds both on x86_64-linux, aarch64-linux and aarch64-darwin.
-If Nix is unavailable locally, report that and require those CI jobs to pass.
+
+Never build or evaluate with Nix on the maintainer's laptop (`nix build`,
+`nix eval`, `nix flake check`) unless he asks for it: a local build takes the
+machine for a long time and proves nothing that CI does not, because
+`nix-eval` builds `.#openchamber` and `.#openchamber-desktop` on all three
+systems, aarch64-darwin included. `nix flake update opencode` only rewrites the
+lock and stays part of the bump.
 
 The OpenCode `node_modules` hash comes from the tag's `nix/hashes.json` unless
 the per-tag table in `flake.nix` (`hash = { "vX.Y.Z" = { <system> = ...; }; }`)
 overrides it. OpenCode's bot refreshes `hashes.json` on `dev` after a release,
-so a tag whose release changed dependencies ships stale hashes. On a hash
-mismatch, add an entry for the new tag with all three systems and drop the old
-tag's entry:
+so a tag usually ships stale hashes. Get them from one CI run:
 
-- **aarch64-darwin**: the `got:` of a local `nix build --no-link .#openchamber`.
-- **x86_64-linux and aarch64-linux**: push the bump, then
-  `gh workflow run nix-eval.yml --ref <branch>`; each failing job's log shows
-  `got:`. Add both, push, and run it again until all three jobs pass. Building
-  OpenCode's own flake in Docker (`node_modules_updater`) gives a different
-  hash, because it uses OpenCode's nixpkgs and Bun, not ours. An Apple Silicon
-  Mac cannot compute x86_64-linux at all: `nixos/nix` under Rosetta or qemu
-  fails on the pty, and Bun crashes under qemu (no AVX).
+1. Commit the bump, push, and run `gh workflow run nix-eval.yml --ref <branch>`
+   once.
+2. Each failing job's log (`gh run view <id> --log-failed`, grep `got:`) gives
+   that system's hash. Replace the old tag's entry with one for the new tag
+   holding all three `got:` values, commit and push.
+3. Stop there. Do not rerun `nix-eval` to confirm the hashes: the `got:` values
+   are what Nix computed, and the next CI run on that branch (the merge into
+   `main`) checks them. Rerun only when that first run failed for a reason
+   other than a hash mismatch.
 
-The Linux half is part of the bump, not a separate decision: once the bump is
-committed and the local darwin build passes, push the branch and run
-`nix-eval` without asking, then fix the hashes, commit, push and rerun until
-all three jobs pass. The bump is done only then. A darwin mismatch means the
-Linux hashes are stale too, so run `nix-eval` even when you cannot see them fail
-locally.
+Building OpenCode's own flake in Docker (`node_modules_updater`) gives a
+different hash, because it uses OpenCode's nixpkgs and Bun, not ours.
