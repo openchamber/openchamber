@@ -2811,6 +2811,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.actions.queueMessageAria': '將訊息加入佇列',
   'chat.chatInput.actions.stopGeneratingAria': '停止生成',
   'chat.chatInput.placeholder.shell': '輸入 shell 命令...',
+  'chat.chatInput.agentStatus.nextMessage': '下一則訊息會傳給 {agent}',
+  'chat.chatInput.agentStatus.selected': '已選代理：{agent}',
   'chat.chatInput.placeholder.chat': '規劃、建構或提問。@ 提及，$ 技能，/ 命令',
   'chat.chatInput.placeholder.chatCompact': '規劃、建構或提問',
   'chat.chatInput.placeholder.selectSession': '選擇或建立會話以開始聊天',

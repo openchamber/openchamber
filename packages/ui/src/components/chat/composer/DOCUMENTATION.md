@@ -253,9 +253,20 @@ so one wait shows one line, and appears only once the creation has taken
 review loop and, once it ends, its result until dismissed, a dispute unfolding in place (`AutoReviewStrip`), the pull requests the agent waits on with Stop watching, several collapsed into a count (`PullRequestWatchStrip`), background commands, a staged revert
 (`RevertedMessagesStrip`), the queue (`QueuedMessagesStrip`),
 the "looks done" hint or the review offer, the suggestion
-(`SessionSuggestionChip`). BTW hides all of them. A pending form, a nonempty
-queue, composer content and a new-session draft hide the suggestion; a
+(`SessionSuggestionChip`), and the agent notice. BTW hides the other top rows.
+A pending form, a nonempty queue, composer content and a new-session draft hide the suggestion; a
 new-session draft also hides the queue.
+
+The agent notice compares the prompt agent with the recorded agent for this
+composer's session. A direct send shows any switch it will carry. The main
+composer hides a transient mismatch while the global selection follows the
+record or restores the saved agent. A queued follow-up names the agent it carries
+when it captures a model and a matching pick that differs from the record.
+The notice is one line naming the agent, and nothing shows while the prompt
+agent matches the record. Magic prompt commands send the composer's agent.
+Shell, local actions, `/btw` handoff, and parallel launch hide the notice. With
+Auto, routing may replace the agent at send time, so the notice names only the
+composer's selected agent and promises nothing about the next message.
 
 A paused goal's row shows a hint ("Paused during chat") in place of the status
 word, because sending a message moves the chat on while the goal stays paused.

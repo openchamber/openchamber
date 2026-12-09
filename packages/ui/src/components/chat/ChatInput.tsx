@@ -51,6 +51,8 @@ import { useComposerReferencePicker } from './composer/input/useComposerReferenc
 import { useComposerReferencePickerState } from './composer/input/useComposerReferencePickerState';
 import { useComposerReviewFlow } from './composer/input/useComposerReviewFlow';
 import { useComposerRows } from './composer/input/useComposerRows';
+import { useComposerTextValue } from './composer/state/composerText';
+import { findMagicPromptCommand, parseSlashCommand } from './composer/submit/slashCommands';
 import { useComposerRuntime } from './composer/input/useComposerRuntime';
 import { useComposerSelection } from './composer/input/useComposerSelection';
 import { useComposerSendActions } from './composer/input/useComposerSendActions';
@@ -177,10 +179,16 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         dictation, dictationState, autocompleteState, largePasteState, historySearchState, editorState, draftText,
         mobileShell, preferences, sessionScope, inlineContext, draftHistory,
     });
+    const isLocalPrompt = useComposerTextValue(draftText.composerText, (text) => {
+        const command = parseSlashCommand(text);
+        return command !== null && findMagicPromptCommand(command.name) !== null;
+    });
     const rows = useComposerRows({
         props, draftText, editorState, i18n, preferences, mobileShell, inlineContext, referenceActions,
         sendAvailability, sessionScope, queueState, draftTarget, selection, queueActions: sending,
         sessionLifecycle, editorActions, referencePicker,
+        showAgentStatus: (!sendActions.localCommand || isLocalPrompt) && !parallelRun.parallel.isActive,
+        isLocalPrompt,
     });
     const controls = useComposerControls({
         editorState, mobilePanels, draftText, i18n, preferences, expansion, permissionSettings,

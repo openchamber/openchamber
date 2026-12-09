@@ -2664,6 +2664,8 @@ export const dict = {
   'chat.chatInput.actions.queueMessageAria': 'Mesajı kuyruğa ekle',
   'chat.chatInput.actions.stopGeneratingAria': 'Üretmeyi durdur',
   'chat.chatInput.placeholder.shell': 'Shell komutu gir...',
+  'chat.chatInput.agentStatus.nextMessage': 'Sonraki mesaj {agent} ajanına gider',
+  'chat.chatInput.agentStatus.selected': 'Seçili ajan: {agent}',
   'chat.chatInput.placeholder.chat': 'Planla, oluştur veya sor. Bahsetmek için @, skill\'ler için $, komutlar için /',
   'chat.chatInput.placeholder.chatCompact': 'Planla, oluştur veya sor',
   'chat.chatInput.placeholder.selectSession': 'Sohbete başlamak için bir session seç veya oluştur',

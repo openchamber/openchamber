@@ -2536,6 +2536,8 @@ export const dict: LocaleDictionary = {
   'chat.chatInput.actions.queueMessageAria': 'Mettre le message en file d\'attente',
   'chat.chatInput.actions.stopGeneratingAria': 'Arrêter de générer',
   'chat.chatInput.placeholder.shell': 'Entrez la commande shell...',
+  'chat.chatInput.agentStatus.nextMessage': 'Le prochain message ira à {agent}',
+  'chat.chatInput.agentStatus.selected': 'Agent sélectionné : {agent}',
   'chat.chatInput.placeholder.chat': 'Planifiez, construisez ou demandez. @ pour mentionner, $ pour les skills, / pour les commandes',
   'chat.chatInput.placeholder.chatCompact': 'Planifiez, construisez ou demandez',
   'chat.chatInput.placeholder.selectSession': 'Sélectionnez ou créez une session pour commencer à discuter',

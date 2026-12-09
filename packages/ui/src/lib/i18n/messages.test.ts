@@ -36,6 +36,21 @@ const localeDictionaries = {
 } as const;
 
 describe('i18n dictionaries', () => {
+  test('composer agent status is translated and keeps its agent placeholder', () => {
+    const keys = [
+      'chat.chatInput.agentStatus.nextMessage',
+      'chat.chatInput.agentStatus.selected',
+    ] as const;
+    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+      for (const key of keys) {
+        expect(dictionary[key]).toBeTruthy();
+        if (locale !== 'en') expect(dictionary[key]).not.toBe(enDict[key]);
+        expect(dictionary[key].match(/\{\w+\}/g)).toEqual(['{agent}']);
+        if (locale === 'ar' || locale === 'he') expect(dictionary[key]).toContain('\u2068{agent}\u2069');
+      }
+    }
+  });
+
   test('Zen labels are translated and preserve their value placeholders in every locale', () => {
     for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
       expect(dictionary['quota.value.requests']).toContain('{count}');

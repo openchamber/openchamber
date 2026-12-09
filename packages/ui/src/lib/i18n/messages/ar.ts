@@ -2704,6 +2704,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.actions.queueMessageAria': 'إضافة الرسالة إلى قائمة الانتظار',
   'chat.chatInput.actions.stopGeneratingAria': 'إيقاف التوليد',
   'chat.chatInput.placeholder.shell': 'أدخل أمر shell…',
+  'chat.chatInput.agentStatus.nextMessage': 'الرسالة التالية ستذهب إلى \u2068{agent}\u2069',
+  'chat.chatInput.agentStatus.selected': 'الوكيل المحدد: \u2068{agent}\u2069',
   'chat.chatInput.placeholder.chat': 'خطّط أو ابنِ أو اسأل. @ للإشارة، $ للمهارات، / للأوامر',
   'chat.chatInput.placeholder.chatCompact': 'خطّط أو ابنِ أو اسأل',
   'chat.chatInput.placeholder.selectSession': 'اختر جلسة أو أنشئ واحدة لبدء المحادثة',
