@@ -1,0 +1,34 @@
+---
+title: Uso e cotas
+description: Controla canto do plan de cada provedor levas usado.
+---
+
+# Uso e cotas
+
+A páxina Uso amosa canto do plan de cada provedor levas usado, para que vexas canto che falta para chegar a un límite. Ábrea en **Axustes → Uso**.
+
+## Que ves
+
+Para cada provedor conectado, OpenChamber amosa:
+
+- canto da xanela actual levas usado, cunha barra
+- un desglose por modelo
+- un indicador de ritmo, para saber se vas camiño de esgotala
+
+Podes escoller que provedores aparecen, e o mesmo resumo está dispoñible nun despregable da cabeceira da app.
+
+## Provedores compatibles
+
+O uso funciona cos provedores que publican unha cota, entre eles Claude, Codex, GitHub Copilot, OpenRouter, Kimi, NanoGPT, z.ai, Zhipu, MiniMax, Ollama Cloud e Wafer.
+
+Un provedor só amosa o uso despois de que inicies sesión nel na páxina [Provedores](/gl/providers/). Algúns provedores necesitan unha credencial propia, que introduces nos axustes de Uso: son exe.dev, Cursor e ZenMux. Se un provedor non amosa datos, normalmente é porque falta esa credencial.
+
+## Deixa que os axentes o lean
+
+Activa **Ferramenta de uso para axentes** en **Axustes → Xeral → Ferramentas de OpenChamber** e os axentes poderán ler os mesmos números: as xanelas de cada provedor, canto se usou de cada unha e cando se restablece. Pídelle a un axente que comprobe un límite antes dunha tarefa longa, ou fai que unha [tarefa programada](/gl/scheduled-tasks/) informe de como están os teus plans.
+
+O axente ve o que amosa esta páxina, sen a conta coa que se iniciou sesión en cada provedor. Cada comprobación volve consultar os teus provedores, igual que abrir esta páxina. A ferramenta está desactivada por defecto e funciona nas instalacións de escritorio e web que usan o servidor OpenCode propio de OpenChamber.
+
+## Relacionado
+
+- [Provedores, modelos e axentes](/gl/providers/) — inicia sesión antes de que apareza o uso

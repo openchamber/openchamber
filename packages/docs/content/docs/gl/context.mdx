@@ -1,0 +1,38 @@
+---
+title: Contexto
+description: Mira canta memoria do modelo está a usar unha sesión.
+---
+
+# Contexto
+
+Cada modelo só pode manter unha parte limitada dunha conversa á vez: o seu contexto. OpenChamber amosa canto está cheo, para que saibas cando unha sesión se achega ao límite e unha resposta podería empezar a perder detalles antigos.
+
+## O indicador rápido
+
+Mentres conversas, un pequeno indicador amosa a porcentaxe de contexto usada. Cambia de cor a medida que se enche:
+
+- verde — hai moito espazo
+- amarelo — énchese (arredor de tres cuartos)
+- vermello — case cheo
+
+Pasa o rato por riba (ou tócao no móbil) para ver o número exacto de tokens.
+
+## O panel de contexto completo
+
+Abre a lapela **Contexto** da barra lateral dereita para ter unha visión máis completa da sesión actual:
+
+- o modelo en uso e cando comezou a sesión
+- o total de tokens fronte ao límite do modelo
+- os totais de mensaxes e de custo
+- un desglose dos tokens da última resposta
+- un reparto aproximado do que ocupa o contexto (as túas mensaxes, as do axente, a saída das ferramentas e todo o que a estimación non pode atribuír: o prompt, os esquemas de ferramentas e de MCP, as habilidades)
+
+O desglose mídese contra a mesma cifra da xanela que aparece enriba, así que os catro segmentos suman os tokens usados. O reparto en si é unha estimación, non unha conta exacta: úsao para ver que está a encher a xanela, non para facturación.
+
+## Que facer cando está cheo
+
+Comeza unha sesión nova para cada tarefa nova en vez de deixar que unha sesión medre sen fin. Un contexto máis curto é máis rápido e mantén o modelo centrado.
+
+## Relacionado
+
+- [Proxectos](/gl/projects/) — as sesións agrúpanse por proxecto

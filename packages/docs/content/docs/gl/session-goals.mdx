@@ -1,0 +1,73 @@
+---
+title: Obxectivos de sesión
+description: Converte un prompt nun obxectivo cara ao que o axente segue traballando automaticamente.
+---
+
+# Obxectivos de sesión
+
+Un obxectivo converte un prompt nunha liña de meta. En lugar de empurrar o axente con "continúa" despois de cada resposta, defines un obxectivo unha vez e OpenChamber mantén a sesión traballando cara a el automaticamente, comprobando o progreso cun auditor independente despois de cada quenda. Segue funcionando aínda que non esteas.
+
+## Iniciar un obxectivo
+
+1. Preme o botón da diana no compositor. Acéndese: o modo obxectivo está armado.
+2. Escribe o teu prompt e envíao. Esa mensaxe convértese no propósito do obxectivo.
+
+Isto funciona igual nunha sesión existente ca nun borrador de sesión nova: arma a diana, escribe a primeira mensaxe, envía, e a nova sesión comeza co obxectivo xa activo.
+
+### Máis xeitos de iniciar un obxectivo
+
+- **Dende a resposta dun axente**: no diálogo "Iniciar unha nova sesión dende esta resposta", marca **Executar como obxectivo**; a resposta pásase como un encargo que a nova sesión executa ata completalo (combínao con **Crear o worktree** para unha execución illada).
+- **Dende un plan**: ao implementar un plan gardado nunha sesión nova ou nun worktree, marca **Executar como obxectivo** no diálogo. O obxectivo leva o contido do plan como propósito, así que o auditor xulga o progreso fronte ao plan real.
+- **Segundo un calendario**: marca **Executar como obxectivo** nunha [tarefa programada](/gl/scheduled-tasks/) para que as execucións periódicas persigan o seu prompt ata completalo.
+
+## Escribe un propósito autosuficiente
+
+O auditor de progreso só ve o teu propósito e a última resposta do axente, non o historial do chat. Así que redacta a mensaxe do obxectivo de xeito que alguén sen o contexto da conversa entenda como é o estado final.
+
+- Ben: "Engade tests para o módulo de exportación e fai que pase toda a batería de tests."
+- Non tan ben: "Arránxao" ou "Segue con esa idea."
+
+Para pequenas continuacións con contexto non precisas un obxectivo: envía unha mensaxe normal.
+
+## Como funciona
+
+Despois de que o axente se deteña e a sesión quede en silencio un momento, OpenChamber:
+
+1. Pídelle a un modelo pequeno e barato que audite a última quenda fronte ao propósito: seguir, rematado ou atascado?
+2. Se o veredicto é "seguir", envía un prompt de continuación e o axente retoma o traballo.
+3. Se o propósito está conseguido de xeito verificable, o obxectivo complétase e recibes unha notificación.
+4. Se o auditor determina que o axente precisa a túa intervención, o obxectivo detense como bloqueado co primeiro veredicto dese tipo.
+
+Tamén hai paradas de seguridade estritas: un orzamento de tokens opcional, un límite de continuacións automáticas e unha parada ante erros na quenda. Se o contexto da sesión se compacta a medio traballo, o obxectivo simplemente continúa: chegar ao límite da xanela de contexto é a proba de que o traballo non estaba rematado.
+
+### Deter e retomar
+
+- O **botón de parada** cancela a quenda en curso e pausa o obxectivo: o teu "para" explícito sempre gaña ao bucle.
+- **Pausar** na tira do obxectivo fai o mesmo dende o outro lado: pausa o obxectivo e detén a quenda en curso.
+- Mentres está en pausa, chatea con normalidade: o bucle non estorba.
+- **Retomar** volve armar o bucle: nunha sesión inactiva o empurrón de continuación sae ao momento; se o axente está a traballar, o bucle volve engancharse en silencio na súa seguinte pausa.
+
+## Seguir e xestionar
+
+- A tira de enriba do compositor amosa a última nota de progreso do obxectivo, o estado e o uso de tokens, cun botón de pausar/retomar. Cando o axente se detivo e o obxectivo está activo, a tira amosa **Avaliando…** cun indicador xirando: esa é a xanela de silencio e a auditoría en marcha.
+- O botón da diana segue aceso mentres o obxectivo funciona (azul), pasa a verde ao completarse e a vermello cando está bloqueado ou sen orzamento. Prémeo para abrir o diálogo do obxectivo: edita o propósito ou o orzamento, ou elimina o obxectivo. Un obxectivo completado é de só lectura: elimínao e despois arma un novo.
+- Na barra lateral de sesións, aparece unha pequena diana xunto á data da sesión, coa cor do estado do obxectivo.
+
+## Notificacións
+
+Mentres un obxectivo está activo, as notificacións de "o axente está listo" de cada quenda silencianse: só farían eco das continuacións do propio bucle. Cando o obxectivo se resolve (completado, bloqueado ou orzamento esgotado), recibes no seu lugar unha única notificación final, no escritorio e como push no móbil. Obedece o mesmo axuste de "notificar ao completar"; as solicitudes de permiso, as preguntas e as notificacións de erro seguen funcionando como sempre.
+
+## Orzamento de tokens
+
+En **Axustes → Chat → Obxectivo** podes definir un orzamento de tokens predeterminado para os obxectivos novos. Cando un obxectivo chega ao seu orzamento, detense como "orzamento esgotado" en lugar de gastar máis; podes subir o orzamento e retomalo dende o diálogo do obxectivo.
+
+## Ten en conta
+
+- O bucle do obxectivo execútase no servidor de OpenChamber, non na lapela do navegador. Pecha a lapela, bloquea o teléfono: o axente segue traballando e recibes unha notificación cando o obxectivo se resolve. O servidor (a aplicación de escritorio ou o proceso `openchamber`) ten que seguir en marcha.
+- Os obxectivos usan o provedor e o modelo da propia sesión, tamén para as chamadas do auditor: nada sae dos provedores que xa usas.
+- Un obxectivo por sesión de cada vez.
+
+## Relacionado
+
+- [Tarefas programadas](/gl/scheduled-tasks/): executa un prompt segundo un calendario; activa alí "Executar como obxectivo" para que unha execución programada persiga o seu prompt ata completalo
+- [Notificacións](/gl/notifications/): como te enteras dun obxectivo rematado

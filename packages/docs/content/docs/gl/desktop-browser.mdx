@@ -1,0 +1,79 @@
+---
+title: Panel do navegador
+description: Navega por calquera páxina dentro da aplicación, anótaa e deixa que o axente a manexe.
+---
+
+# Panel do navegador
+
+O panel do navegador abre calquera páxina xusto ao lado do teu chat. Ábreo co botón do globo na cabeceira da aplicación.
+
+Na aplicación de escritorio é un navegador de verdade: as túas sesións iniciadas mantéñense, a recarga en quente funciona e as ferramentas de desenvolvemento están a un clic. Nunha lapela do navegador web o panel aínda pode amosar unha páxina, pero non pode mirar dentro dela: as ferramentas de anotación de máis abaixo só funcionan no escritorio. A extensión de VS Code non ten panel do navegador: VS Code xa é un editor cun navegador ao lado, e todo o que fai que este panel pague a pena precisa a aplicación de escritorio.
+
+As páxinas abertas aquí non poden usar a túa cámara, o micrófono nin a localización: esas solicitudes rexéitanse.
+
+Copiar e pegar usan o portapapeis do ordenador en macOS, Windows e Linux. Unha páxina
+ten que ter o foco para poder copiar. A lectura do portapapeis mediante JavaScript só funciona
+nunha páxina con foco no nome de host literal `localhost`. As páxinas abertas a través dun
+túnel de desenvolvemento remoto, as páxinas externas e as páxinas con enderezo `127.0.0.1` ou
+`[::1]` non poden ler o portapapeis. O pegado nativo segue funcionando despois de poñer o foco nun
+campo. As versións web e de VS Code non ofrecen este navegador nin este comportamento
+do portapapeis.
+
+## A barra de ferramentas
+
+A barra de enderezos lembra as páxinas que abriches neste proxecto e ofréceas mentres escribes, buscando por parte dun enderezo ou polo título da páxina. As frechas móvense pola lista, Enter abre a entrada resaltada e o botón dunha fila quítaa.
+
+**Recargar** está ao lado, xunto con **Recargar ignorando a caché** para cando un cambio se nega a aparecer, e os controis de zoom, que só escalan a páxina.
+
+**Borrar as cookies** e **Borrar a caché** afectan só a este panel. A túa sesión de OpenChamber e calquera outra xanela quedan intactas.
+
+## Anotar unha páxina
+
+Preme **Anotar a páxina** e aparece sobre a páxina unha barra con tres ferramentas:
+
+- **Elemento**: fai clic nun elemento. Facer clic noutro move a selección; facer clic de novo no mesmo quítaa.
+- **Rexión**: arrastra un cadro arredor dunha zona, cando o que queres dicir abrangue máis dun elemento.
+- **Debuxar**: debuxa a man alzada sobre a páxina.
+
+Escribe o que queres no cadro que aparece xunto á túa marca e preme **Anexar**, ou simplemente Enter. A túa mensaxe do chat recibe unha tarxeta con todo o que marcaches, a túa nota e unha captura da parte visible da páxina coas túas marcas debuxadas, así que podes dicir "este botón, un pouco máis redondo" en lugar de describir onde está.
+
+A páxina en si nunca se modifica: anotar marca o que hai. `Esc` cancela e pecha a barra.
+
+Co ditado activado (**Axustes → OpenChamber → Voz**), o cadro ten un botón de micrófono: fala, preme a marca de verificación e as túas palabras quedan onde está o cursor. O atallo de ditado tamén funciona alí cando é unha soa combinación de teclas que remata nunha letra ou nun díxito, como o predeterminado. `Esc` durante unha gravación só detén a gravación, e Enter remátaa e despois anexa.
+
+Tamén se poden anotar PDF, con **Rexión** e **Debuxar**. O PDF segue desprazándose mentres o marcas.
+
+## Deixa que o axente o manexe
+
+O axente pode usar o panel do navegador por si mesmo: abrir unha páxina, ler o que hai nela (incluídos os marcos incrustados), facer clic, pasar o rato por riba, escribir e premer teclas, arrastrar, desprazarse, responder ás alertas e confirmacións da páxina, anexar ficheiros a un campo de subida e cambiar entre deseños de móbil, tableta e escritorio. Así pode comprobar o seu propio traballo en lugar de pedircho a ti. Verás como o fai no panel.
+
+O axente non pode executar código arbitrario na páxina. O navegador garda as túas sesións reais, así que está limitado ás accións concretas de arriba. Os ficheiros que anexa a un campo de subida só veñen do cartafol do proxecto e do cartafol temporal de OpenCode. As páxinas que abre o propio axente usan un perfil de navegador propio, sen as túas sesións; aquilo no que ti ou o axente iniciedes sesión alí queda para o axente. Para que esas lapelas usen as túas sesións, activa **As lapelas do axente usan as miñas sesións** na ferramenta **Navegador** de **Axustes → Xeral → Ferramentas de OpenChamber**.
+
+Tamén pode gardar unha imaxe do que está a ver en `.openchamber/screenshots/` no teu proxecto e amosarcha na súa resposta. Iso é o que fai posible un antes e despois, e o ficheiro queda alí despois para anexalo a un pull request.
+
+As accións do navegador son a ferramenta OpenChamber Web, listada como **Navegador** en **Axustes → Xeral → Ferramentas de OpenChamber**, onde se pode activar e desactivar por separado.
+
+Isto precisa a aplicación de escritorio: unha páxina amosada nunha lapela do navegador web non se pode manexar.
+
+### Provedor do navegador
+
+Unha extensión pode substituír aquí á aplicación de escritorio. Unha que declare un provedor de navegador executa o seu propio navegador no servidor de OpenChamber e responde ás mesmas accións, así que un axente pode navegar cando non hai ningunha aplicación de escritorio aberta, por exemplo nun servidor remoto. Escóllea en **Axustes → Xeral → Ferramentas de OpenChamber → Provedor do navegador**; sen ningunha extensión así instalada, o despregable só amosa "OpenChamber Web" e está desactivado. A escolla aplícase á seguinte acción do navegador. Se esa extensión está en pausa ou se elimina, volve usarse OpenChamber Web e unha notificación avísate. Para quen escribe extensións: consulta `GUEST_SERVICES.md` no paquete do SDK.
+
+## Tamaño e aparencia
+
+Preme o botón do teléfono para abrir a barra de dispositivos. Escolle un predefinido ou escribe un ancho e
+un alto, e a páxina compóñese a ese tamaño: reducida para caber no panel
+cando é máis grande, pero medíndose aínda co tamaño que pediches.
+
+A mesma barra forza a páxina a modo claro ou escuro, así que podes comprobar un tema sen
+cambiar nada na túa máquina. Non toca as DevTools; unha páxina só pode
+ter un depurador conectado, así que pecha primeiro as DevTools se están abertas.
+
+## Ferramentas de desenvolvemento
+
+Preme o botón do terminal na barra de ferramentas para abrir as propias ferramentas de desenvolvemento de Chromium para a páxina: consola, rede, elementos, todo o que esperarías.
+
+## Relacionado
+
+- [Vista previa e servidores de desenvolvemento](/gl/preview/): abrir a túa aplicación en execución, tamén nunha máquina remota
+- [Ferramenta de control para axentes](/gl/agent-control-tool/): sesións, worktrees e tarefas programadas dende o chat

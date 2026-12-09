@@ -1,0 +1,47 @@
+---
+title: Acceso remoto
+description: Soluciona túneles, conexións a máquinas e o acceso dende outro dispositivo.
+---
+
+# Acceso remoto
+
+Cando non podes chegar a OpenChamber dende o teléfono ou dende outra máquina, a solución depende de como te conectes.
+
+## Comproba primeiro o básico
+
+- abre primeiro `http://localhost:3000` no mesmo equipo; se iso falla, non é un problema remoto: consulta [Conexión con OpenCode](/gl/troubleshooting/opencode-connection/)
+- confirma que o servidor está en marcha con `openchamber status`
+
+## Un dispositivo vinculado non se conecta
+
+- o código QR ou a ligazón de vinculación é **dun só uso**. Se xa se usou ou caducou, crea outro dende **Usar este equipo dende un teléfono ou outro equipo**. Escolle **Teléfono (código QR)** para obter un código QR.
+- se o dispositivo se vinculou con **Só a rede doméstica**, non pode conectarse dende fóra desa rede: vincúlao de novo con **En calquera lugar**
+- se **En calquera lugar** non está dispoñible ao crear un código QR, busca un aviso do relé en **Axustes → Máquinas → Quen pode usar este equipo**
+- se un dispositivo foi **revogado**, o seu token desapareceu para sempre: vincúlao de novo cun código QR novo
+
+Consulta [Conectar un dispositivo](/gl/connect-devices/) e [Relé privado](/gl/private-relay/) para ver como funcionan estas conexións.
+
+## A ligazón do túnel non funciona
+
+- executa `openchamber tunnel status --all`
+- reinicia o túnel dende a mesma instancia e o mesmo porto
+- xera de novo a ligazón de conexión se a anterior xa se usou
+
+Consulta [Túneles](/gl/tunnels/) para a configuración completa.
+
+## Unha máquina non se conecta
+
+En **Axustes → Máquinas**, usa **Comprobar de novo** para reintentar cunha máquina sen conexión ou **Vincular de novo** cando se revogou o acceso. Para [unha conexión SSH](/gl/ssh-hosts-proxying/) na app de escritorio, o erro indica o paso que fallou:
+
+- **auth** — rexeitouse o teu contrasinal SSH ou da interface; introdúceo de novo
+- **install / start** — OpenChamber non puido instalar nin iniciar o servidor na máquina remota; revisa os requisitos desa máquina
+- **forwarding** — a conexión está activa pero o porto non che chega; proba cun porto local distinto
+
+## Detrás do teu propio servidor
+
+Se pos OpenChamber detrás dun proxy inverso e carga de forma estraña ou non se conecta, consulta [Proxy inverso](/gl/reverse-proxy/).
+
+## Relacionado
+
+- [Conectar un dispositivo](/gl/connect-devices/) · [Relé privado](/gl/private-relay/) · [Túneles](/gl/tunnels/) · [Máquinas](/gl/remote-instances/) · [Proxy inverso](/gl/reverse-proxy/)
+- [Seguridade](/gl/security/) — protexe a interface antes de expoñela

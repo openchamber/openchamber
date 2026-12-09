@@ -1,0 +1,62 @@
+---
+title: "Hosts de Git: issues e pull requests"
+description: Conecta GitHub, GitLab, Gitea, Forgejo ou Gerrit e traballa con issues e pull requests dende OpenChamber.
+---
+
+# Hosts de Git: issues e pull requests
+
+Conecta unha conta no host onde vive o teu proxecto e OpenChamber poderá listar as súas issues e pull requests, iniciar unha sesión dende unha delas, e abrir, revisar e fusionar pull requests por ti. Hai cinco hosts integrados: GitHub, incluído GitHub Enterprise; GitLab, incluído GitLab autoxestionado; Gitea; Forgejo, incluído Codeberg; e Gerrit. Unha [extensión](/gl/extensions/#unha-extensión-como-host-git) pode engadir outro.
+
+O remoto do proxecto decide con que host fala OpenChamber. Un proxecto cuxo `origin` está en gitlab.com usa a túa conta de GitLab para o taboleiro, a etiqueta de pull request das súas ramas e o panel de Git. Un remoto nun alias de host de `~/.ssh/config`, como `github.com-work`, non se asocia a ningún host. Gitea e Forgejo asócianse a un alias cuxa configuración SSH apunta ao enderezo web da instancia, e a un remoto no enderezo de clonado SSH da instancia unha vez que introduces ese enderezo en **Axustes → Integracións**. Un GitLab autoxestionado asóciase do mesmo xeito a un remoto no seu enderezo de clonado SSH, unha vez que introduces alí ese enderezo.
+
+As palabras seguen ao host. GitLab di merge request, e Gerrit di change.
+
+## Conectar un host
+
+1. Abre **Axustes → Integracións**. Cada host ten a súa propia tarxeta.
+2. Desprega a tarxeta do host do teu proxecto e inicia sesión:
+   - **GitHub**: escolle **Conectar GitHub**, abre a ligazón que amosa, introduce o código curto e aproba. Para GitHub Enterprise, escolle **Engadir instancia** en **Outras instancias**, introduce o enderezo do teu servidor e pega un token de acceso persoal.
+   - **GitLab**: en gitlab.com, inicia sesión cun código curto, un token de acceso persoal ou o inicio de sesión de `glab`. Para un GitLab autoxestionado, engade o seu enderezo e pega un token de acceso persoal.
+   - **Gitea**: engade o enderezo do teu servidor e pega un token de acceso persoal.
+   - **Forgejo**: para Codeberg, pega un token de acceso persoal; para outro servidor, engade antes o seu enderezo.
+   - **Gerrit**: engade o enderezo do teu servidor e despois o teu nome de usuario de Gerrit e un contrasinal HTTP.
+
+Cando está conectado, a túa conta aparece na tarxeta. Podes conectar máis dunha conta nun host e cambiar entre elas, ou desconectar cando queiras. Se a CLI `gh` ten a sesión iniciada na mesma máquina, OpenChamber tamén pode usala para GitHub. Os permisos que precisa cada token e as versións que precisa cada host están en [Integracións](/gl/integrations/#gitlab-gitea-forgejo-e-gerrit).
+
+Unha conta conectada tamén pode ser a [identidade de Git](/gl/git-identities/) do proxecto, para que os commits leven o seu nome e os push por HTTPS usen o seu token.
+
+## Comezar a traballar dende unha issue ou un pull request
+
+Cando creas unha [sesión con worktree](/gl/worktrees/), podes iniciala dende unha issue ou un pull request do host do proxecto:
+
+- escolle unha **issue** e OpenChamber pon o seu nome á rama
+- escolle un **pull request** e fai checkout da rama do pull request; podes incluír o seu diff para que o axente teña o cambio completo
+- escolle un **change de Gerrit** e fai checkout do último patchset nunha rama chamada `change-<number>`
+
+A nova sesión ábrese co elemento xa anexado á caixa da mensaxe. Non se envía nada por ti: escolle o modelo e o axente, di o que queres que se faga e envía.
+
+O taboleiro [Issues e PR](/gl/issues-and-prs/) lista os mesmos elementos, con filtros, vista previa, comentarios e revisións, e tamén inicia sesións dende alí.
+
+## Abrir e xestionar pull requests
+
+Dende a lapela **PR** do [panel de Git](/gl/git/), podes crear un pull request, actualizalo, marcar un borrador como listo ou fusionalo. OpenChamber pode escribir o título e a descrición a partir dos teus cambios.
+
+- **GitLab**: a mesma lapela abre merge requests. Ao fusionar ofrece merge e squash.
+- **Gitea** e **Forgejo**: igual ca en GitHub.
+- **Gerrit**: creas un change facendo push para revisión, e cada push posterior sobe un patchset novo. Consulta [Push para revisión en Gerrit](/gl/git/#push-a-revisión-en-gerrit). Fusionar é **Enviar**, e agarda ata que o change cumpra os seus requisitos de envío. As revisións son votos nas etiquetas do proxecto, como Code-Review e Verified.
+
+## Vincular unha issue ou un pull request a unha mensaxe
+
+No compositor do chat, abre o menú **+** e escolle a entrada de vinculación do teu host, como **Vincular issue ou PR de GitHub**, **Vincular issue ou MR de GitLab** ou **Vincular un cambio de Gerrit**. Escolle un ou máis elementos. Cada un vai coa túa seguinte mensaxe como contexto, un pull request pode levar o seu diff, e o panel de estado do traballo da sesión garda unha ligazón a el. Anexar só engade contexto; a túa mensaxe di que facer con el.
+
+Tamén podes pegar na mensaxe unha ligazón a unha issue, un pull request ou unha issue de Linear. Convértese nun chip co seu número e título xusto onde a pegaches, e vai coa mensaxe do mesmo xeito. Unha ligazón que a aplicación non pode ler queda como texto simple, e un aviso explica por que.
+
+Gerrit non ten issues, así que alí só aparecen changes.
+
+## Relacionado
+
+- [Issues e PR](/gl/issues-and-prs/): explora, filtra, comenta e revisa elementos
+- [Fluxos de traballo de Git](/gl/git/): fai commits, xestiona ramas e fai push para revisión
+- [Sesións con worktree](/gl/worktrees/): onde comezan as sesións de issues e pull requests
+- [Identidades de Git](/gl/git-identities/): fai commit e push como unha conta conectada
+- [Integracións](/gl/integrations/): todas as tarxetas de hosts en detalle

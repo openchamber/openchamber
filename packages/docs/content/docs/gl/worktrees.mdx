@@ -1,0 +1,74 @@
+---
+title: Sesións de worktree
+description: Dálle a unha sesión a súa propia rama e o seu propio cartafol para que o traballo quede illado.
+---
+
+# Sesións de worktree
+
+Unha sesión de worktree execútase na súa propia copia do teu repositorio, na súa propia rama (un git worktree). Así as sesións en paralelo non se pisan os ficheiros: unha pode refactorizar mentres outra arranxa un erro, sen ter que cambiar dun lado para outro.
+
+## Crear unha
+
+1. Abre o diálogo de worktree novo: escolle **Novo worktree…** no menú de ramas de enriba do editor cando empezas unha sesión nova, ou usa o botón de worktree dunha fila de proxecto na barra lateral.
+2. En **Comezar dende**, escolle unha opción:
+   - **Nova rama**: ponlle nome á rama
+   - **Rama existente**: cambia a unha rama que xa tes
+   - **PR ou issue**: escolle unha de GitHub, GitLab, Gitea, Forgejo, Gerrit, Linear ou dunha extensión; a rama recibe o seu nome (unha PR usa a súa propia rama, un cambio de Gerrit o seu último patchset en `change-<number>`), e o elemento engádese á túa primeira mensaxe
+3. Revisa **Rama de orixe** (a rama da que parte a nova, por defecto a rama predeterminada do remoto, como `origin/main`) e **Directorio do worktree**; cámbiaos só se o precisas.
+4. Créao. Se o proxecto ten comandos de configuración, execútanse xusto despois.
+
+OpenChamber crea a rama, prepara o cartafol e abre alí unha sesión nova, lista para a túa primeira mensaxe. Tamén podes iniciar unha directamente dende unha [tarefa](/gl/notes-todos-plans/) ou dende unha [issue ou pull request](/gl/github/).
+
+Para saltar as preguntas, escolle **Worktree rápido** no mesmo menú de ramas: OpenChamber dálle á rama un nome provisional e apunta a sesión nova a ela. En canto o axente lle pon nome á tarefa, renomea tamén a rama segundo ela, como `fix/login-timeout`, sempre que a rama aínda non se enviase.
+
+## Crear worktrees coa túa propia ferramenta
+
+Cada worktree novo é unha copia nova, así que un proxecto grande pode pasar minutos instalando dependencias antes de que se execute nada. Unha ferramenta de copia en escritura crea o worktree como clon dunha copia que xa tes: `node_modules`, `.venv` e os resultados da compilación véñense con el e non ocupan espazo extra no disco ata que cambian.
+
+Para usar unha, abre os axustes do proxecto, vai a **Worktrees** e escribe o comando da túa ferramenta en **Creación de worktrees**. OpenChamber crea primeiro a rama e despois executa o comando na raíz do proxecto con dúas variables de contorno:
+
+- `$WORKTREE_PATH` é o cartafol no que crear o worktree. Aínda non existe.
+- `$WORKTREE_BRANCH` é a rama que hai que usar alí. Xa existe.
+
+Este comando fai o mesmo que fai OpenChamber sen ningún; pon o comando da túa ferramenta no lugar de `git worktree add`:
+
+```bash
+git worktree add "$WORKTREE_PATH" "$WORKTREE_BRANCH"
+```
+
+Despois o worktree aparece na barra lateral coma calquera outro, e os comandos de configuración do proxecto execútanse nel. Se a ferramenta garda a copia noutro sitio e deixa unha ligazón en `$WORKTREE_PATH`, OpenChamber traballa no cartafol real. Se o comando falla, OpenChamber amosa a súa saída e elimina a rama que creou. Eliminar o worktree máis adiante funciona aínda que a ferramenta o bloquease.
+
+O comando é só teu: non se garda no repositorio, así que os compañeiros sen a ferramenta seguen coa creación habitual. Deixa o campo baleiro para volver a git. Os worktrees para unha pull request dende o fork doutra persoa usan sempre git.
+
+## Na barra lateral
+
+Un worktree é unha fila na barra lateral, con todas as súas sesións debaixo. Baixo o seu proxecto aparece entre as outras sesións do proxecto segundo a súa actividade máis recente, así que un worktree no que acabas de traballar queda preto do principio. A fila amosa o nome da tarefa en canto o axente lle pon un (ata entón, a súa rama), a pull request ou a issue que segue como unha marca de cor, e se hai alí unha sesión en marcha ou con novidades para ti. Un worktree creado para unha pull request ou unha issue empeza co título dese elemento ata que o axente escolle un nome máis curto. Pasa o rato por riba para ver a rama. Se prefires ler os worktrees polas súas ramas, activa **Nomear os worktrees pola súa rama** no menú de visualización da barra lateral: a rama pasa a ser o nome da fila e o nome da tarefa vai debaixo nas filas detalladas. Unha sesión que moves a un worktree novo leva consigo o nome da súa tarefa. Fai clic na fila para abrir a última sesión na que traballaches alí; pasa o rato pola icona de rama da súa esquerda e fai clic na frecha que aparece no seu lugar para abrir a lista. O seu menú renomea a tarefa, mete o worktree nun cartafol do proxecto, arquívao ou elimínao. No teléfono, toca a frecha da fila para abrir a lista, e despraza a fila cara a un lado para marcala como feita, renomear a tarefa, arquivar o worktree ou eliminalo. Mira [Sesións en curso](/gl/sessions-in-work/) para saber como entran e saen os traballos do bloque En curso.
+
+## Proxectos abertos nun cartafol do repositorio
+
+Se abres un proxecto nun cartafol dentro dun repositorio, como `repo/ai`, os worktrees novos ábrense tamén alí. Unha sesión nun worktree novo empeza no mesmo cartafol da copia, así que OpenCode atopa a configuración que hai nel. Un proxecto aberto na raíz do repositorio empeza na raíz do worktree, coma antes. Cando unha rama non ten ese cartafol, a sesión empeza na raíz do worktree e OpenChamber avísate.
+
+## Traer de volta o traballo
+
+Cando o traballo está ben, usa **Reintegrar os commits** na vista de Git para levar os commits do worktree a outra rama (como `main`). Se un cambio entra en conflito, podes pasarlle o conflito ao axente para que o resolva.
+
+Para continuar unha sesión de worktree noutro ordenador, mira [Mover unha sesión a outra máquina](/gl/move-session-to-machine/).
+
+## Recoller
+
+Cando a tarefa está rematada, escolle **Arquivar o worktree** no menú da fila, ou mantén premido Shift e fai clic no botón de arquivar que aparece no lugar do botón de sesión nova da fila. OpenChamber arquívao: o cartafol desaparece, e as súas sesións, os seus cambios sen confirmar e a súa rama agardan na páxina Arquivo. Se unha sesión de alí aínda está en marcha, o worktree queda.
+
+Marcar a fila como feita só a saca de En curso. Para arquivar un worktree cada vez que o marques como feito, ou en canto se fusione a súa PR, actívao en **Axustes → Sesións → Worktrees rematados**.
+
+Na páxina Arquivo, os worktrees arquivados aparecen baixo o seu proxecto. **Restaurar** devolve un coa súa rama, executa os comandos de configuración do proxecto e volve poñer os seus cambios e as súas sesións; restaurar unha das súas sesións fai o mesmo. Os ficheiros que git ignora, como `node_modules` ou `.env`, non se gardan, así que son os comandos de configuración os que os recuperan. A páxina Worktrees do proxecto tamén lista os worktrees arquivados.
+
+Para desfacerte dun worktree para sempre, elimínao dende o seu menú, ou elimina un arquivado dende a páxina Arquivo. Eliminar dende o menú permite escoller se eliminar tamén a rama: a local, e a remota se existe.
+
+## Se algo non cadra
+
+Un worktree pode precisar atención se o seu cartafol desapareceu, se a súa rama está nun estado separado (detached) ou se un merge ou un rebase quedou a medias. OpenChamber sinálao para que o poidas arranxar: mira [Worktrees e Git](/gl/troubleshooting/worktrees-git/).
+
+## Relacionado
+
+- [Multi-run](/gl/multi-run/): lanza moitas sesións de worktree á vez
+- [Fluxos de Git](/gl/git/): fai commit e integra dende OpenChamber

@@ -1,0 +1,45 @@
+---
+title: Private Relay
+description: Chega ao teu servidor de OpenChamber desde calquera lugar a través dun relé cifrado de extremo a extremo, sen portos, sen túneles e sen configuración.
+---
+
+# Private Relay
+
+O Private Relay de OpenChamber permite que os teus dispositivos vinculados cheguen ao teu servidor desde calquera lugar (datos móbiles, a rede dunha cafetaría, outra cidade) sen abrir portos, configurar un túnel nin expor a túa máquina a internet. Xestiónase só: abonda con vincular un dispositivo con **En calquera lugar** en [Conectar un dispositivo](/gl/connect-devices/).
+
+## Como funciona
+
+O teu servidor abre unha conexión de saída cara á infraestrutura de relé de OpenChamber e mantena viva. Cando un dos teus dispositivos está fóra da túa rede, tamén se conecta ao relé, e o relé pasa o tráfico cifrado entre os dous. Nada na túa máquina escoita conexións entrantes desde internet.
+
+Cando hai dispoñible unha conexión directa (volves estar na casa, na mesma wifi), os teus dispositivos prefírena e saltan o relé por completo.
+
+## Que pode e que non pode ver o relé
+
+O relé é un mensaxeiro cego, non un intermediario:
+
+- **Cifrado de extremo a extremo.** O teu dispositivo e o teu servidor acordan as chaves de cifrado directamente entre eles. O relé reenvía tráfico selado para o que non ten chaves: non pode ler o teu código, as túas instrucións nin os teus contrasinais.
+- **Só se poden conectar os teus dispositivos.** Un dispositivo ten que ter un token emitido polo *teu* servidor mediante a [vinculación dun só uso](/gl/connect-devices/). Ninguén pode descubrir o teu servidor a través do relé nin conectarse a el sen un token que creases ti, e podes revogar calquera token en calquera momento.
+- **As ligazóns de vinculación son dun só uso.** Un código QR de vinculación funciona exactamente unha vez e caduca se non se usa, así que unha ligazón vella filtrada non vale para nada.
+- **Non se comparte nada ata que o aceptas.** O relé está apagado ata que o activas ou vinculas un dispositivo a través del, e podes desactivalo en calquera momento: os dispositivos conectados a través del quedan cortados de inmediato.
+- **As chaves de relé do teu servidor quedan na túa máquina.** Gárdanse en `~/.config/openchamber/relay-identity.json`, que só pode ler a túa conta de usuario. Calquera que teña unha copia dese ficheiro pode facerse pasar polo teu servidor no relé, así que mantéñeo fóra dos informes de erros, das copias de seguridade compartidas e dos repositorios de dotfiles.
+
+## Cando se executa
+
+O relé xestiona o seu propio ciclo de vida, non hai ningún interruptor que lembrar:
+
+- **Iníciase cando fai falta.** Crear unha vinculación **En calquera lugar** activa o relé, e volve despois dun reinicio mentres algún dispositivo vinculado dependa del.
+- **Detense só.** Cando ningún dispositivo nin vinculación pendente usa o relé (por exemplo, despois de revogar o último dispositivo vinculado por relé), apágase automaticamente.
+
+Para cortar o acceso dun dispositivo vinculado, revógao en **Axustes → Máquinas → Quen pode usar este equipo**.
+
+## Relé ou túnel?
+
+- Usa o **relé** para chegar ao teu propio servidor desde os teus propios dispositivos vinculados. Non precisa configuración e non expón nada publicamente.
+- Usa un [túnel](/gl/tunnels/) cando necesites un **URL público** simple, por exemplo para abrir OpenChamber nun navegador normal dunha máquina que non podes vincular, ou para compartir o acceso tras un [contrasinal da interface](/gl/security/).
+
+## Relacionado
+
+- [Conectar un dispositivo](/gl/connect-devices/) — vincula un dispositivo cun código QR dun só uso
+- [Apps móbiles](/gl/mobile/) — instala a app de iOS ou Android
+- [Seguridade](/gl/security/) — contrasinais, chaves de acceso e conceptos básicos de exposición
+- [Acceso remoto](/gl/troubleshooting/remote-access/) — cando unha conexión non se completa

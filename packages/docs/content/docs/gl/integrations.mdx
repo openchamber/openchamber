@@ -1,0 +1,147 @@
+---
+title: Integracións
+description: Conecta os servizos e as subscricións cos que traballa OpenChamber.
+---
+
+# Integracións
+
+En **Axustes → Integracións** inicias sesión nos servizos cos que traballa OpenChamber. O inicio de sesión gárdase no servidor de OpenChamber, así que a web, o escritorio e un teléfono vinculado compárteno.
+
+## Catálogo de integracións
+
+O catálogo de integracións lista máis de 150 servizos que podes darlle ao axente cun clic: Linear, Notion, Sentry, Supabase, Figma, ferramentas de observabilidade, CRM, notas de reunións e máis. Instalar un adoita engadir o servidor MCP do servizo (a conexión que usa o axente para ler e cambiar cousas alí) e ás veces habilidades ou un plugin que veñen con el. Instálase para o teu usuario, así que o recibe cada proxecto.
+
+1. Escolle a icona da tenda na cabeceira da barra lateral.
+2. Busca un servizo: polo nome, ou filtra a lista cunha categoría como **Código** ou **Calidade e operacións**. **OpenChamber** lista as nosas propias extensións e plugins.
+3. Escolle **+** na súa fila, ou ábreo e escolle **Instalar**.
+4. Inicia sesión como o pida o servizo:
+   - **OAuth**: a páxina de inicio de sesión do servizo ábrese no navegador. Aproba alí o acceso.
+   - **Token**: pega un token de API en **Token de API**. **Obter un token** abre a páxina onde o servizo os entrega.
+   - **Sen inicio de sesión**: non hai nada que facer.
+
+Cando remata, o servizo amosa unha marca de verificación e aparece en **Instalado** á esquerda, e as súas ferramentas están dispoñibles na túa seguinte mensaxe. Un punto amarelo ou **Require inicio de sesión** significa que o inicio de sesión non rematou; abre o servizo e inicia sesión de novo.
+
+Algunhas entradas precisan algo máis ca un inicio de sesión:
+
+- Os **servidores locais** execútanse na máquina onde se executa OpenCode e poden precisar Node.js, Python con uv ou Docker. O primeiro arranque pode levar un tempo.
+- Os **plugins** son código que se executa dentro de OpenCode, así que o catálogo pídeche confirmación e amosa primeiro a licenza do plugin.
+- As **habilidades** que veñen cun servizo instálanse con el. Se falta algunha, aparece o seu propio **Instalar** na páxina do servizo.
+
+Para quitar un servizo, ábreo, escolle **Máis accións** (**⋯**) e despois **Desinstalar**. Isto só quita o que engadiu o catálogo; a túa conta no servizo queda como está. Tamén podes xestionar servidores MCP, plugins e habilidades en Axustes como sempre.
+
+O catálogo está na aplicación web e na de escritorio. Está oculto no [modo empresa](/gl/security/#modo-empresa).
+
+## GitHub
+
+Desprega a tarxeta **GitHub** e escolle **Conectar GitHub** para iniciar sesión cun código de dispositivo curto. Unha vez conectado, OpenChamber pode iniciar sesións desde issues e pull requests, anexalas ás mensaxes e abrir ou actualizar PR. Todo o que poden facer os hosts de Git está en [Hosts de Git](/gl/github/).
+
+## GitLab, Gitea, Forgejo e Gerrit
+
+GitLab, Gitea, Forgejo e Gerrit teñen cadanseu tarxeta xunto á de GitHub. Unha vez conectados, as súas issues e pull requests (merge requests en GitLab, cambios en Gerrit) aparecen no taboleiro [Issues e PR](/gl/issues-and-prs/) e no menú **+** do chat, como as de GitHub.
+
+- **GitLab**: en gitlab.com, inicia sesión cun código de dispositivo curto, un token de acceso persoal ou o inicio de sesión de `glab` no servidor. Para un GitLab autoxestionado, engade o seu enderezo e pega un token de acceso persoal co ámbito `api`. O inicio de sesión con código de dispositivo só funciona alí cando o servidor define `OPENCHAMBER_GITLAB_CLIENT_ID` cunha aplicación rexistrada nesa instancia.
+- **Gitea**: engade o enderezo da túa instancia, como `https://gitea.example.com`, e pega un token de acceso persoal cos ámbitos `write:repository`, `write:issue` e `read:user`. A tarxeta enlaza coa páxina da túa instancia que o crea. Se tes sesión iniciada coa CLI `gt` de Gitea no servidor (`gt auth login`), a instancia aparece soa na tarxeta: escolle **Use gt CLI** para traballar con esa sesión. A sesión de `gt` cobre issues e pull requests; para push e pull, conecta un token ou configura Git ti mesmo, por exemplo con `gt auth setup-git`. Precisa Gitea 1.21 ou posterior, servido desde a raíz do seu enderezo.
+- **Forgejo**: Codeberg xa está na tarxeta, así que conectalo só require un token de acceso persoal cos ámbitos `write:repository`, `write:issue` e `read:user`; a tarxeta enlaza coa páxina de Codeberg que o crea. Para outro servidor Forgejo, engade o seu enderezo, como `https://forgejo.example.com`, e pega un token cos mesmos ámbitos. Precisa Forgejo 7.0 ou posterior, servido desde a raíz do seu enderezo. Un servidor Forgejo conéctase nesta tarxeta e un servidor Gitea na tarxeta de Gitea.
+- **Gerrit**: engade o enderezo da túa instancia, como `https://gerrit.example.com`, e despois o teu nome de usuario de Gerrit e un contrasinal HTTP. Xera o contrasinal en Gerrit en **Settings → HTTP Credentials**; a tarxeta enlaza alí. O teu contrasinal de inicio de sesión non vale, e unha conta sen nome de usuario non pode conectarse. Precisa Gerrit 3.8 ou posterior, servido desde a raíz do seu enderezo. Non se admiten sitios cuxo enderezo de revisión é distinto do enderezo de Git, como googlesource.com con `.gitcookies`.
+- **HTTP simple na túa propia rede**: un GitLab, Gitea, Forgejo ou Gerrit autoaloxado sen HTTPS pódese engadir cun enderezo como `http://192.168.1.20:3000`. Cando o engades, OpenChamber pídeche que permitas HTTP simple, porque o teu token e todo o que se le ou escribe alí viaxan sen cifrar pola túa rede. Só vale un enderezo privado: `10.x`, `172.16.x`–`172.31.x`, `192.168.x`, enlace local `169.254.x`, IPv6 `fc00::/7` e `fe80::/10`, un nome sen puntos ou un nome que remate en `.local`, `.lan` ou `.internal`. Os nomes xúlganse tal como están escritos, sen consulta DNS, e nunca se permite un enderezo público por HTTP. O permiso cobre ese enderezo e porto exactos: o enderezo HTTPS do mesmo servidor é unha instancia distinta, e rexéitanse as solicitudes que o servidor redirixe a outro enderezo ou entre HTTP e HTTPS. Clone, fetch, pull, push e abrir unha pull request nun worktree tamén usan alí o token conectado: OpenChamber dállo a Git só para ese enderezo e porto exactos, nunca despois dunha redirección e nunca a un enderezo privado que non permitiches. O Git que executas ti nun terminal non recibe o token por HTTP simple. Antes de volver a unha versión anterior á compatibilidade con HTTP simple, quita calquera instancia de GitLab por HTTP simple: mentres estea gardada, esa versión non pode ler ningunha conta de host de Git gardada. Unha instancia de Gitea, Forgejo ou Gerrit por HTTP simple só deixa sen funcionar a súa propia tarxeta alí.
+
+En Gerrit revisas cambios. Cada subida dun cambio é un patchset, e a vista previa do cambio permíteche escoller un anterior para lelo. Revisas votando nas etiquetas do proxecto, como Code-Review e Verified, e integras un cambio con **Enviar** cando se cumpren os seus requisitos de envío. Gerrit non ten issues, así que só aparecen cambios. Para crear un cambio, ou subir un novo patchset a un, usa **Facer push a revisión** no panel Git; consulta [Git](/gl/git/#push-a-revisión-en-gerrit).
+
+O remoto do proxecto decide a conta de que tarxeta usa OpenChamber, e unha conta en calquera destas tarxetas pode ser a [identidade de Git](/gl/git-identities/) dun proxecto. Unha [extensión](/gl/extensions/#unha-extensión-como-host-git) pode engadir outro host cunha tarxeta propia.
+
+## Linear
+
+### Conectar un workspace
+
+1. Desprega a tarxeta **Linear** e escolle **Conectar**.
+2. Aproba o acceso na lapela do navegador que se abre. A tarxeta amosa **Agardando a autorización** ata que o fagas.
+
+Conecta outra organización de Linear con **Engadir workspace**. Só hai un workspace actual á vez: cambia con **Cambiar a**, e **Desconectar** quita só o actual. A túa asignación de proxectos queda.
+
+### Explorar issues
+
+As issues de Linear están no taboleiro **Issues e PR**. Ábreo coa icona de pull request na cabeceira da barra lateral, ou preme <kbd>⌘K</kbd> e despois <kbd>B</kbd> (<kbd>Ctrl+K</kbd> e despois <kbd>B</kbd> en Windows e Linux), e escolle **Linear** na parte superior. O taboleiro lista as issues do workspace actual e permíteche:
+
+- amosar un equipo ou **Todos os equipos**
+- cambiar o workspace actual, cando hai máis dun conectado
+- filtrar por estado, por de quen son (**Asignadas a min** ou **Creadas por min**) e por prioridade, todo á vez, e buscar por título ou identificador
+- ler a descrición, os comentarios, as etiquetas e a prioridade dunha issue ao lado da lista
+- cambiar o seu **Estado**
+
+### Iniciar unha sesión desde unha issue
+
+- No taboleiro, escolle unha issue e escolle **Nova sesión nun worktree…** para unha rama nova, ou **Nova sesión** para traballar no proxecto tal como está.
+- No diálogo **Novo worktree**, escolle unha issue de Linear.
+
+En calquera caso, a sesión ábrese coa issue anexa á caixa de mensaxe e escribes ti a primeira mensaxe. O taboleiro iníciaa no proxecto asignado ao equipo da issue, que aparece xunto a **Comezar en**; escolle alí outro proxecto se o precisas. Asigna equipos na tarxeta de Linear: **Proxecto predeterminado** cobre todos os equipos e **Proxectos por equipo** substitúeo para cada equipo. Sen asignación, o taboleiro usa o último proxecto que amosou.
+
+### Ligar unha issue a unha mensaxe
+
+No compositor do chat, abre o menú **+** e escolle **Linear**. A issue vai coa túa seguinte mensaxe como contexto, e o panel de estado do traballo da sesión garda unha ligazón de volta a ela.
+
+### Comentarios da sesión
+
+Activa **Comentarios da sesión** na tarxeta de Linear e unha sesión iniciada desde unha issue, ou cuxa primeira mensaxe ten a issue anexa, publica un comentario nesa issue cando comeza, remata ou falla, cada un cunha ligazón que abre a sesión. Os comentarios só se publican cando este servidor de OpenChamber ten un enderezo público, para que a ligazón funcione para todos os da issue; nun enderezo local ou privado non se publica nada.
+
+## Instalar unha integración
+
+1. Abre **Axustes → Integracións**.
+2. Busca a integración e escolle **Instalar**.
+3. Reinicia OpenCode cando cho pida: o provedor aparece despois do reinicio.
+4. Escolle **Configurar** e inicia sesión. Despois os modelos aparecen no selector de modelos do chat.
+
+As integracións instálanse para o teu usuario, así que funcionan en todos os proxectos. Podes actualizalas ou quitalas desde a mesma tarxeta en calquera momento.
+
+## Canles de notificación das extensións
+
+Unha [extensión](/gl/extensions/) pode entregar as túas notificacións a Slack, Matrix ou un servidor propio. Cando o permites en **Axustes → Extensións**, recibe unha tarxeta en **Contas das extensións** nesta páxina. Introduce alí o token da conta, e o enderezo do servidor cando a tarxeta o pida, e conecta: a partir de entón a extensión recibe as mesmas notificacións que recibiría o teu teléfono, segundo os teus [interruptores de notificacións](/gl/notifications/). O token queda en OpenChamber; o servizo da extensión envía a través de OpenChamber e nunca o ve.
+
+Se o servidor rexeita o token máis adiante, a tarxeta indica que a conta precisa atención; conecta de novo cun token novo. Desconecta para deter as entregas sen quitar a extensión, ou pausa a extensión. Ao quitar a extensión esquécese a conta.
+
+## Trackers das extensións
+
+Unha [extensión](/gl/extensions/) pode engadir un tracker de tarefas xunto a Linear. Cando o permites en **Axustes → Extensións**, recibe unha tarxeta en **Contas das extensións** nesta páxina. Introduce o enderezo do servidor cando a tarxeta o pida e despois conecta unha conta: pega un token, ou garda o client id da aplicación que rexistraches no tracker e inicia sesión no navegador. Onde o tracker garda varias contas, **Engadir conta** conecta outra e **Cambiar a** cambia a que está en uso. A asignación de proxectos e os comentarios da sesión aparecen na tarxeta cando o tracker os ofrece, igual que para Linear.
+
+Despois os seus elementos aparecen no selector, no menú **+** do chat, en Novo worktree, nos elementos ligados dunha sesión e nos estados en directo dos elementos que segues. Os tokens quedan en OpenChamber; o servizo da extensión chega ao tracker a través de OpenChamber e nunca os ve. Se o tracker rexeita unha credencial máis adiante, a tarxeta indica que a conta precisa atención; conéctaa de novo. Pausar a extensión saca o tracker de todas as superficies e garda as contas; quitala esquéceas.
+
+## Claude Code
+
+Claude Code usa o teu plan Claude Pro ou Max a través da CLI de Claude Code na túa máquina, sen claves de API.
+
+1. Instala a integración (máis arriba).
+2. Escolle **Configurar** e inicia sesión. Se aínda non tes a CLI de Claude Code, a configuración ofrece instalala primeiro e despois iniciar sesión.
+
+**Como se mantén segura a túa conta de Claude:** esta integración usa o Claude Agent SDK oficial de Anthropic e a CLI de Claude Code que tes instalada. Non secuestra OAuth, non extrae nin reproduce tokens do navegador, non suplanta un cliente non compatible nin salta o fluxo de autenticación de Anthropic. Mantense na vía de acceso admitida por Anthropic, así que non leva o risco de bloqueo da conta que supoñen o secuestro de tokens ou os atallos de autenticación non autorizados.
+
+## Actualizar ou quitar
+
+- **Actualizar** instala a última versión publicada do plugin.
+- **Quitar** elimina o plugin da túa configuración de OpenCode. O provedor deixa de cargarse cando OpenCode se actualiza.
+
+Se unha tarxeta indica que as entradas precisan xestión manual, escolle **Xestionar plugins** e limpa alí os duplicados.
+
+## Excalidraw
+
+Excalidraw permíteche debuxar en ficheiros `.excalidraw` e en debuxos `.excalidraw.md` de Obsidian directamente en Ficheiros. É unha extensión de OpenChamber, listada en **Extensións de OpenChamber** na mesma páxina.
+
+1. Abre **Axustes → Integracións** e escolle **Instalar** na tarxeta de Excalidraw. Tamén podes abrir un debuxo en Ficheiros e escoller **Instalar** no aviso que hai enriba del.
+2. Abre de novo o debuxo. O lenzo substitúe o texto do ficheiro, e Cmd/Ctrl+S, o gardado automático, o cambio á fonte e a pantalla completa funcionan como en calquera ficheiro.
+
+A tarxeta actualiza a extensión cando sae unha versión nova, volve activala se a pausaches e quítaa. Os teus debuxos quedan como están cando a quitas; simplemente ábrense como texto. Só web e escritorio.
+
+## Resource Monitor
+
+Resource Monitor amosa canta CPU e memoria usa a túa máquina e canto diso vai para OpenChamber, OpenCode, todo o que iniciaron e os servidores de desenvolvemento que se executan baixo eles. É unha extensión de OpenChamber, listada en **Extensións de OpenChamber** na mesma páxina.
+
+1. Abre **Axustes → Integracións** e escolle **Instalar** na tarxeta de Resource Monitor.
+2. Aproba o seu servizo local en **Axustes → Extensións**. Os números veñen dun pequeno proceso que OpenChamber inicia xunto ao panel. Só mide mentres o panel ou a sección **Recursos** están na pantalla.
+3. Abre **Resource Monitor** desde a barra de paneis. Tamén aparece unha lectura breve en **Recursos** no panel de estado do traballo.
+
+Deter un servidor de desenvolvemento ou un traballo remata ese comando con todo o que iniciou, así que un vixilante non pode volver levantar o servidor. **Deter todas** no grupo Terminal remata todo o que se executa no terminal e nas accións do proxecto e deixa abertas as lapelas do terminal. O propio OpenChamber e o servidor de OpenCode non teñen Deter.
+
+Os servidores de desenvolvemento aparecen cando se executan baixo OpenChamber: iniciados no terminal integrado, ou por un axente cando OpenChamber iniciou o propio OpenCode. Un servidor que se desliga do seu pai, ou un contedor iniciado con `docker compose up -d`, non aparece. Cando estás conectado a un OpenChamber remoto, o monitor amosa esa máquina. Só web e escritorio.
+
+## Relacionado
+
+- [Hosts de Git](/gl/github/): todo o que poden facer GitHub, GitLab, Gitea, Forgejo e Gerrit en OpenChamber
+- [Sesións en worktrees](/gl/worktrees/): onde poden comezar as sesións de issues

@@ -1,0 +1,90 @@
+---
+title: Entrada do chat
+description: "Que podes escribir na caixa do chat: ordes, habilidades, fragmentos, mencións e anexos."
+---
+
+# Entrada do chat
+
+A caixa do chat entende uns poucos símbolos. Escribe un e ábrese un selector; escolle unha entrada, ou segue escribindo para filtrala. Un símbolo só conta ao comezo dunha palabra, e unha orde ten que estar ao comezo da mensaxe.
+
+| Escribe | Escolle | Funciona en |
+| --- | --- | --- |
+| `/` | unha orde | o comezo mesmo da mensaxe |
+| `$` | unha habilidade | calquera sitio |
+| `#` | un fragmento | calquera sitio |
+| `@` | un ficheiro ou un axente | calquera sitio |
+
+Un símbolo que non nomea nada do que tes queda como texto normal: `$5` son só cartos, e `a/b` é só unha ruta.
+
+## Ordes
+
+Unha orde é un prompt gardado que executas cunha barra, como `/review`. Xestiónaas en **Axustes → Ordes**.
+
+1. Abre **Axustes → Ordes** e crea unha orde.
+2. Ponlle un nome, unha descrición e o texto do prompt que debe enviar.
+3. Opcionalmente, fíxaa a un axente ou modelo concreto.
+4. Escolle ámbito persoal ou de proxecto.
+
+No chat, escribe `/` como **primeiro** carácter da mensaxe para ver as ordes e despois escolle unha. O teu texto pode usar marcadores:
+
+- `$ARGUMENTS`: o que escribas despois da orde
+- `@filename`: insire o contido dun ficheiro
+- `` !`command` ``: insire a saída dunha orde de shell
+
+As ordes integradas `init` e `review` pódense restablecer pero non eliminar. OpenChamber tamén trae ordes como `/explore` e `/summary`; consulta [Prompts máxicos](/gl/magic-prompts/) para a lista completa.
+
+## Habilidades
+
+Escribe `$` en calquera sitio dunha mensaxe para ver o selector de habilidades e escolle unha. O axente carga as instrucións desa habilidade para a resposta. Consulta [Habilidades](/gl/skills/) para escribir as túas.
+
+As ordes e as habilidades teñen selectores separados, así que un `/` ao comezo nunca lista habilidades e un `$` nunca lista ordes.
+
+## Fragmentos
+
+Un fragmento é un texto reutilizable que referencias dentro da mensaxe cun cancelo, como `#signoff`. Xestiónaos en **Axustes → Fragmentos**.
+
+1. Abre **Axustes → Fragmentos** e crea un fragmento.
+2. Ponlle un nome e o texto que representa. Engade alcumes se queres máis dun disparador.
+3. Escolle ámbito persoal ou de proxecto.
+
+No chat, escribe `#` e escolle un fragmento. OpenChamber pon o texto completo no seu lugar antes de enviar.
+
+## Ficheiros e axentes
+
+Escribe `@` para anexar un ficheiro ou executar a mensaxe cun axente distinto.
+
+- Un ficheiro, como `@src/index.ts`, anéxase á mensaxe igual que se o escolleses no menú **+**. As imaxes e os documentos lense e envíanse con ela.
+- Un axente, como `@build`, executa esta mensaxe con ese axente. Sen mención, execútaa o axente seleccionado no compositor.
+
+## Anexar ficheiros e contexto
+
+O menú **+** xunto á caixa do chat anexa máis ca un ficheiro:
+
+- ficheiros do teu ordenador
+- issues e pull requests do teu repositorio (GitHub, GitLab, Gitea, Forgejo ou Gerrit, o que aloxe o proxecto)
+- issues de Linear, cando Linear está conectado
+- tarefas das [extensións](/gl/extensions/) instaladas que ofrecen anexalas
+
+Tamén podes pegar unha imaxe ou soltar un ficheiro directamente na caixa do chat. Chegue como chegue, cada un convértese nun chip no teu texto, onde estaba o cursor, así que a túa mensaxe pode dicir que facer con el: "compara isto con aquilo". Fai clic nun chip para velo en vista previa. Borra o chip e o seu anexo xa non vai coa mensaxe; desfacer recupera os dous. Unha mensaxe só envía o que aínda contén o seu texto.
+
+Os ficheiros de Word, PowerPoint, Excel e OpenDocument (docx, pptx, xlsx, odt, odp, ods) que soltas, pegas ou escolles preguntan que facer. **Anexar tal cal** pon o orixinal onde funciona OpenCode e vincúlao pola súa ruta, para que o axente o abra coas súas propias ferramentas. **Converter en texto** envía o texto extraído. Escolle unha opción para sempre en **Axustes → Chat**, en **Documentos de Office**. Un ficheiro arrastrado dende o panel de ficheiros ou mencionado con `@` funciona coma antes.
+
+## Executar unha orde de shell
+
+Comeza a mensaxe con `!` e OpenChamber execútaa como orde de shell, sen enviarlle nada ao axente. Preme **Esc**, ou borra ata deixar a caixa baleira, para saír do modo shell.
+
+## Teclado
+
+- **Enter** envía e **Shift+Enter** comeza unha liña nova. En **Axustes → Chat** podes intercambialos, para que Enter salte de liña e **Ctrl/Cmd+Enter** envíe. Ctrl/Cmd+Enter sempre envía.
+- **ArrowUp** e **ArrowDown** recuperan as túas mensaxes anteriores.
+- Cun selector aberto, **Ctrl+N** e **Ctrl+P** móvense por el, **Enter** ou **Tab** escollen e **Esc** péchao.
+
+No compositor ampliado, Enter sempre comeza unha liña nova e **Ctrl/Cmd+Enter** envía.
+
+Nun teléfono, Enter sempre comeza unha liña nova. Envía o botón de envío ou **Ctrl/Cmd+Enter**.
+
+## Relacionado
+
+- [Habilidades](/gl/skills/): carga conxuntos de instrucións máis grandes cando os precises
+- [Prompts máxicos](/gl/magic-prompts/): as ordes integradas e onde se executa cada unha
+- [Hosts de Git](/gl/github/): anexa issues e pull requests

@@ -1,0 +1,49 @@
+---
+title: Fluxos de traballo con Git
+description: Prepara cambios, fai commits e xestiona ramas sen saír de OpenChamber.
+---
+
+# Fluxos de traballo con Git
+
+OpenChamber ten unha vista de git integrada para que revises cambios, fagas commits e xestiones ramas sen cambiar a un terminal. Ábrea dende a lapela **Git** da barra lateral dereita.
+
+## Revisa e fai commit
+
+A vista de git separa os teus cambios en **preparados** e **sen preparar**:
+
+- preme o **+** dun ficheiro para preparalo ou o **−** para retiralo
+- prepara ou retira todo un grupo de vez
+- preme nun ficheiro para ver o seu diff
+
+Despois escribe unha mensaxe de commit e fai o commit. Podes pedirlle a OpenChamber que **xere a mensaxe de commit** a partir dos cambios preparados: usa o modelo da sesión actual, así que necesitas ter unha sesión aberta.
+
+## Ramas e historial
+
+A vista de git tamén cobre o resto do git de cada día:
+
+- crear, cambiar, renomear e eliminar ramas
+- push, pull e fetch
+- explorar o historial e os diffs de cada commit
+- gardar cambios nun stash e restauralos
+
+## Pull requests
+
+Cunha conta conectada no host do proxecto, a lapela **PR** permíteche abrir unha pull request, actualizala, marcala como lista ou fusionala. OpenChamber pode escribir o seu título e a súa descrición do mesmo xeito que as mensaxes de commit. Funciona en GitHub, Gitea, Forgejo e GitLab, onde a lapela abre merge requests. Gerrit ten o seu propio formulario, **Facer push a revisión**. Como conectar un host explícase en [Hosts de Git](/gl/github/).
+
+## Push a revisión en Gerrit
+
+Nun proxecto de Gerrit, o formulario de pull request pasa a ser **Facer push a revisión**. Fai push dos teus commits a `refs/for/<branch>`, o que crea un cambio ou un novo patchset dun cambio que xa enviaches. A mensaxe de commit é a descrición do cambio, así que o formulario amosa o asunto do último commit en vez dun título e un corpo. Escolle a rama de destino e, se queres, un tema, hashtags, **En curso** e **Privado**. Tamén funciona na propia rama de destino, a forma habitual de traballar con Gerrit.
+
+Gerrit asocia commits e cambios pola liña `Change-Id` que o seu hook commit-msg engade a cada mensaxe. Se só lle falta ao último commit, **Engadir Change-Id** corrixe ese commit despois de preguntarche; non se envía nada ata que fagas push. Se lles falta a commits máis antigos, o push agarda ata que instales o hook e lle deas un Change-Id a cada un.
+
+Despois do primeiro push, o panel ofrece **Subir o patchset** sempre que os teus commits locais aínda non estean nel. Un cambio dentro dunha cadea de cambios amosa a súa posición na cadea, como **2 de 3**, xunto á súa insignia.
+
+## Resolver conflitos
+
+Se un merge, un rebase ou unha integración atopa un conflito, OpenChamber amosa o que quedou bloqueado e permíteche resolvelo, mesmo pasándollo ao axente.
+
+## Relacionado
+
+- [Hosts de Git](/gl/github/) — conecta un host e comeza traballo a partir de issues
+- [Sesións en worktree](/gl/worktrees/) — illa unha rama no seu propio cartafol
+- [Identidades de Git](/gl/git-identities/) — fai commits como a persoa correcta en cada repositorio

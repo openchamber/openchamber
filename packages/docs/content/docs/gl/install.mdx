@@ -1,0 +1,87 @@
+---
+title: Instalación
+description: Instala OpenChamber no escritorio, na web, en VS Code ou no teu teléfono.
+---
+
+# Instalación
+
+Escolle a aplicación que mellor encaixa coa túa forma de traballar:
+
+- aplicación de escritorio para macOS, Windows e Linux
+- aplicación web executada pola CLI, que podes instalar coma unha aplicación de teléfono (unha PWA)
+- extensión de VS Code, tamén para Cursor, Windsurf e Trae
+- aplicacións móbiles para iPhone e Android, en beta pública
+
+## Escritorio
+
+Descarga a última versión dende a [páxina de descargas](https://openchamber.dev/download/) ou dende [GitHub Releases](https://github.com/openchamber/openchamber/releases/latest) e ábrea. As versións para Linux veñen en `.deb`, `.rpm` e AppImage.
+
+En macOS podes instalala con Homebrew, e en Windows con winget:
+
+```bash
+brew install --cask openchamber
+winget install OpenChamber.OpenChamber
+```
+
+Os dous reciben cada versión Stable en poucas horas. Despois da instalación, a aplicación actualízase soa do mesmo xeito ca unha versión descargada.
+
+A aplicación de escritorio trae a súa propia copia de [OpenCode](https://opencode.ai) (o axente de programación con IA sobre o que funciona OpenChamber), así que non hai que instalar nada máis.
+
+### Cando saes
+
+En macOS, Windows e nas versións `.deb` e `.rpm` de Linux, o servidor funciona como un proceso propio. Cando saes da aplicación, segue traballando: os axentes, as programacións, os terminais e o acceso remoto continúan, e a aplicación ábrese ao momento a seguinte vez.
+
+- Para deter o servidor cada vez que saes da aplicación, desactiva **Axustes → Xeral → Seguir traballando ao saír**. **Reiniciar o servidor** está ao lado.
+- Para detelo unha vez, escolle **Saír e deter o servidor** no menú da aplicación ou no menú da bandexa.
+- Se ademais tes activado **Iniciar OpenChamber ao iniciar sesión**, ao iniciar sesión só arranca o servidor, sen xanela nin icona na bandexa. macOS lístao como elemento en segundo plano en Ítems de inicio, en Axustes do Sistema.
+- No Monitor de Actividade ou no Administrador de tarefas aparece como **OpenChamber Server**, xunto a **OpenCode** e **OpenChamber Git**.
+
+A AppImage detén o servidor cando saes da aplicación. Un administrador pode desactivar o servidor en segundo plano para todo o mundo; consulta [Seguridade](/gl/security/#evita-que-o-servidor-de-escritorio-funcione-en-segundo-plano).
+
+## Web + PWA
+
+A aplicación web precisa Node.js 24.14 ou posterior na máquina que a executa. Inclúe o servidor de [OpenCode](https://opencode.ai) correspondente, así que non hai que instalar nada máis.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/openchamber/openchamber/main/scripts/install.sh | bash
+openchamber --ui-password be-creative-here
+```
+
+Abre o URL que imprime a CLI (normalmente `http://localhost:3000`). Deberías ver a lista de sesións de OpenChamber. Para tela a man, usa a opción "Instalar" do teu navegador na barra de enderezos para engadila como aplicación.
+
+## VS Code
+
+Instala OpenChamber dende o [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=fedaykindev.openchamber). Cursor, Windsurf e Trae instálana dende [Open VSX](https://open-vsx.org/extension/FedaykinDev/openchamber). A extensión precisa [OpenCode](https://opencode.ai) instalado; despois, a vista de OpenChamber ábrese na barra lateral.
+
+## Móbil
+
+Instala a aplicación de iPhone a través de TestFlight ou a aplicación de Android dende a última versión e despois emparéllaa co teu ordenador. [Aplicacións móbiles](/gl/mobile/) explica as dúas.
+
+## Docker
+
+Cada versión publica a aplicación web como imaxe de contedor, `ghcr.io/openchamber/openchamber`, para Linux x86_64 e ARM64. Inclúe OpenCode e execútase como usuario sen privilexios de root. O contedor escoita fóra de si mesmo, así que precisa un contrasinal para a interface:
+
+```bash
+docker run -d --name openchamber -p 127.0.0.1:3000:3000 \
+  -e OPENCHAMBER_UI_PASSWORD=be-creative-here \
+  -v openchamber-config:/home/openchamber/.config \
+  -v openchamber-data:/home/openchamber/.local \
+  -v openchamber-ssh:/home/openchamber/.ssh \
+  -v openchamber-workspaces:/home/openchamber/workspaces \
+  ghcr.io/openchamber/openchamber:latest
+```
+
+Abre `http://localhost:3000`. Os volumes conservan os axustes, as sesións, a chave SSH e os teus proxectos cando substitúes o contedor; clona os proxectos en `/home/openchamber/workspaces`. `latest` é a versión máis recente. Para fixar unha, usa a súa versión como etiqueta, por exemplo `:2.8.0`.
+
+## Nix
+
+En NixOS, ou en calquera Linux con Nix, o flake do repositorio de OpenChamber constrúe as mesmas aplicacións:
+
+```bash
+nix run github:openchamber/openchamber        # web server on http://localhost:3000
+nix run github:openchamber/openchamber#gui    # desktop app
+```
+
+O flake tamén expón `packages.openchamber` e `packages.openchamber-desktop`, e un módulo systemd `nixosModules.openchamber` con `host`, `port`, `openFirewall` e `uiPasswordFile`. O ficheiro do contrasinal lese a través de `LoadCredential` de systemd, así que un segredo 0400 propiedade de root funciona co usuario dinámico predeterminado.
+
+As actualizacións van polo flake. A CLI de OpenCode empaquetada ten desactivado o seu actualizador integrado, porque unha ruta da Nix store non pode actualizarse a si mesma, así que para actualizar descarga o flake e reconstrúe.

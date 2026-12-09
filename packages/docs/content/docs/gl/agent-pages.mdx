@@ -1,0 +1,84 @@
+---
+title: Páxinas do axente
+description: Deixa que un axente amose gráficos e maquetas no chat, che pregunte nunha páxina e lle envíe unha páxina a un compañeiro para que responda.
+---
+
+# Páxinas do axente
+
+Un axente pode debuxar unha páxina directamente no chat: un gráfico, unha táboa, un diagrama, unha maqueta de interface ou un formulario curto. Pode pedirche que escollas unha opción alí e, cando a resposta ten que vir doutra persoa, pode enviarlle a mesma páxina a un compañeiro cunha ligazón e un PIN.
+
+## Pedir unha páxina
+
+Pídello ao axente coas túas palabras. Por exemplo:
+
+- "Amósame as tres opcións de deseño como maquetas e déixame escoller unha."
+- "Pon os resultados dos tests nun gráfico."
+- "Pregúntame cal destas migracións executo primeiro."
+
+A páxina aparece no chat, nun marco que non pode chegar aos teus ficheiros. **Abrir a pantalla completa** amósaa máis grande, e **Descargar como HTML** garda unha copia.
+
+## Responder a unha páxina
+
+Cando o axente che pregunta algo nunha páxina, o chat amosa **Agardando a túa resposta na páxina**. Escolle unha opción ou enche os campos e despois preme o botón de envío da páxina. O axente recibe a túa resposta e a páxina amosa o que escolliches.
+
+- **Rexeitar** dille ao axente que non vas escoller. Non escolle por ti.
+- Tamén podes responder con palabras: escribe no chat e o axente le a túa mensaxe.
+
+### Responder máis tarde
+
+O axente non sempre precisa agardar por ti. Pode amosar unha páxina e seguir traballando. A páxina segue aberta ata que respondas, mesmo despois de que remate a quenda do axente ou se reinicie a aplicación. A túa resposta chega á sesión como unha fila propia e volve poñer en marcha o axente se estaba inactivo.
+
+## Compartir unha páxina cun compañeiro
+
+Cando a resposta ten que vir doutra persoa, como un compañeiro ou unha responsable, pídelle ao axente que lle envíe a páxina:
+
+- "Pregúntalles a Yulia e a Denis cal destes dous deseños prefiren."
+
+1. O axente crea unha ligazón por persoa. Unha tarxeta baixo a súa mensaxe lista cada nome con **Copiar a ligazón** e **Copiar o PIN**.
+2. Envíalle ti a cada persoa a súa ligazón e o seu PIN, por calquera mensaxería.
+3. A persoa abre a ligazón nun navegador, introduce o PIN e responde na páxina. Non precisa OpenChamber para iso.
+4. A súa resposta volve á sesión que preguntou, cunha notificación para ti. O axente léaa e continúa.
+
+O axente tamén pode compartir unha páxina que a xente só le, como un informe con táboas e gráficos. Non ten formulario e non volve ningunha resposta.
+
+A tarxeta amosa cando abriu a páxina cada persoa e cando respondeu. **Abrir** na tarxeta amósache a páxina tal como a ven, e a túa propia visita non conta como apertura súa.
+
+### Como funcionan as ligazóns compartidas
+
+- Non hai nada que activar: unha páxina non chega a ninguén ata que lle envías a alguén a ligazón.
+- Cada persoa responde unha vez, e a resposta é definitiva.
+- Unha ligazón funciona ata dous días hábiles, sen contar sábado e domingo. Pídelle ao axente un tempo máis curto se o precisas.
+- **Cancelar a ligazón** no menú dunha persoa na tarxeta retira a súa ligazón.
+- Demasiados PIN incorrectos bloquean a ligazón.
+- OpenChamber non comproba quen responde: pode facelo calquera que teña a ligazón e o PIN. O nome da tarxeta é o que lle deches ao axente.
+- A páxina e a resposta viaxan cifradas. O servizo para compartir só garda a copia cifrada e elimínaa en canto a resposta che chega. A ligazón sen o seu PIN non abre nada.
+- As páxinas pasan polo servizo para compartir de OpenChamber, ou polo teu propio relé se configuras un en [Relé privado](/gl/private-relay/).
+
+## Abrir unha páxina que alguén compartiu contigo
+
+Con OpenChamber podes abrir unha páxina compartida na aplicación, para que o teu propio axente a lea e che axude a decidir:
+
+1. Pega a ligazón na entrada do chat. Convértese nun chip cun campo para o PIN.
+2. Introduce o PIN, escribe a túa pregunta e envía. O axente recibe o contido da páxina coa túa mensaxe, marcado como contido doutra persoa.
+3. Baixo a túa mensaxe, **Abrir** amosa a páxina no panel lateral, ou a pantalla completa nun teléfono. Responde co propio botón de envío da páxina.
+
+O axente pode suxerir unha resposta, pero só ti podes enviala. A ligazón e o PIN nunca chegan ao modelo.
+
+**Páxinas compartidas** no panel lateral lista todas as páxinas que recibiches, das máis novas ás máis antigas, co seu estado. Nun teléfono é unha lapela no caixón do espazo de traballo. **Engadir ao chat** nunha páxina aberta anéxaa á mensaxe que estás a escribir.
+
+## Activalas ou desactivalas
+
+As páxinas do axente están activadas por defecto. Para desactivalas, abre **Axustes → Xeral → Ferramentas de OpenChamber** e desactiva **Gráficos e maquetas**.
+
+## Ten en conta
+
+- As páxinas do axente precisan o propio servidor de OpenCode de OpenChamber, igual ca a [Ferramenta de control para axentes](/gl/agent-control-tool/).
+- Na extensión de VS Code, as ligazóns compartidas quedan como texto simple, e unha páxina que o axente che pide responder máis tarde aparece sen controis para responder. Respóndea na aplicación de escritorio ou na web.
+- No modo empresa, compartir só funciona a través do relé propio da túa organización. Sen el, ao axente nin sequera se lle ofrece compartir. Consulta [Seguridade](/gl/security/).
+
+## Relacionado
+
+- [Ferramenta de control para axentes](/gl/agent-control-tool/)
+- [Relé privado](/gl/private-relay/)
+- [Notificacións](/gl/notifications/)
+- [Seguridade](/gl/security/)

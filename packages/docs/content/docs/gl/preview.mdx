@@ -1,0 +1,59 @@
+---
+title: Vista previa e servidores de desenvolvemento
+description: Abre un servidor de desenvolvemento en execución dentro de OpenChamber.
+---
+
+# Vista previa e servidores de desenvolvemento
+
+Cando inicias un servidor de desenvolvemento, OpenChamber pode abrilo dentro da propia app en vez de nunha lapela do navegador aparte, así ves o teu sitio xunto ao chat e podes sinalar elementos para preguntar por eles.
+
+## Abrir un servidor de desenvolvemento
+
+Abre o panel do navegador co botón do globo na cabeceira da app. Se xa hai un servidor de desenvolvemento en execución, aparece listado alí e ábrese cun clic. OpenChamber atópao mirando o que realmente está a escoitar na túa máquina, así que funciona sen importar como o iniciaches.
+
+Un servidor de desenvolvemento tamén se abre automaticamente cando:
+
+- premes **Vista previa** nun enderezo local no terminal
+- o inicia unha [acción do proxecto](/gl/project-actions/) coa apertura automática activada
+- segues unha ligazón local nunha mensaxe do chat
+
+Sempre podes escribir ti un enderezo. Un `localhost:5173` sen máis trátase como `http://`, así que non tes que escribir o esquema.
+
+## Traballar cun OpenChamber remoto
+
+Cando OpenChamber se executa noutra máquina, o seu servidor de desenvolvemento está *nesa* máquina: o `localhost` do teu portátil é outro lugar completamente distinto. A app de escritorio encárgase disto por ti: abre un porto local que leva a conexión ata o servidor de desenvolvemento remoto, así que a páxina carga con normalidade, coa recarga en quente e as ferramentas de desenvolvemento funcionando. Segues escribindo o enderezo que esperas; a fontanería non che estorba.
+
+A app de OpenChamber para iOS e Android fai o mesmo: abre a lapela **Navegador** no caixón do espazo de traballo, escolle un servidor de desenvolvemento en execución e a páxina carga no teléfono con recarga en quente, tamén a través dunha conexión por Relay. Atrás percorre primeiro o propio historial da páxina e despois volve á lista de servidores. No teléfono a páxina é só para ver: sinalar elementos e debuxar sobre ela quedan no escritorio.
+
+## Vista previa dunha sesión nunha máquina conectada
+
+Abre a sesión desde o [grupo da súa máquina na barra lateral](/gl/sidebar/#sesións-noutras-máquinas), abre o panel **Navegador** e escolle o servidor de desenvolvemento en execución. As apps de escritorio e as apps nativas do teléfono poden amosar a vista previa a través da conexión coa máquina.
+
+Un navegador no computador central pode abrir a vista previa cando está conectado a el no seu enderezo local, como `http://localhost:3000`. Para abrila nun navegador doutro computador ou dun teléfono, configura un dominio de vista previa no computador central. As apps de escritorio e as apps nativas do teléfono funcionan sen dominio de vista previa.
+
+### Configurar un dominio de vista previa
+
+1. Escolle un dominio HTTPS separado para as vistas previas. Por exemplo, usa `preview.example.net` para un computador central en `app.example.com`. Usa un dominio rexistrado distinto para que a app e o seu proxy de inicio de sesión nunca compartan cookies coas páxinas de vista previa.
+2. Apunta un DNS comodín para `*.preview.example.net` ao proxy inverso do computador central. Instala nese proxy un certificado válido para `*.preview.example.net`. Cada máquina e porto recibe un nome de host estable, así que Recargar conserva o almacenamento do navegador da app de desenvolvemento.
+3. Reenvía o host comodín a `127.0.0.1:49642` no computador central, conservando o `Host` orixinal, as rutas do URL e as actualizacións a WebSocket. Este porto só acepta tráfico de vista previa. Non reenvíes o comodín á app nin uses o host de vista previa para outros servizos. Mantén o URL de lanzamento e o seu tícket dun só uso fóra dos rexistros de acceso do proxy.
+4. En **Axustes → Máquinas → Este equipo**, pon **Dominio da vista previa** en `https://preview.example.net`. Deixa fóra o comodín. Abre unha sesión dunha máquina e escolle o seu servidor de desenvolvemento en **Navegador**.
+
+Por exemplo, cun certificado comodín xa instalado, unha configuración de Caddy no computador central sería:
+
+```caddyfile
+*.preview.example.net {
+    tls /etc/caddy/certs/preview.pem /etc/caddy/certs/preview.key
+    reverse_proxy 127.0.0.1:49642
+}
+```
+
+O computador central abre o servidor de escoita en loopback cando un navegador remoto pide unha vista previa. Cada ligazón de lanzamento pódese usar unha vez durante un minuto. A vista previa usa unha cookie segura, só para o host e particionada; nin esa cookie nin ningunha credencial da app se envían ao servidor de desenvolvemento da máquina. As cookies de sesión da app de desenvolvemento quedan no seu nome de host de vista previa e o navegador partiónaas. Se baleiras o axuste, deixan de facerse solicitudes novas a ese dominio.
+
+## Anotar a páxina
+
+Consulta [Panel do navegador](/gl/desktop-browser/) para sinalar elementos, debuxar sobre a páxina e envialo todo ao chat.
+
+## Relacionado
+
+- [Accións do proxecto](/gl/project-actions/) — abre automaticamente un servidor ao inicialo
+- [Panel do navegador](/gl/desktop-browser/) — anotar páxinas e deixar que o axente as manexe

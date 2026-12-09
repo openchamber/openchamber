@@ -1,0 +1,157 @@
+---
+title: Temas
+description: Personaliza OpenChamber con temas integrados e temas propios.
+---
+
+# Temas
+
+OpenChamber trae temas integrados, importa temas de VS Code e carga temas que fagas ti ou que che pase outra persoa. Escolle un en **Axustes → Aparencia**. A extensión de VS Code segue no seu lugar o tema do propio VS Code.
+
+## Instalar un ficheiro de tema
+
+Un tema compartido chega como un só ficheiro `.octheme` que contén o tema coa súa imaxe e as súas fontes. Para instalalo:
+
+- solta o ficheiro na lista de temas en **Axustes → Aparencia**, ou
+- abre **Explorar temas**, preme **Escoller ficheiro de tema** e escólleo.
+
+Nun sitio web, un botón de instalación abre a aplicación de escritorio, que pregunta antes de instalar. As ligazóns de instalación só funcionan con temas de `openchamber.dev`.
+
+OpenChamber cambia ao tema en canto queda instalado. Se xa hai instalado un tema co mesmo ID, pregunta antes de substituílo.
+
+## Compartir o teu tema
+
+O botón de descarga ao lado dun dos teus temas en **Axustes → Aparencia** gárdao como ficheiro `.octheme`, coa imaxe e as fontes incluídas. Envía ese ficheiro a quen queiras, e instálao como se describe arriba.
+
+O botón da papeleira ao lado elimina o tema, xunto coa imaxe e as fontes que viñeron no seu ficheiro.
+
+## Importar un tema de VS Code
+
+Abre **Axustes → Aparencia → Explorar temas** para buscar en Open VSX. Os resultados amosan a icona, o nome e o autor. Escolle un paquete, compara as vistas previas das súas cores e importa as variantes que queiras. A importación en lote mantén activo o tema actual. Open VSX é un catálogo á parte; os temas publicados só no Microsoft Marketplace poden non aparecer.
+
+**Escoller ficheiro de tema** tamén acepta un ficheiro local `.json` ou `.jsonc` de VS Code de ata 512 KiB. No escritorio ábrese o cartafol local `~/.vscode/extensions` cando existe. OpenChamber converte as cores da interface, da sintaxe xeral e dos diffs, e despois selecciona o tema do ficheiro e o modo claro ou escuro. Eliminar un tema seleccionado restaura o predeterminado dese modo.
+
+O tema gárdase no servidor de OpenChamber ao que estás conectado, tamén cando importas dende o escritorio ou o móbil. Importar o mesmo ficheiro outra vez non crea un duplicado nin sobrescribe un tema editado no servidor.
+
+Se o ficheiro usa `include` ou fai referencia a un ficheiro de tokens á parte, executa **Developer: Generate Color Theme From Current Settings** na paleta de comandos de VS Code e importa o JSON xerado.
+
+## Facer o teu propio tema
+
+O xeito máis rápido é pedirllo a un axente: escribe `/new-theme` nun chat co que queres, como `/new-theme warm dark theme with ~/Pictures/forest.jpg behind the chat`. O axente escribe o tema no teu cartafol de temas. Escólleo en **Axustes → Aparencia**, e as súas edicións posteriores aplícanse ao vivo.
+
+Para escribir un a man:
+
+1. Crea o directorio de temas:
+
+```bash
+mkdir -p ~/.config/openchamber/themes
+```
+
+2. Copia un [JSON de tema integrado](https://github.com/openchamber/openchamber/tree/main/packages/ui/src/lib/theme/themes) ou o [exemplo inicial](https://github.com/openchamber/openchamber/blob/main/docs/CUSTOM_THEMES.md#create-your-own-theme) nese directorio como `my-theme.json`. Dálle un `metadata.id` único e o teu propio `metadata.name`, e despois edita as cores.
+3. Abre **Axustes → Aparencia**. OpenChamber detecta o ficheiro novo nun par de segundos.
+4. Escolle o teu tema na lista. Aplícase deseguida.
+
+As edicións que gardes aparecen do mesmo xeito, en todas as xanelas abertas. Para un par claro/escuro, crea dous ficheiros con IDs distintos e pon `metadata.variant` a `light` ou `dark`.
+
+Empeza polos fondos, o texto principal e a cor de acento. Mantén discretos os bordos e as filas seleccionadas, e dálle ao código en liña unha cor propia que se lea ben. Comproba a túa paleta no chat, nos axustes e nos diffs. As túas cores úsanse tal como as escribes; os axustes automáticos que se aplican ás importacións de VS Code non se executan nestes ficheiros.
+
+## Fondo, esquinas e partes
+
+Un ficheiro de tema pode facer máis ca cores. Todo o que contén son valores que OpenChamber aplica por si mesmo, na web, no escritorio e no móbil; un tema non leva CSS nin código.
+
+### Unha imaxe de fondo
+
+Pon a imaxe (PNG, JPEG ou WebP, de ata 16 MB) ao lado do ficheiro do tema e nómeaa en `background`:
+
+```json
+{
+  "background": { "image": "forest.jpg", "dim": 0.6 }
+}
+```
+
+A imaxe queda quieta detrás do chat mentres se abren e se pechan os paneis. `dim`, de 0 a 1, escurécea con `dimColor` (a cor de fondo do chat salvo que poñas outra), para que o texto se siga lendo. `fit` acepta `cover`, `contain` ou `tile`, e `position` acepta `center`, `top`, `bottom`, `left`, `right` ou unha esquina como `top-left`. Por riba pode ir un `pattern` de liñas `grid` ou de `dots`, mesmo sen imaxe se queres:
+
+```json
+{
+  "background": { "pattern": { "kind": "grid", "color": "rgb(0 229 255 / 0.04)", "size": 32 } }
+}
+```
+
+### Esquinas
+
+`"corners": 0` fai cadradas todas as esquinas, `1` mantén as esquinas propias de OpenChamber e `2` fainas o dobre de redondeadas.
+
+### Partes
+
+`parts` define opcións para partes da aplicación:
+
+| Parte | Opcións |
+|---|---|
+| `header` | `background` da barra de enriba do chat |
+| `iconRail` | `background` das iconas de paneis no bordo da xanela |
+| `sidebar` | `background`, `edge` no lado que dá ao chat |
+| `chat` | `background` da columna do chat |
+| `contextPanel` | `background` dun panel lateral ou inferior |
+| `workStatus` | `background` do panel de estado do traballo ao lado do chat |
+| `userMessage` | `background`, `foreground`, `border`, `accentEdge`, `corners` (`round` ou `square`) |
+| `composer` | `background`, `border`, `shadow`, e `focusBorderColor` e `focusShadow` mentres escribes |
+| `sessionRow` | `selectedBackground`, `selectedForeground`, `selectedEdge`, e un aspecto para as filas que están `busy`, `waiting` ou `failed` |
+
+Por exemplo, unha caixa de mensaxes que brilla e mensaxes cun bordo vivo:
+
+```json
+{
+  "parts": {
+    "composer": { "border": { "color": "#00e5ff" }, "shadow": { "color": "rgb(0 229 255 / 0.12)", "blur": 20 } },
+    "userMessage": { "accentEdge": { "color": "#fcee0a", "width": 3 } }
+  }
+}
+```
+
+A [referencia completa do formato](https://github.com/openchamber/openchamber/blob/main/docs/CUSTOM_THEMES.md#background-corners-and-parts) enumera cada opción cos seus valores.
+
+### Reaccionar ao que está a facer a aplicación
+
+`states` cambia o tema mentres se cumpre algo:
+
+| Grupo | Estados |
+|---|---|
+| `activity` | A sesión aberta: `busy` mentres traballa o axente, `waiting` mentres un permiso ou unha pregunta te agarda, `failed` despois dunha execución que rematou cun erro, `idle` no resto dos casos |
+| `agent` | O axente seleccionado na caixa de mensaxes, como `build` ou `plan` |
+| `daypart` | `morning` dende as 5:00, `day` dende as 12:00, `evening` dende as 17:00, `night` dende as 22:00, na túa hora local |
+
+Cada estado pode cambiar as cores, o `dim` e o `pattern` do fondo, e as opcións das partes. Isto colorea a caixa de mensaxes mentres traballa o axente e escurece a imaxe pola noite:
+
+```json
+{
+  "states": {
+    "activity": { "busy": { "parts": { "composer": { "border": { "color": "#fcee0a", "width": 2 } } } } },
+    "daypart": { "night": { "background": { "dim": 0.85 } } }
+  }
+}
+```
+
+### Fontes
+
+Un tema pode traer ata dous ficheiros de fonte (WOFF2, WOFF, TTF ou OTF, de ata 8 MB cada un). Ponos ao lado do ficheiro do tema e nómeaos en `fontFiles`, `ui` para a interface e `code` para o código:
+
+```json
+{
+  "fontFiles": { "ui": "space-grotesk.woff2", "code": "iosevka.woff2" }
+}
+```
+
+Pasan a ser as fontes da interface e do código, salvo que escolleses unha fonte en **Axustes → Aparencia**, que ten prioridade. Comproba que a licenza dunha fonte permite compartila antes de enviarlle o tema a outras persoas.
+
+Se unha opción parece non facer nada, revisa o seu nome e o seu valor: OpenChamber omite un valor que non pode usar e aplica o resto do tema.
+
+## Localización dos temas
+
+- macOS/Linux: `~/.config/openchamber/themes/`
+
+Este cartafol pertence á máquina na que se executa o teu servidor de OpenChamber. Se te conectas a un servidor remoto, garda alí os ficheiros. Un directorio de datos de OpenChamber personalizado usa o seu propio cartafol `themes`.
+
+## Referencia completa do formato JSON
+
+Usa a guía completa do formato na documentación do repositorio principal:
+
+- [`docs/CUSTOM_THEMES.md`](https://github.com/openchamber/openchamber/blob/main/docs/CUSTOM_THEMES.md)

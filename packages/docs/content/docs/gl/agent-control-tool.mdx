@@ -1,0 +1,52 @@
+---
+title: Ferramenta de control para axentes
+description: Deixa que un axente xestione sesións, worktrees e tarefas programadas de OpenChamber desde o chat.
+---
+
+# Ferramenta de control para axentes
+
+Usa a ferramenta de axente `openchamber` para xestionar o traballo na app directamente desde o chat, e `openchamber_schedule` para as tarefas programadas. As dúas están activadas de serie cando OpenChamber executa o seu propio servidor local de OpenCode; non hai nada que instalar nin ningunha orde de shell que executar.
+
+## Que podes pedir
+
+Pídello ao axente en linguaxe natural. Por exemplo:
+
+- "Crea unha sesión nova de OpenChamber neste proxecto, usa o modelo `openai/gpt-5.6-sol` e envíalle esta instrución: revisa o fluxo de autenticación."
+- "Crea unha sesión nova de OpenChamber para esta tarefa nun worktree separado e pídelle que engada probas para o fluxo de inicio de sesión."
+- "Usa OpenChamber para listar as miñas 10 sesións máis recentes e inclúe o seu estado actual."
+- "Crea unha tarefa programada de OpenChamber chamada Revisión diaria que envíe esta instrución ás 09:00 cada día laborable: revisa os cambios desde a última execución."
+- "Executa agora a tarefa programada de OpenChamber chamada Revisión diaria."
+- "Comproba a sesión de OpenChamber chamada Revisión da autenticación e amósame a última resposta do asistente."
+
+A ferramenta de control pode listar proxectos e preferencias de modelo, buscar no catálogo de modelos, crear sesións e darlles seguimento, facer fork dunha sesión e crear sesións en worktrees illados. A ferramenta de programación crea, cambia, executa, pausa e elimina tarefas programadas. As sesións iniciadas así aparecen en OpenChamber coma calquera outra, así que podes abrilas e continuar ti o traballo.
+
+## Ten en conta
+
+- De serie, as instrucións para sesións novas devolven o control de inmediato. Segue a sesión en OpenChamber ou pídelle ao axente que a comprobe máis tarde.
+- Só se crea un worktree separado cando o pides. Os cambios sen commit do teu worktree actual non se copian nel.
+- Cando o checkout parece ocupado, por exemplo porque outra sesión traballa na mesma rama, o axente pode ofrecer mover a súa propia sesión a un worktree novo. Móvese despois de que aceptes, e só leva os ficheiros que cambiou.
+- As ferramentas non poden eliminar sesións nin worktrees, rexistrar rutas de proxectos, executar ordes de shell arbitrarias nin chamar a URL arbitrarios.
+
+## Iniciar unha sesión noutra máquina
+
+Primeiro [engade a máquina](/gl/remote-instances/) e [prepara alí o proxecto](/gl/projects-on-machines/). Pídelle ao axente que inicie unha sesión nunha máquina concreta, por exemplo: "Inicia unha sesión en studio e pídelle que revise o README." Indica as rutas dos ficheiros relativas ao proxecto para que a sesión as atope no seu propio checkout.
+
+Pide a **selección automática de máquina** para escoller a máquina apta con máis prazas libres para axentes. Este computador tamén pode ser apto. O resultado di **Auto machine selection chose** seguido do nome da máquina, ou **Auto machine selection chose this computer**.
+
+A ferramenta de control usa `session.create` con `target: { kind: 'node', node: 'studio' }` para unha máquina concreta ou `target: { kind: 'auto' }` para a selección automática. [Un workflow tamén pode colocar os seus axentes noutras máquinas](/gl/workflows/#executar-axentes-noutras-máquinas).
+
+## Activar ou desactivar as ferramentas
+
+Abre **Axustes → Xeral → Ferramentas de OpenChamber** e cambia **Ferramenta de control para axentes** ou **Ferramenta de programación para axentes**; cada unha actívase por separado. Se desactivaras a ferramenta de control antes de que a programación pasase a ser unha ferramenta propia, a ferramenta de programación tamén comeza desactivada. O cambio chega ás sesións en execución na súa seguinte quenda, sen reiniciar.
+
+As instalacións de escritorio e web que usan o servidor de OpenCode xestionado por OpenChamber admiten estas ferramentas automaticamente. Cando te conectas a un servidor de OpenCode local externo ou compartido, rexistra o complemento de OpenChamber na configuración global de OpenCode desde **Axustes → Xeral → Servidor de OpenCode** (consulta [Servidor de OpenCode](/gl/opencode-server/#activar-as-ferramentas-de-openchamber-nun-servidor-local-externo)). As ferramentas non están dispoñibles nun servidor de OpenCode remoto nin dentro da extensión de VS Code.
+
+## Relacionado
+
+- [Tarefas programadas](/gl/scheduled-tasks/)
+- [Sesións en worktrees](/gl/worktrees/)
+- [Obxectivos da sesión](/gl/session-goals/)
+- [Páxinas do axente](/gl/agent-pages/): gráficos, maquetas e preguntas nunha páxina, tamén para compañeiros
+- [Workflows](/gl/workflows/): a ferramenta de workflows, para repartir unha tarefa grande entre moitos axentes
+- [Panel do navegador](/gl/desktop-browser/) — a ferramenta OpenChamber Web, para ver e manexar unha páxina
+- [Notas, tarefas e plans do proxecto](/gl/notes-todos-plans/) — a ferramenta de coñecemento do proxecto, para as notas, tarefas e plans da lapela Contexto

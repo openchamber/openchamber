@@ -1,0 +1,53 @@
+---
+title: Chats
+description: Conversas simples co axente, fóra de calquera proxecto.
+---
+
+# Chats
+
+Un chat é unha conversa simple co axente, fóra de calquera proxecto. Úsao para cousas que non teñen nada que ver cos teus códigos base: como parchear KDE para FreeBSD, que fai unha expresión regular, o borrador dun correo. O axente traballa nun cartafol desbotable, sen repositorio, sen rama e sen que o contexto do teu proxecto pese na conversa.
+
+## Iniciar un chat
+
+A forma directa é **+** na sección **Chats** da barra lateral. No teléfono, toca **Novo chat** na parte superior da lista de sesións.
+
+**Mod+N** (Cmd+N en macOS, Ctrl+N no resto) e **Nova sesión** na paleta de ordes abren unha sesión nova no lado que usaches por última vez: un chat se a túa última sesión nova foi un chat, se non, o teu proxecto. Podes cambiala a Chats antes de enviar a primeira mensaxe.
+
+## Modelo e axente
+
+Os chats novos comezan co modelo, o nivel de razoamento e o axente definidos en **Axustes → Sesións → Chats**. Os chats que inicia un axente tamén os usan, e o mesmo os chats dunha tarefa programada configurada para usar os valores predeterminados da sesión. Un campo baleiro usa **Sesións novas** da mesma páxina. Un nivel de razoamento pertence ao seu modelo: co modelo de Chats baleiro, un chat colle o modelo de Sesións novas co seu nivel. Se só está baleiro o nivel de Chats, un chat usa o último nivel que escolliches para ese modelo, e despois o nivel de Sesións novas cando os dous indican o mesmo modelo. Aínda podes escoller outro modelo ou axente nun chat antes de enviar.
+
+## Onde viven os chats
+
+Os chats teñen a súa propia sección na parte superior da barra lateral, por riba de [En curso](/gl/sessions-in-work/) e dos teus proxectos. Ordénanse coma as demais sesións, primeiro a actividade máis recente, e os chats fixados quedan arriba. A sección amosa os tres chats máis recentes; **Amosar máis** carga o resto. A sección pregase coma calquera outra.
+
+No teléfono, Chats está por riba da lista de proxectos na folla de sesións.
+
+## Que pode e que non pode facer un chat
+
+Cada chat recibe o seu propio cartafol baleiro, así que o axente pode crear e editar ficheiros alí: un script, un prototipo rápido, un documento convertido. O que un chat non ten:
+
+- estado de git, ramas nin worktrees
+- pasar a en curso: os chats nunca aparecen en [En curso](/gl/sessions-in-work/)
+- implementar un plan nunha sesión nova
+- comezar desde unha issue de Linear
+
+As notas, tarefas e plans funcionan. Todos os chats comparten un único conxunto, separado dos teus proxectos.
+
+Un chat segue sendo un chat. Non hai xeito de mover un chat rematado a un proxecto; se unha conversa se converte en traballo de verdade, inicia unha sesión no proxecto e leva contigo a parte útil.
+
+## Arquivar e eliminar
+
+Arquiva un chat para ocultalo da lista. Elimínao para borralo para sempre, xunto co seu cartafol, cando ningunha outra sesión (un fork ou un subaxente) use aínda ese cartafol.
+
+## Onde están os cartafoles
+
+Os cartafoles dos chats están en `~/.config/openchamber/chats`, un cartafol con data por día. Se moviches os datos de OpenChamber con `OPENCHAMBER_DATA_DIR`, están dentro dese cartafol. Para gardar os chats noutro sitio, define `OPENCHAMBER_CHATS_DIR`; consulta [Variables de contorno](/gl/environment/). Iso importa cando OpenCode se executa como outro usuario e non pode ler o teu cartafol persoal.
+
+> VS Code non ten chats. A extensión sempre traballa no cartafol que tes aberto. Os valores predeterminados dos chats defínense na app; a extensión non ten sección Chats.
+
+## Relacionado
+
+- [Proxectos](/gl/projects/): sesións ligadas a un código base
+- [Sesións en curso](/gl/sessions-in-work/): mantén á vista o traballo de verdade
+- [Notas, tarefas e plans](/gl/notes-todos-plans/): notas que tamén funcionan nos chats
