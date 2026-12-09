@@ -17,3 +17,14 @@ export function probeCount(app: App, name: string): number {
   const recorded = app.storage()[PROBE_KEY] ?? "";
   return recorded.split("\n").filter((call) => call === name).length;
 }
+
+/** Whether the app runs headless, where an input keeps no caret of its own:
+ * `setSelection` is not kept and `insertText` appends at the end. */
+export function headless(app: App): boolean {
+  try {
+    app.workCounts();
+    return true;
+  } catch {
+    return false;
+  }
+}

@@ -49,7 +49,19 @@
       "btn-link-fg": "#934113ff",
       "btn-link-border": "#00000000",
       "btn-chip-bg-pressed": "#28282020",
-      "btn-chip-fg-pressed": "#262521ff"
+      "btn-chip-fg-pressed": "#262521ff",
+      "surface-background": "#fdfcfaff",
+      "surface-foreground": "#262521ff",
+      "surface-muted-foreground": "#696960ff",
+      "interactive-hover": "#0000000a",
+      "interactive-selection": "#28282020",
+      "muted": "#f7f6f4ff",
+      "popover": "#f3f2f0ff",
+      "popover-foreground": "#262521ff",
+      "border": "#e6e2debf",
+      "send-idle": "#eeedebff",
+      "composer-bg": "#fdfcfaff",
+      "primary": "#b35017ff"
     },
     "dark": {
       "background": "#120f0eff",
@@ -100,7 +112,19 @@
       "btn-link-fg": "#e2996fff",
       "btn-link-border": "#00000000",
       "btn-chip-bg-pressed": "#cac4c42b",
-      "btn-chip-fg-pressed": "#ebe7dcff"
+      "btn-chip-fg-pressed": "#ebe7dcff",
+      "surface-background": "#120f0eff",
+      "surface-foreground": "#ebe7dcff",
+      "surface-muted-foreground": "#9a978dff",
+      "interactive-hover": "#ffffff0f",
+      "interactive-selection": "#cac4c42b",
+      "muted": "#0e0c0bff",
+      "popover": "#1b1918ff",
+      "popover-foreground": "#ebe7dcff",
+      "border": "#242323bf",
+      "send-idle": "#292624ff",
+      "composer-bg": "#161312ff",
+      "primary": "#da7c47ff"
     }
   }
 }
