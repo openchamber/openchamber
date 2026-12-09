@@ -12,11 +12,12 @@ It is not a Bun workspace and has no `package.json`, on purpose: `nsh` bundles, 
 | `App.tsx`, `App.test.tsx` | The app's entry (one window titled OpenChamber) and its smoke test |
 | `src/ui/<unit>.tsx` | Ported units. `src/ui/<unit>.states.ts` lists a unit's fixture states, shared with the React fixture |
 | `ext/openchamber-native` | Our Rust crate (`#[native_module("openchamber-native")]`) |
-| `theme/openchamber.theme.json` | The theme's tokens, light and dark, written by `reference/write-theme.mjs` |
+| `theme/themes/<family>.theme.json` | Every OpenChamber theme as NSH tokens, light and dark, written by `theme/codegen.mjs`; `nsh.json` names `openchamber` |
+| `theme/derived.json` | Colors the React app computes in component classes and CSS rules, as the React expressions; the codegen resolves them per theme |
 | `harness/` | The test harness app: `Harness.tsx` mounts the fixture `host.params.unit` names (`harness/fixtures/<unit>.tsx`); `probe.ts` records handler calls |
 | `tests/<group>/<unit>.test.tsx` | Behavior tests, headless. `tests/helpers/open-unit.ts` opens the harness on a unit |
 | `snapshots/ui/<unit>.snapshot.test.tsx` | Real-window screenshots of a fixture (run with `--target macos`) |
-| `reference/` | The React side: `react/` is a Vite page that renders packages/ui's component in the same fixture (`react/fixtures/<unit>.tsx`), `capture.mjs` screenshots and dumps it, `write-theme.mjs` turns the dumps into theme tokens |
+| `reference/` | The React side: `react/` is a Vite page that renders packages/ui's component in the same fixture (`react/fixtures/<unit>.tsx`), `capture.mjs` screenshots and dumps it, `tokens.html` is the page the theme codegen reads tokens from |
 | `tools/layout-dump` | Rust tool: the layout tree of a mounted fixture as JSON |
 | `tools/compare-layout.mjs` | Compares an NSH dump with the React dump, by test id |
 | `units/<unit>/` | Each unit's evidence: `react.{light,dark}.png` and `.layout.json`, `macos.{light,dark}.png`, `nsh.{light,dark}.layout.json` |
@@ -72,13 +73,31 @@ It adds the worktree on branch `port/unit/<name>` and runs `nsh check` once ther
 A unit is proven by its behavior test and its layout tree, headless, in seconds; pixels are a coarse filter taken in batches.
 
 1. **Reference.** `node reference/capture.mjs <unit>` (from `packages/nsh`, in a checkout with `node_modules`) starts its own Vite server and headless Chrome, renders `reference/react/fixtures/<unit>.tsx` under the default theme, light and dark, at 1280×800 and scale 2, and writes `units/<unit>/react.{light,dark}.png` and `.layout.json`. The dump has every element with a test id: its box relative to the fixture, fill, text color, border, radius, padding, font, and its colors while hovered and pressed (forced pseudo classes, transitions off). Colors are `#rrggbbaa` in sRGB, composited from `color-mix()` and gradient overlays.
-2. **Tokens.** `node reference/write-theme.mjs` writes the theme from the dumps; a unit with colors of its own adds its reader to `UNITS` there. This is interim: the foundation phase replaces it with a codegen from the theme definitions in packages/ui.
+2. **Tokens.** A color the unit needs is a theme token. When React computes it in a class or a CSS rule (`color-mix()` in `button-variants.ts`, `.oc-action-disc` in `design-system.css`), add it to `theme/derived.json` as that expression, then run `node theme/codegen.mjs` (*Theme codegen*).
 3. **Port.** `src/ui/<unit>.tsx`. Colors come from theme tokens (`bg-btn-default-bg`), sizes from the React computed values. Product code here takes no comments (the repo's `no-comments` lint): the React source, what was not ported and why, and which React tests have no counterpart go in a row of *Units* below.
 4. **Fixture.** `harness/fixtures/<unit>.tsx` draws the same states as the React fixture, from the shared `src/ui/<unit>.states.ts`, with the same test ids; register it in `harness/Harness.tsx` and `reference/react/fixtures/index.ts`.
 5. **Behavior test.** `tests/ui/<unit>.test.tsx`: port the React tests' intent, plus the unit's contract: presses, disabled, accessibility, and every state's height and fill against `units/<unit>/react.*.layout.json`, which the test imports. A fixture's handlers are `probe("<name>")` (`harness/probe.ts`); `probeCount(app, name)` reads how often each ran.
 6. **Layout tree.** `scripts/layout-dump.sh <unit> light > units/<unit>/nsh.light.layout.json` (and `dark`), then `node tools/compare-layout.mjs units/<unit>/react.light.layout.json units/<unit>/nsh.light.layout.json`. The dump is every view of the mounted fixture: id, parent, kind, test id, bounds in points, fill, opacity and effective opacity (its own times its ancestors'), hidden, corner radius, and for a text its string, color, size, weight and line height. The comparison matches nodes by test id, relative to the fixture's origin (`#fixture`, test id `fixture`); it holds boxes, radii and line heights to ±1 pt (`--tolerance`) and widths to ±4 pt (`--width-tolerance`), and fills, effective opacity, hidden, text, text color, size and weight exactly. It exits 1 on any difference. NSH rounds each box's width up to a whole point, so a long row drifts by a fraction of a point per item.
 7. **Window.** `scripts/snapshot.sh <unit>` takes `units/<unit>/macos.{light,dark}.png` in a real AppKit window sized to the fixture, converted to sRGB.
 8. **Green.** `./scripts/nsh check` and `./scripts/nsh test`, then commit on the worktree's branch.
+
+## Theme codegen
+
+`node theme/codegen.mjs` (from `packages/nsh`, in a checkout with `node_modules`) writes `theme/themes/<family>.theme.json` for every theme in `packages/ui/src/lib/theme/themes`; `--check` exits 1 when one is stale, so run it after a change to a theme, to `cssGenerator.ts`, to the variables `index.css` and `design-system.css` define, or to `derived.json`. It serves `reference/react/tokens.html` with the reference's Vite config, and for each theme the page applies `CSSVariableGenerator` as the app does, collects every custom property the app's CSS and the generator define, and reads each color on the root through a canvas, then resolves `derived.json`. A family is `<family>-light` and `<family>-dark` in one NSH theme; a theme without its pair (`vitesse-dark-dark`) is used for both appearances. Tokens are colors only: sizes stay in the units' classes, as React's computed values.
+
+A token keeps its CSS variable's name without `--` (`muted-foreground`, `interactive-selection`, `oc-edge`), so a unit's class names the variable React uses (`text-muted-foreground`, `bg-interactive-selection`).
+
+### Why Chromium resolves the tokens and not our own evaluator
+
+The theme's values come through a cascade (`:root`, `.dark`, `@layer`, `!important` from the generator), `color-mix()` in srgb and oklab, `oklch()` and relative colors; an evaluator of our own would have to reproduce Chromium's gamut mapping and rounding to be exact. Resolved by Chromium, every token of the default theme equals the reference stand's reading of the same variable (190 of 190, light and dark; the rest of its list is `index.html`'s splash colors and Tailwind's `--tw-ring-offset-color`).
+
+### Why tokens are read through a canvas
+
+The reference tools read every color by painting it on a canvas, so a translucent color comes back as Chromium stores it, premultiplied in 8 bits (`#e5e1debf` reads `#e6e2debf`). The codegen reads the same way, so a token equals the reference value exactly, and NSH paints the pixels Chromium paints.
+
+### Why `derived.json` repeats React expressions instead of reading dumps
+
+The first port read button colors from a capture of the button fixture: every unit with colors needed a reader, and the values held for the default theme only. An expression copied from the React class resolves for all themes; the button's 46 tokens came out identical to the dumped ones. `{ "over": [top, under] }` covers a gradient painted over a background color (the raised controls' sheen, hover overlays), which `color-mix()` cannot express.
 
 ## Measured (M5, 10 cores, 16 GB, NSH 0.9.0)
 
