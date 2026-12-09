@@ -71,6 +71,7 @@ const pendingIn = (key: string) => (providerRequests.get(key)?.size ?? 0) > 0;
 
 interface QuotaSettingsState {
   displayMode: 'usage' | 'remaining';
+  resetDisplay: 'absolute' | 'relative';
   savedDropdownProviderIds: string[] | null;
   selectedModels: Record<string, string[]>;
   expandedFamilies: Record<string, string[]>;
@@ -87,6 +88,7 @@ interface QuotaStore extends QuotaSettingsState {
   fetchProviderQuota: (providerId: QuotaProviderId, invalidate?: boolean, machine?: QuotaMachine) => Promise<boolean>;
   setSelectedProvider: (providerId: QuotaProviderId | null) => void;
   setDisplayMode: (mode: 'usage' | 'remaining') => void;
+  setResetDisplay: (display: 'absolute' | 'relative') => void;
   setProviderInDropdown: (providerId: QuotaProviderId, shown: boolean) => string[];
   setSelectedModels: (providerId: string, modelNames: string[]) => void;
   setExpandedFamilies: (providerId: string, familyIds: string[]) => void;
@@ -106,6 +108,7 @@ const resolveDropdownProviderIds = (saved: readonly string[] | null, known: read
 
 const parseSettings = (data: DesktopSettings): QuotaSettingsState => ({
   displayMode: data.usageDisplayMode === 'remaining' ? 'remaining' : 'usage',
+  resetDisplay: data.usageResetDisplay === 'relative' ? 'relative' : 'absolute',
   savedDropdownProviderIds: data.usageDropdownProviders ?? null,
   selectedModels: data.usageSelectedModels ?? {},
   expandedFamilies: data.usageExpandedFamilies ?? {},
@@ -113,6 +116,7 @@ const parseSettings = (data: DesktopSettings): QuotaSettingsState => ({
 
 const defaultQuotaSettings = (): QuotaSettingsState => ({
   displayMode: 'usage',
+  resetDisplay: 'absolute',
   savedDropdownProviderIds: null,
   selectedModels: {},
   expandedFamilies: {},
@@ -434,6 +438,7 @@ export const useQuotaStore = create<QuotaStore>()(
 
       setSelectedProvider: (providerId) => set({ selectedProviderId: providerId }),
       setDisplayMode: (mode) => set({ displayMode: mode }),
+      setResetDisplay: (display) => set({ resetDisplay: display }),
       setProviderInDropdown: (providerId, shown) => {
         const state = get();
         const base: readonly string[] = state.savedDropdownProviderIds
