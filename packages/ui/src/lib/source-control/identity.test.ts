@@ -73,6 +73,31 @@ describe('source-control identity resolution', () => {
     expect(resolveSourceControlIdentity(remote('ssh://git@gitlab.example.com/team/repo.git'), [identity])).toBe(identity);
   });
 
+  test('matches a self-managed instance from an SSH remote on another port', () => {
+    const identity = { provider: 'gitlab', instance: 'https://gitlab.example.com' } satisfies SourceControlIdentity;
+    for (const url of ['ssh://git@gitlab.example.com:2222/team/repo.git', 'ssh://git@gitlab.example.com:22/team/repo.git']) {
+      expect(resolveSourceControlIdentity(remote(url), [identity, { ...identity }])).toBe(identity);
+    }
+    // The web port and the SSH port are unrelated.
+    const onWebPort = { provider: 'gitlab', instance: 'https://gitlab.example.com:8443' } satisfies SourceControlIdentity;
+    expect(resolveSourceControlIdentity(remote('git@gitlab.example.com:team/repo.git'), [onWebPort])).toBe(onWebPort);
+  });
+
+  test('keeps the port of HTTPS remotes, other hosts and separate SSH addresses', () => {
+    const identity = { provider: 'gitlab', instance: 'https://gitlab.example.com' } satisfies SourceControlIdentity;
+    expect(resolveSourceControlIdentity(remote('https://gitlab.example.com:8443/team/repo.git'), [identity])).toBeNull();
+    expect(resolveSourceControlIdentity(remote('ssh://git@other.example.com:2222/team/repo.git'), [identity])).toBeNull();
+    expect(resolveSourceControlIdentity(remote('ssh://git@gitlab.example.com.:2222/team/repo.git'), [identity])).toBeNull();
+    const gitea = { provider: 'gitea', instance: 'https://gitea.example.com', instanceSshUrl: 'ssh://gitea.example.com:2222' } satisfies SourceControlIdentity;
+    expect(resolveSourceControlIdentity(remote('ssh://git@gitea.example.com:2200/team/repo.git'), [gitea])).toBeNull();
+  });
+
+  test('an SSH remote on a host two instances share names neither', () => {
+    const first = { provider: 'gitlab', instance: 'https://gitlab.example.com:8443' } satisfies SourceControlIdentity;
+    const second = { provider: 'gitlab', instance: 'https://gitlab.example.com:9443' } satisfies SourceControlIdentity;
+    expect(resolveSourceControlIdentity(remote('ssh://git@gitlab.example.com:2222/team/repo.git'), [first, second])).toBeNull();
+  });
+
   test('recognizes GitHub and rejects unknown hosts', () => {
     const expected = { provider: 'github', instance: 'github.com' };
     expect(resolveSourceControlIdentity(remote('git@github.com:team/repo.git'), defaults)).toEqual(expected);
@@ -183,6 +208,21 @@ describe('source-control binding read contexts', () => {
     const active = (identity: SourceControlIdentity) => identity.provider === 'gitea' ? 'gitea#1' : null;
     expect(getBoundSourceControlReadContexts(read, '/repo', active, [...defaults, gitea])).toEqual([{
       directory: '/repo', repositoryId: 'repo-one', provider: 'gitea', instance: 'http://127.0.0.1:3390', accountId: 'gitea#1', bindingRevision: 0, primaryRemote: 'origin',
+    }]);
+  });
+
+  test('reads an unbound repository on a self-managed GitLab SSH port through its connected account', () => {
+    const url = 'ssh://git@gitlab.example.com:2222/team/repo.git';
+    const read: SourceControlBindingRead = {
+      status: 'missing',
+      repository: { ...repository, remotes: [{ name: 'origin', fetch: { displayUrl: url, fingerprint: 'fetch' }, push: { displayUrl: url, fingerprint: 'push' } }] },
+      revision: 0,
+      binding: null,
+    };
+    const gitlab: SourceControlIdentity = { provider: 'gitlab', instance: 'https://gitlab.example.com' };
+    const active = (identity: SourceControlIdentity) => identity.instance === gitlab.instance ? 'gitlab#1' : null;
+    expect(getBoundSourceControlReadContexts(read, '/repo', active, [...defaults, gitlab])).toEqual([{
+      directory: '/repo', repositoryId: 'repo-one', provider: 'gitlab', instance: 'https://gitlab.example.com', accountId: 'gitlab#1', bindingRevision: 0, primaryRemote: 'origin',
     }]);
   });
 });
