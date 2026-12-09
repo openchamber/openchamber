@@ -185,12 +185,17 @@ const hostWith = async (routes, relayAnswer, headstart = () => new Promise(() =>
     isBlocked: () => false,
     logger: { warn: () => undefined },
   });
+  const saved = () => registry.mutate((state) => ({ state, result: undefined }));
   opened.push(async () => {
     host.close();
-    fs.rmSync(directory, { recursive: true, force: true });
+    try {
+      await saved();
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
   });
   const node = routes ? (await registry.add({ name: 'island', serverId: 'machine-1', source: 'pairing', routes, clientId: 'c1', token: 'oc_client_test', last: null })).node : null;
-  return { host, node, relayFake: tunnels, directory };
+  return { host, node, relayFake: tunnels, directory, saved };
 };
 
 describe('machine probing across routes', () => {
@@ -248,13 +253,15 @@ describe('machine probing across routes', () => {
   it('stays on a direct route that answers and opens no relay tunnel', async () => {
     const machine = await startMachine('machine-1');
     opened.push(machine.stop);
-    const { host, node, relayFake, directory } = await hostWith([{ kind: 'direct', url: machine.url }, { ...relay, serverId: 'machine-1' }], {});
+    const { host, node, relayFake, directory, saved } = await hostWith([{ kind: 'direct', url: machine.url }, { ...relay, serverId: 'machine-1' }], {});
     const view = await host.retry(node.id);
     expect(view).toMatchObject({ reach: 'online', route: 'direct' });
     expect(relayFake.requests).toEqual([]);
     const file = path.join(directory, 'nodes.json');
+    await saved();
     const before = fs.statSync(file, { bigint: true });
     await host.retry(node.id);
+    await saved();
     expect(fs.statSync(file, { bigint: true }).ctimeNs).toBe(before.ctimeNs);
   });
 
