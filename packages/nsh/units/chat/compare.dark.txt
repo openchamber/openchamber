@@ -1,0 +1,51 @@
+separator "Resize left panel" [Sidebar Sidebar.tsx]: missing in NSH (reference at 277,0, 3×900)
+complementary "Work status" [WorkStatusPanel WorkStatusPanel.tsx]: missing in NSH (reference at 1090,48, 300×296)
+region "Work status": not in the reference (NSH at 1090,48)
+button "Pages section" [SortableSidebarSection SortableSidebarSection.tsx]: missing in NSH (reference at 10,88, 256×28)
+text "−2" [MessageList MessageList.tsx]: x +1.42 px
+text "· Ran 1 command · Explored codebase" [MessageList MessageList.tsx]: x +1.73 px
+text "+12" [WorkStatusPrimaryGroup WorkStatusPrimaryGroup.tsx via DiffCount]: x -1.39 px
+button "Chats section" [SortableSidebarSection SortableSidebarSection.tsx]: missing in NSH (reference at 10,292, 256×28)
+text "(+12 −2): кидаємо далі, слухає сигнал, …" [MessageList MessageList.tsx]: x +3.1 px
+button "src/api/retry.ts" [MessageList MessageList.tsx]: missing in NSH (reference at 343,324.78, 115.59×15)
+text "AbortError" [MessageList MessageList.tsx]: x +3.09 px
+text "sleep" [MessageList MessageList.tsx]: x +5.02 px
+text "backoff" [MessageList MessageList.tsx]: x +5.99 px
+button "In work section" [SortableSidebarSection SortableSidebarSection.tsx]: missing in NSH (reference at 10,336, 256×28)
+text "без змін: він уже передає у ." [MessageList MessageList.tsx]: x +3.28 px
+text "без змін: він уже передає у ." [MessageList MessageList.tsx]: middle y +1.22 px
+button "src/api/client.ts" [MessageList MessageList.tsx]: missing in NSH (reference at 343,351.78, 122.83×15)
+text "init.signal" [MessageList MessageList.tsx]: x +3.27 px
+text "withRetry" [MessageList MessageList.tsx]: x +5.39 px
+button "Retry fix Mark done Archive" [DraggableSessionRow sessionFolderDnd.tsx]: missing in NSH (reference at 10,365, 256×30)
+text "Що лишилось" [MessageList MessageList.tsx]: middle y +1.83 px
+button "Projects section" [SortableSidebarSection SortableSidebarSection.tsx]: missing in NSH (reference at 10,412, 256×28)
+text "Тест на скасування я не додав: працює н…" [MessageList MessageList.tsx]: middle y +2.44 px
+text "retry.test.ts" [MessageList MessageList.tsx]: middle y +1.94 px
+button "retry.test.ts" [MessageList MessageList.tsx]: missing in NSH (reference at 556.66,418.56, 93.92×15)
+button "relay-desk New worktree New draft sessi…" [SortableProjectItem sortableItems.tsx]: missing in NSH (reference at 0,440, 274×28)
+text "vi.useFakeTimers()" [MessageList MessageList.tsx]: x -5.59 px
+text "vi.useFakeTimers()" [MessageList MessageList.tsx]: middle y +1.94 px
+text "показує тільки , тож у PR піде одна змі…" [MessageList MessageList.tsx]: x +2.91 px
+text "показує тільки , тож у PR піде одна змі…" [MessageList MessageList.tsx]: middle y +3.44 px
+text "git diff --stat" [MessageList MessageList.tsx]: middle y +2.94 px
+text "retry.ts" [MessageList MessageList.tsx]: x +2.89 px
+text "retry.ts" [MessageList MessageList.tsx]: middle y +2.94 px
+button "retry.ts" [MessageList MessageList.tsx]: missing in NSH (reference at 568.55,468.56, 57.8×15)
+text "Fixture stream, seeding speed" [MessageList MessageList.tsx]: middle y +5.44 px
+text "/ default" [MessageList MessageList.tsx]: middle y +5.44 px
+text "·" [MessageList MessageList.tsx]: x +1.25 px
+text "·" [MessageList MessageList.tsx]: middle y +5.44 px
+text "build" [MessageList MessageList.tsx]: x +1.56 px
+text "build" [MessageList MessageList.tsx]: middle y +5.44 px
+text "·" [MessageList MessageList.tsx]: x +1.84 px
+text "·" [MessageList MessageList.tsx]: middle y +5.44 px
+text "0.2s" [MessageList MessageList.tsx]: x +2.16 px
+text "0.2s" [MessageList MessageList.tsx]: middle y +5.44 px
+button "Fixture stream, seeding speed" [ModelControls ModelControls.tsx via DropdownMenuTrigger]: x -3.3 px
+button "Thinking: Default" [ThinkingLevelMenu ThinkingLevelMenu.tsx via DropdownMenuTrigger]: x -3.14 px
+button "Thinking: Default" [ThinkingLevelMenu ThinkingLevelMenu.tsx via DropdownMenuTrigger]: w +2.23 px
+text "Fixture stream, seeding speed" [ModelControls ModelControls.tsx]: x -3.3 px
+text "/" [ModelControls ModelControls.tsx]: x -3.14 px
+text "Default" [ModelControls ModelControls.tsx]: x -2.92 px
+50 hints; matched 52 of 64 controls and 62 of 62 texts

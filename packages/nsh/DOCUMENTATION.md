@@ -10,18 +10,23 @@ It is not a Bun workspace and has no `package.json`, on purpose: `nsh` bundles, 
 |---|---|
 | `nsh.json` | The app: name, window title, the NSH version (`"nsh": "=0.9.0"`), theme, the `openchamber-native` dependency |
 | `App.tsx`, `App.test.tsx` | The app's entry (one window titled OpenChamber) and its smoke test |
-| `src/ui/<unit>.tsx` | Ported units. `src/ui/<unit>.states.ts` lists a unit's fixture states, shared with the React fixture |
+| `src/ui/<unit>.tsx` | Ported units and the primitives the screens share (`icon`, `icon-button`, `edge`, `switch`, `select-trigger`, `search-field`). `src/ui/<unit>.states.ts` lists a unit's fixture states, shared with the React fixture |
+| `src/ui/icons/` | Remix icons as SVG files, written by `tools/icons.mjs` from packages/ui's sprite for the names in `names.json` |
+| `src/screens/` | Whole screens on static fixture content (`fixture.ts`): the chat with the sidebar, the draft screen, Settings |
 | `ext/openchamber-native` | Our Rust crate (`#[native_module("openchamber-native")]`) |
 | `theme/themes/<family>.theme.json` | Every OpenChamber theme as NSH tokens, light and dark, written by `theme/codegen.mjs`; `nsh.json` names `openchamber` |
 | `theme/derived.json` | Colors the React app computes in component classes and CSS rules, as the React expressions; the codegen resolves them per theme |
 | `harness/` | The test harness app: `Harness.tsx` mounts the fixture `host.params.unit` names (`harness/fixtures/<unit>.tsx`); `probe.ts` records handler calls |
 | `tests/<group>/<unit>.test.tsx` | Behavior tests, headless. `tests/helpers/open-unit.ts` opens the harness on a unit |
-| `snapshots/ui/<unit>.snapshot.test.tsx` | Real-window screenshots of a fixture (run with `--target macos`) |
+| `snapshots/ui/<unit>.snapshot.test.tsx` | Real-window screenshots of a fixture (run with `--target macos`); `snapshots/screens/` shoots the screens at 1440×900 |
 | `reference/` | The React side: `react/` is a Vite page that renders packages/ui's component in the same fixture (`react/fixtures/<unit>.tsx`), `capture.mjs` screenshots and dumps it, `tokens.html` is the page the theme codegen reads tokens from |
-| `tools/layout-dump` | Rust tool: the layout tree of a mounted fixture as JSON |
+| `tools/layout-dump` | Rust tool: the layout tree of a mounted fixture as JSON; `--oc` writes the reference stand's tree format (`src/oc.rs`) |
+| `tools/screens.mjs` | Collects the screens' evidence (reference shot and tree, NSH tree, comparer output) and writes `units/screens.html` |
+| `tools/icons.mjs` | Writes `src/ui/icons/` from packages/ui's sprite; `--check` exits 1 when stale |
 | `tools/compare-layout.mjs` | Compares an NSH dump with the React dump, by test id |
-| `units/<unit>/` | Each unit's evidence: `react.{light,dark}.png` and `.layout.json`, `macos.{light,dark}.png`, `nsh.{light,dark}.layout.json` |
-| `scripts/` | `nsh` (the pinned CLI), `setup.sh`, `worktree.sh`, `snapshot.sh`, `layout-dump.sh` |
+| `units/<unit>/` | Each unit's evidence: `react.{light,dark}.png` and `.layout.json`, `macos.{light,dark}.png`, `nsh.{light,dark}.layout.json`; a screen's (`units/chat`, `units/settings`) has `.tree.json` trees and `compare.{light,dark}.txt` |
+| `units/screens.html` | The screens side by side with React for review, and the remaining visible differences (`units/screens.differences.json`) with crops |
+| `scripts/` | `nsh` (the pinned CLI), `setup.sh`, `worktree.sh`, `snapshot.sh`, `screens.sh`, `layout-dump.sh` |
 
 ## Setup and the pinned CLI
 
@@ -81,6 +86,25 @@ A unit is proven by its behavior test and its layout tree, headless, in seconds;
 7. **Window.** `scripts/snapshot.sh <unit>` takes `units/<unit>/macos.{light,dark}.png` in a real AppKit window sized to the fixture, converted to sRGB.
 8. **Green.** `./scripts/nsh check` and `./scripts/nsh test`, then commit on the worktree's branch.
 
+## Proving a screen
+
+A screen is checked against the React app itself, through the reference stand (`scripts/reference`, its `DOCUMENTATION.md`): `ref.mjs get screen:<name>` reads the React app's state as a screenshot and a tree, and `ref.mjs compare` holds an NSH tree to it, matching controls by role and name and texts by content.
+
+1. **Screen.** `src/screens/<screen>.tsx` from the primitives in `src/ui`, content in `src/screens/fixture.ts` (the reference's words: the comparer matches texts by content). A control takes the role and accessible name React gives it.
+2. **Fixture.** `harness/fixtures/screens.tsx` mounts it whole; register it in `harness/Harness.tsx`.
+3. **Window.** `scripts/screens.sh` shoots every screen in a 1440×900 window, light and dark.
+4. **Evidence.** `node tools/screens.mjs` (with `OPENCHAMBER_REFERENCE_CLI` naming `ref.mjs` when this checkout has none) reads the reference, dumps the NSH tree (`scripts/layout-dump.sh <screen> <scheme> --oc --width 1440 --height 900`), runs the comparer and writes `units/screens.html`; `--keep-reference` reuses the reference files already in `units/<screen>`, `--page` only rewrites the page. A remaining difference goes into `units/screens.differences.json` with its cause, what would remove it and the crops that show it.
+
+The tolerances are the comparer's (1 pt for boxes, the larger of 1 pt and 3.5% for a text's width) and two that the text engines account for: a text's x moves by the sum of the width differences of the texts before it in its row, and its baseline may sit up to 1 pt lower where a line height leaves an odd remainder (*What to expect from NSH*).
+
+### Why the dump models a text's box as Chromium reports it
+
+The comparer compares a text's extent, which Chromium measures from the font's ascent above the baseline to its descent below, rounded to whole pixels, for the characters a range holds. `src/oc.rs` takes each line's real baseline from CoreText and the same rounded ascent and descent, and leaves out the placeholders a padded span adds, so a text drawn higher or lower than React shows as a difference instead of being hidden by two different definitions of a box.
+
+### Why a hairline edge is an overlay with a border
+
+React's raised surfaces draw their 0.5 px edges as box shadows (`0 0 0 0.5px`, inset rings). NSH draws an `inset-ring` or a spread shadow blurred over three device pixels on a 2x screen, so edges looked soft. `src/ui/edge.tsx` draws them as views with a 0.5 pt border inside or around the surface, which lands on one device pixel: the composer's and the work status card's edges equal Chromium's pixel values in both appearances.
+
 ## Theme codegen
 
 `node theme/codegen.mjs` (from `packages/nsh`, in a checkout with `node_modules`) writes `theme/themes/<family>.theme.json` for every theme in `packages/ui/src/lib/theme/themes`; `--check` exits 1 when one is stale, so run it after a change to a theme, to `cssGenerator.ts`, to the variables `index.css` and `design-system.css` define, or to `derived.json`. It serves `reference/react/tokens.html` with the reference's Vite config, and for each theme the page applies `CSSVariableGenerator` as the app does, collects every custom property the app's CSS and the generator define, and reads each color on the root through a canvas, then resolves `derived.json`. A family is `<family>-light` and `<family>-dark` in one NSH theme; a theme without its pair (`vitesse-dark-dark`) is used for both appearances. Tokens are colors only: sizes stay in the units' classes, as React's computed values.
@@ -130,6 +154,8 @@ Without the committed lock (above) the same new worktree took 24 s for its first
 
 | Unit | React source | NSH | Not ported, and why |
 |---|---|---|---|
+| Screens: sidebar, chat, draft, Settings | `layout/Sidebar.tsx`, `session/sidebar/**`, `layout/Header.tsx`, `chat/engine/native/**` (transcript), `chat/ChatInput.tsx` and `composer/**`, `chat/work-status/**`, `layout/ContextPanelRail.tsx`, `views/SettingsWindow.tsx`, `views/SettingsView.tsx`, `sections/openchamber/OpenChamberToolsSettings.tsx` | `src/screens/*.tsx`: static content, the geometry and colors of the React screens at 1440×900 | Data, state and behavior (the gate ports the look); markdown rendering (the answer is fixed blocks); drag handles around sidebar sections and rows; the session row's hover actions; accessibility roles NSH has no counterpart for (`complementary`, `main`, `form`, `listitem`, `separator`); screen-reader-only texts; inline code file links as separate buttons (a nested text takes no role) |
+| Switch, select trigger, search field, icon button, icon | `ui/switch.tsx`, `ui/select.tsx`, `views/SettingsView.tsx` (search), `ui/button.tsx` (ghost icon), `icon/Icon.tsx` | `src/ui/*.tsx`; `Switch` wraps `nsh/base`'s, its outer view is the track so the switch role has React's box | The select's popup (the gate shows a disabled trigger); the field's clear button |
 | Button | `packages/ui/src/components/ui/button.tsx`, `button-variants.ts` | `src/ui/button.tsx`: every variant and size, disabled, a toggle that is on (`pressed`, `aria-pressed`), `label` or `children` | `asChild` (Radix Slot: an NSH element cannot lend its props to a child); `type` and form submission (NSH has no forms, a press only calls `onPress`); `has-[>svg]` padding and `[&_svg]:size-4` (no icons ported yet; `icon` is a 32-point square for any child). The React tests (`button.test.tsx`) check only the DOM `type` attribute, so none carries over; what they protect, that a press submits nothing, holds by construction |
 
 ## What to expect from NSH
@@ -142,3 +168,12 @@ Without the committed lock (above) the same new worktree took 24 s for its first
 - `<Text>` has no `numberOfLines`; `whitespace-nowrap` on the view keeps a label on one line.
 - Web-only React concepts have no counterpart: Radix `asChild`/Slot, form `type="submit"`, `:has()` selectors (`has-[>svg]`). Say so in the unit's row of *Units*.
 - A test file can import a JSON file (`units/<unit>/react.light.layout.json`).
+- Text draws with the system's font smoothing unless a view says `antialiased`, which React sets for the whole page (`-webkit-font-smoothing`); without it every label looks bolder than React's. Native text fields (`Input`) keep the system's smoothing whatever the class.
+- `inset-ring-*` and spread shadows blur over three device pixels; a hairline is a bordered overlay (`src/ui/edge.tsx`).
+- A `backdropFilter` blur on macOS is an `NSVisualEffectView` material that blurs far more than its radius and tints, unless the view also has a mask image: then it blurs at its own radius, as CSS. The settings backdrop sets a solid `maskImage` for that.
+- Layout rounds boxes to whole points (a dialog centred at 67.5 sits at 68), and a fractional line height rounds up; pick whole line heights that add up to React's.
+- A span with horizontal padding (inline code) makes its line 1 pt taller than the line height, and its padding can stay on the line before a wrap.
+- An open `Dialog` does not hide the screen behind it from the accessibility tree; wrap that screen in `accessibilityElementsHidden`, as a web modal makes the page inert.
+- `Switch`'s role sits on its outer view (`class`), not the track; style the outer view as the track to give the switch React's box.
+- The headless accessibility tree reports an `Input` without a role; the layout dump names it `textbox`.
+- The first `--target macos` run after a rebuild has placed the window half a device pixel off once, blurring every hairline; a second run was sharp. Compare edges on a repeated run.

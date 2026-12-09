@@ -1,0 +1,73 @@
+{
+  "intro": "Three OpenChamber screens rebuilt in NSH 0.9.0 from our theme, next to the React app at the same window size (1440x900, both at 2x): the chat with the sidebar, the transcript and the composer, and Settings opened over the empty draft screen. The React side is the reference stand on the fixture model; the NSH side is a static fixture in a real macOS window. Colors come from the theme tokens the codegen writes from packages/ui (every token equals the React page's own value); geometry is held to 1 pt by the tree comparer below each pair.",
+  "note": "Not listed because nobody sees them: accessibility roles NSH has no counterpart for (complementary, main, form, listitem, separator), React's drag-handle wrapper buttons around sidebar sections, screen-reader-only texts, the inline code fill the reference tree reads without its 4% gradient (the NSH chip paints the composited color), and the turn duration the fixture stand measures afresh on each read (0.2s or 0.3s).",
+  "items": [
+    {
+      "title": "Lines with an inline code chip are 1 pt taller, so the answer below drifts down",
+      "what": "Each line that holds a padded code chip is 24 pt instead of 23. The answer's later lines and the footer under it sit up to 4 pt lower than in React by the end of the message.",
+      "cause": "NSH draws a span's horizontal padding as placeholder characters (U+FFFC) with a CoreText run delegate. On a line with a fixed line height, nsh-platform-macos sizes those placeholders to the strut and the line comes out a point taller (text.rs, attachment_metrics and tallest_attachment_line). Measured: the same text without the chip's horizontal padding lays out at 23 pt per line, and every position matches React within 0.4 pt.",
+      "remove": "An upstream fix in nsh-platform-macos: keep a line with placeholders that fit the strut at its fixed height. Or our own inline-code element drawn as an inline view instead of a padded span.",
+      "crops": [
+        { "screen": "chat", "scheme": "light", "rect": [320, 440, 520, 90], "zoom": 2 },
+        { "screen": "chat", "scheme": "dark", "rect": [320, 300, 360, 80], "zoom": 2 }
+      ]
+    },
+    {
+      "title": "A code chip that wraps leaves its left padding at the end of the line before",
+      "what": "In the list item \"Тест на скасування...\" the chip vi.useFakeTimers() moves to the next line, but a sliver of its fill stays after the word \"на\" at the end of the first line. React moves the whole chip.",
+      "cause": "The padding placeholder before the chip is a character of its own, so CoreText may break the line between it and the chip's first letter.",
+      "remove": "Upstream: no line break between a span's leading placeholder and its first character. Same alternative as above: an inline view for code.",
+      "crops": [
+        { "screen": "chat", "scheme": "light", "rect": [960, 408, 80, 50], "zoom": 4 }
+      ]
+    },
+    {
+      "title": "Single-line text sits up to 1 pt lower where the line height leaves an odd remainder",
+      "what": "Rows in the work status card (13 pt text on 19.5 pt lines) and the settings descriptions (12.5 pt on 18 pt) draw their text about half a point to a point lower than React. Icons and boxes stay in place.",
+      "cause": "CoreText centres a line's glyphs in its line height exactly; Chromium rounds the half-leading down to a whole pixel. On 20 pt and 23 pt lines with 16 and 17 pt glyph boxes both land on the same pixel; on 19.5 and 18 pt lines they do not.",
+      "remove": "Upstream: a text option in NSH that rounds the half-leading as CSS does. Locally, rows of fixed height could take a line height with an even remainder (18 pt for the card's rows), at the cost of a line-height mismatch in the tree.",
+      "crops": [
+        { "screen": "chat", "scheme": "light", "rect": [1095, 52, 290, 100], "zoom": 2.5 },
+        { "screen": "settings", "scheme": "light", "rect": [460, 160, 420, 60], "zoom": 2.5 }
+      ]
+    },
+    {
+      "title": "NSH lays boxes out on whole points, React on fractions",
+      "what": "The settings window starts at y 68 instead of 67.5, 17 pt rail icons centred in 28 pt buttons land on 6 instead of 5.5, and line heights such as 16.8 or 16.2 round up to whole points, so a column of them drifts by a fraction of a point per line. Half a point is one device pixel on a 2x screen.",
+      "cause": "NSH rounds layout to whole points; Chromium keeps 1/64 px fractions and snaps only when it paints. The screens use whole line heights where React's add up to whole numbers (the settings headings take 17 and 16 for 16.8 and 16.2), which keeps the drift out of the columns below.",
+      "remove": "Upstream: round layout to device pixels (the scale factor) instead of points.",
+      "crops": [
+        { "screen": "chat", "scheme": "light", "rect": [1398, 50, 40, 130], "zoom": 4 },
+        { "screen": "settings", "scheme": "light", "rect": [110, 58, 120, 40], "zoom": 4 }
+      ]
+    },
+    {
+      "title": "Text in fields is drawn heavier than the rest",
+      "what": "The placeholders of the sidebar search, the settings search and the composer look a little bolder than in React, while every label around them matches.",
+      "cause": "React sets -webkit-font-smoothing: antialiased on the whole page; the NSH screens set the same (antialiased), and labels follow it. The text fields are native AppKit fields, which keep the system's smoothing.",
+      "remove": "Upstream: apply fontSmoothing to Input on macOS. Or our own field drawing its text with the app's smoothing.",
+      "crops": [
+        { "screen": "settings", "scheme": "light", "rect": [125, 70, 250, 50], "zoom": 3 },
+        { "screen": "chat", "scheme": "light", "rect": [323, 795, 360, 30], "zoom": 3 }
+      ]
+    },
+    {
+      "title": "Labels next to each other shift by the sum of their width differences",
+      "what": "The composer's model, thinking and agent controls start about 3 pt further left than in React, and the draft screen's Session / Lead toggle about 3 pt. Each text is within its tolerance; the row adds them up from its right edge.",
+      "cause": "CoreText and Chromium shape the same font with slightly different advances: over 133 system-font texts the reference stand measured a median difference of 0.01 px and at most 3.4% (\"Default\" at 12.5 pt, weight 500, is 1.4 pt wider here).",
+      "remove": "Nothing to remove on either side: both widths are correct shapings of the font. The tolerance for a text's width is the larger of 1 pt and 3.5%, and for its position the sum of the width differences before it in its row.",
+      "crops": [
+        { "screen": "chat", "scheme": "light", "rect": [640, 842, 400, 40], "zoom": 2.5 }
+      ]
+    },
+    {
+      "title": "The NSH shot is a whole macOS window",
+      "what": "The NSH images have the window's rounded corners and hairline frame at their edges; the React images are a page without a window.",
+      "cause": "The NSH side is screenshotted from a real AppKit window (--target macos), the React side from a headless Chrome page.",
+      "remove": "Nothing; it is outside the app's content.",
+      "crops": [
+        { "screen": "chat", "scheme": "dark", "rect": [0, 860, 60, 40], "zoom": 4 }
+      ]
+    }
+  ]
+}
