@@ -121,6 +121,8 @@ import { createMemoryDreaming, isMemorySyncReconciled } from './lib/agent-memory
 import { isAutoModel, JEV_BACKGROUND_TIMEOUT_MS } from './lib/routing/defaults.js';
 import { createMessageSearchRuntime } from './lib/message-search/runtime.js';
 import { applyOwnedArchiveState } from './lib/opencode/proxy.js';
+import { getMaduoduoBuildProfile } from './lib/maduoduo/customer-provider-policy.js';
+import { createMaduoduoLicenseRuntime } from './lib/maduoduo/license/index.js';
 import { createScheduledTasksRuntime } from './lib/scheduled-tasks/runtime.js';
 import { createRunCheckCommand } from './lib/scheduled-tasks/run-check.js';
 import { createReadSessionDefaults, resolveSessionDefaults } from './lib/scheduled-tasks/session-defaults.js';
@@ -1220,6 +1222,23 @@ const globalMessageStreamHub = createGlobalMessageStreamHub({
   deltaCoalesceWindowMs: resolveDeltaCoalesceWindowMs(),
 });
 
+const maduoduoLicenseRuntime = getMaduoduoBuildProfile() === 'internal'
+  ? null
+  : createMaduoduoLicenseRuntime({
+    stateDir: OPENCHAMBER_USER_CONFIG_ROOT,
+    executablePath: process.env.MADUODUO_LICENSOR_CLIENT,
+    onLicenseUpdated: (snapshot) => broadcastOpenChamberUiEvent({
+      type: 'openchamber:license-updated',
+      properties: snapshot,
+    }),
+  });
+
+if (maduoduoLicenseRuntime) {
+  globalMessageStreamHub.subscribeEvent((event) => {
+    maduoduoLicenseRuntime.processStreamEvent(event.payload, event.translated());
+  });
+}
+
 const sessionIndexRuntime = createSessionIndexRuntime({ buildOpenCodeUrl, getOpenCodeAuthHeaders, globalEventHub: globalMessageStreamHub, hiddenSessions, readArchiveOverlay: () => openChamberSessionService.archiveStore.getAll({ requireComplete: true }) });
 const routingRuntime = createRoutingRuntime({
   dataDir: OPENCHAMBER_DATA_DIR,
@@ -1557,6 +1576,7 @@ const serverUtilsRuntime = createServerUtilsRuntime({
   openCodeTrust,
   mcpOAuthSignIn,
   registerAccountActivation: (app) => registerProviderAccountRoutes(app, providerAccounts),
+  licenseRuntime: maduoduoLicenseRuntime,
   readWorktreeBootstrapStatus: (directory) => getWorktreeBootstrapGateStatus(directory, { bootstrapStore: worktreeBootstrapStore }),
   chatsRoot: OPENCHAMBER_CHATS_DIR,
   getSessionDirectoryCanonicalizer,

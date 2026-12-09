@@ -9,7 +9,7 @@ import type { AttachedFile } from '@/stores/types/sessionTypes';
 import { createChatDraftIdentity, readChatDraft, getChatDraftIdentityKey, clearChatDraft, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { toast } from '@/components/ui';
 import { useLinkedReferenceDrafts } from '../../composer/linkedReferenceDrafts';
-import { AgentUnavailableError } from '@/lib/opencode/client';
+import { AgentUnavailableError, OpencodeApiError } from '@/lib/opencode/client';
 import { failedSkillLoad } from '@/lib/opencode/skill-load-error';
 import { isLocationNotFoundError } from '@/lib/opencode/location-errors';
 import { isAmbiguousTransportFailure, isUndeliveredTransportFailure } from '@/lib/relay/transport-error';
@@ -88,6 +88,29 @@ export function handleComposerSendFailure(error: unknown, {
                 useInputStore.getState().restoreAttachedFiles(allAttachments, restoreTarget);
                 toast.error(t('chat.chatInput.toast.sendAttachmentsFailed'));
             }
+            return;
+        }
+
+        const blockedError = error instanceof OpencodeApiError
+            ? error
+            : error instanceof Error && error.cause instanceof OpencodeApiError
+                ? error.cause
+                : null;
+        if (blockedError?.status === 429) {
+            if (allAttachments.length > 0) {
+                useInputStore.getState().restoreAttachedFiles(allAttachments, restoreTarget);
+            }
+            toast.error(t('chat.sendError.dailyLimit'));
+            return;
+        }
+
+        // 会话无模型：服务端闸门在转发 OpenCode 前返回 400 NO_MODEL_CONFIGURED；
+        // SDK 错误不透出响应 body，按「prompt 入口 + 400」判定该错误码。
+        if (blockedError?.status === 400 && blockedError.operation === 'session.prompt') {
+            if (allAttachments.length > 0) {
+                useInputStore.getState().restoreAttachedFiles(allAttachments, restoreTarget);
+            }
+            toast.error(t('chat.sendError.noModel'));
             return;
         }
 

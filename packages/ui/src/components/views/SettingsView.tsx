@@ -44,6 +44,7 @@ import { ProjectsPage } from '@/components/sections/projects/ProjectsPage';
 import { RemoteInstancesPage } from '@/components/sections/remote-instances/RemoteInstancesPage';
 import { ProvidersPage } from '@/components/sections/providers/ProvidersPage';
 import { CustomerModelConfigPage } from '@maduoduo/ui/settings/customer-models/CustomerModelConfigPage';
+import { LicenseSettingsPage } from '@maduoduo/ui/settings/license/LicenseSettingsPage';
 import { isCustomerModeBuild } from '@maduoduo/ui/build-profile';
 import { UsageSidebar } from '@/components/sections/usage/UsageSidebar';
 import { UsagePage } from '@/components/sections/usage/UsagePage';
@@ -593,6 +594,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
         return <SkillsPage view="catalog" />;
       case 'providers':
         return isCustomerModeBuild ? <CustomerModelConfigPage /> : <ProvidersPage />;
+      case 'license':
+        return <LicenseSettingsPage />;
       case 'web-search':
         return <WebSearchPage />;
       case 'usage':

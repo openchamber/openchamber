@@ -25,6 +25,7 @@ import { DESKTOP_APP_SEARCH_ITEMS } from './search-desktop-app';
 import { REMOTE_MACHINE_SEARCH_ITEMS } from './search-remote-machines';
 import { NOTIFICATION_SEARCH_ITEMS } from './search-notifications';
 import { PANEL_SIDES_SEARCH_ITEMS } from './search-panel-sides';
+import { isCustomerModeBuild } from '@maduoduo/ui/build-profile';
 
 type SettingsSearchTitle =
   | { titleKey: I18nKey; titleParams?: I18nParams; literalTitle?: never }
@@ -1101,6 +1102,22 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['add provider', 'connect provider', 'credentials'],
   },
   ...CLASSIFICATION_SEARCH_ITEMS,
+  {
+    id: 'license.fingerprint',
+    page: 'license',
+    titleKey: 'settings.license.deviceCode',
+    descriptionKey: 'settings.license.deviceCodeDescription',
+    keywords: ['fingerprint', 'device code', 'machine code', 'license', 'authorization'],
+    isAvailable: () => isCustomerModeBuild,
+  },
+  {
+    id: 'license.import',
+    page: 'license',
+    titleKey: 'settings.license.importTitle',
+    descriptionKey: 'settings.license.description',
+    keywords: ['license', 'import', 'upload', 'extend', 'trial', 'quota'],
+    isAvailable: () => isCustomerModeBuild,
+  },
   {
     id: 'providers.custom',
     page: 'providers',

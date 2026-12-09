@@ -6,7 +6,7 @@ import { useInputStore } from '@/sync/input-store';
 import { markAmbiguousTransportFailure, markUndeliveredTransportFailure } from '@/lib/relay/transport-error';
 import { createChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { createComposerText } from '../state/composerText';
-import { normalizeOpencodeError } from '@/lib/opencode/client';
+import { normalizeOpencodeError, OpencodeApiError } from '@/lib/opencode/client';
 
 const draft = createChatDraftIdentity('local', '/repo', 'ses_1');
 const attachment: AttachedFile = {
@@ -66,5 +66,22 @@ describe('handleComposerSendFailure when OpenCode cannot load a skill', () => {
     const { restoredText } = fail(normalizeOpencodeError('session.prompt', declared));
     expect(restoredText).toEqual([draft]);
     expect(toastTitles().slice(before)).toEqual(['chat.chatInput.toast.skillLoadFailed']);
+  });
+});
+
+describe('handleComposerSendFailure when the server blocks the send', () => {
+  test('a NO_MODEL_CONFIGURED gate rejection keeps the draft and files with a localized failure', () => {
+    const before = toastTitles().length;
+    const { restoredText, restoredFiles } = fail(new OpencodeApiError('session.prompt', 'unexpected status', { status: 400 }));
+    expect(restoredText).toEqual([draft]);
+    expect(restoredFiles).toEqual([attachment]);
+    expect(toastTitles().slice(before)).toEqual(['chat.sendError.noModel']);
+  });
+
+  test('a non-prompt 400 does not claim a missing model', () => {
+    const before = toastTitles().length;
+    const { restoredText } = fail(new OpencodeApiError('session.revert', 'unexpected status', { status: 400 }));
+    expect(restoredText).toEqual([draft]);
+    expect(toastTitles().slice(before)).not.toContain('chat.sendError.noModel');
   });
 });

@@ -180,6 +180,7 @@ const nodeQueueStreamConnectedSchema = z.object({ nodeId: z.string().regex(/^[0-
 
 type OpenChamberEvent =
   | AppearanceChangedEvent
+  | { type: 'license-updated' }
   | { type: 'terminal-sessions-changed' }
   | { type: 'notification'; payload: z.infer<typeof notificationPropertiesSchema> }
   | { type: 'event-stream-ready'; connectionId: string | null }
@@ -359,6 +360,10 @@ const guestServiceEventSchema = z.object({ guestId: z.string().min(1), topic: z.
 export const dispatchToolViewEvent = (envelope: { type: string; properties: unknown }) => dispatchFromEnvelope(envelope);
 
 const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) => {
+  if (envelope.type === 'openchamber:license-updated') {
+    for (const listener of listeners) listener({ type: 'license-updated' });
+    return;
+  }
   if (envelope.type === 'openchamber:terminal-sessions-changed') {
     for (const listener of listeners) listener({ type: 'terminal-sessions-changed' });
     return;

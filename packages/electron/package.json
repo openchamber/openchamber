@@ -131,6 +131,10 @@
         "to": "opencode-server"
       },
       {
+        "from": "resources/maduoduo-runtime",
+        "to": "maduoduo-runtime"
+      },
+      {
         "from": "resources/ripgrep",
         "to": "ripgrep"
       },

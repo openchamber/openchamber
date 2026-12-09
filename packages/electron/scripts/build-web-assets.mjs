@@ -27,6 +27,26 @@ if (!isMaduoduoBuildProfileId(buildProfile?.id)) {
 }
 process.env.VITE_MADUODUO_BUILD_PROFILE = buildProfile.id;
 
+const licensorClientDir = process.env.MADUODUO_LICENSOR_CLIENT_DIR
+  || path.resolve(repoRoot, '..', 'licensor-client');
+const runtimeResourceDir = path.join(resourcesDir, 'maduoduo-runtime');
+await fs.rm(runtimeResourceDir, { recursive: true, force: true });
+await fs.mkdir(runtimeResourceDir, { recursive: true });
+if (buildProfile.id === 'customer' || buildProfile.id === 'channel') {
+  const binary = process.platform === 'win32' ? 'licensor-client.exe' : 'licensor-client';
+  const source = path.join(licensorClientDir, binary);
+  const stat = await fs.stat(source).catch(() => null);
+  if (!stat?.isFile()) {
+    throw new Error(`[electron] Missing ${binary} for customer build: ${source}. Set MADUODUO_LICENSOR_CLIENT_DIR to the compatible native client directory.`);
+  }
+  const target = path.join(runtimeResourceDir, binary);
+  await fs.copyFile(source, target);
+  if (process.platform !== 'win32') {
+    await fs.chmod(target, 0o755);
+  }
+  console.log(`[electron] staged licensor-client: ${target}`);
+}
+
 const quoteWindowsCommandArg = (value) => `"${String(value).replace(/"/g, '""')}"`;
 
 const run = (cmd, args, cwd) => {

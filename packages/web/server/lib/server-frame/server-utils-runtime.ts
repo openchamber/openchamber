@@ -9,7 +9,8 @@ import { isString } from '../shared/object-guards.js';
 interface ServerUtilsDependencies extends Pick<OpenCodeProxyDependencies,
   'getRuntime' | 'getOpenCodeAuthHeaders' | 'buildOpenCodeUrl' | 'ensureOpenCodeApiPrefix'
   | 'getArchivedSessions' | 'getUnreadBaseline' | 'hiddenSessions' | 'getStoredSessionState' | 'machineAwareHostLimit'
-  | 'openCodeTrust' | 'mcpOAuthSignIn' | 'registerAccountActivation' | 'chatsRoot' | 'getSessionDirectoryCanonicalizer'> {
+  | 'openCodeTrust' | 'mcpOAuthSignIn' | 'registerAccountActivation' | 'chatsRoot' | 'getSessionDirectoryCanonicalizer'
+  | 'licenseRuntime'> {
   fs: NonNullable<OpenCodeProxyDependencies['fs']> & Pick<typeof import('node:fs'), 'existsSync'>;
   os: Pick<typeof import('node:os'), 'homedir'>;
   path: Pick<typeof import('node:path'), 'join' | 'delimiter'>;
@@ -70,6 +71,7 @@ export const createServerUtilsRuntime = (dependencies: ServerUtilsDependencies) 
     openCodeTrust = null,
     mcpOAuthSignIn = null,
     registerAccountActivation = null,
+    licenseRuntime = null,
     readWorktreeBootstrapStatus,
     chatsRoot = null,
     getSessionDirectoryCanonicalizer = null,
@@ -251,6 +253,7 @@ export const createServerUtilsRuntime = (dependencies: ServerUtilsDependencies) 
       openCodeTrust,
       mcpOAuthSignIn,
       registerAccountActivation,
+      licenseRuntime,
       readWorktreeBootstrapStatus,
       chatsRoot,
       getSessionDirectoryCanonicalizer,

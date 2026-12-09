@@ -1271,7 +1271,7 @@ class OpencodeService {
           skills: skills.length > 0 ? skills.map((skill) => ({ id: skill.id })) : undefined,
           metadata: params.metadata,
           delivery: params.delivery,
-        }),
+        }, { headers: { "x-openchamber-message-id": messageId } }),
       ), assertCanSend)
     }
 
