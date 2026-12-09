@@ -102,9 +102,9 @@ own data fetching and reconciliation; the layout's right slot owns column width.
   stamps copied onto parts, because they are not observed first-output times.
   Trailing plumbing records do not move a turn's conversation boundary. Positive
   waits below 50ms remain distinguishable from zero when formatting seconds.
-- Quota aliases identify the same billed account. `claude-agent` and
-  `claude-code` use the Claude subscription reported by `claude`; `kilocode` and
-  `kilo-code` use the Kilo Gateway account reported by `kilo`.
+- Quota aliases match providers for display, not account identities. A Claude
+  Code home or Codex CLI login can belong to a different account from the one
+  selected in OpenCode.
 - A compact usage summary prefers the provider's cap rows. When OpenRouter
   reports a monthly total and no cap, the total is the summary, so monthly
   spending cannot displace a lifetime or monthly cap. When the total is unknown
@@ -962,6 +962,14 @@ has no disclosure; if limits return, the provider's previous choice applies.
 The account name truncates first in a narrow panel, and its full text is the
 row's tooltip: the label sits under the row's click target, so a `title` on the
 name itself would never show.
+
+### Why compact labels travel with the quota result
+
+The reader knows which credential it used. Joining to the active account in
+the client would give another login's name to CLI or home readings and would
+add an inventory read to compact. Unidentified local readings name only their
+source (Claude Code, `CLAUDE_CODE_OAUTH_TOKEN` or Codex CLI) and say in the
+tooltip that the account is unknown.
 
 ### Why folded provider rows stay mounted
 

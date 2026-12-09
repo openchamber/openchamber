@@ -15,8 +15,8 @@ import { miniMaxStatusError } from '../../web/server/lib/quota/providers/minimax
 import { codexUnauthorizedMessage } from '../../web/server/lib/quota/providers/codex-unauthorized.js';
 import { readCodexCliLogin, signInEmailOf } from '../../web/server/lib/quota/providers/codex-cli.js';
 import { codexAccessToken, codexCredentialEntry } from '../../web/server/lib/quota/providers/codex-credential.js';
+import { codexStoredLabel, codexUsageWindows } from '../../web/server/lib/quota/providers/codex-usage.js';
 import { isUsageTimeout, requestCodexUsage, requestUsageWithDeadline, type UsageResponse } from './usageRequest';
-import { formatCredits } from '../../web/server/lib/quota/utils/formatters.js';
 import { fetchCursorSummaryWindow } from '../../web/server/lib/quota/providers/cursor-summary.js';
 
 type AuthEntry = Record<string, unknown> | string;
@@ -246,6 +246,7 @@ type ProviderResult = {
   error?: string;
   planLabel?: string | null;
   accountLabel?: string | null;
+  accountSource?: 'codex-cli';
 };
 
 const XAI_USAGE_ENDPOINT = 'https://grok.com/grok_api_v2.GrokBuildBilling/GetGrokCreditsConfig';
@@ -408,6 +409,7 @@ const buildResult = (data: {
   error?: string;
   planLabel?: string | null;
   accountLabel?: string | null;
+  accountSource?: 'codex-cli';
 }): ProviderResult => {
   const result: ProviderResult = {
     providerId: data.providerId,
@@ -420,6 +422,7 @@ const buildResult = (data: {
   };
   if (data.planLabel) result.planLabel = data.planLabel;
   if (data.accountLabel) result.accountLabel = data.accountLabel;
+  if (data.accountSource) result.accountSource = data.accountSource;
   return result;
 };
 
@@ -824,13 +827,14 @@ const codexErrorBodySchema = z.object({ error: z.object({ type: z.string() }) })
 // SAFETY: every field of the payload is read through toNumber/toTimestamp/asNonEmptyString, so a shape other than the one asserted yields no window rather than a wrong one.
 const codexUsagePayloadOf = (response: UsageResponse) => response.json() as Promise<OpenAiUsagePayload>;
 
-const codexUsageResult = (payload: OpenAiUsagePayload, accountLabel: string | null = null): ProviderResult => buildResult({
+const codexUsageResult = (payload: OpenAiUsagePayload, accountLabel: string | null, accountSource?: 'codex-cli'): ProviderResult => buildResult({
   providerId: 'codex',
   providerName: 'Codex',
   ok: true,
   configured: true,
-  usage: { windows: codexUsageWindowsOf(payload) },
+  usage: { windows: codexUsageWindows(payload) },
   accountLabel,
+  accountSource,
 });
 
 const codexFailure = (error: string, configured = true): ProviderResult => buildResult({
@@ -852,7 +856,7 @@ const codexUsageFromCli = async (): Promise<ProviderResult | null> => {
   const response = await requestCodexUsage(login.accessToken, login.accountId).catch(unlessTimedOut);
   if (!response?.ok) return null;
   const payload = await codexUsagePayloadOf(response);
-  return codexUsageResult(payload, asNonEmptyString(payload?.email) ?? signInEmailOf(login.accessToken));
+  return codexUsageResult(payload, asNonEmptyString(payload?.email) ?? signInEmailOf(login.accessToken), 'codex-cli');
 };
 
 const fetchCodexQuota = async (): Promise<ProviderResult> => {
@@ -865,7 +869,10 @@ const fetchCodexQuota = async (): Promise<ProviderResult> => {
 
   try {
     const response = await requestCodexUsage(accessToken, accountId);
-    if (response.ok) return codexUsageResult(await codexUsagePayloadOf(response));
+    if (response.ok) {
+      const payload = await codexUsagePayloadOf(response);
+      return codexUsageResult(payload, codexStoredLabel(entry, payload) ?? asNonEmptyString(payload?.email));
+    }
     if (response.status !== 401) return codexFailure(`API error: ${response.status}`);
     const body = codexErrorBodySchema.safeParse(await response.json().catch(unlessTimedOut));
     if (!body.success || body.data.error.type !== 'rejected_by_access_enforcement') {
@@ -877,63 +884,6 @@ const fetchCodexQuota = async (): Promise<ProviderResult> => {
     if (isUsageTimeout(error)) return codexFailure('Request timed out');
     return codexFailure(error instanceof Error ? error.message : 'Request failed');
   }
-};
-
-const codexUsageWindowsOf = (payload: OpenAiUsagePayload) => {
-  const primary = payload?.rate_limit?.primary_window ?? null;
-  const secondary = payload?.rate_limit?.secondary_window ?? null;
-  const credits = payload?.credits ?? null;
-
-  const windows: Record<string, UsageWindow> = {};
-  if (primary) {
-    const windowSeconds = toNumber(primary.limit_window_seconds);
-    windows[resolveWindowLabel(windowSeconds)] = toUsageWindow({
-      usedPercent: toNumber(primary.used_percent),
-      windowSeconds,
-      resetAt: toTimestamp(primary.reset_at),
-    });
-  }
-  if (secondary) {
-    const windowSeconds = toNumber(secondary.limit_window_seconds);
-    windows[resolveWindowLabel(windowSeconds)] = toUsageWindow({
-      usedPercent: toNumber(secondary.used_percent),
-      windowSeconds,
-      resetAt: toTimestamp(secondary.reset_at),
-    });
-  }
-  if (credits) {
-    const balance = toNumber(credits.balance);
-    const unlimited = Boolean(credits.unlimited);
-    const valueLabel = unlimited
-      ? 'Unlimited'
-      : balance !== null
-        ? formatCredits(balance)
-        : null;
-    windows.credits_balance = toUsageWindow({
-      usedPercent: null,
-      windowSeconds: null,
-      resetAt: null,
-      valueLabel,
-    });
-  }
-  if (payload?.spend_control?.individual_limit) {
-    const spendLimit = payload.spend_control.individual_limit;
-    const used = toNumber(spendLimit.used);
-    const limit = toNumber(spendLimit.limit);
-    const isUsd = spendLimit.unit === 'usd';
-    const valueLabel = used !== null && limit !== null
-      ? isUsd
-        ? `$${formatMoney(used)} / $${formatMoney(limit)}`
-        : `${used.toFixed(0)} / ${limit.toFixed(0)} used`
-      : null;
-    windows[isUsd ? 'usage' : 'credits'] = toUsageWindow({
-      usedPercent: toNumber(spendLimit.used_percent),
-      windowSeconds: null,
-      resetAt: null,
-      valueLabel,
-    });
-  }
-  return windows;
 };
 
 const CLAUDE_DEFAULT_COOLDOWN_MS = 5 * 60 * 1000;
@@ -957,7 +907,7 @@ const claudeCooldownFromResponse = (response: UsageResponse): number => {
   return CLAUDE_DEFAULT_COOLDOWN_MS;
 };
 
-const buildClaudeRateLimitResult = (): ProviderResult => (
+const buildClaudeRateLimitResult = (accountLabel: string | null): ProviderResult => (
   claudeCachedUsage
     ? buildResult({
         providerId: 'claude',
@@ -965,6 +915,7 @@ const buildClaudeRateLimitResult = (): ProviderResult => (
         ok: true,
         configured: true,
         usage: claudeCachedUsage,
+        accountLabel,
       })
     : buildResult({
         providerId: 'claude',
@@ -1046,6 +997,7 @@ const fetchClaudeQuota = async (): Promise<ProviderResult> => {
   const auth = await readOpenCodeCredentials();
   const entry = normalizeAuthEntry(getAuthEntry(auth, ['anthropic', 'claude'])) as Record<string, unknown> | null;
   const accessToken = (entry?.access as string | undefined) ?? (entry?.token as string | undefined);
+  const accountLabel = asNonEmptyString(entry?.label);
 
   if (!accessToken) {
     return buildResult({
@@ -1074,7 +1026,7 @@ const fetchClaudeQuota = async (): Promise<ProviderResult> => {
       error: 'Claude session expired. Open Claude Code to sign in again.',
     });
   }
-  if (Date.now() < claudeCooldownUntil) return buildClaudeRateLimitResult();
+  if (Date.now() < claudeCooldownUntil) return buildClaudeRateLimitResult(accountLabel);
 
   try {
     const response = await requestUsageWithDeadline('https://api.anthropic.com/api/oauth/usage', {
@@ -1087,7 +1039,7 @@ const fetchClaudeQuota = async (): Promise<ProviderResult> => {
 
     if (response.status === 429) {
       claudeCooldownUntil = Date.now() + claudeCooldownFromResponse(response);
-      return buildClaudeRateLimitResult();
+      return buildClaudeRateLimitResult(accountLabel);
     }
 
     if (response.status === 401) {
@@ -1129,6 +1081,7 @@ const fetchClaudeQuota = async (): Promise<ProviderResult> => {
       ok: true,
       configured: true,
       usage,
+      accountLabel,
     });
   } catch (error) {
     const timedOut = isUsageTimeout(error);

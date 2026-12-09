@@ -169,22 +169,42 @@ test('provider folds are independent, remembered, and leave the active headline 
     expect(findProviderButton('OpenRouter')).toBeUndefined();
 
     // The label sits under the overlay button, so the row's tooltip carries the full account name.
-    jest.useFakeTimers();
-    try {
+    const tooltipOf = async (target: HTMLButtonElement) => {
+      jest.useFakeTimers();
+      try {
+        await act(async () => {
+          // A pointer over the overlay button is also over the row around it.
+          const row = target.closest('[data-slot="tooltip-trigger"]');
+          target.dispatchEvent(new window.PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+          target.dispatchEvent(new window.MouseEvent('mouseover', { bubbles: true }));
+          row?.dispatchEvent(new window.MouseEvent('mouseenter'));
+          target.dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true }));
+          jest.advanceTimersByTime(300);
+        });
+      } finally {
+        jest.useRealTimers();
+      }
+      const text = document.querySelector('[data-slot="tooltip-content"]')?.textContent;
       await act(async () => {
-        // A pointer over the overlay button is also over the row around it.
-        const row = codexButton.closest('[data-slot="tooltip-trigger"]');
-        codexButton.dispatchEvent(new window.PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
-        codexButton.dispatchEvent(new window.MouseEvent('mouseover', { bubbles: true }));
-        row?.dispatchEvent(new window.MouseEvent('mouseenter'));
-        codexButton.dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true }));
-        jest.advanceTimersByTime(300);
+        target.closest('[data-slot="tooltip-trigger"]')?.dispatchEvent(new window.MouseEvent('mouseleave'));
+        target.dispatchEvent(new window.PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' }));
       });
-    } finally {
-      jest.useRealTimers();
-    }
-    expect(document.querySelector('[data-slot="tooltip-content"]')?.textContent).toBe('Demo account');
+      return text;
+    };
+    expect(await tooltipOf(codexButton)).toBe('Demo account');
     expect(container.querySelector('[title]')).toBeNull();
+
+    // A reading from the Codex CLI names its source, and says so when it has no account name.
+    const withCodex = (fields: Partial<ProviderResult>) => seedScope({
+      results: results.map((entry) => entry === codex ? { ...codex, accountLabel: undefined, ...fields } : entry),
+    });
+    await act(async () => withCodex({ accountSource: 'codex-cli' }));
+    expect(/Codex\s*Codex CLI/.test(labelFor(provider('Codex'))?.textContent ?? '')).toBe(true);
+    expect(await tooltipOf(provider('Codex'))).toBe('Read from Codex CLI. Account unknown.');
+    await act(async () => withCodex({ accountSource: 'codex-cli', accountLabel: 'cli@example.com' }));
+    expect(/Codex\s*cli@example.com/.test(labelFor(provider('Codex'))?.textContent ?? '')).toBe(true);
+    expect(await tooltipOf(provider('Codex'))).toBe('cli@example.comRead from Codex CLI.');
+    await act(async () => seedScope({ results }));
 
     await click(provider('Codex'));
     expect(provider('Codex').getAttribute('aria-expanded')).toBe('false');

@@ -127,6 +127,7 @@ export const fetchQuota = async (
       error: z.string().optional(),
       planLabel: z.string().nullable().optional(),
       accountLabel: z.string().nullable().optional(),
+      accountSource: z.enum(['claude-code', 'claude-env', 'codex-cli']).optional(),
       selection: z.string().optional(),
       usage: z.object({
         windows: windowsSchema,
