@@ -25,6 +25,7 @@ export const NODE_STATUS_EVENT = 'openchamber:node.status';
 export const DISPATCH_OUTBOX_EVENT = 'openchamber:dispatch.outbox';
 const QUEUE_UPDATED = 'openchamber:message-queue.updated';
 const AUTO_REVIEW_UPDATED = 'openchamber:auto-review.updated';
+const WORKTREE_CHANGED = 'openchamber:worktree-changed';
 
 const SYNC_INTERVAL_MS = 15_000;
 
@@ -42,6 +43,7 @@ export interface NodeEventsHost {
   request(nodeId: string, request: StreamRequest): Promise<StreamAnswer>;
   setControlConnected(nodeId: string, connected: boolean): void;
   acceptStatus<Status>(nodeId: string, status: Status): boolean;
+  rereadProjects(nodeId: string): void;
   onChange(listener: (nodeId: string, reread: boolean) => void): () => void;
   isBlocked(): boolean;
 }
@@ -185,6 +187,7 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
           const parsed = statusEventSchema.safeParse(payload);
           if (parsed.success) host.acceptStatus(nodeId, parsed.data.properties);
         } else if (type === DISPATCH_OUTBOX_EVENT) onOutbox(nodeId);
+        else if (type === WORKTREE_CHANGED) host.rereadProjects(nodeId);
         else if (type === TURN_END_EVENT) forwardTurnEnd(nodeId, payload);
       },
     },

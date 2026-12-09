@@ -394,7 +394,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
         {canFile ? <Slots.Separator /> : null}
         <SpaceMenuItems spaceId={space.id} slots={Slots} />
       </> : null}
-      {worktree && !worktreeRemoving ? <>
+      {work.canDeleteWorktree ? <>
         <Slots.Separator />
         {canArchive ? (
           <Slots.Item onClick={() => { void finish(true); }}>

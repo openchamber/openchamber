@@ -411,6 +411,7 @@
       "version": "2.9.1",
       "bin": {
         "openchamber": "./build/bin/cli.js",
+        "openchamber-heavy": "./build/bin/heavy.cjs",
       },
       "dependencies": {
         "7zip-bin": "5.2.0",

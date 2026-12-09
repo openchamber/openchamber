@@ -678,6 +678,19 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     return true;
   };
 
+  const projectRereads = new Set<string>();
+  const rereadProjects = (nodeId: string) => {
+    const state = states.get(nodeId);
+    if (!state || state.reach !== 'online' || projectRereads.has(nodeId)) return;
+    projectRereads.add(nodeId);
+    void Promise.resolve(state.probing).then(() => state.readingProjects).then(() => {
+      projectRereads.delete(nodeId);
+      if (!isLive(nodeId, state) || state.reach !== 'online') return;
+      state.projectsReadAt = -Infinity;
+      return probe(nodeId, state.route === 'relay');
+    }).catch(() => projectRereads.delete(nodeId));
+  };
+
   const liveOf = (nodeId: string) => {
     const state = states.get(nodeId);
     return { reach: state?.reach ?? 'checking', route: state?.route ?? null, status: state?.status ?? null, projects: state?.projects ?? null, checkedAt: state?.checkedAt ?? null };
@@ -715,7 +728,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     known: readKnown,
     isKnown: async (nodeId: string) => (await readKnown()).some((entry) => entry.id === nodeId),
     reachOf: (nodeId: string) => states.get(nodeId)?.reach ?? null,
-    request, openSocket, hostOf, want, open, isWanted, setControlConnected, acceptStatus, liveOf, demandStatus, onChange,
+    request, openSocket, hostOf, want, open, isWanted, setControlConnected, acceptStatus, rereadProjects, liveOf, demandStatus, onChange,
     tokenOf: (nodeId: string) => registry.tokenOf(nodeId),
     isBlocked,
   };

@@ -112,7 +112,7 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
   const ownName = space ? spaceName : branch;
   const label = (nameByBranch ? ownName ?? title : title ?? ownName) ?? group.label;
   const secondName = [title, ownName, sessionToOpen?.title?.trim()].find((name) => name && name !== label) ?? null;
-  const canRename = machine === null || Boolean(worktree?.branch);
+  const canRename = machine === null || Boolean(worktree && branch);
   const canNewChat = !spaceTakesNoNewSession && !unavailable;
 
   const prepare = (): void => {
@@ -136,7 +136,7 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
     useSessionUIStore.getState().setCurrentSession(session.id, openDirectory);
   };
   const pinList = pinned ? worktree?.pinList ?? DEFAULT_PIN_LIST : null;
-  const canPin = Boolean(group.directory && worktree?.branch?.trim()) && !worktreeRemoving;
+  const canPin = Boolean(group.directory && worktree && (machine ? branch : worktree.branch?.trim())) && !worktreeRemoving;
   const setPin = async (pin: boolean, list: string | null = null): Promise<void> => {
     if (!group.directory || !canPin || unavailable) return;
     try {
@@ -161,6 +161,7 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
     }
   };
   const canArchive = canArchiveWorktrees() && Boolean(worktree) && !worktreeRemoving;
+  const canDeleteWorktree = Boolean(worktree) && !worktreeRemoving;
   const archiveOnDone = useUIStore((state) => state.worktreeArchiveOnDoneEnabled);
   const finishWork = (archive: boolean) => {
     if (!project) return null;
@@ -250,6 +251,7 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
     secondName,
     finishing,
     canArchive,
+    canDeleteWorktree,
     pinned,
     canPin,
     workAction,

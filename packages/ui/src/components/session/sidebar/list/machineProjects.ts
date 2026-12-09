@@ -1,4 +1,5 @@
 import type { NodeMark } from '@/lib/locations/nodes-store';
+import { createMachineWorktreeIndex } from '@/lib/locations/machineProjectResolver';
 import { normalizePath } from '@/lib/pathNormalization';
 import { createProjectIdFromPath } from '@/lib/projectId';
 import { formatDirectoryName } from '@/lib/utils';
@@ -48,20 +49,21 @@ type MachineWorks = {
   worksByProject: Map<string, SidebarMachineWork[]>;
   ownership: SidebarNodeWork[];
   worktrees: Map<string, WorktreeMetadata>;
+  listedWorktrees: Map<string, WorktreeMetadata>;
 };
 
 export const machineWorksOf = (nodes: ReadonlyMap<string, NodeMark>, hubRoots: ReadonlySet<string>): MachineWorks => {
   const worksByProject = new Map<string, SidebarMachineWork[]>();
   const ownership: SidebarNodeWork[] = [];
   const worktrees = new Map<string, WorktreeMetadata>();
+  const listedWorktrees = new Map<string, WorktreeMetadata>();
   for (const node of sortedNodes(nodes)) {
     for (const project of node.projects) {
       const key = normalizePath(project.directory);
       if (!key) continue;
       for (const item of project.worktreeDetails ?? []) {
-        const path = item.directory;
-        const label = formatDirectoryName(path, null) || path;
-        worktrees.set(path, { path, projectDirectory: key, label, branch: item.branch ?? '', title: item.title, pinnedAt: item.pinnedAt, pinList: item.pinList });
+        const path = normalizePath(item.directory);
+        if (path) worktrees.set(path, { path, projectDirectory: key, label: formatDirectoryName(path, null) || path, branch: item.branch ?? '', title: item.title, pinnedAt: item.pinnedAt, pinList: item.pinList });
       }
       const hubRoot = matchSidebarHubProject(project, hubRoots);
       ownership.push({ nodeId: node.id, directory: key, projectDirectory: hubRoot ?? key, worktrees: project.worktrees, chosenWorktrees: project.chosenWorktrees });
@@ -71,5 +73,12 @@ export const machineWorksOf = (nodes: ReadonlyMap<string, NodeMark>, hubRoots: R
       worksByProject.set(hubRoot, works);
     }
   }
-  return { worksByProject, ownership, worktrees };
+  const checkouts = createMachineWorktreeIndex(ownership);
+  for (const { worktrees: listed = [], chosenWorktrees = [] } of ownership) {
+    for (const path of [...listed, ...chosenWorktrees]) {
+      const checkout = worktrees.has(path) ? null : checkouts.checkoutOf(path);
+      if (checkout) listedWorktrees.set(path, { path, projectDirectory: checkout, label: formatDirectoryName(path, null) || path, branch: '' });
+    }
+  }
+  return { worksByProject, ownership, worktrees, listedWorktrees };
 };

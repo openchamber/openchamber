@@ -203,7 +203,7 @@ export const MobileWorktreeRow: React.FC<{
     </>;
   }
 
-  const slots = (work.workAction ? 1 : 0) + (work.canRename ? 1 : 0) + (space ? 1 : 0) + (work.canPin ? 1 : 0) + (work.canArchive ? 1 : 0) + (worktree && !worktreeRemoving ? 1 : 0);
+  const slots = (work.workAction ? 1 : 0) + (work.canRename ? 1 : 0) + (space ? 1 : 0) + (work.canPin ? 1 : 0) + (work.canArchive ? 1 : 0) + (work.canDeleteWorktree ? 1 : 0);
   const pinWork = () => requestPinTo({ current: work.pinList, pin: (list) => { void work.setPin(true, list); }, unpin: () => { void work.setPin(false); } });
   const menu = (
     <MenuAvailability reason={work.unavailable}>
@@ -244,7 +244,7 @@ export const MobileWorktreeRow: React.FC<{
           {t('sessions.sidebar.work.menu.archive')}
         </ContextMenuItem>
       ) : null}
-      {worktree && project && <ContextMenuItem onClick={() => actions.requestWorktreeDelete({ id: project.id, path: worktree.projectDirectory }, worktree)}>
+      {work.canDeleteWorktree && worktree && project && <ContextMenuItem onClick={() => actions.requestWorktreeDelete({ id: project.id, path: worktree.projectDirectory }, worktree)}>
         <Icon name="delete-bin" className="me-1 size-4" />
         {t('sessions.sidebar.group.actions.deleteWorktree')}
       </ContextMenuItem>}
@@ -303,7 +303,7 @@ export const MobileWorktreeRow: React.FC<{
             onClick={after(() => { void work.finish(true); })}
           />
         ) : null}
-        {worktree && !worktreeRemoving ? (
+        {work.canDeleteWorktree && worktree ? (
           <MobileSwipeAction
             icon="delete-bin"
             tone="destructive"

@@ -44,8 +44,9 @@ expanding a project does not open a tab by itself.
 
 The search covers the global active and archived cache, which does not
 bootstrap directories or load transcripts. `resolveSidebarSearchScope` admits a
-conversation by its directory: any known directory, and any folder under a
-project or one of its worktrees. Known directory keys and candidate paths use
+conversation by its directory: any known directory, any folder under a
+project or one of its worktrees, and any folder under another machine's checkout
+or worktree the sidebar files under a project. Known directory keys and candidate paths use
 the same path normalization, including raw Windows managed-chat directories.
 VS Code keeps to its exact workspace directories for metadata search, and
 `useConversationSearch` marks message search unsupported there before any
@@ -2188,7 +2189,13 @@ same "Name worktrees by branch" naming) with the server icon added: it takes the
 one-line row's leading slot, with the local worktree icon right after it so the
 row still reads as a worktree, and leads the detailed meta line; the tooltip
 names the machine and the branch. The owning machine reports the worktree's
-task name, branch and pin. Git actions address the project on that machine;
+task name, branch and pin. A worktree the hub lists before that report describes
+it (just created, or chosen in the composer) is still a worktree group with
+every worktree action; its branch comes from the machine's Git status, and only
+a reported worktree gets a row with no sessions in it. Work rows take their
+actions from `useWorktreeWork`, so the desktop and phone rows of every placement
+(the project, Pinned, In work, a folder) offer what the local twin offers
+(`works/machineWorkActions.test.tsx`). Git actions address the project on that machine;
 a remembered session directory alone does not enable worktree removal. Its sessions carry no mark of
 their own. Ownership prefers the checkout the machine lists the
 worktree under and then uses an unambiguous project id learned from sessions on
@@ -2209,6 +2216,16 @@ blocks with their own limits, so the newest session could sit below older ones
 and a busy machine pushed local sessions down. In the root group every session
 ranks by time and Show more caps them together; the server icon on each row
 keeps the machine visible.
+
+### Why a listed machine worktree keeps its actions before the report
+
+The hub learns a machine's worktrees from its project report, read on a probe:
+every minute on a direct route, and on the relay only at start. A worktree made
+after the last read had no metadata, so its row lost rename, pin, archive and
+delete, and Mark done did not archive, with nothing to tell the user why. The
+hub now reads the report again when the machine announces a worktree change
+(`web/server/lib/nodes/DOCUMENTATION.md`, *Probing*); until that read lands, a
+worktree the hub already lists is treated as one.
 
 ### Why Settings opens the project in the project tree
 

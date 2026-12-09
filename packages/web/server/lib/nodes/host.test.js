@@ -36,7 +36,7 @@ const startMachine = (serverId) => new Promise((resolve) => {
     }
     const body = req.url === '/health' ? { serverId }
       : req.url === '/api/openchamber/node/status' ? { v: 1, serverId, name: 'studio', version: '9.9.9', platform: 'linux', capabilities: [], slots: { total: 1, busy: 0, free: 1 } }
-        : req.url === '/api/openchamber/node/projects' ? { projects: [] } : { ok: true };
+        : req.url === '/api/openchamber/node/projects' ? { projects: machine.projects ?? [] } : { ok: true };
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
   });
   server.listen(0, '127.0.0.1', () => {
@@ -82,6 +82,27 @@ it('forwards through a verified route while the last-seen record is being saved'
     await registry.update(node.id, (record) => record);
     stat.mockRestore();
     rename.mockRestore();
+    host.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('reads the project report again when the machine says a worktree changed', async () => {
+  const machine = await startMachine('srv');
+  const project = (worktrees) => ({ directory: '/srv/app', name: 'app', identity: null, defaultBranch: 'main', worktrees });
+  machine.projects = [project([])];
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-project-reread-'));
+  const registry = createNodeRegistry({ directory });
+  const { node } = await registry.add({ name: 'studio', serverId: 'srv', source: 'pairing', routes: [{ kind: 'direct', url: machine.url }], clientId: 'hub', token: 'oc_client_fixture', last: null });
+  const host = createNodesHost({ registry, hubIdentity: async () => ({ serverId: 'hub', label: 'hub', version: '1' }), controlDirectory: null, installSpec: () => '', relayClient: { appVersion: '1', platform: 'test' }, relay: fakeRelay, isBlocked: () => false });
+  try {
+    await host.retry(node.id);
+    await vi.waitFor(() => expect(host.liveOf(node.id).projects).toEqual([project([])]));
+    // A worktree made on the machine after the last read: the next scheduled probe is a minute away.
+    machine.projects = [project([{ directory: '/srv/.wt/fix', branch: 'fix' }])];
+    host.rereadProjects(node.id);
+    await vi.waitFor(() => expect(host.liveOf(node.id).projects).toEqual(machine.projects));
+  } finally {
     host.close();
     fs.rmSync(directory, { recursive: true, force: true });
   }

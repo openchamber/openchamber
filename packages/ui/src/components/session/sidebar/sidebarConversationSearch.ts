@@ -3,7 +3,7 @@ import type { Session } from '@/lib/opencode/model';
 import type { ConversationMetadata } from '@/lib/search/conversationSearch';
 import { getChildLinkVersion, getIndexedParentId, subscribeChildLinks } from '@/sync/session-children-window';
 import type { WorktreeMetadata } from '@/types/worktree';
-import type { DirectoryOwner } from './sessions/sessionOwnership';
+import type { DirectoryOwner, SidebarNodeWork } from './sessions/sessionOwnership';
 import { normalizePath } from './utils';
 import type { ReadOnlySessionAssociation } from '@/lib/worktrees/readOnlySessionAssociation';
 
@@ -14,14 +14,21 @@ type ScopeInput = {
   knownDirectories: ReadonlySet<string>;
   isVSCode: boolean;
   nestedSessionOwners?: ReadonlyMap<string, ReadOnlySessionAssociation>;
+  machineCheckouts?: readonly SidebarNodeWork[];
 };
 
-export function resolveSidebarSearchScope({ projects, worktrees, knownDirectories, isVSCode, nestedSessionOwners }: ScopeInput) {
+export function resolveSidebarSearchScope({ projects, worktrees, knownDirectories, isVSCode, nestedSessionOwners, machineCheckouts = [] }: ScopeInput) {
   const knownDirectoryKeys = new Set([...knownDirectories].map((directory) => normalizePath(directory)));
   const roots = new Set<string>();
   for (const project of projects) {
     roots.add(project.normalizedPath);
     for (const worktree of worktrees.get(project.normalizedPath) ?? []) roots.add(normalizePath(worktree.path) ?? worktree.path);
+  }
+  for (const checkout of machineCheckouts) {
+    for (const directory of [checkout.directory, ...(checkout.worktrees ?? []), ...(checkout.chosenWorktrees ?? [])]) {
+      const root = normalizePath(directory);
+      if (root) roots.add(root);
+    }
   }
   const isAdmitted = (directory: string | null): boolean => {
     const normalized = normalizePath(directory);
