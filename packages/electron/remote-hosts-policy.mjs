@@ -1,6 +1,6 @@
 import { areRemoteMachinesBlocked, watchEnterprisePolicy } from '@openchamber/web/server/lib/enterprise-mode.js';
 
-export const REMOTE_HOSTS_POLICY_MESSAGE = 'Your organization\'s policy turns off other machines on this computer. An administrator can allow them with "remoteMachines": true in the policy file.';
+const REMOTE_HOSTS_POLICY_MESSAGE = 'Your organization\'s policy turns off other machines on this computer. An administrator can allow them with "remoteMachines": true in the policy file.';
 
 const LOCAL_RUNTIME_KEY = 'local';
 const ALWAYS_REFUSED = new Set(['desktop_new_window_for_host', 'desktop_remote_password_login', 'desktop_host_update_server', 'desktop_ssh_connect']);
