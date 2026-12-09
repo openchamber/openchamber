@@ -3,7 +3,7 @@
  * fixture (`#fixture`), its box relative to the fixture, fill, text color,
  * border, radius, padding, font, and its colors while hovered and pressed
  * (forced pseudo classes). Its shape is the one `units/<unit>/react.*.layout.json`
- * holds, which the unit's behavior test imports and `write-theme.mjs` reads;
+ * holds, which the unit's behavior test imports;
  * packages/nsh/DOCUMENTATION.md (*Proving a unit*) describes it.
  */
 
