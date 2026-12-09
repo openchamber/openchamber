@@ -165,4 +165,15 @@ export const updateIdleI18n = {
     'settings.openchamber.about.field.autoUpdateDescription': 'הורדת עדכונים ברקע והתקנתם בעת יציאה מהאפליקציה.',
     'settings.openchamber.about.toast.autoUpdateNotSaved': 'לא ניתן לשמור את הגדרת העדכונים האוטומטיים.',
   },
+  it: {
+    'updateDialog.actions.installWhenIdle': "Installa quando inattivo",
+    'updateDialog.actions.cancelIdleInstall': "Annulla",
+    'updateDialog.idle.waiting': "In attesa che non ci sia nulla in esecuzione",
+    'updateDialog.idle.countingOne': "Installazione tra {seconds} secondo",
+    'updateDialog.idle.counting': "Installazione tra {seconds} secondi",
+    'updateDialog.idle.reason.install-failed': "L'installazione non è terminata. Il download è ancora qui.",
+    'settings.openchamber.about.field.autoUpdate': "Aggiornamenti automatici",
+    'settings.openchamber.about.field.autoUpdateDescription': "Scarica gli aggiornamenti in background e li installa quando esci.",
+    'settings.openchamber.about.toast.autoUpdateNotSaved': "Impossibile salvare l'impostazione degli aggiornamenti automatici.",
+  },
 } as const;

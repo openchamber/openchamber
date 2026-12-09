@@ -105,4 +105,11 @@ export const browserAuthI18n = {
     'contextPanel.browser.auth.signIn': 'התחברות',
     'contextPanel.browser.auth.retry': 'שם משתמש או סיסמה שגויים',
   },
+  it: {
+    'contextPanel.browser.auth.title': "Accedi a {site}",
+    'contextPanel.browser.auth.username': "Nome utente",
+    'contextPanel.browser.auth.password': "Password",
+    'contextPanel.browser.auth.signIn': "Accedi",
+    'contextPanel.browser.auth.retry': "Nome utente o password errati",
+  },
 } as const;

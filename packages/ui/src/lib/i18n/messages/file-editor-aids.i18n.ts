@@ -165,4 +165,15 @@ export const fileEditorAidsI18n = {
     'filesView.toast.unknownEncodingSave': "קידוד הטקסט לא מזוהה. הקובץ לא נשמר.",
     'filesView.toast.encodingChanged': "קידוד הקובץ בדיסק השתנה. פתחו אותו מחדש.",
   },
+  it: {
+    'filesView.editor.gitHunk.revert': 'Annulla',
+    'filesView.editor.gitHunk.close': 'Chiudi',
+    'filesView.editor.jsonSyntaxError': 'Il JSON smette di essere valido qui',
+    'filesView.editor.importNotFound': 'Nessun file trovato per {path}',
+    'filesView.editor.importLookupFailed': 'Impossibile cercare {path}',
+    'filesView.editor.unknownEncoding': "Codifica del testo sconosciuta, quindi questo file è di sola lettura.",
+    'filesView.toast.unencodableCharacter': "La codifica {encoding} del file non contiene \"{character}\".",
+    'filesView.toast.unknownEncodingSave': "Codifica del testo sconosciuta. Il file non è stato salvato.",
+    'filesView.toast.encodingChanged': "La codifica del file è cambiata sul disco. Riaprilo.",
+  },
 } as const;

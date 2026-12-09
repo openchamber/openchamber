@@ -105,4 +105,11 @@ export const machineUsageI18n = {
     'settings.usage.page.state.setUpOnMachine': 'הגדר זאת ב-OpenChamber ב-{machine}.',
     'header.services.lastKnown': 'ערכים אחרונים ידועים',
   },
+  it: {
+    'settings.machineUnavailable.outdated.usageDescription': "Esegue una versione di OpenChamber troppo vecchia per condividere il suo utilizzo. Aggiorna OpenChamber su {machine}, poi riprova.",
+    'settings.machineUnavailable.forbidden.usageDescription': "Le sue regole o le sue impostazioni di accesso non permettono a questo computer di leggerne l'utilizzo. Consentilo su {machine} o aggiungi di nuovo la macchina, poi riprova.",
+    'settings.usage.sidebar.machinePickerHint': "Utilizzo di {machine}. Fai clic per cambiare macchina.",
+    'settings.usage.page.state.setUpOnMachine': "Configuralo in OpenChamber su {machine}.",
+    'header.services.lastKnown': "Ultimo noto",
+  },
 } as const;

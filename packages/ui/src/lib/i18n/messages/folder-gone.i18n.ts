@@ -149,4 +149,14 @@ export const folderGoneI18n = {
     'chat.folderMissing.textOnMachine': 'התיקייה {name} כבר לא קיימת ב-{machine}',
     'chat.folderMissing.moveToCheckout': 'העברה לעותק הראשי',
   },
+  it: {
+    'chat.container.readOnlyFolderMissingBannerOnMachine': "La cartella {name} di questa sessione non esiste più su {machine}, quindi si apre in sola lettura.",
+    'sessions.folderGone.mark': "La cartella non esiste più",
+    'sessions.folderGone.markOnMachine': "La cartella non esiste più su {machine}",
+    'sessions.folderGone.panelTitle': "La cartella di questa sessione non esiste più",
+    'sessions.folderGone.panelBody': "{name} è stata rimossa. La conversazione resta leggibile; file, Git, terminale e anteprime hanno bisogno di una cartella.",
+    'sessions.folderGone.panelBodyOnMachine': "{name} è stata rimossa su {machine}. La conversazione resta leggibile; file, Git, terminale e anteprime hanno bisogno di una cartella.",
+    'chat.folderMissing.textOnMachine': "La cartella {name} non esiste più su {machine}",
+    'chat.folderMissing.moveToCheckout': "Sposta nel checkout principale",
+  },
 };

@@ -105,4 +105,11 @@ export const projectKnowledgeSettingsI18n = {
     'settings.openchamber.tools.field.agentKnowledgeToolAria': "כלי ידע הפרויקט",
     'settings.openchamber.tools.field.agentKnowledgeToolSummary': "סוכנים יכולים לקרוא ולעדכן את ההערות, המשימות והתוכניות של הפרויקט.",
   },
+  it: {
+    'settings.extensions.capability.knowledge': "Leggere piani e cose da fare del progetto",
+    'settings.extensions.capability.knowledge.detail': "Vede i piani e le cose da fare in Conoscenza del progetto per ogni progetto che hai aggiunto, inclusi i piani personali, e può aprire un piano. Note e memoria degli agenti restano private. Non si può modificare nulla.",
+    'settings.openchamber.tools.field.agentKnowledgeTool': "Strumento conoscenza del progetto",
+    'settings.openchamber.tools.field.agentKnowledgeToolAria': "Strumento conoscenza del progetto",
+    'settings.openchamber.tools.field.agentKnowledgeToolSummary': "Consenti agli agenti di leggere e aggiornare note, cose da fare e piani del progetto.",
+  },
 };

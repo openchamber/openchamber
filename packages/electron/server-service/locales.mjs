@@ -19,6 +19,9 @@ const SERVER_SERVICE_LOCALE_DICTIONARIES = {
   he: {
     quitAndStop: 'יציאה ועצירת השרת',
   },
+  it: {
+    quitAndStop: 'Esci e arresta il server',
+  },
   ja: {
     quitAndStop: '終了してサーバーを停止',
   },

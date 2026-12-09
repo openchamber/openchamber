@@ -165,4 +165,15 @@ export const connectLinkHeadersI18n = {
     'connectLink.headers.mobileUnsupported': 'הקישור הזה כולל כותרות בקשה שאפליקציית הנייד עדיין לא יכולה להשתמש בהן מקישור. הוסף את השרת לפי הכתובת שלו והזן שם את הכותרות.',
     'connectLink.headers.computerUnsupported': 'הקישור הזה מוסיף מחשב וכולל כותרות בקשה, שעדיין אי אפשר להשתמש בהן בהוספת מחשב. בקש קישור בלי כותרות, או הוסף את השרת כמופע מרוחק והזן שם את הכותרות.',
   },
+  it: {
+    'connectLink.headers.confirmTitle': "Connettersi con intestazioni di richiesta?",
+    'connectLink.headers.confirmMessage': "Questo link aggiunge {origin} come istanza remota e invia queste intestazioni di richiesta con ogni richiesta verso di essa:\n{headers}\n\nIl link contiene credenziali: chiunque lo abbia può usarle. Continua solo se ti fidi di questo server e hai ricevuto il link da qualcuno di cui ti fidi.",
+    'connectLink.headers.confirmAction': "Connetti",
+    'connectLink.headers.cancel': "Annulla",
+    'connectLink.headers.error.invalid-headers': "Questo link contiene intestazioni di richiesta che OpenChamber non invia, come Host, Cookie, Origin o Authorization, oppure un'intestazione non valida. Chiedi un nuovo link.",
+    'connectLink.headers.error.insecure-origin': "Questo link invierebbe intestazioni di richiesta tramite http:// in chiaro a un indirizzo pubblico, dove chiunque lungo il percorso può leggerle. Chiedi un link https://.",
+    'connectLink.headers.error.single-address': "Un link con intestazioni di richiesta deve puntare a un solo indirizzo di server. Chiedi un link con un solo indirizzo.",
+    'connectLink.headers.mobileUnsupported': "Questo link contiene intestazioni di richiesta, che l'app mobile non può ancora usare da un link. Aggiungi il server tramite il suo indirizzo e inserisci lì le intestazioni.",
+    'connectLink.headers.computerUnsupported': "Questo link aggiunge un computer e contiene intestazioni di richiesta, che l'aggiunta di un computer non può ancora usare. Chiedi un link senza intestazioni, oppure aggiungi il server come istanza remota e inserisci lì le intestazioni.",
+  },
 };
