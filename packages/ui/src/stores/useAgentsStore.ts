@@ -433,10 +433,9 @@ export const useAgentsStore = create<AgentsStore>()(
         loadAgents: async (requestedDirectory?: string | null) => {
           const configDirectory = resolveDirectory(requestedDirectory);
           const cacheKey = getAgentsCacheKey(configDirectory);
-          const isAmbient = cacheKey === getAgentsCacheKey(getConfigDirectory());
           const now = Date.now();
           const loadedAt = agentsLastLoadedAt.get(cacheKey) ?? 0;
-          const hasCachedAgents = (get().agentsByDirectory[cacheKey] ?? (isAmbient ? get().agents : [])).length > 0;
+          const hasCachedAgents = (get().agentsByDirectory[cacheKey] ?? []).length > 0;
 
           if (hasCachedAgents && now - loadedAt < AGENTS_LOAD_CACHE_TTL_MS) {
             return true;
@@ -472,8 +471,8 @@ export const useAgentsStore = create<AgentsStore>()(
           );
           const request = (async () => {
             set({ isLoading: true });
-            const previousAgents = get().agentsByDirectory[cacheKey] ?? (isAmbient ? get().agents : []);
-            const previousSignature = buildAgentsSignature(previousAgents);
+            const previousAgents = get().agentsByDirectory[cacheKey];
+            const previousSignature = previousAgents ? buildAgentsSignature(previousAgents) : null;
 
             for (let attempt = 0; attempt < 3; attempt++) {
               if (!isCurrentLoad()) return false;
@@ -537,7 +536,7 @@ export const useAgentsStore = create<AgentsStore>()(
                       agentsByDirectory: { ...state.agentsByDirectory, [cacheKey]: agentsWithScope },
                       isLoading: false,
                     };
-                    if (isAmbient) next.agents = agentsWithScope;
+                    if (cacheKey === getAgentsCacheKey(getConfigDirectory())) next.agents = agentsWithScope;
                     return next;
                   });
                 } else {
