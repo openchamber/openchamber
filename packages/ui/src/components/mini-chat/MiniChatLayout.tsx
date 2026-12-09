@@ -9,24 +9,20 @@ import { WindowsWindowControls } from '@/components/desktop/WindowsWindowControl
 import { SessionSwitcherDropdown } from '@/components/session/SessionSwitcherDropdown';
 import { cn } from '@/lib/utils';
 import { normalizePath } from '@/lib/pathNormalization';
-import { findWorktreeHoldingDirectory } from '@/lib/worktrees/worktreePaths';
 import { getInlineStartSide, useI18n } from '@/lib/i18n';
 import { invokeDesktop, isElectronShell } from '@/lib/desktop';
 import { useDesktopWindowControlsLayout } from '@/hooks/useDesktopWindowControlsLayout';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useSessionWorktreeStore } from '@/sync/session-worktree-store';
 import { useSessionMessages, useSessions } from '@/sync/sync-context';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
-import { useProjectsStore } from '@/stores/useProjectsStore';
-import { useGitBranchLabel, useGitStore } from '@/stores/useGitStore';
 import { Icon } from "@/components/icon/Icon";
-import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useContextWindowLimits } from '@/hooks/useContextWindowLimits';
 import { buildSessionContextUsage, isSameContextUsage } from '@/stores/utils/tokenUtils';
 import type { SessionContextUsage } from '@/stores/types/sessionTypes';
 import { isChatDirectoryPath } from '@/lib/chatDirectories';
 import { followZonePlacementOfOtherWindows } from '@/components/layout/zoneSync';
 import { HeaderPlaceMark } from '@/components/session/spaces/HeaderPlaceMark';
+import { useSessionPlace } from '@/components/session/useSessionPlace';
 import { ThemeBackdrop } from '@/components/layout/ThemeBackdrop';
 
 type MiniChatMode = 'session' | 'draft';
@@ -37,17 +33,6 @@ type MiniChatLayoutProps = {
   unavailable?: boolean;
 };
 
-const compactPath = (value: string | null | undefined): string => {
-  const path = typeof value === 'string' ? value.trim() : '';
-  if (!path) return '';
-  const home = typeof window !== 'undefined' ? window.__OPENCHAMBER_HOME__ : '';
-  if (home && path === home) return '~';
-  if (home && path.startsWith(`${home}/`)) return `~/${path.slice(home.length + 1)}`;
-  const segments = path.split('/').filter(Boolean);
-  if (segments.length <= 3) return path;
-  return `.../${segments.slice(-3).join('/')}`;
-};
-
 const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
   const { t, direction } = useI18n();
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
@@ -55,15 +40,8 @@ const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
   const draftTarget = useSessionUIStore((state) => state.newSessionDraft.target);
   const draftProjectId = useSessionUIStore((state) => state.newSessionDraft?.selectedProjectId ?? null);
   const currentDirectory = useDirectoryStore((state) => state.currentDirectory);
-  const projects = useProjectsStore((state) => state.projects);
-  const activeProject = useProjectsStore((state) => state.getActiveProject());
   const sessions = useSessions();
   const currentSessionMessages = useSessionMessages(currentSessionId ?? '');
-  const runtimeApis = useRuntimeAPIs();
-  const ensureGitStatus = useGitStore((state) => state.ensureStatus);
-  const worktreePath = useSessionUIStore((state) => currentSessionId ? state.worktreeMetadata.get(currentSessionId)?.path ?? '' : '');
-  const worktreeMetadataBranch = useSessionUIStore((state) => currentSessionId ? state.worktreeMetadata.get(currentSessionId)?.branch?.trim() ?? null : null);
-  const worktreeAttachment = useSessionWorktreeStore((state) => currentSessionId ? state.getAttachment(currentSessionId) : undefined);
   const draftDirectory = useSessionUIStore((state) => {
     if (!state.newSessionDraft?.open) return '';
     return normalizePath(state.newSessionDraft.bootstrapPendingDirectory ?? state.newSessionDraft.directoryOverride ?? '');
@@ -89,7 +67,6 @@ const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
     () => currentSessionId ? sessions.find((entry) => entry.id === currentSessionId) ?? null : null,
     [currentSessionId, sessions],
   );
-  const sessionWorktreeMetadata = (session as { worktreeMetadata?: { path?: string | null; branch?: string | null; projectDirectory?: string | null } } | null)?.worktreeMetadata ?? null;
 
   React.useEffect(() => {
     if (!isElectronShell()) return;
@@ -101,47 +78,13 @@ const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
   const title = session?.title?.trim()
     || (draftOpen || mode === 'draft' ? t('miniChat.header.newSession') : t('miniChat.header.session'));
   const sessionDirectory = normalizePath((session as { directory?: string | null } | null)?.directory ?? null);
-  const worktreeDirectory = normalizePath(worktreePath || sessionWorktreeMetadata?.path || worktreeAttachment?.cwd || worktreeAttachment?.worktreeRoot || '');
-  const currentDirectoryNormalized = normalizePath(currentDirectory);
-  const openDirectory = worktreeDirectory || sessionDirectory || draftDirectory || currentDirectoryNormalized;
   const isChatContext = draftOpen ? draftTarget === 'chat' : isChatDirectoryPath(sessionDirectory);
-  const directoryLabel = compactPath(openDirectory);
-  const catalogWorktreeBranch = useSessionUIStore((state) => {
-    const candidateDirectory = normalizePath(worktreeDirectory || sessionDirectory || '');
-    if (!candidateDirectory) return null;
-    for (const worktrees of state.availableWorktreesByProject.values()) {
-      const match = findWorktreeHoldingDirectory(worktrees, candidateDirectory);
-      const branch = match?.branch?.trim();
-      if (branch) return branch;
-    }
-    return null;
+  const { openDirectory, projectLabel, branchLabel } = useSessionPlace({
+    sessionId: currentSessionId,
+    session,
+    fallbackDirectory: draftDirectory || currentDirectory || '',
+    chatContext: isChatContext,
   });
-  React.useEffect(() => {
-    if (!openDirectory || isChatContext) return;
-    void ensureGitStatus(openDirectory, runtimeApis.git).catch(() => {});
-  }, [ensureGitStatus, isChatContext, openDirectory, runtimeApis.git]);
-
-  const pathMatchedProject = React.useMemo(() => {
-    const projectDirectory = normalizePath(sessionWorktreeMetadata?.projectDirectory ?? worktreeAttachment?.worktreeRoot ?? null);
-    const candidateDirectory = projectDirectory || openDirectory;
-    if (!candidateDirectory) return null;
-    return projects
-      .map((entry) => ({ ...entry, normalizedPath: normalizePath(entry.path) }))
-      .filter((entry) => entry.normalizedPath && (entry.normalizedPath === candidateDirectory || candidateDirectory.startsWith(`${entry.normalizedPath}/`)))
-      .sort((left, right) => right.path.length - left.path.length)[0] ?? null;
-  }, [openDirectory, projects, sessionWorktreeMetadata?.projectDirectory, worktreeAttachment?.worktreeRoot]);
-  const projectLabel = React.useMemo(() => {
-    if (isChatContext) return null;
-    const project = pathMatchedProject ?? activeProject;
-    if (!project) return directoryLabel || 'OpenChamber';
-    const label = project.label?.trim();
-    if (label) return label;
-    const segments = project.path.split(/[\\/]/).filter(Boolean);
-    return segments.at(-1) ?? project.path;
-  }, [activeProject, directoryLabel, isChatContext, pathMatchedProject]);
-  const gitBranchForDirectory = useGitBranchLabel(openDirectory || null);
-  const rawBranchLabel = gitBranchForDirectory || worktreeMetadataBranch || sessionWorktreeMetadata?.branch?.trim() || worktreeAttachment?.branch?.trim() || catalogWorktreeBranch;
-  const branchLabel = rawBranchLabel && rawBranchLabel !== 'HEAD' ? rawBranchLabel : null;
   const { context: contextLimit, output: outputLimit } = useContextWindowLimits(currentSessionId ?? null);
   const contextUsage = React.useMemo<SessionContextUsage | null>(() => (
     currentSessionId ? buildSessionContextUsage(currentSessionMessages, contextLimit, outputLimit) : null

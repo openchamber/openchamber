@@ -5,6 +5,7 @@ import { TerminalView } from '@/components/views/TerminalView';
 import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 import { BrowserPane } from '@/components/browser/BrowserPane';
 import { ChatView } from '@/components/views/ChatView';
+import { SideChatSessionLine } from './SideChatSessionLine';
 import { Icon } from '@/components/icon/Icon';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useGuestTabsInScope } from '@/hooks/useGuestSurfaces';
@@ -436,12 +437,15 @@ export const ContextSurfacePanes: React.FC = () => {
         <ZonePane key={chatActiveTab.id} zone={chatZone.zone} interactive={interactive[chatZone.zone]} isOpen={chatZone.isOpen} hidden={contentHidden(chatZone.zone)} className="absolute inset-0 bg-background">
           <section
             aria-label={t('contextPanel.iframe.sessionChatTitle', { sessionID: activeChatSessionID })}
-            className="h-full"
+            className="flex h-full flex-col"
           >
-            <ChatView
-              pinnedSession={activeChatPinnedSession}
-              readOnly={chatActiveTab.readOnly}
-            />
+            <SideChatSessionLine sessionId={activeChatSessionID} directory={activeChatDirectory} />
+            <div className="min-h-0 flex-1">
+              <ChatView
+                pinnedSession={activeChatPinnedSession}
+                readOnly={chatActiveTab.readOnly}
+              />
+            </div>
           </section>
         </ZonePane>
       ) : null}
