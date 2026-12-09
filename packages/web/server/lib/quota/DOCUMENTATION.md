@@ -22,7 +22,8 @@ This module fetches quota and usage signals for supported providers in the web s
 Node server entrypoints apply `../network-defaults.js` before serving requests,
 including the daemon launched directly through `server/index.js`. Connection
 attempts get 5 seconds without changing address-family selection. The VS Code
-extension applies the same policy in its own process at activation.
+extension applies the same policy in its own process at activation, and the
+bundled OpenCode server in its own (`packages/web/opencode-server/serve.mjs`).
 
 ## Entrypoints and structure
 - `packages/web/server/lib/quota/index.ts`: public entrypoint loaded by the runtime and feature-route composition through its `.js` specifier.
