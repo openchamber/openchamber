@@ -607,7 +607,7 @@ export const AgentsPage: React.FC = () => {
           <NumberInput
             value={temperature}
             fallbackValue={0.7}
-            onValueChange={setTemperature}
+            onValueChange={(next) => { setTemperature(next); requestSave(); }}
             onClear={() => {
               setTemperature(undefined);
               requestSave();
@@ -651,7 +651,7 @@ export const AgentsPage: React.FC = () => {
           <NumberInput
             value={topP}
             fallbackValue={0.9}
-            onValueChange={setTopP}
+            onValueChange={(next) => { setTopP(next); requestSave(); }}
             onClear={() => {
               setTopP(undefined);
               requestSave();
@@ -690,7 +690,7 @@ export const AgentsPage: React.FC = () => {
           <NumberInput
             value={steps}
             fallbackValue={20}
-            onValueChange={setSteps}
+            onValueChange={(next) => { setSteps(next); requestSave(); }}
             onClear={() => {
               setSteps(undefined);
               requestSave();
