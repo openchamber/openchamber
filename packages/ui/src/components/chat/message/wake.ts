@@ -8,6 +8,7 @@ import { readSessionNotice } from '@/lib/opencode/session-notices';
 import { readSubagentRun } from '@/lib/opencode/subagent-run';
 import { readShareAnswer } from '@/lib/share-pages/answer';
 import { readWorkflowReport } from '@/lib/workflows/report';
+import { codemodeNoticeSummary } from './sessionNoticePresentation';
 
 export const NAME_SLOT = '\u0000';
 
@@ -90,6 +91,10 @@ export const readWake = (message: Message, t: Translate): Wake | undefined => {
     if (notice?.kind === 'extension-wait') {
         const title = notice.timerMinutes !== undefined && notice.outcome === 'fired' ? t('chat.waits.timerFired', { minutes: notice.timerMinutes }) : notice.subject;
         return { icon: 'timer', failed: false, name: '', title };
+    }
+    if (notice?.kind === 'codemode') {
+        const { icon, failed, title } = codemodeNoticeSummary(notice, t);
+        return { icon, failed, name: '', title };
     }
     return undefined;
 };
