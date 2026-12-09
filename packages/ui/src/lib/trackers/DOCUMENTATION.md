@@ -100,13 +100,16 @@ on the source-control side (`lib/source-control/`).
   own label/value rows on the item, `filters` the list filters,
   `projectMapping` the container picker and start-in project,
   `multipleAccounts` the account switch, `sessionComments` the session status
-  post. A container's optional `kind` (`project` when absent, `board`, `sprint`)
-  and `parent` nest the picker's rows (`containerTree.ts`), while project
-  mapping and `resolveTrackerMappedProjectPath` keep project containers only:
-  an item whose container is a board or sprint starts in the default path,
-  even when it shares a mapped project's key.
-  A session started before the tracker list is held waits for it
-  (bounded, dropped on a runtime switch) before that gate is read.
+  `multipleAccounts` the account switch, `sessionComments` the session status
+  post, `comments` the reply box on an item (`commentCreate` posts it, then
+  the owner re-reads the item). A container's optional `kind` (`project` when
+  absent, `board`, `sprint`) and `parent` nest the picker's rows
+  (`containerTree.ts`), while project mapping and
+  `resolveTrackerMappedProjectPath` keep project containers only: an item
+  whose container is a board or sprint starts in the default path, even when
+  it shares a mapped project's key. A session started before the tracker list
+  is held waits for it (bounded, dropped on a runtime switch) before that gate
+  is read.
 - Where a tracker is offered depends on sign-in (`sources.ts`):
   `useTrackerSources()` is the served trackers with a connected account, and
   it alone feeds the board's tabs, the composer's attach rows and New

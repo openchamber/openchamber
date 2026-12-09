@@ -3,11 +3,12 @@ import * as React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { ReferenceMarkdownEditor } from '@/components/references/ReferenceMarkdownEditor';
 import { referenceNumberLabel } from '@/components/references/referencePickerItems';
+import { TrackerReply } from '@/components/references/TrackerReply';
 import { toast } from '@/components/ui';
 import { ButtonTooltip, TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
 import { Button } from '@/components/ui/button';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
-import type { RepositoryReference, SourceControlReadContext } from '@/lib/api/types';
+import type { RepositoryReference, SourceControlReadContext, TrackerDescriptor, TrackerItemSummary } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
 import { formatShortcutForDisplay } from '@/lib/shortcuts';
 import { useSourceControlProvider } from '@/lib/source-control/providers/registry';
@@ -212,3 +213,11 @@ export const SourceBoardReply: React.FC<{
         </section>
     );
 };
+
+export const SourceBoardTrackerReply: React.FC<{
+    item: TrackerItemSummary;
+    descriptor: TrackerDescriptor;
+    onRefresh: () => void;
+}> = ({ item, descriptor, onRefresh }) => (
+    descriptor.capabilities.comments ? <TrackerReply item={item} onRefresh={onRefresh} /> : null
+);
