@@ -170,6 +170,7 @@
         {"do": "click", "on": "agents.row", "text": "net-helper"},
         {"do": "field", "on": "agents.description", "equals": "Original helper"},
         {"do": "gone", "on": "agents.field", "field": "variant"},
+        {"do": "see", "on": "settings.menu", "item": "agents.model", "disabled": false},
         {"do": "click", "on": "settings.menu", "item": "agents.model"},
         {"do": "click", "on": "picker.search"},
         {"do": "type", "text": "code, seeding"},
