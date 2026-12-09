@@ -161,7 +161,7 @@ describe('subagent status rows', () => {
     expect(rowButtons()).toEqual([]);
     await act(async () => useGlobalSessionsStore.getState().applySnapshot([parent, worker], []));
     expect(rowContent().textContent).toContain('Worker');
-    expect(rowContent().textContent).toContain('build · Opus');
+    expect(/build\s*·\s*Opus/.test(rowContent().textContent ?? '')).toBe(true);
     // A folder outside every project dims the row; the parent's folder does not.
     await act(async () => useProjectsStore.setState({ projects: [{ id: 'project', path: directory }] }));
     expect(rowContent().className).toContain('opacity-50');
@@ -177,7 +177,7 @@ describe('subagent status rows', () => {
     // The live record wins once a store holds it, and keeps the model the list knows.
     await publish({ session: [parent, { ...worker, title: 'Worker live', model: undefined }] });
     expect(rowContent().textContent).toContain('Worker live');
-    expect(rowContent().textContent).toContain('build · Opus');
+    expect(/build\s*·\s*Opus/.test(rowContent().textContent ?? '')).toBe(true);
   });
 
   test('renders a child seeded from the session cache without usage counters', async () => {
