@@ -226,6 +226,11 @@ describe('running background jobs', () => {
       expect((await probe.fetchAllRunningBackgroundJobs()).map((job) => job.childSessionID ?? job.command)).toEqual(['live', 'bun test']);
     });
 
+    it('stays in the full job list that bound waits read', async () => {
+      const probe = probeWithActive(() => Response.json({ data: { live: { type: 'running' } } }));
+      expect((await probe.fetchBackgroundJobs('root')).map((job) => job.childSessionID ?? job.command)).toEqual(['live', 'stopped', 'bun test']);
+    });
+
     it('is unknown when the running sessions cannot be read', async () => {
       expect(await probeWithActive(() => new Response('down', { status: 503 })).fetchRunningBackgroundJobs('root')).toBeNull();
     });

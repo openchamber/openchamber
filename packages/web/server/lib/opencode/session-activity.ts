@@ -164,30 +164,29 @@ export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHe
     if (!response.ok) return null;
     const parsed = backgroundJobsSchema.safeParse(unwrapOpenCodeResponse(body));
     if (!parsed.success) return null;
-    const jobs = parsed.data.map((job) => ({ id: job.id, kind: job.kind, status: job.status, title: job.title, sessionID: job.sessionID, command: job.command, childSessionID: job.childSessionID, startedAt: job.time.started }));
-    const runningSubagent = (job: SessionJob) => job.status === 'running' && isSubagentJob(job);
-    if (!jobs.some(runningSubagent)) return jobs;
-    const statuses = await fetchActiveSessionStatuses();
-    if (!statuses) return null;
-    return jobs.filter((job) => !runningSubagent(job) || !job.childSessionID || Boolean(statuses[job.childSessionID]));
+    return parsed.data.map((job) => ({ id: job.id, kind: job.kind, status: job.status, title: job.title, sessionID: job.sessionID, command: job.command, childSessionID: job.childSessionID, startedAt: job.time.started }));
   };
 
-  const runningOnly = (jobs: SessionJob[] | null | undefined): RunningSessionJob[] | null | undefined => {
+  const runningOnly = async (jobs: SessionJob[] | null | undefined): Promise<RunningSessionJob[] | null | undefined> => {
     if (!jobs) return jobs;
     const now = Date.now();
-    return jobs
+    const running = jobs
       .filter((job) => isRunningJob(job, now))
       .map(({ id, kind, sessionID, command, childSessionID, startedAt }) => ({ id, kind, sessionID, command, childSessionID, startedAt }));
+    if (!running.some(isSubagentJob)) return running;
+    const statuses = await fetchActiveSessionStatuses();
+    if (!statuses) return null;
+    return running.filter((job) => !isSubagentJob(job) || Boolean(statuses[job.childSessionID]));
   };
 
   const fetchRunningBackgroundJobs = async (sessionId: string): Promise<RunningSessionJob[] | null | undefined> =>
-    runningOnly(await fetchBackgroundJobsByQuery(new URLSearchParams({ sessionID: sessionId, descendants: 'true', status: 'running' })));
+    await runningOnly(await fetchBackgroundJobsByQuery(new URLSearchParams({ sessionID: sessionId, descendants: 'true', status: 'running' })));
 
   const fetchBackgroundJobs = (sessionId: string): Promise<SessionJob[] | null | undefined> =>
     fetchBackgroundJobsByQuery(new URLSearchParams({ sessionID: sessionId, descendants: 'true' }));
 
   const fetchAllRunningBackgroundJobs = async (): Promise<RunningSessionJob[] | null | undefined> =>
-    runningOnly(await fetchBackgroundJobsByQuery(new URLSearchParams({ status: 'running' })));
+    await runningOnly(await fetchBackgroundJobsByQuery(new URLSearchParams({ status: 'running' })));
 
   return {
     fetchActiveSessionStatuses,
