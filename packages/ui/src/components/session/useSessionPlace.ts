@@ -23,7 +23,7 @@ const compactPath = (value: string): string => {
   return `.../${segments.slice(-3).join('/')}`;
 };
 
-export type SessionPlace = {
+type SessionPlace = {
   openDirectory: string;
   projectLabel: string | null;
   branchLabel: string | null;
