@@ -45,13 +45,15 @@ The first `check`, `test` and `--target macos` on a machine compile NSH's crates
 ```text
 ~/.openchamber-nsh/
 ├── nsh-0.9.0/        the pinned CLI and its runtimes
-├── home/             NSH_HOME: installed nshm, NSH's shared nshm builds, its TypeScript
+├── home/             NSH_HOME: installed nshm and NSH's shared nshm builds, once the app has some
 ├── target/           CARGO_TARGET_DIR for the app, shared by every checkout and worktree
 ├── target-tools/     CARGO_TARGET_DIR for tools/layout-dump
 └── worktrees/<name>  writers' worktrees (scripts/worktree.sh)
 ```
 
 `nsh` writes the app's Cargo workspace into `.nsh/rust` (describe program, headless test runner, a host per platform) and builds it in `CARGO_TARGET_DIR`. Two checkouts of this repo generate the same workspace except for the absolute path of `ext/openchamber-native`, so NSH's crates are the same artifacts for both and only our crate and the programs linking it compile again.
+
+That holds only while every checkout resolves the same crate versions. `nsh` resolves `.nsh/rust` afresh in a new checkout, and a crate published on crates.io since the shared target was built (it happened within an hour: `cpufeatures 0.3.2`) makes the new checkout compile everything above it again, minutes instead of seconds. So the versions are committed: `scripts/nsh` seeds `.nsh/rust/Cargo.lock` from `nsh-rust.lock` when the checkout has none, and `ext/openchamber-native/Cargo.lock` (which `nsh test` uses for the crate's own `cargo test`) is committed too. A change that adds or updates a Rust dependency commits both: `cp .nsh/rust/Cargo.lock nsh-rust.lock` after a green `nsh test`.
 
 Only the app's own workspaces share `target/`. A different Cargo workspace (a tool, a scratch crate) builds in a target of its own: built in `target/`, `tools/layout-dump` replaced artifacts the app's runner and macOS host had built, and each rebuilt for two to three minutes after every dump.
 
@@ -74,13 +76,32 @@ A unit is proven by its behavior test and its layout tree, headless, in seconds;
 3. **Port.** `src/ui/<unit>.tsx`. Colors come from theme tokens (`bg-btn-default-bg`), sizes from the React computed values. Product code here takes no comments (the repo's `no-comments` lint): the React source, what was not ported and why, and which React tests have no counterpart go in a row of *Units* below.
 4. **Fixture.** `harness/fixtures/<unit>.tsx` draws the same states as the React fixture, from the shared `src/ui/<unit>.states.ts`, with the same test ids; register it in `harness/Harness.tsx` and `reference/react/fixtures/index.ts`.
 5. **Behavior test.** `tests/ui/<unit>.test.tsx`: port the React tests' intent, plus the unit's contract: presses, disabled, accessibility, and every state's height and fill against `units/<unit>/react.*.layout.json`, which the test imports. A fixture's handlers are `probe("<name>")` (`harness/probe.ts`); `probeCount(app, name)` reads how often each ran.
-6. **Layout tree.** `scripts/layout-dump.sh <unit> light > units/<unit>/nsh.light.layout.json` (and `dark`), then `node tools/compare-layout.mjs units/<unit>/react.light.layout.json units/<unit>/nsh.light.layout.json`. The dump is every view of the mounted fixture: id, parent, kind, test id, bounds in points, fill, opacity, corner radius, and for a text its string, color and font. The comparison matches nodes by test id, relative to the fixture's origin (`#fixture`, test id `fixture`), holds boxes to ±1 pt (`--tolerance`) and widths to ±4 pt (`--width-tolerance`), colors exactly, and exits 1 on any difference. NSH rounds each box's width up to a whole point, so a long row drifts by a fraction of a point per item.
+6. **Layout tree.** `scripts/layout-dump.sh <unit> light > units/<unit>/nsh.light.layout.json` (and `dark`), then `node tools/compare-layout.mjs units/<unit>/react.light.layout.json units/<unit>/nsh.light.layout.json`. The dump is every view of the mounted fixture: id, parent, kind, test id, bounds in points, fill, opacity and effective opacity (its own times its ancestors'), hidden, corner radius, and for a text its string, color, size, weight and line height. The comparison matches nodes by test id, relative to the fixture's origin (`#fixture`, test id `fixture`); it holds boxes, radii and line heights to ±1 pt (`--tolerance`) and widths to ±4 pt (`--width-tolerance`), and fills, effective opacity, hidden, text, text color, size and weight exactly. It exits 1 on any difference. NSH rounds each box's width up to a whole point, so a long row drifts by a fraction of a point per item.
 7. **Window.** `scripts/snapshot.sh <unit>` takes `units/<unit>/macos.{light,dark}.png` in a real AppKit window sized to the fixture, converted to sRGB.
 8. **Green.** `./scripts/nsh check` and `./scripts/nsh test`, then commit on the worktree's branch.
 
 ## Measured (M5, 10 cores, 16 GB, NSH 0.9.0)
 
-MEASUREMENTS
+Wall time, nothing else heavy running.
+
+| What | Time |
+|---|---|
+| Cold, empty target: `nsh check` (crate check, describe program, TypeScript download) | 53 s |
+| Cold: then the first `nsh test` (the headless runner) | 313 s |
+| Cold: then the first `--target macos` (the AppKit development host) | 164 s |
+| Shared target after the cold build | 6.7 GB |
+| `tools/layout-dump` first build in `target-tools`, once per machine | 325 s, 4.1 GB |
+| New worktree: `git worktree add` and the first `nsh check` (`scripts/worktree.sh`) | 8.4 s |
+| New worktree: first `nsh test`, 11 tests (our crate and the runner relink) | 4.5 s |
+| New worktree: first `--target macos` screenshots (the host relinks) | 3.9 s |
+| After a TSX edit: `nsh check` / `nsh test` | 0.3 s / 1.2 s |
+| After an `.rs` edit: `nsh check` / `nsh test` | 0.7 s / 2.6 s |
+| The main checkout again after the worktree built: `nsh test` / `--target macos` | 2.0 s / 3.2 s |
+| `scripts/snapshot.sh button` (two windows, light and dark) | 4.8 s |
+| `scripts/layout-dump.sh button light`, warm | 1–5 s |
+| `node reference/capture.mjs button` (Vite, headless Chrome, both schemes), warm | 3.2 s |
+
+Without the committed lock (above) the same new worktree took 24 s for its first check and 163 s for its first test, and the shared target grew to 11 GB with the second set of artifacts.
 
 ## Units
 
@@ -94,7 +115,7 @@ MEASUREMENTS
 - `open(entry)` resolves `entry` against the test file. `tests/helpers/open-unit.ts` assumes test files two levels below the package (`tests/<group>/`, `snapshots/<group>/`).
 - Headless runs lay text out with approximate glyph widths: heights, positions down a column and colors are exact, a text's width is not. `tools/layout-dump` lays text out with CoreText on macOS, so its widths are the window's; behavior tests compare heights and fills, never widths.
 - Window screenshots on macOS come in the display's wide gamut (BT.2020 profile); `scripts/snapshot.sh` converts them to sRGB. Compared raw, they look washed out next to Chromium's.
-- No `color-mix()` in classes and no CSS cascade of custom properties: every color a unit needs is a theme token with its light and dark value. Text classes on a view (`text-*`, `font-*`) are inherited by the texts inside it.
+- There is no cascade of CSS custom properties: every color a unit needs is a theme token with its light and dark value (`bg-btn-default-bg` switches with the appearance by itself, no `dark:` class). The tokens are resolved hex values for now; the theme file also takes `var()` and `color-mix()`, which the theme codegen can use. Text classes on a view (`text-*`, `font-*`) are inherited by the texts inside it.
 - `<Text>` has no `numberOfLines`; `whitespace-nowrap` on the view keeps a label on one line.
-- Web-only React concepts have no counterpart: Radix `asChild`/Slot, form `type="submit"`, `:has()` selectors (`has-[>svg]`). Say so in the unit's header comment.
+- Web-only React concepts have no counterpart: Radix `asChild`/Slot, form `type="submit"`, `:has()` selectors (`has-[>svg]`). Say so in the unit's row of *Units*.
 - A test file can import a JSON file (`units/<unit>/react.light.layout.json`).
