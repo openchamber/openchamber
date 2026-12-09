@@ -2569,7 +2569,6 @@ export const dict: LocaleDictionary = {
   "chat.draftStarters.sectionPinned": "Os teus iniciadores",
   "chat.draftStarters.moveToFront": "Mover ao principio",
   "chat.scrollToBottom.aria": "Ir ao final",
-  "chat.scrollToReplyStart.aria": "Ir ao inicio da resposta",
   "chat.promptNavigator.aria": "Navegación de prompts",
   "chat.promptNavigator.currentPrompt": "Prompt actual",
   "chat.promptNavigator.loadMore": "Cargar máis prompts",

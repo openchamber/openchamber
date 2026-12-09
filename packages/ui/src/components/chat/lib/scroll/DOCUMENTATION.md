@@ -176,20 +176,6 @@ jump away from the end there would hide the composer's context for no gain.
 
 The list keeps the reader's row in place only once the end is released, and it learned of a release from a prop, one render later. The rows that changed size in between (the previous answer cut into rows, shells built in idle time) moved the text, and the anchor taken afterwards made the shift permanent: a wheel up from the end skipped several messages. A gesture and `releaseFollowAtStop` call the list's `releaseEnd`, which takes the anchor then.
 
-## Reply-start navigation
-
-An up arrow takes the reader to the start of the reply they are reading, then one reply further back per click. It lives in the scroll pill, beside "scroll to bottom" away from the live edge and alone at the live edge of an idle session (a finished conversation opened at its end offers it at once), and in the floating status chip at the live edge while the session works. `useReplyJumpTarget` decides whether to draw it; the list handle (`timeline/useMessageListHandle.ts`) finds and lands the target.
-
-- **A reply starts at its prose, addressed by row.** `lib/turns/replyStarts.ts` names, for each assistant message that draws text, the first of its rows that does, with its turn's prompt row. A message is cut into rows (every 24th part, long answers between blocks, folded Activity), so its prose often starts in a later row that carries `data-message-slice`; looking for the message's first row would skip it. A message with no text (calls or reasoning only) has no start.
-- **The target is the reply being read.** It is the last start whose prose sits above where a jump would land it (`findPreviousReplyStart`). Starts are in reading order, so a binary search on their rows' tops finds the last one that begins above the viewport's bottom, and only the few on screen are measured down to their prose (`message/replyProse.ts`, which skips reasoning and notices). A released row (a shell) has no prose; its own top stands in. After a jump the reply sits exactly on the landing line, so the next click goes one reply further back.
-- **The click asks again.** The arrow's target is measured once a frame after a scroll, a resize of the scroller, a change of the list's metrics or rows, or the sticky-header setting, and only while the column is shown; the click resolves the target afresh, because rows are built and resized between frames.
-- **Landing.** The prose lands `REPLY_START_GAP_PX` below its turn's sticky prompt row, or `MESSAGE_JUMP_GAP_PX` below the top while that row is not built. A shell is built by the list's `scrollToIndex` on the way. The navigation settle then holds the prose on the landing line, re-reading the inset each frame (the prompt row is built a frame later) and counting stable frames again whenever the list's total size changes; a wheel, a touch, a navigation release or a session change stops it.
-- **Two gaps, named once.** `MESSAGE_JUMP_GAP_PX` (50 px) is the room above a message a link, quote or the timeline lands on; `REPLY_START_GAP_PX` (16 px) is the room under a reply's prompt row, read by the follow stops as well (`scrollGaps.ts`).
-
-### Why the target comes from rows and not from the DOM scan
-
-The transcript is drawn through the list's rows, and most of them are shells away from the screen. Scanning every mounted `[data-message-id]` on each frame cost a walk of the whole transcript DOM and still missed replies whose prose sat in a later row or in a shell. The rows say where each reply's prose starts without touching the DOM, and the list hands out a row's node by key (`TimelineListHandle.nodeForKey`), so a measurement reads a handful of rectangles.
-
 ## Connected scroll work
 
 Effect cleanup cancels the pending follow, page-reveal and end-arrival frames

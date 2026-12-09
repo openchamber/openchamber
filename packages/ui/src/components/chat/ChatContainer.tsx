@@ -13,7 +13,6 @@ import { useScrollShadow } from '@/components/ui/useScrollShadow';
 import { useMobileCommentComposerOwner } from './composer/comment/MobileCommentComposerContext';
 import { ChatQuoteHighlightLayer } from './message/ChatQuoteHighlightLayer';
 import { useChatSurfaceMode } from './useChatSurfaceMode';
-import { useReplyJumpTarget } from '@/hooks/useReplyJumpTarget';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -44,7 +43,6 @@ import { useColumnTurnNavigation } from './column/useColumnTurnNavigation';
 import { useComposerPresentation } from './column/useComposerPresentation';
 import { useStatusOverlayHeight } from './column/useStatusOverlayHeight';
 import { useWorkStatusPlacement } from './column/useWorkStatusPlacement';
-import { ScrollToReplyStartAction } from './components/ScrollToBottomButton';
 
 type ChatContainerProps = {
     active?: boolean;
@@ -261,45 +259,6 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         timelineController,
         scrollRef,
     });
-    const { replyJumpTargetId, scheduleRemeasure: scheduleReplyJumpRemeasure } = useReplyJumpTarget({
-        scrollNode,
-        messageListRef,
-        enabled: active,
-        rearmKey: stickyUserHeader,
-    });
-    const remeasureReplyJumpOnListMetrics = React.useCallback(
-        (metrics: { readonly headerSize: number; readonly footerSize: number }) => {
-            scheduleReplyJumpRemeasure();
-            onListMetricsChange(metrics);
-        },
-        [onListMetricsChange, scheduleReplyJumpRemeasure],
-    );
-    const remeasureReplyJumpOnTimelineData = React.useCallback(() => {
-        scheduleReplyJumpRemeasure();
-        onTimelineDataChange();
-    }, [onTimelineDataChange, scheduleReplyJumpRemeasure]);
-    const scrollToPreviousReplyStart = React.useCallback(() => {
-        const list = messageListRef.current;
-        const target = list?.findPreviousReplyStart();
-        if (!list || !target) {
-            return;
-        }
-        onManualNavigation();
-        list.scrollToReplyStart(target);
-    }, [onManualNavigation]);
-
-    const replyStartInChip = Boolean(replyJumpTargetId)
-        && sessionIsWorking
-        && !timelineController.showScrollToBottom
-        && !userOwnsScroll;
-    const replyStartInPill = Boolean(replyJumpTargetId)
-        && (timelineController.showScrollToBottom || !sessionIsWorking);
-    const replyStartAction = React.useMemo(() => (
-        replyStartInChip
-            ? <ScrollToReplyStartAction onClick={scrollToPreviousReplyStart} />
-            : undefined
-    ), [replyStartInChip, scrollToPreviousReplyStart]);
-
     const { authSessionExpired, spaceStopped, isSessionHydrating, retrySessionLoad } = useColumnSessionLoad({
         active,
         currentSessionId,
@@ -378,8 +337,8 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
             registerList={registerList}
             captureOutgoingPosition={captureOutgoingPosition}
             onIsAtEndChange={onIsAtEndChange}
-            onListMetricsChange={remeasureReplyJumpOnListMetrics}
-            onTimelineDataChange={remeasureReplyJumpOnTimelineData}
+            onListMetricsChange={onListMetricsChange}
+            onTimelineDataChange={onTimelineDataChange}
             messageListRef={messageListRef}
             renderedMessages={timelineController.renderedMessages}
             isLoadingOlder={timelineController.isLoadingOlder}
@@ -468,8 +427,6 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                         onResumeToLatest={navigation.resumeToLatest}
                         userOwnsScroll={userOwnsScroll}
                         onStatusOverlayNode={onStatusOverlayNode}
-                        onScrollToReplyStart={replyStartInPill ? scrollToPreviousReplyStart : undefined}
-                        replyStartAction={replyStartAction}
                         promptReadOnly={promptReadOnly}
                         messageSelectionActive={messageSelectionActive}
                         currentSessionId={currentSessionId}

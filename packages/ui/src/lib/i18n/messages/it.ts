@@ -2334,7 +2334,6 @@ export const dict = {
   'chat.draftStarters.sectionPinned': "I tuoi avvii rapidi",
   'chat.draftStarters.moveToFront': "Sposta in cima",
   'chat.scrollToBottom.aria': "Scorri in fondo",
-  'chat.scrollToReplyStart.aria': "Scorri all'inizio della risposta",
   'chat.promptNavigator.aria': "Navigazione dei prompt",
   'chat.promptNavigator.currentPrompt': "Prompt corrente",
   'chat.promptNavigator.loadMore': "Carica altri prompt",
