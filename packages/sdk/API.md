@@ -204,7 +204,7 @@ Access tokens never appear in `ready` or in request results.
   providerId: string;  // usually panel id
   id: string;          // guest identifier, not a GitHub number
   title: string;
-  url: string;
+  url: string;         // http(s), or an app link like obsidian://open?vault=V&file=P
   text?: string;       // optional model context
   kind?: 'issue' | 'pull';  // default issue
   author?: string;
@@ -212,6 +212,8 @@ Access tokens never appear in `ready` or in request results.
   data?: JsonValue;    // opaque, comes back as ready.item.data; not sent to the model
 }
 ```
+
+`url` is an `http(s)` address or an app link in any scheme `isAppUrlScheme` accepts (the scheme rules of `contributes.urlSchemes`; `file:`, `javascript:` and the like are refused). It needs no `urlSchemes` entry: the link is stored with the chip or session, survives a restart, and opening it later asks the user first, the way an app link in chat does. The same holds for `startSession`, `sessionLink` and `sessionUnlink`.
 
 `data` is plain JSON (`string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }`). It is stored with the chip and the session snapshot and returned unchanged when the user clicks the chip. `JSON.stringify(data).length` must stay within `GUEST_ATTACH_DATA_MAX` (16 000): `clampAttachRequest` silently drops a larger `data`, and the host schema refuses the whole message if it arrives over the limit.
 

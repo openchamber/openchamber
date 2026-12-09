@@ -2,6 +2,7 @@ import * as React from 'react';
 import { resolveAttachMode } from '@openchamber/sdk';
 
 import { useMobileAppActions } from '@/apps/mobileAppContext';
+import { openAppLinkWithConfirmation } from '@/components/chat/appLinkConfirmation';
 import { isBuiltInLink, runGuestLink } from '@/components/chat/markdown/guestLinkClick';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { guestsInScope, useGuestScopeStore } from '@/lib/guests/folders';
@@ -14,7 +15,7 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { normalizeProjectPath, resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { formatChangeRequestReference } from '@/lib/source-control/providers/terminology';
 import { useRepositoryUrlMatcher, type RepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
-import { openExternalUrl } from '@/lib/url';
+import { isAppLinkUrl, openExternalUrl } from '@/lib/url';
 import { useTrackerUrlMatcher, type TrackerUrlMatcher } from '@/lib/trackers/matchTrackerUrl';
 import { isTrackerConnected, useTrackerAuthStore } from '@/stores/useTrackerAuthStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -149,7 +150,8 @@ export function useOpenTrackerItem() {
                 return guest && resolveAttachMode(guest.attach) !== 'dialog' ? 'guest-panel' : 'app';
             }
         }
-        void openExternalUrl(url);
+        if (isAppLinkUrl(url)) void openAppLinkWithConfirmation(url);
+        else void openExternalUrl(url);
         return 'browser';
     }, [showTrackerItem]);
 }

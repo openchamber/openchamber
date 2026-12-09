@@ -13,6 +13,7 @@ import { GuestAttachDialog } from '@/components/layout/GuestAttachDialog';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { useGuestAttachItems } from '@/hooks/useGuestSurfaces';
 import { guestWorktreeBranch } from '@/lib/guests/start-session';
+import { LinkedItemOpenControl } from './LinkedItemOpenControl';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui';
@@ -647,15 +648,7 @@ export function NewWorktreeDialog({
       {linkedView.icon}
       <span className="shrink-0 typography-micro text-muted-foreground">{linkedView.id}</span>
       <span className="min-w-0 flex-1 truncate typography-ui-label text-foreground">{linkedView.title}</span>
-      <a
-        href={linkedView.url}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="shrink-0 text-muted-foreground hover:text-foreground"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <Icon name="external-link" className="h-3.5 w-3.5" />
-      </a>
+      <LinkedItemOpenControl url={linkedView.url} />
       <button
         type="button"
         onClick={handleClearLinkedItem}
