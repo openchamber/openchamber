@@ -16,7 +16,7 @@ import {
   setGitHubAuthForHost,
 } from './auth.js';
 import { exchangeDeviceCode, startDeviceFlow } from './device-flow.js';
-import { getGhCliToken } from './gh-cli-credential.js';
+import { readGhCliToken } from './gh-cli-credential.js';
 import { findGhCliLogin, readGhCliLogins } from './gh-cli-logins.js';
 import { hasStoredGhLogin, isTrustedGitHubHostOrStored, storedGhLoginUser } from './host-trust.js';
 import { isProviderString, mapAccount, mapUser } from './mappers.js';
@@ -99,6 +99,8 @@ const requiredEvents = (events: AccountsOptions['events']) => {
   if (!events) throw new TypeError('GitHub account events are unavailable');
   return events;
 };
+
+const ghCliUnanswered = () => Object.assign(new Error('GitHub CLI did not answer'), { kind: 'temporarily-unavailable' });
 
 const hostCliAccount = (host: string, user: AuthUser, current: boolean, usable: boolean): AccountRow & { current: boolean } => ({
   id: `${host}#cli:${user.id}`,
@@ -202,7 +204,9 @@ export function createGitHubAccounts({ createOctokit, events, fetch: fetchImpl, 
     let accounts: AccountRow[] = await getGitHubAuthAccountsForHost(GITHUB_COM);
     const cliDisabled = await isGhCliDisabledForHost(GITHUB_COM);
     const cliActive = await isGhCliActiveForHost(GITHUB_COM);
-    const ghToken = cliDisabled ? null : await getGhCliToken(GITHUB_COM, await getGhCliLoginForHost(GITHUB_COM));
+    const ghAnswer = cliDisabled ? null : await readGhCliToken(GITHUB_COM, await getGhCliLoginForHost(GITHUB_COM));
+    if (cliActive && ghAnswer && !ghAnswer.answered && !ghAnswer.missing) throw ghCliUnanswered();
+    const ghToken = ghAnswer?.token ?? null;
     const ownToken = Boolean(auth?.accessToken);
     const selectedPersisted = accounts.some((account) => account.current);
     let cliUser = null;
@@ -268,7 +272,8 @@ export function createGitHubAccounts({ createOctokit, events, fetch: fetchImpl, 
     let cliUser: AuthUser | null = null;
     let logins: Awaited<ReturnType<typeof readGhCliLogins>> = [];
     if (cliActive && !cliDisabled) {
-      const token = await getGhCliToken(host, cliLogin);
+      const { token, answered, missing } = await readGhCliToken(host, cliLogin);
+      if (!answered && !missing) throw ghCliUnanswered();
       let rejected = false;
       if (token !== null) {
         try {
