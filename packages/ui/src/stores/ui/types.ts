@@ -155,6 +155,7 @@ export interface UIStore {
   pendingFileFocusPath: string | null;
   isMobile: boolean;
   isCommandPaletteOpen: boolean;
+  isFileContentSearchOpen: boolean;
   isHelpDialogOpen: boolean;
   isProjectActionsDialogOpen: boolean;
   isAboutDialogOpen: boolean;
@@ -434,6 +435,7 @@ export interface UIStore {
   setIsMobile: (isMobile: boolean) => void;
   toggleCommandPalette: () => void;
   setCommandPaletteOpen: (open: boolean) => void;
+  setFileContentSearchOpen: (open: boolean) => void;
   toggleHelpDialog: () => void;
   setHelpDialogOpen: (open: boolean) => void;
   setProjectActionsDialogOpen: (open: boolean) => void;

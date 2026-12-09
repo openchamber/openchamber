@@ -1534,6 +1534,7 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.cycle_thinking_variant.label': 'التبديل بين مستويات التفكير',
   'settings.openchamber.keyboardShortcuts.action.save_file.label': 'حفظ الملف',
   'settings.openchamber.keyboardShortcuts.action.find_in_file.label': 'بحث',
+  'settings.openchamber.keyboardShortcuts.action.find_in_files.label': 'البحث في الملفات',
   'settings.openchamber.keyboardShortcuts.action.permission_allow_once.label': 'السماح بالإذن مرة واحدة',
   'settings.openchamber.keyboardShortcuts.action.permission_allow_always.label': 'السماح بالإذن دائمًا',
   'settings.openchamber.keyboardShortcuts.action.permission_deny.label': 'رفض الإذن',

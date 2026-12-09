@@ -14,7 +14,7 @@ export const fileContentMatchKey = (match: FileContentSearchMatch): string => `$
 export type FileContentSearchState =
   | { status: 'idle' }
   | { status: 'searching' }
-  | { status: 'results'; matches: FileContentSearchMatch[]; stopped: FileContentSearchStop | null }
+  | { status: 'results'; directory: string; matches: FileContentSearchMatch[]; stopped: FileContentSearchStop | null }
   | { status: 'invalid-pattern'; message: string }
   | { status: 'unavailable' }
   | { status: 'failed'; message: string };
@@ -30,6 +30,9 @@ type Options = {
 };
 
 const IDLE: FileContentSearchState = { status: 'idle' };
+const SEARCHING: FileContentSearchState = { status: 'searching' };
+
+type Answer = { directory: string; state: FileContentSearchState };
 
 export const useFileContentSearch = ({
   searchContents,
@@ -40,17 +43,18 @@ export const useFileContentSearch = ({
   respectGitignore,
   active,
 }: Options): FileContentSearchState => {
-  const [state, setState] = React.useState<FileContentSearchState>(IDLE);
+  const [answer, setAnswer] = React.useState<Answer>({ directory, state: IDLE });
+  const searching = active && Boolean(searchContents) && Boolean(directory) && Boolean(query.trim());
 
   React.useEffect(() => {
-    if (!active || !searchContents || !directory || !query.trim()) {
-      setState(IDLE);
+    if (!searching || !searchContents) {
+      setAnswer({ directory, state: IDLE });
       return;
     }
 
     const abort = new AbortController();
     let cancelled = false;
-    setState({ status: 'searching' });
+    setAnswer({ directory, state: SEARCHING });
 
     searchContents({
       directory,
@@ -63,20 +67,25 @@ export const useFileContentSearch = ({
     })
       .then((outcome) => {
         if (cancelled) return;
-        setState(outcome.status === 'ok'
-          ? { status: 'results', matches: outcome.matches, stopped: outcome.stopped }
-          : outcome);
+        setAnswer({
+          directory,
+          state: outcome.status === 'ok'
+            ? { status: 'results', directory, matches: outcome.matches, stopped: outcome.stopped }
+            : outcome,
+        });
       })
       .catch((error) => {
         if (cancelled) return;
-        setState({ status: 'failed', message: error instanceof Error ? error.message : String(error) });
+        setAnswer({ directory, state: { status: 'failed', message: error instanceof Error ? error.message : String(error) } });
       });
 
     return () => {
       cancelled = true;
       abort.abort();
     };
-  }, [active, directory, includeHidden, query, regex, respectGitignore, searchContents]);
+  }, [directory, includeHidden, query, regex, respectGitignore, searchContents, searching]);
 
-  return state;
+  const answerFromAnotherDirectory = answer.directory !== directory;
+  if (answerFromAnotherDirectory) return searching ? SEARCHING : IDLE;
+  return answer.state;
 };

@@ -70,7 +70,7 @@ describe('useFileContentSearch', () => {
 
     requests[0].resolve({ status: 'ok', matches: [match], stopped: 'limit' });
     await settle();
-    expect(last()).toEqual({ status: 'results', matches: [match], stopped: 'limit' });
+    expect(last()).toEqual({ status: 'results', directory: '/repo', matches: [match], stopped: 'limit' });
   });
 
   test('stays idle without a query, a directory, an active surface or the capability', async () => {
@@ -95,7 +95,7 @@ describe('useFileContentSearch', () => {
 
     requests[1].resolve({ status: 'ok', matches: [], stopped: null });
     await settle();
-    expect(last()).toEqual({ status: 'results', matches: [], stopped: null });
+    expect(last()).toEqual({ status: 'results', directory: '/repo', matches: [], stopped: null });
   });
 
   test('passes unavailable and invalid-pattern outcomes through and names other failures', async () => {
@@ -120,5 +120,17 @@ describe('useFileContentSearch', () => {
     await render({ active: false });
     expect(requests[0].payload.signal?.aborted).toBe(true);
     expect(last()).toEqual({ status: 'idle' });
+  });
+
+  test('returns no answer from the previous directory in the render that changes it', async () => {
+    await render({});
+    requests[0].resolve({ status: 'ok', matches: [match], stopped: null });
+    await settle();
+    expect(last()).toEqual({ status: 'results', directory: '/repo', matches: [match], stopped: null });
+
+    const before = states.length;
+    await render({ directory: '/other' });
+    expect(states.slice(before).every((state) => state.status === 'searching')).toBe(true);
+    expect(requests.at(-1)?.payload.directory).toBe('/other');
   });
 });

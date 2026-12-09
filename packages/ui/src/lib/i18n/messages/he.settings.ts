@@ -1534,6 +1534,7 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.cycle_thinking_variant.label': 'מעבר בין רמות חשיבה',
   'settings.openchamber.keyboardShortcuts.action.save_file.label': 'שמירת הקובץ',
   'settings.openchamber.keyboardShortcuts.action.find_in_file.label': 'חיפוש',
+  'settings.openchamber.keyboardShortcuts.action.find_in_files.label': 'חיפוש בקבצים',
   'settings.openchamber.keyboardShortcuts.action.permission_allow_once.label': 'אישור הרשאה פעם אחת',
   'settings.openchamber.keyboardShortcuts.action.permission_allow_always.label': 'אישור הרשאה תמיד',
   'settings.openchamber.keyboardShortcuts.action.permission_deny.label': 'דחיית ההרשאה',
