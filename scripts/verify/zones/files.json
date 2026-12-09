@@ -452,7 +452,7 @@
     {
       "id": "edit",
       "name": "Editing a file",
-      "sources": ["packages/ui/src/components/views/FilesView.tsx", "packages/ui/src/components/views/files/view/", "packages/ui/src/components/layout/SidebarFilesTree.tsx", "packages/ui/src/components/layout/sidebarFilesTree/useFileTreeListing.ts", "packages/web/server/lib/fs/routes.ts"],
+      "sources": ["packages/ui/src/components/views/FilesView.tsx", "packages/ui/src/components/views/files/view/", "packages/ui/src/components/layout/SidebarFilesTree.tsx", "packages/ui/src/components/layout/sidebarFilesTree/useFileTreeListing.ts", "packages/web/server/lib/fs/routes.ts", "packages/web/server/lib/fs/text-write.ts"],
       "what": "The editor saves what the user types to disk and shows a change made to the open file outside the app; reopening the tree after 30 seconds catches disk changes it was not notified about.",
       "reach": "Open a file in Files, type, press Cmd/Ctrl+S; or change the file outside the app while it is open.",
       "proof": "The file on disk holds the typed text after saving; the editor shows text written outside the app; after the panel has been closed for 30 seconds, reopening it makes the tree match the disk.",
@@ -529,6 +529,42 @@
             {"do": "press", "key": "End"},
             {"do": "type", "text": " // autosaved"},
             {"do": "file.expect", "path": "src/api/client.ts", "contains": "export const markRead = (id: string) => // autosaved\n"}
+          ]
+        },
+        {
+          "id": "bom-save",
+          "kind": "break",
+          "title": "Cmd/Ctrl+S on a UTF-8 file with a byte order mark keeps the mark",
+          "steps": [
+            {"do": "file.write", "path": "bom.txt", "content": ["﻿first line", "second line", ""]},
+            {"do": "session.create", "as": "s", "title": "Files BOM save"},
+            {"do": "open", "session": "s"},
+            {"do": "click", "on": "panel.surface", "surface": "editor"},
+            {"do": "click", "on": "files.row", "path": "bom.txt"},
+            {"do": "see", "on": "files.line", "text": "second line"},
+            {"do": "click", "on": "files.line", "text": "second line"},
+            {"do": "press", "key": "End"},
+            {"do": "type", "text": " saved"},
+            {"do": "see", "on": "files.line", "text": "second line saved"},
+            {"do": "press", "key": "s", "mods": ["mod"]},
+            {"do": "file.expect", "path": "bom.txt", "equals": "﻿first line\nsecond line saved\n"}
+          ]
+        },
+        {
+          "id": "bom-autosave",
+          "kind": "break",
+          "title": "Auto-save on a UTF-8 file with a byte order mark keeps the mark",
+          "steps": [
+            {"do": "file.write", "path": "bom.txt", "content": ["﻿first line", "second line", ""]},
+            {"do": "session.create", "as": "s", "title": "Files BOM autosave"},
+            {"do": "open", "session": "s"},
+            {"do": "click", "on": "panel.surface", "surface": "editor"},
+            {"do": "click", "on": "files.row", "path": "bom.txt", "clicks": 2},
+            {"do": "see", "on": "files.line", "text": "second line"},
+            {"do": "click", "on": "files.line", "text": "second line"},
+            {"do": "press", "key": "End"},
+            {"do": "type", "text": " autosaved"},
+            {"do": "file.expect", "path": "bom.txt", "equals": "﻿first line\nsecond line autosaved\n"}
           ]
         },
         {

@@ -544,16 +544,45 @@ describe('fs clone', () => {
 
 describe('fs write', () => {
   it('does not rewrite a file when content is unchanged', async () => {
+    for (const onDisk of ['same', '\uFEFFsame']) {
+      const fsPromises = {
+        readFile: vi.fn(async () => Buffer.from(onDisk)),
+        mkdir: vi.fn(async () => undefined),
+        open: vi.fn(),
+        writeFile: vi.fn(async () => undefined),
+      };
+      const handler = registerWrite(fsPromises);
+
+      const res = await callWrite(handler, { path: '/repo/file.txt', content: 'same' });
+
+      expect(fsPromises.open).not.toHaveBeenCalled();
+      expect(fsPromises.writeFile).not.toHaveBeenCalled();
+      expect(res.body).toEqual({ success: true, path: '/repo/file.txt' });
+    }
+  });
+
+  // An unchanged save returns before the encoding check, so a save that differs from
+  // the file only by the byte order mark the browser dropped is never refused.
+  const utf8WithMark = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('Café 5€\n')]);
+  const unknownWithMark = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('\xcf\xf0\xe8\xe2\xb3\xf2 \xf1\xe2\xb3\xf2\n', 'latin1')]);
+  it.each([
+    ['a UTF-8 file with a byte order mark read as windows-1252', utf8WithMark, 'windows-1252'],
+    ['a file of unknown encoding that starts with a byte order mark', unknownWithMark, undefined],
+  ])('answers an unchanged save without the mark of %s and writes nothing', async (_name, bytes, encoding) => {
     const fsPromises = {
-      readFile: vi.fn(async () => Buffer.from('same')),
+      readFile: vi.fn(async () => bytes),
       mkdir: vi.fn(async () => undefined),
+      open: vi.fn(),
       writeFile: vi.fn(async () => undefined),
     };
     const handler = registerWrite(fsPromises);
 
-    const res = await callWrite(handler, { path: '/repo/file.txt', content: 'same' });
+    const content = bytes.toString('utf8').slice(1);
+    const res = await callWrite(handler, { path: '/repo/file.txt', content, encoding });
 
+    expect(res.statusCode).toBe(200);
     expect(res.body).toEqual({ success: true, path: '/repo/file.txt' });
+    expect(fsPromises.open).not.toHaveBeenCalled();
     expect(fsPromises.writeFile).not.toHaveBeenCalled();
   });
 
@@ -708,16 +737,34 @@ describe('fs write', () => {
       expect(await nativeFs.readFile(file)).toEqual(Buffer.from('Caf\xe9 3,50 \x80\n', 'latin1'));
     });
 
-    it('keeps reading and saving UTF-8 files as UTF-8', async () => {
+    it('keeps reading and saving UTF-8 files as UTF-8, with their byte order mark', async () => {
       const file = path.join(repo, 'notes.md');
-      await nativeFs.writeFile(file, '﻿Café 5€\n');
+      await nativeFs.writeFile(file, '\uFEFFCafé 5€\n');
 
       const opened = await read(file);
-      expect(opened.body).toBe('﻿Café 5€\n');
+      expect(opened.body).toBe('\uFEFFCafé 5€\n');
       expect(opened.getHeader('x-file-encoding')).toBe('utf-8');
 
-      await write(file, '﻿Café 5€ 😀\n');
-      expect(await nativeFs.readFile(file, 'utf8')).toBe('﻿Café 5€ 😀\n');
+      await write(file, '\uFEFFCafé 5€ 😀\n');
+      expect(await nativeFs.readFile(file, 'utf8')).toBe('\uFEFFCafé 5€ 😀\n');
+
+      // The browser drops the mark when it decodes the read, so the Files editor saves the text without it.
+      await write(file, 'Café 5€ 😀 edited\n');
+      expect(await nativeFs.readFile(file, 'utf8')).toBe('\uFEFFCafé 5€ 😀 edited\n');
+    });
+
+    it.each([
+      ['a UTF-8 file with a byte order mark read as windows-1252', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('Café 5€\n')]), 'windows-1252', 409, 'encoding-changed'],
+      ['a file of unknown encoding that starts with a byte order mark', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('\xcf\xf0\xe8\xe2\xb3\xf2 \xf1\xe2\xb3\xf2\n', 'latin1')]), undefined, 422, 'unknown-encoding'],
+    ])('refuses an edited save without the mark of %s and leaves its bytes', async (_name, bytes, encoding, status, reason) => {
+      const file = path.join(repo, 'marked.txt');
+      await nativeFs.writeFile(file, bytes);
+
+      const res = await write(file, `${bytes.toString('utf8').slice(1)}edited\n`, encoding);
+
+      expect(res.statusCode).toBe(status);
+      expect(res.body).toMatchObject({ reason });
+      expect(await nativeFs.readFile(file)).toEqual(bytes);
     });
 
     it('creates a missing file and its folders', async () => {
