@@ -277,3 +277,43 @@ describe('a provider the UI has no code for', () => {
     expect(trackerTargetOfUrl(link, urls, trackers)).toBeNull();
   });
 });
+
+test('a stored app link asks before it opens, as the same link does in a message', async () => {
+  const browser = new Window({ url: 'http://localhost' });
+  const descriptors = new Map<string, PropertyDescriptor | undefined>();
+  for (const [key, value] of Object.entries({
+    window: browser, document: browser.document, navigator: browser.navigator,
+    HTMLElement: browser.HTMLElement, Element: browser.Element, IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+  }
+  const { getAppLinkConfirmationSnapshot, settleAppLinkConfirmation } = await import('@/components/chat/appLinkConfirmation');
+  const external: string[] = [];
+  browser.open = (url) => { external.push(String(url)); return null; };
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const url = 'obsidian://open?vault=V&file=P';
+  function Link() {
+    const open = useOpenTrackerItem();
+    return React.createElement('button', { onClick: () => open(url, '/repo') }, 'Open note');
+  }
+  try {
+    await act(async () => root.render(React.createElement(Link)));
+    await act(async () => host.querySelector('button')?.click());
+    expect(getAppLinkConfirmationSnapshot()?.url).toBe(url);
+    expect(external).toEqual([]);
+    await act(async () => settleAppLinkConfirmation('cancel'));
+    expect(getAppLinkConfirmationSnapshot()).toBeNull();
+    expect(external).toEqual([]);
+  } finally {
+    settleAppLinkConfirmation('cancel');
+    await act(async () => root.unmount());
+    await browser.happyDOM.close();
+    for (const [key, descriptor] of descriptors) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});

@@ -300,6 +300,9 @@ const isAppSchemeUrl = (url: string): boolean => {
   }
 };
 
+const isLinkableUrl = (url: string): boolean => isHttpUrl(url) || isAppSchemeUrl(url);
+const LINK_URL_ERROR = 'URL must be http, https or an app link.';
+
 export const answerGuestMessage = async (
   message: GuestMessage,
   effects: HostBridgeEffects,
@@ -370,15 +373,15 @@ export const answerGuestMessage = async (
       effects.compose(message.payload.text, message.payload.mode ?? 'append');
       return okResult(message.id);
     case 'attach': {
-      if (!isHttpUrl(message.payload.url)) {
-        return errorResult(message.id, 'URL must be http or https.');
+      if (!isLinkableUrl(message.payload.url)) {
+        return errorResult(message.id, LINK_URL_ERROR);
       }
       effects.attach(message.payload);
       return okResult(message.id);
     }
     case 'start-session': {
-      if (!isHttpUrl(message.payload.url)) {
-        return errorResult(message.id, 'URL must be http or https.');
+      if (!isLinkableUrl(message.payload.url)) {
+        return errorResult(message.id, LINK_URL_ERROR);
       }
       const started = await effects.startSession(message.payload);
       if (!started) {
@@ -397,15 +400,15 @@ export const answerGuestMessage = async (
       return okResult(message.id, prompted.result);
     }
     case 'session-link': {
-      if (!isHttpUrl(message.payload.url)) {
-        return errorResult(message.id, 'URL must be http or https.');
+      if (!isLinkableUrl(message.payload.url)) {
+        return errorResult(message.id, LINK_URL_ERROR);
       }
       await effects.sessionLink(message.payload);
       return okResult(message.id);
     }
     case 'session-unlink': {
-      if (!isHttpUrl(message.payload.url)) {
-        return errorResult(message.id, 'URL must be http or https.');
+      if (!isLinkableUrl(message.payload.url)) {
+        return errorResult(message.id, LINK_URL_ERROR);
       }
       await effects.sessionUnlink(message.payload);
       return okResult(message.id);

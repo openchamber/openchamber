@@ -16,6 +16,7 @@ for (const [name, descriptor] of previousRendererGlobals) {
 }
 rendererWindow.close();
 
+type ReferencePickerSelectionForTest = import('@/components/references/referencePickerItems').ReferencePickerSelection;
 type ReferenceConfirm = (selections: import('@/components/references/referencePickerItems').ReferencePickerSelection[]) => Promise<unknown>;
 
 const project = { id: 'project-a', path: '/workspace/project-a' };
@@ -621,6 +622,53 @@ describe('NewWorktreeDialog behavior', () => {
       await act(async () => root.unmount());
       dom.restore();
       jest.useRealTimers();
+    }
+  });
+
+  test('an app link on the linked item asks before it opens, while a web link stays a plain link', async () => {
+    const dom = installDom();
+    const root = createRoot(dom.container);
+    const { getAppLinkConfirmationSnapshot, settleAppLinkConfirmation } = await import('@/components/chat/appLinkConfirmation');
+    const opened: string[] = [];
+    window.open = (url?: string | URL) => { opened.push(String(url)); return null; };
+    const issue = (url: string): ReferencePickerSelectionForTest => ({
+      source: 'repository', includeDiff: false,
+      reference: {
+        kind: 'issue', provider: 'github', number: 7, title: 'Linked note', url,
+        body: '', bodyTruncated: false, createdAt: null, updatedAt: null, author: null, labels: [], commentCount: 0,
+        sourceRepo: { owner: 'acme', repo: 'app', source: 'origin' }, state: 'open',
+      },
+    });
+    const openControl = () => {
+      const title = [...dom.container.querySelectorAll('span')].find((span) => span.textContent === 'Linked note');
+      if (!title?.parentElement) throw new Error('Missing linked item row');
+      return title.parentElement;
+    };
+    const appLink = 'obsidian://open?vault=V&file=P';
+    try {
+      await act(async () => root.render(<I18nProvider><NewWorktreeDialog open onOpenChange={() => undefined} initialSelection={issue(appLink)} /></I18nProvider>));
+      const row = openControl();
+      expect(row.querySelector('a')).toBeNull();
+      const button = row.querySelector<HTMLButtonElement>('button:not([aria-label])');
+      if (!button) throw new Error('Missing app link button');
+      await act(async () => button.click());
+      expect(getAppLinkConfirmationSnapshot()?.url).toBe(appLink);
+      expect(opened).toEqual([]);
+      await act(async () => settleAppLinkConfirmation('cancel'));
+      expect(getAppLinkConfirmationSnapshot()).toBeNull();
+      expect(opened).toEqual([]);
+
+      await act(async () => root.unmount());
+      const webRoot = createRoot(dom.container);
+      const webLink = 'https://github.com/acme/app/issues/7';
+      await act(async () => webRoot.render(<I18nProvider><NewWorktreeDialog open onOpenChange={() => undefined} initialSelection={issue(webLink)} /></I18nProvider>));
+      const anchor = openControl().querySelector('a');
+      expect(anchor?.getAttribute('href')).toBe(webLink);
+      expect(anchor?.getAttribute('target')).toBe('_blank');
+      await act(async () => webRoot.unmount());
+    } finally {
+      settleAppLinkConfirmation('cancel');
+      dom.restore();
     }
   });
 
