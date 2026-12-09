@@ -1,0 +1,125 @@
+import { computed, localeSettings, signal, Storage } from "nsh";
+import { setLocale as setNshLocale, t as nshT, type TranslationKey } from "nsh/i18n";
+
+import type { I18nParameters, I18nValue } from "./catalog.generated";
+import { applyPluralTemplate, formatTemplate, templateParts, type I18nParams } from "./format";
+import { hasRightToLeftText, isolateInsertedText } from "./textDirection";
+import { NumberFormat, PluralRules, setDefaultIntlTag } from "./intl";
+import {
+  DEFAULT_LOCALE,
+  getIntlLocale,
+  getLocaleDirection,
+  LOCALE_LABEL_KEYS,
+  LOCALE_STORAGE_KEY,
+  LOCALES,
+  normalizeLocale,
+  supportedLocale,
+  type LayoutDirection,
+  type Locale,
+} from "./runtime";
+
+export type I18nKey = TranslationKey;
+
+export type { I18nParams, I18nValue, LayoutDirection, Locale };
+
+export { getInlineStartSide, getIntlLocale, getLocaleDirection, LOCALES, normalizeLocale } from "./runtime";
+
+type ParamsOf<K> = K extends keyof I18nParameters ? I18nParameters[K] : never;
+
+export type TranslateArgs<K extends I18nKey> = [ParamsOf<K>] extends [never] ? [] : [params: ParamsOf<K>];
+
+const current = signal<Locale>(DEFAULT_LOCALE);
+
+setNshLocale(DEFAULT_LOCALE);
+
+export const locale = (): Locale => current();
+
+export const direction = computed<LayoutDirection>(() => getLocaleDirection(current()));
+
+export const currentIntlLocale = computed(() => getIntlLocale(current()));
+
+const systemIntlLocale = () => getIntlLocale(normalizeLocale(localeSettings().languages[0]));
+
+setDefaultIntlTag(systemIntlLocale);
+
+export function applyLocale(next: Locale): void {
+  setNshLocale(next);
+  current.set(next);
+}
+
+export async function setLocale(next: Locale): Promise<void> {
+  applyLocale(next);
+  await Storage.setItem(LOCALE_STORAGE_KEY, JSON.stringify({ locale: next }));
+}
+
+async function storedLocale(): Promise<Locale | undefined> {
+  try {
+    const raw = await Storage.getItem(LOCALE_STORAGE_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as { locale?: unknown };
+    return typeof parsed.locale === "string" ? normalizeLocale(parsed.locale) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function detectInitialLocale(hostLanguage?: string): Promise<Locale> {
+  const stored = await storedLocale();
+  if (stored) return stored;
+  if (hostLanguage) return normalizeLocale(hostLanguage);
+  for (const language of localeSettings().languages) {
+    const supported = supportedLocale(language);
+    if (supported) return supported;
+  }
+  return DEFAULT_LOCALE;
+}
+
+export async function initializeLocale(hostLanguage?: string): Promise<Locale> {
+  const initial = await detectInitialLocale(hostLanguage);
+  applyLocale(initial);
+  return initial;
+}
+
+const translateRaw = nshT as unknown as (key: string) => string;
+
+export function template(key: I18nKey): string {
+  return formatTemplate(translateRaw(key));
+}
+
+export function applyPlural(text: string, count: number, target: Locale = current()): string {
+  const category = new PluralRules(target).select(count);
+  const number = new NumberFormat(target).format(count);
+  return applyPluralTemplate(text, count, category, number);
+}
+
+export function t<K extends I18nKey>(key: K, ...args: TranslateArgs<K>): string {
+  const params = args[0] as I18nParams | undefined;
+  let text = translateRaw(key);
+  if (params && typeof params.count === "number" && text.includes("{count, plural,")) {
+    text = applyPlural(text, params.count);
+  }
+  return formatTemplate(text, params);
+}
+
+const isPrimitive = (value: unknown): value is I18nValue => value === null || (typeof value !== "object" && typeof value !== "function");
+
+export function tRich<N>(key: I18nKey, values: Record<string, N | I18nValue>): Array<string | N> {
+  const raw = translateRaw(key);
+  const sentenceHasRightToLeft = hasRightToLeftText(raw);
+  const parts: Array<string | N> = [];
+  for (const part of templateParts(raw)) {
+    if ("text" in part) {
+      parts.push(part.text);
+      continue;
+    }
+    const value = values[part.name];
+    if (value === null || value === undefined) parts.push(`{${part.name}}`);
+    else if (!isPrimitive(value)) parts.push(value);
+    else parts.push(typeof value === "string" ? isolateInsertedText(value, sentenceHasRightToLeft) : String(value));
+  }
+  return parts;
+}
+
+export function label(target: Locale): string {
+  return t(LOCALE_LABEL_KEYS[target]);
+}
