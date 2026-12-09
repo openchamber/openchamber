@@ -25,6 +25,15 @@ Checkouts without a dot-prefixed path segment run Knip in place. For hidden path
 
 Runtime sockets and other special filesystem entries are skipped because Knip analyzes files and they cannot be copied. Copy-on-write is requested where available, but the snapshot also stays source-sized on filesystems without it. No ignore rules or findings change, and the original checkout stays in place. POSIX uses `/tmp` so a hidden `TMPDIR` cannot reintroduce the failure.
 
+# Container healthcheck
+
+`docker-healthcheck.sh` is the image's `HEALTHCHECK`. The container's main
+process is the CLI's log follower, so it stays `Up` after the server exits and
+nothing else notices. The script asks `openchamber status --json` whether an
+instance is reachable and answers `unhealthy` otherwise; `status` always exits 0,
+so the `state` field decides. The image's healthcheck is inherited by
+`docker-compose.yml`, which needs no `healthcheck` block of its own.
+
 # Remote web deployment
 
 `bun run oc-dev remote-deploy-web --remote-id <id>` builds committed
