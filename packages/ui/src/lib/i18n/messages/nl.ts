@@ -24,6 +24,7 @@ import { connectionUnavailableI18n } from './connection-unavailable.i18n';
 import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
+import { folderGoneI18n } from './folder-gone.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
 import { sessionNoticesI18n } from './session-notices.i18n';
 import { settingsHintsI18n } from './settings-hints.i18n';
@@ -257,6 +258,7 @@ export const dict = {
   ...partLoadFailedI18n.nl,
   ...updateCheckErrorsI18n.nl,
   ...secretRequestI18n.nl,
+  ...folderGoneI18n.nl,
   ...questionsInChatI18n.nl,
   ...sessionNoticesI18n.nl,
   ...settingsHintsI18n.nl,

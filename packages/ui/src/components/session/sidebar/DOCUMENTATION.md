@@ -2218,6 +2218,34 @@ and a busy machine pushed local sessions down. In the root group every session
 ranks by time and Show more caps them together; the server icon on each row
 keeps the machine visible.
 
+### Why a session whose folder is gone stays listed and marked
+
+A worktree or folder removed behind the app's back (`git worktree remove`, an
+agent cleaning up) leaves its sessions in a folder that no longer exists. On
+this computer the registered-folder filter used to drop them: they were in no
+project, not in search and not in Archive, while the same session on a machine
+was listed with nothing said, and its panels failed with Retry or spun. Both
+now behave alike: a root session whose folder its own computer says is gone
+(`lib/locations/folderPresence.ts`) is listed under the project its OpenCode
+project belongs to, with a warning mark naming the machine when there is one;
+the session header says the same; Git, files, changes, terminal, walkthrough,
+the pull request panel and preview show one calm state (`FolderGonePane`)
+instead of their errors; the composer is read-only with the reason, as for any
+session outside the registered folders, and offers Move session (this
+computer) or Move to the main checkout (a machine, when the project has one
+checkout there); archive and delete work as for any session. A worktree
+removed through the app archives its sessions or keeps them in the project,
+on this computer and on a machine alike, so no session is left in a folder
+that is gone that way.
+
+The OpenCode project list that bridges such a session to its project is always
+this server's own (`opencodeClient.listProjects` asks without a folder). It used
+to follow the open folder, so with a machine session open it held the
+machine's projects under the machine's paths; a machine checkout of the same
+repository shares the OpenCode project id, and the local session lost its
+project. Archived sessions in a gone folder stay in the sidebar's archived
+list and in search's Archived block, as on the Archive page.
+
 ### Why only a reported machine worktree is a worktree row
 
 The hub learns a machine's worktrees from its project report, read on a probe:

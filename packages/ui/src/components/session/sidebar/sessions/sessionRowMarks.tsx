@@ -1,6 +1,7 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
+import { useFolderGoneLabel } from './useFolderGoneLabel';
 import type { SessionGoalPayload } from '@/lib/sessionGoalMetadata';
 import { sessionGoalMarkLabelKey, sessionGoalStatusColor } from '@/lib/sessionGoalPresentation';
 import { cn } from '@/lib/utils';
@@ -26,6 +27,18 @@ export function PinnedMark(): React.ReactNode {
     <RowMarkTooltip label={pinnedLabel}>
       <span className="inline-flex flex-shrink-0 items-center" aria-label={pinnedLabel}>
         <Icon name="pushpin" className="h-3 w-3 text-muted-foreground" />
+      </span>
+    </RowMarkTooltip>
+  );
+}
+
+export function FolderGoneMark({ directory }: { directory: string | null | undefined }): React.ReactNode {
+  const label = useFolderGoneLabel(directory);
+  if (!label) return null;
+  return (
+    <RowMarkTooltip label={label}>
+      <span className="inline-flex flex-shrink-0 items-center" role="img" aria-label={label}>
+        <Icon name="alert" className="h-3 w-3 text-status-warning" />
       </span>
     </RowMarkTooltip>
   );

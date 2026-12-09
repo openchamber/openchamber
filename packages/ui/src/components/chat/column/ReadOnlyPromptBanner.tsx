@@ -10,7 +10,8 @@ export const ReadOnlyPromptBanner: React.FC<{
     onStop?: () => void;
     stopLabel?: string;
     leading?: React.ReactNode;
-}> = ({ text, onStop, stopLabel, leading }) => {
+    action?: React.ReactNode;
+}> = ({ text, onStop, stopLabel, leading, action }) => {
     const offline = useChatActionUnavailable();
     const { t } = useI18n();
     return (
@@ -19,6 +20,7 @@ export const ReadOnlyPromptBanner: React.FC<{
             <div className="flex items-center gap-2 rounded-2xl border border-edge bg-[var(--surface-background)] px-4 py-3 typography-ui-label text-muted-foreground">
                 {leading ? <span className="flex min-w-0 shrink-0 items-center gap-1.5">{leading}</span> : null}
                 <span className="min-w-0 flex-1 text-center">{text}</span>
+                {action}
                 {onStop ? (
                     <>
                     {offline ? <span className="typography-meta">{t('connection.unavailable.reconnectToStop')}</span> : null}

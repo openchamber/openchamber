@@ -195,10 +195,10 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const knownChatsRoot = useChatsRoot();
   const searchKnownDirectories = React.useMemo(() => {
     if (topology.isVSCode && topology.knownDirectories.size > 0) return topology.knownDirectories;
-    const directories = new Set(topology.knownDirectories);
+    const directories = new Set(collection.knownDirectories);
     if (knownChatsRoot) for (const session of allSearchSessions) if (isChatDirectoryPath(session.directory)) directories.add(session.directory);
     return directories;
-  }, [allSearchSessions, knownChatsRoot, topology.isVSCode, topology.knownDirectories]);
+  }, [allSearchSessions, collection.knownDirectories, knownChatsRoot, topology.isVSCode, topology.knownDirectories]);
   const searchScope = React.useMemo(() => resolveSidebarSearchScope({
     projects: topology.projects, worktrees: topology.availableWorktreesByProject, knownDirectories: searchKnownDirectories, isVSCode: topology.isVSCode, nestedSessionOwners: collection.nestedSessionOwners, machineCheckouts: machineWorks.ownership,
   }), [topology.projects, topology.availableWorktreesByProject, searchKnownDirectories, topology.isVSCode, collection.nestedSessionOwners, machineWorks.ownership]);

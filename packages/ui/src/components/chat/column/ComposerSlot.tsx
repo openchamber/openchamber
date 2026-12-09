@@ -19,6 +19,10 @@ import { FormDock } from '../FormDock';
 import { MessageSelectionBar } from '../messageSelection/MessageSelectionBar';
 import { useChatColumnActions } from '../chatColumnSession';
 import { ReadOnlyPromptBanner } from './ReadOnlyPromptBanner';
+import { FolderGoneMoveButton } from '../SessionFolderMissingRow';
+import { useFolderGone } from '@/lib/locations/folderPresence';
+import { nodeIdOfLocation } from '@/lib/locations/location';
+import { useNodeMark } from '@/lib/locations/nodes-store';
 import { usePromptSession } from './useColumnPromptReadOnly';
 import { DictationStatusControls } from '@/components/dictation/DictationStatusControls';
 import { buttonVariants } from '@/components/ui/button-variants';
@@ -75,10 +79,14 @@ const ReadOnlyComposer: React.FC<{
     const worktrees = useSessionUIStore((state) => state.availableWorktreesByProject);
     const ownDirectory = session?.directory ?? null;
     const selectedNestedFolder = useSelectedNestedSessionFolder(sessionId, ownDirectory);
-    const outsideFolder = ownDirectory && !selectedNestedFolder && !isSessionDirectoryAdmitted(ownDirectory, projects, worktrees) ? ownDirectory : null;
-    const folderMissing = useProjectFolderMissing(outsideFolder ?? undefined);
+    const folderGone = useFolderGone(ownDirectory);
+    const outsideFolder = ownDirectory && !selectedNestedFolder && (folderGone || !isSessionDirectoryAdmitted(ownDirectory, projects, worktrees)) ? ownDirectory : null;
+    const folderMissing = useProjectFolderMissing(outsideFolder && !folderGone && !nodeIdOfLocation(outsideFolder) ? outsideFolder : undefined) || folderGone;
+    const goneMachine = useNodeMark(nodeIdOfLocation(outsideFolder))?.name || t('sessions.sidebar.group.machine');
     const sessionText = outsideFolder
-        ? t(folderMissing ? 'chat.container.readOnlyFolderMissingBanner' : 'chat.container.readOnlyFolderOutsideBanner', { name: formatDirectoryName(outsideFolder) })
+        ? (folderMissing && nodeIdOfLocation(outsideFolder)
+            ? t('chat.container.readOnlyFolderMissingBannerOnMachine', { name: formatDirectoryName(outsideFolder), machine: goneMachine })
+            : t(folderMissing ? 'chat.container.readOnlyFolderMissingBanner' : 'chat.container.readOnlyFolderOutsideBanner', { name: formatDirectoryName(outsideFolder) }))
         : isOperatorChildSession(session)
             ? t('chat.container.readOnlyOperatorChildPromptBanner')
             : t('chat.container.readOnlySubagentPromptBanner');
@@ -102,6 +110,9 @@ const ReadOnlyComposer: React.FC<{
                     ? () => void abortCurrentOperation(sessionId)
                     : undefined}
                 stopLabel={t('chat.chatInput.actions.stopGeneratingAria')}
+                action={spaceArchiveName === null && outsideFolder && folderMissing
+                    ? <FolderGoneMoveButton sessionId={sessionId} directory={outsideFolder} busy={sessionStatusType !== 'idle'} />
+                    : null}
                 leading={recording ? (
                     <DictationStatusControls
                         view={recording.view}

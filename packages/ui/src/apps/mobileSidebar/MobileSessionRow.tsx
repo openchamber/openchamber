@@ -3,6 +3,7 @@ import { Icon } from '@/components/icon/Icon';
 import { SessionActivityDuration } from '@/components/session/SessionActivityDuration';
 import { SessionActivityIndicator } from '@/components/session/SessionActivityIndicator';
 import { SessionReadMenuItem } from '@/components/session/SessionReadMenuItem';
+import { useFolderGoneLabel } from '@/components/session/sidebar/sessions/useFolderGoneLabel';
 import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu';
 import { toast } from '@/components/ui';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
@@ -221,9 +222,11 @@ export const MobileSessionRow: React.FC<{
   const timeSlot = showActivityDuration && !waitingOnUser
     ? <SessionActivityDuration sessionId={session.id} running={isStreaming} className="shrink-0 typography-micro" />
     : null;
-  const pinMarker = pinned && !inPinnedZone
-    ? <Icon name="pushpin" className="size-3 shrink-0 text-muted-foreground" aria-label={t('sessions.sidebar.session.status.pinned')} />
-    : null;
+  const folderGoneLabel = useFolderGoneLabel(row.archived ? null : session.directory);
+  const pinMarker = <>
+    {pinned && !inPinnedZone ? <Icon name="pushpin" className="size-3 shrink-0 text-muted-foreground" aria-label={t('sessions.sidebar.session.status.pinned')} /> : null}
+    {folderGoneLabel ? <Icon name="alert" className="size-3 shrink-0 text-status-warning" role="img" aria-hidden={false} aria-label={folderGoneLabel} /> : null}
+  </>;
   const leadAvatar = getLeadAvatar(session);
   const leadMarker = leadAvatar
     ? <LeadAvatarIcon sessionId={session.id} avatar={leadAvatar} className="-me-1 size-3 shrink-0" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} />

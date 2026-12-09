@@ -19,13 +19,14 @@ import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useComposerTextEffect } from '../../composer/state/composerText';
 import { useOpenCodeTrustPaused } from '@/components/projects/useOpenCodeTrustPause';
 import { useFolderMissing } from '@/components/session/sidebar/projects/useProjectFolderMissing';
-import { traitsOf } from '@/lib/locations/traits';
+import { locationOf } from '@/lib/locations/location';
+import { probeFolder } from '@/lib/locations/folderPresence';
 import type { SpaceTarget } from '@/lib/spaces/space-model-offer';
 import { useMessageSelecting } from '@/stores/useMessageSelectionStore';
 import { useScopedBlockingForms, useScopedBlockingPermissions } from '@/sync/sync-context';
 import { resolveWorkDraftComposerKey, NEW_CHAT_DRAFT_DIRECTORY } from './composerDraftIdentity';
 
-const probeSessionLocation = (directory: string) => opencodeClient.getLocationAvailability(directory);
+const probeSessionLocation = (directory: string) => (locationOf(directory).kind === 'node' ? probeFolder(directory) : opencodeClient.getLocationAvailability(directory));
 
 type Dependencies = {
     column: Pick<ReturnType<typeof useComposerColumn>, 'chatColumnSession' | 'columnPinned'>;
@@ -132,7 +133,7 @@ export function useComposerSessionScope({
     }, [currentDirectory, currentSessionDirectoryForSync, currentSessionId, newSessionDraft?.directoryOverride, newSessionDraft?.pendingWorktreeRequestId, newSessionDraftOpen]);
 
     const sessionFolder = useFolderMissing(
-        !newSessionDraftOpen && !traitsOf(currentSessionDirectoryForSync).foreignDisk ? currentSessionDirectoryForSync ?? undefined : undefined,
+        !newSessionDraftOpen && locationOf(currentSessionDirectoryForSync).kind !== 'space' ? currentSessionDirectoryForSync ?? undefined : undefined,
         probeSessionLocation,
     );
 

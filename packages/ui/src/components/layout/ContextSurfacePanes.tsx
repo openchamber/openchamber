@@ -13,6 +13,8 @@ import { isSameUpstream } from '@/lib/locations/location';
 import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
 import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { SpacePreparing } from '@/components/session/spaces/SpacePreparing';
+import { FolderGonePane } from '@/components/session/FolderGonePane';
+import { useWatchedFolderGone } from '@/lib/locations/folderPresence';
 import { resolvePlanRequestOwner, useProjectContextOwner } from '@/hooks/useProjectContextOwner';
 import { useViewedNodePlan } from '@/lib/viewedNodePlan';
 import { browserPanelKey, useFieldDictationStore, useFieldPanelOpen } from '@/lib/dictation/fieldDictation';
@@ -81,6 +83,8 @@ export const ContextSurfacePanes: React.FC = () => {
   const panelState = useGuestTabsInScope(useUIStore((state) => (directoryKey ? state.contextPanelByDirectory[directoryKey] : undefined)));
   const draftSpace = useDraftRemoteTarget();
   const spacePreparing = draftSpace?.kind === 'preparing';
+  const folderGone = useWatchedFolderGone(draftSpace ? null : effectiveDirectory || null);
+  const folderGonePane = folderGone ? <FolderGonePane directory={effectiveDirectory} /> : null;
   const draftSpaceDirectory = draftSpace?.kind === 'ready' ? draftSpace.directory : null;
   const contentDirectory = panelContentDirectory(draftSpace, effectiveDirectory) ?? '';
   const placement = useUIStore((state) => state.contextSurfaceZones);
@@ -411,8 +415,8 @@ export const ContextSurfacePanes: React.FC = () => {
           hidden={contentHidden(fileZone.zone)}
           className={cn('absolute inset-0 flex', fileTreeSide === 'left' && 'flex-row-reverse', isFileTabActive ? 'flex' : 'hidden')}
         >
-          {spacePreparing ? (
-            <div className="h-full min-w-0 flex-1"><SpacePreparing /></div>
+          {spacePreparing || folderGonePane ? (
+            <div className="h-full min-w-0 flex-1">{folderGonePane ?? <SpacePreparing />}</div>
           ) : hasOpenEditorFile || !contextEditorTreeVisible ? (
             <div className={cn('h-full min-w-0 flex-1', hasOpenEditorFile && !showsEditor && 'hidden')}>
               {hasOpenEditorFile ? (
@@ -426,7 +430,7 @@ export const ContextSurfacePanes: React.FC = () => {
               )}
             </div>
           ) : null}
-          {spacePreparing ? null : (
+          {spacePreparing || folderGonePane ? null : (
             <EditorTreeColumn visible={contextEditorTreeVisible} fill={!showsEditor} stretch={fileZone.zone === 'bottom'} side={fileTreeSide}>
               <SidebarFilesTree visible={contextEditorTreeVisible && fileZone.isOpen && isFileTabActive} />
             </EditorTreeColumn>
@@ -463,7 +467,7 @@ export const ContextSurfacePanes: React.FC = () => {
           >
             <div className="h-full" aria-hidden={!shown || undefined}>
               <PauseClock paused={!shown}>
-              {tab.directory === directoryKey && spacePreparing ? <SpacePreparing /> : (
+              {tab.directory === directoryKey && folderGonePane ? folderGonePane : tab.directory === directoryKey && spacePreparing ? <SpacePreparing /> : (
                 <BrowserPane
                   key={tab.ownerSessionId !== null && !tab.usesUserLogins && !agentBrowserSharesLogins ? `${siteDirectory}\u0000agent` : siteDirectory}
                   initialUrl={tab.targetPath ?? ''}
@@ -493,12 +497,12 @@ export const ContextSurfacePanes: React.FC = () => {
         >
           <React.Suspense fallback={null}>
             <ContextPanelHeaderSlotProvider value={headerSlotFor(gitZone.zone, gitZone.activeTab?.id === gitTab.id)}>
-              <GitView
+              {folderGonePane ?? <GitView
                 isActive={gitZone.isOpen && gitZone.activeTab?.id === gitTab.id}
                 diffScope={gitTab.diffScope ?? (gitTab.stagedDiff ? 'staged' : null)}
                 onDiffScopeChange={handleGitScopeChange}
                 targetFilePath={gitTab.targetPath}
-              />
+              />}
             </ContextPanelHeaderSlotProvider>
           </React.Suspense>
         </ZonePane>
@@ -517,7 +521,7 @@ export const ContextSurfacePanes: React.FC = () => {
           >
             <React.Suspense fallback={null}>
               <ContextPanelHeaderSlotProvider value={headerSlotFor(diffZone.zone, active)}>
-                {spacePreparing && !tab.targetDirectory ? <SpacePreparing /> : <DiffView
+                {folderGonePane && !tab.targetDirectory ? folderGonePane : spacePreparing && !tab.targetDirectory ? <SpacePreparing /> : <DiffView
                   directory={tab.targetDirectory ?? draftSpaceDirectory}
                   visible={diffZone.isOpen && active}
                   hideStackedFileSidebar
@@ -544,11 +548,11 @@ export const ContextSurfacePanes: React.FC = () => {
         >
           <ContextPanelHeaderSlotProvider value={headerSlotFor(terminalZone.zone, terminalZone.activeTab?.mode === 'terminal')}>
             <ZoneSurfaceDragContext.Provider value={terminalDragOut}>
-              <TerminalView
+              {folderGonePane && !terminalTab.targetDirectory ? folderGonePane : <TerminalView
                 visible={terminalZone.isOpen && terminalZone.activeTab?.mode === 'terminal'}
                 directory={terminalTab.targetDirectory}
                 onLastTabClosed={() => { if (directoryKey) closeContextPanelTab(directoryKey, terminalTab.id); }}
-              />
+              />}
             </ZoneSurfaceDragContext.Provider>
           </ContextPanelHeaderSlotProvider>
         </ZonePane>
@@ -563,7 +567,7 @@ export const ContextSurfacePanes: React.FC = () => {
         >
           <React.Suspense fallback={null}>
             <ContextPanelHeaderSlotProvider value={headerSlotFor(walkthroughZone.zone, walkthroughZone.activeTab?.mode === 'walkthrough')}>
-              <WalkthroughView directory={walkthroughTab.targetDirectory ?? effectiveDirectory} visible={walkthroughZone.isOpen && walkthroughZone.activeTab?.mode === 'walkthrough'} />
+              {folderGonePane && !walkthroughTab.targetDirectory ? folderGonePane : <WalkthroughView directory={walkthroughTab.targetDirectory ?? effectiveDirectory} visible={walkthroughZone.isOpen && walkthroughZone.activeTab?.mode === 'walkthrough'} />}
             </ContextPanelHeaderSlotProvider>
           </React.Suspense>
         </ZonePane>
