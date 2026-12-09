@@ -17,7 +17,7 @@ type Options = {
 
 const NO_SECTIONS: ReadonlySet<SearchResultSection> = new Set();
 
-function mergeContentSearchStatus(active: ContentSearchStatus, archived: ContentSearchStatus): ContentSearchStatus {
+export function mergeContentSearchStatus(active: ContentSearchStatus, archived: ContentSearchStatus): ContentSearchStatus {
   if (active.kind === 'loading' || archived.kind === 'loading') return { kind: 'loading' };
   if (active.kind !== 'ready') return active;
   if (archived.kind !== 'ready') return archived;
@@ -33,11 +33,12 @@ function mergeContentSearchStatus(active: ContentSearchStatus, archived: Content
 export function useSidebarConversationSearch({ metadataItems, ...shared }: Options) {
   const activeItems = React.useMemo(() => metadataItems.filter((item) => !item.archived), [metadataItems]);
   const archivedItems = React.useMemo(() => metadataItems.filter((item) => item.archived), [metadataItems]);
+  const archivedIds = React.useMemo(() => new Set(archivedItems.map((item) => item.sessionId)), [archivedItems]);
   const active = useConversationSearch({ ...shared, lifecycle: 'active', metadataItems: activeItems, branchOnly: true });
   const archived = useConversationSearch({ ...shared, lifecycle: 'archived', metadataItems: archivedItems, branchOnly: true });
 
   const results = React.useMemo(() => {
-    const merged = [...active.results, ...archived.results];
+    const merged = [...active.results.map((result) => (!result.archived && archivedIds.has(result.sessionId) ? { ...result, archived: true } : result)), ...archived.results];
     const listed = new Set(merged.flatMap((result) => (result.metadata ? [result.sessionId] : [])));
     return merged.filter((result) => {
       if (result.metadata) return true;
@@ -45,7 +46,7 @@ export function useSidebarConversationSearch({ metadataItems, ...shared }: Optio
       listed.add(result.sessionId);
       return true;
     });
-  }, [active.results, archived.results]);
+  }, [active.results, archived.results, archivedIds]);
 
   const contentStatus = React.useMemo(() => mergeContentSearchStatus(active.contentStatus, archived.contentStatus), [active.contentStatus, archived.contentStatus]);
   const activeHasMore = active.contentStatus.kind === 'ready' && active.contentStatus.hasMore;

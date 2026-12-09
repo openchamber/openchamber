@@ -2218,33 +2218,39 @@ and a busy machine pushed local sessions down. In the root group every session
 ranks by time and Show more caps them together; the server icon on each row
 keeps the machine visible.
 
-### Why a session whose folder is gone stays listed and marked
+### Why a session whose folder is gone is shown in Archived
 
 A worktree or folder removed behind the app's back (`git worktree remove`, an
-agent cleaning up) leaves its sessions in a folder that no longer exists. On
-this computer the registered-folder filter used to drop them: they were in no
-project, not in search and not in Archive, while the same session on a machine
-was listed with nothing said, and its panels failed with Retry or spun. Both
-now behave alike: a root session whose folder its own computer says is gone
-(`lib/locations/folderPresence.ts`) is listed under the project its OpenCode
-project belongs to, with a warning mark naming the machine when there is one;
-the session header says the same; Git, files, changes, terminal, walkthrough,
-the pull request panel and preview show one calm state (`FolderGonePane`)
-instead of their errors; the composer is read-only with the reason, as for any
-session outside the registered folders, and offers Move session (this
-computer) or Move to the main checkout (a machine, when the project has one
-checkout there); archive and delete work as for any session. A worktree
-removed through the app archives its sessions or keeps them in the project,
-on this computer and on a machine alike, so no session is left in a folder
-that is gone that way.
+agent or a script cleaning up) leaves its sessions in a folder that no longer
+exists. On this computer the registered-folder filter used to drop them: they
+were in no project, not in search and not in Archive, while the same session on
+a machine was listed with nothing said and its panels failed with Retry. Now
+both sides ask the folder's own computer (`lib/locations/folderPresence.ts`),
+and a root session whose folder is gone is shown in Archived: the project's
+archived bucket (shown inline in VS Code), the Archive page, search's Archived
+block and the phone, all
+from one set (`list/goneFolderArchive.ts`). The placement is derived, never
+written: the session is not archived, no Unarchive is offered for it (Archive
+and Delete are), and when the folder is back the next check puts it under its
+project again. A check that failed or a machine that did not answer moves
+nothing.
 
-The OpenCode project list that bridges such a session to its project is always
-this server's own (`opencodeClient.listProjects` asks without a folder). It used
-to follow the open folder, so with a machine session open it held the
-machine's projects under the machine's paths; a machine checkout of the same
-repository shares the OpenCode project id, and the local session lost its
-project. Archived sessions in a gone folder stay in the sidebar's archived
-list and in search's Archived block, as on the Archive page.
+The project list would otherwise fill with leftovers after every cleanup
+(maintainer decision, 2026-12-09). What the person placed stays where they put
+it, with a warning mark naming the machine: a pinned session, one filed in a
+folder, one tracked in In work. A running session is not moved while it runs.
+An open tab stays open. Opened from Archived the session reads as before: the
+header says the folder no longer exists, Git, files, changes, terminal,
+walkthrough, the pull request panel and preview show one calm state
+(`FolderGonePane`), and the composer is read-only with Move session (this
+computer) or Move to the main checkout (a machine, the session's own project).
+
+Its project comes from its OpenCode project: through the configured project
+whose canonical folder is that project's, for a machine session too when no
+live session of the project is left on the machine. The OpenCode project list
+is always this server's own (`opencodeClient.listProjects` asks without a
+folder); it used to follow the open folder, so with a machine session open it
+held the machine's projects under the machine's paths.
 
 ### Why only a reported machine worktree is a worktree row
 

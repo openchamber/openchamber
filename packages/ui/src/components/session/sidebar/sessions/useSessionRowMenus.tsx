@@ -115,7 +115,7 @@ export function useSessionRowMenus({
       directory={sessionDirectory}
       open={isSessionMenuOpen}
       slots={slots}
-      archived={archivedBucket}
+      archived={archivedBucket && Boolean(session.time?.archived)}
       pinned={isPinnedSession}
       work={canTrackWork ? { inWork: isInWork, toggle: toggleWork } : pinBlocksWork ? 'blocked-by-pin' : null}
       projectId={projectId ?? null}
@@ -138,7 +138,7 @@ export function useSessionRowMenus({
       onExport={() => sessionExport.requestExport(session, sessionDirectory, node)}
       onMoveSession={() => setMoveDialogOpen(true)}
       onArchive={() => handleDeleteSession(session, { archivedBucket })}
-      onRestore={archivedBucket ? () => handleRestoreSession(session) : null}
+      onRestore={archivedBucket && session.time?.archived ? () => handleRestoreSession(session) : null}
       onDelete={() => handleDeleteSession(session, { archivedBucket, hardDelete: true })}
     />
   );

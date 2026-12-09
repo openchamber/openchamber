@@ -19,6 +19,7 @@ import { isVSCodeWithoutWorkspace } from '@/lib/vscodeBootstrap';
 import { upstreamKeyOf } from '@/lib/locations/location';
 import { useCheckedFolders, useFolderPresenceStore } from '@/lib/locations/folderPresence';
 import { useNodesStore } from '@/lib/locations/nodes-store';
+import { useGoneFolderArchivedIds, useGoneFolderProbe } from './goneFolderArchive';
 import { isBtwSession } from '@/lib/sessionBtwMetadata';
 import { isSessionlessWorkflowAgent } from '@/lib/sessionWorkflowMetadata';
 import { isSubagentSession, resolveSessionNestingParentId } from '@/lib/sessionWorkLineage';
@@ -380,6 +381,8 @@ export const useSessionProjectCollection = ({
   const storedArchivedSessions = useGlobalSessionsStore((state) => state.archivedSessions);
   const rawArchivedSessions = useWithoutPendingRemovals(storedArchivedSessions);
   const knownDirectories = useKnownOrGoneDirectories(registeredDirectories, globalActiveSessions, rawArchivedSessions, isVSCode);
+  const goneArchivedIds = useGoneFolderArchivedIds(globalActiveSessions, useGoneFolderProbe(globalActiveSessions));
+  const goneDirectories = useFolderPresenceStore((state) => state.missing);
   const archivedSessions = React.useMemo(() => {
     const known = new Set([...knownDirectories].map((directory) => isVSCode ? directory.toLowerCase() : directory));
     return rawArchivedSessions.filter((session) => (
@@ -473,5 +476,7 @@ export const useSessionProjectCollection = ({
     sessionById,
     nestedSessionOwners,
     knownDirectories,
+    goneArchivedIds,
+    goneDirectories,
   };
 };

@@ -36,6 +36,7 @@ type Args = {
   machineWorksByProject?: ReadonlyMap<string, readonly SidebarMachineWork[]>;
   machineNames?: ReadonlyMap<string, string>;
   machineWorktrees?: ReadonlyMap<string, WorktreeMetadata>;
+  goneArchivedIds?: ReadonlySet<string>;
   runKeyBySessionId?: ReadonlyMap<string, string>;
 };
 
@@ -171,7 +172,7 @@ export const useSessionGrouping = (args: Args) => {
       const archivedKey = '__archived__';
 
       const getGroupKey = (session: Session) => {
-        if (session.time?.archived) return archivedKey;
+        if (session.time?.archived || args.goneArchivedIds?.has(session.id)) return archivedKey;
         if (args.isVSCode) return normalizedProjectRoot ?? '__project_root__';
         const resolvedOwner = sessionOwners?.get(session.id);
         const resolvedScope = resolvedOwner?.scopeDirectory;
@@ -335,7 +336,7 @@ export const useSessionGrouping = (args: Args) => {
 
       return groups;
     },
-    [args.homeDirectory, args.worktreeMetadata, args.isVSCode, sessionOwners, args.spacesByProject, args.machineWorksByProject, args.machineWorktrees, args.machineNames, args.runKeyBySessionId, showSubagentSessions, t],
+    [args.homeDirectory, args.worktreeMetadata, args.isVSCode, sessionOwners, args.spacesByProject, args.machineWorksByProject, args.machineWorktrees, args.goneArchivedIds, args.machineNames, args.runKeyBySessionId, showSubagentSessions, t],
   );
 
   const getGroupingSessions = React.useCallback((projectSessions: readonly Session[]): Session[] => {

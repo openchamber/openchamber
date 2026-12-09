@@ -19,6 +19,10 @@ type DeleteSessionSource = {
   skipConfirm?: boolean;
 };
 
+const removesForGood = (session: Session, source: DeleteSessionSource | undefined): boolean => (
+  source?.hardDelete === true || (source?.archivedBucket === true && Boolean(session.time?.archived))
+);
+
 type Args = {
   mobileVariant: boolean;
   allowReselect: boolean;
@@ -132,7 +136,7 @@ export const useSessionActions = (args: Args) => {
       source?: DeleteSessionSource,
       precomputed?: { descendantIds: string[] },
     ) => {
-      const shouldHardDelete = source?.archivedBucket === true || source?.hardDelete === true;
+      const shouldHardDelete = removesForGood(session, source);
       const effectiveDescendantIds = precomputed?.descendantIds
         ?? descendantIds;
       await runSessionSubtreeAction(
@@ -148,7 +152,7 @@ export const useSessionActions = (args: Args) => {
 
   const handleDeleteSession = React.useCallback(
     (session: Session, source?: DeleteSessionSource) => {
-      const shouldHardDelete = source?.archivedBucket === true || source?.hardDelete === true;
+      const shouldHardDelete = removesForGood(session, source);
       if (areChildSessionsWindowed()) {
         void resolveSessionSubtreeIds(session.id, descendantIds, shouldHardDelete).then((resolved) => {
           if (!resolved) toast.error(shouldHardDelete ? t('sessions.sidebar.session.delete.error') : t('sessions.sidebar.session.archive.error'));
@@ -176,7 +180,7 @@ export const useSessionActions = (args: Args) => {
     if (!deleteSessionConfirm) return;
     const { session, archivedBucket, descendantIds } = deleteSessionConfirm;
     setDeleteSessionConfirm(null);
-    await executeDeleteSession(session, { archivedBucket }, { descendantIds });
+    await executeDeleteSession(session, { hardDelete: archivedBucket }, { descendantIds });
   }, [executeDeleteSession, setDeleteSessionConfirm]);
 
   const handleRestoreSession = React.useCallback(

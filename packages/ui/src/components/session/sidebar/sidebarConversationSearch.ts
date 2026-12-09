@@ -58,12 +58,13 @@ export function sidebarSearchMetadata(input: {
   owners: ReadonlyMap<string, DirectoryOwner>;
   projects: readonly SearchProject[];
   worktrees: ReadonlyMap<string, WorktreeMetadata[]>;
+  goneArchivedIds?: ReadonlySet<string>;
 }): ConversationMetadata[] {
   const seen = new Set<string>();
   const projects = new Map(input.projects.map((project) => [project.id, project]));
   return input.sessions.flatMap((session) => {
     const directory = normalizePath(session.directory);
-    const archived = Boolean(session.time?.archived);
+    const archived = Boolean(session.time?.archived) || Boolean(input.goneArchivedIds?.has(session.id));
     if (session.parentID || seen.has(session.id) || !input.isAdmitted(directory, !archived ? session.id : undefined)) return [];
     seen.add(session.id);
     const owner = input.owners.get(session.id);

@@ -77,12 +77,12 @@ export const checkFolders = async (directories: Iterable<string>, force = false)
   if (useFolderPresenceStore.getState().runtimeKey !== runtimeKey) {
     useFolderPresenceStore.setState({ runtimeKey, missing: new Set(), checkedAt: new Map() });
   }
-  const { checkedAt, missing } = useFolderPresenceStore.getState();
+  const { checkedAt } = useFolderPresenceStore.getState();
   const byUpstream = new Map<string, string[]>();
   for (const raw of directories) {
     const directory = normalizePath(raw);
     if (!directory || inFlight.has(directory) || locationOf(directory).kind === 'space') continue;
-    if (!force && (missing.has(directory) || Date.now() - (checkedAt.get(directory) ?? -Infinity) < RECHECK_AFTER_MS)) continue;
+    if (!force && Date.now() - (checkedAt.get(directory) ?? -Infinity) < RECHECK_AFTER_MS) continue;
     const key = upstreamKeyOf(directory);
     byUpstream.set(key, [...(byUpstream.get(key) ?? []), directory]);
   }
@@ -118,7 +118,11 @@ export const useFolderGone = (directory: string | null | undefined): boolean => 
 
 export const useCheckedFolders = (directories: readonly string[]): void => {
   React.useEffect(() => {
-    if (directories.length > 0) void checkFolders(directories);
+    if (directories.length === 0) return;
+    const check = () => { void checkFolders(directories); };
+    check();
+    window.addEventListener('focus', check);
+    return () => window.removeEventListener('focus', check);
   }, [directories]);
 };
 
