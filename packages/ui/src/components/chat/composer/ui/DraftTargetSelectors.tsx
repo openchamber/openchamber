@@ -43,6 +43,8 @@ import { spaceIdOfLocation } from '@/lib/locations/location';
 import { findIntegrateCheckout } from '@/lib/worktrees/integrateCheckouts';
 import { normalizePath } from '../attachments/filePaths';
 import { getProjectDisplayLabel, type DraftTargetProject } from '../state/useDraftTarget';
+import { useDraftProjectPickerOwner } from '@/hooks/useDraftProjectPickerOwner';
+import { isDraftProjectPickerRequestEvent } from '../state/draftProjectPickerRequest';
 import { useProjectsInSidebarOrder } from '@/components/session/sidebar/list/useProjectsInSidebarOrder';
 import { DraftsHerePicker } from './DraftsHerePicker';
 import { sessionEvents } from '@/lib/sessionEvents';
@@ -184,7 +186,7 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
         setOpenPicker(null);
     };
 
-    useKeybind('open_draft_project_picker', () => {
+    const openProjectPicker = () => {
         projectTriggerRef.current?.focus();
         setProjectFocusReturn(false);
         setProjectQuery('');
@@ -192,6 +194,12 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
             projects.some((project) => project.id === selectedProject.id) ? selectedProject.id : null,
         );
         setOpenPicker('project');
+    };
+
+    useKeybind('open_draft_project_picker', openProjectPicker);
+    useDraftProjectPickerOwner(true, openPicker === 'project', () => {
+        if (openPicker === 'project') setOpenPicker(null);
+        else openProjectPicker();
     });
     useKeybind('open_draft_worktree_picker', () => {
         if (!showBranchSelector) return false;
@@ -278,6 +286,10 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                                 : null,
                         );
                         setOpenPicker('project');
+                        return;
+                    }
+                    if ((eventDetails?.reason === 'outside-press' || eventDetails?.reason === 'focus-out') && isDraftProjectPickerRequestEvent(eventDetails.event)) {
+                        eventDetails.cancel();
                         return;
                     }
                     setProjectQuery('');

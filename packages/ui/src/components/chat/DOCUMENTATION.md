@@ -197,6 +197,15 @@ OpenCode access.
   than the heading's line (Noto Sans SC, Segoe UI) would otherwise lose the
   tails of p, y and g. Older WebKit (iOS 15) keeps the two-way clip through the
   `@supports` guard, so a long name never spills over the text after it.
+  Where the heading opens the project picker, the name sits in a button with
+  no padding of its own: a `::before` larger than the button draws the hit
+  area and the hover and focus fill, so a long name clips or wraps exactly
+  where it does in the plain heading, and nothing moves. Padding on the
+  button, even cancelled by negative margins, took its width from the name
+  under `max-w-full`; `scripts/perf/draft-welcome.browser.test.mjs` compares
+  the two. In the compact heading, punctuation glued to the name's last
+  grapheme stays inside that button, so the line still cannot break between
+  them.
 - File reference ranges parse before single-line suffixes so `:10-20` cannot
   truncate to `:10`. Fenced-output matching requires an extension-bearing path
   and does not recognize backslash-separated Windows paths; inline-code
