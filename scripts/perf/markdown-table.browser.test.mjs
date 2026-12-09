@@ -138,6 +138,10 @@ test('chat Markdown tables expand into spare transcript width and show hidden-ed
         disclosure: bounds(document.querySelector('#disclosure')),
         disclosureTable: bounds(document.querySelector('#disclosure [data-streamdown="table-wrapper"]')),
         fadeEnd: getComputedStyle(overlay, '::after').content,
+        fadeInset: {
+          start: getComputedStyle(overlay, '::before').insetInlineStart,
+          end: getComputedStyle(overlay, '::after').insetInlineEnd,
+        },
       };
     })()`);
 
@@ -162,6 +166,8 @@ test('chat Markdown tables expand into spare transcript width and show hidden-ed
     assert.equal(collapsed.start, null);
     assert.equal(collapsed.end, 'true', 'a clipped table shows an end fade');
     assert.equal(collapsed.fadeEnd, '""', 'the end fade is painted');
+    assert.equal(collapsed.fadeInset.end, '0px',
+      'the fade starts at the frame edge, so the first content pixel is never uncovered');
     assert.ok(collapsed.overlay.width < collapsed.viewport.width - 100, JSON.stringify(collapsed));
     assert.ok(collapsed.scrollWidth > collapsed.clientWidth + 150);
 
@@ -185,6 +191,7 @@ test('chat Markdown tables expand into spare transcript width and show hidden-ed
     const scrolled = await metrics();
     assert.equal(scrolled.start, 'true', 'scrolling reveals the start fade');
     assert.equal(scrolled.end, null, 'the end fade vanishes when the last column is visible');
+    assert.equal(scrolled.fadeInset.start, '0px', 'the revealed start fade starts at the frame edge');
 
     await evaluate('document.querySelector("#main [data-table-width-toggle]").click()');
     await settle();
