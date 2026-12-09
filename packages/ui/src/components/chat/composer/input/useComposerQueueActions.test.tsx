@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
 import { useConnectionRecoveryStore } from '@/components/connection/connectionRecovery';
 import type { ChatDraftIdentity } from '@/lib/chatDraftPersistence';
-import type { MessageQueueTarget } from '@/stores/messageQueueStore';
+import type { MessageQueueTarget, QueuedMessage } from '@/stores/messageQueueStore';
 import { createComposerText } from '../state/composerText';
 import type { ComposerSendHandlers } from './composerSendHandlers';
 import { useComposerQueueActions } from './useComposerQueueActions';
@@ -27,6 +27,8 @@ let releaseFileReads: () => void = () => {};
 let fileReadsPending = false;
 let fileReadWaits = 0;
 let queueActions: ReturnType<typeof useComposerQueueActions>;
+let composerMessage = '';
+let takenForEdit: QueuedMessage | null = null;
 let dom: ReturnType<typeof installHookTestDom>;
 let root: Root;
 
@@ -55,7 +57,7 @@ function Probe({ session }: { session: Session }) {
         attachmentWork: { waitForPendingAttachments },
         largePasteState: { largeTextPasteOffer: null },
         i18n: { t: (key) => key },
-        draftText: { setMessage: () => {}, confirmedMentionsRef: { current: new Set() }, composerText },
+        draftText: { setMessage: (next: string) => { composerMessage = next; }, confirmedMentionsRef: { current: new Set() }, composerText },
         editorState: { composerRef: { current: null } },
         sendHandlers,
         sendAvailability: { getCurrentInputSnapshot: () => ({ message: session.text, hasContent: true }) },
@@ -69,7 +71,7 @@ function Probe({ session }: { session: Session }) {
             addToQueue: async (target, message) => {
                 queued.push({ sessionId: target.sessionId, content: message.content });
             },
-            popQueuedToInput: async () => null,
+            popQueuedToInput: async () => takenForEdit,
         },
         language: {
             guestCommands: [], readSessionMentionsBeforeSend: async () => true, linkedReferences: [],
@@ -100,6 +102,8 @@ beforeEach(() => {
     dom = installHookTestDom();
     root = createRoot(dom.container);
     queued.length = 0;
+    composerMessage = '';
+    takenForEdit = null;
     fileReadsPending = false;
     fileReadWaits = 0;
     render(sessionA);
@@ -135,5 +139,26 @@ describe('queueing while picked files are still read', () => {
         render(sessionB);
         await finishFileReads();
         expect(queued).toEqual([]);
+    });
+});
+
+describe('editing a queued message', () => {
+    const editQueued = async (content: string) => {
+        takenForEdit = { id: 'msg_1', content, text: content, createdAt: 0 };
+        await act(async () => {
+            queueActions.handleQueuedMessageEdit('msg_1');
+            for (let tick = 0; tick < 10; tick += 1) await Promise.resolve();
+        });
+    };
+
+    test('keeps the draft in the composer and puts the queued text after it', async () => {
+        await editQueued('queued follow-up');
+        expect(composerMessage).toBe('question in A\n\nqueued follow-up');
+    });
+
+    test('fills an empty composer with the queued text', async () => {
+        render({ ...sessionA, text: '  \n' });
+        await editQueued('queued follow-up');
+        expect(composerMessage).toBe('queued follow-up');
     });
 });
