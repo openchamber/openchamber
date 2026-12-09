@@ -38,6 +38,21 @@ export const getUnauthenticatedLanErrorMessage = (host: string) =>
   + 'Set --ui-password or OPENCHAMBER_UI_PASSWORD before exposing it over LAN, '
   + 'or set OPENCHAMBER_ALLOW_UNAUTHENTICATED_LAN=true to accept the risk.';
 
+const getUnauthenticatedLanWarning = (host: string) =>
+  `OpenChamber is listening on ${host || 'a network-exposed host'} without UI authentication: `
+  + 'OPENCHAMBER_ALLOW_UNAUTHENTICATED_LAN=true. Anyone who can reach this host has full access.';
+
+export const assertAuthenticatedLanExposure = (
+  env: NodeJS.ProcessEnv | null,
+  host: string,
+  hasUiPassword: boolean,
+  warn: (message: string) => void,
+): void => {
+  if (hasUiPassword || !isNetworkExposedBindHost(host)) return;
+  if (!isUnsafeUnauthenticatedLanAllowed(env)) throw new Error(getUnauthenticatedLanErrorMessage(host));
+  warn(getUnauthenticatedLanWarning(host));
+};
+
 export const readAdvertisedLanUrl = (env: NodeJS.ProcessEnv | null = process.env, logger: Pick<Console, 'warn'> = console) => {
   const raw = String(env?.OPENCHAMBER_LAN_URL ?? '').trim();
   if (!raw) return null;

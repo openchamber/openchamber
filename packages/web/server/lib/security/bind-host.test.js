@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  assertAuthenticatedLanExposure,
   isLoopbackBindHost,
   isNetworkExposedBindHost,
   readAdvertisedLanUrl,
@@ -33,6 +34,27 @@ describe('bind host exposure classification', () => {
       expect(isLoopbackBindHost(host), host).toBe(false);
       expect(isNetworkExposedBindHost(host), host).toBe(true);
     }
+  });
+});
+
+describe('assertAuthenticatedLanExposure', () => {
+  it('refuses a network-exposed bind without a password', () => {
+    expect(() => assertAuthenticatedLanExposure({}, '0.0.0.0', false, () => {})).toThrow(/refuses to bind/);
+  });
+
+  it('warns when the operator accepts the risk through the escape hatch', () => {
+    const warn = vi.fn();
+    assertAuthenticatedLanExposure({ OPENCHAMBER_ALLOW_UNAUTHENTICATED_LAN: 'true' }, '0.0.0.0', false, warn);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0][0]).toContain('OPENCHAMBER_ALLOW_UNAUTHENTICATED_LAN=true');
+  });
+
+  it('stays quiet for a loopback bind or a configured password', () => {
+    const warn = vi.fn();
+    assertAuthenticatedLanExposure({ OPENCHAMBER_ALLOW_UNAUTHENTICATED_LAN: 'true' }, '127.0.0.1', false, warn);
+    assertAuthenticatedLanExposure({ OPENCHAMBER_ALLOW_UNAUTHENTICATED_LAN: 'true' }, '0.0.0.0', true, warn);
+    assertAuthenticatedLanExposure({}, '0.0.0.0', true, warn);
+    expect(warn).not.toHaveBeenCalled();
   });
 });
 

@@ -23,10 +23,9 @@ import { createNgrokTunnelProvider } from './lib/tunnels/providers/ngrok.js';
 import { createTailscaleTunnelProvider } from './lib/tunnels/providers/tailscale.js';
 import { allowsLocalDevOrigins, buildFrameAncestorsPolicy, createRequestSecurityRuntime, resolveClientCorsHeaders } from './lib/security/request-security.js';
 import {
-  getUnauthenticatedLanErrorMessage,
+  assertAuthenticatedLanExposure,
   isLoopbackBindHost,
   isNetworkExposedBindHost,
-  isUnsafeUnauthenticatedLanAllowed,
 } from './lib/security/bind-host.js';
 import { isEnterpriseMode, isNetworkAccessBlocked, NETWORK_ACCESS_BLOCKED_ERROR, readEnterprisePolicy, watchEnterprisePolicy, withAgentPolicy } from './lib/enterprise-mode.js';
 import {
@@ -2373,13 +2372,12 @@ async function main(options: WebUiServerOptions = {}) {
   const uiPassword = isString(options.uiPassword)
     ? options.uiPassword
     : (isString(process.env.OPENCHAMBER_UI_PASSWORD) ? process.env.OPENCHAMBER_UI_PASSWORD : null);
-  if (
-    isNetworkExposedBindHost(effectiveBindHost)
-    && !(isString(uiPassword) && uiPassword.trim().length > 0)
-    && !isUnsafeUnauthenticatedLanAllowed(process.env)
-  ) {
-    throw new Error(getUnauthenticatedLanErrorMessage(effectiveBindHost));
-  }
+  assertAuthenticatedLanExposure(
+    process.env,
+    effectiveBindHost,
+    isString(uiPassword) && uiPassword.trim().length > 0,
+    console.warn,
+  );
   if (isNetworkExposedBindHost(effectiveBindHost) && isNetworkAccessBlocked()) {
     throw new Error(NETWORK_ACCESS_BLOCKED_ERROR);
   }
