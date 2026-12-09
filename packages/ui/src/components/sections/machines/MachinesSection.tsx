@@ -133,6 +133,7 @@ export function MachinesSection({ windows, onAdd, canAdd, onConnectPhone, webAdd
   const accountWindowFor = useAccountWindows(lists, reload, windows?.connectAccountMachine ?? null);
   const { keys } = useAccountStorage(hasAccount);
   const { machines, error, applyChange } = useMachineList();
+  const remoteMachines = useEnterprisePolicyStore((state) => state.remoteMachines);
   const hubOff = error instanceof MachineRequestError && error.code === 'enterprise_mode';
   const accountMachines = useAccountMachineSource(hasAccount && !hubOff);
   const accountDevices = new Map<string, { siteUrl: string; hasKeys: boolean }>();
@@ -161,6 +162,13 @@ export function MachinesSection({ windows, onAdd, canAdd, onConnectPhone, webAdd
   const failureText = error && !hubOff ? machineRequestErrorText(t, error, 'settings.machines.loadFailed') : null;
   const loading = (machines === null && !error) || windows?.loading === true;
   useRefreshStaleWindows(hubOff ? null : machines, windows?.hosts ?? [], windows?.refresh);
+  if (!remoteMachines) {
+    return (
+      <SettingsSection title={t('settings.machines.others.title')} info={t('settings.machines.description')} settingsItem="machines.list">
+        <p className="typography-meta text-muted-foreground">{t('settings.machines.policyOff')}</p>
+      </SettingsSection>
+    );
+  }
   if (!windows && hubOff) return null;
 
   return (

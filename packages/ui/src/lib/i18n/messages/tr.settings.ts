@@ -16,6 +16,7 @@ export const settingsDict = {
   'settings.machines.title': "Makineler",
   'settings.machines.description': "OpenChamber çalıştıran diğer bilgisayarlar. Oturumları bu pencerede görünür; masaüstünde bir pencereyi onlara geçirebilir veya kendi penceresinde açabilirsiniz.",
   'settings.machines.empty': "Henüz makine yok. Eşleştirme bağlantısıyla, adres ve parolayla ya da SSH üzerinden bir makine ekleyin.",
+  'settings.machines.policyOff': "Kuruluşunuzun politikası bu bilgisayarda diğer makineleri kapatıyor. Bir yönetici politika dosyasında \"remoteMachines\": true ile izin verebilir.",
   'settings.machines.emptyAccount': "Hesabınızda oturum açmış bilgisayarlar burada kendiliğinden görünür.",
   'settings.machines.loading': "Makineler yükleniyor…",
   'settings.machines.loadFailed': "Makineler yüklenemedi.",

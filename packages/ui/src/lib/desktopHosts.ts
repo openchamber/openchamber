@@ -63,6 +63,7 @@ type DesktopHostsConfig = {
   defaultHostId: string | null;
   initialHostChoiceCompleted: boolean;
   localOrigin?: string | null;
+  remoteMachinesBlocked?: boolean;
 };
 
 type DesktopHostsConfigInput = {
@@ -477,7 +478,7 @@ export const desktopHostsGet = async (): Promise<DesktopHostsConfig> => {
     raw.initialHostChoiceCompleted === true || raw.initial_host_choice_completed === true;
   const localOrigin = readString(raw, 'localOrigin') || readString(raw, 'local_origin');
 
-  return { hosts, defaultHostId, initialHostChoiceCompleted, localOrigin };
+  return { hosts, defaultHostId, initialHostChoiceCompleted, localOrigin, remoteMachinesBlocked: raw.remoteMachinesBlocked === true };
 };
 
 export const desktopHostsSet = async (config: DesktopHostsConfigInput): Promise<void> => {

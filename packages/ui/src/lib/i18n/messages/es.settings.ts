@@ -16,6 +16,7 @@ export const settingsDict = {
   'settings.machines.title': "Máquinas",
   'settings.machines.description': "Otros equipos con OpenChamber. Sus sesiones aparecen en esta ventana y, en el escritorio, también puedes cambiar una ventana a uno de ellos o abrirlo en su propia ventana.",
   'settings.machines.empty': "Todavía no hay máquinas. Añade una con su enlace de vinculación, su dirección y contraseña, o por SSH.",
+  'settings.machines.policyOff': "La política de tu organización desactiva otras máquinas en este equipo. Un administrador puede permitirlas con \"remoteMachines\": true en el archivo de políticas.",
   'settings.machines.emptyAccount': "Los equipos con sesión iniciada en tu cuenta aparecen aquí por sí solos.",
   'settings.machines.loading': "Cargando máquinas…",
   'settings.machines.loadFailed': "No se pudieron cargar las máquinas.",

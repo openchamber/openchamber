@@ -29,7 +29,7 @@ const runtimeCtx = {
 };
 
 describe('settings search', () => {
-  test('finds the Machines list where it shows: on the desktop always, elsewhere when the server allows machines', () => {
+  test('finds the Machines list only where the policy allows other machines, the desktop included', () => {
     for (const context of [
       runtimeCtx,
       { ...runtimeCtx, isMobile: true },
@@ -39,7 +39,7 @@ describe('settings search', () => {
       { ...runtimeCtx, isVSCode: true, remoteMachines: true },
     ]) {
       const hubAvailable = !context.isVSCode && (!('remoteMachines' in context) || context.remoteMachines);
-      const listAvailable = hubAvailable || (!context.isVSCode && context.isDesktop === true);
+      const listAvailable = hubAvailable;
       for (const [query, id, available] of [
         ['machines', 'machines.list', listAvailable],
         ['ssh', 'machines.list', listAvailable],
@@ -59,7 +59,7 @@ describe('settings search', () => {
     expect(found('pairing', { remoteMachines: false })).toContain('remote-instances.client-auth');
     expect(found('pairing', { remoteMachines: false, devicesBlocked: true })).toEqual([]);
     expect(found('machines', { remoteMachines: false, devicesBlocked: true })).toEqual([]);
-    expect(found('machines', { isDesktop: true, remoteMachines: false, devicesBlocked: true })).toContain('machines.list');
+    expect(found('machines', { isDesktop: true, remoteMachines: false, devicesBlocked: true })).toEqual([]);
     expect(found('pairing', { remoteMachines: true, devicesBlocked: true })).not.toContain('remote-instances.client-auth');
   });
 

@@ -2,7 +2,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { AuthShell } from '@/components/auth/SessionAuthGate';
 import { isCapacitorMobileApp } from '@/apps/mobileNativeChrome';
-import { DesktopHostSwitcherInline } from '@/components/desktop/DesktopHostSwitcher';
+import { DesktopHostSwitcherInline } from '@/components/desktop/DesktopHostSwitcherInline';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { OverlayContainerContext } from '@/components/ui/overlay-container';

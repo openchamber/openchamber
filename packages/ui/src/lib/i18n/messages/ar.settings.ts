@@ -16,6 +16,7 @@ export const settingsDict = {
   'settings.machines.title': "الأجهزة",
   'settings.machines.description': "أجهزة كمبيوتر أخرى تشغّل OpenChamber. تظهر جلساتها في هذه النافذة، وفي تطبيق سطح المكتب يمكنك أيضًا تبديل نافذة إليها أو فتحها في نافذة مستقلة.",
   'settings.machines.empty': "لا توجد أجهزة بعد. أضف جهازًا باستخدام رابط الاقتران الخاص به أو عنوانه وكلمة مروره أو عبر SSH.",
+  'settings.machines.policyOff': "تُعطّل سياسة مؤسستك الأجهزة الأخرى على هذا الكمبيوتر. يمكن للمسؤول السماح بها عبر \"remoteMachines\": true في ملف السياسة.",
   'settings.machines.emptyAccount': "تظهر هنا تلقائيًا أجهزة الكمبيوتر التي سجّلت الدخول إلى حسابك.",
   'settings.machines.loading': "جارٍ تحميل الأجهزة…",
   'settings.machines.loadFailed': "تعذّر تحميل الأجهزة.",

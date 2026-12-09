@@ -92,7 +92,7 @@ export const SETTINGS_PAGE_METADATA: readonly SettingsPageMeta[] = [
     group: 'projects',
     kind: 'single',
     keywords: ['machine', 'machines', 'computer', 'ssh', 'remote', 'instance', 'instances', 'tunnel', 'tunnels', 'forwarding', 'connection', 'hub'],
-    isAvailable: (ctx) => !ctx.isVSCode && (ctx.isDesktop || ctx.remoteMachines !== false || ctx.devicesBlocked !== true),
+    isAvailable: (ctx) => !ctx.isVSCode && (ctx.remoteMachines !== false || ctx.devicesBlocked !== true),
   },
   {
     slug: 'providers',

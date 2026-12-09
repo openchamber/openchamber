@@ -16,6 +16,7 @@ export const settingsDict = {
   'settings.machines.title': "מחשבים",
   'settings.machines.description': "מחשבים אחרים שמריצים OpenChamber. הסשנים שלהם מופיעים בחלון הזה, ובאפליקציית שולחן העבודה אפשר גם להעביר אליהם חלון או לפתוח אותם בחלון נפרד.",
   'settings.machines.empty': "אין עדיין מחשבים. אפשר להוסיף מחשב באמצעות קישור הצימוד שלו, הכתובת והסיסמה שלו או SSH.",
+  'settings.machines.policyOff': "המדיניות של הארגון שלך מכבה מכונות אחרות במחשב הזה. מנהל מערכת יכול לאפשר אותן עם \"remoteMachines\": true בקובץ המדיניות.",
   'settings.machines.emptyAccount': "מחשבים שמחוברים לחשבון שלך מופיעים כאן מעצמם.",
   'settings.machines.loading': "המחשבים נטענים…",
   'settings.machines.loadFailed': "לא ניתן לטעון את רשימת המחשבים.",

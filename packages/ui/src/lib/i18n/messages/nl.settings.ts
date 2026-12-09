@@ -16,6 +16,7 @@ export const settingsDict = {
   'settings.machines.title': "Machines",
   'settings.machines.description': "Andere computers met OpenChamber. Hun sessies verschijnen in dit venster, en op de desktop kun je ook een venster ernaar overschakelen of ze in een eigen venster openen.",
   'settings.machines.empty': "Nog geen machines. Voeg een machine toe met de koppellink, het adres en wachtwoord, of via SSH.",
+  'settings.machines.policyOff': "Het beleid van je organisatie zet andere machines op deze computer uit. Een beheerder kan ze toestaan met \"remoteMachines\": true in het beleidsbestand.",
   'settings.machines.emptyAccount': "Computers die bij je account zijn aangemeld, verschijnen hier vanzelf.",
   'settings.machines.loading': "Machines laden…",
   'settings.machines.loadFailed': "Kon de machines niet laden.",

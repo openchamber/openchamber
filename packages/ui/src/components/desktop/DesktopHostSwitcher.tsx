@@ -202,6 +202,7 @@ export function DesktopHostSwitcherDialog({
     error: null,
   });
   const [error, setError] = React.useState<string>('');
+  const [remoteBlocked, setRemoteBlocked] = React.useState(false);
   const [localOrigin, setLocalOrigin] = React.useState<string>(() => getLocalDesktopOrigin());
 
   const [editingId, setEditingId] = React.useState<string | null>(null);
@@ -273,7 +274,8 @@ export function DesktopHostSwitcherDialog({
       for (const instance of sshCfg.instances) {
         nextSshHostIds[instance.id] = true;
       }
-      setConfigHosts(cfg.hosts || []);
+      setConfigHosts(cfg.remoteMachinesBlocked ? [] : cfg.hosts || []);
+      setRemoteBlocked(cfg.remoteMachinesBlocked === true);
       pruneDesktopHostStatuses((cfg.hosts || []).map((host) => host.id));
       setDefaultHostId(cfg.defaultHostId ?? null);
       setSshHostIds(nextSshHostIds);
@@ -1004,6 +1006,9 @@ export function DesktopHostSwitcherDialog({
           </div>
         )}
 
+        {remoteBlocked ? (
+          <div className="flex-shrink-0 px-2 typography-meta text-muted-foreground">{t('settings.machines.policyOff')}</div>
+        ) : (
         <div className="flex-shrink-0 border-t border-[var(--interactive-border)]">
           <button
             type="button"
@@ -1014,6 +1019,7 @@ export function DesktopHostSwitcherDialog({
             <span className="typography-ui-label">{t('settings.machines.add.title')}</span>
           </button>
         </div>
+        )}
 
         {error && (
           <div className="flex-shrink-0 typography-meta text-status-error">{error}</div>
@@ -1095,32 +1101,6 @@ export function DesktopHostSwitcherDialog({
         </DialogContent>
       </Dialog>
       {switchDialog}
-    </>
-  );
-}
-
-export function DesktopHostSwitcherInline() {
-  const [open, setOpen] = React.useState(false);
-  const { t } = useI18n();
-
-  if (!isDesktopShell()) {
-    return null;
-  }
-
-  return (
-    <>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        data-oc-host-switcher
-        className="w-full justify-center"
-        onClick={() => setOpen(true)}
-      >
-        <Icon name="server" className="h-4 w-4" />
-        {t('desktopHostSwitcher.actions.switchInstance')}
-      </Button>
-      <DesktopHostSwitcherDialog open={open} onOpenChange={setOpen} />
     </>
   );
 }

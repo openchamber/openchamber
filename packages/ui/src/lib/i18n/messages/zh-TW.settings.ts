@@ -16,6 +16,7 @@ export const settingsDict = {
   'settings.machines.title': "機器",
   'settings.machines.description': "執行 OpenChamber 的其他電腦。它們的工作階段會顯示在此視窗中；在桌面版中，你也可以將視窗切換到它們，或在獨立視窗中開啟。",
   'settings.machines.empty': "還沒有機器。可使用機器的配對連結、位址和密碼，或透過 SSH 新增。",
+  'settings.machines.policyOff': "你所屬組織的政策在這台電腦上關閉了其他機器。管理員可以在政策檔案中設定 \"remoteMachines\": true 來允許。",
   'settings.machines.emptyAccount': "已登入你帳戶的電腦會自動顯示在這裡。",
   'settings.machines.loading': "正在載入機器…",
   'settings.machines.loadFailed': "無法載入機器清單。",
