@@ -16,8 +16,12 @@ function lookup(tag: string): string | undefined {
   const lower = tag.toLowerCase();
   const exact = Object.keys(INTL_DATA.tags).find((known) => known.toLowerCase() === lower);
   if (exact) return exact;
-  const language = lower.split(/[-_]/)[0];
-  return Object.keys(INTL_DATA.tags).find((known) => known.toLowerCase() === language);
+  const subtags = lower.split(/[-_]/);
+  const language = subtags[0];
+  if (language === "zh" && subtags.some((subtag) => subtag === "hant" || subtag === "tw" || subtag === "hk" || subtag === "mo")) return "zh-TW";
+  const known = Object.keys(INTL_DATA.tags);
+  return known.find((candidate) => candidate.toLowerCase() === language)
+    ?? known.find((candidate) => candidate.toLowerCase().split("-")[0] === language);
 }
 
 export function resolveLocale(locales: string | readonly string[] | undefined): ResolvedLocale {
