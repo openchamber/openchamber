@@ -35,7 +35,7 @@ const panel = {
     parentPromoted: false, btwSessionId: sessionID, btwDirectory: directory,
     boundaryMessageID: null, collapsed: false, creating: false, pending: false,
 };
-const names = ['window', 'document', 'navigator', 'Node', 'Element', 'HTMLElement', 'Event', 'CustomEvent', 'localStorage', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'IS_REACT_ACT_ENVIRONMENT'] as const;
+const names = ['window', 'document', 'navigator', 'Node', 'Text', 'NodeList', 'Element', 'HTMLElement', 'SVGElement', 'customElements', 'Event', 'CustomEvent', 'localStorage', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'ResizeObserver', 'MutationObserver', 'CSS', 'IS_REACT_ACT_ENVIRONMENT'] as const;
 
 describe('BtwPanel', () => {
     let root: Root;
@@ -48,9 +48,11 @@ describe('BtwPanel', () => {
     beforeEach(async () => {
         win = new Window({ url: 'http://localhost' });
         previous = names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
-        const values = { window: win, document: win.document, navigator: win.navigator, Node: win.Node, Element: win.Element,
-            HTMLElement: win.HTMLElement, Event: win.Event, CustomEvent: win.CustomEvent, localStorage: win.localStorage, getComputedStyle: win.getComputedStyle.bind(win),
-            requestAnimationFrame: win.requestAnimationFrame.bind(win), cancelAnimationFrame: win.cancelAnimationFrame.bind(win), IS_REACT_ACT_ENVIRONMENT: true };
+        const values = { window: win, document: win.document, navigator: win.navigator, Node: win.Node, Text: win.Text, NodeList: win.NodeList,
+            Element: win.Element, HTMLElement: win.HTMLElement, SVGElement: win.SVGElement, customElements: win.customElements,
+            Event: win.Event, CustomEvent: win.CustomEvent, localStorage: win.localStorage, getComputedStyle: win.getComputedStyle.bind(win),
+            requestAnimationFrame: win.requestAnimationFrame.bind(win), cancelAnimationFrame: win.cancelAnimationFrame.bind(win),
+            ResizeObserver: win.ResizeObserver, MutationObserver: win.MutationObserver, CSS: win.CSS, IS_REACT_ACT_ENVIRONMENT: true };
         for (const name of names) Object.defineProperty(globalThis, name, { value: values[name], configurable: true, writable: true });
         originalFetch = globalThis.fetch;
         globalThis.fetch = () => new Promise<Response>(() => undefined);
