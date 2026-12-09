@@ -157,7 +157,10 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   current owner releases it. Bookkeeping updates precede reentrant store writes.
 - Cross-window synchronization adopts placement without changing what each
   window has open. A save lacking placement carries no placement update, so
-  older clients cannot reset another window's moves.
+  older clients cannot reset another window's moves. A window follows the
+  newest stored save, not the event's copy, and adopts it without saving it
+  back, so two windows that saved conflicting moves settle on the later one
+  instead of trading them forever.
 - The right slot interpolates one width for the context panel and work-status
   card. Card eligibility is calculated while the panel is closed too, so opening
   has its final destination immediately. Gutters belong to card margins and
