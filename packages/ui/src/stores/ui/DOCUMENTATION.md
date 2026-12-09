@@ -24,6 +24,9 @@ Neighbouring stores still own terminal state and the files view's open paths.
   the same saved fields. A context panel window swaps only the storage
   (`contextWindowPersistOptions`): its zone layout and tabs go to its own
   record, and it writes back only the shared fields it changed.
+- State adopted from another window's save goes through `adoptWithoutSaving`
+  and is not saved again; only a save this window already has waiting goes
+  out, carrying the adopted state.
 - The context-panel actions listed in `lib/contextWindow/routing.ts` are
   wrapped when the store is composed; while the main window's panel is in a
   window of its own, they run there.
