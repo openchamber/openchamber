@@ -1,5 +1,6 @@
 
-import { createWriteStream } from 'fs';
+import { createHash } from 'crypto';
+import { createReadStream, createWriteStream } from 'fs';
 import { mkdir, rename, rm, stat } from 'fs/promises';
 import path from 'path';
 import { Readable } from 'stream';
@@ -124,9 +125,40 @@ async function isNonEmptyFile(filePath: string) {
   }
 }
 
-export async function isLocalSttModelInstalled(modelsDir: string, modelId: string) {
+async function sha256Of(filePath: string) {
+  const hash = createHash('sha256');
+  await pipeline(createReadStream(filePath), hash);
+  return hash.digest('hex');
+}
+
+export async function isLocalSttModelCurrent(modelsDir: string, modelId: string) {
   const spec = getLocalSttModelSpec(modelId);
   return hasRequiredFiles(path.join(modelsDir, spec.extractedDir), spec.requiredFiles);
+}
+
+export async function installedLocalSttModelDir(modelsDir: string, modelId: string) {
+  const spec = getLocalSttModelSpec(modelId);
+  for (const dir of [spec.extractedDir, ...(spec.replacesDirs ?? [])]) {
+    const modelDir = path.join(modelsDir, dir);
+    if (await hasRequiredFiles(modelDir, spec.requiredFiles)) {
+      return modelDir;
+    }
+  }
+  return null;
+}
+
+export async function isLocalSttModelInstalled(modelsDir: string, modelId: string) {
+  return (await installedLocalSttModelDir(modelsDir, modelId)) !== null;
+}
+
+export async function removeReplacedLocalSttModelDirs(modelsDir: string, modelId: string) {
+  const spec = getLocalSttModelSpec(modelId);
+  if (!spec.replacesDirs?.length || !(await isLocalSttModelCurrent(modelsDir, modelId))) {
+    return;
+  }
+  for (const dir of spec.replacesDirs) {
+    await rm(path.join(modelsDir, dir), { recursive: true, force: true }).catch(() => undefined);
+  }
 }
 
 export async function ensureLocalSttModel({ modelsDir, modelId, onProgress }: EnsureLocalSttModelOptions) {
@@ -148,6 +180,12 @@ export async function ensureLocalSttModel({ modelsDir, modelId, onProgress }: En
 
   const stagingDir = path.join(modelsDir, `.staging-${spec.extractedDir}-${Date.now()}`);
   try {
+    if (spec.archiveSha256) {
+      const digest = await sha256Of(archivePath);
+      if (digest !== spec.archiveSha256) {
+        throw new Error(`Downloaded ${archiveFilename} does not match its checksum. The archive was discarded; retry to re-download.`);
+      }
+    }
     await extractTarArchive(archivePath, stagingDir);
 
     const stagedModelDir = path.join(stagingDir, spec.extractedDir);
@@ -167,6 +205,7 @@ export async function ensureLocalSttModel({ modelsDir, modelId, onProgress }: En
   await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
 
   await rm(archivePath, { force: true }).catch(() => undefined);
+  await removeReplacedLocalSttModelDirs(modelsDir, modelId);
 
   return modelDir;
 }

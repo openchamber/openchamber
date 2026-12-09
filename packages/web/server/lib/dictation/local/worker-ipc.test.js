@@ -40,7 +40,7 @@ describe('what the dictation client takes from its worker', () => {
 
   it('keeps the default sample rate when the worker names one that is not a number', async () => {
     const { client, answer } = clientWithWorker();
-    const created = client.createSession({ modelsDir: '/m', modelId: 'parakeet-ultra-int8' }, new EventEmitter());
+    const created = client.createSession({ modelDir: '/m/parakeet', modelId: 'parakeet-ultra-int8' }, new EventEmitter());
     answer({ requiredSampleRate: '48000' });
     expect((await created).requiredSampleRate).toBe(16000);
     client.shutdown();
@@ -52,7 +52,7 @@ describe('what the dictation client takes from its worker', () => {
     const seen = [];
     emitter.on('transcript', (payload) => seen.push(['transcript', payload]));
     emitter.on('error', (error) => seen.push(['error', error.message]));
-    const created = client.createSession({ modelsDir: '/m', modelId: 'parakeet-ultra-int8' }, emitter);
+    const created = client.createSession({ modelDir: '/m/parakeet', modelId: 'parakeet-ultra-int8' }, emitter);
     answer({ requiredSampleRate: 16000 });
     const { sessionId } = await created;
 
@@ -72,7 +72,7 @@ describe('a session whose worker is gone', () => {
     const emitter = new EventEmitter();
     const errors = [];
     emitter.on('error', (error) => errors.push(error.message));
-    const created = client.createSession({ modelsDir: '/m', modelId: 'parakeet-ultra-int8' }, emitter);
+    const created = client.createSession({ modelDir: '/m/parakeet', modelId: 'parakeet-ultra-int8' }, emitter);
     answer({ requiredSampleRate: 16000 });
     return { client, errors, sessionId: (await created).sessionId };
   };
