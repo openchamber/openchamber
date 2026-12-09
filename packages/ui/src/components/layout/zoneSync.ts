@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { shallow } from 'zustand/shallow';
 import { isContextPanelMode } from '@/lib/surfaces/modes';
 import { railDockOf, zonePlacementSchema, zoneOfMode, type ContextZonePlacement } from '@/lib/workspace/zones';
 import { useUIStore } from '@/stores/useUIStore';
@@ -25,7 +26,7 @@ export const followZonePlacementOfOtherWindows = (): (() => void) => {
   const onStorage = (event: StorageEvent) => {
     if (event.key !== UI_STORE_KEY) return;
     const incoming = readPersistedZonePlacement(event.newValue);
-    if (!incoming) return;
+    if (!incoming || shallow(incoming, useUIStore.getState().contextSurfaceZones)) return;
     useUIStore.getState().setContextRailDock(railDockOf(incoming));
     const current = useUIStore.getState().contextSurfaceZones;
     const modes = new Set([...Object.keys(current), ...Object.keys(incoming)].filter(isContextPanelMode));

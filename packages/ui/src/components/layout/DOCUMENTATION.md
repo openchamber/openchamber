@@ -154,7 +154,11 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   current owner releases it. Bookkeeping updates precede reentrant store writes.
 - Cross-window synchronization adopts placement without changing what each
   window has open. A save lacking placement carries no placement update, so
-  older clients cannot reset another window's moves.
+  older clients cannot reset another window's moves. A save whose placement
+  equals this window's changes nothing here, not even through a setter that
+  leaves state alone: every store set saves the whole `ui-store`, which fires
+  `storage` in the other windows, so two windows that differ in any other field
+  would answer each other's saves until a renderer runs out of memory.
 - The right slot interpolates one width for the context panel and work-status
   card. Card eligibility is calculated while the panel is closed too, so opening
   has its final destination immediately. Gutters belong to card margins and

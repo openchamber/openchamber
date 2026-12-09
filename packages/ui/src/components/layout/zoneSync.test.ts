@@ -6,6 +6,7 @@ Object.assign(globalThis, { window: dom, StorageEvent: dom.StorageEvent });
 
 const { useUIStore } = await import('@/stores/useUIStore');
 const { followZonePlacementOfOtherWindows, readPersistedZonePlacement } = await import('./zoneSync');
+const { flushDeferredStorage } = await import('@/stores/utils/safeStorage');
 
 const saved = (state: { contextSurfaceZones?: Record<string, string>; theme?: string }) => JSON.stringify({ version: 24, state });
 
@@ -48,6 +49,21 @@ describe('zone placement across windows', () => {
       window.dispatchEvent(new StorageEvent('storage', { key: 'ui-store', newValue: saved({ contextSurfaceZones: {} }) }));
       expect(useUIStore.getState().contextSurfaceZones).toEqual({});
       expect(useUIStore.getState().contextPanelByDirectory['/repo']).toMatchObject({ isOpen: true, activeTabId: 'git' });
+    } finally {
+      stop();
+    }
+  });
+
+  test('a save from another window with the placement this one has is not answered with a save', () => {
+    useUIStore.setState({ contextSurfaceZones: { '*': 'bottom', terminal: 'right' } });
+    flushDeferredStorage();
+    const otherWindowSave = saved({ contextSurfaceZones: { terminal: 'right', '*': 'bottom' }, theme: 'other window' });
+    window.localStorage.setItem('ui-store', otherWindowSave);
+    const stop = followZonePlacementOfOtherWindows();
+    try {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'ui-store', newValue: otherWindowSave }));
+      flushDeferredStorage();
+      expect(window.localStorage.getItem('ui-store')).toBe(otherWindowSave);
     } finally {
       stop();
     }
