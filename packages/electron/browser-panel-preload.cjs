@@ -2,17 +2,17 @@ const { contextBridge } = require('electron');
 
 contextBridge.executeInMainWorld({
   func: () => {
-    const nativeOpen = window.open;
-    const hasFeature = (features, name) => features
-      .split(',')
-      .map((entry) => entry.split('=')[0].trim().toLowerCase())
-      .includes(name);
-    window.open = function open(url, target, features) {
-      // external: https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-open Window features undergo DOMString conversion.
-      const list = features === undefined ? '' : String(features);
-      const keepsOpener = !hasFeature(list, 'noopener') && !hasFeature(list, 'noreferrer');
-      const asPopup = keepsOpener && !hasFeature(list, 'popup') ? (list ? `${list},popup` : 'popup') : list;
-      return nativeOpen.call(this, url, target, asPopup);
-    };
+    try {
+      if (!window.chrome || !(window.chrome instanceof Object)) {
+        Object.defineProperty(window, 'chrome', {
+          value: { app: { isInstalled: false } },
+          configurable: true,
+        });
+      } else if (!window.chrome.app) {
+        window.chrome.app = { isInstalled: false };
+      }
+    } catch {
+      // external: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/defineProperty A page can make window.chrome non-extensible or non-configurable.
+    }
   },
 });

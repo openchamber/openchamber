@@ -22,6 +22,7 @@ This folder is the UI half of the in-app browser and of agent browser control. T
 - A snapshot's numbers belong to one document and one snapshot. A later snapshot of the same frame invalidates the earlier numbers, and a frame that navigates takes its numbers with it.
 - A JavaScript dialog holds the page until answered. An action that opens one returns it, and later actions refuse until `browser.dialog` answers it.
 - Every answer from the desktop driver and from a page script is parsed at the boundary before a caller reads it.
+- Typing carries the target frame and an isolated-world expression for the field to the desktop driver, including its clear and submit keys. The driver checks focus before each input. A shell that predates those arguments still inserts the text once.
 - Dictation in an annotation goes through the app's binding in the overlay's isolated world. The page can neither start a recording nor answer in the app's place, and the overlay has no microphone without that world.
 - Only a client holding the server's grant touches a page. A refusal and a failed claim are normal outcomes for the client that lost the race.
 - An action without `tabId` runs in the calling session's tab, or in the user's shown tab when it is in the session's project. Another session's tab is never chosen for it, and acting in a background tab does not switch the user to it.

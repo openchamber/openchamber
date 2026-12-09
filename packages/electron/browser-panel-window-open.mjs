@@ -70,6 +70,30 @@ export const createBrowserPanelWindowOpen = ({ BrowserWindow, log, isBrowsingSes
     });
   };
 
+  const popupWindowOptions = (contents) => {
+    const hostWindow = contents.hostWebContents ? BrowserWindow.fromWebContents(contents.hostWebContents) : null;
+    return {
+      parent: hostWindow ?? undefined,
+      autoHideMenuBar: true,
+      webPreferences: BROWSER_PANEL_POPUP_WEB_PREFERENCES,
+    };
+  };
+
+  const openPopup = (contents, options, { url, referrer, postBody }) => {
+    const popup = new BrowserWindow(options);
+    trackPopup(contents, popup);
+    if (!postBody) loadPopupWithPanelUserAgent(popup, { url, referrer });
+    return popup.webContents;
+  };
+
+  const keepsOpener = (guest) => {
+    try {
+      return Boolean(guest?.opener);
+    } catch {
+      return false;
+    }
+  };
+
   const attach = (contents) => {
     contents.on('input-event', (_event, input) => {
       if (PRESS_EVENTS.has(input.type)) agentActions.userInput(contents);
@@ -84,25 +108,29 @@ export const createBrowserPanelWindowOpen = ({ BrowserWindow, log, isBrowsingSes
         return { action: 'deny' };
       }
       if (target === 'popup') {
-        const hostWindow = contents.hostWebContents ? BrowserWindow.fromWebContents(contents.hostWebContents) : null;
         return {
           action: 'allow',
-          overrideBrowserWindowOptions: {
-            parent: hostWindow ?? undefined,
-            autoHideMenuBar: true,
-            webPreferences: BROWSER_PANEL_POPUP_WEB_PREFERENCES,
-          },
-          createWindow: (options) => {
-            const popup = new BrowserWindow(options);
-            trackPopup(contents, popup);
-            if (!postBody) loadPopupWithPanelUserAgent(popup, { url, referrer });
-            return popup.webContents;
-          },
+          overrideBrowserWindowOptions: popupWindowOptions(contents),
+          createWindow: (options) => openPopup(contents, options, { url, referrer, postBody }),
         };
       }
       if (target === 'tab' || target === 'background-tab') {
-        openPanelTab(contents, { url, background: target === 'background-tab', referrer });
-      } else if (target === 'in-place') {
+        // external: https://www.electronjs.org/docs/latest/api/structures/window-open-handler-details HandlerDetails does not say whether the page keeps window.opener; the created page's opener does.
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: popupWindowOptions(contents),
+          createWindow: (options) => {
+            const guest = options.webContents;
+            if (keepsOpener(guest)) return openPopup(contents, options, { url, referrer, postBody: null });
+            openPanelTab(contents, { url, background: target === 'background-tab', referrer });
+            setImmediate(() => {
+              if (!guest.isDestroyed()) guest.close();
+            });
+            return guest;
+          },
+        };
+      }
+      if (target === 'in-place') {
         loadUrlInsideWebContents(contents, url, { httpReferrer: referrer });
       }
       return { action: 'deny' };

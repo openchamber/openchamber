@@ -375,9 +375,10 @@ export const createPageDriver = ({
     const value = parameters.value ?? '';
     expireAt(expiresAt);
     const focused = await evaluate(resolved.frameId, buildFocusFieldScript(resolved.target), focusedFieldSchema, resolved.name);
-    if (value) await watched('insertText', { text: value, expiresAt });
-    else await watched('press', { key: 'Delete', expiresAt });
-    if (parameters.submit) await watched('press', { key: 'Enter', expiresAt });
+    const field = { frameId: resolved.frameId, expression: buildElementExpression(resolved.target) };
+    if (value) await watched('insertText', { text: value, expiresAt, ...field });
+    else await watched('press', { key: 'Delete', expiresAt, ...field });
+    if (parameters.submit) await watched('press', { key: 'Enter', expiresAt, ...field });
     const answer = nameInto({ typed: true }, parameters.ref, resolved.frame ? null : focused.selector ?? null);
     try {
       const typed = await evaluate(resolved.frameId, buildFieldValueScript(resolved.target), fieldValueSchema, resolved.name);
