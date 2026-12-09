@@ -9,6 +9,7 @@ import type { createTrackedItemReaders } from '../tracked-items/readers.js';
 import type { SettingsDocument } from '../settings/settings-helpers.js';
 import { armQueueRemoval, cleanQueueRemovalReason, latestQueueRemovalSchema, observeQueueRemoval, queueRemovalStateSchema } from './queue-removal.js';
 import { CLEANUP_GRACE_MS, cleanupMayArchive, type ReadProviderRemote } from './worktree.js';
+import { createReadClock, UNREADABLE_EVENT_TEXT, UNREADABLE_LIMIT_MINUTES, UNREADABLE_NEXT } from './unreadable.js';
 
 const FILE_NAME = 'pr-watch.json';
 const FILE_VERSION = 1;
@@ -30,9 +31,10 @@ const EVENT_TEXT = {
   behind: 'its branch is behind the base branch',
   'queue-removed': 'it was removed from the merge queue',
   activity: 'someone commented or reviewed',
+  unreadable: UNREADABLE_EVENT_TEXT,
 };
 export type PrWatchEvent = keyof typeof EVENT_TEXT;
-const EVENTS: PrWatchEvent[] = ['merged', 'closed', 'checks-failed', 'checks-passed', 'conflict', 'behind', 'queue-removed', 'activity'];
+const EVENTS: PrWatchEvent[] = ['merged', 'closed', 'checks-failed', 'checks-passed', 'conflict', 'behind', 'queue-removed', 'activity', 'unreadable'];
 
 const sessionIdSchema = z.string().regex(/^[A-Za-z0-9_-]{4,128}$/);
 const snapshotSchema = z.object({
@@ -272,7 +274,9 @@ const buildWakeMessage = (watch: WakingWatch) => {
   const finished = watch.wake.events.some((event) => event === 'merged' || event === 'closed');
   const next = finished
     ? 'There is nothing more to wait for.'
-    : 'You are no longer watching it. Read what changed and act on it; call wait.start with source "pr" again when you need to wait for it once more.';
+    : watch.wake.events.includes('unreadable')
+      ? UNREADABLE_NEXT
+      : 'You are no longer watching it. Read what changed and act on it; call wait.start with source "pr" again when you need to wait for it once more.';
   return {
     text: `<openchamber-pull-request url="${escapeAttribute(watch.url)}" number="${number}">\nPull request #${number}: ${changes.join('; ')}.\n${next}\n</openchamber-pull-request>`,
     description: `Pull request #${number}: ${changes.join(', ')}`,
@@ -361,6 +365,7 @@ export function createPrWatchRuntime({
   const failures = new Map<string, number>();
   const enriching = new Set<Watch>();
   const appliedReadAt = new WeakMap<Watch, number>();
+  const readClock = createReadClock<Watch>(now);
 
   const watchesOf = (sessionID: string) => Array.from(watches.values()).filter((watch) => watch.sessionID === sessionID);
   const hasWake = (sessionID: string) => watchesOf(sessionID).some((watch) => watch.wake);
@@ -398,7 +403,11 @@ export function createPrWatchRuntime({
     if (!loadPromise) {
       loadPromise = readFile()
         .then((stored) => {
-          for (const watch of stored.watches) if (!watches.has(keyOf(watch))) watches.set(keyOf(watch), watch);
+          for (const watch of stored.watches) {
+            if (watches.has(keyOf(watch))) continue;
+            watches.set(keyOf(watch), watch);
+            readClock.markRead(watch);
+          }
           revision = Math.max(revision, stored.revision);
         })
         .catch((error) => {
@@ -622,10 +631,22 @@ export function createPrWatchRuntime({
         if (!read) continue;
         for (const watch of Array.from(watches.values())) {
           if (trackedItemKey(watch.item) !== key) continue;
+          readClock.markRead(watch);
           await applySnapshot(watch, read, requestedAt);
         }
       }
     })().catch((error) => console.warn('[pr-watch] could not apply a change:', failureMessage(error) ?? error));
+  };
+
+  const endUnreadable = async () => {
+    for (const watch of Array.from(watches.values())) {
+      if (!isCurrent(watch) || watch.wake || !readClock.isUnreadable(watch)) continue;
+      console.warn(`[pr-watch] pull request #${watch.item.number} could not be read for ${UNREADABLE_LIMIT_MINUTES} minutes; telling the session and ending its wait`);
+      watch.wake = { events: ['unreadable'], messageID: null, failedChecks: [], authors: [] };
+      syncInterest();
+      await commit(watch.sessionID);
+      arm(watch.sessionID, 0);
+    }
   };
 
   const watch = async ({ sessionID: rawSessionID, directory, url }: PrWatchInput): Promise<PrWatchStartResult> => {
@@ -742,6 +763,7 @@ export function createPrWatchRuntime({
         for (const entry of watches.values()) if (entry.wake) arm(entry.sessionID);
       })
       .catch((error) => console.warn('[pr-watch] failed to load watches:', failureMessage(error) ?? error));
+    readClock.start(endUnreadable);
     return () => {
       unsubscribeEvent?.();
       unsubscribeStatus?.();
@@ -750,6 +772,7 @@ export function createPrWatchRuntime({
 
   const stop = () => {
     stopped = true;
+    readClock.stop();
     unsubscribeTracked?.();
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();

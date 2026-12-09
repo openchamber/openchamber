@@ -6,6 +6,7 @@ import { changeRequestTermOfUrl, type RepositoryUrlMatcher } from '@/lib/source-
 
 export const SESSION_NOTICE_ROW_TEXT_CLASS = 'typography-meta !text-[length:var(--text-meta)] !leading-5 sm:!leading-6 tracking-normal';
 const SESSION_NOTICE_ERROR_ICON_CLASS = 'text-[var(--status-error)]';
+const SESSION_NOTICE_WARNING_ICON_CLASS = 'text-[var(--status-warning)]';
 
 const pullRequestEventLabels: Record<PullRequestNotice['events'][number], I18nKey> = {
     merged: 'chat.sessionNotice.pullRequest.merged',
@@ -16,6 +17,7 @@ const pullRequestEventLabels: Record<PullRequestNotice['events'][number], I18nKe
     behind: 'chat.sessionNotice.pullRequest.behind',
     activity: 'chat.sessionNotice.pullRequest.activity',
     'queue-removed': 'chat.sessionNotice.pullRequest.queueRemoved',
+    unreadable: 'chat.sessionNotice.pullRequest.unreadable',
 };
 
 type Line = { title: string; icon: IconName; iconClass?: string };
@@ -37,14 +39,16 @@ export function sessionNoticeLine(notice: SessionNotice, t: ReturnType<typeof us
                 if (event === 'queue-removed' && notice.queueRemovalReason) return t('chat.sessionNotice.pullRequest.queueRemovedWithReason', { reason: notice.queueRemovalReason });
                 return t(pullRequestEventLabels[event]);
             }).join(' · ');
-            return { mode: 'link', icon: 'git-pull-request', iconClass: notice.events.includes('checks-failed') ? SESSION_NOTICE_ERROR_ICON_CLASS : undefined,
+            const iconClass = notice.events.includes('checks-failed') ? SESSION_NOTICE_ERROR_ICON_CLASS
+                : notice.events.includes('unreadable') ? SESSION_NOTICE_WARNING_ICON_CLASS : undefined;
+            return { mode: 'link', icon: 'git-pull-request', iconClass,
                 title: t(changeRequestCopy('chat.sessionNotice.pullRequest.title', term), { number: notice.number }), description, url: notice.url };
         }
         case 'extension-wait':
             if (notice.timerMinutes !== undefined && notice.outcome === 'fired') {
                 return { mode: 'plain', icon: 'timer', title: t('chat.waits.timerFired', { minutes: notice.timerMinutes }) };
             }
-            return { mode: 'folded', group: 'wait', icon: 'timer', iconClass: notice.outcome === 'ended' ? 'text-[var(--status-warning)]' : undefined,
+            return { mode: 'folded', group: 'wait', icon: 'timer', iconClass: notice.outcome === 'ended' ? SESSION_NOTICE_WARNING_ICON_CLASS : undefined,
                 title: notice.scriptMinutes === undefined ? notice.subject : t('chat.waits.script', { minutes: notice.scriptMinutes }), text: notice.summary };
         case 'page-answer': {
             const title = notice.outcome === 'answered' ? t('chat.sessionNotice.pageAnswer.answered', { title: notice.title, summary: notice.summary })

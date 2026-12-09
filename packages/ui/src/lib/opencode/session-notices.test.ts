@@ -115,6 +115,12 @@ describe("readSessionNotice: shown", () => {
       }
     })
 
+    test("a wait ended because the pull request could not be read is a pull request row", () => {
+      const metadata = { source: "openchamber-pr-watch", url, events: ["unreadable"] }
+      const notice = readSessionNotice(synthetic("Pull request #7: OpenChamber could not read it for 30 minutes", metadata, text))
+      expect(notice).toMatchObject({ kind: "pull-request", number: 7, events: ["unreadable"] })
+    })
+
     test("an event this build does not know stays a plain notice", () => {
       const metadata = { source: "openchamber-pr-watch", url, events: ["reopened"] }
       expect(readSessionNotice(synthetic("Pull request #7: reopened", metadata, text))?.kind).toBe("plugin")
