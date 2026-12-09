@@ -4,6 +4,7 @@ import type { FileEditorChange, FileEditorDocument, FileSnapshotRequest, FileSna
 import type { GuestMicrophoneEndReason, MicrophoneOpenRequest, MicrophoneOpenResult } from './microphone.ts';
 import type { GuestModelPickerFeatures, GuestPickModelMessage, PickModelResult } from './model-picker.ts';
 import type { OpenCommitRequest, OpenSurfaceOptions, OpenWalkthroughRequest } from './navigation.ts';
+import type { GuestLinkItem, GuestToolItem } from './open-items.ts';
 import type { GuestSessionLinkFeatures, GuestSessionLinkMessages } from './session-links.ts';
 import type { GuestServiceRequest, GuestServiceResult } from './service-bytes.ts';
 import type { GuestRunningShellsSnapshot, GuestShellOutputRequest, GuestShellOutputResult, GuestShellStopResult, GuestShellsSubscription } from './shells.ts';
@@ -272,13 +273,7 @@ export type GuestDiffItem = {
   side?: 'additions' | 'deletions';
 };
 
-export type GuestLinkItem = {
-  kind: 'link';
-  identifier: string;
-  url?: string;
-};
-
-export type GuestItem = AttachIssueRequest | GuestMessageItem | GuestSessionItem | GuestSelectionItem | GuestFileItem | GuestDiffItem | GuestLinkItem;
+export type GuestItem = AttachIssueRequest | GuestMessageItem | GuestSessionItem | GuestSelectionItem | GuestFileItem | GuestDiffItem | GuestLinkItem | GuestToolItem;
 
 export type GuestActionItem = GuestMessageItem | GuestSessionItem | GuestSelectionItem | GuestFileItem | GuestDiffItem;
 
@@ -290,10 +285,6 @@ export const isGuestMessageItem = (item: GuestItem | null): item is GuestMessage
 
 export const isGuestSessionItem = (item: GuestItem | null): item is GuestSessionItem => (
   item !== null && item.kind === 'session'
-);
-
-export const isGuestLinkItem = (item: GuestItem | null): item is GuestLinkItem => (
-  item !== null && item.kind === 'link'
 );
 
 export const isGuestAttachItem = (item: GuestItem | null): item is AttachIssueRequest => (

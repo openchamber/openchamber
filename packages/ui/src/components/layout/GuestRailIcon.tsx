@@ -17,8 +17,12 @@ type GuestRailIconProps = {
 
 const GuestRailIcon: React.FC<GuestRailIconProps> = ({ src, className }) => {
   const resolvedSrc = useGuestIconSource(src);
-  if (!resolvedSrc) return <Icon name={FALLBACK_GUEST_ICON} className={className} />;
-  const mask = cssMaskUrl(resolvedSrc);
+  return <GuestIconMask src={resolvedSrc} className={className} />;
+};
+
+export const GuestIconMask: React.FC<{ src: string | undefined; className?: string }> = ({ src, className }) => {
+  if (!src) return <Icon name={FALLBACK_GUEST_ICON} className={className} />;
+  const mask = cssMaskUrl(src);
   return (
     <span
       aria-hidden="true"

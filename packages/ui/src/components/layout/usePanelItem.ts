@@ -41,7 +41,7 @@ export function usePanelItem({ guestId, guest, directory, surface, headless, ite
     const receipt = delivery.makeReceipt?.(document, () => {
       if (useGuestItemStore.getState().pendingItemByGuest[guestId] !== delivery) return;
       setRailItem({ item: delivery.item, owner: delivery.owner });
-      delivery.finish?.(true);
+      delivery.finish?.('delivered');
     });
     post(message, receipt ? [receipt] : undefined);
   };

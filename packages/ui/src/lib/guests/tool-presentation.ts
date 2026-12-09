@@ -1,6 +1,7 @@
 import React from 'react';
 import { z } from 'zod';
 import {
+  GUEST_ITEM_TOOL_MAX,
   GUEST_TOOL_CARD_TEMPLATE_ROOTS,
   GUEST_TOOL_CARD_URL_MAX,
   GUEST_TOOL_TEMPLATE_ROOTS,
@@ -209,14 +210,14 @@ const cardScalar = (value: TemplateValue): string | null => {
   return Number(value) === value || Boolean(value) === value ? String(value) : null;
 };
 
-const renderCardText = (template: string, output: TemplateValue): string | null => {
+const renderCardText = (template: string, output: TemplateValue, max?: number): string | null => {
   let resolved = false;
   const text = template.replace(PLACEHOLDER, (written, root: string, rest: string) => {
     if (root !== 'output') return written;
     const value = cardScalar(readPath(output, rest.slice(1)));
     if (value === null) return '';
     resolved = true;
-    return stringifyTemplateValue(value);
+    return stringifyTemplateValue(value, max);
   }).trim();
   return resolved && text !== '' ? text : null;
 };
@@ -275,6 +276,7 @@ export type GuestToolCardView = {
   status: { text: string; tone: GuestTone } | null;
   fields: { label: string; value: string }[];
   link: { label: string; url: string } | null;
+  open: { label: string; value: string } | null;
 };
 
 export type GuestToolCardResult =
@@ -298,6 +300,7 @@ const cardView = (
   }
   if (label === null && title === null && statusText === null && fields.length === 0) return null;
   const url = withLink && card.link ? renderGuestToolLinkUrl(card.link.url, { output, settings }) : null;
+  const item = card.open ? renderCardText(card.open.item, output, Number.POSITIVE_INFINITY) : null;
   return {
     label,
     title,
@@ -307,6 +310,7 @@ const cardView = (
     },
     fields,
     link: url !== null && card.link ? { label: card.link.label, url } : null,
+    open: item !== null && item.length <= GUEST_ITEM_TOOL_MAX && card.open ? { label: card.open.label, value: item } : null,
   };
 };
 

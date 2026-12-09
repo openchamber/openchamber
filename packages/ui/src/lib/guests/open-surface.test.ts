@@ -85,8 +85,17 @@ describe('openGuestSurface', () => {
       expect(await oldInstallation).toMatchObject({ ok: false, code: 'UNSUPPORTED' });
       const pending = useGuestItemStore.getState().pendingItemByGuest[guest.id];
       expect(pending).toMatchObject({ item: { kind: 'link', identifier: 'DEMO-1' }, owner: guestPanelItemOwner(guest, '/repo') });
-      pending.finish?.(true);
+      pending.finish?.('delivered');
       expect(await activeInstallation).toEqual({ ok: true });
+
+      // A newer item for the same panel replaces a waiting one: the replaced request says so, apart from a failure.
+      const replaced = openDetachedGuestSurface(request);
+      const replacing = openDetachedGuestSurface({ ...request, destination: { ...request.destination, item: { kind: 'link', identifier: 'DEMO-2' } } });
+      expect(await replaced).toMatchObject({ ok: false, superseded: true });
+      useGuestItemStore.getState().pendingItemByGuest[guest.id]?.finish?.('failed');
+      const failed = await replacing;
+      expect(failed).toMatchObject({ ok: false, code: 'HOST_UNAVAILABLE' });
+      expect(failed).not.toHaveProperty('superseded');
     } finally {
       useContextWindowStore.setState({ followedDirectory: null });
       useGuestsStore.setState(catalog);

@@ -16,10 +16,13 @@ import {
   GUEST_TOOL_OUTPUTS,
   GUEST_TOOL_TEMPLATE_MAX,
   PANEL_ID,
+  guestToolLinkSettingIds,
   guestToolPlaceholderPattern,
+  hasGuestPage,
   isGuestIcon,
   type GuestToolCard,
   type GuestToolOutput,
+  type OpenChamberContributes,
 } from './manifest.ts';
 
 export type GuestToolContribution = {
@@ -98,9 +101,13 @@ export const guestToolCardSchema = z.object({
     label: z.string().trim().min(1).max(GUEST_TOOL_NAME_MAX),
     url: cardLinkUrlSchema,
   }).strict().optional(),
+  open: z.object({
+    label: z.string().trim().min(1).max(GUEST_TOOL_NAME_MAX),
+    item: cardTemplateSchema,
+  }).strict().optional(),
 }).strict().refine(
   (card) => card.label !== undefined || card.title !== undefined || card.status !== undefined || card.fields !== undefined,
-  { message: 'needs label, title, status or fields; a link alone is not a card.' },
+  { message: 'needs label, title, status or fields; a link or an open control alone is not a card.' },
 );
 
 type ParsedToolCard = z.infer<typeof guestToolCardSchema>;
@@ -132,3 +139,26 @@ const toolSchema = z.object({
   .refine((value) => (value.output === 'card') === (value.card !== undefined), { path: ['card'], message: 'card and output "card" come together: declare both or neither.' });
 
 export const toolsSchema = z.array(toolSchema).min(1).max(GUEST_TOOLS_MAX);
+
+export const toolRuleIssues = (
+  contributes: Pick<OpenChamberContributes, 'panel' | 'tools' | 'integration'>,
+): { path: (string | number)[]; message: string }[] => {
+  const issues: { path: (string | number)[]; message: string }[] = [];
+  const settingFields = new Map((contributes.integration?.settings ?? []).map((field) => [field.id, field]));
+  contributes.tools?.forEach((tool, index) => {
+    for (const id of guestToolLinkSettingIds([tool])) {
+      const field = settingFields.get(id);
+      if (field && !field.secret) continue;
+      issues.push({
+        path: ['tools', index, 'card', 'link', 'url'],
+        message: field
+          ? `{settings.${id}} names a secret field, and a link reads only a field without "secret".`
+          : `{settings.${id}} names no contributes.integration.settings field.`,
+      });
+    }
+    if (tool.card?.open && !hasGuestPage(contributes)) {
+      issues.push({ path: ['tools', index, 'card', 'open'], message: 'opens panel.entry with the item the card shows; declare panel.entry.' });
+    }
+  });
+  return issues;
+};

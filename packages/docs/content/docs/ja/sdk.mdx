@@ -373,7 +373,8 @@ OpenCode の Code Mode が有効なとき、エージェントはツールを 1 
         { "label": "Assignee", "value": "{output.fields.assignee.displayName}" },
         { "label": "Priority", "value": "{output.fields.priority.name}" }
       ],
-      "link": { "label": "Open in Jira", "url": "{output.url}" }
+      "link": { "label": "Open in Jira", "url": "{output.url}" },
+      "open": { "label": "Open in panel", "item": "{output.key}" }
     }
   }
 ]
@@ -387,7 +388,9 @@ OpenCode の Code Mode が有効なとき、エージェントはツールを 1 
 
 リンクが開くのは `https` のアドレスだけです。`"{output.url}"` は出力にあるアドレスをそのまま使います。値を埋め込む形で、アドレスを自分で書くこともできます。たとえば `"https://tracker.example.com/browse/{output.key}"` です。この場合、各値はパーセントエンコードされるので、あなたが書いたホストやパスを変えることはできません。連携の `settings`(上記の「アカウントとネットワーク」を参照)を持つ拡張機能は、シークレットではない設定も読めます。`"https://{settings.site}/browse/{output.key}"` では、ユーザーが `acme.atlassian.net` のようなホスト名を `site` として保存しています。完全なアドレス、ポート、またはパスが入った設定ではリンクは出ません。値がない場合も同じです。
 
-`card` には 2.7.0 より新しい OpenChamber のリリースが必要です。古いリリースは拡張機能を無効なものとして拒否し、`engines.openchamber` を指定してもそれは変わりません。
+`open` は、カードが表示している項目で拡張機能を開くボタンを追加します。`ready.item`(または `onItem`)は `{ kind: "tool", tool, value }` になります。`attach` が `"dialog"` ならあなたのダイアログで、それ以外はレールのパネルで開きます。`tool` は `match` と照合された名前です。直接の呼び出しでは OpenCode が報告する名前、呼び出しが 1 回だけの Code Mode スクリプトでは、その呼び出しのドットをアンダースコアに置き換えた名前(`tasks.get` は `tasks_get`)なので、どちらも同じ `tool` になります。`value` は `item` テンプレートが解決した値です。パネルは同じリリースの SDK でビルドしてください。その SDK が項目の受け取りを OpenChamber に伝え、伝わらないと OpenChamber は項目を開けなかったと表示します。型は `isGuestToolItem` で絞り込みます。`panel.entry` が必要です。リストでは行ごとに、その行の項目を開くボタンが付きます。ボタンはパネルを開ける場所にだけ表示されるので、スマートフォンでは `panel.mobile` がある場合だけです。
+
+`card` には 2.7.0 より新しい OpenChamber のリリースが必要です。古いリリースは拡張機能を無効なものとして拒否し、`engines.openchamber` を指定してもそれは変わりません。 `card.open` には 2.9.1 より新しいリリースが必要で、古いリリースは同じように拒否します。
 
 ## プロバイダーのロゴ
 

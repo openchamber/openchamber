@@ -125,7 +125,7 @@ test('a status section without a project opens its panel under the chat, as the 
       surfaceId: 'plugin:repro', options: { item },
     } });
     await send({ channel: 'openchamber.sdk', v: 1, type: 'hello' });
-    await act(async () => { useGuestItemStore.getState().pendingItemByGuest.repro?.finish?.(false); });
+    await act(async () => { useGuestItemStore.getState().pendingItemByGuest.repro?.finish?.('failed'); });
     expect(result('reused-id')).toBeUndefined();
 
     await send({ channel: 'openchamber.sdk', v: 1, type: 'open-surface', id: 'foreign-panel', payload: {

@@ -29,7 +29,7 @@ const host = connectHost();
 | `directory` | 現在のプロジェクトディレクトリ、または `null` |
 | `session` | `{ id, title, busy }` または `null`。タイトルがなければセッション ID になります。`busy` はライブの状態です。セッションが持っていれば `model` と `agent`(OpenCode のエージェント)も含まれます。 |
 | `surface` | レールは `panel`、添付ウィンドウは `dialog`、全画面は `page`、Work Status パネルは `status`、Files のファイルエディターは `file`、チャットの UI ブロック内は `block` |
-| `item` | この画面が何のために開かれたか、または `null`。ユーザーがクリックした添付済みの項目(`attach` に渡したのと同じフィールド、`data` を含む)、または宣言したアクションから来たメッセージ(`kind: "message"`)かセッション(`kind: "session"`)。[アクション](/sdk/#アクションコマンドバッジ) を参照。 |
+| `item` | この画面が何のために開かれたか、または `null`。ユーザーがクリックした添付済みの項目(`attach` に渡したのと同じフィールド、`data` を含む)、または宣言したアクションから来たメッセージ(`kind: "message"`)かセッション(`kind: "session"`)。`contributes.links` で受け持つリンクからは `kind: "link"`、あなたのツールカードの開くボタンからは `kind: "tool"` になります。[アクション](/sdk/#アクションコマンドバッジ) を参照。 |
 | `connection` | あなたの連携の `{ connected, account }` |
 | `settings` | `integration.settings` で宣言した入力欄の値 |
 | `device` | `{ formFactor, pointer, insets, keyboard }`: `phone`、`tablet`、`desktop`、`coarse` か `fine`、px 単位の安全領域、画面キーボードが覆う px。回転やキーボードなどで変わると再送されます。古いホストでは含まれません。[スマートフォンでは](/sdk/#スマートフォンでは)を参照してください。 |

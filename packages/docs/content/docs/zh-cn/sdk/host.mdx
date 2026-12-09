@@ -29,7 +29,7 @@ const host = connectHost();
 | `directory` | 当前项目目录，或 `null` |
 | `session` | `{ id, title, busy }` 或 `null`。没有标题时回退为会话 id。`busy` 是实时状态。会话有 `model` 和 `agent`（OpenCode 的 agent）时也会出现。 |
 | `surface` | 侧栏为 `panel`，附加窗口为 `dialog`，全屏为 `page`，Work Status 面板中为 `status`，Files 中的文件编辑器为 `file`，聊天的 UI 块中为 `block` |
-| `item` | 此界面因何而打开，或 `null`：用户点击的已附加条目（与你传给 `attach` 的字段相同，包括 `data`）、来自你声明的某个操作的消息（`kind: "message"`）或会话（`kind: "session"`）。见[操作](/sdk/#操作命令和徽标)。 |
+| `item` | 此界面因何而打开，或 `null`：用户点击的已附加条目（与你传给 `attach` 的字段相同，包括 `data`）、来自你声明的某个操作的消息（`kind: "message"`）或会话（`kind: "session"`）。你用 `contributes.links` 认领的链接会给出 `kind: "link"`，你的工具卡片上的打开按钮会给出 `kind: "tool"`。见[操作](/sdk/#操作命令和徽标)。 |
 | `connection` | 你的集成的 `{ connected, account }` |
 | `settings` | 你在 `integration.settings` 中声明的字段的值 |
 | `device` | `{ formFactor, pointer, insets, keyboard }`：`phone`、`tablet` 或 `desktop`；`coarse` 或 `fine`；以 px 为单位的安全区域边距；屏幕键盘遮挡的 px。值变化时（例如旋转或键盘）会再次发送。较旧的宿主不包含它。见[在手机上](/sdk/#在手机上)。 |
