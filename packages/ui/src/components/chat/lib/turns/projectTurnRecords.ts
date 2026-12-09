@@ -233,10 +233,10 @@ export const projectTurnRecords = (
             return;
         }
         if (role === 'assistant') {
-            if (!currentTurn) return;
             if (noticeIndex >= 0) {
                 currentTurn = openTurn(messages[noticeIndex], noticeIndex);
             }
+            if (!currentTurn) return;
             currentTurn.assistantMessages.push(message);
             currentTurn.assistantMessageIds.push(message.info.id);
             currentTurn.messages.push(createTurnMessageRecord(message, index));
