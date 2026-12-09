@@ -26,6 +26,16 @@ if [ ! -f "$package/.nsh/rust/Cargo.lock" ] && [ -f "$package/nsh-rust.lock" ]; 
   cp "$package/nsh-rust.lock" "$package/.nsh/rust/Cargo.lock"
 fi
 
+# The app's translations (locales/, src/lib/i18n/catalog.generated.ts) are
+# generated from packages/ui's catalogs and not committed; they are
+# written again whenever a catalog is newer than them.
+if command -v bun >/dev/null 2>&1; then
+  (cd "$package" && bun tools/i18n/codegen.mjs --if-stale)
+elif [ ! -f "$package/locales/.generated" ]; then
+  echo "bun is needed once to generate locales/ from packages/ui (tools/i18n/codegen.mjs)" >&2
+  exit 1
+fi
+
 # NSH's own home (installed nshm, shared nshm builds, the TypeScript it
 # downloads) stays apart from a global ~/.nsh another project may use.
 export NSH_HOME="$home/home"
