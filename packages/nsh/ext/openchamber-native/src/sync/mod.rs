@@ -17,13 +17,14 @@ mod text;
 mod timing;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use nsh_core::prelude::*;
+// `std`'s clocks panic in a page; NSH's work there and are `std`'s elsewhere.
+use nsh_core::time::Instant;
 use opencode_kit::client::{Incoming, Request, Server, Write};
 use opencode_kit::model::{self, Message, SessionInfo, Transcript as KitTranscript};
 use serde_json::Value;
@@ -95,6 +96,10 @@ struct Store {
     requests: Sender<Request>,
     writes: Sender<Write>,
     transcript: Option<KitTranscript>,
+    /// The open session's steps that were mid-text when the event stream
+    /// dropped (opencode-kit's catching-up barrier): their deltas are held
+    /// back until whole text arrives. `None` while nothing is caught up.
+    gapped: Option<HashSet<String>>,
     texts: HashMap<String, Signal<SharedString>>,
     timing: Timing,
     /// A session list read is in flight; another was asked for meanwhile.
@@ -124,7 +129,7 @@ fn nanos(at: Instant) -> u64 {
 }
 
 fn now_ms() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    nsh_core::time::unix_ms() as i64
 }
 
 /// OpenCode's data through the OpenChamber server.
@@ -167,6 +172,7 @@ impl Data {
                 requests,
                 writes,
                 transcript: None,
+                gapped: None,
                 texts: HashMap::new(),
                 timing: Timing::default(),
                 listing: false,
@@ -262,6 +268,7 @@ pub(crate) fn text_signal(id: &str) -> Signal<SharedString> {
 fn open(id: String) {
     let sent = with_store(|store| {
         store.transcript = Some(KitTranscript { session: id.clone(), ..KitTranscript::default() });
+        store.gapped = None;
         store.requests.send(Request::Session(id.clone())).is_ok()
     });
     global::<TranscriptState>().set(TranscriptState { session: id, rows: Vec::new(), loaded: false });
@@ -408,10 +415,19 @@ impl Drain {
                     reread_open_session();
                 }
             }
-            Incoming::StreamDown(e) | Incoming::Unanswered(e) => global::<Status>().update(|s| {
-                s.state = "down".into();
-                s.error = e.to_string();
-            }),
+            Incoming::StreamDown(e) | Incoming::Unanswered(e) => {
+                with_store(|store| {
+                    if store.gapped.is_none()
+                        && let Some(t) = &store.transcript
+                    {
+                        store.gapped = Some(t.open_steps());
+                    }
+                });
+                global::<Status>().update(|s| {
+                    s.state = "down".into();
+                    s.error = e.to_string();
+                });
+            }
             Incoming::Failed(e) => fail(e.to_string()),
             Incoming::Messages { session, messages } => self.page(session, messages),
             Incoming::Event { ty, data } => self.event(&ty, &data),
@@ -422,7 +438,15 @@ impl Drain {
     fn page(&mut self, session: String, messages: Vec<Message>) {
         let same = with_store(|store| match store.transcript.as_mut() {
             Some(t) if t.session == session => {
-                t.merge(messages);
+                match store.gapped.as_mut() {
+                    Some(gapped) => {
+                        t.merge_caught(messages, gapped);
+                        if gapped.is_empty() {
+                            store.gapped = None;
+                        }
+                    }
+                    None => t.merge(messages),
+                }
                 true
             }
             _ => false,
@@ -435,7 +459,23 @@ impl Drain {
 
     fn event(&mut self, ty: &str, data: &Value) {
         if KitTranscript::may_apply(ty) {
-            let at = with_store(|store| store.transcript.as_mut().and_then(|t| t.apply_from(ty, data, now_ms()))).flatten();
+            let (at, reread) = with_store(|store| {
+                let Some(t) = store.transcript.as_mut() else { return (None, false) };
+                match store.gapped.as_mut() {
+                    Some(gapped) => {
+                        let applied = t.apply_caught_from(ty, data, now_ms(), gapped);
+                        if gapped.is_empty() {
+                            store.gapped = None;
+                        }
+                        applied
+                    }
+                    None => (t.apply_from(ty, data, now_ms()), false),
+                }
+            })
+            .unwrap_or((None, false));
+            if reread {
+                reread_open_session();
+            }
             if let Some(at) = at {
                 if ty == "session.text.delta" {
                     self.deltas += 1;
