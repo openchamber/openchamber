@@ -27,6 +27,7 @@ export function createRemoteHostsPolicy({
   readStoredDefaultHostId,
   isConfiguredHostUrl,
   openExternal,
+  exitApp,
   connectPrompt,
   BrowserWindow,
   showWindow,
@@ -35,7 +36,8 @@ export function createRemoteHostsPolicy({
   isPolicyBlocking = areRemoteMachinesBlocked,
   watchPolicy = watchEnterprisePolicy,
 }) {
-  const isBlocked = () => hasLocalServer() && isPolicyBlocking();
+  const isBlocked = () => isPolicyBlocking();
+  let serverUrlRefused = false;
   const isRemoteRuntime = (config) => Boolean(config?.relayHostId) || (Boolean(trimmed(config?.apiBaseUrl)) && !isLocalUrl(config.apiBaseUrl));
   const isRemoteRuntimeKey = (rawKey) => {
     const key = trimmed(rawKey);
@@ -111,6 +113,21 @@ export function createRemoteHostsPolicy({
       const connect = manager.connect.bind(manager);
       manager.connect = (id) => (isBlocked() ? Promise.reject(policyRefusal()) : connect(id));
       return manager;
+    },
+
+    serverUrlOverride: async (url) => {
+      if (!url || !isBlocked() || isLocalUrl(url)) return url;
+      if (!serverUrlRefused) {
+        serverUrlRefused = true;
+        log.warn('[remote-hosts] OPENCHAMBER_SERVER_URL points at another machine; the policy keeps OpenChamber on this computer', { url });
+        const notice = askUser({ type: 'info', title: 'Other machines are turned off', message: REMOTE_HOSTS_POLICY_MESSAGE, detail: `OPENCHAMBER_SERVER_URL points at ${url}.`, buttons: ['OK'] });
+        if (!hasLocalServer()) {
+          await notice;
+          exitApp();
+          return new Promise(() => {});
+        }
+      }
+      return '';
     },
 
     confirmConnect: async (pairing) => {

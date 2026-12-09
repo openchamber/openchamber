@@ -16,13 +16,14 @@ const fakeWindow = ({ runtimeKey = 'local', runtimeConfig = { apiBaseUrl: LOCAL 
   webContents: { getURL: () => url },
 });
 
-const setup = ({ blocked = true, windows = [], answer = 0 } = {}) => {
+const setup = ({ blocked = true, windows = [], answer = 0, localServer = true } = {}) => {
   const policy = { blocked, onChange: null };
-  const calls = { mainToLocal: 0, sshStopped: 0, drained: 0, opened: [], dialogs: [], localWindows: 0 };
+  const calls = { mainToLocal: 0, sshStopped: 0, drained: 0, opened: [], dialogs: [], localWindows: 0, exited: 0 };
   const main = fakeWindow();
   const remoteHosts = createRemoteHostsPolicy({
     localHostId: 'local',
-    hasLocalServer: () => true,
+    hasLocalServer: () => localServer,
+    exitApp: () => { calls.exited += 1; },
     isLocalUrl: (url) => String(url).startsWith(LOCAL),
     isPackagedUiUrl: (url) => url.startsWith('openchamber-ui://app/'),
     localUiUrl: () => 'openchamber-ui://app/index.html',
@@ -158,4 +159,26 @@ test('with other machines allowed nothing is refused or rewritten', () => {
   const options = { url: `${REMOTE}/`, runtimeConfig: { apiBaseUrl: REMOTE } };
   assert.equal(remoteHosts.localWindowOptions(options), options);
   assert.deepEqual(remoteHosts.effectiveHostsConfig({ hosts: [], defaultHostId: 'box' }).defaultHostId, 'box');
+});
+
+test('OPENCHAMBER_SERVER_URL to another machine opens this computer instead and says why once, while this computer itself stays allowed', async () => {
+  const { remoteHosts, calls } = setup();
+  assert.equal(await remoteHosts.serverUrlOverride(REMOTE), '');
+  assert.equal(await remoteHosts.serverUrlOverride(REMOTE), '');
+  assert.equal(calls.dialogs.length, 1);
+  assert.match(calls.dialogs[0].message, /remoteMachines/);
+  assert.equal(await remoteHosts.serverUrlOverride(`${LOCAL}/`), `${LOCAL}/`);
+  assert.equal(await remoteHosts.serverUrlOverride(''), '');
+  assert.equal(calls.exited, 0);
+  assert.equal(await setup({ blocked: false }).remoteHosts.serverUrlOverride(REMOTE), REMOTE);
+});
+
+test('without a local server to fall back to, OPENCHAMBER_SERVER_URL to another machine shows the policy and quits instead of connecting', async () => {
+  const { remoteHosts, calls } = setup({ localServer: false });
+  let settled = false;
+  void remoteHosts.serverUrlOverride(REMOTE).then(() => { settled = true; });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.dialogs.length, 1);
+  assert.equal(calls.exited, 1);
+  assert.equal(settled, false);
 });
