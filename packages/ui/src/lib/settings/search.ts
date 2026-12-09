@@ -16,6 +16,7 @@ import { CHAT_SENDING_SEARCH_ITEMS } from './search-chat-sending';
 import { SESSION_DEFAULTS_SEARCH_ITEMS } from './search-session-defaults';
 import { SIDEBAR_SESSION_SEARCH_ITEMS } from './search-sidebar-sessions';
 import { SESSION_COST_SEARCH_ITEMS, SESSION_GOAL_SEARCH_ITEMS } from './search-session-limits';
+import { CLASSIFICATION_SEARCH_ITEMS } from './search-classification';
 import { VOICE_SEARCH_ITEMS } from './search-voice';
 import { PROJECT_DATA_SEARCH_ITEMS } from './search-project-data';
 import { SKILLS_SEARCH_ITEMS } from './search-skills';
@@ -1127,14 +1128,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.providers.page.connect.title',
     keywords: ['add provider', 'connect provider', 'credentials'],
   },
-  {
-    id: 'providers.classification',
-    page: 'providers',
-    titleKey: 'settings.classification.page.title',
-    descriptionKey: 'settings.classification.page.description',
-    keywords: ['jev', 'typesafe', 'zen', 'api key', 'token', 'safety net', 'auto', 'routing', 'classification', 'promotion', 'off', 'disable', 'privacy', 'custom endpoint', 'base url', 'openai-compatible', 'system one', 'self-hosted', 'proxy', 'gemini', 'google', 'decisions'],
-    isAvailable: (ctx) => !ctx.isVSCode && ctx.routingAvailable,
-  },
+  ...CLASSIFICATION_SEARCH_ITEMS,
   {
     id: 'providers.custom',
     page: 'providers',

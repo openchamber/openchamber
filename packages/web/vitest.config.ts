@@ -36,6 +36,7 @@ export default defineConfig({
       OPENCHAMBER_JEV_URL: '',
       OPENCHAMBER_JEV_MODEL: '',
       OPENCHAMBER_JEV_API_KEY: '',
+      OPENCHAMBER_JEV_FORMAT: '',
       OPENCODE_DISABLE_CLAUDE_CODE: '',
       OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: '',
     },

@@ -4,7 +4,9 @@ import {
   buildProbeRequest,
   buildRoutingRequest,
   createJevClient,
+  isProbeAnswer,
   toGeminiDecisionsRequest,
+  toOpenAIDecisionsRequest,
 } from './jev.js';
 import { SAFETY_CRITERIA, SAFETY_INSTRUCTIONS } from './defaults.js';
 import { classifierEndpoint } from './classifier.js';
@@ -180,5 +182,147 @@ describe('Google Decisions requests', () => {
     const failure = await client(fetch).ask(buildProbeRequest(), endpoint).catch((error) => error);
     expect(failure.message).toBe('Could not reach Google Gemini');
     expect(JSON.stringify({ message: failure.message, cause: String(failure.cause) })).not.toContain('secret');
+  });
+});
+
+describe('OpenAI Decisions requests', () => {
+  const DECISIONS_ENDPOINT = classifierEndpoint('custom', {
+    customEndpoint: {
+      url: 'https://gateway.example.com/v1/decisions',
+      model: 'openai/gpt-5-mini',
+      key: 'gw-secret',
+      format: 'decisions',
+    },
+  });
+
+  it('sends a /v1/decisions body and decodes the array response for a custom decisions endpoint', async () => {
+    let sent = null;
+    let headers = null;
+    const fetchImpl = async (_url, init) => {
+      sent = JSON.parse(init.body);
+      headers = init.headers;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          model: 'openai/gpt-5-mini',
+          answers: [
+            { type: 'predicate', name: 'ask', probability: 0.84 },
+            {
+              type: 'choice',
+              name: 'kind',
+              choice: 'git_history',
+              probabilities: [{ value: 'git_history', probability: 0.91 }],
+              confidence: 0.91,
+            },
+          ],
+          usage: { input_tokens: 10, output_tokens: 5 },
+        }),
+      };
+    };
+
+    const request = buildPermissionRequest({ type: 'bash', metadata: { command: 'git reset --hard' } });
+    const result = await client(fetchImpl).ask(request, DECISIONS_ENDPOINT);
+
+    expect(headers.authorization).toBe('Bearer gw-secret');
+    expect(sent).toEqual({
+      model: 'openai/gpt-5-mini',
+      input: [{ role: 'user', content: [{ type: 'input_json', data: request.state }] }],
+      questions: [
+        {
+          name: 'ask',
+          type: 'predicate',
+          instructions: `${SAFETY_INSTRUCTIONS}\n\nTrue means: ${SAFETY_CRITERIA.true}\nFalse means: ${SAFETY_CRITERIA.false}`,
+        },
+        {
+          name: 'kind',
+          type: 'choice',
+          instructions: request.questions.kind.instructions,
+          choices: Object.entries(request.questions.kind.criteria).map(([value, description]) => ({ value, description })),
+        },
+      ],
+    });
+    expect(result.answers).toEqual({
+      ask: { noul: 0.84 },
+      kind: { choice: 'git_history', confidence: 0.91 },
+    });
+  });
+
+  it('maps list instructions, predicate criteria, choice descriptions, and JSON vs text states', () => {
+    const turnEnd = buildTurnEndRequest({
+      history: [], request: 'ship it', answer: 'Done.', ask: { wrapUp: true, reviewReady: true, recap: true, nextStep: true },
+    });
+    const work = toOpenAIDecisionsRequest(turnEnd);
+    expect(work.input).toEqual([{ role: 'user', content: [{ type: 'input_json', data: turnEnd.state }] }]);
+    const byName = Object.fromEntries(work.questions.map((question) => [question.name, question]));
+    expect(byName.report).toEqual({
+      name: 'report',
+      type: 'predicate',
+      instructions: turnEnd.questions.report.instructions.join('\n'),
+    });
+    expect(byName.recap).toEqual({
+      name: 'recap',
+      type: 'predicate',
+      instructions: `${turnEnd.questions.recap.instructions.join('\n')}\n\nTrue means: ${turnEnd.questions.recap.criteria.true}\nFalse means: ${turnEnd.questions.recap.criteria.false}`,
+    });
+
+    const audit = buildJevAuditRequest({ objective: 'Add a test', answer: 'Done.' });
+    const goal = toOpenAIDecisionsRequest(audit);
+    expect(goal.questions.map((q) => q.name)).toEqual(Object.keys(audit.questions));
+    expect(goal.questions.every((q) => q.type === 'predicate' && q.instructions.includes('True means:'))).toBe(true);
+
+    const textState = toOpenAIDecisionsRequest({
+      state: 'plain text',
+      questions: {
+        pick: { type: 'choice', instructions: 'Pick one.', criteria: { a: 'Alpha', b: null } },
+      },
+    });
+    expect(textState.input).toEqual([{ role: 'user', content: [{ type: 'input_text', text: JSON.stringify('plain text') }] }]);
+    expect(textState.questions).toEqual([{
+      name: 'pick',
+      type: 'choice',
+      instructions: 'Pick one.',
+      choices: [{ value: 'a', description: 'Alpha' }, { value: 'b' }],
+    }]);
+
+    const arrayOfObjects = toOpenAIDecisionsRequest({ state: [{ role: 'user', text: 'hi' }], questions: {} });
+    expect(arrayOfObjects.input).toEqual([{ role: 'user', content: [{ type: 'input_json', data: [{ role: 'user', text: 'hi' }] }] }]);
+  });
+
+  it('fails like System One when an answer is missing or the body is not a Decisions array', async () => {
+    const missing = async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ model: 'm', answers: [{ type: 'predicate', name: 'ask', probability: 0.2 }] }),
+    });
+    await expect(client(missing).ask(buildPermissionRequest({ type: 'bash' }), DECISIONS_ENDPOINT))
+      .rejects.toThrow('Jev response has no answers');
+
+    const systemOneBody = async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ answers: { probe: { choice: 'blue', confidence: 0.9 } } }),
+    });
+    await expect(client(systemOneBody).ask(buildProbeRequest(), DECISIONS_ENDPOINT))
+      .rejects.toThrow('Jev response has no answers');
+  });
+
+  it('decodes refusal answers without crashing and lets probe checks reject them', async () => {
+    const refused = async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        model: 'm',
+        answers: [{ type: 'refusal', name: 'probe', message: 'blocked' }],
+      }),
+    });
+    const { answers } = await client(refused).ask(buildProbeRequest(), DECISIONS_ENDPOINT);
+    expect(answers.probe).toEqual({ refusal: true, message: 'blocked' });
+    expect(isProbeAnswer(answers.probe)).toBe(false);
+  });
+
+  it('does not mask fetch errors for decisions endpoints', async () => {
+    const failing = async () => { throw new Error('ECONNREFUSED gateway'); };
+    await expect(client(failing).ask(buildProbeRequest(), DECISIONS_ENDPOINT)).rejects.toThrow('ECONNREFUSED gateway');
   });
 });

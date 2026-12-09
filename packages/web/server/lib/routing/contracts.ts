@@ -23,6 +23,7 @@ export interface CustomEndpointInput {
   url: JsonValue | undefined;
   model: JsonValue | undefined;
   key?: JsonValue | undefined;
+  format?: JsonValue | undefined;
 }
 
 export interface AutoSelectionInput extends SessionScope {
@@ -110,7 +111,7 @@ export interface RoutingRuntimeOptions {
   now?: () => number;
 }
 
-export interface PublicCustomEndpoint extends Pick<CustomEndpoint, 'url' | 'model'> {
+export interface PublicCustomEndpoint extends Pick<CustomEndpoint, 'url' | 'model' | 'format'> {
   keyPresent: boolean;
   pinned: boolean;
 }

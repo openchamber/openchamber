@@ -171,4 +171,18 @@ describe('routing store', () => {
     await fs.writeFile(path.join(dir, 'classifier-endpoint.json'), JSON.stringify({ version: 1, endpoint: { url: 'file:///etc/hosts', model: 'jev-latest' } }));
     expect(await store.readCustomEndpoint()).toBeNull();
   });
+
+  it('round-trips a custom endpoint with format decisions and rejects unknown formats on read', async () => {
+    const dir = await tempDir();
+    const store = createRoutingStore({ dataDir: dir });
+    const endpoint = { url: 'https://gateway.example.com/v1/decisions', model: 'openai/gpt-5-mini', format: 'decisions' };
+    await store.writeCustomEndpoint(endpoint);
+    expect(await store.readCustomEndpoint()).toEqual(endpoint);
+
+    await fs.writeFile(path.join(dir, 'classifier-endpoint.json'), JSON.stringify({
+      version: 1,
+      endpoint: { url: 'https://gateway.example.com/v1/systemone', model: 'jev-latest', format: 'systemone' },
+    }));
+    expect(await store.readCustomEndpoint()).toBeNull();
+  });
 });

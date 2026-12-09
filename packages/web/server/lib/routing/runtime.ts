@@ -97,6 +97,7 @@ const customEndpointInputSchema = z.object({
   url: z.string().trim().min(1).max(2000),
   model: z.string().trim().min(1).max(200),
   key: z.string().trim().max(4000).nullable().optional(),
+  format: z.literal('decisions').nullable().optional(),
 });
 
 const toModelRef = (model: RoutingModel, variant: string | null) => {
@@ -194,9 +195,17 @@ export function createRoutingRuntime({
     };
   };
 
-  const describeCustomEndpoint = (endpoint: CustomEndpoint | null, pinned: boolean): PublicCustomEndpoint | null => (endpoint
-    ? { url: endpoint.url, model: endpoint.model, keyPresent: Boolean(endpoint.key), pinned }
-    : null);
+  const describeCustomEndpoint = (endpoint: CustomEndpoint | null, pinned: boolean): PublicCustomEndpoint | null => {
+    if (!endpoint) return null;
+    const described: PublicCustomEndpoint = {
+      url: endpoint.url,
+      model: endpoint.model,
+      keyPresent: Boolean(endpoint.key),
+      pinned,
+    };
+    if (endpoint.format) described.format = endpoint.format;
+    return described;
+  };
 
   const pinnedEndpointError = () => Object.assign(
     new Error('The custom endpoint is set by your administrator and cannot be changed here'),
@@ -542,18 +551,28 @@ export function createRoutingRuntime({
     return publishUpdated();
   };
 
+  const parseCustomEndpointInput = (input: CustomEndpointInput) => {
+    const parsed = customEndpointInputSchema.safeParse(input);
+    if (!parsed.success) {
+      const message = parsed.error.issues[0]?.path[0] === 'format'
+        ? 'Unknown endpoint format'
+        : 'A URL and a model are required';
+      throw Object.assign(new Error(message), { status: 400 });
+    }
+    return parsed.data;
+  };
+
   const setCustomEndpoint = async (input: CustomEndpointInput) => {
     if (readPinnedEndpoint()) throw pinnedEndpointError();
     if (enterpriseMode()) throw Object.assign(new Error(ENTERPRISE_MODE_ERROR), { status: 403 });
-    const parsed = customEndpointInputSchema.safeParse(input);
-    if (!parsed.success) throw Object.assign(new Error('A URL and a model are required'), { status: 400 });
-    const { model, key } = parsed.data;
-    const url = parseCustomEndpointUrl(parsed.data.url);
+    const { url: rawUrl, model, key, format } = parseCustomEndpointInput(input);
+    const url = parseCustomEndpointUrl(rawUrl);
     const keepKey = key === undefined || key === '';
     const previous = keepKey ? await store.readCustomEndpoint() : null;
     const savedKey = previous?.url === url ? previous.key : key;
     const endpoint: CustomEndpoint = { url, model };
     if (savedKey) endpoint.key = savedKey;
+    if (format) endpoint.format = format;
     await store.writeCustomEndpoint(endpoint);
     if (key !== null) await store.writeClassifierSource('custom');
     return publishUpdated();
@@ -571,13 +590,13 @@ export function createRoutingRuntime({
     if (draft !== undefined) {
       if (readPinnedEndpoint()) throw pinnedEndpointError();
       if (enterpriseMode()) throw Object.assign(new Error(ENTERPRISE_MODE_ERROR), { status: 403 });
-      const parsed = customEndpointInputSchema.safeParse(draft);
-      if (!parsed.success) throw Object.assign(new Error('A URL and a model are required'), { status: 400 });
+      const parsed = parseCustomEndpointInput(draft);
       source = 'custom';
-      const customEndpoint: CustomEndpoint = { url: parseCustomEndpointUrl(parsed.data.url), model: parsed.data.model };
-      const previous = parsed.data.key === null || parsed.data.key ? null : await store.readCustomEndpoint();
-      const key = parsed.data.key || (previous?.url === customEndpoint.url ? previous.key : undefined);
+      const customEndpoint: CustomEndpoint = { url: parseCustomEndpointUrl(parsed.url), model: parsed.model };
+      const previous = parsed.key === null || parsed.key ? null : await store.readCustomEndpoint();
+      const key = parsed.key || (previous?.url === customEndpoint.url ? previous.key : undefined);
       if (key) customEndpoint.key = key;
+      if (parsed.format) customEndpoint.format = parsed.format;
       endpoint = classifierEndpoint('custom', {
         customEndpoint,
       });

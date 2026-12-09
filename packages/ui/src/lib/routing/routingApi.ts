@@ -30,7 +30,17 @@ const jevSourceSchema = z.enum(['typesafe', 'zen-free']);
 
 const classifierSourceSchema = z.enum(['off', 'zen-promo', 'zen-key', 'openrouter', 'vercel', 'gemini', 'typesafe', 'custom']);
 
-const customEndpointSchema = z.object({ url: z.string().min(1), urlRedacted: z.boolean().optional(), model: z.string().min(1), keyPresent: z.boolean(), pinned: z.boolean().default(false) });
+const customEndpointFormatSchema = z.enum(['systemone', 'decisions']);
+export type CustomEndpointFormat = z.infer<typeof customEndpointFormatSchema>;
+
+const customEndpointSchema = z.object({
+  url: z.string().min(1),
+  urlRedacted: z.boolean().optional(),
+  model: z.string().min(1),
+  keyPresent: z.boolean(),
+  pinned: z.boolean().default(false),
+  format: customEndpointFormatSchema.catch('systemone'),
+});
 
 const knownSourceOrNullSchema = classifierSourceSchema.nullable().catch(null);
 
@@ -68,6 +78,7 @@ export interface CustomEndpointInput {
   url: string;
   model: string;
   key?: string | null;
+  format?: 'decisions';
 }
 
 export const ROUTING_UNAVAILABLE: RoutingState = {

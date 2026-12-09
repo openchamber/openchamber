@@ -75,13 +75,14 @@ Salvar uma chave também a seleciona. A chave fica no servidor do OpenChamber, e
 
 ### Endpoint personalizado
 
-Qualquer serviço que fale a API System One da TypeSafe: um gateway auto-hospedado, um proxy da empresa ou um provedor que não aparece aqui.
+Qualquer serviço que fale a API System One da TypeSafe ou o formato da Decisions API: um gateway auto-hospedado, um proxy da empresa ou um provedor que não aparece aqui. O formato Decisions segue a API `/v1/decisions` servida pela OpenAI e pelo Vercel AI Gateway, então gateways da empresa que fazem proxy para eles também funcionam.
 
-1. Em **Endpoint personalizado**, preencha a **URL do endpoint** e o **Modelo** (por exemplo, `jev-latest`).
-2. Adicione uma **Chave de API** se o serviço precisar. Ela é enviada como token `Bearer`.
-3. Clique em **Salvar**.
+1. Em **Endpoint personalizado**, escolha o **Formato da API** do serviço: **System One** ou **Decisions**.
+2. Preencha a **URL do endpoint** e o **Modelo** (por exemplo, `jev-latest`).
+3. Adicione uma **Chave de API** se o serviço precisar. Ela é enviada como token `Bearer`.
+4. Clique em **Salvar**.
 
-Cole o endereço completo em que o serviço responde, como `https://api.typesafe.ai/v1/systemone` ou `https://proxy.company.internal/v1/decision` num proxy da empresa. O OpenChamber chama exatamente o que você colou e não acrescenta nada ao caminho. Só `http` e `https` funcionam, e a chave vai no campo próprio dela, nunca na URL.
+Cole o endereço completo em que o serviço responde, como `https://api.typesafe.ai/v1/systemone` para System One, `https://gateway.example.com/v1/decisions` para Decisions ou `https://proxy.company.internal/v1/decision` num proxy da empresa. O OpenChamber chama exatamente o que você colou e não acrescenta nada ao caminho. Só `http` e `https` funcionam, e a chave vai no campo próprio dela, nunca na URL.
 
 Salvar também seleciona o endpoint. Assim como a chave da TypeSafe, o endpoint e a chave dele ficam no servidor do OpenChamber, em um arquivo próprio, e a chave nunca é enviada ao navegador.
 
@@ -91,6 +92,7 @@ Um servidor também pode receber o endpoint pelo ambiente, o que ajuda quando vo
 OPENCHAMBER_JEV_URL=https://jev.example.com/v1/systemone
 OPENCHAMBER_JEV_MODEL=jev-latest        # opcional, este é o padrão
 OPENCHAMBER_JEV_API_KEY=...             # opcional
+# OPENCHAMBER_JEV_FORMAT=decisions      # opcional, descomente para um endpoint /v1/decisions
 ```
 
 Nos notebooks que você gerencia, coloque o mesmo endpoint em `jev` no [arquivo de política](/pt-br/security/) da máquina. Ele tem prioridade sobre o ambiente.
