@@ -1,5 +1,5 @@
 import type { Message } from "@/lib/opencode/model"
-import { isPendingInboxMessage } from "./optimistic"
+import { isAwaitingDelivery } from "./optimistic"
 
 export const findMessageIndex = (messages: readonly Message[], messageID: string): number => (
   messages.findIndex((message) => message.id === messageID)
@@ -40,14 +40,14 @@ export const insertMessageInEventOrder = <T extends Message>(messages: T[], mess
     }
   }
   let index = prompt < 0 ? messages.length : prompt
-  if (prompt < 0 && !isPendingInboxMessage(message)) while (index > 0 && isPendingInboxMessage(messages[index - 1])) index -= 1
+  if (prompt < 0 && !isAwaitingDelivery(message)) while (index > 0 && isAwaitingDelivery(messages[index - 1])) index -= 1
   messages.splice(index, 0, message)
   return index
 }
 
 export const insertMessageAboveWaiting = <T extends Message>(messages: T[], message: T): void => {
   let index = messages.length
-  while (index > 0 && isPendingInboxMessage(messages[index - 1])) index -= 1
+  while (index > 0 && isAwaitingDelivery(messages[index - 1])) index -= 1
   messages.splice(index, 0, message)
 }
 
