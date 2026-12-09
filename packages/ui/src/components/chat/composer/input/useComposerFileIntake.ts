@@ -343,6 +343,6 @@ export function useComposerFileIntake({
     }, [attachFilesWithCitationNow, offerDocumentChoice, trackAttachWork]);
 
     return {
-        attachFilesWithCitation, attachSharedFiles, insertCitationAtSelection,
+        attachFilesWithCitation, attachSharedFiles, insertCitationAtSelection, trackAttachWork,
     };
 }
