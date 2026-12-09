@@ -2874,6 +2874,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.chatInput.draftPicker.searchBranches": "Buscar ramas...",
   "chat.chatInput.draftPicker.noProjectsFound": "No se encontraron proyectos.",
   "chat.chatInput.draftPicker.addProject": "Añadir proyecto…",
+  "chat.chatInput.draftPicker.noBranchesFound": "No se encontraron ramas ni worktrees.",
   "chat.chatInput.worktrees": "Worktrees",
   "chat.chatInput.worktreeQuick": "Worktree rápido",
   "chat.chatInput.worktreeCustom": "Nuevo worktree…",

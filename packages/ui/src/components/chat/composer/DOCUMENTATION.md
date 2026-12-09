@@ -1767,9 +1767,20 @@ command can leave the queue untouched and delivery can take only part of it.
   the popup opens upward with the search field at its bottom, next to the
   trigger, and the results above it. The side is chosen once per open
   (`usePopupSideOnOpen`, `components/ui/popup-side.ts`) and never flips while
-  open. The worktree picker remains a Select and follows the same rule, with
-  its items in the same order either way; mobile keeps its bottom sheets.
-  Both end with the two ways to make a worktree: **Quick worktree**
+  open. The desktop branch/worktree picker (`ui/DraftBranchPicker.tsx`) is the
+  same searchable popup: it ranks the project root, worktrees and isolated
+  spaces (or, with another machine selected, that machine's root and
+  worktrees) with `rankByQuery` over their labels, and keeps the query and the
+  active row transient: its panel mounts with the popup, so every opening,
+  the trigger or the `open_draft_worktree_picker` shortcut, starts with an
+  empty query and the selected directory as the active row. The results scroll
+  as one list and mount only the rows in view (`useVirtualRows`); the arrow
+  keys and Ctrl+N/P move through every result and scroll the active one into
+  view, and Enter picks the active result.
+  Quick worktree, New worktree… and New space sit outside the listbox, so they
+  stay reachable while filtering and Enter on them runs the action instead of
+  selecting the active row. Mobile keeps its bottom sheets.
+  Both offer the two ways to make a worktree: **Quick worktree**
   (`createWorktreeDraft`, auto-named, at once) and **New worktree…**, which
   opens `NewWorktreeDialog` for the draft's own project. `ChatInput` hosts
   that dialog, like the isolated-space one, because Timeline has no project

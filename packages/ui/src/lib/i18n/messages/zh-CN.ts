@@ -2884,6 +2884,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.draftPicker.searchBranches': '搜索分支...',
   'chat.chatInput.draftPicker.noProjectsFound': '未找到项目。',
   'chat.chatInput.draftPicker.addProject': '添加项目…',
+  'chat.chatInput.draftPicker.noBranchesFound': '未找到分支或工作树。',
   'chat.chatInput.worktrees': '工作树',
   'chat.chatInput.worktreeQuick': '快速工作树',
   'chat.chatInput.worktreeCustom': '新建工作树…',

@@ -8,9 +8,10 @@ type VirtualRowsOptions = {
     rowHeight: number;
     itemKey?: (index: number) => string | number;
     overscan?: number;
+    initialOffset?: number;
 };
 
-export function useVirtualRows({ count, rowHeight, itemKey, overscan = 6 }: VirtualRowsOptions) {
+export function useVirtualRows({ count, rowHeight, itemKey, overscan = 6, initialOffset }: VirtualRowsOptions) {
     const listRef = React.useRef<HTMLDivElement | null>(null);
     const [scrollElement, setScrollElement] = React.useState<HTMLDivElement | null>(null);
     React.useLayoutEffect(() => { setScrollElement(listRef.current); }, []);
@@ -23,6 +24,7 @@ export function useVirtualRows({ count, rowHeight, itemKey, overscan = 6 }: Virt
         getItemKey: itemKey,
         initialRect: { width: 0, height: rowHeight * 6 },
         overscan,
+        initialOffset,
     });
     const measureElement = React.useCallback((element: HTMLDivElement | null) => {
         if (element) virtualizer.measureElement(element);
