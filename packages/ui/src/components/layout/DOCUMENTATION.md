@@ -86,6 +86,9 @@ new-session draft decline it.
   rather than ending in an ellipsis, which read as clutter next to the state
   mark. Only the wrapper clips the title. Its mask has vertical room for the
   letter tails, offset by a negative margin so the title stays centered.
+- The tabs sit in one content element inside the scroller that clips to their
+  width. A dragged tab's translate would otherwise widen the scroll range, and
+  the strip's edge auto-scroll would keep moving the bar into empty space.
 - The running or unread mark sits at the tab's end and takes room only while
   shown. The project icon sits at the start; on hover or keyboard focus the
   close button takes its slot, so the tab reserves no room for a control.
@@ -457,6 +460,15 @@ window at the start and after scrolling, next to a clipped tab too. A strip that
 drag through the header. Tab controls keep their no-drag class for the header's
 gesture handler; open dialogs and menus turn the gap regions off like the
 header's.
+
+### Why the tab strip clips its content and not only its viewport
+
+A dragged tab is translated inside the scroller, and that translate counts
+toward the scroller's scrollable overflow. Edge auto-scroll then chased it:
+scrolling moved the tab further under the pointer, the tab's larger translate
+extended the range again, and the bar slid away indefinitely before snapping
+back on release. The tabs sit in one content element that clips to their own
+width, so the scroll range stays at the last tab and auto-scroll stops there.
 
 ### Why the lead mark sits before the title and not at the tab's end
 
