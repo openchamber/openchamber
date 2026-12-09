@@ -41,9 +41,6 @@ import { runGuestAction } from '@/lib/guests/run-action';
 import { rangeToMarkdown, trimSelectionValue, wrapMarkdownSelectionForChat } from './selectionMarkdown';
 import { resolveShadowSelectionRange } from './shadowSelection';
 import { registerActiveSelectionToolbar } from '@/lib/addSelectionToChat';
-import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { formatShortcutForDisplay, getEffectiveShortcutCombo } from '@/lib/shortcuts';
 import { frameRectInApp, onFrameSelection } from './frameSelection';
 import { answerRootOfSelection, ownsSelection } from './selectionOwner';
 import { captureChatQuoteAnchor, findChatQuoteRoots, type ChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
@@ -121,7 +118,6 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
   const setPendingInputText = useInputStore((state) => state.setPendingInputText);
   const requestBtwComposer = useInputStore((state) => state.requestBtwComposer);
   const isMobile = useUIStore((state) => state.isMobile);
-  const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
   const projects = useProjectsStore((state) => state.projects);
   const availableWorktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
   const effectiveDirectory = useEffectiveDirectory();
@@ -491,11 +487,6 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     });
   }, [commentModeRef, containerRef, frameSelections, hideMenu, isCommentProtected, readingKey, showMenu]);
 
-  const handleAddToChat = React.useCallback(() => {
-    if (!selectedTextMarkdown) return;
-    addMarkdownToChat(selectedTextMarkdown);
-  }, [addMarkdownToChat, selectedTextMarkdown]);
-
   const handleAskOpenChamber = React.useCallback(() => {
     if (!currentSessionId || !selectedTextMarkdown) return;
     requestBtwComposer({
@@ -758,7 +749,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
         }}
       >
         <div className="flex flex-col gap-2">
-          <div className={cn('gap-2', canReadAloud ? 'flex' : 'grid grid-cols-2')}>
+          <div className="flex gap-2">
             <button
               onClick={handleOpenMobileComment}
               className={cn(
@@ -774,27 +765,6 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
               <Icon name="chat-1" className="h-5 w-5 flex-shrink-0" />
               <span className="whitespace-normal hyphens-auto">{t('chat.textSelection.actions.comment')}</span>
             </button>
-
-            <Tooltip>
-            <TooltipTrigger asChild>
-            <button
-              onClick={handleAddToChat}
-              className={cn(
-                'flex flex-[1_0_auto] items-center gap-2 rounded-xl px-3 py-2.5 text-start',
-                'text-sm font-medium leading-tight',
-                'bg-[var(--primary-base)] text-[var(--primary-foreground)]',
-                'active:opacity-80',
-                'transition-opacity duration-150'
-              )}
-              aria-label={t('chat.textSelection.title.addToCurrentChat')}
-              type="button"
-            >
-              <Icon name="add" className="h-5 w-5 flex-shrink-0" />
-              <span className="whitespace-normal hyphens-auto">{t('chat.textSelection.actions.addToInput')}</span>
-            </button>
-            </TooltipTrigger>
-            <TooltipContent side="top" sideOffset={6}><TooltipLabelWithShortcut label={t('chat.textSelection.title.addToCurrentChat')} shortcut={formatShortcutForDisplay(getEffectiveShortcutCombo('add_selection_to_chat', shortcutOverrides), '')} /></TooltipContent>
-            </Tooltip>
 
             {canReadAloud ? (
               <button
