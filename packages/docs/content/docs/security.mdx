@@ -131,7 +131,7 @@ Settings then shows the option as turned off by the administrator, and quitting 
 
 ### Limit what agents do without asking
 
-The permission mode of a session decides which OpenCode `ask` rules still ask: Ask keeps all of them, Safety lets the safety net answer some, and Accept everything allows everything except a `deny`. Workflows can also start without approval. To keep your OpenCode `ask` rules in force, set these in the policy file. This works with or without enterprise mode.
+The permission mode of a session decides which OpenCode `ask` rules still ask: Ask every time keeps all of them, Safety net lets Jev answer some, and Accept everything allows everything except a `deny`. Workflows can also start without approval. To keep your OpenCode `ask` rules in force, set these in the policy file. This works with or without enterprise mode.
 
 ```json
 {
@@ -145,7 +145,7 @@ The permission mode of a session decides which OpenCode `ask` rules still ask: A
 }
 ```
 
-- `permissionModes` lists the modes a session may use: `ask`, `safety`, `auto`. Ask is always allowed. A session already set to another mode runs as Ask, and the mode picker offers only the listed modes.
+- `permissionModes` lists the modes a session may use: `ask`, `safety`, `auto`. Ask every time is always allowed. A session already set to another mode runs as Ask every time, and the mode picker offers only the listed modes.
 - `permissionDefaultMode` is the mode every new session starts in, whatever Settings says. It has to be one of `permissionModes`.
 - `workflows.enabled: false` turns the workflow tool off. With `true` or without it, people decide in Settings.
 - `workflows.autoApprove` decides when an agent's workflow starts without approval: `never`, `leads` (only from a lead session) or `always`. Without it, people decide in Settings.

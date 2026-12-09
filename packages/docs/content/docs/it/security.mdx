@@ -131,7 +131,7 @@ Le Impostazioni mostrano allora l'opzione come disattivata dall'amministratore, 
 
 ### Limita ciò che gli agenti fanno senza chiedere
 
-La modalità dei permessi di una sessione decide quali regole `ask` di OpenCode continuano a chiedere: Chiedi le mantiene tutte, Rete di sicurezza lascia che la rete di sicurezza risponda ad alcune, e Accetta tutto consente tutto tranne un `deny`. Anche i workflow possono partire senza approvazione. Per mantenere in vigore le tue regole `ask` di OpenCode, imposta queste chiavi nel file di policy. Funziona con o senza modalità enterprise.
+La modalità dei permessi di una sessione decide quali regole `ask` di OpenCode continuano a chiedere: Chiedi ogni volta le mantiene tutte, Rete di sicurezza lascia che Jev risponda ad alcune, e Accetta tutto consente tutto tranne un `deny`. Anche i workflow possono partire senza approvazione. Per mantenere in vigore le tue regole `ask` di OpenCode, imposta queste chiavi nel file di policy. Funziona con o senza modalità enterprise.
 
 ```json
 {
@@ -145,7 +145,7 @@ La modalità dei permessi di una sessione decide quali regole `ask` di OpenCode 
 }
 ```
 
-- `permissionModes` elenca le modalità che una sessione può usare: `ask`, `safety`, `auto`. Chiedi è sempre consentita. Una sessione già impostata su un'altra modalità gira come Chiedi, e il selettore della modalità offre solo quelle elencate.
+- `permissionModes` elenca le modalità che una sessione può usare: `ask`, `safety`, `auto`. Chiedi ogni volta è sempre consentita. Una sessione già impostata su un'altra modalità gira come Chiedi ogni volta, e il selettore della modalità offre solo quelle elencate.
 - `permissionDefaultMode` è la modalità con cui parte ogni nuova sessione, qualunque cosa dicano le Impostazioni. Deve essere una di `permissionModes`.
 - `workflows.enabled: false` disattiva lo strumento dei workflow. Con `true` o senza la chiave, decidono le persone nelle Impostazioni.
 - `workflows.autoApprove` decide quando il workflow di un agente parte senza approvazione: `never`, `leads` (solo da una sessione lead) o `always`. Senza la chiave, decidono le persone nelle Impostazioni.
