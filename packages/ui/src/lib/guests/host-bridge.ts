@@ -48,7 +48,9 @@ import {
   type SessionSnapshot,
   type StartSessionResult,
   type ToastRequest,
+  type GuestTrackerRequest,
 } from '@openchamber/sdk';
+import { guestTrackerEnvelopeSchema, guestTrackerRequestSchema, guestTrackerResultSchema } from '@openchamber/sdk/schemas';
 
 import type { GuestFileProxyResult, GuestFileRequest } from '@/lib/guests/files';
 import type { GuestGenerateProxyResult } from '@/lib/guests/generate';
@@ -57,6 +59,7 @@ import type { GuestOpenSurfaceResult } from '@/lib/guests/open-surface';
 import type { GuestOpenWalkthroughResult } from '@/lib/guests/open-walkthrough';
 import type { GuestRequestProxyResult } from '@/lib/guests/oauth';
 import type { GuestServiceProxyResult } from '@/lib/guests/service';
+import type { GuestTrackerProxyResult } from '@/lib/guests/tracker-reads';
 
 import { isContextPanelMode, type ContextPanelMode } from '@/lib/surfaces/modes';
 
@@ -106,6 +109,7 @@ type HostBridgeEffects = {
     | { ok: true; result: { status: import('@openchamber/sdk').ServiceStatus } }
     | { ok: false; code: HostRequestErrorCode; message: string }
   >;
+  trackerRead: (request: GuestTrackerRequest) => Promise<GuestTrackerProxyResult>;
   file: (request: GuestFileRequest) => Promise<GuestFileProxyResult>;
   generate: (request: GenerateRequest) => Promise<GuestGenerateProxyResult>;
   setBadge: (count: number | null) => void;
@@ -270,6 +274,11 @@ const errorResult = (id: string, error: string, code: HostRequestErrorCode = 'HO
   code,
 });
 
+export const refuseTrackerMessage = (data: unknown): HostMessage | null => {
+  const parsed = guestTrackerEnvelopeSchema.safeParse(data);
+  return parsed.success ? errorResult(parsed.data.id, 'Invalid tracker request.') : null;
+};
+
 const fileResult = (id: string, result: GuestFileProxyResult): HostMessage => (
   result.ok ? okResult(id, result.result) : errorResult(id, result.message, result.code)
 );
@@ -432,6 +441,15 @@ export const answerGuestMessage = async (
         return errorResult(message.id, result.message, result.code);
       }
       return okResult(message.id, result.result);
+    }
+    case 'tracker': {
+      const request = guestTrackerRequestSchema.safeParse(message.payload);
+      if (!request.success) return errorResult(message.id, 'Invalid tracker request.');
+      const result = await effects.trackerRead(request.data);
+      if (!result.ok) return errorResult(message.id, result.message, result.code);
+      const parsed = guestTrackerResultSchema.safeParse(result.result);
+      if (!parsed.success || parsed.data.op !== request.data.op) return errorResult(message.id, 'Host returned invalid tracker data.');
+      return okResult(message.id, parsed.data);
     }
     case 'file-read':
       return fileResult(message.id, await effects.file({ op: 'read', path: message.payload.path }));
