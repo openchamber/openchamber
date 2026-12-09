@@ -58,6 +58,8 @@ const readBody = (incoming) => new Promise((resolveBody, reject) => {
 })
 
 export const serve = async ({ max, idleMinutes, chrome }) => {
+  // A ticket the queue's wrapper claimed would be held for the daemon's whole life; the stand takes its own, briefly.
+  delete process.env.OPENCHAMBER_HEAVY_RUN_TICKET
   const files = paths()
   mkdirSync(files.home, { recursive: true, mode: 0o700 })
   await prepareStandTools()
@@ -72,6 +74,13 @@ export const serve = async ({ max, idleMinutes, chrome }) => {
   let pool = null
   let browser = null
   let releaseSlot = () => undefined
+  // A heavy-run slot only for the stand's heavy moments: the cold start with
+  // Vite's warm-up, and starting a namespace. A warm stand reading holds none,
+  // so it never keeps the machine's queue waiting while it idles.
+  const heavy = async (label, run) => {
+    const release = await acquireSlot({ log, label })
+    try { return await run() } finally { release() }
+  }
   let control = null
   const inflight = new Map()
   let stopping = null
@@ -213,7 +222,7 @@ export const serve = async ({ max, idleMinutes, chrome }) => {
     releaseSlot = await acquireSlot({ log, label: "Reference stand" })
     state.state = "starting"
     writeState(state)
-    pool = createPool({ max, idleMs: idleMinutes * 60_000, logsDir: files.logs, log })
+    pool = createPool({ max, idleMs: idleMinutes * 60_000, logsDir: files.logs, log, heavy })
     const first = await pool.startFirst()
     browser = await startBrowser({ chrome, onSpawn: first.stand.trackProcess })
     // Vite compiles the chat, Changes and Files on first load; nobody's first read should wait for it.
@@ -225,6 +234,8 @@ export const serve = async ({ max, idleMinutes, chrome }) => {
       await page.dispose()
       pool.release(first)
     }
+    releaseSlot()
+    releaseSlot = () => undefined
     Object.assign(state, { state: "ready", readyAt: new Date().toISOString(), readySeconds: Math.round((Date.now() - startedAt) / 1000), uiUrl: first.stand.uiUrl })
     writeState(state)
     log(`ready after ${state.readySeconds}s; ns1 at ${first.stand.uiUrl}`)

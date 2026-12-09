@@ -27,7 +27,7 @@ node scripts/reference/ref.mjs status   # state, namespaces, reads in progress, 
 node scripts/reference/ref.mjs down
 ```
 
-`up` is safe to call when the stand is up or starting: it reports it and waits for it. The stand takes a slot in the machine's heavy-run queue (`packages/web/server/lib/heavy-runs`) under the label "Reference stand" and holds it while it runs; `up` waits behind whatever holds the queue. An agent under the queue's own wrapper runs `ref.mjs serve` in the foreground with `claim`, which reuses the claimed slot.
+`up` is safe to call when the stand is up or starting: it reports it and waits for it. The stand takes a slot in the machine's heavy-run queue (`packages/web/server/lib/heavy-runs`) only for its heavy moments: the cold start with Vite's warm-up ("Reference stand", released once it is ready) and starting another namespace ("Reference stand: namespace N", released once it answers). Reads on a warm stand and cache reads take none, so an idle stand never keeps the queue waiting; `up` waits behind whatever holds the queue at start. Start it with `up`, not under the queue's `claim` wrapper: a claimed ticket lives as long as the wrapped command, which for the stand is its whole life, and `serve` ignores it.
 
 Targets:
 
@@ -44,7 +44,7 @@ Crop selectors pick in the read's tree, so a crop of a cached read needs no stan
 
 - `ref.mjs` is the command; it imports only what a cached read needs, so a cache hit starts no stand code.
 - `key.mjs` owns the key, the React revision and the cache paths; `home.mjs` the daemon's files.
-- `daemon.mjs` is the stand: the pid file, the control socket, the heavy-run slot, the pool, Chrome, the warm-up and the reads in progress.
+- `daemon.mjs` is the stand: the pid file, the control socket, the heavy-run slots of its heavy moments, the pool, Chrome, the warm-up and the reads in progress.
 - `pool.mjs` owns the namespaces and the proxy in front of each (*Namespaces*).
 - `capture.mjs` plays one read, of the app or of a unit's fixture page; `unit-dump.mjs` writes packages/nsh's unit dump (moved here from `packages/nsh/reference/capture.mjs`); `collect.mjs` reads a page (screenshot, accessibility, tree, owners); `crop.mjs` and `png.mjs` cut a read to one component; `compare.mjs` compares an NSH tree with a reference.
 - `memory.mjs` sums the stand's process tree for `status`.
@@ -133,7 +133,7 @@ Measured on the M5 laptop with another session building NSH beside it (load aver
 ## Invariants
 
 - One stand per machine: the pid file in the reference home is created exclusively and taken over only from a dead process. `up` on a running or starting stand reports it and waits.
-- The stand holds one heavy-run slot for its lifetime and releases it when it stops; under `claim` it uses the claimed one.
+- The stand holds a heavy-run slot only while it starts and while it starts a namespace, never while it reads or idles.
 - Nothing a namespace runs reaches the network or the user's data: each is a verify stand with its isolation (`scripts/verify/DOCUMENTATION.md`, *Invariants*), and Chrome is the verify browser, behind the same sandbox.
 - A read starts from a reset namespace and a fresh browser context; nothing of an earlier read reaches it.
 - A read is cached whole or not at all, and never when the app's source changed while it waited or ran: the revision is taken again once its namespace is reset and before it is published, and a page Vite reloaded or hot-updated is refused too.

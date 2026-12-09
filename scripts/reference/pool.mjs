@@ -70,9 +70,10 @@ export const startProxy = ({ vitePort, apiPort }) => new Promise((resolveProxy, 
 
 /**
  * Up to `max` namespaces, started when a read finds none free. The first holds
- * Vite and stays; the others stop after `idleMs` without a read.
+ * Vite and stays; the others stop after `idleMs` without a read. `heavy(label,
+ * run)` runs a start under a heavy-run slot.
  */
-export const createPool = ({ max, idleMs, logsDir, log }) => {
+export const createPool = ({ max, idleMs, logsDir, log, heavy }) => {
   const namespaces = []
   const waiting = []
   let starting = 0
@@ -87,7 +88,9 @@ export const createPool = ({ max, idleMs, logsDir, log }) => {
     starting += 1
     try {
       const first = vitePort === null
-      const stand = await startStand({ log: (message) => log(`ns${index}: ${message}`), logsDir: `${logsDir}/ns${index}`, ui: first, onStop: (stop) => stoppers.set(index, stop) })
+      // Starting a namespace is a heavy moment; the first one's warm-up holds the stand's own slot.
+      const launch = () => startStand({ log: (message) => log(`ns${index}: ${message}`), logsDir: `${logsDir}/ns${index}`, ui: first, onStop: (stop) => stoppers.set(index, stop) })
+      const stand = first ? await launch() : await heavy(`Reference stand: namespace ${index}`, launch)
       if (first) vitePort = Number(new URL(stand.uiUrl).port)
       const proxy = await startProxy({ vitePort, apiPort: stand.apiPort })
       // The steps load the app from `uiUrl` and grant permissions to its origin.
