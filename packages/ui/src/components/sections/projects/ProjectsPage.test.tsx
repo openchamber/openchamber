@@ -4,12 +4,38 @@ import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 
 import type { ProjectEntry } from '@/lib/api/types';
+import { projectPathFromId } from '@/lib/projectId';
+import type { ProjectSettingsTab } from './projectSettingsTabs';
+
+type FetchStub = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+
+const notFound: FetchStub = async () => new Response('{}', { status: 404 });
+
+const setupWith = (commands: string[]) => ({
+  trust: { hash: null, trusted: true },
+  setupWorktree: commands,
+  setupWorktreeWait: false,
+  teardownWorktree: [],
+  projectActions: [],
+  projectActionsPrimaryId: null,
+  draftStarters: [],
+  shared: {
+    status: 'missing', path: '.openchamber/project.json', setupWorktree: [], setupWorktreeWait: null,
+    teardownWorktree: [], projectActions: [], draftStarters: [], plansDir: null,
+  },
+  personal: {
+    setupWorktree: commands, setupWorktreeWait: null, setupWorktreeMode: 'append', teardownWorktree: [],
+    createWorktreeCommand: '', projectActions: [], projectActionsPrimaryId: null, draftStarters: [],
+    hiddenSharedActionIds: [], sharedTrust: null, notesTodosInRepository: false,
+  },
+});
 
 describe('ProjectsPage', () => {
   let dom: Window;
   let root: Root | undefined;
   let restoreStores = () => {};
   let closed: string[] = [];
+  let respond: FetchStub = notFound;
   const globals = new Map<string, PropertyDescriptor | undefined>();
 
   const projects: ProjectEntry[] = [
@@ -28,11 +54,12 @@ describe('ProjectsPage', () => {
       DocumentFragment: dom.DocumentFragment, MutationObserver: dom.MutationObserver,
       ResizeObserver: dom.ResizeObserver, MouseEvent: dom.MouseEvent,
       PointerEvent: dom.PointerEvent, Event: dom.Event, CustomEvent: dom.CustomEvent,
+      FocusEvent: dom.FocusEvent,
       getComputedStyle: dom.getComputedStyle.bind(dom),
       requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
       cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
       localStorage: dom.localStorage, sessionStorage: dom.sessionStorage,
-      fetch: async () => new Response('{}', { status: 404 }),
+      fetch: (input: RequestInfo | URL, init?: RequestInit) => respond(input, init),
       IS_REACT_ACT_ENVIRONMENT: true,
     };
     for (const [key, value] of Object.entries(values)) {
@@ -40,6 +67,7 @@ describe('ProjectsPage', () => {
       Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
     }
     closed = [];
+    respond = notFound;
   });
 
   afterEach(async () => {
@@ -57,22 +85,26 @@ describe('ProjectsPage', () => {
 
   // Loaded after the DOM globals exist: the dialog's portal checks for a
   // document when its module loads.
-  const render = async () => {
+  const render = async ({ selectedId = 'beta', tab = 'general' }: { selectedId?: string; tab?: ProjectSettingsTab } = {}) => {
     const { createRoot } = await import('react-dom/client');
     const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
     const { I18nProvider } = await import('@/lib/i18n');
     const { useProjectsStore } = await import('@/stores/useProjectsStore');
     const { useUIStore } = await import('@/stores/useUIStore');
+    const { useProjectSettingsTabStore } = await import('./projectSettingsTabs');
     const { ProjectsPage } = await import('./ProjectsPage');
 
     const initialProjects = useProjectsStore.getState();
     const initialSelectedId = useUIStore.getState().settingsProjectsSelectedId;
+    const initialTab = useProjectSettingsTabStore.getState().tab;
     restoreStores = () => {
       useProjectsStore.setState({ projects: initialProjects.projects, removeProject: initialProjects.removeProject });
       useUIStore.setState({ settingsProjectsSelectedId: initialSelectedId });
+      useProjectSettingsTabStore.setState({ tab: initialTab });
     };
     useProjectsStore.setState({ projects, removeProject: (id) => { closed.push(id); } });
-    useUIStore.setState({ settingsProjectsSelectedId: 'beta' });
+    useUIStore.setState({ settingsProjectsSelectedId: selectedId });
+    useProjectSettingsTabStore.setState({ tab });
 
     const container = document.createElement('div');
     document.body.append(container);
@@ -112,5 +144,73 @@ describe('ProjectsPage', () => {
     expect(confirmButton?.textContent?.trim()).toBe('Close project');
     await act(async () => { confirmButton?.click(); });
     expect(closed).toEqual(['beta']);
+  });
+
+  test('a setup command saved while switching projects leaves the next project its own commands', async () => {
+    const stored = new Map([
+      ['/repo/alpha', ['echo alpha-1', 'echo alpha-2']],
+      ['/repo/beta', ['echo beta-1', 'echo beta-2']],
+    ]);
+    const reads: string[] = [];
+    const writes: Array<{ path: string; setupWorktree: string[] }> = [];
+    let finishFirstWrite: (() => void) | undefined;
+    respond = async (input, init) => {
+      const match = /\/api\/projects\/([^/]+)\/config$/.exec(new URL(String(input), 'http://localhost/').pathname);
+      if (!match) return notFound(input, init);
+      const path = projectPathFromId(decodeURIComponent(match[1]));
+      if (init?.method === 'PUT') {
+        const { setupWorktree } = JSON.parse(String(init.body));
+        writes.push({ path, setupWorktree });
+        if (writes.length === 1) await new Promise<void>((resolve) => { finishFirstWrite = resolve; });
+        stored.set(path, setupWorktree);
+      } else {
+        reads.push(path);
+      }
+      return Response.json(setupWith(stored.get(path) ?? []));
+    };
+    const shownCommands = () => Array.from(document.querySelectorAll<HTMLInputElement>('input[aria-label^="Setup command "]'))
+      .map((field) => field.value);
+    const shows = (commands: string[] | undefined) => JSON.stringify(shownCommands()) === JSON.stringify(commands);
+    const frame = () => act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))); });
+    const until = async (reached: () => boolean) => {
+      for (let tick = 0; tick < 200 && !reached(); tick += 1) await frame();
+      expect(reached()).toBe(true);
+    };
+    const editCommand = async (position: number, text: string) => {
+      const field = document.querySelector<HTMLInputElement>(`input[aria-label="Setup command ${position}"]`);
+      if (!field) throw new Error(`Missing setup command ${position}`);
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')?.set?.call(field, text);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => { field.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
+    };
+
+    await render({ selectedId: 'alpha', tab: 'worktrees' });
+    await until(() => shows(['echo alpha-1', 'echo alpha-2']));
+    await editCommand(1, 'echo alpha-1-edited');
+    await until(() => finishFirstWrite !== undefined);
+    const { useUIStore } = await import('@/stores/useUIStore');
+    await act(async () => { useUIStore.getState().setSettingsProjectsSelectedId('beta'); });
+    await until(() => shows(['echo beta-1', 'echo beta-2']));
+
+    // Alpha's save finishes after the switch, and the page renders the read that follows it.
+    const readsBefore = reads.length;
+    await act(async () => { finishFirstWrite?.(); });
+    await until(() => reads.length > readsBefore && shows(stored.get(reads[reads.length - 1])));
+    expect(shownCommands()).toEqual(['echo beta-1', 'echo beta-2']);
+
+    await editCommand(2, 'echo beta-2-edited');
+    await until(() => writes.length === 2);
+    expect(writes).toEqual([
+      { path: '/repo/alpha', setupWorktree: ['echo alpha-1-edited', 'echo alpha-2'] },
+      { path: '/repo/beta', setupWorktree: ['echo beta-1', 'echo beta-2-edited'] },
+    ]);
+
+    // Reopening each project shows its own saved commands.
+    await act(async () => { useUIStore.getState().setSettingsProjectsSelectedId('alpha'); });
+    await until(() => shows(['echo alpha-1-edited', 'echo alpha-2']));
+    await act(async () => { useUIStore.getState().setSettingsProjectsSelectedId('beta'); });
+    await until(() => shows(['echo beta-1', 'echo beta-2-edited']));
   });
 });
