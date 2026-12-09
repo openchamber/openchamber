@@ -365,6 +365,39 @@ describe('policy', () => {
     }
   });
 
+  it('forwards a machine\'s limit reset list and claim, refuses them in enterprise mode, and asks an older machine to be updated', async () => {
+    const routes = [['GET', '/api/quota/claude/limit-resets'], ['POST', '/api/quota/codex/limit-reset/use']];
+    const sendRoute = (method, route) => send(`${route}?${machineOnly}`, { method, headers: method === 'POST' ? { 'content-type': 'application/json' } : {}, body: method === 'POST' ? '{}' : undefined });
+    capabilities = ['node.hub.v1', 'node.quota.v1'];
+    try {
+      for (const [method, route] of routes) {
+        const answer = await sendRoute(method, route);
+        expect([route, answer.status, answer.json().code]).toEqual([route, 409, 'needs_update']);
+        expect(machine.seen).toHaveLength(0);
+      }
+      capabilities = ['node.hub.v1', 'node.quota.v1', 'node.quota-limit-resets.v1'];
+      for (const [method, route] of routes) {
+        const answer = await sendRoute(method, route);
+        expect([route, answer.status]).toEqual([route, 200]);
+        expect(machine.seen.map((request) => `${request.method} ${request.url}`)).toEqual([`${method} ${route}`]);
+      }
+      for (const [method, route] of [['POST', '/api/quota/claude/limit-resets'], ['GET', '/api/quota/claude/limit-reset/use'], ['POST', '/api/quota/credentials/limit-reset/use']]) {
+        const answer = await send(`${route}?${machineOnly}`, { method });
+        expect([route, answer.status, answer.json().code]).toEqual([route, 403, 'host_only_route']);
+        expect(machine.seen).toHaveLength(0);
+      }
+      vi.stubEnv('OPENCHAMBER_ENTERPRISE_MODE', '1');
+      for (const [method, route] of routes) {
+        const answer = await sendRoute(method, route);
+        expect([route, answer.status, answer.json().code]).toEqual([route, 403, 'enterprise_mode']);
+        expect(machine.seen).toHaveLength(0);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      capabilities = ['node.hub.v1', 'node.update.v1'];
+    }
+  });
+
   it('refuses a machine\'s update in enterprise mode', async () => {
     vi.stubEnv('OPENCHAMBER_ENTERPRISE_MODE', '1');
     try {

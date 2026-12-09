@@ -186,6 +186,12 @@ export const fetchQuota = () => {
   return pending.promise;
 };
 
+export const forgetClaudeUsage = () => {
+  cachedUsage = null;
+  cooldownUntil = 0;
+  pendingFetch = null;
+};
+
 export const resetClaudeQuotaCache = () => {
   cachedUsage = null;
   cooldownUntil = 0;

@@ -196,7 +196,7 @@ test('provider folds are independent, remembered, and leave the active headline 
     expect(requests).toEqual([]);
 
     await click(button('button[aria-label="Refresh usage"]'));
-    expect(requests.sort()).toEqual(['/api/quota/claude', '/api/quota/codex', '/api/quota/openrouter', '/api/quota/providers']);
+    expect(requests.sort()).toEqual(['/api/quota/claude', '/api/quota/claude/limit-resets', '/api/quota/codex', '/api/quota/codex/limit-resets', '/api/quota/openrouter', '/api/quota/providers']);
     expect(codexBody.hidden).toBe(true);
     expect(headline()).toBe('5-Hour42%');
 
@@ -226,6 +226,188 @@ test('provider folds are independent, remembered, and leave the active headline 
     useUIStore.setState(previousUI);
     useQuotaStore.setState(previousQuota);
     useConfigStore.setState({ currentProviderId: previousProvider });
+  }
+});
+
+const usageWindow = {
+  usedPercent: 42, remainingPercent: 58, windowSeconds: 18000,
+  resetAfterSeconds: null, resetAt: null, resetAtFormatted: null, resetAfterFormatted: null,
+};
+const usageAnswer = (providerId: ProviderResult['providerId'], providerName: string): ProviderResult => ({
+  providerId, providerName, configured: true, ok: true, fetchedAt: 123, usage: { windows: { '5h': usageWindow } },
+});
+const rowsUnder = (container: HTMLElement, providerName: string) => {
+  const body = Array.from(container.querySelectorAll<HTMLButtonElement>('button[aria-controls]'))
+    .map((candidate) => ({ name: document.getElementById(candidate.getAttribute('aria-labelledby') ?? '')?.textContent, id: candidate.getAttribute('aria-controls') }))
+    .find(({ name }) => name?.startsWith(providerName));
+  return Array.from(document.getElementById(body?.id ?? '')?.children ?? []).map((row) => row.textContent);
+};
+const chooseInDialog = async (label: string) => {
+  const choice = Array.from(document.querySelectorAll('button')).find((candidate) => candidate.textContent === label);
+  if (!choice) throw new Error(`Missing dialog button: ${label}`);
+  await act(async () => {
+    choice.click();
+    choice.click();
+  });
+};
+const spendButtonsIn = (container: HTMLElement) => Array.from(container.querySelectorAll<HTMLButtonElement>('button[aria-label="Use a reset now"]'));
+/** The machine a request names, from the directory header the runtime adds; null for this computer. */
+const machineOfRequest = (init?: RequestInit) => {
+  const directory = decodeURIComponent(new Headers(init?.headers).get('x-opencode-directory') ?? '');
+  return /^\/nodes\/([0-9a-f]{12})@settings$/.exec(directory)?.[1] ?? null;
+};
+
+test('the reset list is read only while the usage section is looked at, an unreadable list costs only itself, and a reset is spent only after confirming', async () => {
+  const { dom, root, container, close } = mountUsage();
+  const WorkStatusUsageSection = await loadUsageSection();
+  const { toast } = await import('@/components/ui');
+  const warned = spyOn(toast, 'warning').mockImplementation(() => 'toast');
+  const failed = spyOn(toast, 'error').mockImplementation(() => 'toast');
+  const succeeded = spyOn(toast, 'success').mockImplementation(() => 'toast');
+  const previousUI = useUIStore.getState();
+  const previousQuota = useQuotaStore.getState();
+  const load = spyOn(useQuotaStore.getState(), 'ensureLoadedForRuntime').mockImplementation(async () => {});
+  const endsNextYear = new Date(new Date().getFullYear() + 1, 2, 9, 12).getTime();
+  const lists = {
+    claude: { account: 'the-account-the-list-was-read-with', limitResets: [
+      { kind: 'weekly', count: 1, expiresAt: null, spendable: true },
+      { kind: 'model', model: 'Fable', count: 2, expiresAt: endsNextYear },
+    ] },
+    codex: { account: 'codex-account', limitResets: [{ kind: 'a kind this client does not know', count: 1, expiresAt: null }] },
+  };
+  const requests: string[] = [];
+  const spent: Array<{ path: string; body: string }> = [];
+  const unconfirmed = { code: 'RESET_UNCONFIRMED', error: 'Anthropic could not confirm the reset. Refresh usage to see whether it was used.' };
+  let claudeReads = 0;
+  const network = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const path = new URL(input instanceof Request ? input.url : input.toString(), dom.location.href).pathname;
+    requests.push(path);
+    if (init?.method === 'POST') {
+      spent.push({ path, body: `${init.body}` });
+      if (spent.length === 1) return Response.json({ error: 'Unauthorized' }, { status: 401 });
+      if (spent.length === 2) return Response.json(unconfirmed, { status: 502 });
+      lists.claude = { ...lists.claude, limitResets: lists.claude.limitResets.filter(({ kind }) => kind !== 'weekly') };
+      return Response.json({ success: true });
+    }
+    if (path === '/api/quota/providers') return Response.json({ providers: ['claude', 'codex'] });
+    if (path === '/api/quota/claude') {
+      claudeReads += 1;
+      return Response.json(usageAnswer('claude', 'Claude'));
+    }
+    if (path === '/api/quota/codex') return Response.json(usageAnswer('codex', 'Codex'));
+    if (path === '/api/quota/claude/limit-resets') return Response.json(lists.claude);
+    if (path === '/api/quota/codex/limit-resets') return Response.json(lists.codex);
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  const rowsOf = (providerName: string) => rowsUnder(container, providerName);
+  const spendButtons = () => spendButtonsIn(container);
+
+  try {
+    useUIStore.setState({ workStatusExpandedSections: {} });
+    useQuotaStore.setState({ savedDropdownProviderIds: ['claude', 'codex'], displayMode: 'usage' });
+    seedScope({ results: [usageAnswer('claude', 'Claude'), usageAnswer('codex', 'Codex')] });
+    await act(async () => root.render(<I18nProvider><WorkStatusUsageSection visible directory={null} /></I18nProvider>));
+    expect(requests.filter((path) => path.endsWith('/limit-resets'))).toEqual([]);
+
+    await act(async () => useUIStore.setState({ workStatusExpandedSections: { usage: true } }));
+    for (let turn = 0; turn < 50 && rowsOf('Claude').length < 3; turn += 1) await act(async () => { await Promise.resolve(); });
+
+    expect(requests.filter((path) => path.endsWith('/limit-resets')).sort()).toEqual(['/api/quota/claude/limit-resets', '/api/quota/codex/limit-resets']);
+    expect(rowsOf('Claude')).toEqual(['5-Hour42%', 'Weekly resets available1', 'Fable resets availableuntil Mar 92']);
+    expect(rowsOf('Codex')).toEqual(['5-Hour42%']);
+    expect(spendButtons().length).toBe(1);
+
+    await act(async () => spendButtons()[0]?.click());
+    expect(document.body.textContent).toContain("Claude sets your weekly limit back to full right away. This uses one reset and can't be undone.");
+    expect(document.querySelector('[data-slot="dialog-content"]')?.hasAttribute('data-work-status-popup')).toBe(true);
+    await chooseInDialog('Cancel');
+    expect(spent).toEqual([]);
+
+    const pressAndSettle = async () => {
+      const readsBefore = claudeReads;
+      await act(async () => spendButtons()[0]?.click());
+      await chooseInDialog('Use reset');
+      for (let turn = 0; turn < 50 && claudeReads === readsBefore; turn += 1) await act(async () => { await Promise.resolve(); });
+      for (let turn = 0; turn < 50 && spendButtons()[0]?.disabled; turn += 1) await act(async () => { await Promise.resolve(); });
+      return claudeReads - readsBefore;
+    };
+
+    // Answered in front of the route (an expired UI session): the reset was never asked for.
+    expect(await pressAndSettle()).toBe(1);
+    expect(failed.mock.calls).toEqual([["Couldn't use the limit reset", { description: 'Unauthorized' }]]);
+    expect(warned.mock.calls).toEqual([]);
+
+    // The provider left the claim without a verdict: the toast must not say the reset was not used.
+    expect(await pressAndSettle()).toBe(1);
+    expect(warned.mock.calls).toEqual([["Couldn't confirm the limit reset", { description: unconfirmed.error }]]);
+    expect(failed.mock.calls.length).toBe(1);
+
+    await act(async () => spendButtons()[0]?.click());
+    await chooseInDialog('Use reset');
+    for (let turn = 0; turn < 50 && rowsOf('Claude').length > 2; turn += 1) await act(async () => { await Promise.resolve(); });
+    const spend = { path: '/api/quota/claude/limit-reset/use', body: '{"kind":"weekly","account":"the-account-the-list-was-read-with"}' };
+    expect(spent).toEqual([spend, spend, spend]);
+    expect(succeeded.mock.calls).toEqual([['Limit reset used']]);
+    expect(rowsOf('Claude')).toEqual(['5-Hour42%', 'Fable resets availableuntil Mar 92']);
+    expect(spendButtons().length).toBe(0);
+  } finally {
+    await close();
+    load.mockRestore();
+    network.mockRestore();
+    warned.mockRestore();
+    failed.mockRestore();
+    succeeded.mockRestore();
+    useUIStore.setState(previousUI);
+    useQuotaStore.setState(previousQuota);
+  }
+});
+
+test('a session on a paired machine reads and spends that machine\'s limit resets', async () => {
+  const MACHINE = 'a1b2c3d4e5f6';
+  const { dom, root, container, close } = mountUsage();
+  const WorkStatusUsageSection = await loadUsageSection();
+  const { toast } = await import('@/components/ui');
+  const succeeded = spyOn(toast, 'success').mockImplementation(() => 'toast');
+  const previousUI = useUIStore.getState();
+  const previousQuota = useQuotaStore.getState();
+  const load = spyOn(useQuotaStore.getState(), 'ensureLoadedForRuntime').mockImplementation(async () => {});
+  const asked: Array<{ method: string; path: string; machine: string | null }> = [];
+  const network = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const path = new URL(input instanceof Request ? input.url : input.toString(), dom.location.href).pathname;
+    asked.push({ method: init?.method ?? 'GET', path, machine: machineOfRequest(init) });
+    if (init?.method === 'POST') return Response.json({ success: true });
+    if (path === '/api/quota/claude/limit-resets') return Response.json({ account: 'machine-account', limitResets: [{ kind: 'weekly', count: 1, expiresAt: null, spendable: true }] });
+    if (path === '/api/quota/claude') return Response.json(usageAnswer('claude', 'Claude'));
+    throw new Error(`Unexpected request: ${path}`);
+  });
+
+  try {
+    useUIStore.setState({ workStatusExpandedSections: { usage: true } });
+    useQuotaStore.setState((state) => ({
+      savedDropdownProviderIds: ['claude'],
+      displayMode: 'usage',
+      scopes: { ...state.scopes, [quotaScopeKey(MACHINE)]: { ...quotaScopeOf(state, MACHINE), results: [usageAnswer('claude', 'Claude')] } },
+    }));
+    await act(async () => root.render(<I18nProvider><WorkStatusUsageSection visible directory={`/nodes/${MACHINE}/Users/me/project`} /></I18nProvider>));
+    for (let turn = 0; turn < 50 && spendButtonsIn(container).length === 0; turn += 1) await act(async () => { await Promise.resolve(); });
+
+    await act(async () => spendButtonsIn(container)[0]?.click());
+    await chooseInDialog('Use reset');
+    for (let turn = 0; turn < 50 && succeeded.mock.calls.length === 0; turn += 1) await act(async () => { await Promise.resolve(); });
+
+    const resetRequests = asked.filter(({ path }) => path.includes('limit-reset'));
+    expect(resetRequests.slice(0, 2)).toEqual([
+      { method: 'GET', path: '/api/quota/claude/limit-resets', machine: MACHINE },
+      { method: 'POST', path: '/api/quota/claude/limit-reset/use', machine: MACHINE },
+    ]);
+    expect(resetRequests.every(({ machine }) => machine === MACHINE)).toBe(true);
+  } finally {
+    await close();
+    load.mockRestore();
+    network.mockRestore();
+    succeeded.mockRestore();
+    useUIStore.setState(previousUI);
+    useQuotaStore.setState(previousQuota);
   }
 });
 

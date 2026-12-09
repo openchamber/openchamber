@@ -56,6 +56,7 @@ const baseCredentialList = (): CredentialEntry[] => [
 configureOpenCodeCredentials({ list: async () => baseCredentialList() });
 
 import { activateQuotaGiftReset, fetchClinePassQuota, fetchHyperQuota, fetchKiloQuota, fetchKimiQuota, fetchOllamaCloudQuota, fetchQuotaForProvider, fetchXaiQuota, fetchZenmuxQuota, listConfiguredQuotaProviders } from './quotaProviders';
+import { fetchQuotaLimitResets } from './usageLimitResets';
 
 type MockResponseInit = { ok?: boolean; status?: number };
 
@@ -1390,6 +1391,37 @@ describe('Codex quota provider (VS Code parity)', () => {
     });
   }
 
+  test('reports banked limit resets dated by the first to end, and keeps the count when the list fails', async () => {
+    const usage = { rate_limit: { primary_window: { used_percent: 10, limit_window_seconds: 18000 } }, rate_limit_reset_credits: { available_count: 2 } };
+    const asked: string[] = [];
+    stubFetchReturning(async (url) => {
+      asked.push(url);
+      if (url.endsWith('/wham/usage')) return Response.json(usage);
+      return Response.json({ credits: [
+        { status: 'available', expires_at: '2999-07-17T00:00:00Z' },
+        { status: 'available', expires_at: '2999-06-01T00:00:00Z' },
+        { status: 'redeemed', expires_at: '2999-01-01T00:00:00Z' },
+      ] });
+    });
+
+    const plain = await fetchQuotaForProvider('codex');
+
+    assert.equal(plain.usage?.windows['5h']?.usedPercent, 10);
+    assert.deepEqual(asked, ['https://chatgpt.com/backend-api/wham/usage']);
+    asked.length = 0;
+
+    const dated = await fetchQuotaLimitResets('codex');
+
+    assert.deepEqual(dated.limitResets, [{ kind: 'general', count: 2, expiresAt: Date.parse('2999-06-01T00:00:00Z'), spendable: true }]);
+    assert.deepEqual(asked, ['https://chatgpt.com/backend-api/wham/usage', 'https://chatgpt.com/backend-api/wham/rate-limit-reset-credits']);
+
+    stubFetchReturning(async (url) => url.endsWith('/wham/usage') ? Response.json(usage) : Response.json({}, { status: 500 }));
+
+    const undated = await fetchQuotaLimitResets('codex');
+
+    assert.deepEqual(undated.limitResets, [{ kind: 'general', count: 2, expiresAt: null, spendable: true }]);
+  });
+
   test('tells an access-enforcement 401 apart from an expired session', async () => {
     globalThis.fetch = async () => Response.json(
       { error: { type: 'rejected_by_access_enforcement', code: 'no_matching_rule' } },
@@ -1472,6 +1504,26 @@ describe('Codex quota provider (VS Code parity)', () => {
 
       assert.equal(result.ok, false);
       assert.equal(result.error, 'OpenAI shows usage for Sign in with ChatGPT only at chatgpt.com/settings/usage. The legacy Codex sign-ins show it here.');
+      assert.deepEqual(authorizations, ['Bearer test-token']);
+    });
+
+    test('reads limit resets with the CLI sign-in only after an access-enforcement refusal', async () => {
+      signInCli();
+      const viaCli = stubUsageEndpoint();
+
+      await fetchQuotaLimitResets('codex');
+      assert.deepEqual(viaCli, ['Bearer test-token', 'Bearer cli-token']);
+
+      const authorizations: string[] = [];
+      stubFetchReturning(async (_url, init) => {
+        const authorization = new Headers(init?.headers).get('authorization') ?? '';
+        authorizations.push(authorization);
+        return authorization === 'Bearer cli-token'
+          ? Response.json(CLI_USAGE)
+          : Response.json({ error: { type: 'invalid_token' } }, { status: 401 });
+      });
+
+      await assert.rejects(fetchQuotaLimitResets('codex'), /API error: 401/);
       assert.deepEqual(authorizations, ['Bearer test-token']);
     });
   });
@@ -1892,6 +1944,38 @@ describe('Claude quota provider (VS Code parity)', () => {
     assert.equal(result.usage?.windows['7d']?.usedPercent, 34);
     assert.equal(result.usage?.models?.Sonnet?.windows['7d']?.usedPercent, 56);
     assert.equal(result.usage?.windows.extra_usage?.valueLabel, '$25.00 / $100.00');
+  });
+
+  test('reads usage without the Claude Code identity, and asks for limit resets as Claude Code only on the reset list read', async () => {
+    const asked: Array<{ url: string; userAgent: string | null }> = [];
+    stubFetchReturning(async (url, init) => {
+      asked.push({ url, userAgent: new Headers(init?.headers).get('user-agent') });
+      return mockResponse({
+        limits: [{ kind: 'weekly_scoped', percent: 3, resets_at: '2999-01-01T00:00:00Z', scope: { model: { display_name: 'Fable' } } }],
+        cedar_ember: {
+          grants: [
+            { resets_left: 1, ends_at: '2999-02-01T00:00:00Z', clears: ['seven_day', 'seven_day_overage_included'], paused: false },
+            { resets_left: 2, ends_at: '2999-03-01T00:00:00Z', clears: ['seven_day_overage_included'], paused: false },
+            { resets_left: 0, ends_at: '2999-03-01T00:00:00Z', clears: ['seven_day_overage_included'], paused: false },
+          ],
+        },
+      });
+    });
+
+    const usage = await fetchQuotaForProvider('claude');
+
+    assert.equal(usage.ok, true);
+    assert.deepEqual(asked, [{ url: 'https://api.anthropic.com/api/oauth/usage', userAgent: null }]);
+    asked.length = 0;
+
+    const result = await fetchQuotaLimitResets('claude');
+
+    assert.equal(asked[0]?.url, 'https://api.anthropic.com/api/oauth/usage?cedar_ember=1');
+    assert.match(asked[0]?.userAgent ?? '', /^claude-cli\/\d+\.\d+\.\d+ \(external, cli\)$/);
+    assert.deepEqual(result.limitResets, [
+      { kind: 'weekly', count: 1, expiresAt: Date.parse('2999-02-01T00:00:00Z') },
+      { kind: 'model', model: 'Fable', count: 2, expiresAt: Date.parse('2999-03-01T00:00:00Z') },
+    ]);
   });
 
   test('reports an expired token without asking Anthropic', async () => {

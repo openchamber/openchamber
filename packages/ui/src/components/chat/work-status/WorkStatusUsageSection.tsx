@@ -12,23 +12,81 @@ import { nodeIdOfLocation } from '@/lib/locations/location';
 import { useUIStore } from '@/stores/useUIStore';
 import { useUsageProviderGroups, type UsageProviderGroup } from '@/components/usage/usageGroups';
 import { UsageGiftResetButton } from '@/components/usage/UsageGiftResetButton';
+import { useLimitResetButton } from '@/components/usage/UsageLimitResetButton';
+import { useLimitResets } from '@/hooks/useLimitResets';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { pickUsageHeadline } from './usageHeadline';
 import { WorkStatusRow, WorkStatusCollapsibleSection, WorkStatusValue } from './WorkStatusPrimitives';
 import { useReportWorkStatusPresence } from './presenceContext';
 import { WorkStatusTouchContext } from './touchContext';
 import { usageValueTone } from './usageValueTone';
+import type { UsageLimitReset } from '@/types';
+
+const LIMIT_RESET_LABEL_KEY = {
+  session: 'chat.workStatus.usage.limitReset.session',
+  weekly: 'chat.workStatus.usage.limitReset.weekly',
+  general: 'chat.workStatus.usage.limitReset.general',
+} as const;
+
+const LimitResetRow: React.FC<{
+  group: UsageProviderGroup;
+  reset: UsageLimitReset;
+  account: string;
+  machine: QuotaMachine;
+  onSettled: () => Promise<void>;
+}> = ({ group, reset, account, machine, onSettled }) => {
+  const { t } = useI18n();
+  const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
+  const label = reset.kind === 'model'
+    ? t('chat.workStatus.usage.limitReset.model', { model: reset.model ?? '' })
+    : t(LIMIT_RESET_LABEL_KEY[reset.kind]);
+  const endsShort = formatQuotaResetShort(reset.expiresAt, null, timeFormatPreference);
+  const endsFull = formatQuotaResetLabel(reset.expiresAt, null, timeFormatPreference);
+  const spend = useLimitResetButton(group, reset, { account, machine, onSettled });
+  return (
+    <>
+    <WorkStatusRow
+      leading={<span aria-hidden className="size-[13px] shrink-0" />}
+      muted
+      label={(
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span className="truncate">{label}</span>
+          {endsShort ? (
+            <span className="shrink-0 text-[0.6875rem] text-muted-foreground">
+              {t('chat.workStatus.usage.limitReset.until', { date: endsShort })}
+            </span>
+          ) : null}
+        </span>
+      )}
+      tooltip={(
+        <span className="flex flex-col gap-0.5">
+          <span>{label}</span>
+          {endsFull ? <span>{t('chat.workStatus.usage.limitReset.until', { date: endsFull })}</span> : null}
+        </span>
+      )}
+      value={(
+        <span className="inline-flex items-center gap-1">
+          {spend.button}
+          <WorkStatusValue tone="muted">{reset.count}</WorkStatusValue>
+        </span>
+      )}
+    />
+    {spend.dialog}
+    </>
+  );
+};
 
 const UsageProviderRows: React.FC<React.PropsWithChildren<{
   group: UsageProviderGroup;
+  limitResetRows: number;
   className?: string;
-}>> = ({ group, className, children }) => {
+}>> = ({ group, limitResetRows, className, children }) => {
   const bodyId = React.useId();
   const touch = React.useContext(WorkStatusTouchContext);
   const sectionId = `usage:provider:${group.providerId}`;
   const expanded = useUIStore((state) => state.workStatusExpandedSections[sectionId]) ?? true;
   const setExpanded = useUIStore((state) => state.setWorkStatusSectionExpanded);
-  const hasRows = group.rows.length > 0;
+  const hasRows = group.rows.length > 0 || limitResetRows > 0;
   const status = hasRows ? null : group.status;
 
   return (
@@ -72,6 +130,9 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean; directory: st
   const fetchQuotas = useQuotaStore((state) => state.fetchQuotas);
   const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
   const currentProviderId = useConfigStore((state) => state.currentProviderId);
+  const expanded = useUIStore((state) => state.workStatusExpandedSections.usage === true);
+  const providerIds = React.useMemo(() => groups.map((group) => group.providerId), [groups]);
+  const limitResets = useLimitResets(machine, providerIds, visible && expanded);
 
   useQuotaAutoRefresh(visible && (groups.length > 0 || loadedRuntimeKey === null), false, machine);
 
@@ -123,7 +184,10 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean; directory: st
                 size="icon"
                 variant="ghost"
                 className="size-6 shrink-0 text-muted-foreground"
-                onClick={() => void fetchQuotas(dropdownProviderIds, { machine })}
+                onClick={() => {
+                  void fetchQuotas(dropdownProviderIds, { machine });
+                  if (expanded) void limitResets.refresh();
+                }}
                 aria-label={t('settings.usage.sidebar.actions.refreshAria')}
                 disabled={isLoading}
               >
@@ -135,8 +199,10 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean; directory: st
         </Tooltip>
       )}
     >
-      {groups.map((group, groupIndex) => (
-        <UsageProviderRows key={group.providerId} group={group} className={groupIndex > 0 ? 'mt-2' : undefined}>
+      {groups.map((group, groupIndex) => {
+        const resetList = limitResets.lists[group.providerId];
+        return (
+        <UsageProviderRows key={group.providerId} group={group} limitResetRows={resetList?.limitResets.length ?? 0} className={groupIndex > 0 ? 'mt-2' : undefined}>
           {group.rows.map((row) => {
             const displayPercent = displayMode === 'remaining'
               ? row.window.remainingPercent
@@ -178,8 +244,19 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean; directory: st
               />
             );
           })}
+          {resetList?.limitResets.map((reset) => (
+            <LimitResetRow
+              key={`${group.providerId}-reset-${reset.kind}-${reset.model ?? ''}`}
+              group={group}
+              reset={reset}
+              account={resetList.account}
+              machine={machine}
+              onSettled={() => limitResets.refresh(group.providerId)}
+            />
+          ))}
         </UsageProviderRows>
-      ))}
+        );
+      })}
     </WorkStatusCollapsibleSection>
   );
 };

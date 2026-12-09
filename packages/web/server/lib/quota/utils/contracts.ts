@@ -40,6 +40,19 @@ export interface UsageWindow<Percent = number | null | undefined, Seconds = numb
   credits?: UsageWindowCredits;
 }
 
+export interface UsageLimitResets {
+  limitResets: UsageLimitReset[];
+  account: string;
+}
+
+export interface UsageLimitReset {
+  kind: 'session' | 'weekly' | 'model' | 'general';
+  model?: string;
+  count: number;
+  expiresAt: number | null;
+  spendable?: boolean;
+}
+
 export interface ProviderUsage {
   windows: Record<string, UsageWindow>;
   models?: Record<string, ProviderUsage> | undefined;

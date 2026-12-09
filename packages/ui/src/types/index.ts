@@ -1,6 +1,7 @@
 export type {
   ExtensionQuotaProviderId,
   QuotaProviderId,
+  UsageLimitReset,
   UsageWindow,
   UsageWindows,
   ProviderResult

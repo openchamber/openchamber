@@ -151,19 +151,24 @@ the machine's check through the dispatcher until the new version answers,
 then retries the machine so the hub reads its new version and capabilities.
 
 Usage follows the machine on the same trust decision. Of the `/api/quota`
-family exactly four requests leave the hub: `GET quota/providers`,
+family exactly six requests leave the hub: `GET quota/providers`,
 `GET quota/extensions`, `GET quota/<provider>` (normalized meters, plan and
-account label; the provider's token never leaves the machine) and
+account label; the provider's token never leaves the machine),
 `POST quota/<provider>/gift-reset/use`, so a Z.ai gift reset lands on the
-machine whose usage is shown. Every other request of the family, the usage
-credential routes above all, is 403 `host_only_route`: Cursor, exe.dev and
-ZenMux keys are set up in the machine's own window. Enterprise mode refuses
-the gift reset with 403 `enterprise_mode`; the machine marks these routes as
-hub requests (`marksHub`) and refuses the credential routes from a hub and the
-gift reset from a hub in enterprise mode itself (`../quota/routes.ts`). A
+machine whose usage is shown, and the Claude and Codex limit resets,
+`GET quota/<provider>/limit-resets` and `POST quota/<provider>/limit-reset/use`,
+so the list and the claim are the machine's too. Every other request of the
+family, the usage credential routes above all, is 403 `host_only_route`:
+Cursor, exe.dev and ZenMux keys are set up in the machine's own window.
+Enterprise mode refuses the gift reset and both limit reset requests with 403
+`enterprise_mode`; the machine marks these routes as hub requests (`marksHub`)
+and refuses the credential routes from a hub, and the gift reset and the limit
+reset requests from a hub in enterprise mode, itself (`../quota/routes.ts`). A
 machine says it does both with the `node.quota.v1` capability; the hub
 answers any quota request to a machine without it with 409 `needs_update`
 and sends nothing, which the UI shows as the machine's needs-update state.
+The limit reset requests also need `node.quota-limit-resets.v1`, so a machine
+that predates them answers 409 `needs_update` instead of a 404.
 
 ### Why the hub uses aliases and not the machine's own update paths
 

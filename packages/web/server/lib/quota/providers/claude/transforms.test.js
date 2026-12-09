@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { claudeLimitResetsOf } from './limit-resets.js';
 import { toClaudeUsage } from './transforms.js';
 
 // Trimmed capture of GET https://api.anthropic.com/api/oauth/usage for a Max account.
@@ -78,5 +79,99 @@ describe('Claude usage transforms', () => {
   it('returns empty usage for a malformed payload', () => {
     expect(toClaudeUsage(null)).toEqual({ windows: {}, models: {} });
     expect(toClaudeUsage({ limits: 'nope' })).toEqual({ windows: {}, models: {} });
+  });
+});
+
+describe('Claude limit resets', () => {
+  const resetsOf = (payload) => ({ limitResets: claudeLimitResetsOf(payload, Date.now()) });
+  beforeEach(() => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-02T00:00:00Z') });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // Shaped like the `cedar_ember` block of a Max account that holds one weekly
+  // reset and three Fable resets, one of them spent.
+  const grant = (overrides) => ({
+    resets_total: 1,
+    resets_left: 1,
+    starts_at: '2026-11-09T18:00:00+00:00',
+    ends_at: '2027-03-09T07:59:00+00:00',
+    clears: ['seven_day_overage_included'],
+    paused: false,
+    usable_now: true,
+    ...overrides,
+  });
+  const withGrants = (grants, payload = LIVE_PAYLOAD) => ({ ...payload, cedar_ember: { eligible: true, grants } });
+
+  it('counts the resets left per kind and dates each by the first to end', () => {
+    const { limitResets } = resetsOf(withGrants([
+      grant({ clears: ['seven_day', 'seven_day_overage_included'], ends_at: '2026-12-10T22:00:00+00:00' }),
+      grant({ resets_left: 0, usable_now: false }),
+      grant({ ends_at: '2027-03-09T07:59:00+00:00' }),
+      grant({ ends_at: '2027-02-01T00:00:00+00:00' }),
+    ]));
+
+    expect(limitResets).toEqual([
+      { kind: 'weekly', count: 1, expiresAt: Date.parse('2026-12-10T22:00:00Z') },
+      { kind: 'model', model: 'Fable', count: 2, expiresAt: Date.parse('2027-02-01T00:00:00Z') },
+    ]);
+  });
+
+  it('marks as spendable every kind that has a grant Anthropic can use now', () => {
+    const grants = [
+      grant({ id: 'weekly_one', clears: ['seven_day'], ends_at: '2026-12-10T22:00:00+00:00' }),
+      grant({ id: 'fable_one' }),
+    ];
+    const spendableOf = (cedarEmber) => resetsOf({ ...LIVE_PAYLOAD, cedar_ember: cedarEmber }).limitResets.map(({ kind, spendable }) => [kind, spendable === true]);
+
+    expect(spendableOf({ grants, next_grant_id: 'weekly_one' })).toEqual([['weekly', true], ['model', true]]);
+    expect(spendableOf({ grants: [{ ...grants[0], usable_now: false }, grants[1]] })).toEqual([['weekly', false], ['model', true]]);
+    expect(spendableOf({ grants: [grants[0], { ...grants[1], id: 'Not A Grant Id' }] })).toEqual([['weekly', true], ['model', false]]);
+    expect(spendableOf({ grants: [grant({ id: 'unnamed', clears: ['maple_sundial'] })] })).toEqual([['general', false]]);
+  });
+
+  it('names a five-hour reset by the window it clears', () => {
+    const { limitResets } = resetsOf(withGrants([grant({ clears: ['five_hour'], ends_at: null })]));
+
+    expect(limitResets).toEqual([{ kind: 'session', count: 1, expiresAt: null }]);
+  });
+
+  it('names a model reset by the model even when it refills the five-hour window too', () => {
+    const { limitResets } = resetsOf(withGrants([grant({ clears: ['seven_day_overage_included', 'five_hour'], ends_at: null })]));
+
+    expect(limitResets).toEqual([{ kind: 'model', model: 'Fable', count: 1, expiresAt: null }]);
+  });
+
+  it('leaves out paused, ended and not yet started grants', () => {
+    const { limitResets } = resetsOf(withGrants([
+      grant({ paused: true }),
+      grant({ ends_at: '2026-12-01T00:00:00+00:00' }),
+      grant({ starts_at: '2026-12-05T00:00:00+00:00' }),
+    ]));
+
+    expect(limitResets).toEqual([]);
+  });
+
+  it('keeps a grant that waits for a limit to be reached', () => {
+    const { limitResets } = resetsOf(withGrants([grant({ clears: ['seven_day'], usable_now: false, use_requires_limit: true })]));
+
+    expect(limitResets).toHaveLength(1);
+  });
+
+  it('does not guess the model when the account has no single model limit', () => {
+    const noScopedLimit = { ...LIVE_PAYLOAD, limits: LIVE_PAYLOAD.limits.filter((limit) => limit.kind !== 'weekly_scoped') };
+
+    const { limitResets } = resetsOf(withGrants([grant({}), grant({ clears: ['maple_sundial'] })], noScopedLimit));
+
+    expect(limitResets).toEqual([{ kind: 'general', count: 2, expiresAt: Date.parse('2027-03-09T07:59:00Z') }]);
+  });
+
+  it('reports none when Anthropic lists no grants', () => {
+    expect(resetsOf({ ...LIVE_PAYLOAD, cedar_ember: { eligible: false, ineligible_reason: 'surface', grants: [] } }).limitResets).toEqual([]);
+    expect(resetsOf({ ...LIVE_PAYLOAD, cedar_ember: { grants: 'nope' } }).limitResets).toEqual([]);
+    expect(resetsOf(LIVE_PAYLOAD).limitResets).toEqual([]);
   });
 });
