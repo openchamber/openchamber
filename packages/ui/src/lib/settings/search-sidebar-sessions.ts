@@ -29,4 +29,11 @@ export const SIDEBAR_SESSION_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     descriptionKey: 'settings.openchamber.sessionWork.field.autoDoneInfo',
     keywords: ['in work', 'auto', 'done', 'settle', 'inactive', 'days', 'clear'],
   },
+  {
+    id: 'sessions.work-done-hint',
+    page: 'sessions',
+    titleKey: 'settings.openchamber.sessionWork.field.doneHint',
+    descriptionKey: 'settings.openchamber.sessionWork.field.doneHintInfo',
+    keywords: ['in work', 'done', 'looks done', 'hint', 'grey', 'check', 'small model', 'jev'],
+  },
 ];

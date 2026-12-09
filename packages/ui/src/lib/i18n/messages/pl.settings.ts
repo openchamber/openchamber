@@ -1282,6 +1282,8 @@ export const settingsDict = {
   'settings.openchamber.sessionWork.field.autoDoneOff': 'Wyłączone',
   'settings.openchamber.sessionWork.field.autoDoneDays': '{count} dni',
   'settings.openchamber.sessionRetention.archivedTooltip': 'Usuwa zarchiwizowane sesje po upływie okresu przechowywania. Zachowuje 5 ostatnio zarchiwizowanych sesji, otwartą sesję oraz sesje działające i przypięte. Sesja nadrzędna pozostaje, jeśli jej usunięcie usunęłoby też chronioną sesję podrzędną. Gdy automatyczne czyszczenie jest włączone, dni, w których OpenChamber jest zamknięty lub nieużywany, nie wliczają się do okresu przechowywania.',
+  'settings.openchamber.sessionWork.field.doneHint': 'Wskazówka „wygląda na gotowe”',
+  'settings.openchamber.sessionWork.field.doneHintInfo': 'Po turze Jev czyta ją i decyduje, czy praca wygląda na zakończoną. Jeśli tak, wiersz pokazuje szary znacznik po dziesięciu minutach ciszy w sesji. Wyłącz to, aby znacznik pozostał w normalnym stanie.',
   'settings.openchamber.sessionRetention.toast.archivedCount': 'Zarchiwizowano {count} sesji',
   'settings.openchamber.sessionRetention.toast.deletedCount': 'Usunięto {count} sesji',
   'settings.openchamber.sessionRetention.toast.failedArchiveCount': 'Nie udało się zarchiwizować {count} sesji',

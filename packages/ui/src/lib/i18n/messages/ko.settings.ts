@@ -1220,6 +1220,8 @@ export const settingsDict = {
   'settings.openchamber.sessionWork.field.autoDoneOff': '꺼짐',
   'settings.openchamber.sessionWork.field.autoDoneDays': '{count}일',
   'settings.openchamber.sessionRetention.archivedTooltip': '보존 기간이 지난 보관된 세션을 삭제합니다. 가장 최근에 보관된 세션 5개, 열려 있는 세션, 실행 중인 세션과 고정된 세션은 유지됩니다. 상위 세션을 삭제하면 보호된 하위 세션도 삭제되는 경우 상위 세션을 유지합니다. 자동 정리가 켜져 있으면 OpenChamber가 닫혀 있거나 사용되지 않은 날은 보존 기간에 포함되지 않습니다.',
+  'settings.openchamber.sessionWork.field.doneHint': '완료된 것 같음 힌트',
+  'settings.openchamber.sessionWork.field.doneHintInfo': '턴이 끝나면 Jev가 내용을 읽고 작업이 끝난 것처럼 보이는지 판단합니다. 그렇다고 판단되면 세션이 10분 동안 조용할 때 행에 회색 체크가 표시됩니다. 이 옵션을 끄면 체크가 평소 상태로 유지됩니다.',
   'settings.openchamber.sessionRetention.tooltip': '마지막 활동을 기준으로 보관되지 않은 세션을 보관하거나 삭제합니다. 최근 세션 5개, 열려 있는 세션, 실행 중인 세션과 고정된 세션은 유지됩니다. "작업 중" 영역의 세션도 포함하도록 설정하지 않으면 유지됩니다. 보관된 세션도 유지됩니다. 상위 세션을 삭제하면 보호된 하위 세션도 삭제되는 경우 상위 세션을 유지합니다. 자동 정리가 켜져 있으면 OpenChamber가 닫혀 있거나 사용되지 않은 날은 보존 기간에 포함되지 않습니다.',
   'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': '자동 정리 활성화',
   'settings.openchamber.sessionRetention.field.enableAutoCleanup': '자동 정리 활성화',

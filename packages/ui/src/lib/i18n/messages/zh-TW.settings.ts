@@ -1217,6 +1217,8 @@ export const settingsDict = {
   'settings.openchamber.sessionWork.field.autoDoneOff': '關閉',
   'settings.openchamber.sessionWork.field.autoDoneDays': '{count} 天',
   'settings.openchamber.sessionRetention.archivedTooltip': '刪除超過保留期限的已封存工作階段。保留最近封存的 5 個工作階段、目前開啟的工作階段、執行中的工作階段及已釘選的工作階段。如果刪除父工作階段會同時刪除受保護的子工作階段，則保留父工作階段。開啟自動清理時，OpenChamber 關閉或未使用的日子不計入保留期限。',
+  'settings.openchamber.sessionWork.field.doneHint': '「看起來已完成」提示',
+  'settings.openchamber.sessionWork.field.doneHintInfo': '每輪結束後，Jev 會閱讀該輪內容並判斷工作看起來是否已完成。如果是，工作階段安靜十分鐘後該列會顯示灰色勾選。關閉此選項可讓勾選保持一般狀態。',
   'settings.openchamber.sessionRetention.tooltip': '根據最後活動時間封存或刪除未封存的工作階段。保留最近 5 個工作階段、目前開啟的工作階段、執行中的工作階段及已釘選的工作階段。「進行中」區塊裡的工作階段也會保留，除非你選擇包含它們。已封存的工作階段會保留。如果刪除父工作階段會同時刪除受保護的子工作階段，則保留父工作階段。開啟自動清理時，OpenChamber 關閉或未使用的日子不計入保留期限。',
   'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': '啟用自動清理',
   'settings.openchamber.sessionRetention.field.enableAutoCleanup': '啟用自動清理',

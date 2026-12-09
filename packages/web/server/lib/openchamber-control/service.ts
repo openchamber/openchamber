@@ -1194,7 +1194,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
               sessionId: sessionID,
               directory: sessionDirectory,
               sessionStatus: await sessionStatus(client, sessionID).catch(() => ({ type: 'unknown' })),
-              session: listedSession(await withArchiveEntry(record), work.enabled ? { membership: workMembership, pinnedInWork: work.pinnedInWork } : null),
+              session: listedSession(await withArchiveEntry(record), work.enabled ? { membership: workMembership, pinnedInWork: work.pinnedInWork, doneHint: work.doneHint } : null),
             };
           }
           return { sessionId: sessionID, directory: sessionDirectory, sessionStatus: await sessionStatus(client, sessionID) } satisfies SessionStatusResult;

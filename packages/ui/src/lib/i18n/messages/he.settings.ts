@@ -1252,6 +1252,8 @@ export const settingsDict = {
   'settings.openchamber.sessionWork.field.autoDoneOff': 'כבוי',
   'settings.openchamber.sessionWork.field.autoDoneDays': '{count} ימים',
   'settings.openchamber.sessionRetention.archivedTooltip': 'מוחק הפעלות בארכיון שפג תוקפן. שומר את 5 ההפעלות שהועברו לארכיון לאחרונה, את ההפעלה הפתוחה, הפעלות שרצות והפעלות מוצמדות. הפעלת אב נשמרת אם מחיקתה תמחק גם הפעלת צאצא מוגנת. כשהניקוי האוטומטי פועל, ימים שבהם OpenChamber סגור או לא בשימוש אינם נספרים בתקופה.',
+  'settings.openchamber.sessionWork.field.doneHint': 'רמז "נראה שהושלם"',
+  'settings.openchamber.sessionWork.field.doneHintInfo': 'אחרי תור, Jev קורא אותו ומחליט אם העבודה נראית מושלמת. אם כן, השורה מציגה סימן וי אפור לאחר שהשיחה שקטה עשר דקות. כבו אפשרות זו כדי להשאיר את סימן הוי במצבו הרגיל.',
   'settings.openchamber.sessionRetention.tooltip': 'מעביר לארכיון או מוחק הפעלות שלא בארכיון לפי הפעילות האחרונה. שומר את 5 ההפעלות האחרונות, את ההפעלה הפתוחה, הפעלות שרצות והפעלות מוצמדות. גם הפעלות באזור „בעבודה” נשמרות, אלא אם כוללים אותן. הפעלות בארכיון נשמרות. הפעלת אב נשמרת אם מחיקתה תמחק גם הפעלת צאצא מוגנת. כשהניקוי האוטומטי פועל, ימים שבהם OpenChamber סגור או לא בשימוש אינם נספרים בתקופה.',
   'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': 'הפעל ניקוי אוטומטי',
   'settings.openchamber.sessionRetention.field.enableAutoCleanup': 'הפעל ניקוי אוטומטי',

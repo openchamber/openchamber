@@ -65,7 +65,7 @@ const makeRuntime = ({
   const runtime = createSessionWorkRuntime({
     buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
     getOpenCodeAuthHeaders: () => ({}),
-    getSettings: () => ({ enabled: true, pinnedInWork: false, reviewOffer: true, ...settings }),
+    getSettings: () => ({ enabled: true, pinnedInWork: false, doneHint: true, reviewOffer: true, ...settings }),
     classifierEndpoint: async () => endpoint,
     jev,
     readMetadata,
@@ -454,6 +454,41 @@ describe('session work runtime: a turn ended', () => {
       notificationReplyId: 'msg_a1',
     });
     expect(jev.ask).not.toHaveBeenCalled();
+  });
+
+  it('leaves the end of the work unasked when the done hint is off, and still offers the review', async () => {
+    vi.useFakeTimers();
+    stubOpenCode();
+    const { runtime, jev, records } = makeRuntime({
+      metadata: { openchamber: { work: { state: 'open', openedAt: 1 } } },
+      answers: { ...looksDone, review_ready: { noul: 0.9 } },
+      settings: { doneHint: false },
+    });
+
+    await runtime.evaluateTurnEnd({ sessionId: 'ses_1', directory: '/repo', assist: { recap: false, suggestion: false } });
+
+    expect(Object.keys(jev.ask.mock.calls[0][0].questions)).toEqual(['review_ready']);
+    expect(records.get('ses_1').openchamber.reviewOffer.at).toBeTypeOf('number');
+    await vi.advanceTimersByTimeAsync(DONE_HINT_DELAY_MS);
+    expect(records.get('ses_1').openchamber.work).not.toHaveProperty('suggestDoneAt');
+  });
+
+  it('drops a pending done hint when the setting turns off before the pause ends', async () => {
+    vi.useFakeTimers();
+    stubOpenCode();
+    const settings = { doneHint: true, reviewOffer: false };
+    const { runtime, records } = makeRuntime({
+      metadata: { openchamber: { work: { state: 'open', openedAt: 1 } } },
+      answers: looksDone,
+      settings,
+      doneHintDelayMs: 20,
+    });
+
+    await runtime.evaluateTurnEnd({ sessionId: 'ses_1', directory: '/repo', assist: { recap: false, suggestion: false } });
+    settings.doneHint = false;
+    await vi.advanceTimersByTimeAsync(20);
+
+    expect(records.get('ses_1').openchamber.work).not.toHaveProperty('suggestDoneAt');
   });
 
   it('offers a review at once, and looks done replaces it after the quiet pause', async () => {

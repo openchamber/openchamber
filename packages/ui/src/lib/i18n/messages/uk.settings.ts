@@ -1220,6 +1220,8 @@ export const settingsDict = {
   'settings.openchamber.sessionWork.field.autoDoneOff': 'Вимкнено',
   'settings.openchamber.sessionWork.field.autoDoneDays': '{count} дн.',
   "settings.openchamber.sessionRetention.archivedTooltip": "Видаляє архівні сесії після завершення періоду зберігання. Зберігає 5 останніх архівованих сесій, відкриту сесію, сесії, що виконуються, і закріплені сесії. Батьківська сесія залишається, якщо її видалення зачепить захищену дочірню. Поки автоматичне очищення увімкнене, дні, коли OpenChamber закритий або ним не користуються, до періоду не зараховуються.",
+  "settings.openchamber.sessionWork.field.doneHint": "Підказка «схоже, готово»",
+  "settings.openchamber.sessionWork.field.doneHintInfo": "Після ходу Jev читає його й вирішує, чи робота виглядає завершеною. Якщо так, рядок показує сіру позначку після десяти хвилин тиші в сесії. Вимкніть це, щоб позначка залишалася у звичайному стані.",
   "settings.openchamber.sessionRetention.tooltip": "Архівує або видаляє неархівовані сесії за часом останньої активності. Зберігає 5 найновіших сесій, відкриту сесію, сесії, що виконуються, і закріплені сесії. Сесії в блоці «В роботі» теж зберігаються, якщо ви їх не включили. Архівні сесії зберігаються. Батьківська сесія залишається, якщо її видалення зачепить захищену дочірню. Поки автоматичне очищення увімкнене, дні, коли OpenChamber закритий або ним не користуються, до періоду не зараховуються.",
   "settings.openchamber.sessionRetention.field.enableAutoCleanupAria": "Увімкнути автоматичне очищення",
   "settings.openchamber.sessionRetention.field.enableAutoCleanup": "Увімкнути автоматичне очищення",

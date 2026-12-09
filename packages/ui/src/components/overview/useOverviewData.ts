@@ -235,6 +235,7 @@ export function useOverviewData(): OverviewData {
   const currentDirectory = useDirectoryStore((state) => state.currentDirectory);
   const projects = useProjectsStore((state) => state.projects);
   const workEnabled = useUIStore((state) => state.sessionWorkEnabled);
+  const doneHintEnabled = useUIStore((state) => state.sessionDoneHintEnabled);
   const trackedRecords = useTrackedItemsStore((state) => state.records);
 
   const now = useMinuteTickerNow(true);
@@ -383,8 +384,8 @@ export function useOverviewData(): OverviewData {
   }, [activityByRoot, blockingByRoot, changeRequests, gitOf, isFollowed, trackedRecords, urlMatcher, worktreeOf]);
 
   const sections = React.useMemo(
-    () => buildOverviewSessionSections(topLevel.map(factsOf), { workEnabled, now }),
-    [factsOf, now, topLevel, workEnabled],
+    () => buildOverviewSessionSections(topLevel.map(factsOf), { workEnabled, doneHintEnabled, now }),
+    [doneHintEnabled, factsOf, now, topLevel, workEnabled],
   );
 
   const sessionsIn = React.useCallback((path: string): Session[] => sessionsInWorktree(sessions, path), [sessions]);
