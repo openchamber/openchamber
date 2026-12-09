@@ -614,9 +614,18 @@ are outside this guarantee.
 An archived worktree is gone from disk but restorable. `archiveWorktree` records
 the checkout under `refs/openchamber/archive/<id>`: a snapshot commit of every
 change git does not ignore (the run snapshot's throwaway index, so the real
-index is untouched), whose parent is the commit the branch stood on and whose
+index is untouched), whose first parent is the commit the branch stood on and whose
 message is `OpenChamber worktree archive` followed by a JSON record (old path,
-branch, task title, time, the session ids the client archived with it). It
+branch, task title, time, the session ids the client archived with it). When
+the worktree's index differs from that commit, a second parent holds the
+index's tree, written from a copy of the index file, and the files are recorded
+over the paths of both trees, so a file staged despite `.gitignore`, and one a
+staged removal left on disk, are kept. A worktree in the middle of a conflict
+has an index git cannot write as a tree, and the archive fails before anything
+is removed: archived without its staged side, the version only the index held
+would be gone. A submodule in that state fails the archive the same way, with
+`WORKTREE_ARCHIVE_SUBMODULE`. A worktree with no index file is read as git reads it, as an empty index, so
+every file of the commit is recorded as a staged deletion. It
 first waits for the checkout's background population, since a snapshot taken
 before the files land records them as deleted, and refuses a checkout whose
 files never all landed. A checkout that failed only while fetching submodules
@@ -646,7 +655,8 @@ the work of every submodule it would lose into a bare repository of its own,
 `<git common dir>/openchamber/archive/<id>`: for each submodule repository in
 the worktree, nested ones included, and each repository git records as a gitlink
 (an embedded clone `git add` picked up), a snapshot commit of its uncommitted
-files (taken the same way, on top of its HEAD), its HEAD, every local branch,
+files (taken the same way, on top of its HEAD, with a staged parent when its
+index differs), its HEAD, every local branch,
 every tag and every stash entry. The snapshot's JSON record lists them under
 `submodules` (path, HEAD, checked-out branch, snapshot, branches with their
 upstream, tags, stash entries, remote URLs), parents before their nested ones; the
@@ -670,21 +680,41 @@ checkout's background population (`waitForActiveWorktreeBootstrap`) and refuses
 a failed one with `WORKTREE_ARCHIVE_NOT_APPLIED`: changes applied while git
 still fills the folder raced the checkout. It then `cherry-pick --no-commit`s the snapshot, which applies it on
 top of whatever the branch gained since, and unstages it, and deletes the ref.
-A conflict leaves git's conflict state, which holds both sides, and deletes
-the ref too: kept, the archive would still claim sessions that are back at
-work. When git refuses to apply anything (files the setup commands wrote would
-be overwritten), the ref stays and the call fails with
+A snapshot with a second parent goes through `git stash apply --index`
+instead, which applies the staged side to the index and the rest to the files,
+so the worktree comes back staged as it was. When git cannot apply the staged
+side over the branch's newer commits, or applying it ends in a conflict (which
+drops the staged side, so the checkout is reset to the branch first), the paths the staged side changes are compared with the snapshot:
+when every staged path has the snapshot's entry or is staged as deleted, the
+snapshot is cherry-picked against its first parent and unstaged like the
+others, as with `git stash apply` without `--index`. A file whose removal was
+staged with `git rm --cached` therefore comes back on disk, and only its
+removal is no longer staged. Otherwise, as for a change staged and then put
+back on disk or edited again, the call fails with `WORKTREE_ARCHIVE_NOT_APPLIED`
+and the archive stays: its second parent is the only copy of that version, and
+a retry on a branch it applies to brings back both sides. After either way
+succeeds, each staged entry of a path the branch has not changed since must be
+in the index or on disk; one that is in neither is staged again. That covers
+what git leaves out (the pointer of a submodule `.gitmodules` marks
+`ignore = all`) and what the files cannot hold (the pointer of a submodule that
+is not checked out, an executable bit staged under `core.fileMode=false`), which
+the cherry-pick would otherwise unstage for good. A conflict of the cherry-pick
+leaves git's conflict state, which holds both sides, and deletes the ref too:
+kept, the archive would still claim sessions that are back at work. It loses
+nothing, because it runs only when the files hold every staged version. When git refuses to apply anything (files the setup
+commands wrote would be overwritten), the ref stays and the call fails with
 `WORKTREE_ARCHIVE_NOT_APPLIED`; the client then removes the checkout it made,
-so a retry finds the branch free. After the cherry-pick, each saved submodule
-is put back, parents first: a submodule the new checkout has not fetched gets
+so a retry finds the branch free. After the snapshot is applied, each saved
+submodule is put back, parents first: a submodule the new checkout has not fetched gets
 a new repository with the recorded remotes. The saved commits are fetched from
 the archive's copy, missing branches and tags are created, a branch behind the
 archived tip is fast-forwarded, and one that moved past it keeps its place. A
 ref that diverged, or the checked-out branch when it moved past the archived
 commit, leaves the archived tip under `<name>-archived-<short sha>`. HEAD
 returns to the recorded commit, on that branch when there was one, the
-uncommitted files are applied and unstaged, and the stash entries are stored
-again. A submodule that cannot be put back, or a missing copy, fails the call
+uncommitted files are applied, through `git stash apply --index` when the
+snapshot has a staged parent and unstaged otherwise, and the stash entries are
+stored again. A submodule that cannot be put back, or a missing copy, fails the call
 with `WORKTREE_ARCHIVE_NOT_APPLIED` naming it, and the archive stays. The copy
 is deleted after the ref, on restore and by `deleteWorktreeArchive` (which
 deletes the ref and, with `deleteBranch`, the local branch unless a checkout
@@ -703,8 +733,36 @@ nothing can drift from git when branches are cleaned up by hand, and the ref
 keeps the snapshot from `gc` until the archive is deleted. `git stash` was the
 obvious alternative and was rejected: the stash stack is shared by every
 worktree of the repository, so another session could pop or drop the entry.
-Files git ignores (`node_modules`, `.env`) are not kept; the project's setup
-commands bring them back on restore.
+Files git ignores (`node_modules`, `.env`) and nobody staged are not kept; the
+project's setup commands bring them back on restore.
+
+#### Why the staged changes are a second parent
+
+One tree holds one version of each file, so a version that was staged and then
+edited again, or staged and then deleted, needs a tree of its own. As a parent
+of the snapshot it stays reachable from the same ref and goes with it, and the
+commit has the layout `git stash` writes, so `git stash apply --index` puts
+both sides back with git's own merge. It runs with `apply.whitespace=nowarn`:
+the staged side goes back through `git apply --cached`, and the user's own
+`apply.whitespace` would otherwise strip or refuse a staged line with trailing
+spaces. Refusing to archive such a worktree was
+the alternative, and it would block every partly staged file. An archive with
+nothing staged keeps the single parent older archives have and the plain
+cherry-pick: `cherry-pick -m 1` refuses a commit with one parent before git
+2.21.
+
+The files are recorded in a fresh index that a three-way `read-tree` from the
+empty tree fills with the paths of HEAD and of the staged tree, so `git add -A`
+updates every file either one tracks. A path both trees hold starts from the
+staged side, so a submodule that is not checked out keeps its staged commit.
+`git add -A` never runs in the copy of the index file, because it would trust
+the copy's stat data and its skip-worktree and assume-unchanged bits. The copy
+is newer than every file, so git skips the content check it makes for a file
+written in the same second as the index, and an edit made right after a
+`git add`, or to a skipped file, would be left out. Run snapshots read only
+HEAD and the files, as the VS Code runtime's do, and never get the second
+parent: agents read them with `git show`, and git's combined diff of a merge
+leaves out every file that matches one of its parents.
 
 #### Why submodule work goes to a separate bare repository
 
