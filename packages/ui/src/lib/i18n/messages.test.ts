@@ -16,6 +16,7 @@ import { dict as zhTwDict } from './messages/zh-TW';
 import { dict as trDict } from './messages/tr';
 import { dict as arDict } from './messages/ar';
 import { dict as heDict } from './messages/he';
+import { dict as itDict } from './messages/it';
 
 const localeDictionaries = {
   en: enDict,
@@ -33,6 +34,7 @@ const localeDictionaries = {
   tr: trDict,
   ar: arDict,
   he: heDict,
+  it: itDict,
 } as const;
 
 describe('i18n dictionaries', () => {
@@ -130,6 +132,18 @@ describe('i18n dictionaries', () => {
     }
   });
 
+  test('line breaks from English stay real line breaks, not escaped backslashes, in every locale', () => {
+    const englishByKey = new Map<string, string>(Object.entries(enDict));
+    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+      for (const [key, text] of Object.entries(dictionary)) {
+        const english = englishByKey.get(key) ?? '';
+        if (!/[\r\n]/.test(english)) continue;
+        expect(`${locale} ${key}: ${/\\[rn]/.test(text) && !/\\[rn]/.test(english)}`).toBe(`${locale} ${key}: false`);
+        expect(`${locale} ${key}: ${/\r\n/.test(english) === /\r\n/.test(text)}`).toBe(`${locale} ${key}: true`);
+      }
+    }
+  });
+
   test('anonymous transport has a translated read-only label in every locale', () => {
     const key = 'settings.sourceControl.transport.anonymous';
     expect(enDict[key]).toBe('Anonymous HTTPS, read-only');
@@ -174,6 +188,7 @@ describe('i18n dictionaries', () => {
       expect(dictionary['common.language.japanese']).toBeTruthy();
       expect(dictionary['common.language.arabic']).toBeTruthy();
       expect(dictionary['common.language.hebrew']).toBeTruthy();
+      expect(dictionary['common.language.italian']).toBeTruthy();
     }
   });
 

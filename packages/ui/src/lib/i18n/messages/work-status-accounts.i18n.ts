@@ -209,4 +209,18 @@ export const workStatusAccountsI18n = {
     'chat.workStatus.usageAccounts.stale': '資料已過時',
     'chat.workStatus.usageAccounts.sampledAt': '上次成功讀取：{time}',
   },
+  it: {
+    'chat.workStatus.usageAccounts.toggle': "Mostra tutti gli account",
+    'chat.workStatus.usageAccounts.loading': "Caricamento dell'utilizzo degli account…",
+    'chat.workStatus.usageAccounts.empty': "Nessun account salvato per questi provider.",
+    'chat.workStatus.usageAccounts.expired': "Accesso scaduto.",
+    'chat.workStatus.usageAccounts.reconnect': "Riconnetti in Provider",
+    'chat.workStatus.usageAccounts.cooldown': "Limite di frequenza del provider. Riprova dopo {time}.",
+    'chat.workStatus.usageAccounts.rateLimited': "Limite di frequenza del provider.",
+    'chat.workStatus.usageAccounts.unsupported': "Utilizzo dell'account non disponibile.",
+    'chat.workStatus.usageAccounts.missing': "Nessun accesso salvato per l'utilizzo.",
+    'chat.workStatus.usageAccounts.refreshError': "Impossibile aggiornare i dati di utilizzo.",
+    'chat.workStatus.usageAccounts.stale': "Non aggiornato",
+    'chat.workStatus.usageAccounts.sampledAt': "Ultima lettura riuscita: {time}",
+  },
 };

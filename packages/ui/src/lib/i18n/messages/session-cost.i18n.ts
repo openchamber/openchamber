@@ -180,4 +180,16 @@ export const sessionCostI18n = {
     'chat.toast.sessionCost.title': 'עלות ההפעלה עברה את {threshold}',
     'chat.toast.sessionCost.openSession': 'פתיחת ההפעלה',
   },
+  it: {
+    'settings.openchamber.sessionCost.title': "Costo della sessione",
+    'settings.openchamber.sessionCost.field.enabled': "Avvisa quando una sessione diventa costosa",
+    'settings.openchamber.sessionCost.field.enabledInfo': "Il costo in Stato del lavoro diventa giallo, poi rosso, quando una sessione e i suoi subagenti superano questi importi. Mentre una sessione è in esecuzione, appare un avviso nel momento in cui ne supera uno. Gli importi sono quelli riportati da OpenCode, che un abbonamento potrebbe non addebitare.",
+    'settings.openchamber.sessionCost.field.warnAt': "Giallo da",
+    'settings.openchamber.sessionCost.field.warnAtAria': "Costo della sessione che diventa giallo, in dollari USA",
+    'settings.openchamber.sessionCost.field.criticalAt': "Rosso da",
+    'settings.openchamber.sessionCost.field.criticalAtAria': "Costo della sessione che diventa rosso, in dollari USA",
+    'settings.openchamber.sessionCost.field.orderError': "Il giallo deve essere inferiore al rosso. Finché non lo è, restano gli ultimi importi validi.",
+    'chat.toast.sessionCost.title': "Il costo della sessione ha superato {threshold}",
+    'chat.toast.sessionCost.openSession': "Apri sessione",
+  },
 };

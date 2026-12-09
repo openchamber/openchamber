@@ -75,4 +75,9 @@ export const partLoadFailedI18n = {
     'partLoadFailed.description': 'שמרו את העבודה ואז טענו מחדש.',
     'partLoadFailed.reload': 'טען מחדש',
   },
+  it: {
+    'partLoadFailed.title': "Una parte di OpenChamber non è stata caricata",
+    'partLoadFailed.description': "Salva il tuo lavoro, poi ricarica.",
+    'partLoadFailed.reload': "Ricarica",
+  },
 };

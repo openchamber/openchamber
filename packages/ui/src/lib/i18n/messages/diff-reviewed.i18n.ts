@@ -180,4 +180,16 @@ export const diffReviewedI18n = {
     'walkthrough.action.collapseAllSteps': 'כווץ את כל השלבים',
     'walkthrough.action.expandAllSteps': 'הרחב את כל השלבים',
   },
+  it: {
+    'diffView.reviewed.unreviewedOnly': "Solo file non revisionati",
+    'diffView.reviewed.allReviewed': "Tutti i file revisionati",
+    'diffView.actions.markReviewed': "Segna come revisionato",
+    'diffView.actions.unmarkReviewed': "Togli segno di revisionato",
+    'diffView.reviewed.label': "Revisionato",
+    'diffView.reviewed.progress': "{reviewed}/{total} revisionati",
+    'walkthrough.stop.collapseAria': "Comprimi passaggio: {title}",
+    'walkthrough.stop.expandAria': "Espandi passaggio: {title}",
+    'walkthrough.action.collapseAllSteps': "Comprimi tutti i passaggi",
+    'walkthrough.action.expandAllSteps': "Espandi tutti i passaggi",
+  },
 } as const;

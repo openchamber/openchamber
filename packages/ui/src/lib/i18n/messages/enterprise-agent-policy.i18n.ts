@@ -60,4 +60,8 @@ export const enterpriseAgentPolicyI18n = {
     'settings.enterprise.managedBy': '由 {organization} 管理。',
     'settings.enterprise.managedByAdministrator': '由你的管理員管理。',
   },
+  it: {
+    'settings.enterprise.managedBy': "Gestito da {organization}.",
+    'settings.enterprise.managedByAdministrator': "Gestito dal tuo amministratore.",
+  },
 };

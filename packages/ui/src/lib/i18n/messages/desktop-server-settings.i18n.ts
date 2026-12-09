@@ -165,4 +165,15 @@ export const desktopServerSettingsI18n = {
     "settings.desktopApp.restartPending": "重新啟動後生效",
     "settings.desktopApp.restartNow": "立即重新啟動",
   },
+  it: {
+    'settings.layout.general.server.title': "Server",
+    'settings.layout.general.server.info': "Esegue agenti, terminali e attività pianificate. Le finestre di OpenChamber si connettono a esso.",
+    'settings.desktopServer.status.running': "In esecuzione dal {time}",
+    'settings.desktopServer.status.restarting': "Riavvio in corso",
+    'settings.desktopServer.status.notResponding': "Non risponde",
+    'settings.desktopServer.status.unavailable': "Stato non disponibile",
+    'settings.desktopServer.actions.restartServer': "Riavvia server",
+    'settings.desktopApp.restartPending': "Ha effetto dopo un riavvio",
+    'settings.desktopApp.restartNow': "Riavvia ora",
+  },
 };

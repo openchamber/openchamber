@@ -59,4 +59,8 @@ export const usageAccountSourceI18n = {
     'chat.workStatus.usageSource.readFrom': '資料來自 {source}。',
     'chat.workStatus.usageSource.unknownAccount': '資料來自 {source}，帳號未知。',
   },
+  it: {
+    'chat.workStatus.usageSource.readFrom': "Letto da {source}.",
+    'chat.workStatus.usageSource.unknownAccount': "Letto da {source}. Account sconosciuto.",
+  },
 };

@@ -134,4 +134,13 @@ export const syncedItemsI18n = {
     'chat.draftAttachmentNote.machineBound': '{file} 留在另一台電腦上：它是那台電腦上的檔案',
     'chat.draftAttachmentNote.machineBoundUnnamed': '一個附件留在另一台電腦上：它是那台電腦上的檔案',
   },
+  it: {
+    'sessions.scheduledTasks.dialog.runsOn.device': "Viene eseguito su {device}",
+    'sessions.scheduledTasks.dialog.runsOn.unknown': "Viene eseguito su un'altra macchina",
+    'sessions.scheduledTasks.dialog.actions.runHere': "Esegui su questa macchina",
+    'chat.draftAttachmentNote.tooLarge': "{file} è rimasto sull'altra macchina: troppo grande da sincronizzare",
+    'chat.draftAttachmentNote.tooLargeUnnamed': "Un allegato è rimasto sull'altra macchina: troppo grande da sincronizzare",
+    'chat.draftAttachmentNote.machineBound': "{file} è rimasto sull'altra macchina: è un file su quella macchina",
+    'chat.draftAttachmentNote.machineBoundUnnamed': "Un allegato è rimasto sull'altra macchina: è un file su quella macchina",
+  },
 };

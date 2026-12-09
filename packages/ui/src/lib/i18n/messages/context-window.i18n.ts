@@ -180,4 +180,16 @@ export const contextWindowI18n = {
     'contextPanel.window.blocked': '瀏覽器封鎖了新視窗。請允許此網站的彈出式視窗後再試一次。',
     'contextPanel.window.failed': '無法開啟面板視窗。',
   },
+  it: {
+    'contextPanel.zone.dropCenter': "Centro",
+    'contextPanel.zone.moveCenter': "Sposta il pannello al centro",
+    'contextPanel.window.open': "Apri il pannello in una finestra separata",
+    'contextPanel.window.return': "Riporta il pannello nella finestra della chat",
+    'contextPanel.window.show': "Mostra la finestra del pannello",
+    'contextPanel.window.returnHere': "Riporta il pannello in questa finestra",
+    'contextPanel.window.title': "Pannello",
+    'contextPanel.window.empty': "Apri qualcosa dalla barra, o trascina qui una scheda",
+    'contextPanel.window.blocked': "Il browser ha bloccato la nuova finestra. Consenti i pop-up per questo sito e riprova.",
+    'contextPanel.window.failed': "Impossibile aprire la finestra del pannello.",
+  },
 };
