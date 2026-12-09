@@ -1,3 +1,4 @@
+import type { LocaleDictionary } from './en';
 import { settingsDict } from './nl.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
 import { machineWorkI18n } from './machine-work.i18n';
@@ -106,7 +107,7 @@ import { tooltipsWorkspaceI18n } from './tooltips-workspace.i18n';
 import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
-export const dict = {
+export const dict: LocaleDictionary = {
   'agents.builtin.build': 'Ontwikkeling',
   'agents.builtin.plan': 'Planning',
   'agents.builtin.general': 'Algemeen',
@@ -4190,4 +4191,4 @@ export const dict = {
   'chat.promptHistorySearch.hint': "↑ ↓ om te bladeren · Enter om te laden · Esc om te sluiten",
   'helpDialog.item.searchPromptHistory': "Promptgeschiedenis doorzoeken (chatinvoer)",
 
-} as const;
+};
