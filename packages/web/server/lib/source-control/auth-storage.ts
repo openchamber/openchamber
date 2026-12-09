@@ -248,7 +248,7 @@ function parseProviderInstances<Credential extends AuthCredential>(rawInstances:
 const originInstanceParser = (provider: string) => ({
   parseInstanceKey: (raw: string) => {
     let origin;
-    try { origin = normalizeOriginInstance(raw, { label: provider }); }
+    try { origin = normalizeOriginInstance(raw, { label: provider, privateHttp: true }); }
     catch (error) { throw invalidState(error); }
     return origin;
   },

@@ -1,10 +1,15 @@
 import { isString } from '../shared/guards.js';
+import { isLoopbackOriginHost, isPrivateNetworkHost } from './private-network-host.js';
 
-const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+export { isLoopbackOriginHost, isPrivateNetworkHost } from './private-network-host.js';
 
-const isLoopbackHost = (hostname: string) => LOOPBACK_HOSTS.has(String(hostname).toLowerCase());
+export const isInsecureHttpOrigin = (origin: string) => {
+  let url;
+  try { url = new URL(origin); } catch { return false; }
+  return url.protocol === 'http:' && !isLoopbackOriginHost(url.hostname);
+};
 
-export function normalizeOriginInstance(value: string | undefined, { label }: { label: string }) {
+export function normalizeOriginInstance(value: string | undefined, { label, privateHttp = false }: { label: string; privateHttp?: boolean }) {
   const raw = isString(value) ? value.trim() : '';
   if (!raw) throw new Error(`${label} instance is required`);
 
@@ -18,7 +23,8 @@ export function normalizeOriginInstance(value: string | undefined, { label }: { 
   if (url.username || url.password || url.search || url.hash || (url.pathname && url.pathname !== '/')) {
     throw new Error(`${label} instance must be an origin`);
   }
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLoopbackHost(url.hostname))) {
+  const httpAllowed = isLoopbackOriginHost(url.hostname) || (privateHttp && isPrivateNetworkHost(url.hostname));
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && httpAllowed)) {
     throw new Error(`${label} instances must use HTTPS`);
   }
   return url.origin;

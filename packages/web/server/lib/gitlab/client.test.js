@@ -95,4 +95,19 @@ describe('GitLab file downloads', () => {
     await expect(download('projects/2/uploads/abc/demo.mp4')).rejects.toThrow('may not be read from');
     expect(fetch).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps a plain-HTTP private-network instance on its own origin', async () => {
+    for (const location of ['https://storage.example.com/file', 'https://192.168.1.20:3000/file', 'http://192.168.1.20:3001/file']) {
+      const fetch = vi.fn(async () => new Response(null, { status: 302, headers: { location } }));
+      const download = createGitLabDownloader({ origin: 'http://192.168.1.20:3000', token: 'pat-token', fetch });
+      await expect(download('projects/2/uploads/abc/demo.mp4')).rejects.toThrow('may not be read from');
+      expect(fetch).toHaveBeenCalledTimes(1);
+    }
+    const fetch = vi.fn(async ({ url }) => (url.includes('/api/v4/')
+      ? new Response(null, { status: 302, headers: { location: '/files/demo.mp4' } })
+      : new Response('data')));
+    const download = createGitLabDownloader({ origin: 'http://192.168.1.20:3000', token: 'pat-token', fetch });
+    await expect(download('projects/2/uploads/abc/demo.mp4')).resolves.toHaveProperty('status', 200);
+    expect(fetch.mock.calls[1][0].url).toBe('http://192.168.1.20:3000/files/demo.mp4');
+  });
 });

@@ -15,7 +15,7 @@ export const forgejoDescriptor = Object.freeze({
   instance: Object.freeze({
     ...giteaDescriptor.instance,
     defaultInstances: Object.freeze(['https://codeberg.org']),
-    normalize: (value: string | undefined) => normalizeOriginInstance(value, { label: 'Forgejo' }),
+    normalize: (value: string | undefined) => normalizeOriginInstance(value, { label: 'Forgejo', privateHttp: true }),
   }),
   presentation: Object.freeze({
     ...giteaDescriptor.presentation,
