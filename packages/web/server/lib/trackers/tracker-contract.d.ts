@@ -53,14 +53,18 @@ export type TrackerListOptions = {
   account?: string | null;
 };
 
+export type TrackerAccountHealth = { state: 'needs-attention'; reason: string; checkedAt: number };
+
 export type TrackerAccount = {
   id: string;
+  login?: string | null;
   name: string | null;
   user?: TrackerPerson | null;
   current: boolean;
   authorizedAt?: number | null;
   status?: 'valid' | 'invalid';
   invalidReason?: string;
+  health?: TrackerAccountHealth;
   method?: 'oauth' | 'token' | 'service';
 };
 
@@ -129,7 +133,7 @@ export interface TrackerSessionStatusRuntime {
 
 export type TrackerAccountsView = {
   instance: string | null;
-  accounts: Array<{ id: string; login: string | null; name?: string; avatarUrl?: string; connectedAt: number; status: 'valid' | 'invalid'; invalidReason?: string; method: 'oauth' | 'token' }>;
+  accounts: Array<{ id: string; login: string | null; name?: string; avatarUrl?: string; connectedAt: number; status: 'valid' | 'invalid'; invalidReason?: string; health?: TrackerAccountHealth; method: 'oauth' | 'token' }>;
   activeAccountId: string | null;
   hasClient: boolean;
 };
@@ -137,10 +141,11 @@ export type TrackerAccountsView = {
 export interface TrackerImplementation {
   auth: {
     status(input?: { origin?: string | null }): Promise<TrackerAuthStatus>;
-    start(input?: { origin?: 'desktop' | 'web'; callbackOrigin?: string | null; instance?: string | undefined }): Promise<{ authorizationUrl: string; expiresIn: number }>;
+    start(input?: { origin?: 'desktop' | 'web'; callbackOrigin?: string | null; instance?: string | undefined; accountId?: string | undefined }): Promise<{ authorizationUrl: string; expiresIn: number; attempt?: string }>;
+    cancel?(input: { attempt: string }): { cancelled: boolean };
     disconnect(): Promise<{ removed: boolean }>;
     activate(accountId: string): Promise<TrackerAuthStatus | null>;
-    connectToken?(input: { instance?: string | undefined; token: unknown; username?: string | undefined }): Promise<TrackerAccountsView>;
+    connectToken?(input: { instance?: string | undefined; token: unknown; username?: string | undefined; accountId?: string | undefined }): Promise<TrackerAccountsView>;
     setOAuthClient?(input: { instance?: string | undefined; clientId: unknown; clientSecret?: unknown }): Promise<TrackerAccountsView>;
     completeAuthorization?(input: { code: string; state: string; error: string; errorDescription: string }): Promise<TrackerAccountsView>;
   };

@@ -66,14 +66,18 @@ export type TrackerListOptions = {
   account?: string | null;
 };
 
+export type TrackerAccountHealth = { state: 'needs-attention'; reason: string; checkedAt: number };
+
 export type TrackerAccount = {
   id: string;
+  login?: string | null;
   name: string | null;
   user?: TrackerPerson | null;
   current: boolean;
   authorizedAt?: number | null;
   status?: 'valid' | 'invalid';
   invalidReason?: string;
+  health?: TrackerAccountHealth;
   method?: 'oauth' | 'token' | 'service';
 };
 
@@ -99,6 +103,8 @@ export type TrackerConnectFailureCode =
   | 'USERNAME_INVALID'
   | 'CLIENT_MISSING'
   | 'CONNECT_SUPERSEDED'
+  | 'ACCOUNT_MISMATCH'
+  | 'ACCOUNT_NOT_FOUND'
   | 'TRACKER_UNAVAILABLE'
   | 'failed';
 
@@ -106,10 +112,10 @@ export type TrackerConnectResult = { ok: true } | { ok: false; code: TrackerConn
 
 export type TrackerAuthOrigin = 'desktop' | 'web';
 
-export type TrackerConnectTokenInput = { instance?: string; token: string; username?: string };
+export type TrackerConnectTokenInput = { instance?: string; token: string; username?: string; accountId?: string };
 
 export type TrackerOAuthClientInput = { instance?: string; clientId: string; clientSecret?: string };
-export type TrackerAuthStart = { authorizationUrl: string; expiresIn: number };
+export type TrackerAuthStart = { authorizationUrl: string; expiresIn: number; attempt?: string };
 
 type Connected<T> = { connected: false } | ({ connected: true } & T);
 
@@ -174,7 +180,8 @@ export type TrackerSessionStatusPostResult =
 export interface TrackerAPI {
   providers(): Promise<TrackerDescriptor[]>;
   authStatus(provider: TrackerProviderId): Promise<TrackerAuthStatus>;
-  authStart(provider: TrackerProviderId, origin?: TrackerAuthOrigin, options?: { instance?: string }): Promise<TrackerAuthStart>;
+  authStart(provider: TrackerProviderId, origin?: TrackerAuthOrigin, options?: { instance?: string; accountId?: string }): Promise<TrackerAuthStart>;
+  authCancel(provider: TrackerProviderId, attempt: string): Promise<void>;
   authConnectToken(provider: TrackerProviderId, input: TrackerConnectTokenInput): Promise<TrackerConnectResult>;
   authSaveOAuthClient(provider: TrackerProviderId, input: TrackerOAuthClientInput): Promise<TrackerConnectResult>;
   authDisconnect(provider: TrackerProviderId): Promise<{ removed: boolean }>;

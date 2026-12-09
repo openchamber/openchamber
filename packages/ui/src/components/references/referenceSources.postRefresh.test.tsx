@@ -85,6 +85,7 @@ describe('a tracker comment and the detail read it starts', () => {
             providers: unreachable,
             authStatus: unreachable,
             authStart: unreachable,
+            authCancel: unreachable,
             authConnectToken: unreachable,
             authSaveOAuthClient: unreachable,
             authDisconnect: unreachable,

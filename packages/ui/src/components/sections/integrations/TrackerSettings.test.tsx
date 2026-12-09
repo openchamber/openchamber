@@ -41,10 +41,11 @@ describe('TrackerSettings', () => {
       }
       return status;
     },
-    authStart: async (provider, origin) => {
-      calls.push(`start:${provider}:${origin}`);
-      return { authorizationUrl: 'https://tracker.example/authorize', expiresIn: 600 };
+    authStart: async (provider, origin, options) => {
+      calls.push(`start:${provider}:${origin}${options?.accountId ? `@${options.accountId}` : ''}`);
+      return { authorizationUrl: 'https://tracker.example/authorize', expiresIn: 600, attempt: 'attempt-1' };
     },
+    authCancel: async (provider, attempt) => { calls.push(`cancel:${provider}:${attempt}`); },
     authDisconnect: async (provider) => { calls.push(`disconnect:${provider}`); status = { connected: false }; return { removed: true }; },
     authActivate: async (provider, accountId) => { calls.push(`activate:${provider}:${accountId}`); return status; },
     mappingGet: async (provider) => {
@@ -53,7 +54,7 @@ describe('TrackerSettings', () => {
     },
     preferencesGet: async (provider) => { calls.push(`preferences:${provider}`); return { sessionComments: false }; },
     authConnectToken: async (provider, input) => {
-      calls.push(`token:${provider}:${input.instance ?? ''}:${input.token}:${input.username ?? ''}`);
+      calls.push(`token:${provider}:${input.instance ?? ''}:${input.token}:${input.username ?? ''}${input.accountId ? `@${input.accountId}` : ''}`);
       if (connectFailure) return connectFailure;
       status = connectedStatus;
       return { ok: true };
@@ -333,6 +334,96 @@ describe('TrackerSettings', () => {
     expect(buttonLabels()).toContain('Connect');
   });
 
+  test('shows the reason a provider gives for an account that needs attention', async () => {
+    const accounts = [
+      { id: 'org-a', name: 'Acme Org', user: { name: 'Ada', avatarUrl: null }, current: true, status: 'valid' as const, health: { state: 'needs-attention' as const, reason: 'The API token was revoked', checkedAt: 1 } },
+      { id: 'org-b', name: 'Beta Org', user: { name: 'Ada B', avatarUrl: null }, current: false },
+    ];
+    status = { connected: true, account: accounts[0], accounts };
+    await mount(linearLikeTrackerDescriptor({ capabilities: { ...linearLikeTrackerDescriptor().capabilities, multipleAccounts: true } }));
+    expect(container.textContent).toContain('Account needs attention');
+    expect(container.textContent).toContain('The API token was revoked');
+    // The other account keeps its ordinary row; the report belongs to one account.
+    expect(container.textContent).toContain('Beta Org');
+    // The warning is display only: the account stays usable and can sign in again.
+    expect(buttonLabels()).toContain('Reconnect');
+    await click('Reconnect');
+    expect(calls).toContain('start:linear:web');
+    expect(pollTick).not.toBeNull();
+  });
+
+  test('reconnects a warned account that is not the current one', async () => {
+    const accounts = [
+      { id: 'org-a', name: 'Acme Org', user: { name: 'Ada', avatarUrl: null }, current: true },
+      { id: 'org-b', name: 'Beta Org', user: { name: 'Ada B', avatarUrl: null }, current: false, health: { state: 'needs-attention' as const, reason: 'The API token was revoked', checkedAt: 1 } },
+    ];
+    status = { connected: true, account: accounts[0], accounts };
+    await mount(linearLikeTrackerDescriptor({ capabilities: { ...linearLikeTrackerDescriptor().capabilities, multipleAccounts: true } }));
+    expect(container.textContent).toContain('The API token was revoked');
+    expect(buttonLabels()).toContain('Reconnect');
+    await click('Reconnect');
+    expect(calls.some((call) => call.startsWith('activate:'))).toBe(false);
+    expect(calls).toContain('start:linear:web');
+  });
+
+  test('reconnect opens the warned account\'s token form without activating it', async () => {
+    const health = { state: 'needs-attention' as const, reason: 'The API token was revoked', checkedAt: 1 };
+    const account = { id: 'u-1', login: 'mona', name: 'Mona', user: { name: 'Mona', avatarUrl: null }, current: true, method: 'token' as const, health };
+    status = {
+      connected: true,
+      account,
+      accounts: [account],
+      connect: { ...connect, instance: 'https://yt.example.com' },
+    };
+    await mount(
+      youtrack({ authMethods: ['token'], capabilities: { ...acmeTrackerDescriptor().capabilities, multipleAccounts: false } }),
+      extensionOf({ ...tokenAndOauth, authMethods: ['token'], oauth: undefined, token: { scheme: 'basic', username: true, scopes: ['YouTrack'], createPath: '/tokens' } }),
+    );
+    expect(container.textContent).toContain('The API token was revoked');
+    await click('Reconnect');
+    expect(calls.some((call) => call.startsWith('activate:'))).toBe(false);
+    // The single account's form opens even though it is not a new account.
+    expect(inputs().some((input) => input.type === 'password')).toBe(true);
+    expect(container.textContent).toContain('The API token was revoked');
+
+    const tokenField = inputs().find((input) => input.type === 'password');
+    if (!tokenField) throw new Error('Missing token field');
+    await type(tokenField, 'fresh');
+    await click('Connect');
+    // The token is sent as a reconnect of that account, so the server refuses anyone else.
+    expect(calls).toContain('token:ext-youtrack::fresh:mona@u-1');
+    expect(calls.some((call) => call.startsWith('activate:'))).toBe(false);
+  });
+
+  test('reconnect for another account keeps it and its warning when cancelled or refused', async () => {
+    const accounts = [
+      { id: 'org-a', name: 'Acme Org', user: { name: 'Ada', avatarUrl: null }, current: true },
+      { id: 'org-b', login: 'ada-b', name: 'Beta Org', user: { name: 'Ada B', avatarUrl: null }, current: false, method: 'token' as const, health: { state: 'needs-attention' as const, reason: 'The API token was revoked', checkedAt: 1 } },
+    ];
+    status = { connected: true, account: accounts[0], accounts, connect: { ...connect, instance: 'https://yt.example.com' } };
+    await mount(
+      youtrack({ authMethods: ['token'] }),
+      extensionOf({ ...tokenAndOauth, authMethods: ['token'], oauth: undefined, token: { scheme: 'bearer', username: false, scopes: ['YouTrack'], createPath: '/tokens' } }),
+    );
+    await click('Reconnect');
+    expect(calls.some((call) => call.startsWith('activate:'))).toBe(false);
+    expect(inputs().some((input) => input.type === 'password')).toBe(true);
+    await click('Cancel');
+    expect(inputs().some((input) => input.type === 'password')).toBe(false);
+    expect(container.textContent).toContain('The API token was revoked');
+
+    connectFailure = { ok: false, code: 'TOKEN_REFUSED', message: null };
+    await click('Reconnect');
+    const tokenField = inputs().find((input) => input.type === 'password');
+    if (!tokenField) throw new Error('Missing token field');
+    await type(tokenField, 'bad');
+    await click('Connect');
+    expect(calls).toContain('token:ext-youtrack::bad:@org-b');
+    expect(calls.some((call) => call.startsWith('activate:'))).toBe(false);
+    expect(container.textContent).toContain('The API token was revoked');
+    expect(container.textContent).toContain('Acme Org');
+  });
+
   test('the browser sign-in saves the client the user typed before it starts', async () => {
     status = { connected: false, connect: { ...connect, instance: 'https://yt.example.com' } };
     await mount(youtrack({ authMethods: ['oauth'] }), extensionOf({ ...tokenAndOauth, authMethods: ['oauth'], token: undefined }));
@@ -365,6 +456,30 @@ describe('TrackerSettings', () => {
     expect(container.textContent).not.toContain('Waiting');
     expect(buttonLabels()).toContain('Add account');
     expect(pollTick).toBeNull();
+    // Cancel withdraws the sign-in on the server too, so a late callback connects nothing.
+    expect(calls).toContain('cancel:ext-youtrack:attempt-1');
+  });
+
+  test('a browser reconnect of another account names it, and its new sign-in ends the wait', async () => {
+    const health = { state: 'needs-attention' as const, reason: 'The API token was revoked', checkedAt: 1 };
+    const accounts = [
+      { id: 'org-a', name: 'Acme Org', user: { name: 'Ada', avatarUrl: null }, current: true, authorizedAt: 1 },
+      { id: 'org-b', name: 'Beta Org', user: { name: 'Ada B', avatarUrl: null }, current: false, authorizedAt: 1, method: 'oauth' as const, health },
+    ];
+    status = { connected: true, account: accounts[0], accounts, connect: { ...connect, instance: 'https://yt.example.com', hasClient: true } };
+    await mount(youtrack({ authMethods: ['oauth'] }), extensionOf({ ...tokenAndOauth, authMethods: ['oauth'], token: undefined }));
+    await click('Reconnect');
+    await click('Connect');
+    expect(calls).toContain('start:ext-youtrack:web@org-b');
+    expect(container.textContent).toContain('Waiting');
+
+    // The current account stays; only the reconnected account's sign-in time moves.
+    const renewed = { id: 'org-b', name: 'Beta Org', user: { name: 'Ada B', avatarUrl: null }, current: false, authorizedAt: 2, method: 'oauth' as const };
+    status = { connected: true, account: accounts[0], accounts: [accounts[0], renewed], connect: { ...connect, instance: 'https://yt.example.com', hasClient: true } };
+    await act(async () => { pollTick?.(); });
+    expect(pollTick).toBeNull();
+    expect(container.textContent).not.toContain('The API token was revoked');
+    expect(calls.some((call) => call.startsWith('activate:') || call.startsWith('cancel:'))).toBe(false);
   });
 
   test('a tracker the extension signs in shows its hint while signed out, and its account without Disconnect', async () => {

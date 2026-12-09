@@ -27,7 +27,7 @@ import { TrackerRouteError, routeError } from './route-error.js';
 import { createSessionStatusRuntime } from './session-status-runtime.js';
 import { buildSessionOpenUrl, buildSessionStatusComment, isPublicSessionOrigin, readSessionOrigin } from './session-origin.js';
 import { z } from 'zod';
-import type { TrackerProviderInputs, TrackerProviderMethod } from '@openchamber/sdk';
+import type { TrackerProviderHealth, TrackerProviderInputs, TrackerProviderMethod } from '@openchamber/sdk';
 import type { GuestRecord } from '../guests/contracts.js';
 import type { createOutboundHandles } from '../source-control/outbound-handles.js';
 import type { createTrackerAccounts, StoredTracker, StoredTrackerAccount, TrackerCredential } from './extension-accounts.js';
@@ -66,6 +66,7 @@ export type ExtensionTrackerOptions = {
   oauth: ReturnType<typeof createTrackerOAuth>;
   persistPath: string;
   proxy?: typeof proxyGuestServiceRequest | undefined;
+  healthChanged?: () => void;
   now?: () => number;
   createId?: () => string;
   warn?: (...args: unknown[]) => void;
@@ -122,7 +123,7 @@ export const TRACKER_READ_BACKSTOP_MS = GUEST_REQUEST_TIMEOUT_MS * 2 + SERVICE_R
 
 export function createExtensionTracker({
   descriptor, guest, contribution, currentGuest, reconcile, accounts, handles, oauth, persistPath,
-  proxy = proxyGuestServiceRequest, now = Date.now, createId = () => crypto.randomUUID(), warn = (...args) => console.warn(...args),
+  proxy = proxyGuestServiceRequest, healthChanged, now = Date.now, createId = () => crypto.randomUUID(), warn = (...args) => console.warn(...args),
 }: ExtensionTrackerOptions) {
   const id = descriptor.id;
   const label = contribution.label;
@@ -173,8 +174,8 @@ export function createExtensionTracker({
     return value;
   };
 
-  function forward<K extends TrackerProviderMethod>(method: K, options: ForwardOptions<K>): Promise<ProviderData[K]>;
-  async function forward(method: TrackerProviderMethod, { instance, credential, account, input, serviceOwned = false }: ForwardOptions<TrackerProviderMethod>) {
+  function forwardAnswer<K extends TrackerProviderMethod>(method: K, options: ForwardOptions<K>): Promise<{ data: ProviderData[K]; health: TrackerProviderHealth | null }>;
+  async function forwardAnswer(method: TrackerProviderMethod, { instance, credential, account, input, serviceOwned = false }: ForwardOptions<TrackerProviderMethod>) {
     const current = await eligibleGuest();
     const timeoutMs = trackerProviderTimeoutMs(method);
     const grant = handles.mint({
@@ -236,11 +237,12 @@ export function createExtensionTracker({
       }
       const data = schemas.data[method].safeParse(envelope.data.data);
       if (!data.success) throw malformed(`${method} does not match its schema`);
-      return data.data;
+      return { data: data.data, health: envelope.data.health ?? null };
     } finally {
       grant.revoke();
     }
   }
+  const forward = async <K extends TrackerProviderMethod>(method: K, options: ForwardOptions<K>): Promise<ProviderData[K]> => (await forwardAnswer(method, options)).data;
 
   const currentAccount = (stored: StoredTracker | null) => {
     if (!stored) return null;
@@ -311,12 +313,20 @@ export function createExtensionTracker({
       instance: stored.instance,
       send: async <K extends TrackerProviderMethod>(method: K, input: TrackerProviderInputs[K]) => {
         try {
-          return await forward(method, {
+          const answer = await forwardAnswer(method, {
             instance: stored.instance,
             credential: credentialOf(account.credential),
             account: { id: account.id, login: account.login },
             input,
           });
+          if (answer.health) {
+            const report = await accounts.setHealth(id, account.id, answer.health, account.revision).catch((error) => {
+              warn(`[trackers] ${id}: the account's health report could not be kept: ${hasErrorFields(error) ? error.message ?? error : error}`);
+              return null;
+            });
+            if (report?.changed) healthChanged?.();
+          }
+          return answer.data;
         } catch (error) {
           if (hasErrorFields(error) && error.kind === 'invalid-token') {
             const invalidated = await accounts.markInvalid(id, account.id, 'unauthorized', account.revision).catch(() => false);
@@ -355,11 +365,23 @@ export function createExtensionTracker({
     return origin;
   };
 
-  const requireRoom = (stored: StoredTracker | null) => {
+  const requireRoom = (stored: StoredTracker | null, reconnect: string | null) => {
+    if (reconnect !== null) {
+      if (!stored?.accounts.some((account) => account.id === reconnect)) throw routeError(404, 'ACCOUNT_NOT_FOUND', 'The account being reconnected is no longer connected.');
+      return;
+    }
     if (stored && stored.accounts.length >= TRACKER_ACCOUNTS_MAX) {
       throw routeError(409, 'ACCOUNTS_FULL', `At most ${TRACKER_ACCOUNTS_MAX} accounts per tracker; disconnect one first.`);
     }
   };
+
+  const requireReconnectTarget = (verified: ProviderData['auth.verify'], reconnect: string | null) => {
+    if (reconnect !== null && verified.account.id !== reconnect) {
+      throw routeError(409, 'ACCOUNT_MISMATCH', `${label} signed in a different account than the one being reconnected. Sign in as that account and try again.`);
+    }
+  };
+  const hadWarning = async (accountId: string) => Boolean((await accounts.publicView(id).catch(() => null))?.accounts.find((account) => account.id === accountId)?.health);
+  const reconnectTarget = (accountId: string | undefined) => accountId?.trim() || null;
 
   const accountOf = (verified: ProviderData['auth.verify'], login?: string | null) => {
     const account: Parameters<ReturnType<typeof createTrackerAccounts>['connect']>[1]['account'] = { id: verified.account.id, login: login ?? verified.account.login ?? null };
@@ -373,6 +395,7 @@ export function createExtensionTracker({
     const view: TrackerAccount = {
       id: account.id,
       name,
+      login: account.login,
       user: { name, avatarUrl: account.avatarUrl ?? null },
       current,
       authorizedAt: account.connectedAt,
@@ -380,6 +403,7 @@ export function createExtensionTracker({
       method: account.credential.kind,
     };
     if (account.invalidReason) view.invalidReason = account.invalidReason;
+    if (account.health) view.health = account.health;
     return view;
   };
 
@@ -435,20 +459,30 @@ export function createExtensionTracker({
     return identifierPattern.test(text) ? { identifier: text.toUpperCase(), linked: false } : null;
   };
 
-  const start = async ({ callbackOrigin, instance }: Parameters<TrackerImplementation['auth']['start']>[0] = {}) => {
+  const start = async ({ callbackOrigin, instance, accountId }: Parameters<TrackerImplementation['auth']['start']>[0] = {}) => {
     requireLive();
     if (!oauthAuth) throw routeError(404, 'UNSUPPORTED', `${label} does not sign in through the browser`);
     if (!callbackOrigin) throw routeError(400, 'ORIGIN_REQUIRED', 'The sign-in needs the address this OpenChamber is opened at.');
+    const reconnect = reconnectTarget(accountId);
     const stored = await accounts.read(id);
-    requireRoom(stored);
+    requireRoom(stored, reconnect);
     const origin = instanceFor(stored, instance);
     const target = oauthTargetOf(oauthAuth, origin);
     const client = await accounts.readClient(id, target);
     if (!client) throw routeError(400, 'CLIENT_MISSING', 'Save the client id first.');
     const connection = accounts.beginConnect(id);
+    const attempt = createId();
     return oauth.start({
-      providerId: id, instance: origin, client, target, scopes: oauthAuth.scopes ?? [], redirectUri: trackerRedirectUri(callbackOrigin, id), connection,
+      providerId: id, instance: origin, client, target, scopes: oauthAuth.scopes ?? [], redirectUri: trackerRedirectUri(callbackOrigin, id), connection, attempt, accountId: reconnect,
     });
+  };
+
+  const cancel = ({ attempt }: { attempt: string }) => {
+    requireLive();
+    const connection = oauth.cancel({ providerId: id, attempt });
+    if (!connection) return { cancelled: false };
+    accounts.cancelConnect(id, connection);
+    return { cancelled: true };
   };
 
   const completeAuthorization = async ({ code, state, error, errorDescription }: Parameters<NonNullable<TrackerImplementation['auth']['completeAuthorization']>>[0]) => {
@@ -478,13 +512,22 @@ export function createExtensionTracker({
     } catch (verifyError) {
       throw hasErrorFields(verifyError) && verifyError.kind ? connectFailure(verifyError) : verifyError;
     }
-    const view = await accounts.connect(id, { instance: pending.instance, account: accountOf(verified), credential }, pending.connection);
-    if (!view) throw routeError(409, 'CONNECT_SUPERSEDED', 'A newer account action replaced this sign-in.');
+    try {
+      requireReconnectTarget(verified, pending.accountId);
+    } catch (mismatch) {
+      accounts.cancelConnect(id, pending.connection);
+      throw mismatch;
+    }
+    const target = pending.accountId === null ? {} : { replaces: pending.accountId };
+    const warned = await hadWarning(verified.account.id);
+    const view = await accounts.connect(id, { instance: pending.instance, account: accountOf(verified), credential, ...target }, pending.connection);
+    if (!view) throw routeError(409, 'CONNECT_SUPERSEDED', 'This sign-in was cancelled or replaced by a newer account action.');
+    if (warned) healthChanged?.();
     void Promise.resolve().then(reconcile).catch(() => undefined);
     return view;
   };
 
-  const connectToken = async ({ instance, token, username }: Parameters<NonNullable<TrackerImplementation['auth']['connectToken']>>[0]) => {
+  const connectToken = async ({ instance, token, username, accountId }: Parameters<NonNullable<TrackerImplementation['auth']['connectToken']>>[0]) => {
     requireLive();
     if (!tokenAuth) throw routeError(404, 'UNSUPPORTED', `${label} does not sign in with a token`);
     const secret = isPrimitiveText(token) ? token.trim() : '';
@@ -492,8 +535,9 @@ export function createExtensionTracker({
     const login = isPrimitiveText(username) && username.trim() ? username.trim() : null;
     if (tokenAuth.scheme === 'basic' && !login) throw routeError(400, 'USERNAME_REQUIRED', `${label} signs in with a username; enter it beside the token.`);
     if (login && !isProviderUsername(login)) throw routeError(400, 'USERNAME_INVALID', `${label} cannot sign in with this username: use Latin letters, digits and punctuation other than ":".`);
+    const reconnect = reconnectTarget(accountId);
     const stored = await accounts.read(id);
-    requireRoom(stored);
+    requireRoom(stored, reconnect);
     const origin = instanceFor(stored, instance);
     const credential: TrackerCredential = { kind: 'token', token: secret, login };
     const connection = accounts.beginConnect(id);
@@ -502,11 +546,16 @@ export function createExtensionTracker({
       const probe = await forward('auth.probe', { instance: origin, credential: null, account: null, input: {} });
       if (!probe.supported) throw routeError(400, 'UNSUPPORTED_INSTANCE', probe.message || `${origin} is not a server ${label} can work with.`);
       verified = await forward('auth.verify', { instance: origin, credential: credentialOf(credential), account: null, input: {} });
+      requireReconnectTarget(verified, reconnect);
     } catch (error) {
+      accounts.cancelConnect(id, connection);
       throw hasErrorFields(error) && error.kind ? connectFailure(error) : error;
     }
-    const view = await accounts.connect(id, { instance: origin, account: accountOf(verified, tokenAuth.scheme === 'basic' ? login : undefined), credential }, connection);
+    const target = reconnect === null ? {} : { replaces: reconnect };
+    const warned = await hadWarning(verified.account.id);
+    const view = await accounts.connect(id, { instance: origin, account: accountOf(verified, tokenAuth.scheme === 'basic' ? login : undefined), credential, ...target }, connection);
     if (!view) throw routeError(409, 'CONNECT_SUPERSEDED', 'A newer account action replaced this connection.');
+    if (warned) healthChanged?.();
     void Promise.resolve().then(reconcile).catch(() => undefined);
     return view;
   };
@@ -588,10 +637,13 @@ export function createExtensionTracker({
     auth: Object.freeze({
       status,
       start,
+      cancel,
       disconnect,
       activate: async (accountId: string) => {
         requireLive();
+        const warned = await hadWarning(accountId);
         if (!(await accounts.activate(id, accountId))) return null;
+        if (warned) healthChanged?.();
         return status();
       },
       connectToken,

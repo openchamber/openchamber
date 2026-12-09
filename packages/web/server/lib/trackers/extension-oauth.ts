@@ -15,6 +15,8 @@ type AuthorizationStart = {
   scopes: string[];
   redirectUri: string;
   connection: symbol;
+  attempt: string;
+  accountId: string | null;
 };
 type PendingAuthorization = Omit<AuthorizationStart, 'scopes'> & { verifier: string; expiresAt: number };
 const isStateText = (value: unknown): value is string => typeof value === 'string';
@@ -31,6 +33,7 @@ export const oauthTargetOf = ({ authorizeUrl, tokenUrl }: TrackerOAuthTarget, in
 export const createTrackerOAuth = ({ now = Date.now }: { now?: () => number } = {}) => {
   const pendingByState = new Map<string, PendingAuthorization>();
   const pendingByProvider = new Map<string, string>();
+  const attemptByProvider = new Map<string, { attempt: string; connection: symbol }>();
 
   const prune = () => {
     for (const [state, pending] of pendingByState) {
@@ -47,13 +50,14 @@ export const createTrackerOAuth = ({ now = Date.now }: { now?: () => number } = 
   };
 
   return Object.freeze({
-    start: ({ providerId, instance, client, target, scopes, redirectUri, connection }: AuthorizationStart) => {
+    start: ({ providerId, instance, client, target, scopes, redirectUri, connection, attempt, accountId }: AuthorizationStart) => {
       prune();
       dropProvider(providerId);
       const { verifier, challenge } = createPkcePair();
       const state = crypto.randomBytes(32).toString('base64url');
-      pendingByState.set(state, { providerId, instance, client, target, redirectUri, verifier, connection, expiresAt: now() + PENDING_TTL_MS });
+      pendingByState.set(state, { providerId, instance, client, target, redirectUri, verifier, connection, attempt, accountId, expiresAt: now() + PENDING_TTL_MS });
       pendingByProvider.set(providerId, state);
+      attemptByProvider.set(providerId, { attempt, connection });
       const url = new URL(target.authorizeUrl);
       url.searchParams.set('response_type', 'code');
       url.searchParams.set('client_id', client.id);
@@ -62,7 +66,7 @@ export const createTrackerOAuth = ({ now = Date.now }: { now?: () => number } = 
       url.searchParams.set('code_challenge', challenge);
       url.searchParams.set('code_challenge_method', 'S256');
       if (scopes.length > 0) url.searchParams.set('scope', scopes.join(' '));
-      return { authorizationUrl: url.toString(), expiresIn: Math.floor(PENDING_TTL_MS / 1000) };
+      return { authorizationUrl: url.toString(), expiresIn: Math.floor(PENDING_TTL_MS / 1000), attempt };
     },
 
     take: ({ providerId, state }: { providerId: string; state: string }) => {
@@ -76,6 +80,15 @@ export const createTrackerOAuth = ({ now = Date.now }: { now?: () => number } = 
     },
 
     dropProvider,
+
+    cancel: ({ providerId, attempt }: { providerId: string; attempt: string }) => {
+      const latest = attemptByProvider.get(providerId);
+      if (!latest || latest.attempt !== attempt) return null;
+      attemptByProvider.delete(providerId);
+      const state = pendingByProvider.get(providerId);
+      if (state && pendingByState.get(state)?.attempt === attempt) dropProvider(providerId);
+      return latest.connection;
+    },
 
     exchange: (pending: Pick<PendingAuthorization, 'target' | 'redirectUri' | 'client' | 'verifier'>, code: string) => exchangeAuthorizationCode(
       pending.target.tokenUrl,

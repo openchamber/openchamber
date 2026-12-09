@@ -1,5 +1,8 @@
 
 import { z } from 'zod';
+
+import { TRACKER_PROVIDER_HEALTH_REASON_MAX } from '@openchamber/sdk';
+
 import type { RuntimeFetchOptions } from '@openchamber/ui/lib/runtime-fetch';
 import type {
   TrackerAccount,
@@ -168,8 +171,15 @@ export const savedFiltersResultSchema: z.ZodType<TrackerSavedFiltersResult> = z.
   z.object({ connected: z.literal(true), filters: z.array(savedFilterSchema).max(100) }),
 ]);
 
+const accountHealthSchema = z.object({
+  state: z.literal('needs-attention'),
+  reason: z.string().trim().min(1).max(TRACKER_PROVIDER_HEALTH_REASON_MAX),
+  checkedAt: z.number().int().nonnegative(),
+});
+
 const accountSchema: z.ZodType<TrackerAccount> = z.object({
   id: text,
+  login: z.string().max(256).nullable().optional().catch(undefined),
   name: optionalText,
   user: personSchema.optional(),
   current: z.boolean().catch(false),
@@ -177,6 +187,7 @@ const accountSchema: z.ZodType<TrackerAccount> = z.object({
 
   status: z.enum(['valid', 'invalid']).optional().catch(undefined),
   invalidReason: z.string().trim().min(1).max(256).optional().catch(undefined),
+  health: accountHealthSchema.optional().catch(undefined),
   method: z.enum(['oauth', 'token', 'service']).optional().catch(undefined),
 });
 
@@ -201,7 +212,7 @@ export const authStatusSchema: z.ZodType<TrackerAuthStatus> = z.union([
   }),
 ]);
 
-const CONNECT_FAILURES = ['UNSUPPORTED', 'INSTANCE_REQUIRED', 'INSTANCE_MISMATCH', 'UNSUPPORTED_INSTANCE', 'TOKEN_REQUIRED', 'TOKEN_REFUSED', 'USERNAME_REQUIRED', 'USERNAME_INVALID', 'CLIENT_MISSING', 'CONNECT_SUPERSEDED', 'TRACKER_UNAVAILABLE'] as const satisfies readonly TrackerConnectFailureCode[];
+const CONNECT_FAILURES = ['UNSUPPORTED', 'INSTANCE_REQUIRED', 'INSTANCE_MISMATCH', 'UNSUPPORTED_INSTANCE', 'TOKEN_REQUIRED', 'TOKEN_REFUSED', 'USERNAME_REQUIRED', 'USERNAME_INVALID', 'CLIENT_MISSING', 'CONNECT_SUPERSEDED', 'ACCOUNT_MISMATCH', 'ACCOUNT_NOT_FOUND', 'TRACKER_UNAVAILABLE'] as const satisfies readonly TrackerConnectFailureCode[];
 const connectFailureSchema = z.object({ error: z.string().optional(), code: z.string().optional() });
 
 
@@ -216,6 +227,7 @@ export const connectResultOf = async (response: Response): Promise<TrackerConnec
 export const authStartSchema: z.ZodType<TrackerAuthStart> = z.object({
   authorizationUrl: text,
   expiresIn: z.number().positive(),
+  attempt: z.string().trim().min(1).max(128).optional().catch(undefined),
 });
 
 export const mappingResultSchema: z.ZodType<TrackerMappingResult> = z.union([

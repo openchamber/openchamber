@@ -18,6 +18,7 @@ const trackersApi = (authStatus: TrackerAPI["authStatus"]): TrackerAPI => ({
   providers: unreachable,
   authStatus,
   authStart: unreachable,
+  authCancel: unreachable,
   authDisconnect: unreachable,
   authActivate: unreachable,
   list: unreachable,
@@ -70,6 +71,67 @@ describe("tracker auth is scoped to the connected instance", () => {
     await refresh
 
     expect(entry("linear")).toBeUndefined()
+  })
+
+  test("a status read held from before a health change cannot hide the warning or its clear", async () => {
+    const reads: Array<(status: TrackerAuthStatus) => void> = []
+    const api = trackersApi(() => new Promise<TrackerAuthStatus>((resolve) => { reads.push(resolve) }))
+    const stale = { connected: true, account: { id: "u-1", name: "Mona", current: true }, accounts: [{ id: "u-1", name: "Mona", current: true }] }
+    const warning = {
+      connected: true,
+      account: { id: "u-1", name: "Mona", current: true, health: { state: "needs-attention" as const, reason: "The token was revoked", checkedAt: 1 } },
+      accounts: [{ id: "u-1", name: "Mona", current: true, health: { state: "needs-attention" as const, reason: "The token was revoked", checkedAt: 1 } }],
+    }
+
+    const settle = async () => { for (let tick = 0; tick < 10; tick += 1) await Promise.resolve() }
+
+    // The read that starts the warning is already in flight when the event lands.
+    const warningEvent = useTrackerAuthStore.getState().refreshStatus(api, "linear", { force: true })
+    useTrackerAuthStore.getState().refreshStatus(api, "linear", { force: true })
+    expect(reads).toHaveLength(1)
+    reads[0](stale)
+    await settle()
+    expect(reads).toHaveLength(2)
+    reads[1](warning)
+    await warningEvent
+    expect(entry("linear")?.status?.accounts?.[0]?.health).toMatchObject({ reason: "The token was revoked" })
+
+    // The same happens for the clear, whose held read still carries the warning.
+    const clearEvent = useTrackerAuthStore.getState().refreshStatus(api, "linear", { force: true })
+    useTrackerAuthStore.getState().refreshStatus(api, "linear", { force: true })
+    expect(reads).toHaveLength(3)
+    reads[2](warning)
+    await settle()
+    expect(reads).toHaveLength(4)
+    reads[3](stale)
+    await clearEvent
+    expect(entry("linear")?.status?.accounts?.[0]?.health).toBeUndefined()
+  })
+
+  test("a read from the previous runtime cannot use up the new runtime's follow-up after a health change", async () => {
+    const settle = async () => { for (let tick = 0; tick < 10; tick += 1) await Promise.resolve() }
+    const oldReads: Array<(status: TrackerAuthStatus) => void> = []
+    const oldApi = trackersApi(() => new Promise<TrackerAuthStatus>((resolve) => { oldReads.push(resolve) }))
+    const oldRefresh = useTrackerAuthStore.getState().refreshStatus(oldApi, "linear", { force: true })
+
+    useTrackerAuthStore.getState().resetForRuntimeSwitch()
+
+    const reads: Array<(status: TrackerAuthStatus) => void> = []
+    const api = trackersApi(() => new Promise<TrackerAuthStatus>((resolve) => { reads.push(resolve) }))
+    const stale = { connected: true, accounts: [{ id: "u-1", name: "Mona", current: true }] }
+    const warning = { connected: true, accounts: [{ id: "u-1", name: "Mona", current: true, health: { state: "needs-attention" as const, reason: "The token was revoked", checkedAt: 1 } }] }
+    const held = useTrackerAuthStore.getState().refreshStatus(api, "linear", { force: true })
+    // The health event lands while the new runtime's read is held.
+    useTrackerAuthStore.getState().refreshStatus(api, "linear", { force: true })
+
+    oldReads[0](stale)
+    await oldRefresh
+    reads[0](stale)
+    await settle()
+    expect(reads).toHaveLength(2)
+    reads[1](warning)
+    await held
+    expect(entry("linear")?.status?.accounts?.[0]?.health).toMatchObject({ reason: "The token was revoked" })
   })
 
   test("a failed check is not an authoritative disconnect", async () => {

@@ -411,6 +411,7 @@ describe('tracker routes over an extension tracker', () => {
       connectToken: vi.fn(async () => view),
       setOAuthClient: vi.fn(async () => ({ ...view, hasClient: true })),
       completeAuthorization: vi.fn(async () => view),
+      cancel: vi.fn(() => ({ cancelled: true })),
     },
   });
   /** An extension tracker attaches to a running registry; it is never a built-in entry. */
@@ -437,6 +438,16 @@ describe('tracker routes over an extension tracker', () => {
     expect(tracker.auth.start).toHaveBeenCalledWith({ origin: 'desktop', callbackOrigin: 'http://app.example.com', instance: 'https://yt.example.com' });
   });
 
+  it('a reconnect names its account on start and token, and Cancel withdraws the named sign-in', async () => {
+    await request(app).post('/api/tracker/ext-yt/auth/start').set('Host', 'app.example.com').send({ origin: 'web', accountId: ' u-1 ' }).expect(200);
+    expect(tracker.auth.start).toHaveBeenCalledWith({ origin: 'web', callbackOrigin: 'http://app.example.com', instance: undefined, accountId: 'u-1' });
+    await request(app).post('/api/tracker/ext-yt/auth/token').send({ token: 'secret', accountId: 'u-1' }).expect(200);
+    expect(tracker.auth.connectToken).toHaveBeenCalledWith({ instance: undefined, token: 'secret', username: undefined, accountId: 'u-1' });
+    expect((await request(app).post('/api/tracker/ext-yt/auth/cancel').send({ attempt: 'a-1' }).expect(200)).body).toEqual({ cancelled: true });
+    expect(tracker.auth.cancel).toHaveBeenCalledWith({ attempt: 'a-1' });
+    expect((await request(app).post('/api/tracker/ext-yt/auth/cancel').send({}).expect(400)).body.code).toBe('INVALID');
+  });
+
   it('connects a token and saves the OAuth client through the implementation, and answers its own status and code on failure', async () => {
     const connected = await request(app).post('/api/tracker/ext-yt/auth/token').send({ token: 'secret', instance: ' https://yt.example.com ', username: '' }).expect(200);
     expect(connected.body).toEqual(view);
@@ -457,6 +468,8 @@ describe('tracker routes over an extension tracker', () => {
       ['post', '/api/tracker/ext-yt/auth/token', { token: 't', username: long(257) }, 'username'],
       ['post', '/api/tracker/ext-yt/auth/token', { token: 't', instance: `https://${long(2_048)}.example.com` }, 'instance'],
       ['post', '/api/tracker/ext-yt/auth/start', { instance: `https://${long(2_048)}.example.com` }, 'instance'],
+      ['post', '/api/tracker/ext-yt/auth/start', { accountId: long(257) }, 'accountId'],
+      ['post', '/api/tracker/ext-yt/auth/token', { token: 't', accountId: long(257) }, 'accountId'],
       ['put', '/api/tracker/ext-yt/auth/oauth-client', { clientId: long(513) }, 'clientId'],
       ['put', '/api/tracker/ext-yt/auth/oauth-client', { clientId: 'c', clientSecret: long(4_097) }, 'clientSecret'],
       ['put', '/api/tracker/ext-yt/mapping', { defaultProjectPath: `/${long(4_096)}` }, 'defaultProjectPath'],

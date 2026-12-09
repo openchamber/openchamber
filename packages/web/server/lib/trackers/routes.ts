@@ -14,6 +14,7 @@ type TrackerHandler = RequestHandler<unknown, TrackerParams>;
 type RouteContext<Tracker = RegisteredTrackerImplementation> = { req: Request<unknown, TrackerParams>; descriptor: TrackerDescriptor; tracker: Tracker };
 type TokenTracker = RegisteredTrackerImplementation & { auth: { connectToken: NonNullable<RegisteredTrackerImplementation['auth']['connectToken']> } };
 type OAuthTracker = RegisteredTrackerImplementation & { auth: { setOAuthClient: NonNullable<RegisteredTrackerImplementation['auth']['setOAuthClient']> } };
+type CancellableTracker = RegisteredTrackerImplementation & { auth: { cancel: NonNullable<RegisteredTrackerImplementation['auth']['cancel']> } };
 type MappingTracker = RegisteredTrackerImplementation & { mapping: NonNullable<RegisteredTrackerImplementation['mapping']> };
 type PreferencesTracker = RegisteredTrackerImplementation & { preferences: NonNullable<RegisteredTrackerImplementation['preferences']> };
 type FiltersTracker = RegisteredTrackerImplementation & { filters: NonNullable<RegisteredTrackerImplementation['filters']> };
@@ -29,7 +30,7 @@ const isPriorityFilter = (value: string): value is TrackerPriorityFilter => PRIO
 const isSessionStatusKind = (value: string): value is TrackerSessionStatusKind => SESSION_STATUS_KINDS.has(value);
 
 const invalid = (message: string) => new TrackerRouteError(400, 'INVALID', message);
-const BOUNDS = Object.freeze({ token: 4_096, username: 256, instance: 2_048, clientId: 512, clientSecret: 4_096, projectPath: 4_096, containerId: 256, identifier: 128, savedFilter: 1_024, account: 1_024 });
+const BOUNDS = Object.freeze({ token: 4_096, username: 256, accountId: 256, attempt: 128, instance: 2_048, clientId: 512, clientSecret: 4_096, projectPath: 4_096, containerId: 256, identifier: 128, savedFilter: 1_024, account: 1_024 });
 const hasStringLength = (value: unknown): value is { length?: unknown } => isString(value);
 const bounded = <T>(value: T, max: number, name: string) => {
   if (hasStringLength(value) && Number(value.length) > max) throw invalid(`${name} is too long`);
@@ -123,8 +124,16 @@ export function registerTrackerRoutes(app: Application, { registry }: { registry
       origin: body.origin === 'desktop' ? 'desktop' : 'web',
       callbackOrigin: requestOrigin(req) || null,
       instance: bounded(readString(body.instance), BOUNDS.instance, 'instance') || undefined,
+      accountId: bounded(readString(body.accountId), BOUNDS.accountId, 'accountId') || undefined,
     });
   }));
+
+  const cancels = (_descriptor: TrackerDescriptor, tracker: RegisteredTrackerImplementation): tracker is CancellableTracker => tracker.auth.cancel instanceof Function;
+  app.post('/api/tracker/:provider/auth/cancel', parseJsonBody, handle('cancel the sign-in', ({ req, tracker }) => {
+    const attempt = bounded(readString(readBody(req).attempt), BOUNDS.attempt, 'attempt');
+    if (!attempt) throw invalid('attempt is required');
+    return tracker.auth.cancel({ attempt });
+  }, cancels));
 
   const takesToken = (descriptor: TrackerDescriptor, tracker: RegisteredTrackerImplementation): tracker is TokenTracker => descriptor.authMethods.includes('token') && tracker.auth.connectToken instanceof Function;
   app.post('/api/tracker/:provider/auth/token', parseJsonBody, handle('connect a token', ({ req, tracker }) => {
@@ -133,6 +142,7 @@ export function registerTrackerRoutes(app: Application, { registry }: { registry
       instance: bounded(readString(body.instance), BOUNDS.instance, 'instance') || undefined,
       token: bounded(isString(body.token) ? body.token : '', BOUNDS.token, 'token'),
       username: bounded(readString(body.username), BOUNDS.username, 'username') || undefined,
+      accountId: bounded(readString(body.accountId), BOUNDS.accountId, 'accountId') || undefined,
     });
   }, takesToken));
 
