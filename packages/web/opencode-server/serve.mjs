@@ -1,4 +1,5 @@
 import tls from 'node:tls';
+import { applyConnectAttemptTimeout } from '../server/lib/network-defaults.js';
 import { applySystemCertificates } from '../server/lib/system-ca.js';
 import { parseArgs, usage } from './args.mjs';
 import { useHttp1ForFetch } from './http1-fetch.mjs';
@@ -63,6 +64,7 @@ const main = async () => {
   }
 
   applySystemCertificates();
+  applyConnectAttemptTimeout();
   await useHttp1ForFetch();
   fixWindowsFolderWatches();
   installChatMcpPoolCwd();
