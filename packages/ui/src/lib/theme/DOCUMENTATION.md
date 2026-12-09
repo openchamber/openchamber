@@ -179,6 +179,27 @@ emerald glass on elevated surfaces in light, a sky tint on light code blocks)
 at the lightness of the OpenChamber pair. Do not move these tints back toward
 the shared surfaces.
 
+OpenChamber Low Contrast is the default pair softened for people who get
+migraines or eye strain from a bright text-on-black screen. It is derived from
+the OpenChamber files: every colour's OKLab lightness is mapped linearly so the
+canvas moves toward mid grey (dark canvas about L 0.25, light about L 0.945) and
+body text lands near 8:1, the level of a community reference theme, and
+chromatic colours keep 75% of their chroma. That compression would push
+secondary text, links, status, PR, tool and syntax colours under the 4.5:1
+floor, so each of them then moves along lightness alone to 4.6:1 on its weakest
+surface (canvas, sidebar or elevated; the code background for syntax). Pure
+white and black alpha overlays (hover, pressed, scrim) stay as authored, since
+they tint whatever is under them. Borders keep the default pair's strength or
+come out quieter; the reference theme's stronger borders were rejected, since
+an outline that stands out defeats the point of the palette.
+
+### Why low contrast is its own pair and not a setting
+
+A contrast slider would have to rescale every theme, including custom ones,
+whose authored values this module never rewrites, and the 4.5:1 floor would
+need its own repair pass at runtime. A pair of built-in files is checked by
+the same palette tests as every other built-in and needs no new code path.
+
 Built-in border strength uses OpenChamber's matching light/dark palette as the
 reference. Compare alpha-composited contrast on canvas, sidebar and elevated
 surfaces separately for ordinary borders, hover borders, tool outlines and
