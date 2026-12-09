@@ -5,11 +5,12 @@ description: Corrigez OpenChamber lorsqu’il ne se connecte pas à son serveur 
 
 # Connexion à OpenCode
 
-Si OpenChamber se charge mais reste bloqué sur « OpenCode redémarre », ou si le chat ne répond pas, le serveur auquel il parle n’est pas joignable. Suivez ces vérifications.
+Si OpenChamber se charge mais affiche **OpenCode ne répond pas**, ou si le démarrage s’arrête sur **Le démarrage a échoué** en indiquant qu’OpenCode n’est pas prêt, le serveur auquel il parle n’est pas joignable. Suivez ces vérifications.
 
-## Il reste bloqué sur « OpenCode redémarre »
+## Il affiche « OpenCode ne répond pas »
 
-- laissez-lui un moment juste après le lancement — cet état est normal pendant le démarrage du serveur
+- laissez-lui un moment juste après le lancement ; **Le démarrage prend plus de temps que prévu…** est normal pendant le démarrage du serveur
+- appuyez sur **Redémarrer OpenCode**, puis sur **Vérifier à nouveau**
 - vérifiez si le serveur est vivant avec `openchamber status`
 - redémarrez-le avec `openchamber restart`
 - consultez les détails de démarrage avec `openchamber logs`

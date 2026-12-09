@@ -5,11 +5,12 @@ description: Los problemen met de verbinding tussen OpenChamber en de OpenCode-s
 
 # Verbinding met OpenCode
 
-Als OpenChamber wel laadt maar blijft melden dat OpenCode opnieuw wordt gestart, of als de chat niet reageert, is de achterliggende server niet bereikbaar. Loop de volgende controles na.
+Als OpenChamber wel laadt maar **OpenCode reageert niet** meldt, of als het opstarten stopt bij **Kan niet opstarten** met de melding dat OpenCode niet gereed is, is de achterliggende server niet bereikbaar. Loop de volgende controles na.
 
-## De melding over opnieuw starten blijft staan
+## De melding 'OpenCode reageert niet' verschijnt
 
-- wacht direct na het openen even; tijdens het starten van de server is deze melding normaal
+- wacht direct na het openen even; **Het opstarten duurt langer dan verwacht…** is normaal terwijl de server start
+- druk op **OpenCode opnieuw starten** en daarna op **Opnieuw controleren**
 - controleer met `openchamber status` of de server draait
 - herstart met `openchamber restart`
 - bekijk de opstartdetails met `openchamber logs`

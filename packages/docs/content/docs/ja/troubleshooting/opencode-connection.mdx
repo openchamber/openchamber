@@ -5,11 +5,12 @@ description: OpenChamber が OpenCode サーバーへ接続できない問題を
 
 # OpenCode 接続
 
-OpenChamber は読み込まれるのに "OpenCode is restarting" から進まない、またはチャットが応答しない場合、接続先サーバーに到達できていません。次を順に確認してください。
+OpenChamber は読み込まれるのに **OpenCode が応答していません** と表示される、または起動が **起動に失敗しました** で止まり OpenCode の準備ができていないと表示される場合、接続先サーバーに到達できていません。次を順に確認してください。
 
-## "OpenCode is restarting" のまま止まっている
+## "OpenCode が応答していません" と表示される
 
-- 起動直後は少し待ってください。サーバー起動中はこの状態が正常です
+- 起動直後は少し待ってください。サーバー起動中は **起動に予想より時間がかかっています…** と表示されるのが正常です
+- **OpenCode を再起動** を押してから、**もう一度確認** を押します
 - `openchamber status` でサーバーが生きているか確認します
 - `openchamber restart` で再起動します
 - `openchamber logs` で起動詳細を確認します
