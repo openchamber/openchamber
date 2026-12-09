@@ -14,12 +14,8 @@ export type {
   GuestShellOutputResult,
   GuestShellStopResult,
 } from './shells.ts';
-export {
-  GUEST_SHELL_END_STATUSES,
-  GUEST_SHELL_ID_MAX,
-  GUEST_SHELLS_MAX,
-  GUEST_SHELL_OUTPUT_TAIL_MAX,
-} from './shells.ts';
+export { GUEST_KNOWLEDGE_ID_MAX, GUEST_KNOWLEDGE_LIST_MAX, type GuestKnowledgeListOptions, type GuestKnowledgeListRequest, type GuestKnowledgePlan, type GuestKnowledgePlanContent, type GuestKnowledgePlanRequest, type GuestKnowledgeSnapshot, type GuestKnowledgeSubscription, type GuestKnowledgeTodo, type GuestKnowledgeListMessage, type GuestKnowledgeSubscribeMessage, type GuestKnowledgeUnsubscribeMessage, type GuestKnowledgeReadPlanMessage, type GuestKnowledgeOpenPlanMessage, type HostKnowledgeMessage } from './knowledge.ts';
+export { GUEST_SHELL_END_STATUSES, GUEST_SHELL_ID_MAX, GUEST_SHELLS_MAX, GUEST_SHELL_OUTPUT_TAIL_MAX } from './shells.ts';
 export type { GuestMicrophone, GuestMicrophoneEndReason, MicrophoneOpenRequest, MicrophoneOpenResult } from './microphone.ts';
 export {
   GUEST_MICROPHONE_END_REASONS,

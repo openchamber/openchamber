@@ -116,7 +116,7 @@ test('a file over the limit cannot be added or grow, and may shrink or stay', ()
   ]);
 });
 
-test('message catalogs, declarations, tests and files outside packages have no size limit', () => {
+test('message catalogs, declarations, tests, SDK example bundles and files outside packages have no size limit', () => {
   const grown = (file) => ({ file, baseLines: 4000, currentLines: 4100 });
   assert.deepEqual(findOversizedGrowth([
     grown('packages/ui/src/lib/i18n/messages/en.ts'),
@@ -124,6 +124,7 @@ test('message catalogs, declarations, tests and files outside packages have no s
     grown('packages/web/server/index.d.ts'),
     grown('packages/ui/src/sync/sync.test.ts'),
     grown('packages/ui/src/sync/__tests__/helpers.ts'),
+    grown('packages/sdk/examples/source-control-provider/service/main.js'),
     grown('scripts/anti-slop.mjs'),
   ]), []);
 });

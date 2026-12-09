@@ -311,7 +311,9 @@ Clients re-read authoritative context for the visible owner. This is a commit no
   `O_NOFOLLOW` compare the handle's identity with an `lstat` taken before.
 - **Plan reads are bounded before buffering.** A plan file is read up to
   `PLAN_FILE_MAX_BYTES` (four bytes per character of the body limit). Opening a
-  larger plan fails; the list shows its title from that prefix and no progress.
+  larger plan fails with HTTP 413 and `code: 'plan_file_too_large'`
+  (`PLAN_FILE_TOO_LARGE`), so clients can tell it from other read failures; the
+  list shows its title from that prefix and no progress.
 - **Sharing never lands on an existing name.** A free name is one `lstat` does
   not find, so a dangling link counts as taken, and the cross-device fallback
   copies with `COPYFILE_EXCL`.

@@ -48,7 +48,12 @@ export const readPlanHandle = async (handle: FileHandle, limit = PLAN_FILE_MAX_B
   return { text: Buffer.concat(chunks).subarray(0, limit).toString('utf8'), complete: false };
 };
 
-const tooLarge = () => new Error(`The plan file is larger than ${PLAN_FILE_MAX_BYTES / 1000} kB`);
+export const PLAN_FILE_TOO_LARGE = 'plan_file_too_large';
+
+const tooLarge = () => Object.assign(
+  new Error(`The plan file is larger than ${PLAN_FILE_MAX_BYTES / 1000} kB`),
+  { status: 413 as const, code: PLAN_FILE_TOO_LARGE },
+);
 
 export const readPlanFile = (fsPromises: PlanFiles, filePath: string) => withPlanFile(fsPromises, filePath, 'read', async (handle) => {
   const { text, complete } = await readPlanHandle(handle);

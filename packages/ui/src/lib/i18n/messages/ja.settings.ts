@@ -5,6 +5,7 @@ import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
+import { projectKnowledgeSettingsI18n } from './project-knowledge-settings.i18n';
 import { guestIntegrationsI18n } from './guest-integrations.i18n';
 import { customProviderPricesI18n } from './custom-provider-prices.i18n';
 import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
@@ -1385,9 +1386,6 @@ export const settingsDict = {
   'settings.openchamber.tools.field.agentTerminalToolSummary': 'エージェントがこのフォルダーのターミナルを一覧し、出力された内容を読めるようにします。ターミナルには入力された内容がすべて残り、秘密情報も含まれるため、オンにするまで無効のままです。',
   'settings.openchamber.tools.field.agentActionsTool': "プロジェクトアクション",
   'settings.openchamber.tools.field.agentActionsToolSummary': "開発サーバーなど、このプロジェクトのアクションをエージェントが実行し、その出力を読み、自分で起動した実行を停止できるようにします。エージェントの実行はアクションメニューに「エージェントが起動」と表示されます。",
-  'settings.openchamber.tools.field.agentKnowledgeTool': "プロジェクトナレッジツール",
-  'settings.openchamber.tools.field.agentKnowledgeToolAria': "プロジェクトナレッジツール",
-  'settings.openchamber.tools.field.agentKnowledgeToolSummary': "エージェントがプロジェクトのメモ、ToDo、プランを読み書きできます。",
   'settings.openchamber.opencodeCli.tooltipPrefix': '以下への絶対パス（任意）:',
   'settings.openchamber.opencodeCli.tooltipSuffix': 'バイナリ。',
   'settings.openchamber.opencodeCli.field.binaryPath': 'OpenCode バイナリパス',
@@ -2924,6 +2922,7 @@ export const settingsDict = {
   ...accountSettingsI18n.ja,
   ...accountMachinesI18n.ja,
   ...accountStorageI18n.ja,
+  ...projectKnowledgeSettingsI18n.ja,
   ...settingsLayoutI18n.ja,
   ...desktopServerSettingsI18n.ja,
   ...mobileAppSettingsI18n.ja,

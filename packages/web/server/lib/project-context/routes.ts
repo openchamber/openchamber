@@ -6,7 +6,7 @@ import type { Application, RequestHandler, Response } from '../shared/http-contr
 import type { createProjectContextRuntime } from './runtime.js';
 import type { NoteInput, TodoInput } from './contracts.js';
 import { isBoolean, isNoteSource, isText } from './contracts.js';
-import { PLAN_FILE_MAX_BYTES } from './plan-file.js';
+import { PLAN_FILE_MAX_BYTES, PLAN_FILE_TOO_LARGE } from './plan-file.js';
 
 export interface ProjectContextRouteDependencies {
   projectContextRuntime: ReturnType<typeof createProjectContextRuntime>;
@@ -20,16 +20,17 @@ const sessionIdInput = z.string().nullable();
 const optionalTextInput = z.string().optional();
 const optionalCompletedInput = z.boolean().optional();
 
-const hasHttpStatus = (error: unknown): error is { status: 400 | 404 | 409 } => (
+const hasHttpStatus = (error: unknown): error is { status: 400 | 404 | 409 | 413 } => (
   error !== null
   && (typeof error === 'object' || typeof error === 'function')
   && 'status' in error
-  && (error.status === 400 || error.status === 404 || error.status === 409)
+  && (error.status === 400 || error.status === 404 || error.status === 409 || error.status === 413)
 );
 
 const routeErrorInput = z.unknown().transform((error) => ({
   cause: error instanceof Error ? error : undefined,
   status: hasHttpStatus(error) ? error.status : undefined,
+  code: error instanceof Error && 'code' in error && error.code === PLAN_FILE_TOO_LARGE ? PLAN_FILE_TOO_LARGE : undefined,
 }));
 
 type RouteError = z.infer<typeof routeErrorInput>;
@@ -42,7 +43,7 @@ const isValidationError = (error: RouteError) => {
 const respondWithError = (res: Response, error: RouteError, fallbackMessage: string) => {
   const message = error.cause ? error.cause.message : fallbackMessage;
   if (error.status !== undefined) {
-    return res.status(error.status).json({ error: message });
+    return res.status(error.status).json(error.code ? { error: message, code: error.code } : { error: message });
   }
   if (isValidationError(error)) {
     return res.status(400).json({ error: message });

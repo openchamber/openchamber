@@ -6,6 +6,8 @@ This module is the client half of installed extensions: the catalog and its pars
 
 ## Invariants
 
+- `knowledge.ts` pages plans and todos from the context store for any registered project. A one-shot list waits for a refresh. The host shares one observer per runtime and project and compares the first-page snapshots before pushing. A refresh keeps loaded data `ready` until an error or a new snapshot arrives. A shared plans folder error keeps the snapshot partial even with cached shared plans present. Plan bodies use the existing plan read. Directly listed shared plans expose their file name as `shared:<file>.md`. Absolute paths, notes and agent memory stay in the host.
+
 - A guest takes part only when it is not paused and every capability its package asks for is approved (`isGuestActive`). Rail icons, attach rows, integration cards, actions, commands, tools, file editors, links, marks, mentions and the pane itself all use that one definition, and the server applies the same test before acting, so what the UI lists is what answers.
 - A catalog row this build cannot read is listed in `unreadable` and every other row still loads; only a response without a guest list is a failure. An unknown value inside a known field drops that field only, never the row: a newer server must not hide extensions a build already knows.
 - A catalog retry keeps the previous failure available until a new response or a runtime switch. `loading` still signals a pending read when there is no loaded catalog.
@@ -48,6 +50,18 @@ This module is the client half of installed extensions: the catalog and its pars
 
 ## Decisions
 
+### Why plan IDs cannot be dot segments
+
+URL parsing resolves `.` and `..` as directory navigation. Knowledge requests refuse these IDs before calling the plan endpoint.
+
+### Why oversized plan files return `FILE_TOO_LARGE`
+
+The project-context server enforces its byte limit on the entire file before decoding, so a listed plan can still be too large to read. Its plan route answers that case with HTTP 413 and `code: 'plan_file_too_large'`; `fetchProjectPlan` turns only that answer into `ProjectPlanTooLargeError`, and the knowledge host maps it to `FILE_TOO_LARGE` before any panel state changes. Every other read failure stays a plain error and reaches the frame as `HOST_REJECTED`, so an extension can tell a plan it will never read from a passing failure.
+
+### Why Mini Chat can read a plan and cannot open it
+
+Mini Chat mounts extension frames without a Notes panel. It refuses `openKnowledgePlan` before fetching or changing panel state. Reading plans and todos uses the same context store as the main window.
+
 ### Why folders hide surfaces and leave the service running
 
 Folders answer "where do I want to see this extension", not "what may it do": approval and pause stay the permission and the off switch. A service is one process for the whole server, and stopping it whenever the user opens a project outside the folders would lose its state and restart it on every switch. The project path counts as well as the directory because a worktree's checkout usually lives outside the project's folder. The scope is published in a layout effect so the rail never paints one frame with the previous project's extensions. When a loaded catalog changes an extension's folders, every window closes that extension's tabs in directories outside them, judged the same way (a worktree through its project); tabs inside stay open. The first catalog a window reads closes nothing: worktrees may not be resolved yet, and a tab of a worktree inside the folders would close.
@@ -82,7 +96,7 @@ A frame that navigates inside its own document keeps the `srcDoc` it already has
 
 ### Why the iframe bridge follows the server and not the transport
 
-Only the mobile app keeps the guest document mounted when the same server switches between direct and relay connections (`MobileApp.tsx` reconnects without a reset when the runtime key stays the same). There the bridge and its workspace and shell subscriptions stay with that document, so fresh service requests use the active transport without reloading the guest's in-memory state. The host never resends a guest request on a switch. A different server retires the old bridge before the endpoint changes.
+Only the mobile app keeps the guest document mounted when the same server switches between direct and relay connections (`MobileApp.tsx` reconnects without a reset when the runtime key stays the same). There the bridge and its workspace, shell and knowledge subscriptions stay with that document (a knowledge watch ends only when the runtime key changes, `observeGuestKnowledge`), so fresh service requests use the active transport without reloading the guest's in-memory state. The host never resends a guest request on a switch. A different server retires the old bridge before the endpoint changes.
 
 Web and desktop still reset the app and remount the tree on any endpoint change (`installRuntimeEndpointReset` from `main.tsx`, the endpoint epoch in `App.tsx`), so a guest frame loads again there and Work Status reads its state again after that reset.
 

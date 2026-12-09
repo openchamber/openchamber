@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-version.ts';
-import { connectHost, HostRequestError, type HostFrame } from './host.ts';
+import { connectHost, HostRequestError } from './host.ts';
 import {
   GUEST_ATTACH_TITLE_MAX,
   GUEST_FILE_CONTENT_MAX,
@@ -18,35 +18,12 @@ import {
 } from './contract.ts';
 import { GUEST_SERVICE_BYTES_MAX, type GuestServiceBytesResult } from './service-bytes.ts';
 import { GUEST_SHELL_OUTPUT_TAIL_MAX } from './shells.ts';
-
-type Listener = (event: Event) => void;
+import { createFrame } from '../test-support/host-frame.ts';
 
 const pointerEvent = (type: string, relatedTarget: EventTarget | null = null): Event => {
   const event = new Event(type);
   Object.defineProperty(event, 'relatedTarget', { value: relatedTarget });
   return event;
-};
-
-const createFrame = (): HostFrame & { dispatch: (event: Event) => void; posted: GuestMessage[] } => {
-  const listeners = new Map<string, Set<Listener>>();
-  const posted: GuestMessage[] = [];
-  const postMessage = (message: GuestMessage) => {
-    posted.push(message);
-  };
-  return {
-    parent: { postMessage },
-    postMessage,
-    addEventListener: (type: string, listener: Listener) => {
-      const group = listeners.get(type) ?? new Set<Listener>();
-      group.add(listener);
-      listeners.set(type, group);
-    },
-    removeEventListener: (type: string, listener: Listener) => { listeners.get(type)?.delete(listener); },
-    dispatch: (event: Event) => {
-      for (const listener of listeners.get(event.type) ?? []) listener(event);
-    },
-    posted,
-  };
 };
 
 const ready: HostMessage = {

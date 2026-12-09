@@ -5,6 +5,7 @@ import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
+import { projectKnowledgeSettingsI18n } from './project-knowledge-settings.i18n';
 import { guestIntegrationsI18n } from './guest-integrations.i18n';
 import { customProviderPricesI18n } from './custom-provider-prices.i18n';
 import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
@@ -1385,9 +1386,6 @@ export const settingsDict = {
   'settings.openchamber.tools.field.agentTerminalToolSummary': 'Laat de agent de terminals van deze map tonen en lezen wat erin is uitgevoerd. Een terminal bewaart alles wat erin is getypt, inclusief geheimen, dus dit blijft uit tot je het inschakelt.',
   'settings.openchamber.tools.field.agentActionsTool': "Projectacties",
   'settings.openchamber.tools.field.agentActionsToolSummary': "Laat de agent de acties van dit project uitvoeren, zoals de ontwikkelserver, lezen wat ze printen en de runs stoppen die hij startte. Zijn runs staan in het actiemenu als gestart door de agent.",
-  'settings.openchamber.tools.field.agentKnowledgeTool': "Projectkennis-tool",
-  'settings.openchamber.tools.field.agentKnowledgeToolAria': "Projectkennis-tool",
-  'settings.openchamber.tools.field.agentKnowledgeToolSummary': "Agents lezen en werken de notities, taken en plannen van het project bij.",
   'settings.openchamber.opencodeCli.tooltipPrefix': 'Optioneel absoluut pad naar het',
   'settings.openchamber.opencodeCli.tooltipSuffix': 'programma.',
   'settings.openchamber.opencodeCli.field.binaryPath': 'Pad naar de OpenCode-binary',
@@ -2914,6 +2912,7 @@ export const settingsDict = {
   ...accountSettingsI18n.nl,
   ...accountMachinesI18n.nl,
   ...accountStorageI18n.nl,
+  ...projectKnowledgeSettingsI18n.nl,
   ...settingsLayoutI18n.nl,
   ...desktopServerSettingsI18n.nl,
   ...mobileAppSettingsI18n.nl,

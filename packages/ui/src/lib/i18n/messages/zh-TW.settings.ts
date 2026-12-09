@@ -5,6 +5,7 @@ import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
+import { projectKnowledgeSettingsI18n } from './project-knowledge-settings.i18n';
 import { guestIntegrationsI18n } from './guest-integrations.i18n';
 import { customProviderPricesI18n } from './custom-provider-prices.i18n';
 import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
@@ -1301,9 +1302,6 @@ export const settingsDict = {
   'settings.openchamber.tools.field.agentTerminalToolSummary': '讓代理程式列出此資料夾的終端機並讀取其輸出。終端機會保留其中輸入的所有內容，包括機密資訊，因此在開啟前會保持關閉。',
   'settings.openchamber.tools.field.agentActionsTool': "專案動作",
   'settings.openchamber.tools.field.agentActionsToolSummary': "允許代理執行此專案的動作（例如開發伺服器）、讀取其輸出，並停止它自己啟動的執行。它的執行會在動作選單中標示為由代理啟動。",
-  'settings.openchamber.tools.field.agentKnowledgeTool': "專案知識工具",
-  'settings.openchamber.tools.field.agentKnowledgeToolAria': "專案知識工具",
-  'settings.openchamber.tools.field.agentKnowledgeToolSummary': "讓代理讀取並更新專案的筆記、待辦事項和計畫。",
   'settings.openchamber.opencodeCli.tooltipPrefix': '可選的',
   'settings.openchamber.opencodeCli.tooltipSuffix': '二進位檔絕對路徑。',
   'settings.openchamber.opencodeCli.field.binaryPath': 'OpenCode 可執行檔路徑',
@@ -2924,6 +2922,7 @@ export const settingsDict = {
   ...accountSettingsI18n['zh-TW'],
   ...accountMachinesI18n['zh-TW'],
   ...accountStorageI18n['zh-TW'],
+  ...projectKnowledgeSettingsI18n['zh-TW'],
   ...settingsLayoutI18n['zh-TW'],
   ...desktopServerSettingsI18n["zh-TW"],
   ...mobileAppSettingsI18n['zh-TW'],

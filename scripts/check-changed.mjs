@@ -37,6 +37,8 @@ const LINTABLE_FILE = /\.(ts|tsx|js|jsx|mjs|cjs)$/;
 const SIZE_LIMIT = 800;
 const SIZED_FILE = /^packages\/[^/]+\/.*\.(ts|tsx|js|jsx|mjs|cjs)$/;
 const SIZE_EXEMPT = /(\.(test|spec|vitest|fixture|test-support|bench)\.|\/(__tests__|tests?)\/|\/i18n\/messages\/|\.i18n\.ts$|\.d\.ts$|\.generated\.)/;
+// Checked-in SDK example bundles are build output of the `.ts` beside them; `scripts/examples.test.ts` keeps them in step.
+const SIZE_EXEMPT_BUILT = /^packages\/sdk\/examples\/.*\.js$/;
 
 const git = (args) => execFileSync('git', args, {
   cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
@@ -106,7 +108,7 @@ const isTypedConversion = ({ file, basePath, baseLines }) => (
  */
 export const findOversizedGrowth = (sizes) => sizes.filter((size) => {
   const { file, baseLines, currentLines } = size;
-  return SIZED_FILE.test(file) && !SIZE_EXEMPT.test(file) && !isTypedConversion(size)
+  return SIZED_FILE.test(file) && !SIZE_EXEMPT.test(file) && !SIZE_EXEMPT_BUILT.test(file) && !isTypedConversion(size)
     && currentLines > SIZE_LIMIT && (baseLines === null || currentLines > baseLines);
 });
 

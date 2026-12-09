@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { registerProjectContextRoutes } from './routes.js';
 import { createProjectContextRuntime } from './runtime.js';
+import { PLAN_FILE_MAX_BYTES, PLAN_FILE_TOO_LARGE } from './plan-file.js';
 import fsPromises from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -362,6 +363,20 @@ describe('project context routes over HTTP', () => {
   it('returns 404 for an unknown plan', async () => {
     const { app } = createApp();
     await request(app).get(`${BASE}/plans/nope`).expect(404);
+  });
+
+  it('answers a listed plan file over the size limit with its own code, and other read failures with 500', async () => {
+    await withRuntime(async ({ runtime, app }) => {
+      const created = await request(app).post(`${BASE}/plans`).send({ title: 'Huge', body: 'x' }).expect(201);
+      const plan = await runtime.readPlan('path_dGVzdA', created.body.plan.id);
+      await fsPromises.writeFile(plan.path, `# Huge\n${'x'.repeat(PLAN_FILE_MAX_BYTES)}`);
+      const res = await request(app).get(`${BASE}/plans/${created.body.plan.id}`).expect(413);
+      expect(res.body).toEqual({ error: expect.stringContaining('larger than'), code: PLAN_FILE_TOO_LARGE });
+      expect((await request(app).get(BASE).expect(200)).body.plans.map((entry) => entry.title)).toEqual(['Huge']);
+    });
+    const { app } = createApp({ readPlan: async () => { throw new Error('disk failed'); } });
+    const failed = await request(app).get(`${BASE}/plans/p1`).expect(500);
+    expect(failed.body).toEqual({ error: 'disk failed' });
   });
 
   it('returns 404 when patching a note that does not exist', async () => {

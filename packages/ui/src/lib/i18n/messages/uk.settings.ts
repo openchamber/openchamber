@@ -5,6 +5,7 @@ import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
+import { projectKnowledgeSettingsI18n } from './project-knowledge-settings.i18n';
 import { guestIntegrationsI18n } from './guest-integrations.i18n';
 import { customProviderPricesI18n } from './custom-provider-prices.i18n';
 import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
@@ -1352,9 +1353,6 @@ export const settingsDict = {
   'settings.openchamber.tools.field.agentTerminalToolSummary': 'Дозволяє агенту перелічувати термінали цієї теки та читати те, що вони вивели. Термінал зберігає все, що в нього вводили, зокрема секрети, тому це вимкнено, доки ви не ввімкнете.',
   'settings.openchamber.tools.field.agentActionsTool': "Дії проєкту",
   'settings.openchamber.tools.field.agentActionsToolSummary': "Дозволяє агенту запускати дії цього проєкту, як-от сервер розробки, читати їхній вивід і зупиняти запуски, які він почав. Його запуски видно в меню дій з позначкою, що їх запустив агент.",
-  'settings.openchamber.tools.field.agentKnowledgeTool': "Інструмент знань проєкту",
-  'settings.openchamber.tools.field.agentKnowledgeToolAria': "Інструмент знань проєкту",
-  'settings.openchamber.tools.field.agentKnowledgeToolSummary': "Агенти читають і оновлюють нотатки, завдання та плани проєкту.",
   "settings.openchamber.opencodeCli.tooltipPrefix": "Додатковий абсолютний шлях до",
   "settings.openchamber.opencodeCli.tooltipSuffix": "бінарного файлу.",
   "settings.openchamber.opencodeCli.field.binaryPath": "Шлях до бінарного файлу OpenCode",
@@ -2924,6 +2922,7 @@ export const settingsDict = {
   ...accountSettingsI18n.uk,
   ...accountMachinesI18n.uk,
   ...accountStorageI18n.uk,
+  ...projectKnowledgeSettingsI18n.uk,
   ...settingsLayoutI18n.uk,
   ...desktopServerSettingsI18n.uk,
   ...mobileAppSettingsI18n.uk,
