@@ -6,6 +6,7 @@ import { randomUUID } from 'crypto';
 import { getProviderSources, getStoredProviderConfig, readConfigLayers, upsertProviderConfig } from './opencodeConfig';
 import { providerRemovePayloadSchema, removeProviderFromAllLayers } from './providerRemoval';
 import { readInheritedProviderCanonical } from '../../web/server/lib/opencode/inherited-canonical.js';
+import { createArchivedSessionShellStop } from '../../web/server/lib/openchamber-sessions/archived-session-shells.js';
 import { getProviderAuth } from './opencodeAuth';
 import { handleRenewProviderAccountBridge } from './providerRenewBridge';
 import { OpenCode } from '@opencode/client';
@@ -44,8 +45,10 @@ const openCodeClientFor = (manager: OpenCodeManager | undefined, directory?: str
 
 const sessionArchiveOnOpenCode = (manager: OpenCodeManager | undefined): SessionArchiveOnOpenCode => {
   const client = openCodeClientFor(manager);
+  const archivedShells = createArchivedSessionShellStop((directory) => (directory ? openCodeClientFor(manager, directory) : client));
   return {
     setArchived: (sessionID, archived) => client.session.update({ sessionID, archived }),
+    stopShells: (sessionID) => { void archivedShells.stop(sessionID); },
     readArchivedAt: async (sessionID) => {
       try {
         return (await client.session.get({ sessionID })).time?.archived ?? null;

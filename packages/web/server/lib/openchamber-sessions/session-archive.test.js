@@ -49,6 +49,7 @@ const fakeOpenCode = ({ failures = {}, archived = {} } = {}) => {
       delete state[id];
       return 'removed';
     }),
+    stopShells: vi.fn(),
   };
 };
 
@@ -64,6 +65,16 @@ describe('session archive', () => {
       failedIds: [],
     });
     expect(openCode.setArchived.mock.calls).toEqual([['ses_a', true], [undefined, true], ['ses_c', true]]);
+  });
+
+  it('stops the background commands of each session it archived, and of none it restores', async () => {
+    const openCode = fakeOpenCode({ failures: { ses_down: 'Unavailable' } });
+    const archive = createSessionArchive({ store: makeStore(), openCode });
+
+    await archive.archive(['ses_a', 'ses_down', 'ses_b'], 1700);
+    await archive.unarchive(['ses_a']);
+
+    expect(openCode.stopShells.mock.calls).toEqual([['ses_a'], ['ses_b']]);
   });
 
   it.each([NaN, Infinity, 900, '900', {}, null])('keeps the number-only archive predicate for %j', async (value) => {

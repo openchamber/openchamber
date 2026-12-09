@@ -31,6 +31,7 @@ export type SessionArchiveOnOpenCode = {
   setArchived: (sessionID: string, archived: boolean) => Promise<void>;
   readArchivedAt: (sessionID: string) => Promise<number | null | undefined>;
   remove: (sessionID: string, directory: string | undefined) => Promise<'removed' | 'missing'>;
+  stopShells: (sessionID: string) => void;
 };
 
 const ARCHIVE_CONCURRENCY = 6;
@@ -257,6 +258,7 @@ export const createSessionStateStore = ({
     const held = await Promise.all(targets.map((id) => runForSession(id, () => limit(async () => {
       const pushed = await openCode.setArchived(id, archivedAt !== null).then(() => true, () => false);
       if (!pushed) return false;
+      if (archivedAt !== null) openCode.stopShells(id);
       if (await forgetEntry(id)) return true;
       const current = await readArchived();
       return !(current && id in current);
