@@ -2830,6 +2830,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.actions.queueMessageAria': 'メッセージをキュー',
   'chat.chatInput.actions.stopGeneratingAria': '生成を停止',
   'chat.chatInput.placeholder.shell': 'シェルコマンドを入力...',
+  'chat.chatInput.agentStatus.nextMessage': '次のメッセージは {agent} に送られます',
+  'chat.chatInput.agentStatus.selected': '選択中のエージェント: {agent}',
   'chat.chatInput.placeholder.chat': '計画、構築、質問。@でメンション、$でスキル、/でコマンド',
   'chat.chatInput.placeholder.chatCompact': '計画、構築、質問',
   'chat.chatInput.placeholder.selectSession': 'セッションを選択または作成してチャットを開始',

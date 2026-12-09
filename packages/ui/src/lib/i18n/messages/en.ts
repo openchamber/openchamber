@@ -2834,6 +2834,8 @@ export const dict = {
   'chat.chatInput.actions.queueMessageAria': 'Queue message',
   'chat.chatInput.actions.stopGeneratingAria': 'Stop generating',
   'chat.chatInput.placeholder.shell': 'Enter shell command...',
+  'chat.chatInput.agentStatus.nextMessage': 'Next message goes to {agent}',
+  'chat.chatInput.agentStatus.selected': 'Selected agent: {agent}',
   'chat.chatInput.placeholder.chat': 'Plan, build, or ask. @ to mention, $ for skills, / for commands',
   'chat.chatInput.placeholder.chatCompact': 'Plan, build, or ask',
   'chat.chatInput.placeholder.selectSession': 'Select or create a session to start chatting',

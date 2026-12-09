@@ -2802,6 +2802,8 @@ export const dict: Record<I18nKey, string> = {
   "chat.chatInput.actions.queueMessageAria": "Colocar mensagem na fila",
   "chat.chatInput.actions.stopGeneratingAria": "Parar geração",
   "chat.chatInput.placeholder.shell": "Digite um comando de shell...",
+  "chat.chatInput.agentStatus.nextMessage": "A próxima mensagem vai para {agent}",
+  "chat.chatInput.agentStatus.selected": "Agente selecionado: {agent}",
   "chat.chatInput.placeholder.chat": "Planeje, construa ou pergunte. @ para mencionar, $ para habilidades, / para comandos",
   "chat.chatInput.placeholder.chatCompact": "Planeje, construa ou pergunte",
   "chat.chatInput.placeholder.selectSession": "Selecione ou crie uma sessão para começar a conversar",

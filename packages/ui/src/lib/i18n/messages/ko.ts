@@ -2834,6 +2834,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.actions.queueMessageAria': '메시지 대기열에 추가',
   'chat.chatInput.actions.stopGeneratingAria': '생성 중지',
   'chat.chatInput.placeholder.shell': '셸 명령 입력…',
+  'chat.chatInput.agentStatus.nextMessage': '다음 메시지는 {agent}(으)로 갑니다',
+  'chat.chatInput.agentStatus.selected': '선택한 에이전트: {agent}',
   'chat.chatInput.placeholder.chat': '계획하고, 만들고, 질문하세요. @ 멘션, $ 스킬, / 명령',
   'chat.chatInput.placeholder.chatCompact': '계획하고, 만들고, 질문하세요',
   'chat.chatInput.placeholder.selectSession': '채팅을 시작할 세션을 선택하거나 새로 만드세요',

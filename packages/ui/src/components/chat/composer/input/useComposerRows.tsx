@@ -31,6 +31,7 @@ import { SessionDoneHintRow } from '@/components/chat/SessionDoneHintRow';
 import { SessionReviewHintRow } from '@/components/chat/SessionReviewHintRow';
 import { BackgroundShellsStrip } from '@/components/chat/BackgroundShellsStrip';
 import { ComposerStatusStrip } from '@/components/chat/ComposerStatusStrip';
+import { agentLabel } from '@/lib/agentLabel';
 import { useWorktreeBootstrapPending } from '@/hooks/useWorktreeBootstrapPending';
 import { useShownAfter } from '@/hooks/useShownAfter';
 import { SessionGoalRow } from '@/components/chat/SessionGoalRow';
@@ -40,6 +41,8 @@ const CREATING_SESSION_LINE_DELAY_MS = 300;
 
 type Dependencies = {
     props: Pick<ChatInputProps, 'active'>;
+    showAgentStatus: boolean;
+    isLocalPrompt: boolean;
     draftText: Pick<ReturnType<typeof useComposerDraftText>, 'setMessage'>;
     editorState: Pick<ReturnType<typeof useComposerEditorState>, 'composerRef'>;
     i18n: Pick<ReturnType<typeof useI18n>, 't'>;
@@ -47,19 +50,19 @@ type Dependencies = {
     mobileShell: Pick<ReturnType<typeof useComposerMobileShell>, 'mobileComposerExpanded' | 'mobileShell'>;
     inlineContext: Pick<ReturnType<typeof useComposerInlineContext>, 'hasDrafts' | 'inlineDraftTarget'>;
     referenceActions: Pick<ReturnType<typeof useComposerReferenceActions>, 'openAttachmentByName'>;
-    sendAvailability: Pick<ReturnType<typeof useComposerSendAvailability>, 'hasContent' | 'pendingFirstSend'>;
-    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'newSessionDraftOpen' | 'isBtwActive' | 'isBtwPanelVisible' | 'hasPendingForm' | 'currentSessionId' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'setReviewDialogOpen' | 'sessionFolder' | 'trustPausedDirectory' | 'btwComposerSessionId'>;
-    queueState: Pick<ReturnType<typeof useComposerQueueState>, 'queuedMessages' | 'parentMessageQueueTarget'>;
+    sendAvailability: Pick<ReturnType<typeof useComposerSendAvailability>, 'hasContent' | 'pendingFirstSend' | 'isPageWaiting'>;
+    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'newSessionDraftOpen' | 'isBtwActive' | 'isBtwPanelVisible' | 'hasPendingForm' | 'currentSessionId' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'setReviewDialogOpen' | 'sessionFolder' | 'trustPausedDirectory' | 'btwComposerSessionId' | 'inputMode'>;
+    queueState: Pick<ReturnType<typeof useComposerQueueState>, 'queuedMessages' | 'parentMessageQueueTarget' | 'followUpBehavior'>;
     draftTarget: Pick<ReturnType<typeof useComposerDraftTarget>, 'showDraftTargetSelectors' | 'messageWaitsForSpace' | 'unavailableDraftMachine'>;
-    selection: Pick<ReturnType<typeof useComposerSelection>, 'currentAgentName' | 'effectiveBtwSelection'>;
+    selection: Pick<ReturnType<typeof useComposerSelection>, 'currentAgentName' | 'effectiveBtwSelection' | 'agentStatus' | 'currentProviderId' | 'currentModelId'>;
     queueActions: Pick<ReturnType<typeof useComposerQueueActions>, 'handleQueuedMessageEdit' | 'handleQueuedMessageSend'>;
-    sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'sessionPhase' | 'handleOpenMobilePanel'>;
+    sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'sessionPhase' | 'currentSessionPhase' | 'autoReviewRunning' | 'handleOpenMobilePanel'>;
     editorActions: Pick<ReturnType<typeof useComposerEditorActions>, 'handleCycleThinking' | 'handleOpenThinkingPanel' | 'handleCycleAgent'>;
     referencePicker: Pick<ReturnType<typeof useComposerReferencePicker>, 'handleOpenAgentPanel'>;
 };
 
 export function useComposerRows({
-    props, draftText, editorState, i18n, preferences, mobileShell: mobile, inlineContext, referenceActions,
+    props, showAgentStatus, isLocalPrompt, draftText, editorState, i18n, preferences, mobileShell: mobile, inlineContext, referenceActions,
     sendAvailability, sessionScope, queueState, draftTarget, selection, queueActions, sessionLifecycle,
     editorActions, referencePicker,
 }: Dependencies) {
@@ -70,17 +73,17 @@ export function useComposerRows({
     const { mobileComposerExpanded, mobileShell } = mobile;
     const { hasDrafts, inlineDraftTarget } = inlineContext;
     const { openAttachmentByName } = referenceActions;
-    const { hasContent, pendingFirstSend } = sendAvailability;
+    const { hasContent, pendingFirstSend, isPageWaiting } = sendAvailability;
     const {
         newSessionDraftOpen, isBtwActive, isBtwPanelVisible, hasPendingForm, currentSessionId,
         currentSessionDirectoryForSync, currentDirectory, setReviewDialogOpen, sessionFolder,
-        trustPausedDirectory, btwComposerSessionId,
+        trustPausedDirectory, btwComposerSessionId, inputMode,
     } = sessionScope;
-    const { queuedMessages, parentMessageQueueTarget } = queueState;
+    const { queuedMessages, parentMessageQueueTarget, followUpBehavior } = queueState;
     const { showDraftTargetSelectors, messageWaitsForSpace, unavailableDraftMachine } = draftTarget;
-    const { currentAgentName, effectiveBtwSelection } = selection;
+    const { currentAgentName, effectiveBtwSelection, agentStatus, currentProviderId, currentModelId } = selection;
     const { handleQueuedMessageEdit, handleQueuedMessageSend } = queueActions;
-    const { sessionPhase, handleOpenMobilePanel } = sessionLifecycle;
+    const { sessionPhase, currentSessionPhase, autoReviewRunning, handleOpenMobilePanel } = sessionLifecycle;
     const { handleCycleThinking, handleOpenThinkingPanel, handleCycleAgent } = editorActions;
     const { handleOpenAgentPanel } = referencePicker;
 
@@ -194,7 +197,21 @@ export function useComposerRows({
         ? <SessionTrustPausedRow directory={trustPausedDirectory} />
         : null;
 
-    const composerTopRows = folderMissingRow || trustPausedRow || worktreeSetupRow || creatingSessionRow || spaceWaitRow || machineUnavailableRow || draftAttachmentNotesRow || goalRow || autoReviewRow || prWatchRow || extensionWaitRow || backgroundShellsRow || revertRow || queueRow || doneHintRow || reviewHintRow || suggestionRow ? (
+    let agentStatusText: string | undefined;
+    const { promptAgent, recordedAgent, pickedAgent, reconcilingAgent, routedByAuto, catalog } = agentStatus;
+    if (showAgentStatus && inputMode === 'normal' && promptAgent && recordedAgent && promptAgent !== recordedAgent && !reconcilingAgent) {
+        const queuesFollowUp = followUpBehavior === 'queue' && !isBtwActive && hasContent && !isPageWaiting
+            && !isLocalPrompt && (currentSessionPhase !== 'idle' || autoReviewRunning);
+        if (!queuesFollowUp || (pickedAgent === promptAgent && currentProviderId && currentModelId)) {
+            const agent = agentLabel(catalog.find((entry) => entry.name === promptAgent) ?? { name: promptAgent, displayName: '' }, t);
+            agentStatusText = routedByAuto
+                ? t('chat.chatInput.agentStatus.selected', { agent })
+                : t('chat.chatInput.agentStatus.nextMessage', { agent });
+        }
+    }
+    const agentStatusRow = agentStatusText ? <ComposerStatusStrip text={agentStatusText} /> : null;
+
+    const composerTopRows = folderMissingRow || trustPausedRow || worktreeSetupRow || creatingSessionRow || spaceWaitRow || machineUnavailableRow || draftAttachmentNotesRow || goalRow || autoReviewRow || prWatchRow || extensionWaitRow || backgroundShellsRow || revertRow || queueRow || doneHintRow || reviewHintRow || suggestionRow || agentStatusRow ? (
         <>
             {folderMissingRow}
             {trustPausedRow}
@@ -213,6 +230,7 @@ export function useComposerRows({
             {doneHintRow}
             {reviewHintRow}
             {suggestionRow}
+            {agentStatusRow}
         </>
     ) : null;
 

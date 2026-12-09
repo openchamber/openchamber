@@ -2703,6 +2703,8 @@ export const dict = {
   'chat.chatInput.actions.queueMessageAria': 'הוסף הודעה לתור',
   'chat.chatInput.actions.stopGeneratingAria': 'עצור יצירה',
   'chat.chatInput.placeholder.shell': 'הזן פקודת מעטפת…',
+  'chat.chatInput.agentStatus.nextMessage': 'ההודעה הבאה תישלח אל \u2068{agent}\u2069',
+  'chat.chatInput.agentStatus.selected': 'הסוכן שנבחר: \u2068{agent}\u2069',
   'chat.chatInput.placeholder.chat': 'לתכנן, לבנות או לשאול. @ לאזכור, $ למיומנויות, / לפקודות',
   'chat.chatInput.placeholder.chatCompact': 'לתכנן, לבנות או לשאול',
   'chat.chatInput.placeholder.selectSession': 'יש לבחור או ליצור הפעלה כדי להתחיל בצ\'אט',

@@ -2800,6 +2800,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.actions.queueMessageAria': '将消息加入队列',
   'chat.chatInput.actions.stopGeneratingAria': '停止生成',
   'chat.chatInput.placeholder.shell': '输入 shell 命令...',
+  'chat.chatInput.agentStatus.nextMessage': '下一条消息发给 {agent}',
+  'chat.chatInput.agentStatus.selected': '已选智能体：{agent}',
   'chat.chatInput.placeholder.chat': '规划、构建或提问。@ 提及，$ 技能，/ 命令',
   'chat.chatInput.placeholder.chatCompact': '规划、构建或提问',
   'chat.chatInput.placeholder.selectSession': '选择或创建会话以开始聊天',

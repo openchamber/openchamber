@@ -2547,6 +2547,8 @@ export const dict = {
   'chat.chatInput.actions.queueMessageAria': 'Nachricht in die Warteschlange stellen',
   'chat.chatInput.actions.stopGeneratingAria': 'Generierung stoppen',
   'chat.chatInput.placeholder.shell': 'Shell-Befehl eingeben...',
+  'chat.chatInput.agentStatus.nextMessage': 'Nächste Nachricht geht an {agent}',
+  'chat.chatInput.agentStatus.selected': 'Ausgewählter Agent: {agent}',
   'chat.chatInput.placeholder.chat': 'Planen, bauen oder fragen. @ zum Erwähnen, $ für Fähigkeiten, / für Befehle',
   'chat.chatInput.placeholder.chatCompact': 'Planen, bauen oder fragen',
   'chat.chatInput.placeholder.selectSession': 'Sitzung auswählen oder erstellen, um zu chatten',

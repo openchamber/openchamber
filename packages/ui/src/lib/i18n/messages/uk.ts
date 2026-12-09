@@ -2802,6 +2802,8 @@ export const dict: Record<I18nKey, string> = {
   "chat.chatInput.actions.queueMessageAria": "Поставити повідомлення в чергу",
   "chat.chatInput.actions.stopGeneratingAria": "Припинити генерацію",
   "chat.chatInput.placeholder.shell": "Введіть shell-команду...",
+  "chat.chatInput.agentStatus.nextMessage": "Наступне повідомлення піде до {agent}",
+  "chat.chatInput.agentStatus.selected": "Вибраний агент: {agent}",
   "chat.chatInput.placeholder.chat": "Плануйте, створюйте або запитуйте. @ щоб згадати, $ для навичок, / для команд",
   "chat.chatInput.placeholder.chatCompact": "Плануйте, створюйте або запитуйте",
   "chat.chatInput.placeholder.selectSession": "Виберіть або створіть сесію, щоб розпочати спілкування",
