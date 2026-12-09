@@ -661,6 +661,56 @@ describe.skipIf(!open)('message search index', () => {
     expect(new Set(ids).size).toBe(6);
     expect(search('shared', { sessionId: 'a', order: 'asc', limit: 1 })[0].id).toBe('a0');
   });
+
+  it('optimizes FTS once after dropping deleted sessions during backfill', async () => {
+    fake.session('keep');
+    fake.session('drop');
+    fake.user('keep', 'uk', 'kept term');
+    fake.user('drop', 'ud', 'dropped term');
+    await backfill();
+
+    const optimizeSpy = vi.spyOn(store, 'optimizeFts');
+    fake.removeSession('drop');
+    await backfill();
+    expect(optimizeSpy).toHaveBeenCalledTimes(1);
+
+    await backfill();
+    expect(optimizeSpy).toHaveBeenCalledTimes(1);
+    optimizeSpy.mockRestore();
+  });
+
+  it('warns and continues indexing remaining sessions if optimizeFts fails', async () => {
+    fake.session('keep');
+    fake.session('drop');
+    fake.user('keep', 'uk', 'initial kept term');
+    fake.user('drop', 'ud', 'dropped term');
+    await backfill();
+
+    fake.removeSession('drop');
+    fake.user('keep', 'uk2', 'freshly indexed term');
+    fake.touch('keep');
+
+    const warnings = [];
+    indexer.stop();
+    indexer = createMessageSearchIndexer({
+      store: {
+        ...store,
+        optimizeFts: () => {
+          throw new Error('corrupt FTS segment');
+        },
+      },
+      createClient: () => fake.client,
+      pageSize: 2,
+      liveDebounceMs: 0,
+      backfillPauseMs: 0,
+      logger: { warn: (...args) => warnings.push(args.join(' ')) },
+    });
+
+    await backfill();
+
+    expect(warnings.some((line) => line.includes('FTS optimize failed'))).toBe(true);
+    expect(search('freshly')).toHaveLength(1);
+  });
 });
 
 describe('snippets', () => {
