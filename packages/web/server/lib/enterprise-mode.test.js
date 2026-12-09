@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   allowedPermissionMode,
+  areDevicesBlocked,
   areRemoteMachinesBlocked,
   areRemoteMachineFilesBlocked,
   areWebhooksBlocked,
@@ -298,6 +299,20 @@ describe('enterprise policy', () => {
     });
   });
 
+  describe('phones and other devices', () => {
+    it('have no way in only in enterprise mode with neither network access nor a usable relay pin', () => {
+      expect(areDevicesBlocked(machine({}))).toBe(false);
+      expect(areDevicesBlocked(machine({ [LINUX_POLICY]: '{"enterpriseMode": true}' }))).toBe(true);
+      expect(areDevicesBlocked(machine({ [LINUX_POLICY]: '{"enterpriseMode": true, "allowNetworkAccess": true}' }))).toBe(false);
+      expect(areDevicesBlocked(machine({ [LINUX_POLICY]: '{"enterpriseMode": true, "relayUrl": "wss://relay.acme.test/ws"}' }))).toBe(false);
+      expect(areDevicesBlocked(machine({ [LINUX_POLICY]: '{"enterpriseMode": true, "relayUrl": "https://relay.acme.test"}' }))).toBe(true);
+      expect(areDevicesBlocked(machine({}, { env: { OPENCHAMBER_ENTERPRISE_MODE: '1' } }))).toBe(true);
+      expect(areDevicesBlocked(machine({}, { env: { OPENCHAMBER_ENTERPRISE_MODE: '1', OPENCHAMBER_RELAY_URL: 'wss://relay.acme.test/ws' } }))).toBe(false);
+      expect(areDevicesBlocked(machine({ [LINUX_POLICY]: '{"enterpriseMode": true}' }, { env: { OPENCHAMBER_ALLOW_NETWORK_ACCESS: '1' } }))).toBe(true);
+      expect(areDevicesBlocked(machine({ [LINUX_POLICY]: '{"enterpriseMode": true, "allowNetworkAccess": true' }))).toBe(true);
+    });
+  });
+
   describe('webhooks', () => {
     it('are blocked in enterprise mode unless the policy file or, without a governing file, the environment allows them', () => {
       expect(areWebhooksBlocked(machine({}))).toBe(false);
@@ -404,7 +419,7 @@ describe('enterprise policy', () => {
       [LINUX_POLICY]: '{"enterpriseMode": true, "organization": "Acme", "jev": {"url": "https://x.test", "apiKey": "secret"}}',
     }));
     expect(policy).toEqual({
-      enterpriseMode: true, source: 'policy-file', organization: 'Acme', policyError: null, networkAccessBlocked: true, opencodeBinary: null,
+      enterpriseMode: true, source: 'policy-file', organization: 'Acme', policyError: null, networkAccessBlocked: true, devicesBlocked: true, opencodeBinary: null,
       permissionModes: null, permissionDefaultMode: null, workflows: { enabled: true, autoApprove: null, webhooksReadOnly: false }, remoteMachines: false, remoteMachineFiles: false,
     });
   });

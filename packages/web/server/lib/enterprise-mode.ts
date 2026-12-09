@@ -46,7 +46,7 @@ export interface EnterprisePolicy {
   accountSyncSecrets: boolean;
 }
 
-export type PublicEnterprisePolicy = Pick<EnterprisePolicy, 'enterpriseMode' | 'source' | 'organization' | 'policyError' | 'opencodeBinary' | 'permissionModes' | 'permissionDefaultMode' | 'workflows' | 'remoteMachines' | 'remoteMachineFiles'> & { networkAccessBlocked: boolean };
+export type PublicEnterprisePolicy = Pick<EnterprisePolicy, 'enterpriseMode' | 'source' | 'organization' | 'policyError' | 'opencodeBinary' | 'permissionModes' | 'permissionDefaultMode' | 'workflows' | 'remoteMachines' | 'remoteMachineFiles'> & { networkAccessBlocked: boolean; devicesBlocked: boolean };
 
 const hasErrorDetails = (value: unknown): value is { code?: unknown; message?: unknown } =>
   value !== null && (typeof value === 'object' || typeof value === 'function');
@@ -321,6 +321,23 @@ export const areWebhooksBlocked = (options?: EnterprisePolicyOptions) => {
   return policy.enterpriseMode && !policy.allowWebhooks;
 };
 
+export const pinnedRelayUrlOf = (policy: Pick<EnterprisePolicy, 'relayUrl'>) => {
+  const raw = policy.relayUrl?.trim();
+  if (!raw) return null;
+  try {
+    const { protocol } = new URL(raw);
+    return protocol === 'ws:' || protocol === 'wss:' ? raw : null;
+  } catch {
+    return null;
+  }
+};
+
+const devicesBlockedBy = (policy: EnterprisePolicy) => policy.enterpriseMode && !policy.allowNetworkAccess && pinnedRelayUrlOf(policy) === null;
+
+export const areDevicesBlocked = (options?: EnterprisePolicyOptions) => devicesBlockedBy(readEnterprisePolicy(options));
+
+export const DEVICES_BLOCKED_ERROR = "Your organization's policy keeps OpenChamber on this computer: no phone or other device can connect to it.";
+
 export const areRemoteMachinesBlocked = (options?: EnterprisePolicyOptions) => !readEnterprisePolicy(options).remoteMachines;
 
 export const areRemoteMachineFilesBlocked = (options?: EnterprisePolicyOptions) => !readEnterprisePolicy(options).remoteMachineFiles;
@@ -333,8 +350,9 @@ export const NETWORK_ACCESS_BLOCKED_ERROR = 'Enterprise mode keeps OpenChamber o
   + 'An administrator can allow it with "allowNetworkAccess": true in the policy file, or OPENCHAMBER_ALLOW_NETWORK_ACCESS=1 where the environment turns enterprise mode on.';
 
 export const publicEnterprisePolicy = (options?: EnterprisePolicyOptions): PublicEnterprisePolicy => {
-  const { enterpriseMode, source, organization, policyError, allowNetworkAccess, opencodeBinary, permissionModes, permissionDefaultMode, workflows, remoteMachines, remoteMachineFiles } = readEnterprisePolicy(options);
-  return { enterpriseMode, source, organization, policyError, networkAccessBlocked: enterpriseMode && !allowNetworkAccess, opencodeBinary, permissionModes, permissionDefaultMode, workflows, remoteMachines, remoteMachineFiles };
+  const policy = readEnterprisePolicy(options);
+  const { enterpriseMode, source, organization, policyError, allowNetworkAccess, opencodeBinary, permissionModes, permissionDefaultMode, workflows, remoteMachines, remoteMachineFiles } = policy;
+  return { enterpriseMode, source, organization, policyError, networkAccessBlocked: enterpriseMode && !allowNetworkAccess, devicesBlocked: devicesBlockedBy(policy), opencodeBinary, permissionModes, permissionDefaultMode, workflows, remoteMachines, remoteMachineFiles };
 };
 
 const MCP_INTEGRATION_ID = /^mcp_[0-9a-f]{16}$/;

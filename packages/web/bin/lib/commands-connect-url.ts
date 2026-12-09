@@ -17,7 +17,8 @@ import {
   formatHostForUrl,
 } from './cli-network.js';
 import { discoverRunningInstances } from './cli-lifecycle.js';
-import { areRemoteMachinesBlocked, REMOTE_MACHINES_BLOCKED_ERROR } from '../../server/lib/enterprise-mode.js';
+import { areDevicesBlocked, areRemoteMachinesBlocked, DEVICES_BLOCKED_ERROR, REMOTE_MACHINES_BLOCKED_ERROR } from '../../server/lib/enterprise-mode.js';
+import { refusesClientKindByPolicy } from '../../server/lib/client-auth/client-policy.js';
 import { getInstanceFilePath, hasInstanceFields, readInstanceOptions } from './cli-process.js';
 import { createRemoteClientAuthRuntime } from '../../server/lib/client-auth/remote-clients.js';
 import { createClientPairingRuntime } from '../../server/lib/client-auth/pairing.js';
@@ -131,6 +132,7 @@ function createCliPairingRuntime() {
     path,
     crypto,
     storePath: path.join(dataDir, REMOTE_CLIENTS_FILE_NAME),
+    refusesClientKind: refusesClientKindByPolicy,
   });
   return createClientPairingRuntime({
     fsPromises: fs.promises,
@@ -138,6 +140,7 @@ function createCliPairingRuntime() {
     crypto,
     storePath: path.join(dataDir, PAIRING_SESSIONS_FILE_NAME),
     remoteClientAuthRuntime,
+    refusesClientKind: refusesClientKindByPolicy,
   });
 }
 
@@ -260,6 +263,7 @@ function createConnectUrlCommand({ serveCommand }: ConnectUrlDependencies) {
     }
 
     if (options.kind === 'hub' && areRemoteMachinesBlocked()) throw new TunnelCliError(REMOTE_MACHINES_BLOCKED_ERROR, EXIT_CODE.USAGE_ERROR);
+    if (options.kind !== 'hub' && areDevicesBlocked()) throw new TunnelCliError(DEVICES_BLOCKED_ERROR, EXIT_CODE.USAGE_ERROR);
     const running = await discoverRunningInstances();
     const isRunning = options.kind === 'hub'
       ? await fetch(`http://127.0.0.1:${options.port}/health`, { signal: AbortSignal.timeout(5_000) }).then((answer) => answer.ok, () => false)

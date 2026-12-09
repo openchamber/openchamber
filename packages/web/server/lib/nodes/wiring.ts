@@ -87,14 +87,14 @@ export const readServerLabel = () => {
   }
 };
 
+export { refusesClientKindByPolicy } from '../client-auth/client-policy.js';
+
 const openRuntimes = new Set<() => void>();
 
 export const closeMachinesRuntimes = () => {
   for (const close of openRuntimes) close();
   openRuntimes.clear();
 };
-
-export const refusesHubClients = (kind: string) => kind === HUB_CLIENT_KIND && areRemoteMachinesBlocked();
 
 const machineSettingsSchema = z.object({
   nodeAgentSlots: z.number().int().min(1).max(64).optional().catch(undefined),

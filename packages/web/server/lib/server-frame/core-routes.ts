@@ -13,7 +13,7 @@ import type { DiagnosticJournal, OpenCodeLoad } from '../diagnostics/contracts.j
 import type { AuthContext, createUiAuth } from '../ui-auth/ui-auth.js';
 import type { createTunnelAuth } from '../tunnels/tunnel-auth.js';
 import type { createRemoteClientAuthRuntime } from '../client-auth/remote-clients.js';
-import type { createClientPairingRuntime } from '../client-auth/pairing.js';
+import { refusePairingByPolicy, type createClientPairingRuntime } from '../client-auth/pairing.js';
 import type { ClientInput, PairingInput, RedemptionInput } from '../client-auth/contracts.js';
 import type { AccountGrantRedemptionInput, VerifyAccountGrant } from '../client-auth/account-grant.js';
 import { registerAccountGrantRoutes } from '../client-auth/account-grant-routes.js';
@@ -803,7 +803,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     });
   });
 
-  app.post('/api/client-auth/pairing/sessions', express.json({ limit: '64kb' }), async (req, res, next) => {
+  app.post('/api/client-auth/pairing/sessions', express.json({ limit: '64kb' }), refusePairingByPolicy, async (req, res, next) => {
     await runWithClientCreateAuth(req, res, next, async (authContext) => {
       const includeRelay = readBody(req)?.includeRelay;
       const candidates = await pairingServerCandidates(req, {

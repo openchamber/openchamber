@@ -39,7 +39,7 @@ import { cn } from '@/lib/utils';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { openExternalUrl } from '@/lib/url';
 import { useI18n, type I18nKey } from '@/lib/i18n';
-import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
+import { useDeviceClientAuth } from './useDeviceClientAuth';
 import type { PendingPairingRecord, RemoteClientRecord } from '@/lib/api/types';
 import { parsePairingConnectionPayload, type PairingEndpointCandidate } from '@/lib/connectionPayload';
 import { readPairingResponse } from '@/lib/pairingResponse';
@@ -420,7 +420,7 @@ const normalizeForSave = (instance: DesktopSshInstance): DesktopSshInstance => {
 export const RemoteInstancesPage: React.FC = () => {
   const { t } = useI18n();
   const headersConfirm = useConfirmDialog();
-  const { clientAuth } = useRuntimeAPIs();
+  const { clientAuth, deviceAuth } = useDeviceClientAuth();
   const showInstanceManagement = isDesktopShell();
   const runtimeKey = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
   const instances = useDesktopSshStore((state) => state.instances);
@@ -1424,10 +1424,10 @@ export const RemoteInstancesPage: React.FC = () => {
     return (
       <SettingsPageLayout title={t('settings.page.remoteInstances.title')} namedBySidebar>
         <MachinesSection key={`${runtimeKey}:${machinesRevision}`} windows={desktopWindows} onAdd={openAddMachine} canAdd={showInstanceManagement || remoteMachines}
-          onConnectPhone={clientAuth ? () => void showPairingDialog(true) : undefined} webAdding={webAdding} onWebAddingDone={() => setWebAdding(false)} />
+          onConnectPhone={deviceAuth ? () => void showPairingDialog(true) : undefined} webAdding={webAdding} onWebAddingDone={() => setWebAdding(false)} />
         {directError && addMachine === null && !directEditingId ? <p role="alert" className="typography-meta text-[var(--status-error)]">{directError}</p> : null}
         <ThisComputerSection />
-        {clientAuth ? (
+        {deviceAuth ? (
           <SettingsSection
             title={t('settings.machines.devices.title')}
             info={t('settings.remoteInstances.clientAuth.description')}
@@ -1441,7 +1441,7 @@ export const RemoteInstancesPage: React.FC = () => {
             contentClassName="space-y-4"
           >
             <MachineAccessField onChange={() => void loadRemoteClients({ silent: true })} />
-            <RelayConflictNotice clientAuth={clientAuth} />
+            <RelayConflictNotice clientAuth={deviceAuth} />
             <ConnectedDevicesList clients={remoteClients} pending={pendingPairings} loading={remoteClientsLoading} onRevoke={(client) => void revokeRemoteClient(client)} onCancelPending={(id) => void cancelPendingPairing(id)} />
             {remoteClientError ? <p dir="auto" className="typography-meta text-[var(--status-error)]">{remoteClientError}</p> : null}
           </SettingsSection>

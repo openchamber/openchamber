@@ -3,6 +3,7 @@ import { hasRelayProvenance } from '../relay/provenance.js';
 import { DESKTOP_LOCAL_CLIENT_ID, desktopLocalClient, isDesktopLocalClientRequest, revokeDesktopLocalClient, trustedDesktopLocalClient } from './desktop-local-token.js';
 import { markAccountAccessPending } from './client-connections.js';
 import { hasChmod, isInputArray, isMissingFile, isStoreInput, isStoredInput, isString } from './inputs.js';
+import { CLIENT_POLICY_REFUSAL } from './client-policy.js';
 import { HUB_CLIENT_KIND, hubServerIdOf, isClientKindAllowed, isPersonAccountDeviceKind } from './hub-clients.js';
 
 const STORE_VERSION = 1;
@@ -237,6 +238,9 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
   }: ClientInput = {}): Promise<CreatedClient> => {
     const normalizedKind = normalizeOptionalString(isString(clientKind) ? clientKind : null);
     const requestedDedupeKey = normalizeOptionalString(isString(dedupeKey) ? dedupeKey : null);
+    if (normalizedKind && refusesClientKind(normalizedKind)) {
+      throw Object.assign(new Error(CLIENT_POLICY_REFUSAL.error), { statusCode: 403, code: CLIENT_POLICY_REFUSAL.code });
+    }
     if (!isClientKindAllowed(normalizedKind, requestedDedupeKey, refusesClientKind)) {
       throw Object.assign(new Error('This client kind or dedupe key is not allowed here'), { statusCode: 400 });
     }

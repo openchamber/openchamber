@@ -1,3 +1,4 @@
+import { isEnterpriseMode } from '../../server/lib/enterprise-mode.js';
 import { resolveAccountApiUrl } from '../../server/lib/openchamber-account/endpoint.js';
 import { provisionWithAccount, ProvisionError, type ProvisionOptions, type ProvisionProgress } from '../../server/lib/machine-work/provision.js';
 import type { JsonObject } from '../../server/lib/shared/json-values.js';
@@ -59,6 +60,9 @@ export function createHostCommand({ serveCommand, startupStatus = getStartupStat
   return async function hostCommand(options: HostOptions = {}) {
     if (!resolveAccountApiUrl(process.env)) {
       throw new TunnelCliError("Unknown command 'host'.", EXIT_CODE.USAGE_ERROR);
+    }
+    if (isEnterpriseMode()) {
+      throw new TunnelCliError("Your organization's policy turns off OpenChamber accounts on this computer, so it can't join an account as a machine.", EXIT_CODE.USAGE_ERROR);
     }
     const invite = inviteCodeOf(options.invite);
     const firstSync = options.firstSync ?? 'account';
