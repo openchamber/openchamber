@@ -14,7 +14,7 @@ import { readConsoleBudgets, withConsoleBudgets, type ConsoleBudgets } from '../
 import { miniMaxStatusError } from '../../web/server/lib/quota/providers/minimax-status.js';
 import { codexUnauthorizedMessage } from '../../web/server/lib/quota/providers/codex-unauthorized.js';
 import { readCodexCliLogin, signInEmailOf } from '../../web/server/lib/quota/providers/codex-cli.js';
-import { codexCredentialEntry } from '../../web/server/lib/quota/providers/codex-credential.js';
+import { codexAccessToken, codexCredentialEntry } from '../../web/server/lib/quota/providers/codex-credential.js';
 import { isUsageTimeout, requestCodexUsage, requestUsageWithDeadline, type UsageResponse } from './usageRequest';
 import { formatCredits } from '../../web/server/lib/quota/utils/formatters.js';
 import { fetchCursorSummaryWindow } from '../../web/server/lib/quota/providers/cursor-summary.js';
@@ -858,7 +858,7 @@ const codexUsageFromCli = async (): Promise<ProviderResult | null> => {
 const fetchCodexQuota = async (): Promise<ProviderResult> => {
   const auth = await readOpenCodeCredentials();
   const entry = codexCredentialEntry(auth);
-  const accessToken = (entry?.access as string | undefined) ?? (entry?.token as string | undefined);
+  const accessToken = codexAccessToken(entry);
   const accountId = entry?.accountId as string | undefined;
 
   if (!accessToken) return codexFailure('Not configured', false);
