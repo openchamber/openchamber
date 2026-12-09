@@ -9,17 +9,12 @@ import { useFreshestSourceControlVisualSummaryForBranch } from '@/stores/useGitH
 import { useSessionMessages } from '@/sync/sync-context';
 import { useContextWindowLimits } from '@/hooks/useContextWindowLimits';
 import { useUIStore } from '@/stores/useUIStore';
-import { useProjectsStore } from '@/stores/useProjectsStore';
-import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
-import { useSpaceProjectDirectory } from '@/lib/spaces/spaces-store';
 import { useSpaceNameOf } from '@/lib/spaces/space-mark';
+import { useSessionProjectLabel } from '@/components/session/useSessionProjectLabel';
 import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
-import { machinePathOf, nodeIdOfLocation } from '@/lib/locations/location';
-import { machineProjectOfSession, useNodeMark } from '@/lib/locations/nodes-store';
-import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
-import { useMachineSessionEvidence } from '@/lib/locations/useMachineSessionEvidence';
+import { nodeIdOfLocation } from '@/lib/locations/location';
+import { useNodeMark } from '@/lib/locations/nodes-store';
 import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
-import { useSessionUIStore } from '@/sync/session-ui-store';
 import { resolveUsageTone } from '@/lib/quota';
 import { sessionEvents } from '@/lib/sessionEvents';
 import { normalizePath } from '@/lib/pathNormalization';
@@ -136,33 +131,10 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
     return gitDirectory.startsWith(rootPrefix) ? gitDirectory.slice(rootPrefix.length) : gitDirectory;
   }, [gitDirectory, repositoryDirectory]);
 
-  const availableWorktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
-  const spaceProjectDirectory = useSpaceProjectDirectory(directory);
   const spaceName = useSpaceNameOf(directory);
   const machineMark = useNodeMark(nodeIdOfLocation(directory));
-  const machineEvidence = useMachineSessionEvidence(machineMark !== null);
-  const sessionProjectId = useGlobalSessionsStore((state) => (machineMark && sessionId ? state.entityById.get(sessionId)?.projectID ?? null : null));
-  const machineProject = React.useMemo(() => machineProjectOfSession(
-    machineMark,
-    { directory, projectID: sessionProjectId },
-    machineEvidence,
-  ), [directory, machineEvidence, machineMark, sessionProjectId]);
   const machineName = machineMark ? machineMark.name || t('sessions.sidebar.grouping.machineUnnamed') : null;
-  const anchorProjectDirectory = spaceProjectDirectory ?? machineProject?.hubProjectDirectory ?? null;
-  const projectLabel = useProjectsStore(
-    React.useCallback((state) => {
-      const project = resolveProjectForSessionDirectory(
-        state.projects,
-        availableWorktreesByProject,
-        directory,
-        anchorProjectDirectory,
-      );
-      if (!project) return machineProject ? machineProject.name || machinePathOf(machineProject.directory) : null;
-      return project.label?.trim()
-        || project.path.split('/').filter(Boolean).pop()
-        || project.path;
-    }, [anchorProjectDirectory, availableWorktreesByProject, directory, machineProject]),
-  );
+  const projectLabel = useSessionProjectLabel(sessionId, directory);
 
   const prSummary = useFreshestSourceControlVisualSummaryForBranch(gitDirectory, branch);
   const prUrl = prSummary?.url ?? null;

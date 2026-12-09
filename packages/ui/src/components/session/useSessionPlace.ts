@@ -7,6 +7,7 @@ import { useGitBranchLabel, useGitStore } from '@/stores/useGitStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSessionWorktreeStore } from '@/sync/session-worktree-store';
+import { useSessionProjectLabel } from './useSessionProjectLabel';
 
 type PlacedSession = {
   directory?: string | null;
@@ -71,14 +72,16 @@ export const useSessionPlace = ({ sessionId, session, fallbackDirectory, chatCon
       .filter((entry) => entry.normalizedPath && (entry.normalizedPath === candidateDirectory || candidateDirectory.startsWith(`${entry.normalizedPath}/`)))
       .sort((left, right) => right.path.length - left.path.length)[0] ?? null;
   }, [openDirectory, projects, sessionWorktreeMetadata?.projectDirectory, worktreeAttachment?.worktreeRoot]);
+  const resolvedProjectLabel = useSessionProjectLabel(sessionId, sessionDirectory || openDirectory || null);
   const projectLabel = React.useMemo(() => {
     if (chatContext) return null;
+    if (resolvedProjectLabel) return resolvedProjectLabel;
     const project = pathMatchedProject ?? (activeProjectFallback ? activeProject : null);
     if (!project) return compactPath(openDirectory) || 'OpenChamber';
     const label = project.label?.trim();
     if (label) return label;
     return project.path.split(/[\\/]/).filter(Boolean).at(-1) ?? project.path;
-  }, [activeProject, activeProjectFallback, chatContext, openDirectory, pathMatchedProject]);
+  }, [activeProject, activeProjectFallback, chatContext, openDirectory, pathMatchedProject, resolvedProjectLabel]);
   const gitBranchForDirectory = useGitBranchLabel(openDirectory || null);
   const rawBranchLabel = gitBranchForDirectory || worktreeMetadataBranch || sessionWorktreeMetadata?.branch?.trim() || worktreeAttachment?.branch?.trim() || catalogWorktreeBranch;
   const branchLabel = rawBranchLabel && rawBranchLabel !== 'HEAD' ? rawBranchLabel : null;

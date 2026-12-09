@@ -53,6 +53,7 @@ export const observeFactsResizes = (container: HTMLElement): (() => void) => {
   fonts?.addEventListener('loadingdone', refit);
   const observer = new ResizeObserver(refit);
   observer.observe(container);
+  if (container.parentElement) observer.observe(container.parentElement);
   return () => {
     window.removeEventListener('resize', refit);
     fonts?.removeEventListener('loadingdone', refit);
