@@ -315,7 +315,7 @@ const PR_WAIT = {
   source: PR_WAIT_SOURCE,
   extension: 'OpenChamber',
   title: 'Pull request',
-  description: 'Wakes the session when a check fails or every check passes, someone comments or reviews, the branch conflicts or falls behind, GitHub removes it from the merge queue, or it is merged or closed. Each pull request is its own wait; starting one again starts it over',
+  description: 'Wakes the session when a check fails or every check passes, someone comments or reviews, the branch conflicts or falls behind, GitHub removes it from the merge queue, or it is merged or closed, and ends with a message when the pull request could not be read for 30 minutes. Each pull request is its own wait; starting one again starts it over',
   params: { url: { type: 'string', description: 'Address of a GitHub pull request or GitLab merge request', required: true } },
 };
 
@@ -705,7 +705,7 @@ export function createPrWatchRuntime({
     await commit(sessionID);
     return {
       watching: toPublicWatch(record),
-      next: 'A message arrives in this session when a check fails, every check passes, someone comments or reviews, the branch conflicts or falls behind, GitHub removes it from the merge queue, or the pull request is merged or closed.',
+      next: 'A message arrives in this session when a check fails, every check passes, someone comments or reviews, the branch conflicts or falls behind, GitHub removes it from the merge queue, or the pull request is merged or closed. One also arrives, ending the wait, when OpenChamber could not read the pull request for 30 minutes.',
     };
   };
 

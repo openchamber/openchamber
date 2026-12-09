@@ -91,7 +91,9 @@ fresh reads here, including unchanged summaries. The watch names the events:
 - `unreadable`: no read of the pull request reached the watch for 30 minutes
   (`unreadable.ts`), counted from the watch's start, its last read, or
   this server's start, whichever is latest. One timer checks every watch each
-  minute. The message tells the agent that nothing is known since and to check
+  minute; a tick that finds more than two minutes of wall time since the
+  previous one means the computer slept, and the count starts again from it
+  without ending anything. The message tells the agent that nothing is known since and to check
   the pull request itself; the chat row says it could not be read.
 
 The first known check, conflict, and activity states establish baselines.

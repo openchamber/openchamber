@@ -545,7 +545,7 @@ const noticeInput = (notice: SessionNotice) => assistant([
 ]);
 const requestNotice: SessionNotice = {
     kind: 'pull-request', url: 'https://gitlab.com/acme/app/-/merge_requests/7', number: 7,
-    events: ['checks-failed', 'activity', 'queue-removed', 'behind', 'checks-passed', 'conflict', 'merged', 'closed'],
+    events: ['checks-failed', 'activity', 'queue-removed', 'behind', 'checks-passed', 'conflict', 'merged', 'closed', 'unreadable'],
     failedChecks: ['lint', 'unit'], authors: ['Bob'], queueRemovalReason: 'new commits', text: 'Wake envelope',
 };
 const details = '> A **Markdown** detail.\n\n- Second line.';

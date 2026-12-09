@@ -276,6 +276,26 @@ describe('createPrWatchRuntime', () => {
     expect(tracked.interest.size).toBe(0);
   });
 
+  it('counts the 30 minutes again after the computer slept, so a long sleep alone ends nothing', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    let clock = ARM_AT;
+    const tick = async (wallMinutes) => {
+      clock += wallMinutes * 60_000;
+      await vi.advanceTimersByTimeAsync(60_000);
+    };
+    const { tracked, readers } = createTracked();
+    const { runtime, openCode } = await createRuntime({ now: () => clock });
+    runtime.attach({ trackedItems: tracked, readers });
+    await runtime.watch({ sessionID: SESSION, directory: DIRECTORY, url: URL_7 });
+
+    await tick(120);
+    for (let minute = 0; minute < 29; minute += 1) await tick(1);
+    expect(runtime.snapshot().watches.map((watch) => watch.status)).toEqual(['pending']);
+    await tick(1);
+    expect(await openCode.until(() => openCode.state.admitted.length === 1)).toBe(true);
+    expect(openCode.state.admitted[0].metadata.events).toEqual(['unreadable']);
+  });
+
   it('counts the 30 minutes without a read from a restart, not from when the wait began', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const dataDir = await makeDataDir();
