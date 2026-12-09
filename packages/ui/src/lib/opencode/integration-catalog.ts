@@ -15,8 +15,10 @@ let latestRead = 0
 let prefetching = false
 const credentialChangeListeners = new Map<() => void, string | null>()
 
-export function notifyCredentialChanged(): void {
-  for (const listener of credentialChangeListeners.keys()) listener()
+export function notifyCredentialChanged(alreadyNotified?: ReadonlySet<() => void>): void {
+  for (const listener of credentialChangeListeners.keys()) {
+    if (!alreadyNotified?.has(listener)) listener()
+  }
 }
 
 export function subscribeCredentialChanges(listener: () => void, directory: string | null): () => void {

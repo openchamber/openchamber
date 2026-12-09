@@ -329,7 +329,7 @@ when resolving composer configuration and file search.
 OpenCode v2 watches its own config files and rebuilds agents, commands, skills,
 MCP servers and plugins by itself, announcing each rebuilt slice
 (`config.updated`, `agent.updated`, `command.updated`, `skill.updated`,
-`plugin.updated`, `credential.*`). `events.ts` translates all of them into one
+`plugin.updated`, `credential.*`, `integration.updated`). `events.ts` translates all of them into one
 `catalog.updated` sync event carrying a `kind`, and `reloadCatalog` re-reads
 that slice. The event carries the location OpenCode rebuilt, so for the project
 being worked in it arrives through that directory's reducer (`onCatalogUpdated`)
@@ -373,7 +373,14 @@ second time `PROVIDER_REREAD_AFTER_CREDENTIAL_MS` after a credential change.
 | `plugin` | — | plugins store + plugin policy readers |
 | `config` | `config` per named directory (plus `emitSyncConfigChanged`) | agents, commands, skills, MCP config, plugins + plugin policy readers, config-store providers |
 | `provider` / `model` / `credential` | — | config-store providers (metadata retained; the current list stays until the new one lands; `credential` reads twice) |
+| `integration` | — | mounted integration readers |
 | `project` | global project list | — |
+
+### Why integration.updated refreshes only the integration readers
+
+A connection status change can publish `integration.updated` alone, so dropping it leaves open provider pages stale. Mapping it to `credential` would also trigger provider reads, a delayed provider read, web search and usage refreshes even when only the status changed. Integration and credential events in one batch share the reader notification.
+In a batch containing `config`, the config invalidation reaches only readers subscribed to the directories it names (all of them for a global config event). `emitConfigCatalogInvalidated` returns the readers it called, and the batch's integration or credential notification skips exactly those: a config event for project B still lets an open Providers page on project A refresh, and no reader refreshes twice for one batch.
+After an unreplayed stream gap, and after an OpenCode restart (`server.connected` outside the boot window, `notifyServerRestart`), mounted integration readers re-read for their runtime without waiting for a later event; a signal for another runtime, or one that arrives after the runtime switched, is ignored, and older reads cannot replace the newer result. The restart signal is a reader notification only, not another reconnect recovery.
 
 ## Compaction records
 

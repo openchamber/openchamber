@@ -97,6 +97,7 @@ An untargeted Chat draft reads the Chats root while Settings can show a project.
 A global config event also refreshes the provider catalog of the open
 Providers page. Its config policy and provider cards then reflect the same
 edit even when Settings and the composer show different projects.
+The same reader notification also fires for integration status changes.
 
 Models.dev metadata enriches every catalog independently of agent/config
 contents. Catalog events and explicit config reloads retain it. A runtime

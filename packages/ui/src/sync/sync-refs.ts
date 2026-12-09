@@ -103,13 +103,18 @@ export function subscribeToConfigCatalogInvalidation(directory: string | null | 
   return () => { configCatalogListeners.delete(listener) }
 }
 
-export function emitConfigCatalogInvalidated(directories: ReadonlySet<string> | null): void {
+export function emitConfigCatalogInvalidated(directories: ReadonlySet<string> | null): Set<() => void> {
   const invalidated = directories === null
     ? null
     : new Set([...directories].flatMap((directory) => normalizePath(directory) ?? []))
+  const notified = new Set<() => void>()
   for (const [listener, directory] of configCatalogListeners) {
-    if (invalidated === null || (directory !== null && invalidated.has(directory))) listener()
+    if (invalidated === null || (directory !== null && invalidated.has(directory))) {
+      notified.add(listener)
+      listener()
+    }
   }
+  return notified
 }
 
 export function getSyncSessions(directory?: string) {
