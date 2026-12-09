@@ -226,6 +226,20 @@ From the repository root inside that disposable container:
 xvfb-run -a packages/electron/node_modules/.bin/electron --no-sandbox packages/electron/scripts/smoke-context-menu.mjs
 ```
 
+`scripts/smoke-packaged-speech.mjs` checks local speech in a built or installed
+app: it speaks a sentence with Kokoro and transcribes it with Whisper tiny
+through the app's own speech worker, downloading both models into the given
+folder on first use. Run it with the packaged executable so the worker forks
+the app's runtime; the optional last argument fails the run when the app runs
+as another architecture, as an x64 build under Windows on ARM emulation would.
+The desktop smoke workflow runs it on Windows x64 and on a Windows on ARM
+runner.
+
+```bash
+ELECTRON_RUN_AS_NODE=1 /Applications/OpenChamber.app/Contents/MacOS/OpenChamber \
+  packages/electron/scripts/smoke-packaged-speech.mjs /Applications/OpenChamber.app/Contents/Resources "$(mktemp -d)" arm64
+```
+
 The local diagnostics IPC combines the desktop log with the SSH manager's in-memory history. `main.mjs` classifies SSH messages in the native process before returning them; host names, stderr and other raw SSH output never cross to the renderer. Remote SSH files are not read.
 
 A window whose renderer crashes is reloaded (`renderer-recovery.mjs`). A crash
