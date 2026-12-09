@@ -21,8 +21,12 @@ import type { useComposerDraftHistory } from './useComposerDraftHistory';
 import type { useComposerColumn } from './useComposerColumn';
 import type { useComposerAttachmentWork } from './useComposerAttachmentWork';
 import type { useComposerLargePasteState } from './useComposerLargePasteState';
+import type { useComposerQueueActions } from './useComposerQueueActions';
 import type { ComposerSendHandlers } from './composerSendHandlers';
 import { isServerOwnedMessageQueue, type QueuedMessage } from '@/stores/messageQueueStore';
+import { withOriginalAttachment } from '@/stores/messageQueueAttachments';
+import { applyHeldQueuedSend, useHeldQueuedSendStore } from '@/stores/useHeldQueuedSendStore';
+import { withMissingCitations } from '@/lib/attachmentIdentity';
 import { readEffortRevision } from '@/lib/modelEfforts';
 import { useSessionUIStore, type SendMessageOptions, type SentMessage } from '@/sync/session-ui-store';
 import { useSelectionStore } from '@/sync/selection-store';
@@ -96,13 +100,14 @@ type Dependencies = {
     props: Pick<ChatInputProps, 'scrollToBottom'>;
     mentionAttachments: Pick<ReturnType<typeof useComposerMentionAttachments>, 'prepareReadOnSendMentions' | 'mentionableAgents' | 'extractInlineFileMentions' | 'sanitizeAttachmentsForSend'>;
     referenceDrafts: Pick<ReturnType<typeof useComposerReferenceDrafts>, 'updateLinkedReferencesFor'>;
+    queueActions: Pick<ReturnType<typeof useComposerQueueActions>, 'restoreQueuedContext'>;
 };
 
 export function useComposerSubmission({
     i18n, attachmentWork, largePasteState, draftText, historySearchState, editorState, column, sending, inlineContext,
     sendHandlers, sendAvailability, sessionScope, parallelRun, sessionLifecycle, queueState, selection,
     language, preferences, expansion, permissionSettings, runtime, draftHistory, props,
-    mentionAttachments, referenceDrafts,
+    mentionAttachments, referenceDrafts, queueActions,
 }: Dependencies) {
     const { t } = i18n;
     const { waitForPendingAttachments } = attachmentWork;
@@ -144,6 +149,7 @@ export function useComposerSubmission({
         sanitizeAttachmentsForSend,
     } = mentionAttachments;
     const { updateLinkedReferencesFor } = referenceDrafts;
+    const { restoreQueuedContext } = queueActions;
 
     const [pendingSpaceSend, setPendingSpaceSend] = React.useState<(PendingSpaceSend & { options?: SubmitOptions }) | null>(null);
     const settlePendingSpaceSend = React.useCallback((pending: PendingSpaceSend & { options?: SubmitOptions }, send: boolean) => {
@@ -450,12 +456,13 @@ export function useComposerSubmission({
 
         const syntheticParts = isBtwActive ? [] : consumePendingSyntheticParts(mailboxTarget);
         const consumedDraftTarget = inlineDraftTarget;
+        const consumedDraftRuntimeKey = getRuntimeKey();
         const drafts: InlineCommentDraft[] = consumedDraftTarget
             ? consumeDrafts(consumedDraftTarget)
             : [];
         const restoreConsumedDrafts = () => {
             if (consumedDraftTarget && drafts.length > 0) {
-                useInlineCommentDraftStore.getState().restoreDrafts(consumedDraftTarget, drafts);
+                useInlineCommentDraftStore.getState().restoreDrafts({ ...consumedDraftTarget, runtimeKey: consumedDraftRuntimeKey }, drafts);
             }
         };
         const restoreConsumedInput = () => {
@@ -673,6 +680,31 @@ export function useComposerSubmission({
             return;
         }
 
+        const restoreTakenMessages = () => {
+            const shown = currentChatDraftIdentityRef.current;
+            const ownerShown = isSubmitRuntime() && shown !== null && getChatDraftIdentityKey(shown) === draftKey;
+            const owner = {
+                runtimeKey: submitRuntimeKey,
+                inlineDraftTarget: consumedDraftTarget,
+                updateReferences: (update: Parameters<typeof updateLinkedReferencesFor>[1]) => updateLinkedReferencesFor(chatDraftIdentity, update),
+            };
+            const texts = queuedMessagesToSend
+                .map((queued) => withMissingCitations(queued.content, queued.attachments ?? []))
+                .filter(Boolean);
+            if (texts.length > 0) restoreDraft(chatDraftIdentity, texts.join('\n\n'), new Set());
+            for (const queued of queuedMessagesToSend) {
+                const attachments = queued.attachments ?? [];
+                useInputStore.getState().restoreAttachedFiles(attachments.map(withOriginalAttachment), chatDraftIdentity);
+                const context = queued.context ?? [];
+                restoreQueuedContext(context.filter((part) => part.kind !== 'synthetic'), owner);
+                const extras = {
+                    goal: queued.goal ? { objective: queued.goal.objective ?? null } : null,
+                    synthetic: context.flatMap((part) => part.kind === 'synthetic' ? [{ text: part.text, synthetic: true as const }] : []),
+                };
+                if (ownerShown) applyHeldQueuedSend(extras, mailboxTarget);
+                else if (draftKey) useHeldQueuedSendStore.getState().hold(draftKey, extras);
+            }
+        };
         const sendPromise = sendMessage(
             primaryText,
             providerIdToSend,
@@ -685,6 +717,7 @@ export function useComposerSubmission({
             inputMode,
             sendMessageOptions,
         );
+        void sendPromise.catch(restoreTakenMessages);
         void sendPromise.then(() => {
             if (deferredQuestions.length > 0 && getRuntimeKey() === submitRuntimeKey) {
                 void sessionActions.deferQuestionsAfterSend(deferredQuestions, sent);
