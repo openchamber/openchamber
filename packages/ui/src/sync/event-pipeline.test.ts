@@ -4,7 +4,7 @@ import type { SyncEvent } from "@/lib/opencode/events"
 import type { JsonValue } from "@/lib/opencode/model"
 import { adoptRelayTunnel, deactivateRelayTunnel } from "@/lib/relay/runtime-tunnel"
 import type { RelayTunnelClient, RelayTunnelWebSocket } from "@/lib/relay/tunnel-client"
-import { clearRuntimeUrlAuthToken, setRuntimeUrlAuthToken } from "@/lib/runtime-auth"
+import { clearRuntimeUrlAuthToken, refreshRuntimeUrlAuthToken, setRuntimeUrlAuthToken } from "@/lib/runtime-auth"
 import { useAuthSessionStore } from "@/lib/runtime-auth-expiry"
 import { classifyStreamPayload, createEventPipeline } from "./event-pipeline"
 import type { UpstreamStream } from "./upstream-stream"
@@ -741,6 +741,248 @@ describe("createEventPipeline over the WebSocket transport", () => {
     const unproven = await run(false)
     expect(unproven.paths).toHaveLength(1)
     expect(unproven.sseStreams).toBe(1)
+  })
+
+  test("times out a stalled URL auth mint, recovers without mutating shared errors, and falls back only per WS rules", async () => {
+    jest.useFakeTimers()
+    try {
+      clearRuntimeUrlAuthToken()
+      let mintCalls = 0
+      let abortedCalls = 0
+      const sockets: RelayTunnelWebSocket[] = []
+      let resolveFirstSocket!: () => void
+      const firstSocketOpened = new Promise<void>((resolve) => { resolveFirstSocket = resolve })
+      let resolveSecondSocket!: () => void
+      const secondSocketOpened = new Promise<void>((resolve) => { resolveSecondSocket = resolve })
+      let resolveSecondMint!: () => void
+      const secondMintStarted = new Promise<void>((resolve) => { resolveSecondMint = resolve })
+      let sseStreams = 0
+      const tunnel: RelayTunnelClient = {
+        fetch: (_input, init) => {
+          mintCalls += 1
+          if (mintCalls === 1) {
+            return Promise.resolve(Response.json({ token: "initial-tok", expiresAt: Date.now() + 60_000, expiresIn: 60_000 }))
+          }
+          if (mintCalls === 2) {
+            resolveSecondMint()
+            return new Promise<Response>((_resolve, reject) => {
+              init?.signal?.addEventListener("abort", () => {
+                abortedCalls += 1
+                reject(init.signal?.reason)
+              }, { once: true })
+            })
+          }
+          return Promise.resolve(Response.json({ token: "recovered-tok", expiresAt: Date.now() + 60_000, expiresIn: 60_000 }))
+        },
+        openWebSocket: () => {
+          const socket = createFakeSocket()
+          sockets.push(socket)
+          if (sockets.length === 1) resolveFirstSocket()
+          if (sockets.length === 2) resolveSecondSocket()
+          return socket
+        },
+        getStatus: () => ({ state: "connected" }),
+        subscribeStatus: () => () => undefined,
+        retry: () => undefined,
+        close: () => undefined,
+      }
+      adoptRelayTunnel({ relayUrl: "wss://relay.test", serverId: "fixture", hostEncPubJwk: {} }, tunnel)
+
+      const disconnects: string[] = []
+      let reconnects = 0
+      const pipeline = createEventPipeline({
+        sdk: createSdk([], () => { sseStreams += 1 }),
+        onEvents: () => undefined,
+        onReconnect: () => { reconnects += 1 },
+        onDisconnect: (reason) => { disconnects.push(reason) },
+        transport: "auto",
+        reconnectDelayMs: 50,
+        heartbeatTimeoutMs: 60_000,
+      })
+
+      try {
+        // Initial WS connects and stays open >2s so WS is proven.
+        await firstSocketOpened
+        expect(sockets).toHaveLength(1)
+        sockets[0].onmessage?.({ data: JSON.stringify({ type: "ready", cursor: "c1" }) })
+        expect(reconnects).toBe(1)
+
+        jest.advanceTimersByTime(55_000)
+        // Drop established WS; token is now expired, so mint #2 starts after waitForRetry and stalls.
+        sockets[0].onclose?.({ code: 1006, reason: "" })
+        for (let i = 0; i < 10; i += 1) await Promise.resolve()
+        jest.advanceTimersByTime(500)
+        await secondMintStarted
+        expect(mintCalls).toBe(2)
+
+        // Concurrent caller shares the same mint #2 flight and must NOT see mutated WS_FALLBACK tags.
+        const bystanderErrorPromise = refreshRuntimeUrlAuthToken().then(() => null, (error) => error)
+
+        // Advance past the 8s mint deadline.
+        jest.advanceTimersByTime(8_000)
+        const bystanderError = await bystanderErrorPromise
+        expect(bystanderError).toBeInstanceOf(Error)
+        expect(bystanderError && "code" in bystanderError ? bystanderError.code : undefined).toBeUndefined()
+        expect(bystanderError && "reason" in bystanderError ? bystanderError.reason : undefined).toBeUndefined()
+        expect(abortedCalls).toBe(1)
+
+        // Let the pipeline catch block register waitForRetry(backoff), then advance timers -> mint #3 -> WS #2.
+        for (let i = 0; i < 20; i += 1) await Promise.resolve()
+        jest.advanceTimersByTime(1_000)
+        await secondSocketOpened
+
+        expect(mintCalls).toBe(3)
+        expect(sseStreams).toBe(0)
+        expect(sockets).toHaveLength(2)
+        sockets[1].onmessage?.({ data: JSON.stringify({ type: "ready", cursor: "c2" }) })
+        expect(reconnects).toBe(2)
+        expect(disconnects).toContain("ws_closed:code=1006")
+      } finally {
+        pipeline.cleanup()
+      }
+    } finally {
+      jest.useRealTimers()
+      deactivateRelayTunnel()
+      clearRuntimeUrlAuthToken()
+    }
+  })
+
+  test("canceling an unproven WS attempt while URL auth mint is stalled dispatches a fresh mint on reconnect and aborts on cleanup", async () => {
+    jest.useFakeTimers()
+    try {
+      clearRuntimeUrlAuthToken()
+      let mintCalls = 0
+      let firstAborted = false
+      let thirdAborted = false
+      let sseStreams = 0
+      let reconnects = 0
+      const sockets: RelayTunnelWebSocket[] = []
+      let resolveFirstMint!: () => void
+      const firstMintStarted = new Promise<void>((resolve) => { resolveFirstMint = resolve })
+      let resolveFirstSocket!: () => void
+      const firstSocketOpened = new Promise<void>((resolve) => { resolveFirstSocket = resolve })
+      let resolveThirdMint!: () => void
+      const thirdMintStarted = new Promise<void>((resolve) => { resolveThirdMint = resolve })
+      const tunnel: RelayTunnelClient = {
+        fetch: (_input, init) => {
+          mintCalls += 1
+          if (mintCalls === 1) {
+            resolveFirstMint()
+            return new Promise<Response>((_resolve, reject) => {
+              init?.signal?.addEventListener("abort", () => {
+                firstAborted = true
+                reject(init.signal?.reason)
+              }, { once: true })
+            })
+          }
+          if (mintCalls === 2) {
+            return Promise.resolve(Response.json({ token: "post-resume-tok", expiresAt: Date.now() + 60_000, expiresIn: 60_000 }))
+          }
+          resolveThirdMint()
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              thirdAborted = true
+              reject(init.signal?.reason)
+            }, { once: true })
+          })
+        },
+        openWebSocket: () => {
+          const socket = createFakeSocket()
+          sockets.push(socket)
+          if (sockets.length === 1) resolveFirstSocket()
+          return socket
+        },
+        getStatus: () => ({ state: "connected" }),
+        subscribeStatus: () => () => undefined,
+        retry: () => undefined,
+        close: () => undefined,
+      }
+      adoptRelayTunnel({ relayUrl: "wss://relay.test", serverId: "fixture", hostEncPubJwk: {} }, tunnel)
+
+      const pipeline = createEventPipeline({
+        sdk: createSdk([], () => { sseStreams += 1 }),
+        onEvents: () => undefined,
+        onReconnect: () => { reconnects += 1 },
+        transport: "auto",
+        reconnectDelayMs: 50,
+        heartbeatTimeoutMs: 60_000,
+      })
+
+      try {
+        await firstMintStarted
+        expect(mintCalls).toBe(1)
+
+        // Reconnect while sole-waiter mint #1 is stalled must abort mint #1 immediately,
+        // dispatch a fresh mint #2 without waiting 8s, and open WS with zero SSE fallback.
+        pipeline.reconnect("manual_cancel")
+        await firstSocketOpened
+        expect(firstAborted).toBe(true)
+        expect(mintCalls).toBe(2)
+        expect(sseStreams).toBe(0)
+        sockets[0].onmessage?.({ data: JSON.stringify({ type: "ready", cursor: "c1" }) })
+        expect(reconnects).toBe(1)
+
+        // Now expire token, trigger a stalled mint #3, and verify cleanup() aborts it immediately.
+        jest.advanceTimersByTime(55_000)
+        pipeline.reconnect("trigger_third_mint")
+        await thirdMintStarted
+        expect(mintCalls).toBe(3)
+        pipeline.cleanup()
+        expect(thirdAborted).toBe(true)
+        expect(sseStreams).toBe(0)
+      } finally {
+        pipeline.cleanup()
+      }
+    } finally {
+      jest.useRealTimers()
+      deactivateRelayTunnel()
+      clearRuntimeUrlAuthToken()
+    }
+  })
+
+  test("falls back to SSE when an unproven WS attempt hits the URL auth mint timeout", async () => {
+    jest.useFakeTimers()
+    try {
+      clearRuntimeUrlAuthToken()
+      let markMintStarted!: () => void
+      const mintStarted = new Promise<void>((resolve) => { markMintStarted = resolve })
+      let sseStreams = 0
+      const tunnel: RelayTunnelClient = {
+        fetch: (_input, init) => {
+          markMintStarted()
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true })
+          })
+        },
+        openWebSocket: () => createFakeSocket(),
+        getStatus: () => ({ state: "connected" }),
+        subscribeStatus: () => () => undefined,
+        retry: () => undefined,
+        close: () => undefined,
+      }
+      adoptRelayTunnel({ relayUrl: "wss://relay.test", serverId: "fixture", hostEncPubJwk: {} }, tunnel)
+
+      const pipeline = createEventPipeline({
+        sdk: createSdk([], () => { sseStreams += 1 }),
+        onEvents: () => undefined,
+        transport: "auto",
+        reconnectDelayMs: 50,
+        heartbeatTimeoutMs: 60_000,
+      })
+
+      try {
+        await mintStarted
+        jest.advanceTimersByTime(8_000)
+        for (let i = 0; i < 20 && sseStreams === 0; i += 1) await Promise.resolve()
+        expect(sseStreams).toBe(1)
+      } finally {
+        pipeline.cleanup()
+      }
+    } finally {
+      jest.useRealTimers()
+      deactivateRelayTunnel()
+      clearRuntimeUrlAuthToken()
+    }
   })
 
   test("a failure replayed after the stream's upstream reconnect does not end the turn that started since", async () => {

@@ -158,7 +158,7 @@ const AUDIT_FAIL_LIMIT = 2;
 const GOAL_STATUSES = ['active', 'paused', 'blocked', 'budgetLimited', 'complete'] as const;
 const isGoalStatus = (value: unknown): value is GoalStatus => GOAL_STATUSES.some((status) => status === value);
 
-const parseGoalMetadata = (session: { metadata?: unknown } | undefined) => {
+export const parseGoalMetadata = (session: { metadata?: unknown } | undefined) => {
   const metadata = session?.metadata;
   if (!isRecord(metadata)) return null;
   const namespace = metadata.openchamber;

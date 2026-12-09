@@ -7,7 +7,7 @@ import { GLOBAL_EVENT_DIRECTORY, hostTurnStart, routeWireEvent, syncEventSession
 import { createTurnBoundaryOrder, wireEventSchema, type StaleWireEventCheck } from "@/lib/opencode/wire-admission"
 import type { Metadata } from "@/lib/opencode/model"
 import { getRuntimeUrlResolver } from "@/lib/runtime-url"
-import { clearRuntimeUrlAuthToken, refreshRuntimeUrlAuthToken } from "@/lib/runtime-auth"
+import { clearRuntimeUrlAuthToken } from "@/lib/runtime-auth"
 import { useAuthSessionStore, waitForAuthSession } from "@/lib/runtime-auth-expiry"
 import { type RelayTunnelWebSocket } from "@/lib/relay/tunnel-client"
 import { openRuntimeWebSocket } from "@/lib/relay/runtime-socket"
@@ -20,6 +20,7 @@ import { readUpstreamStream, type UpstreamStream } from "./upstream-stream"
 import { countSyncPerformance } from "./performance-diagnostics"
 import { createEventFlushClock } from "./event-flush-clock"
 import { globalEventWsQuery, messageStreamHeartbeatIntervalMs } from "./message-stream-heartbeat"
+import { acquireEventStreamWsAuthToken } from "./ws-auth-token"
 
 const BACKPRESSURE_MODE_MS = 10_000
 const STREAM_YIELD_MS = 8
@@ -638,20 +639,12 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
   }
 
   const runWsAttempt = async (signal: AbortSignal) => {
-    try {
-      await refreshRuntimeUrlAuthToken()
-    } catch (error) {
-      const wrapped = error instanceof Error ? error : new Error("Message stream WebSocket auth token unavailable")
-      if (transport === "auto" && wsOpenFailureFallsBack()) {
-        wsFallbackUntil = Date.now() + WS_FALLBACK_WINDOW_MS
-        ;(wrapped as Error & { code?: string }).code = "WS_FALLBACK"
-      }
-      ;(wrapped as Error & { reason?: string }).reason = "ws_auth_token_unavailable"
-      throw wrapped
-    }
-    if (signal.aborted) {
-      throw new DOMException("Aborted", "AbortError")
-    }
+    await acquireEventStreamWsAuthToken({
+      signal,
+      shouldFallbackToSse: () => transport === "auto" && wsOpenFailureFallsBack(),
+      onFallbackToSse: () => { wsFallbackUntil = Date.now() + WS_FALLBACK_WINDOW_MS },
+      extractStatus,
+    })
     await new Promise<void>((resolve, reject) => {
       let settled = false
       let opened = false

@@ -70,7 +70,7 @@ import { enqueueSessionMaterialization } from "./session-materialization-recover
 import { statusPollingDirectories, resyncDirectorySessionStatuses, needsSnapshotAfterStatusPoll, getActiveSessionCandidateIds, getLiveSessionCandidateIds, pollMachineStatuses, retireStatusPolls } from "./session-status-recovery"
 import { isDirectoryExternallyViewed, isSessionCacheViewed } from "./viewed-sessions"
 import { recoverDirectoriesAfterGap, resyncDirectoryAfterReconnect, reconcileActivityAfterGap } from "./session-reconnect-recovery"
-import { resyncBlockingRequestsForActiveDirectory } from "./blocking-request-recovery"
+import { resyncBlockingRequestsForActiveDirectory, resyncDetachedChildRequests } from "./blocking-request-recovery"
 import { dormantLocations, wakeDormantLocations } from "./dormant-locations"
 import { isUiFocused } from "./surface-notifications"
 import { handleEvent } from "./sync-event-dispatch"
@@ -426,9 +426,9 @@ export function SyncProvider(props: {
               ingestDirectoryStateIntoRoutingIndex(routingIndex, directory, store.getState())
             },
           })
-          context.trackInitialization(bootstrap.environment.then((result) => {
-            if (result === "failed") return failBootstrap()
-          }))
+          context.trackInitialization(bootstrap.environment.then((result) => (
+            result === "failed" ? failBootstrap() : void resyncDetachedChildRequests(directory, store)
+          )))
           const result = await bootstrap.sessions
           if (!isCurrent()) return "stale"
           if (result !== "complete") return result

@@ -7,6 +7,7 @@ import { nodeIdOfLocation } from '@/lib/locations/location';
 import { traitsOf } from '@/lib/locations/traits';
 import { collectSessionAndAncestorIds } from './global-session-status';
 import { promoteSessionAttentionOrdering } from './session-ordering';
+import { sessionReadDirectory } from './session-read-directory';
 
 export type BlockingPermissionRequest = Pick<PermissionRequest, 'id' | 'sessionID' | 'action' | 'resources' | 'save'>;
 export type BlockingFormRequest = Pick<FormRequest, 'id' | 'sessionID' | 'title'>;
@@ -214,15 +215,15 @@ export const applyGlobalBlockingRequestEvents = (rawDirectory: string, payloads:
 };
 
 export const indexedBlockingRequestDirectories = (): Set<string> => new Set(
-  [...useGlobalBlockingRequestsStore.getState().bySession.values()]
-    .filter((entry) => entry.permissions.length > 0 || entry.forms.length > 0)
-    .map((entry) => entry.directory),
+  [...useGlobalBlockingRequestsStore.getState().bySession]
+    .filter(([, entry]) => entry.permissions.length > 0 || entry.forms.length > 0)
+    .map(([sessionId, entry]) => sessionReadDirectory(sessionId, entry.directory) ?? entry.directory),
 );
 
 export const indexedBlockingRequestSessionIds = (rawDirectory: string): string[] => {
   const directory = normalizeDirectory(rawDirectory);
   return [...useGlobalBlockingRequestsStore.getState().bySession]
-    .filter(([, entry]) => entry.directory === directory && (entry.permissions.length > 0 || entry.forms.length > 0))
+    .filter(([sessionId, entry]) => (entry.permissions.length > 0 || entry.forms.length > 0) && sessionReadDirectory(sessionId, entry.directory) === directory)
     .map(([sessionId]) => sessionId);
 };
 

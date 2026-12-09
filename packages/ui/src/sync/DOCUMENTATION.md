@@ -84,7 +84,7 @@ Ordinary sessions archive together per directory with one request and one reconc
 
 Metadata updates send a recursive merge patch, including explicit nulls for deleted keys, so another feature's nested siblings survive. Link changes send the operation to the server's write queue, where a fresh read determines the list; a display-only record read happens before the write so its failure cannot report a link that already landed.
 
-Pin edits and fork pin repair are the only conditional metadata writes: they send the record the edit was computed from and retry against the current record after a conflict, because a pin list is replaced whole. Every other edit stays on the plain merge route, whose server side effects (such as starting a goal) the conditional route does not run. When an older server lacks the conditional route, a pin edit falls back to the plain merge; fork repair does not, because its replacement list could erase a concurrent pin. Pin edits carry the runtime they started on and stop, without retry or fallback, once the user switches servers. A UI fork is selected only after inheritance, including pin repair, has finished.
+Pin edits, fork pin repair and goal edits are the only conditional metadata writes: they send the record the edit was computed from and retry against the current record after a conflict. A pin list is replaced whole, and a goal edit applies only to the goal the dialog showed, so a goal that completed or was replaced meanwhile refuses the edit at the write. A goal edit takes the conditional route only when the server confirmed the goal on the objective write, because the same server version makes that route tell the goal loop about the goal it wrote, as the plain merge route does. After an unconfirmed write (an older server, a failed objective write, VS Code without the objective route) the edit decides on its read and takes the plain merge. Every other edit stays on the plain merge route. When an older server lacks the conditional route, a pin edit falls back to the plain merge; fork repair does not, because its replacement list could erase a concurrent pin. Pin edits carry the runtime they started on and stop, without retry or fallback, once the user switches servers. A UI fork is selected only after inheritance, including pin repair, has finished.
 
 ### Why workbook decompression uses a Bun-specific path and not Blob workers everywhere
 
@@ -688,7 +688,16 @@ nearest admitted ancestor's folder (`resolveAdmittedLineageDirectory` in
 `session-admission-rule.ts`): the sidebar lists it under that parent, opening
 it from the sidebar or Work Status selects it with the ancestor's folder,
 `gateSelection` keeps it, a pinned column reads it there, and `useSync` reads
-its transcript there. Its own folder is never registered and no OpenCode
+its transcript there. `handleEvent` writes its live state (status, messages,
+requests) to that folder's store as well, whichever folder the event names, so a
+reader of that state resolves the folder with `sessionReadDirectory`. The global
+status and request indexes keep it under its own folder: a snapshot of the
+ancestor's folder settles the entries indexed under that folder, and it does not
+cover the child. OpenCode lists pending requests per folder, so a refresh of the
+ancestor's store asks the child's own folder for the child's requests, and only
+while the child runs or waits: listing a folder starts OpenCode in it. Reading
+through the ancestor is not a move, so `useSync` adopts no folder from it. Its
+own folder is never registered and no OpenCode
 location starts in it, so its chat takes no prompts whatever the subagent
 setting says (`resolveChatPromptReadOnly`): a prompt runs in the session's own
 folder. Its banner names the folder and says whether it no longer exists

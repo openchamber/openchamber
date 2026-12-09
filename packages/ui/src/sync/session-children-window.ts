@@ -17,6 +17,7 @@ import { useSessionUIStore } from "./session-ui-store"
 import { setSessionParentResolver, useGlobalSessionStatusStore } from "./global-session-status"
 import { useGlobalBlockingRequestsStore } from "./global-blocking-requests"
 import { subscribeStreamGap } from "./stream-gap"
+import { sessionReadDirectory } from "./session-read-directory"
 import { reconcileExternallyDeletedSession } from "./session-actions"
 import { setSessionLineageLoaders } from "./session-lineage-loader"
 import { ChildLinkMap } from "./session-child-links"
@@ -702,7 +703,7 @@ async function readDirectoryWindowChildren(
   const gap = target.gap
   const activeChildren = activeIds.filter((id) => {
     const link = target.links.get(id)
-    return link && !link.archived && (!link.directory || normalizePath(link.directory) === scope)
+    return link && !link.archived && (!link.directory || normalizePath(sessionReadDirectory(ancestorsOf(id).find(heldSession) ?? link.parentID, link.directory)) === scope)
   })
   const [activeReady] = await Promise.all([
     holdWithAncestors(openId ? [...activeChildren, openId] : activeChildren),
@@ -728,9 +729,8 @@ async function readDirectoryWindowChildren(
   const result: Session[] = []
   for (const id of ids) {
     const session = heldSession(id)
-    if (session && !session.time?.archived && normalizePath(resolveGlobalSessionDirectory(session)) === scope) {
-      result.push(session)
-    }
+    if (!session || session.time?.archived) continue
+    if (normalizePath(sessionReadDirectory(id, resolveGlobalSessionDirectory(session))) === scope) result.push(session)
   }
   return result
 }

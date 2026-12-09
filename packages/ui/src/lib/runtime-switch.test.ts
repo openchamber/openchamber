@@ -237,4 +237,47 @@ describe('runtime endpoint switching', () => {
       clearRuntimeUrlAuthToken();
     }
   });
+
+  test('switching to another runtime aborts a pending guest mint as stale rather than timing out', async () => {
+    const previousFetch = globalThis.fetch;
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => { markStarted = resolve; });
+    let aborted = false;
+    jest.useFakeTimers();
+    try {
+      globalThis.fetch = Object.assign(
+        (input: RequestInfo | URL, init?: RequestInit) => {
+          if (new URL(String(input)).searchParams.get('scope') === 'guest:panel-switch') {
+            markStarted();
+            return new Promise<Response>((_resolve, reject) => {
+              init?.signal?.addEventListener('abort', () => {
+                aborted = true;
+                reject(init.signal?.reason);
+              }, { once: true });
+            });
+          }
+          return Promise.resolve(Response.json({ token: 'shared-tok', expiresAt: Date.now() + 60_000 }));
+        },
+        { preconnect: async () => {} },
+      );
+
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://host-a.example', runtimeKey: 'host:a' });
+      const guestMint = mintGuestFrameUrlAuthToken('panel-switch').then(() => null, (error) => error);
+      await started;
+
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://host-b.example', runtimeKey: 'host:b' });
+      jest.advanceTimersByTime(8_000);
+      const error = await guestMint;
+
+      expect(aborted).toBe(true);
+      expect(error).toBeInstanceOf(Error);
+      if (error instanceof Error) {
+        expect(error.message).toContain('stale');
+      }
+    } finally {
+      jest.useRealTimers();
+      globalThis.fetch = previousFetch;
+      clearRuntimeUrlAuthToken();
+    }
+  });
 });

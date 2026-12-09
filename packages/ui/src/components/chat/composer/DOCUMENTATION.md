@@ -807,6 +807,9 @@ the row's head states the file and line it anchors to.
   responsible for rejecting an invalid path.
 - File identity includes a file URL's host. Dropped-path decoding alone loses
   that host and can merge different files.
+- A project-relative mention path ignores the case of a Windows drive letter.
+  One VS Code drop carries the same file as `c:\…` and `C:\…`, and both must
+  become the same mention.
 - The mobile comment engine clears the wrapper engine's active flag when it
   takes over, so an unmounted recording cannot keep the shell expanded.
 - A kept editor's compartments and callback ref outlive its component instance.

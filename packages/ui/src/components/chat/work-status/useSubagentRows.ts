@@ -13,6 +13,7 @@ import { useSessionWorkflowRuns } from '@/lib/workflows/store';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { sessionReadDirectory } from '@/sync/session-read-directory';
 import { isSessionDirectoryAdmitted } from '@/sync/session-admission-rule';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
@@ -134,7 +135,7 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
       const lines: string[] = [];
       for (const child of children) {
         if (child.agent && child.model) continue;
-        const dir = normalizePath(child.directory || directory);
+        const dir = normalizePath(sessionReadDirectory(child.id, child.directory) || directory);
         const store = dir ? childStores.children.get(dir) : undefined;
         const fallback = readLastAssistantIdentity(store?.getState().message[child.id]);
         if (!fallback) continue;

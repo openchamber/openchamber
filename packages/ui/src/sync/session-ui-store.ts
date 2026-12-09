@@ -1246,7 +1246,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     const resolvedDir = knownDir ?? fallbackDir
     const isGuessedDir = knownDir === null
     const projectsState = useProjectsStore.getState()
-    const sessionProject = resolvedDir
+    const sessionProject = resolvedDir && !isChatDirectoryPath(resolvedDir)
       ? resolveAdmittedSessionProject(
         id,
         resolvedDir,

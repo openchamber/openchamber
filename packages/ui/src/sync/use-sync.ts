@@ -6,6 +6,9 @@ import { upsertSessionRecord } from "./session-records"
 import { adoptSessionMove, reconcileExternallyDeletedSession } from "./session-actions"
 import { resolveSessionReadDirectory, type SessionReadDirectorySources } from "./session-read-directory"
 import { withAdmittedLineage } from "./session-admission"
+import { detachedChildDirectory } from "./detached-child"
+import { resyncDirectorySessionStatuses } from "./session-status-recovery"
+import { normalizePath } from "@/lib/pathNormalization"
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 import { retry } from "./retry"
 import {
@@ -51,7 +54,11 @@ const sessionReadDirectorySources: SessionReadDirectorySources = {
     return record ? withAdmittedLineage(sessionID, resolveGlobalSessionDirectory(record)) : null
   },
   readUnscoped: (sessionID) => opencodeClient.getSessionUnscoped(sessionID),
-  adopt: adoptSessionMove,
+  adopt: (sessionID, sourceDirectory, destinationDirectory) => {
+    const record = useGlobalSessionsStore.getState().entityById.get(sessionID)
+    if (record && normalizePath(resolveGlobalSessionDirectory(record)) !== destinationDirectory) return
+    adoptSessionMove(sessionID, sourceDirectory, destinationDirectory)
+  },
 }
 
 const syncSessionInflightByKey = new Map<string, Promise<void>>()
@@ -153,8 +160,13 @@ export function useSync() {
       const shouldLoadMessages = Boolean(!cachedReady || force)
       const shouldFetchSession = shouldFetchSessionForRenderableSync({ hasSession, shouldLoadMessages, force: Boolean(force) })
       const globalBaseline = shouldFetchSession ? useGlobalSessionsStore.getState().entityById.get(sessionID) : undefined
+      const statusUnknown = targetStore.getState().session_status[sessionID] === undefined && detachedChildDirectory(sessionID, targetDirectory) !== null
       const promise = (async () => {
         await Promise.all([
+          statusUnknown
+            ? resyncDirectorySessionStatuses(targetDirectory, targetStore, [sessionID], "monotonic", isStale)
+              .then(() => resyncBlockingRequestsForDirectory(targetDirectory, targetStore, [sessionID], { quiet: true }))
+            : Promise.resolve(),
           shouldFetchSession
             ? (async () => {
                 try {
@@ -444,7 +456,7 @@ export function usePrefetchSessionMessages() {
 
   return useCallback(async ({ directory, sessionID }: { directory: string; sessionID: string }, options?: { opening?: boolean }) => {
     if (getRuntimeKey() !== runtimeKey) return
-    await messageLoader.prefetch({ directory, sessionID }, options)
+    await messageLoader.prefetch({ directory: withAdmittedLineage(sessionID, directory) ?? directory, sessionID }, options)
   }, [messageLoader, runtimeKey])
 }
 

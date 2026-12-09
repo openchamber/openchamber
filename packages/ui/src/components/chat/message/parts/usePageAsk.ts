@@ -2,6 +2,7 @@ import type { RenderedPageAsk } from '@/lib/opencode/tools';
 import type { ToolPart } from '@/lib/opencode/model';
 import { useIsCallWaiting } from '@/sync/global-blocking-requests';
 import { useLaterPage, type LaterPage } from '@/sync/later-pages';
+import { sessionReadDirectory } from '@/sync/session-read-directory';
 import { useSessionDirectory, useSessionStatus, useSessionStatusSnapshotReady } from '@/sync/sync-context';
 
 export const livePageAsk = (ask: RenderedPageAsk, announced: boolean, sessionIdle: boolean): RenderedPageAsk => (
@@ -23,7 +24,7 @@ export const pageBlocksTurn = (ask: RenderedPageAsk): boolean => ask.kind === 'w
 export function usePageAsk(part: ToolPart, ask: RenderedPageAsk | undefined): RenderedPageAsk | undefined {
     const laterPage = useLaterPage(ask?.kind === 'later' ? part.sessionID : '', part.callID);
     const sessionId = ask?.kind === 'waiting' || ask?.kind === 'unanswered' ? part.sessionID : '';
-    const directory = useSessionDirectory(sessionId);
+    const directory = sessionReadDirectory(sessionId, useSessionDirectory(sessionId) ?? null) ?? undefined;
     const announced = useIsCallWaiting(sessionId, part.callID);
     const status = useSessionStatus(sessionId, directory);
     const snapshotReady = useSessionStatusSnapshotReady(directory, sessionId);

@@ -114,4 +114,15 @@ describe('SessionGoalDialog', () => {
 
     expect(document.body.textContent).toContain('4 continuations');
   });
+
+  test('a goal another client starts while the dialog is open replaces the old goal in the form', async () => {
+    await render(false);
+    await stage(session(1, 3));
+    await render(true);
+    expect(document.querySelector('textarea')?.value).toBe('Ship it');
+
+    await stage({ ...session(2, 0), metadata: { openchamber: { goal: { id: 'goal-2', objective: 'Their goal', status: 'active', tokensUsed: 0, turnsUsed: 0 } } } });
+
+    expect(document.querySelector('textarea')?.value).toBe('Their goal');
+  });
 });

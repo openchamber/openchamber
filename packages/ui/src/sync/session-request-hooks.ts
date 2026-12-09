@@ -5,6 +5,7 @@ import { subscribeDirectoryPermission, subscribeDirectoryPermissions, subscribeD
 import { deriveRecoveredQuestions, useRecoverableQuestionsStore, type RecoveredQuestion } from "./recoverable-questions"
 import { LOCATION_SCOPED_FORM_SESSION_ID } from "./location-scoped-forms"
 import { useGlobalBlockingRequestsStore, type PendingBlockingRequests } from "./global-blocking-requests"
+import { sessionReadDirectory } from "./session-read-directory"
 import { getDirectoryState } from "./sync-refs"
 import { normalizePath } from "@/lib/pathNormalization"
 import { revealPanelQuestion } from "@/lib/workflows/panel"
@@ -72,6 +73,11 @@ export const storeAnswersFor = (state: RequestState | undefined, sessionID: stri
   state?.status === "complete" && Boolean(state.requestCoverage?.has(sessionID))
 )
 
+const heldRequests = <T extends RequestState>(state: T | undefined, indexed: PendingBlockingRequests | undefined, sessionID: string, directory: string) => {
+  const pending = indexed || state?.permission[sessionID]?.length || state?.form[sessionID]?.length
+  return pending && sessionReadDirectory(sessionID, directory) !== directory ? undefined : state
+}
+
 const firstPendingPermission = (state: RequestState | undefined, indexed: PendingBlockingRequests | undefined, sessionID: string) => (
   state?.permission[sessionID]?.[0] ?? (storeAnswersFor(state, sessionID) ? undefined : indexed?.permissions[0])
 )
@@ -95,8 +101,8 @@ export const findBlockingRequestTarget = (
   const indexedBySession = useGlobalBlockingRequestsStore.getState().bySession
   for (const { sessionID, directory: rawDirectory } of sessions) {
     const directory = normalizePath(rawDirectory) ?? rawDirectory
-    const state = getDirectoryState(directory)
     const indexed = indexedBySession.get(sessionID)
+    const state = heldRequests(getDirectoryState(directory), indexed, sessionID, directory)
     if (kind === "permission") {
       const permission = firstPendingPermission(state, indexed, sessionID)
       if (permission) return { sessionID, directory, reveal: { kind: "request", requestID: permission.id } }
@@ -128,6 +134,7 @@ export function useSessionBlockingRequests(
 ): SessionBlockingRequests {
   const { childStores } = useSyncRuntime()
   const scopedStores = React.useMemo(() => scopes.map((scope) => ({
+    directory: scope.directory,
     sessionIDs: scope.sessionIDs,
     store: childStores.ensureChild(scope.directory, { bootstrap: false }),
   })), [childStores, scopes])
@@ -142,10 +149,10 @@ export function useSessionBlockingRequests(
     let hasPermission = false
     let hasForm = false
     const indexed = useGlobalBlockingRequestsStore.getState().bySession
-    for (const { sessionIDs, store } of scopedStores) {
-      const state = store.getState()
+    for (const { directory, sessionIDs, store } of scopedStores) {
       for (const sessionID of sessionIDs) {
         const pending = indexed.get(sessionID)
+        const state = heldRequests(store.getState(), pending, sessionID, directory)
         hasPermission ||= Boolean(firstPendingPermission(state, pending, sessionID))
         hasForm ||= Boolean(pending?.pages.length) || Boolean(firstPendingForm(state, pending, sessionID))
       }

@@ -526,6 +526,21 @@ describe('parseHostMessage', () => {
     expect(result({ entries: [{ name: 'a', kind: 'symlink' }] })).toBeNull();
   });
 
+  test('carries a model choice both ways and nothing beside it', () => {
+    const ask = (payload: { current?: Record<string, string>; filter?: string }) => guestMessageSchema.safeParse({ channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'pick-model', id: 'oc-1', payload });
+    expect(ask({}).success).toBe(true);
+    expect(ask({ current: { providerID: 'anthropic', modelID: 'claude-sonnet' } }).success).toBe(true);
+    expect(ask({ current: { providerID: 'anthropic', modelID: '' } }).success).toBe(false);
+    expect(ask({ current: { providerID: 'anthropic', modelID: 'claude-sonnet', apiKey: 'secret' } }).success).toBe(false);
+    expect(ask({ filter: 'local' }).success).toBe(false);
+
+    const answer = (payload: { model: Record<string, string> | null }) => hostMessageSchema.safeParse({ channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: 'oc-1', ok: true, payload });
+    expect(answer({ model: { providerID: 'openrouter', modelID: 'meta/llama-3' } }).data)
+      .toMatchObject({ ok: true, payload: { model: { providerID: 'openrouter', modelID: 'meta/llama-3' } } });
+    expect(answer({ model: null }).data).toMatchObject({ ok: true, payload: { model: null } });
+    expect(answer({ model: { providerID: 'openrouter', modelID: 'meta/llama-3', apiKey: 'secret' } }).success).toBe(false);
+  });
+
   test('drops ready without a session field', () => {
     expect(hostMessageSchema.safeParse({
       channel: OPENCHAMBER_SDK_CHANNEL,

@@ -47,6 +47,7 @@ import { rankByQuery } from '@/lib/search/fuzzySearch';
 import { useContextStore } from '@/stores/contextStore';
 import { useConfigStore, isStaleAutoSelection, selectConfigAgentsForDirectory, selectKnownAgent, selectKnownCatalogModel, selectProvidersForDirectory } from '@/stores/useConfigStore';
 import { filterVisibleAgents } from '@/stores/useAgentsStore';
+import { sessionReadDirectory } from '@/sync/session-read-directory';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSelectionStore } from '@/sync/selection-store';
 import { readSessionRecordModel } from './sessionRecordModel';
@@ -382,7 +383,6 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
     }, [agents.length, currentAgentName, currentModelId, currentProviderId, isReady, providers.length, selection]);
 
     const currentSessionId = useSessionUIStore((s) => selection ? null : s.currentSessionId);
-    const getDirectoryForSession = useSessionUIStore((s) => s.getDirectoryForSession);
     const sync = useSync();
 
     const getSessionModelSelection = useSelectionStore((state) => state.getSessionModelSelection);
@@ -627,25 +627,25 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
     const latestLoadedUserChoiceRestoreRef = React.useRef<string | null>(null);
     const restoredSessionSelectionRef = React.useRef<string | null>(null);
 
-    const currentSessionDirectory = currentSessionId ? getDirectoryForSession(currentSessionId) : undefined;
+    const currentSessionDirectory = useSessionUIStore((s) => (currentSessionId ? sessionReadDirectory(currentSessionId, s.getDirectoryForSession(currentSessionId)) : null)) ?? undefined;
     const hasRenderableCurrentSessionSnapshot = useSessionRenderable(
         currentSessionId ?? '',
-        currentSessionDirectory ?? undefined,
+        currentSessionDirectory,
     );
     const sessionRecordAgent = useSessionSelector(
         currentSessionId ?? undefined,
-        currentSessionDirectory ?? undefined,
+        currentSessionDirectory,
         selectSessionRecordAgent,
     );
     const sessionRecordChoice = useSessionSelector(
         currentSessionId ?? undefined,
-        currentSessionDirectory ?? undefined,
+        currentSessionDirectory,
         extractSessionRecordModelChoice,
         areModelChoicesEqual,
     );
     const latestReplyChoice = useSessionMessagesSelector(
         currentSessionId ?? '',
-        currentSessionDirectory ?? undefined,
+        currentSessionDirectory,
         selectLatestReplyModelChoice,
         areModelChoicesEqual,
         true,

@@ -5,6 +5,7 @@ import { SessionActivityDuration } from '@/components/session/SessionActivityDur
 import { formatSessionActivityDuration } from '@/components/session/sessionActivityDurationFormat';
 import { useI18n } from '@/lib/i18n';
 import { useHasSessionActivityDuration } from '@/sync/session-activity-timing';
+import { sessionReadDirectory } from '@/sync/session-read-directory';
 import { WorkStatusRow, WorkStatusValue } from './WorkStatusPrimitives';
 import { formatCost } from './subagentCost';
 import { SubagentActivityText, SubagentContextValue } from './SubagentLive';
@@ -21,7 +22,7 @@ const RowDetail: React.FC<{ row: SubagentRow; directory: string | null; showActi
   if (row.busy && !row.waitingOnBackground && !row.blocked && !row.asked) {
     return (
       <span dir="auto" className="oc-ui-start-align block truncate">
-        <SubagentActivityText childId={row.child.id} directory={row.child.directory || directory} identity={row.identity} alertsOnly={!showActivity} />
+        <SubagentActivityText childId={row.child.id} directory={sessionReadDirectory(row.child.id, row.child.directory) || directory} identity={row.identity} alertsOnly={!showActivity} />
       </span>
     );
   }
