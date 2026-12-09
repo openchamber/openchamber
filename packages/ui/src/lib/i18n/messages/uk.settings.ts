@@ -1585,6 +1585,7 @@ export const settingsDict = {
   "settings.openchamber.keyboardShortcuts.action.pin_current_session.label": "Прикріпити або відкріпити сесію",
   "settings.openchamber.keyboardShortcuts.action.copy_current_session_id.label": "Скопіювати ID сесії",
   "settings.openchamber.keyboardShortcuts.action.toggle_work_current_session.label": "Відстежувати / Позначити готовим",
+  "settings.openchamber.keyboardShortcuts.action.toggle_session_goal.label": "Увімкнути або вимкнути режим цілі",
   "settings.openchamber.keyboardShortcuts.action.open_multi_run.label": "Паралельний запуск",
   "settings.projects.sidebar.total": "Усього {count}",
   "settings.projects.sidebar.actions.addProject": "Додати проєкт",

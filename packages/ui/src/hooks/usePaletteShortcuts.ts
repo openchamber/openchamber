@@ -18,6 +18,7 @@ import {
   showContextUsage,
   showDiagnosticTimeline,
   toggleReasoningTraces,
+  toggleSessionGoal,
   toggleWorkCurrentSession,
 } from '@/lib/paletteCommands';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
@@ -54,6 +55,7 @@ export function usePaletteShortcuts(): void {
     pin_current_session: pinCurrentSession(t),
     copy_current_session_id: copyCurrentSessionId(t),
     toggle_work_current_session: toggleWorkCurrentSession(t),
+    toggle_session_goal: toggleSessionGoal,
     open_multi_run: openMultiRun,
   });
 }

@@ -1156,6 +1156,7 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.pin_current_session.label': 'Przypnij lub odepnij sesję',
   'settings.openchamber.keyboardShortcuts.action.copy_current_session_id.label': 'Kopiuj ID sesji',
   'settings.openchamber.keyboardShortcuts.action.toggle_work_current_session.label': 'Śledź / Oznacz jako gotowe',
+  'settings.openchamber.keyboardShortcuts.action.toggle_session_goal.label': 'Uzbrój lub rozbrój tryb celu',
   'settings.openchamber.keyboardShortcuts.action.open_multi_run.label': 'Uruchom równolegle',
   'settings.openchamber.opencodeCli.actions.browse': 'Przeglądaj',
   'settings.openchamber.opencodeCli.actions.browseAria': 'Przeglądaj ścieżkę do pliku binarnego OpenCode',

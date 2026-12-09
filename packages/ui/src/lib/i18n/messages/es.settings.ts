@@ -1585,6 +1585,7 @@ export const settingsDict = {
   "settings.openchamber.keyboardShortcuts.action.pin_current_session.label": "Anclar o desanclar sesión",
   "settings.openchamber.keyboardShortcuts.action.copy_current_session_id.label": "Copiar ID de sesión",
   "settings.openchamber.keyboardShortcuts.action.toggle_work_current_session.label": "Seguir / Marcar como hecho",
+  "settings.openchamber.keyboardShortcuts.action.toggle_session_goal.label": "Activar o desactivar el modo objetivo",
   "settings.openchamber.keyboardShortcuts.action.open_multi_run.label": "Ejecutar en paralelo",
   "settings.projects.sidebar.total": "Total {count}",
   "settings.projects.sidebar.actions.addProject": "Añadir proyecto",

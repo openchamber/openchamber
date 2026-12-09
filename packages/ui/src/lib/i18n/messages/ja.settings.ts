@@ -1618,6 +1618,7 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.pin_current_session.label': 'セッションをピン留め/解除',
   'settings.openchamber.keyboardShortcuts.action.copy_current_session_id.label': 'セッションIDをコピー',
   'settings.openchamber.keyboardShortcuts.action.toggle_work_current_session.label': '追跡 / 完了',
+  'settings.openchamber.keyboardShortcuts.action.toggle_session_goal.label': 'ゴールモードを待機または解除',
   'settings.openchamber.keyboardShortcuts.action.open_multi_run.label': '並列実行',
   'settings.projects.sidebar.total': '合計 {count}',
   'settings.projects.sidebar.actions.addProject': 'プロジェクトを追加',

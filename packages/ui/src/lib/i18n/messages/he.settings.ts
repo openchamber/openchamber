@@ -1617,6 +1617,7 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.pin_current_session.label': 'הצמד או בטל הצמדה של הפעלה',
   'settings.openchamber.keyboardShortcuts.action.copy_current_session_id.label': 'העתק מזהה הפעלה',
   'settings.openchamber.keyboardShortcuts.action.toggle_work_current_session.label': 'עקוב / סמן כהושלם',
+  'settings.openchamber.keyboardShortcuts.action.toggle_session_goal.label': 'הפעלת מצב יעד או ביטולו',
   'settings.openchamber.keyboardShortcuts.action.open_multi_run.label': 'הרץ במקביל',
   'settings.projects.sidebar.total': 'סך הכול {count}',
   'settings.projects.sidebar.actions.addProject': 'הוסף פרויקט',

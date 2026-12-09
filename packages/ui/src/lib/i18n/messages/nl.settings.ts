@@ -1618,6 +1618,7 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.pin_current_session.label': 'Sessie vastzetten of opheffen',
   'settings.openchamber.keyboardShortcuts.action.copy_current_session_id.label': 'Sessie-ID kopiëren',
   'settings.openchamber.keyboardShortcuts.action.toggle_work_current_session.label': 'Als in bewerking markeren / Als afgerond markeren',
+  'settings.openchamber.keyboardShortcuts.action.toggle_session_goal.label': 'Goalmodus in- of uitschakelen',
   'settings.openchamber.keyboardShortcuts.action.open_multi_run.label': 'Multi-run-starter openen',
   'settings.projects.sidebar.total': 'Totaal {count}',
   'settings.projects.sidebar.actions.addProject': 'Project toevoegen',

@@ -1564,6 +1564,7 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.pin_current_session.label': 'Sitzung anheften oder lösen',
   'settings.openchamber.keyboardShortcuts.action.copy_current_session_id.label': 'Sitzungs-ID kopieren',
   'settings.openchamber.keyboardShortcuts.action.toggle_work_current_session.label': 'Verfolgen / Als erledigt markieren',
+  'settings.openchamber.keyboardShortcuts.action.toggle_session_goal.label': 'Zielmodus aktivieren oder deaktivieren',
   'settings.openchamber.keyboardShortcuts.action.open_multi_run.label': 'Parallel ausführen',
   'settings.projects.sidebar.total': 'Gesamt {count}',
   'settings.projects.sidebar.actions.addProject': 'Projekt hinzufügen',

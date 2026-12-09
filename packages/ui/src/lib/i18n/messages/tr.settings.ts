@@ -2831,6 +2831,7 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.pin_current_session.label': 'Session\'ı sabitle/kaldır',
   'settings.openchamber.keyboardShortcuts.action.copy_current_session_id.label': 'Session ID\'yi kopyala',
   'settings.openchamber.keyboardShortcuts.action.toggle_work_current_session.label': 'İzle / Tamamlandı olarak işaretle',
+  'settings.openchamber.keyboardShortcuts.action.toggle_session_goal.label': 'Hedef modunu etkinleştir veya devre dışı bırak',
   'settings.openchamber.keyboardShortcuts.action.open_multi_run.label': 'Paralel çalıştır',
   'settings.openchamber.visual.field.animatedActivityIndicators': 'Animasyonlu çalıştırma göstergeleri',
   'settings.openchamber.visual.field.animatedActivityIndicatorsAria': 'Çalışan oturumların üzerinde animasyonlu döner göster',

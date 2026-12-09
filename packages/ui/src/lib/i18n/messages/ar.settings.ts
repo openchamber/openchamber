@@ -1617,6 +1617,7 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.pin_current_session.label': 'تثبيت الجلسة أو إلغاء تثبيتها',
   'settings.openchamber.keyboardShortcuts.action.copy_current_session_id.label': 'نسخ معرّف الجلسة',
   'settings.openchamber.keyboardShortcuts.action.toggle_work_current_session.label': 'تتبّع / تعليم كمنجزة',
+  'settings.openchamber.keyboardShortcuts.action.toggle_session_goal.label': 'تجهيز وضع الهدف أو إلغاء تجهيزه',
   'settings.openchamber.keyboardShortcuts.action.open_multi_run.label': 'تشغيل بالتوازي',
   'settings.projects.sidebar.total': 'الإجمالي {count}',
   'settings.projects.sidebar.actions.addProject': 'إضافة مشروع',

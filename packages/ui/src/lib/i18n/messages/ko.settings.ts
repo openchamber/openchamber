@@ -1585,6 +1585,7 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.pin_current_session.label': '세션 고정 또는 고정 해제',
   'settings.openchamber.keyboardShortcuts.action.copy_current_session_id.label': '세션 ID 복사',
   'settings.openchamber.keyboardShortcuts.action.toggle_work_current_session.label': '추적 / 완료로 표시',
+  'settings.openchamber.keyboardShortcuts.action.toggle_session_goal.label': '목표 모드 설정 또는 해제',
   'settings.openchamber.keyboardShortcuts.action.open_multi_run.label': '병렬 실행',
   'settings.projects.sidebar.total': '총 {count}개',
   'settings.projects.sidebar.actions.addProject': '프로젝트 추가',

@@ -1585,6 +1585,7 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.pin_current_session.label': '固定或取消固定会话',
   'settings.openchamber.keyboardShortcuts.action.copy_current_session_id.label': '复制会话 ID',
   'settings.openchamber.keyboardShortcuts.action.toggle_work_current_session.label': '跟踪 / 标记为完成',
+  'settings.openchamber.keyboardShortcuts.action.toggle_session_goal.label': '启用或取消目标模式',
   'settings.openchamber.keyboardShortcuts.action.open_multi_run.label': '并行运行',
   'settings.projects.sidebar.total': '总计 {count}',
   'settings.projects.sidebar.actions.addProject': '添加项目',

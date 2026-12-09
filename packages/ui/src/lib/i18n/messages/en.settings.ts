@@ -1617,6 +1617,7 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.pin_current_session.label': 'Pin or unpin session',
   'settings.openchamber.keyboardShortcuts.action.copy_current_session_id.label': 'Copy session ID',
   'settings.openchamber.keyboardShortcuts.action.toggle_work_current_session.label': 'Track / Mark done',
+  'settings.openchamber.keyboardShortcuts.action.toggle_session_goal.label': 'Arm or disarm Goal Mode',
   'settings.openchamber.keyboardShortcuts.action.open_multi_run.label': 'Run in parallel',
   'settings.projects.sidebar.total': 'Total {count}',
   'settings.projects.sidebar.actions.addProject': 'Add project',

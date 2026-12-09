@@ -1496,6 +1496,7 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.pin_current_session.label': 'Épingler ou désépingler la session',
   'settings.openchamber.keyboardShortcuts.action.copy_current_session_id.label': 'Copier l\'ID de session',
   'settings.openchamber.keyboardShortcuts.action.toggle_work_current_session.label': 'Suivre / Marquer comme terminé',
+  'settings.openchamber.keyboardShortcuts.action.toggle_session_goal.label': 'Armer ou désarmer le mode objectif',
   'settings.openchamber.keyboardShortcuts.action.open_multi_run.label': 'Exécuter en parallèle',
   'settings.projects.sidebar.total': 'Total {count}',
   'settings.projects.sidebar.actions.addProject': 'Ajouter un projet',

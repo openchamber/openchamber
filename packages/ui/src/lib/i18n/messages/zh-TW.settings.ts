@@ -1454,6 +1454,7 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.pin_current_session.label': '釘選或取消釘選會話',
   'settings.openchamber.keyboardShortcuts.action.copy_current_session_id.label': '複製會話 ID',
   'settings.openchamber.keyboardShortcuts.action.toggle_work_current_session.label': '追蹤 / 標記為完成',
+  'settings.openchamber.keyboardShortcuts.action.toggle_session_goal.label': '啟用或取消目標模式',
   'settings.openchamber.keyboardShortcuts.action.open_multi_run.label': '平行執行',
   'settings.projects.sidebar.total': '總計 {count}',
   'settings.projects.sidebar.actions.addProject': '新增專案',
