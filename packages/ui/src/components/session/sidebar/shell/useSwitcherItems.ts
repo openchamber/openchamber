@@ -15,6 +15,7 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { isVSCodeWithoutWorkspace } from '@/lib/vscodeBootstrap';
 import { isChatDirectoryPath } from '@/lib/chatDirectories';
+import { useChatsRoot } from '@/hooks/useChatsRoot';
 import { spaceProjectDirectoryIn, useSpacesStore } from '@/lib/spaces/spaces-store';
 import { isSessionDirectoryAdmitted } from '@/sync/session-admission-rule';
 
@@ -117,6 +118,7 @@ export const useSwitcherItems = (enabled: boolean, options: SwitcherItemsOptions
   const branchesByDirectory = useGitAllBranches();
   const availableWorktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
   const isVSCode = React.useMemo(() => isVSCodeRuntime(), []);
+  const chatsRoot = useChatsRoot();
 
   const normalizedProjects = React.useMemo(
     () => projects
@@ -135,7 +137,7 @@ export const useSwitcherItems = (enabled: boolean, options: SwitcherItemsOptions
   const findProjectForDirectory = React.useCallback(
     (sessionDirectory: string | null) => {
       const directory = spaceProjectDirectoryIn({ spaces: spaceMarks, journey: spacesJourney }, sessionDirectory) ?? sessionDirectory;
-      if (!directory) return null;
+      if (!directory || (chatsRoot && isChatDirectoryPath(directory))) return null;
       const worktreeHit = findPrefixWorktreeEntry(normalizePath(directory) ?? directory, worktreeByPath);
       if (worktreeHit) return worktreeHit.project;
       const matches = normalizedProjects
@@ -143,7 +145,7 @@ export const useSwitcherItems = (enabled: boolean, options: SwitcherItemsOptions
         .sort((a, b) => (b.normalizedPath?.length ?? 0) - (a.normalizedPath?.length ?? 0));
       return matches[0] ?? null;
     },
-    [normalizedProjects, spaceMarks, spacesJourney, worktreeByPath],
+    [chatsRoot, normalizedProjects, spaceMarks, spacesJourney, worktreeByPath],
   );
 
   const items = React.useMemo<SwitcherItem[]>(() => {

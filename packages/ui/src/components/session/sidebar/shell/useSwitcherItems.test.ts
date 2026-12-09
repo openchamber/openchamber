@@ -1,11 +1,41 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, spyOn, test } from 'bun:test';
+import React, { act } from 'react';
+import { Window } from 'happy-dom';
 import type { Session } from '@/lib/opencode/model';
+import { ensureChatsRootDirectory } from '@/lib/chatDirectories';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { useProjectsStore } from '@/stores/useProjectsStore';
 
 import {
   findSwitcherItemAncestorIds,
   selectSwitcherParents,
+  useSwitcherItems,
   type SwitcherItem,
 } from './useSwitcherItems';
+
+const browser = new Window({ url: 'http://localhost' });
+const descriptors = new Map<string, PropertyDescriptor | undefined>();
+for (const [key, value] of Object.entries({
+  window: browser, document: browser.document, navigator: browser.navigator,
+  localStorage: browser.localStorage, IS_REACT_ACT_ENVIRONMENT: true,
+})) {
+  descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  Object.defineProperty(globalThis, key, { value, configurable: true });
+}
+const request = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+  const url = String(input instanceof Request ? input.url : input);
+  return Response.json(url.includes('/fs/home') ? { home: '/home', chatsRoot: '/home/chats' } : {});
+});
+const { createRoot } = await import('react-dom/client');
+
+afterAll(async () => {
+  request.mockRestore();
+  await browser.happyDOM.close();
+  for (const [key, descriptor] of descriptors) {
+    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+    else Reflect.deleteProperty(globalThis, key);
+  }
+});
 
 const session = (id: string, options: { parentID?: string; archived?: boolean; projectId?: string } = {}): Session => ({
   id,
@@ -40,5 +70,43 @@ describe('session switcher initial selection', () => {
     expect(selectParents([...roots, child], 'child', 'project-b').map((item) => item.id)).toEqual([]);
     expect(selectParents([...roots.slice(0, 7), session('archived', { archived: true })], 'archived').map((item) => item.id)).toEqual(roots.slice(0, 7).map((item) => item.id));
     expect(selectParents([...roots, session('archived-child', { archived: true, parentID: 'root-7' })], 'archived-child').map((item) => item.id)).toEqual(roots.slice(0, 7).map((item) => item.id));
+  });
+});
+
+describe('session switcher items', () => {
+  test('a managed chat inside a registered project carries no project id or label', async () => {
+    const initialProjects = useProjectsStore.getState();
+    const initialSessions = useGlobalSessionsStore.getState();
+    const stored = (id: string, directory: string, updated: number): Session => ({
+      id, directory, projectID: 'opencode', title: id,
+      cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: updated, updated },
+    });
+    useProjectsStore.setState({ projects: [{ id: 'home', path: '/home', label: 'Home' }] });
+    useGlobalSessionsStore.getState().applySnapshot([
+      stored('chat', '/home/chats/2026-12-08/session-1', 2),
+      stored('project', '/home/notes', 1),
+    ], []);
+
+    let items: SwitcherItem[] = [];
+    const Probe = () => {
+      items = useSwitcherItems(true, { ignorePins: true });
+      return null;
+    };
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(React.createElement(Probe)));
+      await act(async () => ensureChatsRootDirectory());
+      const byId = new Map(items.map((item) => [item.node.session.id, item]));
+      expect(byId.get('chat')?.projectId).toBeNull();
+      expect(byId.get('chat')?.secondaryMeta?.projectLabel ?? null).toBeNull();
+      expect(byId.get('project')?.projectId).toBe('home');
+      expect(byId.get('project')?.secondaryMeta?.projectLabel).toBe('Home');
+    } finally {
+      await act(async () => root.unmount());
+      useProjectsStore.setState(initialProjects, true);
+      useGlobalSessionsStore.setState(initialSessions, true);
+    }
   });
 });
