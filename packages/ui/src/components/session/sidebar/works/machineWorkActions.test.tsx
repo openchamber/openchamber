@@ -6,7 +6,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nProvider } from '@/lib/i18n';
 import { parseNodeMarks, useNodesStore } from '@/lib/locations/nodes-store';
 import type { Session } from '@/lib/opencode/model';
-import { useGitStore } from '@/stores/useGitStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import type { WorktreeMetadata } from '@/types/worktree';
 import { machineWorksOf } from '../list/machineProjects';
@@ -21,8 +20,8 @@ const PROJECT = { id: 'workspace', normalizedPath: '/workspace' };
 const LOCAL_WORKTREE = '/workspace-trees/fix';
 const MACHINE_ROOT = `/nodes/${ISLAND}/home/me/app`;
 const REPORTED = `/nodes/${ISLAND}/home/me/.wt/reported`;
-// Created a moment ago: the hub lists it, the machine's report does not describe it yet.
-const FRESH = `/nodes/${ISLAND}/home/me/.wt/fresh`;
+// The hub remembers this path as a worktree, the machine's report does not have it: gone, or not read yet.
+const UNREPORTED = `/nodes/${ISLAND}/home/me/.wt/gone`;
 
 const session = (id: string, directory: string): Session => ({
   id, projectID: 'oc-app', title: id, directory,
@@ -30,16 +29,6 @@ const session = (id: string, directory: string): Session => ({
   time: { created: 1, updated: 1 },
 });
 
-const gitStatus = (branch: string) => ({
-  isGitRepo: true, repoUnreadable: null, linesOwed: false,
-  status: { current: branch, tracking: null, ahead: 0, behind: 0, files: [], isClean: true },
-  branches: null, log: null, identity: null, diffCache: new Map(), indexRevision: 0,
-  lastRepoCheckAt: 0, lastStatusFetch: 0, lastStatusChange: 0, lastLogFetch: 0, lastBranchesFetch: 0, lastIdentityFetch: 0,
-  logMaxCount: 25, askedRemoteOnlyBranches: [],
-  isLoadingStatus: false, isLoadingLog: false, isLoadingBranches: false, isLoadingIdentity: false,
-});
-
-const originalGit = useGitStore.getState();
 const originalProjects = useProjectsStore.getState();
 const originalNodes = useNodesStore.getState();
 const descriptors = new Map<string, PropertyDescriptor | undefined>();
@@ -52,7 +41,6 @@ beforeEach(() => {
 });
 afterEach(async () => {
   useNodesStore.setState(originalNodes, true);
-  useGitStore.setState(originalGit, true);
   useProjectsStore.setState(originalProjects, true);
   for (const [key, descriptor] of descriptors) {
     if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -66,13 +54,13 @@ const sidebarGroups = (): SessionGroup[] => {
   const records = [
     session('local-fix', LOCAL_WORKTREE),
     session('island-reported', REPORTED),
-    session('island-fresh', FRESH),
+    session('island-gone', UNREPORTED),
   ];
   const marks = parseNodeMarks([{
     id: ISLAND, name: 'island', state: 'complete', conflicts: 0, reach: 'online', route: 'ssh', slots: null,
     projects: [{
       directory: MACHINE_ROOT, path: '/home/me/app', name: 'app', hubProjectDirectory: PROJECT.normalizedPath,
-      worktrees: [REPORTED, FRESH], worktreeDetails: [{ directory: REPORTED, branch: 'reported' }],
+      worktrees: [REPORTED, UNREPORTED], worktreeDetails: [{ directory: REPORTED, branch: 'reported' }],
     }],
   }]) ?? [];
   useNodesStore.getState().applyMarks(marks);
@@ -84,7 +72,7 @@ const sidebarGroups = (): SessionGroup[] => {
     build = useSessionGrouping({
       homeDirectory: null, worktreeMetadata: new Map(), pinnedSessionIds: new Set(), sessionOrderRanks: new Map(), gitBranches: new Map(),
       isVSCode: false, sessionOwners: ownership.bySessionId,
-      machineWorksByProject: machineWorks.worksByProject, machineWorktrees: machineWorks.worktrees, machineListedWorktrees: machineWorks.listedWorktrees, machineNames: new Map([[ISLAND, 'island']]),
+      machineWorksByProject: machineWorks.worksByProject, machineWorktrees: machineWorks.worktrees, machineNames: new Map([[ISLAND, 'island']]),
       sessionById: new Map(records.map((record) => [record.id, record])), childrenMap: new Map(), nestedSessionIds: new Set(),
     }).buildGroupedSessions;
     return null;
@@ -112,10 +100,8 @@ const workActions = async (group: SessionGroup): Promise<WorkActions | null> => 
   return actions;
 };
 
-test('a machine worktree row offers what its local twin offers, whether or not the machine has described it yet', async () => {
+test('a machine worktree row offers what its local twin offers, and a session in a worktree the machine does not report is an ordinary row', async () => {
   useProjectsStore.setState({ projects: [{ id: PROJECT.id, path: PROJECT.normalizedPath }], activeProjectId: PROJECT.id });
-  // The branch the machine's own Git reports for the fresh worktree.
-  useGitStore.setState({ directories: new Map(originalGit.directories).set(FRESH, gitStatus('fresh')) });
   const groups = sidebarGroups();
   const sections = [{ project: PROJECT, groups }];
   const rows = buildSessionSidebarRowModel({
@@ -130,8 +116,10 @@ test('a machine worktree row offers what its local twin offers, whether or not t
   // Every placement (the project's list, Pinned, In work, a folder) draws its work row from these same groups.
   const workRows = rows.flatMap((row) => (row.kind === 'group-header' && !row.group.isMain ? [row.group] : []));
   expect(workRows.map((group) => [group.directory, group.machine?.name ?? null])).toEqual([
-    [LOCAL_WORKTREE, null], [REPORTED, 'island'], [FRESH, 'island'],
+    [LOCAL_WORKTREE, null], [REPORTED, 'island'],
   ]);
+  // Like a session of a deleted local worktree: no worktree row, so no worktree action on a folder that is not one.
+  expect(rows.flatMap((row) => (row.kind === 'session' ? [row.node.session.id] : []))).toContain('island-gone');
   const twin = await workActions(workRows[0]!);
   expect(twin).toMatchObject({ rename: true, pin: true, deleteWorktree: true, markUnread: true });
   for (const machineGroup of workRows.slice(1)) {

@@ -471,9 +471,7 @@ describe('useSessionGrouping malformed hierarchy fallbacks', () => {
     ]);
     // The checkout's folders and its load failure belong to the project's root group now.
     expect(groups.find((group) => group.directory === machineWorktree)?.worktree).toMatchObject({ projectDirectory: machineRoot, branch: 'fix', title: 'My fix' });
-    // Listed before the machine's report describes it: no row of its own, but a worktree once its sessions open one.
     expect(machineWorks.worktrees.has(`${machineRoot}/old`)).toBe(false);
-    expect(machineWorks.listedWorktrees.get(`${machineRoot}/old`)).toMatchObject({ projectDirectory: machineRoot, branch: '' });
     expect(groups[0]?.folderScopes).toEqual([{ scopeKey: '/workspace', directory: '/workspace' }, { scopeKey: machineRoot, directory: machineRoot }]);
     const sections = [{ project, groups }];
     const rowArgs = {

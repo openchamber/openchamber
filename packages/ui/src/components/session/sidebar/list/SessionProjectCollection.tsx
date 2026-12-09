@@ -337,7 +337,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     sessionOwners: ownership.bySessionId,
     spacesByProject,
     machineWorksByProject: machineWorks.worksByProject,
-    machineWorktrees: machineWorks.worktrees, machineListedWorktrees: machineWorks.listedWorktrees,
+    machineWorktrees: machineWorks.worktrees,
     machineNames,
     runKeyBySessionId,
   });

@@ -36,7 +36,6 @@ type Args = {
   machineWorksByProject?: ReadonlyMap<string, readonly SidebarMachineWork[]>;
   machineNames?: ReadonlyMap<string, string>;
   machineWorktrees?: ReadonlyMap<string, WorktreeMetadata>;
-  machineListedWorktrees?: ReadonlyMap<string, WorktreeMetadata>;
   runKeyBySessionId?: ReadonlyMap<string, string>;
 };
 
@@ -180,11 +179,7 @@ export const useSessionGrouping = (args: Args) => {
         if (resolvedScope) {
           if (resolvedScope === normalizedProjectRoot) return normalizedProjectRoot ?? '__project_root__';
           if (resolvedOwner?.kind === 'node' && resolvedOwner.nodeId) {
-            if (resolvedScope === resolvedOwner.checkoutDirectory || machineCheckouts.has(resolvedScope)) return normalizedProjectRoot ?? '__project_root__';
-            if (!machineByDirectory.has(resolvedScope)) {
-              machineByDirectory.set(resolvedScope, { nodeId: resolvedOwner.nodeId, name: args.machineNames?.get(resolvedOwner.nodeId) ?? '', directory: resolvedScope });
-            }
-            return resolvedScope;
+            return machineByDirectory.has(resolvedScope) ? resolvedScope : normalizedProjectRoot ?? '__project_root__';
           }
           if (spaceByDirectory.has(resolvedScope)) return resolvedScope;
           const scopeWorktree = findPrefixWorktreeEntry(resolvedScope, worktreeByPath);
@@ -314,7 +309,7 @@ export const useSessionGrouping = (args: Args) => {
           description: null,
           isMain: false,
           isArchivedBucket: false,
-          worktree: args.machineWorktrees?.get(directory) ?? args.machineListedWorktrees?.get(directory) ?? null,
+          worktree: args.machineWorktrees?.get(directory) ?? null,
           machine: { ...machine, name: machineName },
           directory,
           folderScopeKey: directory,
@@ -340,7 +335,7 @@ export const useSessionGrouping = (args: Args) => {
 
       return groups;
     },
-    [args.homeDirectory, args.worktreeMetadata, args.isVSCode, sessionOwners, args.spacesByProject, args.machineWorksByProject, args.machineWorktrees, args.machineListedWorktrees, args.machineNames, args.runKeyBySessionId, showSubagentSessions, t],
+    [args.homeDirectory, args.worktreeMetadata, args.isVSCode, sessionOwners, args.spacesByProject, args.machineWorksByProject, args.machineWorktrees, args.machineNames, args.runKeyBySessionId, showSubagentSessions, t],
   );
 
   const getGroupingSessions = React.useCallback((projectSessions: readonly Session[]): Session[] => {

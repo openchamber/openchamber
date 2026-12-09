@@ -690,6 +690,10 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       return probe(nodeId, state.route === 'relay');
     }).catch(() => projectRereads.delete(nodeId));
   };
+  const keepRelayProjectsFresh = (nodeId: string) => {
+    const state = states.get(nodeId);
+    if (state?.route === 'relay' && isWanted(nodeId) && now() - state.projectsReadAt >= PROJECTS_MAX_AGE_MS) rereadProjects(nodeId);
+  };
 
   const liveOf = (nodeId: string) => {
     const state = states.get(nodeId);
@@ -728,7 +732,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     known: readKnown,
     isKnown: async (nodeId: string) => (await readKnown()).some((entry) => entry.id === nodeId),
     reachOf: (nodeId: string) => states.get(nodeId)?.reach ?? null,
-    request, openSocket, hostOf, want, open, isWanted, setControlConnected, acceptStatus, rereadProjects, liveOf, demandStatus, onChange,
+    request, openSocket, hostOf, want, open, isWanted, setControlConnected, acceptStatus, rereadProjects, keepRelayProjectsFresh, liveOf, demandStatus, onChange,
     tokenOf: (nodeId: string) => registry.tokenOf(nodeId),
     isBlocked,
   };

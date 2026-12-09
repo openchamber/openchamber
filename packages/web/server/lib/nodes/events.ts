@@ -44,6 +44,7 @@ export interface NodeEventsHost {
   setControlConnected(nodeId: string, connected: boolean): void;
   acceptStatus<Status>(nodeId: string, status: Status): boolean;
   rereadProjects(nodeId: string): void;
+  keepRelayProjectsFresh(nodeId: string): void;
   onChange(listener: (nodeId: string, reread: boolean) => void): () => void;
   isBlocked(): boolean;
 }
@@ -223,7 +224,10 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
     }
     for (const node of nodes) {
       followed.add(node.id);
-      if (wantsEvents(node)) sources.start(node.id);
+      if (wantsEvents(node)) {
+        sources.start(node.id);
+        host.keepRelayProjectsFresh(node.id);
+      }
       else if (sources.stop(node.id)) host.setControlConnected(node.id, false);
     }
   };

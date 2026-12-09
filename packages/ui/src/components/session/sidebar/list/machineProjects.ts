@@ -1,5 +1,4 @@
 import type { NodeMark } from '@/lib/locations/nodes-store';
-import { createMachineWorktreeIndex } from '@/lib/locations/machineProjectResolver';
 import { normalizePath } from '@/lib/pathNormalization';
 import { createProjectIdFromPath } from '@/lib/projectId';
 import { formatDirectoryName } from '@/lib/utils';
@@ -49,14 +48,12 @@ type MachineWorks = {
   worksByProject: Map<string, SidebarMachineWork[]>;
   ownership: SidebarNodeWork[];
   worktrees: Map<string, WorktreeMetadata>;
-  listedWorktrees: Map<string, WorktreeMetadata>;
 };
 
 export const machineWorksOf = (nodes: ReadonlyMap<string, NodeMark>, hubRoots: ReadonlySet<string>): MachineWorks => {
   const worksByProject = new Map<string, SidebarMachineWork[]>();
   const ownership: SidebarNodeWork[] = [];
   const worktrees = new Map<string, WorktreeMetadata>();
-  const listedWorktrees = new Map<string, WorktreeMetadata>();
   for (const node of sortedNodes(nodes)) {
     for (const project of node.projects) {
       const key = normalizePath(project.directory);
@@ -73,12 +70,5 @@ export const machineWorksOf = (nodes: ReadonlyMap<string, NodeMark>, hubRoots: R
       worksByProject.set(hubRoot, works);
     }
   }
-  const checkouts = createMachineWorktreeIndex(ownership);
-  for (const { worktrees: listed = [], chosenWorktrees = [] } of ownership) {
-    for (const path of [...listed, ...chosenWorktrees]) {
-      const checkout = worktrees.has(path) ? null : checkouts.checkoutOf(path);
-      if (checkout) listedWorktrees.set(path, { path, projectDirectory: checkout, label: formatDirectoryName(path, null) || path, branch: '' });
-    }
-  }
-  return { worksByProject, ownership, worktrees, listedWorktrees };
+  return { worksByProject, ownership, worktrees };
 };

@@ -2189,10 +2189,11 @@ same "Name worktrees by branch" naming) with the server icon added: it takes the
 one-line row's leading slot, with the local worktree icon right after it so the
 row still reads as a worktree, and leads the detailed meta line; the tooltip
 names the machine and the branch. The owning machine reports the worktree's
-task name, branch and pin. A worktree the hub lists before that report describes
-it (just created, or chosen in the composer) is still a worktree group with
-every worktree action; its branch comes from the machine's Git status, and only
-a reported worktree gets a row with no sessions in it. Work rows take their
+task name, branch and pin, and only a worktree in that report is a worktree
+group. A session in any other folder of the machine (a worktree the machine no
+longer has, one the hub remembers from the composer, a sub-folder) is an
+ordinary row of the project's root group, as a session of a deleted local
+worktree is, so no worktree action is offered on a folder that is not one. Work rows take their
 actions from `useWorktreeWork`, so the desktop and phone rows of every placement
 (the project, Pinned, In work, a folder) offer what the local twin offers
 (`works/machineWorkActions.test.tsx`). Git actions address the project on that machine;
@@ -2217,15 +2218,18 @@ and a busy machine pushed local sessions down. In the root group every session
 ranks by time and Show more caps them together; the server icon on each row
 keeps the machine visible.
 
-### Why a listed machine worktree keeps its actions before the report
+### Why only a reported machine worktree is a worktree row
 
 The hub learns a machine's worktrees from its project report, read on a probe:
-every minute on a direct route, and on the relay only at start. A worktree made
-after the last read had no metadata, so its row lost rename, pin, archive and
-delete, and Mark done did not archive, with nothing to tell the user why. The
-hub now reads the report again when the machine announces a worktree change
-(`web/server/lib/nodes/DOCUMENTATION.md`, *Probing*); until that read lands, a
-worktree the hub already lists is treated as one.
+every minute on a direct route, and on the relay only at start. Rows built from
+anything else lied in both directions: a worktree made after the last read lost
+rename, pin, archive and delete, and a path the hub only remembered (the
+composer's choice survives in the machine-projects cache) kept every worktree
+action after the machine had removed it, so Archive failed with "Not a worktree
+of this repository". The hub now reads the report again when the machine
+announces a worktree change (`web/server/lib/nodes/DOCUMENTATION.md`,
+*Probing*), so the report is the authority within about a second, and a folder
+it does not list is treated as a folder.
 
 ### Why Settings opens the project in the project tree
 

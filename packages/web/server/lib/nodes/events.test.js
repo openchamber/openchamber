@@ -63,6 +63,8 @@ const start = ({ route = 'ssh', pending = undefined, readStatus } = {}) => {
     },
     setControlConnected: (_nodeId, connected) => control.connected.push(connected),
     acceptStatus: (_nodeId, status) => { statuses.push(status); return true; },
+    rereadProjects: () => undefined,
+    keepRelayProjectsFresh: () => undefined,
     onChange: (listener) => { host.changed = listener; return () => undefined; },
     isBlocked: () => false,
     want: () => undefined,
