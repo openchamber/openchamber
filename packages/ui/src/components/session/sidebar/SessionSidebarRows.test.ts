@@ -371,7 +371,7 @@ describe('SessionSidebarRows last layout', () => {
   // The header motion reads where the rows were from the virtualizer's
   // measurements as they stood before the rows changed. Rebuilt in place, the
   // entries nobody had read answered with the new layout's numbers
-  // (`bun-patches/@tanstack+virtual-core+3.19.6.patch`).
+  // (`bun-patches/@tanstack+virtual-core+3.19.17.patch`).
   test('measurements read before the rows changed keep their numbers', () => {
     const options = {
       count: 50,
