@@ -137,10 +137,11 @@ and say for each patch whether it stays:
   with `type: "file"`.
 - **MCP pooling defaults and chat `cwd` pooling** (`mcpPoolCwdPlugin` in
   `packages/web/scripts/prepare-opencode-server.mjs` + `packages/web/opencode-server/mcp-pool-cwd.mjs`):
-  rewrites `makeEntry` so non-legacy remote MCP servers pool unless
-  `pool: false`, non-legacy local stdio MCP servers under the managed chats root
-  pool under `<chatsRoot>` unless `pool: false` (preserving explicit `cwd`), and
-  local servers in regular projects keep `pool: false` unless opted in. Bundling
+  rewrites `makeEntry` so non-legacy local stdio MCP servers under the managed
+  chats root pool under `<chatsRoot>` unless `pool: false` (preserving explicit
+  `cwd`), and local servers in regular projects keep `pool: false` unless opted
+  in. Remote servers keep OpenCode's own rule (2.5.0 pools them unless
+  `pool: false`, legacy or using an `identity`). Bundling
   fails if `makeEntry`, its `pooled` expression, the shared slot's `spec` in `open`,
   or the pool key's `McpStdio.resolveCwd` call changes: port the rewrite, or
   remove it if OpenCode changes its default pooling and chat-directory keying.
@@ -361,7 +362,7 @@ Two pieces of the staged server keep outbound requests on HTTP/1.1 and move
 with `@opencode/core`:
 
 - `packages/web/package.json` pins `undici` exactly to the version
-  `@opencode/core` pins (8.12.3 for 2.4.5). Set it to the new core's pin, so
+  `@opencode/core` pins (8.12.3 for 2.5.1). Set it to the new core's pin, so
   `bun.lock` keeps a single `undici` 8 copy. `opencode-server/http1-fetch.mjs`
   branches on the runtime's undici major (`process.versions.undici`), so a new
   major needs those branches checked too.

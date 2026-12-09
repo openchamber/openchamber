@@ -112,11 +112,11 @@ The server reads `.claude` directories only for skills, so either `OPENCODE_DISA
 
 OpenCode spawns `photon-worker` for image resizing and `claude-folder-worker` for Claude Agent folder operations via `new URL("./<name>.js", import.meta.url)` from modules that land inside `chunks/`. `prepare-opencode-server.mjs` rewrites those specifiers to `.mjs` and bundles both worker entrypoints into `chunks/`, while `photon_rs.js` also falls back to `process.env.OPENCODE_PHOTON_WASM_PATH` because worker threads do not inherit `globalThis.__OPENCODE_PHOTON_WASM_PATH`. Bundling fails if either specifier or entrypoint disappears.
 
-### Why remote MCPs and chat local MCPs pool by default
+### Why chat local MCPs pool by default
 
-OpenChamber gives each projectless chat its own directory under `<chatsRoot>/<YYYY-MM-DD>/session-<uuid>`. OpenCode's `McpPool` defaults `pool` to `false` and keys local stdio MCP servers by `McpStdio.resolveCwd(directory, config.cwd)` (defaulting to `directory`), so opening several projectless chats otherwise spawns duplicate stdio MCP processes and reconnects heavy remote MCP catalogs per chat. `mcp-pool-cwd.mjs` installs `globalThis.__openchamberIsChatDirectory` and `globalThis.__openchamberMcpCwd`, and `prepare-opencode-server.mjs` rewrites `makeEntry` so:
+OpenChamber gives each projectless chat its own directory under `<chatsRoot>/<YYYY-MM-DD>/session-<uuid>`. Since 2.5.0 OpenCode pools non-legacy remote MCP servers unless `pool: false` or the server uses an `identity`, but local stdio servers still default to `pool: false` and are keyed by `McpStdio.resolveCwd(directory, config.cwd)` (defaulting to `directory`), so opening several projectless chats otherwise spawns duplicate stdio MCP processes per chat. `mcp-pool-cwd.mjs` installs `globalThis.__openchamberIsChatDirectory` and `globalThis.__openchamberMcpCwd`, and `prepare-opencode-server.mjs` rewrites `makeEntry` so:
 
-- Non-legacy remote MCP servers pool everywhere unless `config.pool === false`.
+- Remote MCP servers keep OpenCode's own rule: pooled unless `config.pool === false`, legacy, or using an identity.
 - Non-legacy local stdio MCP servers inside the managed chats root pool under `<chatsRoot>` unless `config.pool === false` (explicit `config.cwd` is preserved).
 - Local MCP servers in regular projects stay unpooled by default and pool only when `config.pool === true`.
 
