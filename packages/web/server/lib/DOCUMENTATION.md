@@ -180,6 +180,10 @@ The CLI and web route check those directories before their update can stop
 the server. Unresolved directories are left to npm; only an access denial
 triggers the permission guidance.
 
+### Why a repeated package-manager detection runs no command
+
+The probes run with `spawnSync`, and the server answers no request while one runs. Every update check asks for the package manager: 3 s after each page load, then on a timer (hourly by default), and on each check the user starts. `detectPackageManager()` answers from the first detection, and only `detectPackageManagerDetails()` repeats the detection's global-root probes. With npm each repeat took 0.75 to 0.95 s, long enough for a delete made then to be lost when the page reloaded.
+
 ### Why DO_NOT_TRACK drops the install ID and keeps the update check
 
 `usage-reporting.ts` decides whether an update check carries the anonymous
