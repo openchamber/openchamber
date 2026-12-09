@@ -242,7 +242,8 @@
       "settings-backdrop": "#0000005c",
       "status-warning-10": "#8062141a",
       "oc-panel-card": "#f9f9f9ff",
-      "select-trigger": "#fcfcfcff"
+      "select-trigger": "#fcfcfcff",
+      "composer-placeholder": "#66697099"
     },
     "dark": {
       "accent": "#141414ff",
@@ -486,7 +487,8 @@
       "settings-backdrop": "#0000005c",
       "status-warning-10": "#ebce891a",
       "oc-panel-card": "#151515ff",
-      "select-trigger": "#232323ff"
+      "select-trigger": "#232323ff",
+      "composer-placeholder": "#8e8e8e99"
     }
   }
 }

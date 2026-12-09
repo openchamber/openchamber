@@ -202,6 +202,7 @@
     "select-trigger": {
       "light": "var(--surface-background)",
       "dark": "var(--surface-elevated)"
-    }
+    },
+    "composer-placeholder": "color-mix(in srgb, var(--surface-muted-foreground) 60%, transparent)"
   }
 }

@@ -1,6 +1,7 @@
 import { Text, View } from "nsh";
 import type { JSX } from "nsh";
 
+import { Edge } from "../ui/edge";
 import { Icon } from "../ui/icon";
 import type { IconName } from "../ui/icon";
 import { project, railGroups, workStatus } from "./fixture";
@@ -51,8 +52,9 @@ function WorkStatusCard(props: { session: boolean }) {
     <View
       role="region"
       accessibilityLabel="Work status"
-      class="ml-1 w-[300px] rounded-[10px] bg-oc-panel-card px-2 pb-2.5 pt-2 inset-ring-[0.5px] inset-ring-black/14 shadow-[0_1px_2px_-0.5px_rgba(0,0,0,0.06),0_4px_10px_-2px_rgba(0,0,0,0.07)] dark:inset-ring-white/8 dark:shadow-[0_2px_4px_0_rgba(0,0,0,0.25),0_1px_2px_0_rgba(0,0,0,0.25)]"
+      class="relative ml-1 w-[300px] rounded-[10px] bg-oc-panel-card px-2 pb-2.5 pt-2 shadow-[0_1px_2px_-0.5px_rgba(0,0,0,0.06),0_4px_10px_-2px_rgba(0,0,0,0.07)] dark:shadow-[0_2px_4px_0_rgba(0,0,0,0.25),0_1px_2px_0_rgba(0,0,0,0.25)]"
     >
+      <Edge radius={10} class="border-black/14 dark:border-white/8" />
       <SectionHeader icon="chat-4" title="Session">
         <View role="button" accessibilityLabel="Choose sections" class="-mr-1 h-6 w-[21px] items-center justify-center rounded-[4px] px-1 text-muted-foreground">
           <Icon name="list-settings" class="size-[13px]" />

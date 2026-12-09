@@ -2,6 +2,7 @@ import { Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Input } from "nsh/base";
 
+import { Edge, TopLight } from "../ui/edge";
 import { Icon } from "../ui/icon";
 import { IconButton } from "../ui/icon-button";
 import { answer, composer, session } from "./fixture";
@@ -134,13 +135,16 @@ function ComposerIcon(props: { icon: Parameters<typeof Icon>[0]["name"]; label: 
 
 export function Composer() {
   return (
-    <View class="w-[720px] self-center rounded-[12px] bg-oc-composer-background shadow-[inset_0_1px_0_0_rgba(255,255,255,0.7),0_0_0_0.5px_rgba(0,0,0,0.14),0_1px_2px_-0.5px_rgba(0,0,0,0.06),0_4px_10px_-2px_rgba(0,0,0,0.07)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04),inset_0_0_0_0.5px_rgba(255,255,255,0.08),0_0_0_0.5px_rgba(0,0,0,0.55),0_2px_4px_0_rgba(0,0,0,0.25),0_1px_2px_0_rgba(0,0,0,0.25)]">
+    <View class="relative w-[720px] self-center rounded-[12px] bg-oc-composer-background shadow-[0_1px_2px_-0.5px_rgba(0,0,0,0.06),0_4px_10px_-2px_rgba(0,0,0,0.07)] dark:shadow-[0_2px_4px_0_rgba(0,0,0,0.25),0_1px_2px_0_rgba(0,0,0,0.25)]">
+      <TopLight radius={12} class="bg-white/70 dark:bg-white/4" />
+      <Edge radius={12} outside class="border-black/14 dark:border-black/55" />
+      <Edge radius={12} class="border-transparent dark:border-white/8" />
       <View testID="chat-input" class="h-[52px] pb-2 pl-3 pt-4">
         <Input
           multiline
           placeholder={composer.placeholder}
           accessibilityLabel={composer.placeholder}
-          class="h-[21px] pr-3 text-[14px] leading-[21px] text-foreground placeholder:text-muted-foreground"
+          class="h-[21px] pl-px pr-3 text-[14px] leading-[21px] text-foreground placeholder:text-composer-placeholder"
         />
       </View>
       <View class="h-11 flex-row items-center pl-2.5 pr-2">

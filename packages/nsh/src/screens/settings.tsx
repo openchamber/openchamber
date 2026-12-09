@@ -1,6 +1,7 @@
 import { Scroll, Text, View } from "nsh";
 import { Dialog } from "nsh/base";
 
+import { Edge, TopLight } from "../ui/edge";
 import { Icon } from "../ui/icon";
 import type { IconName } from "../ui/icon";
 import { SearchField } from "../ui/search-field";
@@ -119,12 +120,17 @@ export function SettingsScreen() {
         accessibilityDescription="OpenChamber settings window."
         backdropClass="bg-settings-backdrop backdrop-blur-[4px]"
         backdropStyle={BACKDROP}
-        class="absolute left-[120px] top-[67.5px] h-[765px] w-[1200px] flex-row overflow-hidden rounded-[20px] bg-background shadow-[inset_0_1px_0_0_rgba(255,255,255,0.7),0_0_0_0.5px_rgba(0,0,0,0.14),0_1px_2px_-0.5px_rgba(0,0,0,0.08),0_4px_10px_-2px_rgba(0,0,0,0.11),0_14px_28px_-6px_rgba(0,0,0,0.12)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04),inset_0_0_0_0.5px_rgba(255,255,255,0.08),0_0_0_0.5px_rgba(0,0,0,0.55),0_8px_16px_0_rgba(0,0,0,0.25),0_4px_8px_0_rgba(0,0,0,0.25)]"
+        class="absolute left-[120px] top-[67.5px] h-[765px] w-[1200px] rounded-[20px] bg-background antialiased shadow-[0_1px_2px_-0.5px_rgba(0,0,0,0.08),0_4px_10px_-2px_rgba(0,0,0,0.11),0_14px_28px_-6px_rgba(0,0,0,0.12)] dark:shadow-[0_8px_16px_0_rgba(0,0,0,0.25),0_4px_8px_0_rgba(0,0,0,0.25)]"
       >
-        <Nav />
-        <View class="flex-1 bg-background">
-          <ToolsPage />
+        <View class="flex-1 flex-row overflow-hidden rounded-[20px]">
+          <Nav />
+          <View class="flex-1 bg-background">
+            <ToolsPage />
+          </View>
         </View>
+        <TopLight radius={20} class="bg-white/70 dark:bg-white/4" />
+        <Edge radius={20} outside class="border-black/14 dark:border-black/55" />
+        <Edge radius={20} class="border-transparent dark:border-white/8" />
         <View role="button" accessibilityLabel="Close settings" class="absolute right-0.5 top-0.5 size-7 items-center justify-center rounded-[7px] text-muted-foreground hover:bg-interactive-hover">
           <Icon name="close" />
         </View>

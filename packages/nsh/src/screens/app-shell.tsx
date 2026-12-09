@@ -30,7 +30,7 @@ function DraftTargets() {
 
 export function ChatScreen() {
   return (
-    <View class="h-[900px] w-[1440px] flex-row bg-background">
+    <View class="h-[900px] w-[1440px] flex-row bg-background antialiased">
       <Sidebar sessions={[session.title]} selected={session.title} />
       <View class="flex-1">
         <Header title={session.title} />
@@ -52,7 +52,7 @@ export function ChatScreen() {
 
 export function HomeScreen() {
   return (
-    <View class="h-[900px] w-[1440px] flex-row bg-background">
+    <View class="h-[900px] w-[1440px] flex-row bg-background antialiased">
       <Sidebar sessions={[]} />
       <View class="flex-1">
         <Header />

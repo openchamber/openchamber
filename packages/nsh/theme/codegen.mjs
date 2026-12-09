@@ -21,6 +21,8 @@ const check = process.argv.includes("--check");
 
 const familyOf = (id) => id.replace(/-(light|dark)$/, "");
 
+process.chdir(path.resolve(here, "..", "..", "ui"));
+
 const server = await createServer({ configFile: path.join(here, "..", "reference", "react", "vite.config.mjs") });
 await server.listen();
 const port = await reservePort();

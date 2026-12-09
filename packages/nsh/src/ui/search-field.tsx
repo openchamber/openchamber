@@ -1,6 +1,7 @@
 import { View } from "nsh";
 import { Input } from "nsh/base";
 
+import { Edge } from "./edge";
 import { Icon } from "./icon";
 
 export type SearchFieldProps = {
@@ -14,8 +15,9 @@ export type SearchFieldProps = {
 export function SearchField(props: SearchFieldProps) {
   return (
     <View
-      class={`h-7 flex-row items-center gap-1.5 rounded-[7px] bg-card pl-2 pr-1 text-muted-foreground inset-ring-[0.5px] inset-ring-foreground/16 shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:inset-ring-foreground/14 focus-within:inset-ring-1 focus-within:inset-ring-foreground/26 ${props.class ?? ""}`}
+      class={`group relative h-7 flex-row items-center gap-1.5 rounded-[7px] bg-card pl-2 pr-1 text-muted-foreground shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] ${props.class ?? ""}`}
     >
+      <Edge radius={7} class="border-foreground/16 dark:border-foreground/14 group-focus-within:border group-focus-within:border-foreground/26" />
       <Icon name="search" class="size-3.5" />
       <Input
         value={props.value ?? ""}

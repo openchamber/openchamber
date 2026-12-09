@@ -91,6 +91,10 @@ A token keeps its CSS variable's name without `--` (`muted-foreground`, `interac
 
 The theme's values come through a cascade (`:root`, `.dark`, `@layer`, `!important` from the generator), `color-mix()` in srgb and oklab, `oklch()` and relative colors; an evaluator of our own would have to reproduce Chromium's gamut mapping and rounding to be exact. Resolved by Chromium, every token of the default theme equals the reference stand's reading of the same variable (190 of 190, light and dark; the rest of its list is `index.html`'s splash colors and Tailwind's `--tw-ring-offset-color`).
 
+### Why the codegen runs from packages/ui
+
+Tailwind 4 scans the files under the working directory for class names and emits the theme variables those classes use (`--color-blue-500`), so the same codegen run from the repository root wrote tokens a run from `packages/nsh` did not. It changes into `packages/ui` before starting Vite: the output is the same from any directory, and the variables are the ones the app's own classes make.
+
 ### Why tokens are read through a canvas
 
 The reference tools read every color by painting it on a canvas, so a translucent color comes back as Chromium stores it, premultiplied in 8 bits (`#e5e1debf` reads `#e6e2debf`). The codegen reads the same way, so a token equals the reference value exactly, and NSH paints the pixels Chromium paints.
