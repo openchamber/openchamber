@@ -10,6 +10,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 
 - OpenCode is the only agent runtime. No ACP, Pi or other backend: there is no gain now that OpenCode 2.x exists (#3654, #2010). Say that reason; OpenChamber is more than a UI for OpenCode.
 - A feature idea is taken on its merits even where OpenCode owns the area. OpenCode is building blocks OpenChamber can rework or route around.
+- OpenChamber features never change how OpenCode behaves for people using it outside OpenChamber: no account failover or other OpenChamber logic running inside plain OpenCode CLI or TUI use. A PR or idea that does is declined (decided in session, 2026-12-09).
 - The supported remote setup runs OpenChamber and OpenCode on the same server. A local OpenChamber working on a remote OpenCode's filesystem is unsupported (#3113); small real bugs found in such reports still get fixed.
 - Git is the only version control system. No jj, Lore or other backend (#5605).
 - Sending a project to another machine is git-only: the machine clones the project's remote and takes the ignored files the person ticks. A folder that is not a git repository is not copied; Send explains that a project needs a git remote (decided in session).
