@@ -2570,6 +2570,8 @@ export const dict: Record<I18nKey, string> = {
   "chat.promptNavigator.aria": "Навігація за промптами",
   "chat.promptNavigator.currentPrompt": "Поточний промпт",
   "chat.promptNavigator.loadMore": "Завантажити більше промптів",
+  "chat.promptNavigator.searchPlaceholder": "Пошук промптів...",
+  "chat.promptNavigator.emptySearch": "Немає відповідних промптів",
   "chat.timeline.relative.justNow": "щойно",
   "chat.timeline.relative.minutesAgo": "{count} хв тому",
   "chat.timeline.relative.hoursAgo": "{count} год тому",

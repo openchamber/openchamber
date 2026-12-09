@@ -2459,6 +2459,8 @@ export const dict = {
   'chat.promptNavigator.aria': 'Prompt gezinmesi',
   'chat.promptNavigator.currentPrompt': 'Mevcut prompt',
   'chat.promptNavigator.loadMore': 'Daha fazla prompt yükle',
+  'chat.promptNavigator.searchPlaceholder': 'Prompt ara...',
+  'chat.promptNavigator.emptySearch': 'Eşleşen prompt yok',
   'chat.timeline.relative.justNow': 'az önce',
   'chat.timeline.relative.minutesAgo': '{count} dk önce',
   'chat.timeline.relative.hoursAgo': '{count} sa önce',
