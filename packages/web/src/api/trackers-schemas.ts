@@ -162,7 +162,7 @@ const accountSchema: z.ZodType<TrackerAccount> = z.object({
 
   status: z.enum(['valid', 'invalid']).optional().catch(undefined),
   invalidReason: z.string().trim().min(1).max(256).optional().catch(undefined),
-  method: z.enum(['oauth', 'token']).optional().catch(undefined),
+  method: z.enum(['oauth', 'token', 'service']).optional().catch(undefined),
 });
 
 
@@ -225,6 +225,6 @@ export const sessionStatusResultSchema: z.ZodType<TrackerSessionStatusPostResult
   z.object({
     connected: z.literal(true),
     posted: z.literal(false),
-    skipped: z.enum(['already-posted', 'issue-not-found', 'not-started', 'disabled', 'origin-not-public']),
+    skipped: z.enum(['already-posted', 'issue-not-found', 'not-started', 'disabled', 'origin-not-public', 'other-server']),
   }),
 ]);

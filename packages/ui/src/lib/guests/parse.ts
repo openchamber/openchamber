@@ -122,6 +122,7 @@ const publicTrackerSchema = z.object({
     createPath: z.string().trim().min(1).max(256).optional(),
   }).optional(),
   oauth: z.object({ scopes: z.array(z.string().trim().min(1).max(64)).max(32) }).optional(),
+  login: z.object({ hint: z.string().trim().min(1).max(2_000) }).optional(),
 });
 
 const publicQuotaSchema = z.object({

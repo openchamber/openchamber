@@ -70,7 +70,7 @@ export type TrackerAccount = {
   authorizedAt?: number | null;
   status?: 'valid' | 'invalid';
   invalidReason?: string;
-  method?: 'oauth' | 'token';
+  method?: 'oauth' | 'token' | 'service';
 };
 
 export type TrackerConnectInfo = {
@@ -163,7 +163,7 @@ export type TrackerSessionStatusPostResult =
   | {
     connected: true;
     posted: false;
-    skipped: 'already-posted' | 'issue-not-found' | 'not-started' | 'disabled' | 'origin-not-public';
+    skipped: 'already-posted' | 'issue-not-found' | 'not-started' | 'disabled' | 'origin-not-public' | 'other-server';
   };
 
 export interface TrackerAPI {

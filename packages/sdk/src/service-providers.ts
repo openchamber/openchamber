@@ -1,6 +1,7 @@
 export type { SourceControlReviewState, SourceControlReviewSummary } from './source-control-reviews.ts';
-import type { TrackerProviderContainer, TrackerProviderItem, TrackerProviderItemSummary, TrackerProviderPriority, TrackerProviderStateCategory } from './tracker-provider-items.ts';
+import type { TrackerProviderPriority } from './tracker-provider-items.ts';
 export type { TrackerProviderComment, TrackerProviderContainer, TrackerProviderField, TrackerProviderItem, TrackerProviderItemState, TrackerProviderItemSummary, TrackerProviderLabel, TrackerProviderPerson, TrackerProviderPriority, TrackerProviderProgress, TrackerProviderStateCategory } from './tracker-provider-items.ts';
+export type { TrackerProviderAccountData, TrackerProviderCommentData, TrackerProviderContainersData, TrackerProviderDataByMethod, TrackerProviderItemData, TrackerProviderListData, TrackerProviderLiveSummariesData, TrackerProviderLiveSummary, TrackerProviderProbeData, TrackerProviderStatesData, TrackerProviderStatusData, TrackerProviderWorkflowState } from './tracker-provider-answers.ts';
 
 export const BROWSER_PROVIDER_PATH = '/browser-control';
 
@@ -669,6 +670,7 @@ export const TRACKER_PROVIDER_WIRE_VERSION = 1;
 export const TRACKER_PROVIDER_METHODS = [
   'auth.probe',
   'auth.verify',
+  'auth.status',
   'items.list',
   'items.get',
   'items.updateState',
@@ -697,13 +699,10 @@ export const isTrackerProviderWriteMethod = (method: TrackerProviderMethod): boo
 );
 
 export const trackerProviderTimeoutMs = (method: TrackerProviderMethod): number => {
-  if (method === 'auth.probe' || method === 'auth.verify') return TRACKER_PROVIDER_AUTH_TIMEOUT_MS;
+  if (method === 'auth.probe' || method === 'auth.verify' || method === 'auth.status') return TRACKER_PROVIDER_AUTH_TIMEOUT_MS;
   if (isTrackerProviderWriteMethod(method)) return TRACKER_PROVIDER_WRITE_TIMEOUT_MS;
   return TRACKER_PROVIDER_READ_TIMEOUT_MS;
 };
-
-export type TrackerProviderWorkflowState = { id: string; name: string; category: TrackerProviderStateCategory | null; position: number };
-export type TrackerProviderLiveSummary = { identifier: string; title: string; state: { name: string; category: TrackerProviderStateCategory } };
 
 export type TrackerProviderAccount = { id: string; login: string | null };
 
@@ -713,9 +712,13 @@ export type TrackerProviderSession = {
   account: TrackerProviderAccount | null;
 };
 
+/** `auth.status` carries no instance for a tracker whose server the user would type: the service answers the one it is signed into. */
+export type TrackerProviderStatusSession = Omit<TrackerProviderSession, 'instance'> & { instance: string | null };
+
 export type TrackerProviderInputs = {
   'auth.probe': Record<string, never>;
   'auth.verify': Record<string, never>;
+  'auth.status': Record<string, never>;
   'items.list': {
     query?: string;
     cursor?: string;
@@ -732,35 +735,18 @@ export type TrackerProviderInputs = {
   'comments.create': { identifier: string; body: string };
 };
 
-export type TrackerProviderRequest = {
+type TrackerProviderRequestOf<M extends TrackerProviderMethod, S> = {
   v: typeof TRACKER_PROVIDER_WIRE_VERSION;
   requestId: string;
-  method: TrackerProviderMethod;
+  method: M;
   provider: string;
-  session: TrackerProviderSession;
+  session: S;
   input: SourceControlJsonObject;
 };
 
-export type TrackerProviderAccountData = { account: { id: string; login: string | null; name?: string; avatarUrl?: string } };
-export type TrackerProviderProbeData = { supported: boolean; message?: string };
-export type TrackerProviderListData = { items: TrackerProviderItemSummary[]; cursor: string | null; hasMore: boolean };
-export type TrackerProviderItemData = { item: TrackerProviderItem | null };
-export type TrackerProviderStatesData = { states: TrackerProviderWorkflowState[] };
-export type TrackerProviderLiveSummariesData = { items: TrackerProviderLiveSummary[] };
-export type TrackerProviderContainersData = { containers: TrackerProviderContainer[] };
-export type TrackerProviderCommentData = { comment: { id: string } | null };
-
-export type TrackerProviderDataByMethod = {
-  'auth.probe': TrackerProviderProbeData;
-  'auth.verify': TrackerProviderAccountData;
-  'items.list': TrackerProviderListData;
-  'items.get': TrackerProviderItemData;
-  'items.updateState': TrackerProviderItemData;
-  'items.liveSummaries': TrackerProviderLiveSummariesData;
-  'states.list': TrackerProviderStatesData;
-  'containers.list': TrackerProviderContainersData;
-  'comments.create': TrackerProviderCommentData;
-};
+export type TrackerProviderRequest =
+  | TrackerProviderRequestOf<Exclude<TrackerProviderMethod, 'auth.status'>, TrackerProviderSession>
+  | TrackerProviderRequestOf<'auth.status', TrackerProviderStatusSession>;
 
 export type TrackerProviderError = SourceControlProviderError;
 export type TrackerProviderResult =
@@ -792,11 +778,14 @@ export const readTrackerProviderRequest = (body: string): TrackerProviderRequest
   if (Object(input) !== input || Array.isArray(input)) return null;
   if (Object(session) !== session || session === null || session === undefined) return null;
   const { instance, handle } = session;
-  if (String(instance) !== instance || instance.length === 0 || String(handle) !== handle || handle.length === 0) return null;
+  if (String(handle) !== handle || handle.length === 0) return null;
   const account = readNotificationsAccount(session.account);
   if (account === undefined) return null;
   // SAFETY: `input` is a plain object parsed from JSON, so every value in it is JSON.
-  return { v: TRACKER_PROVIDER_WIRE_VERSION, requestId, method, provider, session: { instance, handle, account }, input: input as SourceControlJsonObject };
+  const json = input as SourceControlJsonObject;
+  if (method === 'auth.status' && instance === null) return { v: TRACKER_PROVIDER_WIRE_VERSION, requestId, method, provider, session: { instance, handle, account }, input: json };
+  if (String(instance) !== instance || instance.length === 0) return null;
+  return { v: TRACKER_PROVIDER_WIRE_VERSION, requestId, method, provider, session: { instance, handle, account }, input: json };
 };
 
 export class TrackerOutboundError extends Error {

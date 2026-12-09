@@ -316,4 +316,16 @@ describe('provider read cache with trackers that attach while the server runs', 
     await request(app).get('/api/linear/issues/list');
     expect(reads).toBe(5);
   });
+
+  it('never shares the reads of a tracker whose sign-in its own service holds', async () => {
+    const cache = createProviderReadCache({ now: () => 1_000, trackerIds: { list: () => ['ext-yt', 'ext-gh'], uncached: (provider) => provider === 'ext-yt' } });
+    const app = express();
+    app.use(cache.middleware);
+    const reads = { 'ext-yt': 0, 'ext-gh': 0 };
+    app.get('/api/tracker/:provider/items/:read', (req, res) => { reads[req.params.provider] += 1; res.json({ connected: true, items: [], cursor: null, hasMore: false }); });
+    for (const provider of ['ext-yt', 'ext-gh']) {
+      for (const path of ['items/list?state=open', 'items/get?id=PROJ-1', 'items/list?state=open', 'items/get?id=PROJ-1']) await request(app).get(`/api/tracker/${provider}/${path}`);
+    }
+    expect(reads).toEqual({ 'ext-yt': 4, 'ext-gh': 2 });
+  });
 });
