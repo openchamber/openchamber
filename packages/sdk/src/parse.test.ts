@@ -941,6 +941,9 @@ describe('contributes.tools', () => {
     const tools = [
       { match: 'mcp.tasks.*', name: 'Tasks', icon: 'checkbox-circle', title: '{input.id}', output: 'table', columns: ['id', 'title', 'status'] },
       { match: 'jira_search', subtitle: '{input.query} ({output.total})', output: 'code', language: 'json' },
+      { match: 'recipe_run', inputCode: { field: 'script', language: 'typescript' }, hideInputPreview: true, output: 'code', language: 'json' },
+      { match: 'recipe_log', hideInputPreview: true, output: 'card', card: { title: '{output.name}' } },
+      { match: 'recipe_explain', inputCode: { field: ' source ', language: 'python' }, hideInputPreview: false },
       { match: 'notes:read', output: 'markdown' },
       { match: 'plain' },
       { match: 'svg', icon: 'icons/tool.svg' },
@@ -973,6 +976,16 @@ describe('contributes.tools', () => {
       [{ match: 'x', output: 'json', columns: ['id'] }],
       [{ match: 'x', output: 'table', columns: [] }],
       [{ match: 'x', output: 'table', columns: new Array(17).fill('c') }],
+      [{ match: 'x', inputCode: null }],
+      [{ match: 'x', inputCode: { field: 'script' } }],
+      [{ match: 'x', inputCode: { language: 'typescript' } }],
+      [{ match: 'x', inputCode: { field: ' ', language: 'typescript' } }],
+      [{ match: 'x', inputCode: { field: '__proto__', language: 'typescript' } }],
+      [{ match: 'x', inputCode: { field: 's'.repeat(129), language: 'typescript' } }],
+      [{ match: 'x', inputCode: { field: 'script', language: ' ' } }],
+      [{ match: 'x', inputCode: { field: 'script', language: 'l'.repeat(33) } }],
+      [{ match: 'x', inputCode: { field: 'script', language: 'typescript', output: 'text' } }],
+      [{ match: 'x', hideInputPreview: 'true' }],
       new Array(17).fill(null).map((_, index) => ({ match: `t-${index}` })),
     ];
     for (const tools of cases) {

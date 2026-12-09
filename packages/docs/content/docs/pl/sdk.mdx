@@ -349,6 +349,8 @@ Gdy Code Mode w OpenCode jest włączony, agent wywołuje narzędzia z krótkieg
 
 Rozszerzenie, które tylko stylizuje narzędzia, nie potrzebuje żadnej strony: pomiń `panel.entry`, a nie będzie miało ikony na pasku bocznym, tylko kartę w Ustawienia → Rozszerzenia. Bez strony może deklarować `tools` i `providerLogos`, i nic więcej. Drugi wyjątek to sekcja Work Status, edytor plików lub strona na pełnym ekranie z własnym `entry`, patrz wyżej.
 
+Aby pokazać pole `script` jako kod JavaScript z podświetlaniem składni, dodaj `"inputCode": { "field": "script", "language": "javascript" }` do reguły narzędzia. Użyj dokładnej nazwy pola wejściowego najwyższego poziomu. Jeśli wartości brakuje, zawiera tylko białe znaki lub nie jest tekstem, blok kodu się nie pojawi. Dodaj `"hideInputPreview": true`, aby ukryć domyślny podgląd nawet wtedy, gdy nie ma kodu do pokazania. Narzędzie i model nadal otrzymują te same dane.
+
 ### Karta dla jednego elementu
 
 Gdy narzędzie odpowiada jednym obiektem, na przykład issue, `output: "card"` rysuje go jako kartę zamiast surowego JSON-a. `card` mówi, która część wyniku trafia w które miejsce:

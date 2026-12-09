@@ -8,6 +8,8 @@ import { GUEST_STATUS_SOURCE_INTERVAL_DEFAULT, type StatusSectionSource } from '
 import type { PublicSessionEvents, SessionEventsContribution } from './session-events.ts';
 import type { ServiceScheduleEntry } from './service-host.ts';
 import type { WaitContribution } from './waits.ts';
+import type { GuestToolContribution } from './tool-presentation-schemas.ts';
+export type { GuestToolContribution } from './tool-presentation-schemas.ts';
 
 export const PANEL_ID = /^[a-z][a-z0-9-]*$/;
 
@@ -133,18 +135,6 @@ export type GuestToolCard = {
   status?: { value: string; tones?: Record<string, GuestTone> };
   fields?: { label: string; value: string }[];
   link?: { label: string; url: string };
-};
-
-export type GuestToolContribution = {
-  match: string;
-  name?: string;
-  icon?: string;
-  title?: string;
-  subtitle?: string;
-  output?: GuestToolOutput;
-  language?: string;
-  columns?: string[];
-  card?: GuestToolCard;
 };
 
 export type IntegrationSettingField = {
@@ -743,6 +733,10 @@ export const isSafeAssetPath = (value: string): boolean => {
 
 export const isGuestPackageSvgIcon = (value: string): boolean => (
   isSafeAssetPath(value) && value.toLowerCase().endsWith('.svg')
+);
+
+export const isGuestIcon = (value: string): boolean => (
+  PANEL_ID.test(value) || isGuestPackageSvgIcon(value)
 );
 
 export const isGuestProviderLogoPath = (value: string): boolean => (

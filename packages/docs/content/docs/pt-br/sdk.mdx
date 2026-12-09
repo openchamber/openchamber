@@ -349,6 +349,8 @@ Com o Code Mode do OpenCode ativado, o agente chama as ferramentas a partir de u
 
 Uma extensão que só estiliza ferramentas não precisa de página nenhuma: deixe `panel.entry` de fora e ela não terá ícone na barra lateral, só um card em Configurações → Extensões. Sem página ela pode declarar `tools` e `providerLogos`, e nada mais. A outra exceção é uma seção do Work Status, um editor de arquivos ou uma página em tela cheia com `entry` próprio, veja acima.
 
+Para mostrar a entrada `script` como JavaScript com destaque de sintaxe, adicione `"inputCode": { "field": "script", "language": "javascript" }` à regra da ferramenta. Use o nome exato de um campo de entrada de primeiro nível. Se o valor estiver ausente, em branco ou não for texto, o bloco de código não aparece. Adicione `"hideInputPreview": true` para ocultar a prévia padrão, mesmo quando não houver código para mostrar. A ferramenta e o modelo continuam recebendo os mesmos dados.
+
 ### Um card para um item
 
 Quando uma ferramenta responde com um único objeto, como uma issue, `output: "card"` o desenha como um card em vez de JSON bruto. `card` diz qual parte da saída vai em cada lugar:

@@ -352,6 +352,8 @@ With OpenCode's Code Mode on, the agent calls tools from a short script instead 
 
 An extension that only styles tools needs no page at all: leave out `panel.entry` and it has no rail icon, just a card in Settings → Extensions. Without a page it may declare `tools` and `providerLogos` and nothing else. A Work Status section, a file editor or a full-screen page with its own `entry` is the other exception, see above.
 
+To show the `script` input as highlighted JavaScript, add `"inputCode": { "field": "script", "language": "javascript" }` to the tool rule. Use the exact name of a top-level input field. If the value is missing, blank, or is something other than text, the code block is skipped. Add `"hideInputPreview": true` to hide the default preview, even when there is no code to show. The tool and the model still receive the same data.
+
 ### A card for one item
 
 When a tool answers with one object, such as an issue, `output: "card"` draws it as a card instead of raw JSON. `card` says which part of the output goes where:

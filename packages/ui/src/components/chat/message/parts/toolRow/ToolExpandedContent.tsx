@@ -14,7 +14,7 @@ import { formatInputForDisplay, coerceToText } from '../../toolRenderers';
 import { Icon } from '@/components/icon/Icon';
 import { DiffViewToggle, type DiffViewMode } from '../../DiffViewToggle';
 import { useDefaultDiffViewMode } from '../../useDefaultDiffViewMode';
-import { type GuestToolRule } from '@/lib/guests/tool-presentation';
+import { resolveGuestToolInputCode, type GuestToolRule } from '@/lib/guests/tool-presentation';
 import { prepareTaskToolOutput } from '../taskToolModel';
 import { fenceUiBlocks } from '../../../uiBlocks/taggedBlocks';
 import { useProgramCheck } from '../../../uiBlocks/useUiBlockComponent';
@@ -117,7 +117,9 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
         [input, part.tool, state.status],
     );
     const showTodoList = todoItems !== null && todoItems.length > 0;
-    const hideToolInputPreview = isOpenChamberTool(part.tool)
+    const inputCode = resolveGuestToolInputCode(presentation?.inputCode, input);
+    const hideToolInputPreview = presentation?.hideInputPreview === true
+        || isOpenChamberTool(part.tool)
         || showTodoList
         || (opencodeResult !== null && !showRawToolAnswer)
         || isPatchTool(part.tool)
@@ -136,7 +138,7 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
     );
 
     const inputTextContent = React.useMemo(() => {
-        if (!input || typeof input !== 'object' || Object.keys(input).length === 0) {
+        if (hideToolInputPreview || !input || typeof input !== 'object' || Object.keys(input).length === 0) {
             return '';
         }
 
@@ -149,8 +151,8 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
         }
 
         return formatInputForDisplay(input, part.tool);
-    }, [input, part.tool]);
-    const hasInputText = !hideToolInputPreview && inputTextContent.trim().length > 0;
+    }, [hideToolInputPreview, input, part.tool]);
+    const hasInputText = inputTextContent.trim().length > 0;
     const webSearchOutput = React.useMemo(
         () => (isWebSearchTool(part.tool) && state.status === 'completed' && hasStringOutput ? parseWebSearchOutput(outputString) : null),
         [hasStringOutput, outputString, part.tool, state.status],
@@ -516,6 +518,18 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
 
     return (
         <div className="relative space-y-2">
+            {inputCode ? renderScrollableBlock(
+                <div dir="ltr">
+                    <HighlightedCode
+                        {...inputCode}
+                        style={TOOL_COLLAPSED_CUSTOM_STYLE}
+                        codeStyle={CODE_TAG_PROPS.style}
+                        wrap
+                        preserveLineEndings
+                    />
+                </div>,
+                { maxHeightClass: 'max-h-60', className: 'tool-input-surface' },
+            ) : null}
             {isQuestionTool(part.tool) ? (
                 renderResultContent()
             ) : (

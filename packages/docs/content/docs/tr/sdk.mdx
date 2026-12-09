@@ -349,6 +349,8 @@ OpenCode'un Code Mode özelliği açıkken ajan, araçları tek tek değil kısa
 
 Yalnızca araçları biçimlendiren bir eklentinin sayfaya hiç ihtiyacı yoktur: `panel.entry` öğesini atlayın, şeritte simgesi olmaz, sadece Ayarlar → Uzantılar içinde bir kart görünür. Sayfası olmadan yalnızca `tools` ve `providerLogos` tanımlayabilir, başka bir şey tanımlamaz. Diğer istisna, kendi `entry` sayfası olan bir Work Status bölümü, dosya düzenleyicisi veya tam ekran sayfadır, yukarıya bakın.
 
+`script` girdisini sözdizimi vurgulu JavaScript olarak göstermek için araç kuralına `"inputCode": { "field": "script", "language": "javascript" }` ekleyin. Üst düzey girdi alanının tam adını kullanın. Değer yoksa, boşsa veya metin değilse kod bloğu gösterilmez. Gösterilecek kod olmasa bile varsayılan önizlemeyi gizlemek için `"hideInputPreview": true` ekleyin. Araç ve model aynı verileri almaya devam eder.
+
 ### Tek bir öğe için kart
 
 Bir araç tek bir nesneyle, örneğin bir issue ile yanıt verdiğinde `output: "card"` onu ham JSON yerine bir kart olarak çizer. `card`, çıktının hangi kısmının nereye gideceğini söyler:

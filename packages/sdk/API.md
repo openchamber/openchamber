@@ -631,6 +631,20 @@ Extra keys are dropped, not forwarded.
 
 In `package.json`, declare the floor inside `openchamber`. In a bare manifest, declare it at the root. OpenChamber checks a valid floor before validating the manifest during install and when applying an update. Update discovery still validates the full manifest first, so an update whose manifest this host refuses is not offered. A host below the floor returns `host-too-old`. Hosts that validate the manifest first can report `invalid-manifest` if they encounter fields they do not support.
 
+#### Tool input previews
+
+```json
+{
+  "match": "recipe_run",
+  "inputCode": { "field": "script", "language": "javascript" },
+  "hideInputPreview": true
+}
+```
+
+`inputCode.field` is the exact name of one top-level input field, 1 to 128 characters, and must contain a non-whitespace character. The name `__proto__` is reserved. `inputCode.language` is the highlighter language, trimmed to 1 to 32 characters. The code block preserves the selected string's whitespace. Missing, blank and non-string values produce no code block. Unsupported languages and `ansi` display plain code.
+
+`hideInputPreview: true` hides the default input preview even when no code block is shown. Omit it or use `false` to keep the usual preview. The two options affect display only and can be used with any `output` mode. Older hosts ignore both keys.
+
 #### Tool cards
 
 `output: "card"` draws a tool's JSON output as a card, from the output alone: no extension code runs.
