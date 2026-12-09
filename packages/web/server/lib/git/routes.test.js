@@ -35,6 +35,7 @@ const gitLibraries = {
   archiveWorktree: vi.fn(),
   listWorktreeArchives: vi.fn(),
   deleteWorktreeArchive: vi.fn(),
+  deleteBranch: vi.fn(),
   inspectContributorCheckoutActions: vi.fn(),
 };
 
@@ -72,6 +73,7 @@ vi.mock('./index.js', () => ({
   archiveWorktree: gitLibraries.archiveWorktree,
   listWorktreeArchives: gitLibraries.listWorktreeArchives,
   deleteWorktreeArchive: gitLibraries.deleteWorktreeArchive,
+  deleteBranch: gitLibraries.deleteBranch,
   inspectContributorCheckoutActions: gitLibraries.inspectContributorCheckoutActions,
 }));
 
@@ -1723,5 +1725,36 @@ describe('batched project reads', () => {
     await getRoute('POST', '/api/git/project-worktrees')({ body: { directories: ['/repo-a'] } }, response);
 
     expect(gitLibraries.observeWorktreeTopology).not.toHaveBeenCalled();
+  });
+});
+describe('branch deletion errors', () => {
+  it('reports an invalid branch name as a client error', async () => {
+    gitLibraries.deleteBranch.mockRejectedValueOnce(Object.assign(new Error('Invalid branch name'), { statusCode: 400 }));
+    const { app, getRoute } = createRouteRegistry();
+    registerGitRoutes(app);
+    const response = createMockResponse();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await getRoute('DELETE', '/api/git/branches')({ query: { directory: '/repo' }, body: { branch: '-D' } }, response);
+      expect(response.statusCode).toBe(400);
+      expect(response.body).toEqual({ error: 'Invalid branch name' });
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('keeps a branch-name check that could not run as a server error', async () => {
+    gitLibraries.deleteBranch.mockRejectedValueOnce(new Error('Git did not answer'));
+    const { app, getRoute } = createRouteRegistry();
+    registerGitRoutes(app);
+    const response = createMockResponse();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await getRoute('DELETE', '/api/git/branches')({ query: { directory: '/repo' }, body: { branch: 'feature' } }, response);
+      expect(response.statusCode).toBe(500);
+      expect(response.body).toEqual({ error: 'Git did not answer' });
+    } finally {
+      log.mockRestore();
+    }
   });
 });

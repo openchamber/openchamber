@@ -70,6 +70,7 @@ import {
   listWorktreeArchives,
   restoreWorktreeArchive,
   deleteWorktreeArchive,
+  deleteBranch,
   resolvePrimaryWorktreeRoot,
   resolveWorktreeTopLevel,
   resetToCommit,
@@ -9372,5 +9373,63 @@ describe.runIf(canRunGit())('getRangeFileVersions', () => {
     const commit = await getCommitFileDiff(directory, hash, 'new.xlsx', true, 'old.xlsx');
     expect(commit.original).toBe(dataUrl);
     fs.rmSync(repository, { recursive: true, force: true });
+  });
+});
+// ---------------------------------------------------------------------------
+// deleteBranch branch-name validation
+// ---------------------------------------------------------------------------
+
+describe.runIf(canRunGit())('deleteBranch branch names', () => {
+  const initRepo = () => {
+    const repo = createTempDir();
+    runGit(repo, ['init', '-b', 'main']);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    fs.writeFileSync(path.join(repo, 'README.md'), '# Test\n');
+    runGit(repo, ['add', 'README.md']);
+    runGit(repo, ['commit', '-m', 'Initial commit']);
+    return repo;
+  };
+  const branches = (repo) => runGit(repo, ['branch', '--format=%(refname:short)']).split('\n').map((line) => line.trim()).filter(Boolean).sort();
+
+  it('refuses option-shaped and shorthand names before git deletes anything', async () => {
+    const repo = initRepo();
+    runGit(repo, ['branch', 'feature']);
+    runGit(repo, ['branch', 'other']);
+    // `@{-1}` is checkout shorthand for the previously checked-out branch.
+    runGit(repo, ['checkout', '-q', 'feature']);
+    runGit(repo, ['checkout', '-q', 'main']);
+
+    for (const name of ['-D', '--all', 'feature branch', '@{-1}', 'refs/heads/@{-1}', '']) {
+      await expect(deleteBranch(repo, name, { force: true })).rejects.toMatchObject({ statusCode: 400, message: 'Invalid branch name' });
+    }
+
+    expect(branches(repo)).toEqual(['feature', 'main', 'other']);
+  });
+
+  it('deletes a valid branch, by name or full ref', async () => {
+    const repo = initRepo();
+    runGit(repo, ['branch', 'topic']);
+    runGit(repo, ['branch', 'nested/topic']);
+
+    await expect(deleteBranch(repo, 'topic')).resolves.toEqual({ success: true });
+    await expect(deleteBranch(repo, 'refs/heads/nested/topic')).resolves.toEqual({ success: true });
+
+    expect(branches(repo)).toEqual(['main']);
+  });
+
+  it('treats a missing branch as already deleted only with ifExists', async () => {
+    const repo = initRepo();
+    runGit(repo, ['branch', 'cleanup']);
+
+    await expect(deleteBranch(repo, 'cleanup', { ifExists: true })).resolves.toEqual({ success: true });
+    expect(branches(repo)).toEqual(['main']);
+    await expect(deleteBranch(repo, 'cleanup', { ifExists: true })).resolves.toEqual({ success: true });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await expect(deleteBranch(repo, 'cleanup')).rejects.not.toMatchObject({ statusCode: 400 });
+    } finally {
+      log.mockRestore();
+    }
   });
 });
