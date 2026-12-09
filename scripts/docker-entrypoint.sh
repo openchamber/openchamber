@@ -39,8 +39,18 @@ if [ -f "${SSH_PUBLIC_KEY_PATH}" ]; then
   cat "${SSH_PUBLIC_KEY_PATH}"
 fi
 
-# Handle UI password environment variables. UI_PASSWORD is kept as a legacy
+# Handle UI password environment variables. OPENCHAMBER_UI_PASSWORD_FILE names a
+# mounted secret and wins over the variables. UI_PASSWORD is kept as a legacy
 # alias; OPENCHAMBER_UI_PASSWORD is the canonical runtime variable.
+if [ -n "${OPENCHAMBER_UI_PASSWORD_FILE:-}" ]; then
+  if [ ! -f "${OPENCHAMBER_UI_PASSWORD_FILE}" ] || [ ! -r "${OPENCHAMBER_UI_PASSWORD_FILE}" ]; then
+    echo "[entrypoint] error: OPENCHAMBER_UI_PASSWORD_FILE is not a readable file: ${OPENCHAMBER_UI_PASSWORD_FILE}" >&2
+    exit 1
+  fi
+  OPENCHAMBER_UI_PASSWORD="$(cat "${OPENCHAMBER_UI_PASSWORD_FILE}")"
+  export OPENCHAMBER_UI_PASSWORD
+fi
+
 if [ -z "${OPENCHAMBER_UI_PASSWORD:-}" ] && [ -n "${UI_PASSWORD:-}" ]; then
   OPENCHAMBER_UI_PASSWORD="$UI_PASSWORD"
   export OPENCHAMBER_UI_PASSWORD
@@ -61,9 +71,6 @@ if [ "$#" -gt 0 ]; then
 fi
 
 set -- bun packages/web/build/bin/cli.js
-if [ -n "${OPENCHAMBER_UI_PASSWORD:-}" ]; then
-  set -- "$@" --ui-password "$OPENCHAMBER_UI_PASSWORD"
-fi
 "$@"
 
 exec bun packages/web/build/bin/cli.js logs

@@ -157,6 +157,9 @@ OPENCHAMBER_OPENCODE_HOSTNAME=0.0.0.0 openchamber --port 3000
 ```yaml
 environment:
   UI_PASSWORD: your_secure_password
+  # Or mount the password and point at it; the file wins over the variables,
+  # and trailing newlines are ignored:
+  # OPENCHAMBER_UI_PASSWORD_FILE: /run/secrets/openchamber_ui_password
   OPENCHAMBER_TUNNEL_MODE: quick # quick | managed-remote | managed-local
   OPENCHAMBER_TUNNEL_PROVIDER: cloudflare
 ```
