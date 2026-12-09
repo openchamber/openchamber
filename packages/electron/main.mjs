@@ -168,7 +168,7 @@ import { browserPanelKeyAction, browserPanelMouseAction, runBrowserPanelAction }
 import { isSpaceId, spaceIdOfPreviewPartition, spacePreviewPartition, spacePreviewProxyConfig } from './space-preview.mjs';
 import { attachWindowNavigationGuards, findSavedHostForUrl, opensHostWindow } from './window-navigation-guards.mjs';
 import { createRelayDevTunnelBridge, tunnelTargetOf } from './relay-dev-tunnel.mjs';
-import { parsePairingDeepLink } from './pairing-deep-link.mjs';
+import { connectDeepLinkPrompt, parsePairingDeepLink } from './pairing-deep-link.mjs';
 import { INSTALL_LINK_TYPES, installLinkEvent, installLinkUrl, takePendingInstalls } from './install-links.mjs';
 import { attachRendererRecovery, takeSafeStart } from './renderer-recovery.mjs';
 import { initializeMainProcessLog } from './main-process-log.mjs';
@@ -1751,23 +1751,13 @@ const switchToHostById = async (rawId) => {
   await activateMainWindow(targetUrl, state.localOrigin, bootOutcome, { apiBaseUrl, clientToken, requestHeaders });
 };
 
-const confirmConnectDeepLink = async (payload) => {
+const confirmConnectDeepLink = async (pairing) => {
   const visible = BrowserWindow.getAllWindows().find((window) => !window.isDestroyed() && window.isVisible());
   if (visible) {
     showWindow(visible);
     visible.focus();
   }
-  const options = {
-    type: 'warning',
-    title: 'Connect to OpenChamber server?',
-    message: `Connect to "${payload.label}"?`,
-    detail:
-      `This will add ${payload.serverUrl} as a remote instance and route this app's activity ` +
-      'through it. Only continue if you trust this server and started the connection yourself.',
-    buttons: ['Connect', 'Cancel'],
-    defaultId: 1,
-    cancelId: 1,
-  };
+  const options = { type: 'warning', ...connectDeepLinkPrompt(appMenuLocale, pairing), defaultId: 1, cancelId: 1 };
   try {
     const result = visible
       ? await dialog.showMessageBox(visible, options)
@@ -1785,10 +1775,7 @@ const dispatchDeepLink = (link) => {
   if (link.type === 'connect') {
     const pairing = parsePairingDeepLink(link.raw, { protocol: DEEP_LINK_PROTOCOL });
     if (pairing) {
-      void confirmConnectDeepLink({
-        serverUrl: pairing.target,
-        label: pairing.fingerprint ? `${pairing.label} (${pairing.fingerprint})` : pairing.label,
-      }).then((confirmed) => {
+      void confirmConnectDeepLink(pairing).then((confirmed) => {
         if (!confirmed) {
           log.info('[electron] connect pairing deep-link declined by user');
           return;

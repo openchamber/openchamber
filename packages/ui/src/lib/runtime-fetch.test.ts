@@ -31,7 +31,7 @@ test('absolute runtime asset reads carry auth while external asset reads stay an
   }
 });
 
-test('mobile runtime credentials cannot follow HTTP redirects through fetch or the bridge', async () => {
+test('mobile and desktop runtime credentials cannot follow HTTP redirects through fetch or the bridge', async () => {
   const previous = getRuntimeUrlResolver();
   const originalWindow = globalThis.window;
   let targetRequests = 0;
@@ -44,22 +44,26 @@ test('mobile runtime credentials cannot follow HTTP redirects through fetch or t
     response.end();
   });
   try {
-    Object.defineProperty(globalThis, 'window', { configurable: true, value: {
-      location: { protocol: 'capacitor:', origin: 'capacitor://localhost', href: 'capacitor://localhost' },
-      fetch: originalFetch,
-    } });
+    const testWindow = { location: {}, fetch: originalFetch };
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: testWindow });
     configureRuntimeUrlResolver({ apiBaseUrl: source.url.toString() });
     setRuntimeExtraHeaders({ 'X-Proxy-Secret': 'synthetic-only' });
     const url = new URL('/health', source.url);
-    for (const input of [url.toString(), url, new Request(url)]) {
-      await expect(runtimeFetch(input, { redirect: 'follow' })).rejects.toThrow();
-    }
-    installRuntimeFetchBridge();
-    for (const input of [url.toString(), url, new Request(url)]) {
-      await expect(window.fetch(input, { redirect: 'follow' })).rejects.toThrow();
+    for (const location of [
+      { protocol: 'capacitor:', origin: 'capacitor://localhost', href: 'capacitor://localhost' },
+      { protocol: 'http:', origin: 'http://127.0.0.1:1', href: 'http://127.0.0.1:1/' },
+    ]) {
+      testWindow.location = location;
+      for (const input of [url.toString(), url, new Request(url)]) {
+        await expect(runtimeFetch(input, { redirect: 'follow' })).rejects.toThrow();
+      }
+      installRuntimeFetchBridge();
+      for (const input of [url.toString(), url, new Request(url)]) {
+        await expect(window.fetch(input, { redirect: 'follow' })).rejects.toThrow();
+      }
     }
     expect(targetRequests).toBe(0);
-    // Requests without mobile proxy credentials retain normal redirect behavior.
+    // Requests without proxy credentials retain normal redirect behavior.
     setRuntimeExtraHeaders({});
     expect((await runtimeFetch(url)).ok).toBe(true);
     expect(targetRequests).toBe(1);

@@ -176,6 +176,7 @@ describe('runtime auth headers', () => {
     const previousFetch = globalThis.fetch;
     let seenUrl = '';
     let seenHeaders = new Headers();
+    let seenRedirect: RequestRedirect | undefined;
     try {
       clearRuntimeUrlAuthToken();
       setRuntimeBearerToken('runtime-token');
@@ -186,6 +187,7 @@ describe('runtime auth headers', () => {
       globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         seenUrl = String(input);
         seenHeaders = new Headers(init?.headers);
+        seenRedirect = init?.redirect;
         return new Response(JSON.stringify({ token: 'url-token', expiresAt: Date.now() + 60_000 }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
@@ -198,6 +200,7 @@ describe('runtime auth headers', () => {
       expect(seenUrl).toBe('https://runtime.example/auth/url-token');
       expect(seenHeaders.get('CF-Access-Client-Id')).toBe('client-id');
       expect(seenHeaders.get('Authorization')).toBe('Bearer runtime-token');
+      expect(seenRedirect).toBe('error');
     } finally {
       globalThis.fetch = previousFetch;
       clearRuntimeUrlAuthToken();
