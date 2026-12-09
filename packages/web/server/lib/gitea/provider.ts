@@ -5,11 +5,13 @@ import { classifyGiteaFailure, createGiteaClient } from './client.js';
 import { giteaDescriptor } from './descriptor.js';
 import { createGtCli } from './gt-cli.js';
 import { createGiteaResourceService } from './resources.js';
+import { readFailure, readReferencesAcross, readReferencesAcrossRequest } from './references-across.js';
 import { normalizeSshUrl, parseSshUrl } from '../source-control/ssh-url.js';
 import { isForgejoVersion, probeGiteaVersion, verifyGiteaToken } from './verify.js';
 import type { PatAccountAuthOptions } from '../source-control/pat-account-auth.js';
 import type { createSourceControlAuthStore } from '../source-control/auth-storage.js';
-import type { ProviderDescriptor, ProviderMutationContext, ProviderReadContext, ProviderSession } from '../source-control/provider-contract.js';
+import type { ProviderDescriptor, ProviderMutationContext, ProviderReadContext, ProviderSession, ReadContextRequest } from '../source-control/provider-contract.js';
+import type { SourceControlJson } from '@openchamber/sdk';
 import type { MutationRecord } from '../source-control/mutation-storage.js';
 import type { StandardMutationInput } from '../source-control/standard-mutations.js';
 import type { SourceControlMutationTarget } from '@openchamber/sdk';
@@ -341,6 +343,26 @@ export function createGiteaFamilyProvider(build: GiteaFamilyProviderOptions) {
       readChangeRequestFile: ({ session, directory, number, sourceRepo, remote, path, previousPath, status, binary, linked }: PatchRead & Pick<Parameters<Service['changeRequestFileContents']>[2], 'path' | 'previousPath' | 'status' | 'binary'>) => serviceFor(session)
         .changeRequestFileContents(directory, number, { project: projectSelector(sourceRepo), remote, path, previousPath, status, binary, linked }),
       liveSummaries: ({ session, refs, issueRefs }: { session: ProviderSession } & Parameters<Service['liveSummaries']>[0]) => serviceFor(session).liveSummaries({ refs, issueRefs }),
+      referencesAcross: ({ body, validateReadContext }: { body: SourceControlJson; validateReadContext(context: ReadContextRequest): Promise<ProviderReadContext | null> }) => {
+        const input = readReferencesAcrossRequest(body, descriptor.id);
+        if (!input) {
+          throw Object.assign(new Error('Invalid references request; at most 100 unique contexts are allowed'), { status: 400 });
+        }
+        return readReferencesAcross({
+          input,
+          providerId: descriptor.id,
+          validateReadContext,
+          resolveService: async (trusted) => serviceFor(await accounts.auth.resolveAccount({ instance: trusted.instance, accountId: trusted.accountId })),
+          onFolderFailure: async (cause, identity) => {
+            const failure = readFailure(cause);
+            if (failure.upstreamStatus !== 401 || failure.sourceControlAccountUnavailable) return;
+            const account = failure.sourceControlIdentity ?? identity;
+            await accounts.auth.invalidateAccount({
+              instance: account.instance, accountId: account.accountId, persisted: failure.sourceControlPersistedAccount !== false,
+            });
+          },
+        });
+      },
       readChangeRequestHead: async ({ session, directory, remote, number }: NumberedRead) => {
         const { request, headProject } = await serviceFor(session).findChangeRequest(directory, number, null, remote);
         const headSha = String(request.headSha || '').toLowerCase();
