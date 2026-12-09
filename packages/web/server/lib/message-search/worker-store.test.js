@@ -10,7 +10,7 @@ const fakeStores = () => {
       closed: false,
       counts: async () => ({ sessions: opened.length }),
       search: () => new Promise((resolve) => { release = () => resolve([]); }),
-      close: async () => { store.closed = true; },
+      close: async (options) => { store.closed = true; store.closeOptions = options; },
       finishSearch: () => release(),
     };
     opened.push(store);
@@ -20,7 +20,7 @@ const fakeStores = () => {
 };
 
 describe('the message search store that closes when idle', () => {
-  it('closes the worker after the idle time and opens it again for the next call', async () => {
+  it('closes the worker after the idle time, reclaiming space only then, and opens it again for the next call', async () => {
     vi.useFakeTimers();
     try {
       const { opened, open } = fakeStores();
@@ -28,10 +28,12 @@ describe('the message search store that closes when idle', () => {
       expect(opened).toHaveLength(1);
       await vi.advanceTimersByTimeAsync(1_000);
       expect(opened[0].closed).toBe(true);
+      expect(opened[0].closeOptions).toEqual({ reclaimSpace: true });
       expect(await store.counts()).toEqual({ sessions: 2 });
       expect(opened).toHaveLength(2);
       await store.close();
       expect(opened[1].closed).toBe(true);
+      expect(opened[1].closeOptions).toBeUndefined();
     } finally {
       vi.useRealTimers();
     }

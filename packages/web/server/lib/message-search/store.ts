@@ -179,6 +179,25 @@ function sessionIdAtOrAfter(value: SQLOutputValue | undefined, cursor: string) {
   return Number(value) >= Number(cursor);
 }
 
+const AUTO_VACUUM_INCREMENTAL = 2;
+const RECLAIM_MIN_FREE_PAGES = 1024;
+const RECLAIM_STEP_PAGES = 8192;
+const CONVERT_MIN_FREE_SHARE = 0.25;
+
+const pragmaNumber = (connection: SqliteConnection, name: string) => Number(connection.get(`PRAGMA ${name}`)?.[name] ?? 0);
+
+const reclaimFreePages = (connection: SqliteConnection) => {
+  const freePages = pragmaNumber(connection, 'freelist_count');
+  if (freePages < RECLAIM_MIN_FREE_PAGES) return;
+  if (pragmaNumber(connection, 'auto_vacuum') === AUTO_VACUUM_INCREMENTAL) {
+    connection.exec(`PRAGMA incremental_vacuum(${RECLAIM_STEP_PAGES})`);
+    return;
+  }
+  if (freePages < pragmaNumber(connection, 'page_count') * CONVERT_MIN_FREE_SHARE) return;
+  connection.exec('PRAGMA auto_vacuum = INCREMENTAL');
+  connection.exec('VACUUM');
+};
+
 export const openMessageSearchStore = (connection: SqliteConnection) => {
   const version = (() => {
     try {
@@ -187,6 +206,7 @@ export const openMessageSearchStore = (connection: SqliteConnection) => {
       return null;
     }
   })();
+  if (pragmaNumber(connection, 'page_count') === 0) connection.exec('PRAGMA auto_vacuum = INCREMENTAL');
   connection.exec('PRAGMA journal_mode = WAL');
   if (version === '3' || version === '4') {
     const hadReasoning = Number(connection.get("SELECT count(*) AS n FROM messages WHERE role = 'reasoning'")?.n ?? 0) > 0
@@ -205,6 +225,7 @@ export const openMessageSearchStore = (connection: SqliteConnection) => {
     const freelistAfter = Number(connection.get('PRAGMA freelist_count')?.freelist_count ?? 0);
     if (hadReasoning || freelistBefore > 0 || freelistAfter > 0) {
       try {
+        connection.exec('PRAGMA auto_vacuum = INCREMENTAL');
         connection.exec('VACUUM');
       } catch (error) {
         console.warn('[message-search] VACUUM skipped during schema 5 migration:', error instanceof Error ? error.message : error);
@@ -445,8 +466,15 @@ export const openMessageSearchStore = (connection: SqliteConnection) => {
       connection.run("INSERT INTO messages_fts(messages_fts) VALUES('optimize')");
     },
 
-    close: (options?: { skipMaintenance?: boolean }) => {
+    close: (options?: { skipMaintenance?: boolean; reclaimSpace?: boolean }) => {
       if (!options?.skipMaintenance) {
+        if (options?.reclaimSpace) {
+          try {
+            reclaimFreePages(connection);
+          } catch (error) {
+            console.warn('[message-search] space reclaim skipped on close:', error instanceof Error ? error.message : error);
+          }
+        }
         try {
           connection.exec('PRAGMA wal_checkpoint(TRUNCATE)');
           connection.exec('PRAGMA optimize');

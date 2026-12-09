@@ -252,7 +252,7 @@ export const createIdleClosingStore = async (
       if (active > 0 || !current) return;
       const store = current;
       current = null;
-      closing = store.then((opened) => opened.close()).catch(() => undefined);
+      closing = store.then((opened) => opened.close({ reclaimSpace: true })).catch(() => undefined);
     }, idleMs);
     timer.unref?.();
   };
