@@ -223,4 +223,18 @@ export const workStatusAccountsI18n = {
     'chat.workStatus.usageAccounts.stale': "Non aggiornato",
     'chat.workStatus.usageAccounts.sampledAt': "Ultima lettura riuscita: {time}",
   },
+  gl: {
+    "chat.workStatus.usageAccounts.toggle": "Amosar todas as contas",
+    "chat.workStatus.usageAccounts.loading": "Cargando o uso das contas…",
+    "chat.workStatus.usageAccounts.empty": "Non hai contas gardadas para estes provedores.",
+    "chat.workStatus.usageAccounts.expired": "A sesión caducou.",
+    "chat.workStatus.usageAccounts.reconnect": "Volver conectar en Provedores",
+    "chat.workStatus.usageAccounts.cooldown": "O provedor limitou as consultas. Téntao de novo despois de {time}.",
+    "chat.workStatus.usageAccounts.rateLimited": "O provedor limitou as consultas.",
+    "chat.workStatus.usageAccounts.unsupported": "Non se pode consultar o uso desta conta.",
+    "chat.workStatus.usageAccounts.missing": "Non hai credenciais gardadas para consultar o uso.",
+    "chat.workStatus.usageAccounts.refreshError": "Non se puideron actualizar os datos de uso.",
+    "chat.workStatus.usageAccounts.stale": "Desactualizado",
+    "chat.workStatus.usageAccounts.sampledAt": "Última consulta correcta: {time}",
+  },
 };

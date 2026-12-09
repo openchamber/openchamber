@@ -128,4 +128,12 @@ export const mobileAppSettingsI18n = {
     'settings.mobileApp.keepScreenAwake.option.working': 'Mentre lavora',
     'settings.mobileApp.keepScreenAwake.option.always': 'Sempre',
   },
+  gl: {
+    "settings.layout.general.mobileApp.title": "App móbil",
+    "settings.mobileApp.keepScreenAwake.label": "Manter a pantalla acesa",
+    "settings.mobileApp.keepScreenAwake.info": "Con \"Mentres traballa\", a pantalla segue acesa mentres se executa a sesión aberta ou un dos seus subaxentes. Só se aplica neste dispositivo.",
+    "settings.mobileApp.keepScreenAwake.option.off": "Desactivado",
+    "settings.mobileApp.keepScreenAwake.option.working": "Mentres traballa",
+    "settings.mobileApp.keepScreenAwake.option.always": "Sempre",
+  },
 } as const;

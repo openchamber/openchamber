@@ -64,4 +64,8 @@ export const enterpriseAgentPolicyI18n = {
     'settings.enterprise.managedBy': "Gestito da {organization}.",
     'settings.enterprise.managedByAdministrator': "Gestito dal tuo amministratore.",
   },
+  gl: {
+    "settings.enterprise.managedBy": "Xestionado por {organization}.",
+    "settings.enterprise.managedByAdministrator": "Xestionao o teu administrador.",
+  },
 };

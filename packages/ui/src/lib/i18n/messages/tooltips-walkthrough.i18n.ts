@@ -144,4 +144,13 @@ export const tooltipsWalkthroughI18n = {
     'contextTooltips.walkthrough.openChanges': 'Apri tutte le modifiche',
     'contextTooltips.walkthrough.checkAgain': 'Controlla di nuovo',
   },
+  gl: {
+    "contextTooltips.walkthrough.generate": "Explicar estes cambios paso a paso",
+    "contextTooltips.walkthrough.regenerate": "Xerar un percorrido novo",
+    "contextTooltips.walkthrough.stop": "Deter a xeración do percorrido",
+    "contextTooltips.walkthrough.generateRequested": "Xerar para este idioma e modelo",
+    "contextTooltips.walkthrough.regenerateStale": "Volver xerar para o código actual",
+    "contextTooltips.walkthrough.openChanges": "Abrir todos os cambios",
+    "contextTooltips.walkthrough.checkAgain": "Comprobar de novo",
+  },
 };

@@ -22,6 +22,7 @@ const titles: PullRequestNotificationTitles = {
   ar: { merged: 'تم دمج طلب السحب', closed: 'تم إغلاق طلب السحب', removed: 'لم يعد طلب السحب ينتظر الدمج', 'checks-failed': 'فشلت فحوصات طلب السحب' },
   he: { merged: 'בקשת המשיכה מוזגה', closed: 'בקשת המשיכה נסגרה', removed: 'בקשת המשיכה כבר לא ממתינה למיזוג', 'checks-failed': 'בדיקות בקשת המשיכה נכשלו' },
   it: { merged: 'Pull request unita', closed: 'Pull request chiusa', removed: 'La pull request non attende più il merge', 'checks-failed': 'Controlli della pull request non superati' },
+  gl: { merged: 'Pull request fusionada', closed: 'Pull request pechada', removed: 'A pull request xa non agarda a fusión', 'checks-failed': 'Fallaron as comprobacións da pull request' },
 };
 
 export const pullRequestNotificationTitle = (locale: string, event: PullRequestNotificationEvent) => (titles[locale] ?? titles.en)[event];

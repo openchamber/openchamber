@@ -284,6 +284,7 @@ export const dict = {
   'common.language.hebrew': 'עברית',
   'common.language.italian': 'איטלקית',
   'common.language.dutch': 'הולנדית',
+  'common.language.galician': 'גליסיאנית',
   'common.revealPath.finder': 'הצג ב-Finder',
   'common.revealPath.fileExplorer': 'פתח בסייר הקבצים',
   'common.revealPath.fileManager': 'פתח במנהל הקבצים',

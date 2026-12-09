@@ -208,4 +208,17 @@ export const mcpGridI18n = {
     'settings.mcp.grid.runtimeProvided': 'Fornito da OpenCode',
     'settings.mcp.page.back': 'Tutti i server',
   },
+  gl: {
+    "settings.mcp.grid.actionsAria": "Accións de {name}",
+    "settings.mcp.grid.searchPlaceholder": "Buscar servidores",
+    "settings.mcp.grid.addHint": "Orde local ou URL remoto",
+    "settings.mcp.grid.noMatches": "Ningún servidor coincide con «{query}».",
+    "settings.mcp.grid.empty": "Aínda non hai servidores MCP.",
+    "settings.mcp.grid.status.disabled": "Desactivado",
+    "settings.mcp.grid.status.pending": "Conectando",
+    "settings.mcp.grid.status.blockedByPolicy": "Bloqueado por política",
+    "settings.mcp.grid.scope.project": "Proxecto",
+    "settings.mcp.grid.runtimeProvided": "Proporcionado por OpenCode",
+    "settings.mcp.page.back": "Todos os servidores",
+  },
 } as const;

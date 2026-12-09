@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { changeReviewI18n } from './change-review.i18n';
 
-const locales = ['en', 'de', 'fr', 'nl', 'es', 'ja', 'pt-BR', 'uk', 'ko', 'pl', 'zh-CN', 'zh-TW', 'tr', 'ar', 'he', 'it'] as const;
+const locales = ['en', 'de', 'fr', 'nl', 'es', 'ja', 'pt-BR', 'uk', 'ko', 'pl', 'zh-CN', 'zh-TW', 'tr', 'ar', 'he', 'it', 'gl'] as const;
 
 // Words these languages use as is, so the translation is the English word.
 const sameAsEnglish = {
@@ -16,6 +16,7 @@ const sameAsEnglish = {
   'zh-TW': ['references.picker.preview.revision.kind.trivialRebase'],
   he: ['references.picker.preview.revision.kind.trivialRebase'],
   it: ['references.picker.preview.revision.label', 'references.picker.preview.revision.number', 'references.picker.preview.revision.kind.trivialRebase'],
+  gl: ['references.picker.preview.revision.label', 'references.picker.preview.revision.number', 'references.picker.preview.revision.kind.trivialRebase', 'gitView.change.push.hashtags'],
 } satisfies Partial<Record<(typeof locales)[number], readonly string[]>>;
 
 // Only placeholders, the same in every language.

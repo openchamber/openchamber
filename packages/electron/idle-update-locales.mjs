@@ -17,7 +17,8 @@ const titles = {
   "tr": "Güncellemeyi kur",
   "ar": "تثبيت التحديث",
   "he": "התקנת עדכון",
-  "it": "Installa aggiornamento"
+  "it": "Installa aggiornamento",
+  "gl": "Instalar a actualización"
 };
 
 const messages = (locale) => Object.hasOwn(updateIdleI18n, locale) ? updateIdleI18n[locale] : updateIdleI18n.en;

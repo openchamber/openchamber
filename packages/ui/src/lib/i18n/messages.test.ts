@@ -17,6 +17,7 @@ import { dict as trDict } from './messages/tr';
 import { dict as arDict } from './messages/ar';
 import { dict as heDict } from './messages/he';
 import { dict as itDict } from './messages/it';
+import { dict as glDict } from './messages/gl';
 
 const localeDictionaries = {
   en: enDict,
@@ -35,6 +36,7 @@ const localeDictionaries = {
   ar: arDict,
   he: heDict,
   it: itDict,
+  gl: glDict,
 } as const;
 
 describe('i18n dictionaries', () => {
@@ -189,6 +191,7 @@ describe('i18n dictionaries', () => {
       expect(dictionary['common.language.arabic']).toBeTruthy();
       expect(dictionary['common.language.hebrew']).toBeTruthy();
       expect(dictionary['common.language.italian']).toBeTruthy();
+      expect(dictionary['common.language.galician']).toBeTruthy();
     }
   });
 

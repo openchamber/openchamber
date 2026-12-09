@@ -396,6 +396,7 @@ export const dict: Record<I18nKey, string> = {
   'common.language.hebrew': 'ヘブライ語',
   'common.language.italian': 'イタリア語',
   'common.language.dutch': 'オランダ語',
+  'common.language.galician': 'ガリシア語',
   'common.revealPath.finder': 'Finderで表示',
   'common.revealPath.fileExplorer': 'エクスプローラーで開く',
   'common.revealPath.fileManager': 'ファイルマネージャーで開く',

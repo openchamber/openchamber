@@ -176,4 +176,15 @@ export const updateIdleI18n = {
     'settings.openchamber.about.field.autoUpdateDescription': "Scarica gli aggiornamenti in background e li installa quando esci.",
     'settings.openchamber.about.toast.autoUpdateNotSaved': "Impossibile salvare l'impostazione degli aggiornamenti automatici.",
   },
+  gl: {
+    "updateDialog.actions.installWhenIdle": "Instalar cando non haxa nada en marcha",
+    "updateDialog.actions.cancelIdleInstall": "Cancelar",
+    "updateDialog.idle.waiting": "Agardando a que non quede nada en marcha",
+    "updateDialog.idle.countingOne": "Instálase en {seconds} segundo",
+    "updateDialog.idle.counting": "Instálase en {seconds} segundos",
+    "updateDialog.idle.reason.install-failed": "A instalación non rematou. A descarga segue aquí.",
+    "settings.openchamber.about.field.autoUpdate": "Actualizacións automáticas",
+    "settings.openchamber.about.field.autoUpdateDescription": "Descarga as actualizacións en segundo plano e instálaas ao saír.",
+    "settings.openchamber.about.toast.autoUpdateNotSaved": "Non se puido gardar a configuración das actualizacións automáticas.",
+  },
 } as const;

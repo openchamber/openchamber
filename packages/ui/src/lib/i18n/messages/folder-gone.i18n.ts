@@ -159,4 +159,14 @@ export const folderGoneI18n = {
     'chat.folderMissing.textOnMachine': "La cartella {name} non esiste più su {machine}",
     'chat.folderMissing.moveToCheckout': "Sposta nel checkout principale",
   },
+  gl: {
+    "chat.container.readOnlyFolderMissingBannerOnMachine": "O cartafol {name} desta sesión xa non existe en {machine}, así que se abre en só lectura.",
+    "sessions.folderGone.mark": "O cartafol xa non existe",
+    "sessions.folderGone.markOnMachine": "O cartafol xa non existe en {machine}",
+    "sessions.folderGone.panelTitle": "O cartafol desta sesión xa non existe",
+    "sessions.folderGone.panelBody": "{name} eliminouse. A conversa segue sendo lexible; os ficheiros, Git, o terminal e as vistas previas precisan un cartafol.",
+    "sessions.folderGone.panelBodyOnMachine": "{name} eliminouse en {machine}. A conversa segue sendo lexible; os ficheiros, Git, o terminal e as vistas previas precisan un cartafol.",
+    "chat.folderMissing.textOnMachine": "O cartafol {name} xa non existe en {machine}",
+    "chat.folderMissing.moveToCheckout": "Mover ao checkout principal",
+  },
 };

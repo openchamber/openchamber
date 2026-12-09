@@ -112,4 +112,11 @@ export const projectKnowledgeSettingsI18n = {
     'settings.openchamber.tools.field.agentKnowledgeToolAria': "Strumento conoscenza del progetto",
     'settings.openchamber.tools.field.agentKnowledgeToolSummary': "Consenti agli agenti di leggere e aggiornare note, cose da fare e piani del progetto.",
   },
+  gl: {
+    "settings.extensions.capability.knowledge": "Ler os plans e as tarefas dos proxectos",
+    "settings.extensions.capability.knowledge.detail": "Consulta os plans e as tarefas no coñecemento de todos os proxectos que engadiches, incluídos os plans persoais, e abre un plan. As notas e a memoria dos axentes seguen sendo privadas. Non se pode modificar nada.",
+    "settings.openchamber.tools.field.agentKnowledgeTool": "Ferramenta de coñecemento do proxecto",
+    "settings.openchamber.tools.field.agentKnowledgeToolAria": "Ferramenta de coñecemento do proxecto",
+    "settings.openchamber.tools.field.agentKnowledgeToolSummary": "Os axentes len e actualizan as notas, tarefas e plans do proxecto.",
+  },
 };

@@ -319,6 +319,7 @@ export const dict = {
   'common.language.hebrew': 'İbranice',
   'common.language.italian': 'İtalyanca',
   'common.language.dutch': 'Felemenkçe',
+  'common.language.galician': 'Galiçyaca',
   'common.revealPath.finder': 'Finder\'da göster',
   'common.revealPath.fileExplorer': 'Dosya Gezgini\'nde aç',
   'common.revealPath.fileManager': 'Dosya Yöneticisi\'nde aç',

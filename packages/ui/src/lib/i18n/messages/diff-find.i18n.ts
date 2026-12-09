@@ -160,4 +160,14 @@ export const diffFindI18n = {
     'diffFind.searchingAria': 'Lettura dei file ancora in corso…',
     'diffFind.failedCount': 'File in cui la ricerca non è riuscita: {count}',
   },
+  gl: {
+    "diffFind.placeholder": "Buscar nos cambios",
+    "diffFind.nextAria": "Seguinte coincidencia",
+    "diffFind.previousAria": "Coincidencia anterior",
+    "diffFind.closeAria": "Pechar a busca",
+    "diffFind.noMatches": "Sen coincidencias",
+    "diffFind.countAria": "{current} de {total}",
+    "diffFind.searchingAria": "Aínda se están lendo ficheiros…",
+    "diffFind.failedCount": "Ficheiros nos que non se puido buscar: {count}",
+  },
 };

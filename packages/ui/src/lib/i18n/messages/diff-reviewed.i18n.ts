@@ -192,4 +192,16 @@ export const diffReviewedI18n = {
     'walkthrough.action.collapseAllSteps': "Comprimi tutti i passaggi",
     'walkthrough.action.expandAllSteps': "Espandi tutti i passaggi",
   },
+  gl: {
+    "diffView.reviewed.unreviewedOnly": "Só os ficheiros sen revisar",
+    "diffView.reviewed.allReviewed": "Todos os ficheiros están revisados",
+    "diffView.actions.markReviewed": "Marcar como revisado",
+    "diffView.actions.unmarkReviewed": "Quitar a marca de revisado",
+    "diffView.reviewed.label": "Revisado",
+    "diffView.reviewed.progress": "{reviewed}/{total} revisados",
+    "walkthrough.stop.collapseAria": "Contraer o paso: {title}",
+    "walkthrough.stop.expandAria": "Expandir o paso: {title}",
+    "walkthrough.action.collapseAllSteps": "Contraer todos os pasos",
+    "walkthrough.action.expandAllSteps": "Expandir todos os pasos",
+  },
 } as const;

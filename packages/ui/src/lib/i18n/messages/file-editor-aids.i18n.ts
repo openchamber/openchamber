@@ -176,4 +176,15 @@ export const fileEditorAidsI18n = {
     'filesView.toast.unknownEncodingSave': "Codifica del testo sconosciuta. Il file non è stato salvato.",
     'filesView.toast.encodingChanged': "La codifica del file è cambiata sul disco. Riaprilo.",
   },
+  gl: {
+    "filesView.editor.gitHunk.revert": "Reverter",
+    "filesView.editor.gitHunk.close": "Pechar",
+    "filesView.editor.jsonSyntaxError": "O JSON deixa de ser válido aquí",
+    "filesView.editor.importNotFound": "Non se atopou ningún ficheiro para {path}",
+    "filesView.editor.importLookupFailed": "Non se puido buscar {path}",
+    "filesView.editor.unknownEncoding": "Codificación de texto descoñecida: este ficheiro é de só lectura.",
+    "filesView.toast.unencodableCharacter": "A codificación {encoding} deste ficheiro non inclúe «{character}».",
+    "filesView.toast.unknownEncodingSave": "Codificación de texto descoñecida. Non se gardou o ficheiro.",
+    "filesView.toast.encodingChanged": "A codificación do ficheiro cambiou no disco. Volve abrilo.",
+  },
 } as const;

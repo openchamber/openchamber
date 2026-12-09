@@ -160,4 +160,14 @@ export const tooltipsPanelI18n = {
     'contextTooltips.panel.chooseWalkthroughModel': 'Scegli il modello per questo percorso guidato',
     'contextTooltips.panel.chooseEffort': 'Scegli lo sforzo di ragionamento',
   },
+  gl: {
+    "contextTooltips.panel.showFileTree": "Amosar a árbore de ficheiros",
+    "contextTooltips.panel.hideFileTree": "Ocultar a árbore de ficheiros",
+    "contextTooltips.panel.showFileEditor": "Amosar o editor de ficheiros",
+    "contextTooltips.panel.hideFileEditor": "Ocultar o editor de ficheiros",
+    "contextTooltips.panel.releaseSurface": "Deixar de controlar a superficie",
+    "contextTooltips.panel.reconnectSurface": "Volver conectar coa superficie",
+    "contextTooltips.panel.chooseWalkthroughModel": "Escoller o modelo deste percorrido",
+    "contextTooltips.panel.chooseEffort": "Escoller o esforzo de razoamento",
+  },
 };

@@ -224,4 +224,18 @@ export const thirdPartyIntegrationI18n = {
     'settings.integrations.thirdParty.toast.removed': '{name} rimosso',
     'settings.integrations.thirdParty.toast.actionFailed': "Impossibile aggiornare l'integrazione",
   },
+  gl: {
+    "settings.integrations.thirdParty.actions.install": "Instalar",
+    "settings.integrations.thirdParty.actions.update": "Actualizar",
+    "settings.integrations.thirdParty.actions.remove": "Quitar",
+    "settings.integrations.thirdParty.actions.docs": "Documentación",
+    "settings.integrations.thirdParty.status.notInstalled": "Non instalado",
+    "settings.integrations.thirdParty.status.installed": "Instalado",
+    "settings.integrations.thirdParty.status.installedVersion": "{version} instalado",
+    "settings.integrations.thirdParty.status.updateAvailable": "Actualización dispoñible: {version}",
+    "settings.integrations.thirdParty.toast.installed": "{name} instalado",
+    "settings.integrations.thirdParty.toast.updated": "{name} actualizado",
+    "settings.integrations.thirdParty.toast.removed": "{name} eliminado",
+    "settings.integrations.thirdParty.toast.actionFailed": "Non se puido actualizar a integración",
+  },
 } as const;

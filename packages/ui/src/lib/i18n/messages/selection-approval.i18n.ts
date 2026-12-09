@@ -80,4 +80,9 @@ export const selectionApprovalI18n = {
     'settings.openchamber.visual.field.selectionApprovalText': 'Testo di approvazione della selezione',
     'settings.openchamber.visual.field.selectionApprovalTextInfo': "Feedback personalizzato per la scorciatoia di approvazione sul testo selezionato dell'assistente. Lascia vuoto per usare il predefinito.",
   },
+  gl: {
+    "chat.textSelection.title.approveSelection": "Aprobar a selección",
+    "settings.openchamber.visual.field.selectionApprovalText": "Texto de aprobación da selección",
+    "settings.openchamber.visual.field.selectionApprovalTextInfo": "Resposta personalizada para o atallo de aprobación ao seleccionar texto do asistente. Déixao baleiro para usar o texto predeterminado.",
+  },
 };

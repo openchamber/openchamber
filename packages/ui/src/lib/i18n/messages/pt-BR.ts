@@ -406,6 +406,7 @@ export const dict: Record<I18nKey, string> = {
   "common.language.hebrew": "Hebraico",
   "common.language.italian": "Italiano",
   "common.language.dutch": "Holandês",
+  "common.language.galician": "Galego",
   "common.revealPath.finder": "Mostrar no Finder",
   "common.revealPath.fileExplorer": "Abrir no File Explorer",
   "common.revealPath.fileManager": "Abrir no gerenciador de arquivos",

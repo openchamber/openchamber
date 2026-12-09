@@ -192,4 +192,16 @@ export const pluginsGridI18n = {
     'settings.plugins.grid.scope.project': 'Progetto',
     'settings.plugins.page.back': 'Tutti i plugin',
   },
+  gl: {
+    "settings.plugins.grid.actionsAria": "Accións de {name}",
+    "settings.common.sidebar.searchPlaceholder": "Buscar",
+    "settings.common.sidebar.noMatches": "Nada coincide con «{query}».",
+    "settings.plugins.grid.description": "Plugins de OpenCode dende npm, rutas locais e ficheiros de plugin. Abre un para editalo. O interruptor dunha tarxeta pertence a OpenChamber e aplícase a todos os teus proxectos. A app de terminal de OpenCode e outros servidores de OpenCode seguen cargando o plugin.",
+    "settings.plugins.grid.searchPlaceholder": "Buscar plugins",
+    "settings.plugins.grid.addHint": "Paquete npm ou ruta local",
+    "settings.plugins.grid.noMatches": "Ningún plugin coincide con «{query}».",
+    "settings.plugins.grid.empty": "Aínda non hai plugins.",
+    "settings.plugins.grid.scope.project": "Proxecto",
+    "settings.plugins.page.back": "Todos os plugins",
+  },
 } as const;

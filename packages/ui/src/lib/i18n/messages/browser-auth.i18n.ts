@@ -112,4 +112,11 @@ export const browserAuthI18n = {
     'contextPanel.browser.auth.signIn': "Accedi",
     'contextPanel.browser.auth.retry': "Nome utente o password errati",
   },
+  gl: {
+    "contextPanel.browser.auth.title": "Iniciar sesión en {site}",
+    "contextPanel.browser.auth.username": "Nome de usuario",
+    "contextPanel.browser.auth.password": "Contrasinal",
+    "contextPanel.browser.auth.signIn": "Iniciar sesión",
+    "contextPanel.browser.auth.retry": "Nome de usuario ou contrasinal incorrectos",
+  },
 } as const;

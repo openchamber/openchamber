@@ -96,4 +96,10 @@ export const markdownOutlineI18n = {
     'filesView.preview.outline.noHeadings': 'Nessuna intestazione in questo documento',
     'filesView.preview.outline.noMatches': 'Nessuna intestazione corrispondente',
   },
+  gl: {
+    "filesView.preview.outline.label": "Índice",
+    "filesView.preview.outline.placeholder": "Ir á cabeceira…",
+    "filesView.preview.outline.noHeadings": "Non hai cabeceiras neste documento",
+    "filesView.preview.outline.noMatches": "Non hai cabeceiras coincidentes",
+  },
 };

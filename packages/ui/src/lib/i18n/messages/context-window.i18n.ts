@@ -192,4 +192,16 @@ export const contextWindowI18n = {
     'contextPanel.window.blocked': "Il browser ha bloccato la nuova finestra. Consenti i pop-up per questo sito e riprova.",
     'contextPanel.window.failed': "Impossibile aprire la finestra del pannello.",
   },
+  gl: {
+    "contextPanel.zone.dropCenter": "Centro",
+    "contextPanel.zone.moveCenter": "Mover o panel ao centro",
+    "contextPanel.window.open": "Abrir o panel na súa propia ventá",
+    "contextPanel.window.return": "Devolver o panel á ventá do chat",
+    "contextPanel.window.show": "Amosar a ventá do panel",
+    "contextPanel.window.returnHere": "Devolver o panel a esta ventá",
+    "contextPanel.window.title": "Panel",
+    "contextPanel.window.empty": "Abre algo dende a barra ou arrastra unha lapela aquí",
+    "contextPanel.window.blocked": "O navegador bloqueou a nova ventá. Permite as xanelas emerxentes para este sitio e téntao de novo.",
+    "contextPanel.window.failed": "Non se puido abrir a ventá do panel.",
+  },
 };

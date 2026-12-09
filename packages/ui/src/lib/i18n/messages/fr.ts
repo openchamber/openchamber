@@ -396,6 +396,7 @@ export const dict: LocaleDictionary = {
   'common.language.hebrew': 'Hébreu',
   'common.language.italian': 'Italien',
   'common.language.dutch': 'Néerlandais',
+  'common.language.galician': 'Galicien',
   'common.revealPath.finder': 'Révéler dans le Finder',
   'common.revealPath.fileExplorer': 'Ouvrir dans l\'explorateur de fichiers',
   'common.revealPath.fileManager': 'Ouvrir dans le gestionnaire de fichiers',

@@ -16,6 +16,9 @@ const SERVER_SERVICE_LOCALE_DICTIONARIES = {
   fr: {
     quitAndStop: 'Quitter et arrêter le serveur',
   },
+  gl: {
+    quitAndStop: 'Saír e deter o servidor',
+  },
   he: {
     quitAndStop: 'יציאה ועצירת השרת',
   },

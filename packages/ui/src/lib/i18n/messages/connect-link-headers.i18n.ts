@@ -176,4 +176,15 @@ export const connectLinkHeadersI18n = {
     'connectLink.headers.mobileUnsupported': "Questo link contiene intestazioni di richiesta, che l'app mobile non può ancora usare da un link. Aggiungi il server tramite il suo indirizzo e inserisci lì le intestazioni.",
     'connectLink.headers.computerUnsupported': "Questo link aggiunge un computer e contiene intestazioni di richiesta, che l'aggiunta di un computer non può ancora usare. Chiedi un link senza intestazioni, oppure aggiungi il server come istanza remota e inserisci lì le intestazioni.",
   },
+  gl: {
+    "connectLink.headers.confirmTitle": "Conectar con cabeceiras de solicitude?",
+    "connectLink.headers.confirmMessage": "Esta ligazón engade {origin} como instancia remota e envía estas cabeceiras con cada solicitude a ela:\n{headers}\n\nA ligazón contén credenciais: calquera que a teña pode usalas. Continúa só se confías neste servidor e recibiches a ligazón de alguén de confianza.",
+    "connectLink.headers.confirmAction": "Conectar",
+    "connectLink.headers.cancel": "Cancelar",
+    "connectLink.headers.error.invalid-headers": "Esta ligazón inclúe cabeceiras que OpenChamber non envía, como Host, Cookie, Origin ou Authorization, ou unha cabeceira mal formada. Pide unha ligazón nova.",
+    "connectLink.headers.error.insecure-origin": "Esta ligazón enviaría cabeceiras por http:// sen cifrar a un enderezo público, onde calquera no camiño pode lelas. Pide unha ligazón https://.",
+    "connectLink.headers.error.single-address": "Unha ligazón con cabeceiras debe apuntar exactamente a un enderezo de servidor. Pide unha ligazón cun só enderezo.",
+    "connectLink.headers.mobileUnsupported": "Esta ligazón inclúe cabeceiras de solicitude que a app móbil aínda non pode usar dende unha ligazón. Engade o servidor polo seu enderezo e introduce alí as cabeceiras.",
+    "connectLink.headers.computerUnsupported": "Esta ligazón engade un computador e inclúe cabeceiras de solicitude, que ao engadir un computador aínda non se poden usar. Pide unha ligazón sen cabeceiras, ou engade o servidor como instancia remota e introduce alí as cabeceiras.",
+  },
 };

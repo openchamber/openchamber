@@ -285,6 +285,7 @@ export const dict: Record<I18nKey, string> = {
   'common.language.hebrew': 'العبرية',
   'common.language.italian': 'الإيطالية',
   'common.language.dutch': 'الهولندية',
+  'common.language.galician': 'الجاليكية',
   'common.revealPath.finder': 'إظهار في Finder',
   'common.revealPath.fileExplorer': 'فتح في مستكشف الملفات',
   'common.revealPath.fileManager': 'فتح في مدير الملفات',

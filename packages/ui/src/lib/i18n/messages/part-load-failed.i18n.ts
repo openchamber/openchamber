@@ -80,4 +80,9 @@ export const partLoadFailedI18n = {
     'partLoadFailed.description': "Salva il tuo lavoro, poi ricarica.",
     'partLoadFailed.reload': "Ricarica",
   },
+  gl: {
+    "partLoadFailed.title": "Unha parte de OpenChamber non se cargou",
+    "partLoadFailed.description": "Garda o teu traballo e despois recarga.",
+    "partLoadFailed.reload": "Recargar",
+  },
 };

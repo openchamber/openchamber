@@ -112,4 +112,11 @@ export const questionsInChatI18n = {
     'settings.openchamber.visual.option.questionsPlacement.chat.label': 'Nella chat',
     'chat.formDock.showInChatAria': 'Mostra la domanda nella chat',
   },
+  gl: {
+    "settings.openchamber.visual.field.questionsPlacement": "Preguntas",
+    "settings.openchamber.visual.field.questionsPlacementInfo": "Onde aparece a pregunta dun axente: nunha xanela emerxente sobre a caixa de mensaxe ou como tarxeta no chat despois da mensaxe do axente. Aplícase a este dispositivo.",
+    "settings.openchamber.visual.option.questionsPlacement.popup.label": "Xanela emerxente",
+    "settings.openchamber.visual.option.questionsPlacement.chat.label": "No chat",
+    "chat.formDock.showInChatAria": "Amosar a pregunta no chat",
+  },
 } as const;

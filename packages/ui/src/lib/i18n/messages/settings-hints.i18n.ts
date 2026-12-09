@@ -180,4 +180,15 @@ export const settingsHintsI18n = {
     'settings.remoteInstances.clientAuth.addDevice.transport.lanNeedsDesktopAccess': "Imposta una password per l'interfaccia Desktop e consenti ad altri dispositivi sulla tua rete locale di aprire questa app.",
     'settings.remoteInstances.clientAuth.addDevice.transport.openNetworkSettings': 'Apri impostazioni di rete',
   },
+  gl: {
+    "chat.auto.toast.unavailable.title": "Auto non está dispoñible",
+    "chat.auto.toast.unavailable.description": "Ningún provedor de clasificación responde, así que o chat cambiou a outro modelo.",
+    "chat.auto.toast.unavailable.action": "Abrir os axustes",
+    "smallModel.toast.unavailable.action": "Abrir os axustes",
+    "settings.skills.catalog.add.toast.privateRepoNoIdentity": "Este repositorio é privado. Engade unha identidade de Git con acceso a el e volve escanear.",
+    "settings.skills.catalog.add.toast.setUpIdentity": "Configurar a identidade",
+    "settings.skills.catalog.shared.auth.identitiesHint": "Configura as identidades en Axustes → Git → Identidades.",
+    "settings.remoteInstances.clientAuth.addDevice.transport.lanNeedsDesktopAccess": "Define un contrasinal para a interface do escritorio e permite que outros dispositivos da túa rede local abran esta app.",
+    "settings.remoteInstances.clientAuth.addDevice.transport.openNetworkSettings": "Abrir os axustes de rede",
+  },
 } as const;

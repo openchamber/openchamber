@@ -41,6 +41,19 @@ describe('notification template locales', () => {
     expect(normalizeNotificationLocale('ko-KR')).toBe('ko');
   });
 
+  it('covers every interface language', async () => {
+    const { LOCALES } = await import('../../../../ui/src/lib/i18n/runtime.ts');
+    expect([...locales].sort()).toEqual([...LOCALES].sort());
+  });
+
+  it('sends Galician defaults for both Galician tags', () => {
+    expect(normalizeNotificationLocale('gl')).toBe('gl');
+    expect(normalizeNotificationLocale('gl-ES')).toBe('gl');
+    expect(defaultNotificationTemplates('gl-ES').completion)
+      .toEqual({ title: '{agent_name} está preparado', message: '{model_name} completou a tarefa' });
+    expect(notificationTexts('gl-ES')).toBe(NOTIFICATION_TEXT_BY_LOCALE.gl);
+  });
+
   it('falls back to English for a tag it does not know', () => {
     expect(normalizeNotificationLocale('')).toBe('en');
     expect(normalizeNotificationLocale(undefined)).toBe('en');
