@@ -106,6 +106,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'fileEditorWrapLines'
   | 'confirmFileTreeMove'
   | 'layoutAnimations'
+  | 'sidebarEdgePeekEnabled'
   | 'openLinksInBrowserPanel'
   | 'liveBrowserTabLimit'
   | 'agentBrowserSharesLogins'
@@ -347,6 +348,7 @@ export const createInitialUIState = (): Pick<UIStore,
   fileEditorWrapLines: true,
   confirmFileTreeMove: true,
   layoutAnimations: true,
+  sidebarEdgePeekEnabled: true,
   openLinksInBrowserPanel: false,
   liveBrowserTabLimit: LIVE_BROWSER_TABS_DEFAULT,
   agentBrowserSharesLogins: false,

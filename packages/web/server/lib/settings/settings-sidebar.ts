@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { JsonValue } from '../shared/json-values.js';
+import { isBoolean } from '../shared/object-guards.js';
 import type { SanitizedSettings, SettingsDocument } from './settings-helpers.js';
 
 const SIDEBAR_BUILTIN_SECTION_IDS = ['pages', 'chats', 'pinned', 'work', 'projects'];
@@ -104,4 +105,5 @@ export const sanitizeSidebarSettings = (candidate: SettingsDocument, result: San
   for (const key of ['sidebarPageOrder', 'sidebarHiddenPages'] as const) {
     if (Array.isArray(candidate[key])) result[key] = sidebarPageIds.parse(candidate[key]);
   }
+  if (isBoolean(candidate.sidebarEdgePeekEnabled)) result.sidebarEdgePeekEnabled = candidate.sidebarEdgePeekEnabled;
 };

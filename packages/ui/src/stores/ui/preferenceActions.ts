@@ -30,6 +30,7 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setFileEditorWrapLines'
   | 'setConfirmFileTreeMove'
   | 'setLayoutAnimations'
+  | 'setSidebarEdgePeekEnabled'
   | 'setOpenLinksInBrowserPanel'
   | 'setLiveBrowserTabLimit'
   | 'setAgentBrowserSharesLogins'
@@ -203,6 +204,10 @@ export const createPreferenceActions: UIStoreSlice<
 
   setLayoutAnimations: (value) => {
     set({ layoutAnimations: value });
+  },
+
+  setSidebarEdgePeekEnabled: (value) => {
+    set({ sidebarEdgePeekEnabled: value });
   },
 
   setOpenLinksInBrowserPanel: (value) => {

@@ -358,6 +358,7 @@ const uiStorePersistOptions = {
     fileEditorWrapLines: state.fileEditorWrapLines,
     confirmFileTreeMove: state.confirmFileTreeMove,
     layoutAnimations: state.layoutAnimations,
+    sidebarEdgePeekEnabled: state.sidebarEdgePeekEnabled,
     openLinksInBrowserPanel: state.openLinksInBrowserPanel,
     liveBrowserTabLimit: state.liveBrowserTabLimit,
     agentBrowserSharesLogins: state.agentBrowserSharesLogins,
