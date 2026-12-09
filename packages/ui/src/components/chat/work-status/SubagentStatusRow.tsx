@@ -69,7 +69,7 @@ export const SubagentStatusRow: React.FC<{
       expanded={expanded}
       className={row.detached ? 'opacity-50' : undefined}
       leading={(
-        <span className="flex size-[13px] shrink-0 items-center justify-center">
+        <span className="flex size-[0.8125rem] shrink-0 items-center justify-center">
           <Icon name={look.icon} className="size-3" style={look.color ? { color: look.color } : undefined} />
         </span>
       )}

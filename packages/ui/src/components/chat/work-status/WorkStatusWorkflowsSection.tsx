@@ -20,7 +20,7 @@ type Props = {
 const SECTION_ID = 'workflows';
 
 const StateGlyph: React.FC<{ icon: React.ComponentProps<typeof Icon>['name']; color?: string }> = ({ icon, color }) => (
-  <span className="flex size-[13px] shrink-0 items-center justify-center">
+  <span className="flex size-[0.8125rem] shrink-0 items-center justify-center">
     <Icon name={icon} className="size-3" style={color ? { color } : undefined} />
   </span>
 );

@@ -254,7 +254,7 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
     const actionsContainer = hasActions ? (
         <div
             className={cn(
-                'flex items-center justify-end gap-1.5 [&_button]:!h-[26px] [&_button]:!w-[26px] [&_svg]:!size-[13px]',
+                'flex items-center justify-end gap-1.5 [&_button]:!size-[1.625rem] [&_svg]:!size-[0.8125rem]',
                 alwaysShowActions
                     ? 'pointer-events-auto opacity-100'
                     : 'pointer-events-none opacity-0 transition-opacity duration-150 group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-hover/user-actions:pointer-events-auto group-hover/user-actions:opacity-100 group-hover/user-shell:pointer-events-auto group-hover/user-shell:opacity-100 has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100'

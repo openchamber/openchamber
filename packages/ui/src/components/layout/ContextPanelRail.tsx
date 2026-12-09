@@ -176,7 +176,7 @@ const ContextPanelRailItem = React.memo<RailItemProps>(({
             <GuestIcon
               icon={surface.icon}
               iconSrc={surface.iconSrc}
-              className="h-[17px] w-[17px]"
+              className="size-[1.0625rem]"
             />
             {showOrderNumber && orderNumber != null && orderNumber <= 10 ? (
               <span
@@ -584,7 +584,7 @@ export const ContextPanelRail: React.FC = () => {
               onClick={inContextWindow ? returnPanelToOwner : detachPanel.detach}
               className="oc-quiet-icon flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:text-foreground"
             >
-              <Icon name={inContextWindow ? 'picture-in-picture-2' : 'external-link'} className="h-[17px] w-[17px]" />
+              <Icon name={inContextWindow ? 'picture-in-picture-2' : 'external-link'} className="size-[1.0625rem]" />
             </button>
           </TooltipTrigger>
           <TooltipContent side={tooltipSide} sideOffset={8}>
@@ -600,7 +600,7 @@ export const ContextPanelRail: React.FC = () => {
             onClick={() => setIsSurfacesDialogOpen(true)}
             className="oc-quiet-icon flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:text-foreground"
           >
-            <Icon name="list-settings" className="h-[17px] w-[17px]" />
+            <Icon name="list-settings" className="size-[1.0625rem]" />
           </button>
         </TooltipTrigger>
         <TooltipContent side={tooltipSide} sideOffset={8}>
