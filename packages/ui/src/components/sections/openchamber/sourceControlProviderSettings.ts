@@ -1,22 +1,10 @@
 import type { I18nKey } from '@/lib/i18n';
 import type { SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
+import { isPrivateNetworkHost } from '@/lib/source-control/privateNetworkHost';
 
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]']);
 
-const PRIVATE_NAME_SUFFIXES = ['.local', '.lan', '.internal'];
-
 const bareHost = (value: string): string => value.trim().toLowerCase().replace(/\.$/, '');
-
-const isPrivateNetworkHost = (hostname: string): boolean => {
-  const ipv4 = hostname.split('.');
-  if (ipv4.length === 4 && ipv4.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)) {
-    const [a, b] = ipv4.map(Number);
-    return a === 10 || (a === 172 && b !== undefined && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
-  }
-  if (hostname.startsWith('[')) return /^\[(f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/.test(hostname);
-  if (/^[\d.]+$/.test(hostname)) return false;
-  return !hostname.includes('.') || PRIVATE_NAME_SUFFIXES.some((suffix) => hostname.endsWith(suffix));
-};
 
 const allowsPrivateHttp = (descriptor: SourceControlProviderDescriptor): boolean => (
   descriptor.instances.allowLoopbackHttp && !descriptor.extension

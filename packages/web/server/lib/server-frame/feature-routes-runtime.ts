@@ -779,7 +779,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
     networkOperations = createNetworkOperations({
       validateManagedSshCredential: managedSshInventory.assertAvailable,
       resolveSourceControlAccount,
-      sourceControlProviders: sourceControlProviders.descriptors,
+      sourceControlProviders: sourceControlProviders.descriptors, listConfirmedHttpOrigins: sourceControlProviders.confirmedHttpOrigins,
       bindClonedRepository: walkthroughBindingService.bindClonedRepository,
       validateGitTransportContext: walkthroughBindingService.validateGitTransportContext,
       validateGitAuxiliaryContext: walkthroughBindingService.validateGitAuxiliaryContext,

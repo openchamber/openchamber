@@ -1,4 +1,5 @@
 import { sourceControlProviderDescriptors } from './provider-descriptors.js';
+import { isInsecureHttpOrigin } from './origin-instance.js';
 import type { createSettingsRuntime } from '../settings/settings-runtime.js';
 import type { AccountEvents, ProviderDescriptor, ProviderId, ProviderImplementation, ProviderMutations } from './provider-contract.js';
 import type { BindingTransportAccount } from './binding-service-contracts.js';
@@ -182,6 +183,20 @@ export function createSourceControlProviders({
     list: () => descriptors.list(),
     describe: (id: ProviderId) => descriptors.get(id),
     implementation,
+    confirmedHttpOrigins: async () => {
+      const builtIns = descriptors.list().filter((descriptor) => descriptor.id !== 'github' && !extensions.has(descriptor.id) && loaders[descriptor.id]);
+      const origins = await Promise.all(builtIns.map(async (descriptor) => {
+        const takes = (origin: string) => {
+          try { return descriptor.instance.normalize(origin) === origin; } catch { return false; }
+        };
+        try {
+          return (await authStore.section(descriptor.id).listInstances()).filter((origin) => isInsecureHttpOrigin(origin) && takes(origin));
+        } catch {
+          return [];
+        }
+      }));
+      return [...new Set(origins.flat())];
+    },
     readTransportCredential: async ({ provider, instance, credentialId, credentialRevision }: TransportCredentialRequest & { provider: ProviderId }) => {
       const impl = await implementation(provider);
       if (!(impl?.transport?.readCredential instanceof Function)) return null;

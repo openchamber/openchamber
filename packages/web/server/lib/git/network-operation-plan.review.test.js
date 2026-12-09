@@ -168,6 +168,26 @@ describe('review refs on a change host', () => {
       expect(plans.internalPlan.rawEndpoint).toBe(endpoint);
     });
 
+    it('pushes over plain HTTP to a private-network origin only when the user allowed that exact origin', async () => {
+      const lan = 'http://192.168.1.20:3000/demo';
+      const plannerFor = (endpoint, confirmed) => makePlanner({
+        validateGitTransportContext: vi.fn(async () => loopbackAuthority(endpoint)),
+        listConfirmedHttpOrigins: async () => confirmed,
+      });
+      const plans = await plannerFor(lan, ['http://192.168.1.20:3000']).planNetworkOperation(loopbackInput(lan));
+      expect(plans.internalPlan.rawEndpoint).toBe(lan);
+      for (const [endpoint, confirmed] of [
+        [lan, []], // never allowed
+        [lan, ['http://192.168.1.20:3001']], // another port
+        [lan, ['https://192.168.1.20:3000']], // the HTTPS origin of the same server
+        ['http://192.168.1.21:3000/demo', ['http://192.168.1.20:3000']], // another host
+        ['http://93.184.216.34/demo', ['http://93.184.216.34']], // a public host, whatever the list says
+      ]) {
+        await expect(plannerFor(endpoint, confirmed).planNetworkOperation(loopbackInput(endpoint)))
+          .rejects.toMatchObject({ code: 'INVALID_GIT_NETWORK_OPERATION' });
+      }
+    });
+
     it('never sends plain HTTP to another host, nor where no provider allows loopback HTTP', async () => {
       const remoteHost = 'http://review.example.com/demo';
       await expect(makePlanner({ validateGitTransportContext: vi.fn(async () => loopbackAuthority(remoteHost)) })

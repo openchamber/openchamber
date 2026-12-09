@@ -1,4 +1,5 @@
 import { isProviderId, isProviderUserId, isProviderUsername } from './provider-id.js';
+import { isPrivateNetworkHost } from './private-network-host.js';
 import type { SourceControlRepositoryBinding, SourceControlRepositoryContext } from './binding-types.js';
 
 type StoredRemote = SourceControlRepositoryBinding['remotes'][number] extends infer Remote
@@ -51,10 +52,10 @@ const normalizedPresentationInstance = (value: { instance: string }) => {
   }
   try {
     const parsed = new URL(value.instance);
-    const loopback = isPresentationLoopbackHost(parsed.hostname);
+    const plainHttpHost = isPresentationLoopbackHost(parsed.hostname) || isPrivateNetworkHost(parsed.hostname);
     return parsed.origin === value.instance && !parsed.username && !parsed.password
       && ['', '/'].includes(parsed.pathname) && !parsed.search && !parsed.hash
-      && (parsed.protocol === 'https:' || parsed.protocol === 'http:' && loopback);
+      && (parsed.protocol === 'https:' || parsed.protocol === 'http:' && plainHttpHost);
   } catch { return false; }
 };
 const keys = (value: unknown, required: string[], optional: string[] = []): value is object => plain(value)

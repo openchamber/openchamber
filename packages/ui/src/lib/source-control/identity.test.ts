@@ -18,6 +18,7 @@ import {
   unavailableAccountReason,
   activeIdentityFor,
   remoteTraits,
+  accountReachesRemote,
   instanceHost,
   defaultSourceControlIdentities,
   gitRemoteOf,
@@ -369,6 +370,17 @@ describe('remoteTraits and instanceHost', () => {
     expect(remoteTraits('ssh://git@private.gitlab.example/team/repo.git')).toEqual({ host: 'private.gitlab.example', https: false, ssh: true, sshPort: 22 });
     expect(remoteTraits('ssh://git@private.gitlab.example:2222/team/repo.git')).toEqual({ host: 'private.gitlab.example', https: false, ssh: true, sshPort: 2222 });
     expect(remoteTraits('  ')).toEqual({ host: null, https: false, ssh: false });
+    expect(remoteTraits('http://192.168.1.20:3000/team/repo.git')).toEqual({ host: '192.168.1.20', https: false, ssh: false, httpOrigin: 'http://192.168.1.20:3000' });
+  });
+
+  test('offers an account for clone over HTTPS, or over plain HTTP only on its exact private origin', () => {
+    const lan = 'http://192.168.1.20:3000';
+    expect(accountReachesRemote(lan, 'http://192.168.1.20:3000/team/repo.git')).toBe(true);
+    expect(accountReachesRemote(lan, 'http://192.168.1.20:3001/team/repo.git')).toBe(false);
+    expect(accountReachesRemote(lan, 'http://192.168.1.21:3000/team/repo.git')).toBe(false);
+    expect(accountReachesRemote('https://gitea.example.com', 'http://gitea.example.com/team/repo.git')).toBe(false);
+    expect(accountReachesRemote('http://93.184.216.34', 'http://93.184.216.34/team/repo.git')).toBe(false);
+    expect(accountReachesRemote('https://gitea.example.com', 'https://gitea.example.com/team/repo.git')).toBe(true);
   });
 
   test('reads a provider instance whether stored bare or as a URL', () => {
