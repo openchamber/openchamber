@@ -1220,6 +1220,8 @@ export const settingsDict = {
   'settings.openchamber.sessionWork.field.autoDoneOff': 'Desativado',
   'settings.openchamber.sessionWork.field.autoDoneDays': '{count} dias',
   "settings.openchamber.sessionRetention.archivedTooltip": "Exclui sessões arquivadas cujo período de retenção terminou. Mantém as 5 sessões arquivadas mais recentemente, a sessão aberta, as sessões em execução e as fixadas. Uma sessão principal é mantida se sua exclusão também excluir uma sessão filha protegida. Com a limpeza automática ativada, dias em que o OpenChamber fica fechado ou sem uso não contam para o período.",
+  "settings.openchamber.sessionWork.field.doneHint": "Dica de «parece concluído»",
+  "settings.openchamber.sessionWork.field.doneHintInfo": "Depois de um turno, o Jev o lê e decide se o trabalho parece concluído. Se parecer, a linha mostra um visto cinza quando a sessão fica dez minutos em silêncio. Desative isto para manter o visto no estado normal.",
   "settings.openchamber.sessionRetention.tooltip": "Arquiva ou exclui sessões não arquivadas com base na última atividade. Mantém as 5 sessões mais recentes, a sessão aberta, as sessões em execução e as fixadas. As sessões do bloco 'Em andamento' também ficam, a menos que você as inclua. As sessões arquivadas são mantidas. Uma sessão principal é mantida se sua exclusão também excluir uma sessão filha protegida. Com a limpeza automática ativada, dias em que o OpenChamber fica fechado ou sem uso não contam para o período.",
   "settings.openchamber.sessionRetention.field.enableAutoCleanupAria": "Ativar limpeza automática",
   "settings.openchamber.sessionRetention.field.enableAutoCleanup": "Ativar limpeza automática",

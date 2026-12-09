@@ -4,8 +4,9 @@
 
 Keeps the sessions the user is working in in one block at the top of the
 sidebar until they mark them done. Sending a message puts a session in work;
-the user alone closes it. While a session is in work, Jev says after a turn
-whether the work looks done; Jev never decides what goes in. Independently of work, the
+the user alone closes it. While a session is in work and the done hint is on,
+Jev says after a turn whether the work looks done; Jev never decides what goes
+in. Independently of work, the
 same call says whether the turn handed over changes worth a look (the
 composer then offers an AI review or a walkthrough). The same turn-end Jev call tells session assist whether the
 Small Model is worth waking.
@@ -124,7 +125,10 @@ used for warning text.
   the user stayed quiet for 10 minutes after the turn; any new turn or message
   in that time cancels it, and when it lands it replaces the review offer.
   The wait lives in this process only: a server restart drops the pending
-  hint, and that turn gets none.
+  hint, and that turn gets none. The done hint setting
+  (`sessionDoneHintEnabled`) leaves the end-of-work question unasked and the
+  hint unwritten; a hint still pending when the setting turns off is dropped
+  before it writes.
 - A hint is current while its time `>= session.time.idle` (the assist's
   freshness rule). This runtime also deletes a hint it wrote when the next
   turn starts; the rule covers hints written by another process. It remembers

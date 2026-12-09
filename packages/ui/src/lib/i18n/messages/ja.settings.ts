@@ -1253,6 +1253,8 @@ export const settingsDict = {
   'settings.openchamber.sessionWork.field.autoDoneOff': 'オフ',
   'settings.openchamber.sessionWork.field.autoDoneDays': '{count}日',
   'settings.openchamber.sessionRetention.archivedTooltip': '保持期間を過ぎたアーカイブ済みのセッションを削除します。最後にアーカイブされた5件、開いているセッション、実行中のセッション、ピン留めしたセッションは保持されます。保護された子セッションまで削除される場合、親セッションは削除されません。自動クリーンアップがオンの間、OpenChamber を閉じている日や使っていない日は保持期間に数えません。',
+  'settings.openchamber.sessionWork.field.doneHint': '完了したようですヒント',
+  'settings.openchamber.sessionWork.field.doneHintInfo': 'ターンが終わると、Jev が内容を読み、作業が終わったように見えるかを判断します。そう判断されると、10分間操作がないときに行へ灰色のチェックが表示されます。これをオフにすると、チェックは通常の状態のままになります。',
   'settings.openchamber.sessionRetention.tooltip': '最終アクティビティに基づいて未アーカイブのセッションをアーカイブまたは削除します。最新5件、開いているセッション、実行中のセッション、ピン留めしたセッションは保持されます。「作業中」ブロックのセッションも、含める設定にしない限り保持されます。アーカイブ済みのセッションも保持されます。保護された子セッションまで削除される場合、親セッションは削除されません。自動クリーンアップがオンの間、OpenChamber を閉じている日や使っていない日は保持期間に数えません。',
   'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': '自動クリーンアップを有効化',
   'settings.openchamber.sessionRetention.field.enableAutoCleanup': '自動クリーンアップを有効化',

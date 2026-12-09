@@ -343,6 +343,7 @@ const uiStorePersistOptions = {
     sessionRecapEnabled: state.sessionRecapEnabled,
     sessionSuggestionEnabled: state.sessionSuggestionEnabled,
     sessionWorkEnabled: state.sessionWorkEnabled,
+    sessionDoneHintEnabled: state.sessionDoneHintEnabled,
     sessionReviewOfferEnabled: state.sessionReviewOfferEnabled,
     sessionGoalEnabled: state.sessionGoalEnabled,
     sessionGoalChecker: state.sessionGoalChecker,

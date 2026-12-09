@@ -1252,6 +1252,8 @@ export const settingsDict = {
   'settings.openchamber.sessionWork.field.autoDoneOff': 'متوقف',
   'settings.openchamber.sessionWork.field.autoDoneDays': '{count} أيام',
   'settings.openchamber.sessionRetention.archivedTooltip': 'يحذف الجلسات المؤرشفة المنتهية المدة. يحتفظ بآخر 5 جلسات مؤرشفة، والجلسة المفتوحة، والجلسات قيد التشغيل، والجلسات المثبّتة. يُحتفظ بالجلسة الأم إذا كان حذفها سيحذف أيضًا جلسة فرعية محمية. عند تشغيل التنظيف التلقائي، لا تُحتسب ضمن المدة الأيام التي يكون فيها OpenChamber مغلقًا أو دون استخدام.',
+  'settings.openchamber.sessionWork.field.doneHint': 'تلميح «يبدو منجزًا»',
+  'settings.openchamber.sessionWork.field.doneHintInfo': 'بعد كل دور، يقرأ Jev الدور ويقرر ما إذا كان العمل يبدو منتهيًا. إذا بدا كذلك، يظهر علامة اختيار رمادية في الصف بعد أن تبقى الجلسة هادئة عشر دقائق. أوقف هذا الخيار لإبقاء علامة الاختيار بحالتها العادية.',
   'settings.openchamber.sessionRetention.tooltip': 'يؤرشف الجلسات غير المؤرشفة أو يحذفها بناءً على آخر نشاط. يحتفظ بآخر 5 جلسات، والجلسة المفتوحة، والجلسات قيد التشغيل، والجلسات المثبّتة. تبقى أيضًا الجلسات في قسم «قيد العمل» ما لم تُضمّنها. تُحفظ الجلسات المؤرشفة. يُحتفظ بالجلسة الأم إذا كان حذفها سيحذف أيضًا جلسة فرعية محمية. عند تشغيل التنظيف التلقائي، لا تُحتسب ضمن المدة الأيام التي يكون فيها OpenChamber مغلقًا أو دون استخدام.',
   'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': 'تفعيل التنظيف التلقائي',
   'settings.openchamber.sessionRetention.field.enableAutoCleanup': 'تفعيل التنظيف التلقائي',

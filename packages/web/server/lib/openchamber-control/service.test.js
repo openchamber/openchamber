@@ -1097,6 +1097,21 @@ describe('OpenChamber control service', () => {
       expect(client.session.list).toHaveBeenCalledTimes(3);
     });
 
+    it('reports no done hint while the hint is turned off, even for one written before', async () => {
+      const { service, client } = createService({ ...withSettings({ sessionDoneHintEnabled: false }) });
+      client.session.list.mockResolvedValueOnce({ data: [
+        session('working', { metadata: open() }),
+        session('hinted', { metadata: open({ suggestDoneAt: 60 }) }),
+      ], cursor: {} });
+
+      const result = await service.execute('session.list', { inWork: true }, '/repo');
+
+      expect(result.sessions.map(({ id, inWork, doneSuggested }) => [id, inWork, doneSuggested])).toEqual([
+        ['working', true, false],
+        ['hinted', true, false],
+      ]);
+    });
+
     it('lists what choosing a session needs and leaves the rest of the record out', async () => {
       const { service, client } = createService();
       client.session.list.mockResolvedValue({ data: [{

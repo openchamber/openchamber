@@ -690,7 +690,8 @@ constructor retains its existing `Object.assign` behavior.
   (`sessionWorkEnabled`), every session carries `inWork` and
   `doneSuggested`, by the sidebar block's rule
   (`../session-work/membership.js`: top level, not archived, not a Chat,
-  `work.state` open; the hint while it is newer than `time.idle`). Filters:
+  `work.state` open; the hint while it is newer than `time.idle`, and never
+  while the done hint is off in `sessionDoneHintEnabled`). Filters:
   `inWork`, `busy` (in OpenCode's active map, so busy or waiting) and `query`
   (every word in the title, case-insensitive, matched here because OpenCode's
   `search` is SQLite `LIKE`, case-sensitive outside ASCII). `inWork` and

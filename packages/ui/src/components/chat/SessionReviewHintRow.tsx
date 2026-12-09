@@ -19,11 +19,12 @@ export const SessionReviewHintRow: React.FC<SessionReviewHintRowProps> = React.m
   const session = useSession(sessionId ?? '', directory);
   const status = useSessionStatus(sessionId ?? '', directory);
   const reviewOfferEnabled = useUIStore((state) => state.sessionReviewOfferEnabled);
+  const sessionDoneHintEnabled = useUIStore((state) => state.sessionDoneHintEnabled);
   const openContextSurface = useUIStore((state) => state.openContextSurface);
   const requestWalkthroughTarget = useWalkthroughStore((state) => state.requestTarget);
   const isIdle = !status || status.type === 'idle';
 
-  if (!sessionId || !directory || !reviewOfferEnabled || !isIdle || !isReviewSuggested(session)) return null;
+  if (!sessionId || !directory || !reviewOfferEnabled || !isIdle || !isReviewSuggested(session, sessionDoneHintEnabled)) return null;
 
   const handleWalkthrough = () => {
     requestWalkthroughTarget(directory, { source: { kind: 'working-tree', scope: 'all' } });
