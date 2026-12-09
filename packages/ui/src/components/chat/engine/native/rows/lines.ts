@@ -157,6 +157,34 @@ export class GroupLineView {
     }
 }
 
+export type GroupMoreInput = { hidden: number; open: boolean; onToggle: () => void };
+
+export class GroupMoreView {
+    readonly element: HTMLDivElement;
+    private readonly line: FoldLineView;
+    private readonly label: HTMLSpanElement;
+
+    constructor(input: GroupMoreInput, context: NativeContext) {
+        this.line = new FoldLineView(input.onToggle);
+        this.element = this.line.element;
+        this.label = el('span', 'min-w-0 truncate');
+        this.line.append(this.label);
+        this.update(input, context);
+    }
+
+    update(input: GroupMoreInput, context: NativeContext): void {
+        this.line.setOnToggle(input.onToggle);
+        this.line.sync({ icon: 'more', failed: false, open: input.open });
+        const { t } = context.i18n;
+        const text = input.open ? t('chat.activityGroup.showLess') : t('chat.activityGroup.showEarlier', { count: input.hidden });
+        if (this.label.textContent !== text) this.label.textContent = text;
+    }
+
+    dispose(): void {
+        this.line.dispose();
+    }
+}
+
 export type EarlierLinesInput = { count: number; open: boolean; onToggle: () => void };
 
 export class EarlierLinesView {

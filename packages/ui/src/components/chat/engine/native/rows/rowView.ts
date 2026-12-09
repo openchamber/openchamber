@@ -7,7 +7,8 @@ import type { NativeContext, NativeView } from '../types';
 import { createNativeAssistantMessage, type AssistantMessageInput } from '../assistant/assistantMessage';
 import { assistantRowInput } from '../assistant/assistantRowInput';
 import { createNativeUserMessage, type NativeUserMessage } from '../user/userMessage';
-import { EarlierLinesView, GroupLineView, TurnLineView } from './lines';
+import { groupAllKey } from '../../../lib/turns/timelineRows';
+import { EarlierLinesView, GroupLineView, GroupMoreView, TurnLineView } from './lines';
 import { TimelineNoticeView, isNoticeEntry } from './timelineNotice';
 import { TurnFoldView } from './turnFold';
 import { TurnItemView } from './turnItem';
@@ -41,6 +42,7 @@ type Content =
     | { kind: 'line'; view: TurnLineView }
     | { kind: 'group'; view: GroupLineView }
     | { kind: 'earlier'; view: EarlierLinesView }
+    | { kind: 'more'; view: GroupMoreView }
     | { kind: 'head'; view: TurnItemView }
     | { kind: 'assistant'; view: NativeView<AssistantMessageInput> }
     | { kind: 'user'; view: NativeUserMessage }
@@ -114,6 +116,12 @@ export class RowView {
             const input = { turn: entry.turn, parts: row.parts, open: row.open, onToggle: () => this.env.onToggleTurnActivity(row.key, { open: !row.open }) };
             if (this.content?.kind === 'group') this.content.view.update(input, this.context);
             else this.setContent({ kind: 'group', view: new GroupLineView(input, this.context) });
+            return;
+        }
+        if (row.kind === 'group-more') {
+            const input = { hidden: row.hidden, open: row.open, onToggle: () => this.env.onToggleTurnActivity(groupAllKey(row.groupKey), { open: !row.open }) };
+            if (this.content?.kind === 'more') this.content.view.update(input, this.context);
+            else this.setContent({ kind: 'more', view: new GroupMoreView(input, this.context) });
             return;
         }
         if (row.kind === 'earlier-lines') {

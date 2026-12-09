@@ -141,7 +141,8 @@ export const estimateTimelineRowSize = (row: TimelineRow, columnMetrics: RowSize
         case 'turn-fold':
         case 'turn-line':
         case 'earlier-lines':
-        case 'turn-group': height = metrics.lineHeight; break;
+        case 'turn-group':
+        case 'group-more': height = metrics.lineHeight; break;
         case 'turn-head': height = promptHeight(row.entry.turn.userMessage, metrics); break;
         case 'turn-message': {
             const message = messageRowHeight(row, metrics);

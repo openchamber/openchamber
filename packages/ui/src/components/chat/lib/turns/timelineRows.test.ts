@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { AssistantMessage, Part, TextPart, ToolPart } from '@/lib/opencode/model';
 import { answerChunkCuts } from './answerChunks';
 import { projectTurnRecords } from './projectTurnRecords';
-import { buildTimelineRows, type TimelineRowsOptions } from './timelineRows';
+import { buildTimelineRows, groupAllKey, type TimelineRowsOptions } from './timelineRows';
 import type { TimelineEntry } from './timelineEntries';
 import type { ChatMessageEntry } from './types';
 
@@ -94,9 +94,9 @@ describe('buildTimelineRows', () => {
 
     test('cuts a step that ran dozens of calls into rows of parts under its opened group, while it still runs', () => {
         const calls: Part[] = Array.from({ length: 30 }, (_, index) => ({ ...readPart, id: `read-${index}`, callID: `read-${index}` }));
-        const rows = buildTimelineRows([turnEntry([assistant('step', calls)])], { ...summary, working: true, expandedTurns: new Map([['group:read-0', true]]) }, []);
-        expect(rows.map((row) => row.key)).toEqual(['turn:user', 'group:read-0', 'step:step', 'step:step:read-24:0']);
-        expect(rows[2]?.kind === 'turn-message' && rows[2].slice).toEqual({ to: { partId: 'read-24', offset: 0 }, index: 0, count: 2 });
+        const rows = buildTimelineRows([turnEntry([assistant('step', calls)])], { ...summary, working: true, expandedTurns: new Map([['group:read-0', true], [groupAllKey('group:read-0'), true]]) }, []);
+        expect(rows.map((row) => row.key)).toEqual(['turn:user', 'group:read-0', 'more:group:read-0', 'step:step', 'step:step:read-24:0']);
+        expect(rows[3]?.kind === 'turn-message' && rows[3].slice).toEqual({ to: { partId: 'read-24', offset: 0 }, index: 0, count: 2 });
     });
 
     test('keeps an answer still being written in one row', () => {
