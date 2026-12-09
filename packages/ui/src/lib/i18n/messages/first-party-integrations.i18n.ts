@@ -1378,6 +1378,7 @@ export const firstPartyIntegrationsI18n = {
     'settings.integrations.tracker.toast.usernameRequired': "Inserisci prima il nome utente.",
     'settings.integrations.tracker.toast.usernameInvalid': "{provider} non può accedere con questo nome utente. Usa lettere latine, cifre e punteggiatura diversa da \":\".",
     'settings.integrations.tracker.toast.instanceRequired': "Inserisci prima l'indirizzo del server.",
+    'settings.integrations.tracker.toast.instanceInvalid': "Inserisci l'indirizzo del server come origine https, ad esempio https://example.org.",
     'settings.integrations.tracker.toast.instanceMismatch': "Gli account collegati risiedono su un altro server. Scollegali prima.",
     'settings.integrations.tracker.toast.unsupportedInstance': "Quel server non è uno con cui {provider} può funzionare.",
     'settings.integrations.tracker.toast.clientRequired': "Inserisci prima il client ID.",
