@@ -1,4 +1,5 @@
 import React from 'react';
+import { isChatActionUnavailable, useChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import { useBlockDelivery } from './useBlockDelivery';
 import { useReplyDraftPersistence, type ReplyDraftStorage } from '@/hooks/useReplyDraftPersistence';
 import { z } from 'zod';
@@ -1123,6 +1124,7 @@ function Details({ props }: NodeProps) {
 function Button({ props }: NodeProps) {
   const value = useBlockProps(blockProps.Button, props);
   const form = React.useContext(FormContext);
+  const offline = useChatActionUnavailable();
   const cardTitle = React.useContext(CardTitleContext);
   if (!value) return null;
   const decision = form.folds ? decisionOf(form.titles, cardTitle, value.value) : value.value ?? '';
@@ -1134,7 +1136,7 @@ function Button({ props }: NodeProps) {
       variant={chosen || recommended ? 'default' : 'outline'}
       className="w-fit"
       aria-pressed={chosen}
-      disabled={form.disabled}
+      disabled={form.disabled || (offline && !form.folds)}
       onClick={() => form.press(value.label, form.folds ? decision : value.value)}
     >
       {chosen && <Icon name="check" className="size-3.5" />}
@@ -1258,7 +1260,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
   const [chosen, setChosen] = React.useState<Chosen>(() => initialDraft ? new Map(initialDraft.chosen) : chosenFrom(host));
   const [notes, setNotes] = React.useState<Notes>(() => initialDraft ? new Map(initialDraft.notes) : notesFrom(host));
   const [fieldNotes, setFieldNotes] = React.useState<Notes>(() => initialDraft ? new Map(initialDraft.fieldNotes) : fieldNotesFrom(host));
-  const { sending, sent, setSent, failed, delivering, deliver } = useBlockDelivery(host.answered !== null, draft?.save);
+  const { sending, sent, setSent, failed, delivering, deliver, offline } = useBlockDelivery(host.answered !== null, draft?.save);
   const pageNote = (answer: UiBlockHost['answered']) => (answer && 'note' in answer ? answer.note ?? '' : '');
   const [note, setNote] = React.useState(() => initialDraft?.note ?? pageNote(host.answered));
   const [noteOpen, setNoteOpen] = React.useState(note !== '');
@@ -1319,13 +1321,14 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
     return answer;
   }, [decisions, answerValues, answerNotes, notes, frameName, trimmedNote]);
   const sendReply = React.useCallback((choices: Chosen) => {
-    if (host.kind !== 'reply' || !host.submit) return;
+    if (isChatActionUnavailable() || host.kind !== 'reply' || !host.submit) return;
     const { submit } = host;
     const answer = replyAnswer(choices);
     void deliver(() => submit(answer, describeUiBlockReplyAnswer(fields, answer)));
   }, [host, replyAnswer, fields, deliver]);
 
   const answerFromFrame = React.useCallback(async (name: string, text: string) => {
+    if (isChatActionUnavailable()) throw new Error(t('connection.unavailable.reconnectToSubmit'));
     if (disabled || delivering.current || !host.submit) throw new Error('This block cannot take an answer now.');
     const send = async () => {
       if (host.kind === 'reply') {
@@ -1342,7 +1345,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
     if (!await deliver(send)) throw new Error('The answer did not reach the agent.');
   }, [chosen, deliver, delivering, disabled, fields, host, pageData, replyAnswer, t, trimmedNote]);
   const sendPage = React.useCallback((button: string | undefined, value: string | undefined) => {
-    if (disabled || host.kind !== 'page' || !host.submit) return;
+    if (disabled || isChatActionUnavailable() || host.kind !== 'page' || !host.submit) return;
     const { submit } = host;
     const data = pageData(button, value);
     if (button !== undefined) setChosen(new Map([[value ?? '', button]]));
@@ -1413,7 +1416,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
     setNoteOpened(true);
   }} /> : null;
   const noteOnly = host.kind === 'page' && decisions.length > 0 && !frameName && noteOpen && !disabled
-    ? <NoteOnlyButton note={note} onAnswer={() => sendPage(undefined, undefined)} />
+    ? <NoteOnlyButton note={note} disabled={offline} onAnswer={() => sendPage(undefined, undefined)} />
     : null;
   const slot = slotPlace && noteElement ? { ...slotPlace, element: noteElement, trailing: noteOnly } : null;
   const canSendChosen = host.kind === 'reply' && !sent && chosen.size > 0;
@@ -1438,6 +1441,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
   if (parsed.kind === 'empty') return null;
   return (
     <div ref={blockRef} data-oc-ui-block="" className="oc-ui-block my-3">
+      {offline && !disabled ? <p className="typography-meta text-muted-foreground">{t('connection.unavailable.reconnectToSubmit')}</p> : null}
       <BlockErrorBoundary source={source} fallback={fallback} onFailed={onNotDrawn}>
         <FormContext.Provider value={form}>
           <SlotContext.Provider value={slot}>
@@ -1457,18 +1461,14 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
               <Button props={sendBelow} />
             </FormContext.Provider>
           ) : null}
-          {actions ? <fieldset disabled={disabled} className="contents">{actions}</fieldset> : null}
+          {actions ? <fieldset disabled={disabled || offline} className="contents">{actions}</fieldset> : null}
         </div>
       ) : null}
-      {replyForm && !sent ? (
-        <div className="mt-2">
-          <UiButton type="button" className="w-fit" disabled={disabled || (!hasValue && !(frameName && trimmedNote))} onClick={() => sendReply(chosen)}>
-            {t('chat.uiBlock.send')}
-          </UiButton>
-        </div>
-      ) : null}
+      {replyForm && !sent ? <div className="mt-2">
+        <UiButton type="button" className="w-fit" disabled={disabled || offline || (!hasValue && !(frameName && trimmedNote))} onClick={() => sendReply(chosen)}>{t('chat.uiBlock.send')}</UiButton>
+      </div> : null}
       {host.kind === 'reply' && frameName && trimmedNote && !sent && !replyForm ? (
-        <div className="mt-2"><UiButton type="button" className="w-fit" disabled={disabled} onClick={() => sendReply(chosen)}>{t('chat.uiBlock.send')}</UiButton></div>
+        <div className="mt-2"><UiButton type="button" className="w-fit" disabled={disabled || offline} onClick={() => sendReply(chosen)}>{t('chat.uiBlock.send')}</UiButton></div>
       ) : null}
       {replyForm || ((decisions.length > 0 || frameName) && host.kind === 'reply' && (host.submit || sent)) ? (
         <div className="mt-1 flex min-h-6 items-center gap-2 typography-meta text-muted-foreground" aria-live="polite" data-export-ignore>
@@ -1478,7 +1478,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
                 ? <span>{t('chat.uiBlock.chosenCount', { count: chosen.size, total: decisions.length })}</span>
                 : null}
           {canSendChosen ? (
-            <UiButton type="button" variant="ghost" size="xs" className="text-foreground/80 hover:bg-transparent hover:text-foreground" disabled={disabled} onClick={() => sendReply(chosen)}>
+            <UiButton type="button" variant="ghost" size="xs" className="text-foreground/80 hover:bg-transparent hover:text-foreground" disabled={disabled || offline} onClick={() => sendReply(chosen)}>
               {t('chat.uiBlock.sendChosen')}
             </UiButton>
           ) : null}

@@ -52,7 +52,9 @@ import { readTabletLayout, useOrientation, useTabletLayout } from '@/lib/device'
 import { useHardwareKeyboard } from '@/lib/hardwareKeyboard';
 import { useI18n } from '@/lib/i18n';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
-import { getRuntimeApiBaseUrl, subscribeRuntimeEndpointChanged, switchRuntimeEndpoint, MOBILE_DISCONNECTED_RUNTIME_KEY } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeApiBaseUrl, subscribeRuntimeEndpointChanged, switchRuntimeEndpoint, MOBILE_DISCONNECTED_RUNTIME_KEY } from '@/lib/runtime-switch';
+import { ServerUnavailableScreen } from '@/components/connection/ServerUnavailableScreen';
+import { hasReachedCurrentServer, useReachedCurrentServer } from '@/components/connection/connectionRecovery';
 import { subscribeActiveRelayTunnelStatus } from '@/lib/relay/runtime-tunnel';
 import { isRelayLimitReached } from '@/lib/relay/tunnel-client';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
@@ -99,7 +101,7 @@ import { phoneGuestPanelModes } from '@/lib/guests/phone';
 import { useGuestsStore } from '@/lib/guests/store';
 import { isPluginContextPanelMode, pluginModeFromId } from '@/lib/surfaces/modes';
 import { MobileAppScope, type MobileAppActions } from './MobileAppScope';
-import { autoConnectLastInstance, getAutoConnectTargetLabel, logMobileConnectEvent, reprobeActiveConnection, suppressAutoConnectUntilManualConnect, type AutoConnectOutcome } from './mobileConnections';
+import { autoConnectLastInstance, getAutoConnectTargetLabel, logMobileConnectEvent, reprobeActiveConnection, resumeMobileConnection, suppressAutoConnectUntilManualConnect, type AutoConnectOutcome } from './mobileConnections';
 import { isCapacitorMobileApp, useAndroidParentSessionBack, useMobileBackHandlers, useMobileWebBackButton, useNativeMobileChrome, useNativeMobileLifecycle } from './mobileNativeChrome';
 import { reconnectAppForTransportSwitch, resetAppForRuntimeEndpointChange } from './runtimeEndpointReset';
 import { useAppFontEffects } from './useAppFontEffects';
@@ -804,13 +806,14 @@ const MobileShell: React.FC<{
   );
 };
 
-function MobileAppContent({ apis }: MobileAppProps) {
+function MobileAppContent({ apis, hasRuntimeEndpoint }: MobileAppProps & { hasRuntimeEndpoint: boolean }) {
   const isolatedSpacesEnabled = useUIStore((state) => state.isolatedSpacesEnabled);
   const { t } = useI18n();
   const initializeApp = useConfigStore((state) => state.initializeApp);
   const isInitialized = useConfigStore((state) => state.isInitialized);
   const isConnected = useConfigStore((state) => state.isConnected);
   const connectionPhase = useConfigStore((state) => state.connectionPhase);
+  const reachedCurrentServer = useReachedCurrentServer();
   const providersCount = useConfigStore((state) => state.providers.length);
   const agentsCount = useConfigStore((state) => state.agents.length);
   const loadProviders = useConfigStore((state) => state.loadProviders);
@@ -839,91 +842,38 @@ function MobileAppContent({ apis }: MobileAppProps) {
   const lastNativeResumeSyncEventAtRef = React.useRef(0);
   const nativeResumeValidationSeqRef = React.useRef(0);
 
-  const handleNativeResume = React.useCallback(() => {
-    const apiBaseUrl = getRuntimeApiBaseUrl();
-    const validationSeq = nativeResumeValidationSeqRef.current + 1;
-    nativeResumeValidationSeqRef.current = validationSeq;
-
-    if (!apiBaseUrl) {
+  const handleNativeResume = React.useCallback(async () => {
+    const validationSeq = ++nativeResumeValidationSeqRef.current;
+    if (!getRuntimeApiBaseUrl()) {
       logMobileConnectEvent('resume:auto-connect', {});
       void autoConnectLastInstance();
       return;
     }
     logMobileConnectEvent('resume:reprobe', {});
-
-    const refreshInPlace = () => {
+    const warm = hasReachedCurrentServer();
+    const isCurrentRuntime = captureRuntimeInstance();
+    const stillCurrent = () => nativeResumeValidationSeqRef.current === validationSeq && isCurrentRuntime();
+    const now = Date.now();
+    if (now - lastNativeResumeSyncEventAtRef.current >= NATIVE_RESUME_SYNC_EVENT_THROTTLE_MS) {
+      lastNativeResumeSyncEventAtRef.current = now;
+      window.dispatchEvent(new Event('openchamber:system-resume'));
+    }
+    const outcome = await resumeMobileConnection(warm, stillCurrent);
+    if (outcome === 'switched' || outcome === 'retained' || outcome === 'superseded' || !stillCurrent()) return;
+    if (outcome === 'unchanged') {
       void initializeApp();
       void refreshSourceControlProviders(apis.sourceControl);
       void refreshSourceControlAuth(apis.sourceControl, { force: true });
       void refreshTrackers(apis.trackers);
       if (providersCount === 0) void loadProviders({ source: 'mobileApp:nativeResume' });
       if (agentsCount === 0) void loadAgents({ source: 'mobileApp:nativeResume' });
-    };
-    const disconnect = (reason: string) => {
-      logMobileConnectEvent('resume:disconnect', { reason });
+    } else if (outcome !== 'unreachable' || !hasReachedCurrentServer()) {
+      if (outcome === 'needs-login' || outcome === 'relay-limit') {
+        setAutoConnectNotice({ kind: outcome === 'needs-login' ? 'auth-expired' : outcome, label: getAutoConnectTargetLabel() ?? '' });
+      }
+      logMobileConnectEvent('resume:disconnect', { reason: outcome });
       switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null, runtimeKey: MOBILE_DISCONNECTED_RUNTIME_KEY });
       setConnectionEpoch((value) => value + 1);
-    };
-
-    void reprobeActiveConnection().then((outcome) => {
-      if (nativeResumeValidationSeqRef.current !== validationSeq) return;
-      if (outcome === 'no-connection') {
-        disconnect('no-connection');
-        return;
-      }
-      if (outcome === 'needs-login') {
-        setAutoConnectNotice({ kind: 'auth-expired', label: getAutoConnectTargetLabel() ?? '' });
-        disconnect('needs-login');
-        return;
-      }
-      if (outcome === 'relay-limit') {
-        setAutoConnectNotice({ kind: 'relay-limit', label: getAutoConnectTargetLabel() ?? '' });
-        disconnect('relay-limit');
-        return;
-      }
-      if (outcome === 'unreachable') {
-        const retryDelaysMs = [4000, 10000];
-        const retryAt = (attempt: number) => {
-          window.setTimeout(() => {
-            if (nativeResumeValidationSeqRef.current !== validationSeq) return;
-            const lastAttempt = attempt === retryDelaysMs.length - 1;
-            void reprobeActiveConnection({ fast: !lastAttempt }).then((retry) => {
-              if (nativeResumeValidationSeqRef.current !== validationSeq) return;
-              if (retry === 'switched') return;
-              if (retry === 'unchanged') {
-                refreshInPlace();
-                return;
-              }
-              if (retry === 'needs-login') {
-                setAutoConnectNotice({ kind: 'auth-expired', label: getAutoConnectTargetLabel() ?? '' });
-                disconnect('retry-needs-login');
-                return;
-              }
-              if (retry === 'relay-limit') {
-                setAutoConnectNotice({ kind: 'relay-limit', label: getAutoConnectTargetLabel() ?? '' });
-                disconnect('retry-relay-limit');
-                return;
-              }
-              if (!lastAttempt) {
-                retryAt(attempt + 1);
-                return;
-              }
-              disconnect(`retry-${retry}`);
-            });
-          }, retryDelaysMs[attempt]);
-        };
-        retryAt(0);
-        return;
-      }
-      if (outcome === 'switched') return;
-
-      refreshInPlace();
-    });
-
-    const now = Date.now();
-    if (now - lastNativeResumeSyncEventAtRef.current >= NATIVE_RESUME_SYNC_EVENT_THROTTLE_MS) {
-      lastNativeResumeSyncEventAtRef.current = now;
-      window.dispatchEvent(new Event('openchamber:system-resume'));
     }
   }, [agentsCount, apis.sourceControl, apis.trackers, initializeApp, loadAgents, loadProviders, providersCount, refreshSourceControlAuth, refreshSourceControlProviders]);
 
@@ -1147,22 +1097,22 @@ function MobileAppContent({ apis }: MobileAppProps) {
   const fontsReady = useFontsReady();
   usePwaInstallPrompt(fontsReady && isInitialized && isConnected && activeSurface !== 'settings');
 
-  const isReconnecting = !isConnected && connectionPhase === 'reconnecting';
+  const isReconnecting = !isConnected && (isNativeMobileApp ? reachedCurrentServer : connectionPhase === 'reconnecting');
 
   if (!fontsReady) {
     return (
       <main className="flex min-h-dvh items-center justify-center bg-[var(--splash-background,var(--surface-background))] text-foreground">
+        {isNativeMobileApp && hasRuntimeEndpoint ? <ServerUnavailableScreen apis={apis} /> : null}
         <OpenChamberLogo width={120} height={120} isAnimated variant="splash" />
       </main>
     );
   }
 
-  const hasRuntimeEndpoint = Boolean(getRuntimeApiBaseUrl());
-
   if (isNativeMobileApp && (!hasRuntimeEndpoint || (!isConnected && !isReconnecting))) {
     if (hasRuntimeEndpoint) {
       return (
         <main className="flex min-h-dvh items-center justify-center bg-[var(--splash-background,var(--surface-background))] px-6 text-center text-foreground">
+          <ServerUnavailableScreen apis={apis} />
           <div className="flex max-w-sm flex-col items-center gap-4">
             <OpenChamberLogo width={120} height={120} isAnimated={!showConnectionRecovery} variant="splash" />
             {showConnectionRecovery ? (
@@ -1230,6 +1180,7 @@ function MobileAppContent({ apis }: MobileAppProps) {
         <RuntimeAPIProvider apis={apis}>
           <TooltipProvider delayDuration={300} skipDelayDuration={150}>
             <div className="h-full bg-background text-foreground">
+              {isNativeMobileApp ? <ServerUnavailableScreen apis={apis} reprobe={handleNativeResume} /> : null}
               <AppStartupOverlay ready={!isNativeMobileApp || !lastSessionRestorePending} animated />
               <SyncAppEffects backgroundWorkEnabled={isInitialized} />
               <OpenCodeUpdateToast />
@@ -1261,9 +1212,10 @@ export function MobileApp(props: MobileAppProps) {
     getRuntimeApiBaseUrl,
     getRuntimeApiBaseUrl,
   );
+  const hasRuntimeEndpoint = Boolean(endpoint);
   return (
-    <OpenCodeCompatibilityGate enabled={!isCapacitorMobileApp() || Boolean(endpoint)}>
-      <MobileAppContent {...props} />
+    <OpenCodeCompatibilityGate enabled={!isCapacitorMobileApp() || hasRuntimeEndpoint}>
+      <MobileAppContent {...props} hasRuntimeEndpoint={hasRuntimeEndpoint} />
     </OpenCodeCompatibilityGate>
   );
 }

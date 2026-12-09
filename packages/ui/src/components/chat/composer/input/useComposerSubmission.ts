@@ -1,4 +1,5 @@
 import React from 'react';
+import { isChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import type { useI18n } from '@/lib/i18n';
 import type { useComposerSessionScope } from './useComposerSessionScope';
 import type { useComposerSessionLifecycle } from './useComposerSessionLifecycle';
@@ -167,14 +168,14 @@ export function useComposerSubmission({
 
     const getSubmitErrorMessage = createComposerSubmitErrorMessage(t);
     const handleSubmit = async (options?: SubmitOptions) => {
-        if (isMobileCommentOpen()) return;
+        if (isChatActionUnavailable() || isMobileCommentOpen()) return;
         if (newSessionDraftOpen && newSessionDraft.target !== 'chat' && unavailableMachineOf(useNodesStore.getState().nodes, useNodesStore.getState().loaded, newSessionDraft.directoryOverride, '') !== null) return;
         if (options?.startedInDraft !== undefined && options.startedInDraft !== draftKey) return;
         if (largeTextPasteOffer && !options?.queuedOnly) return;
         const pendingQueueItem = options?.pendingQueueItem;
         const resumed = { ...options, startedInDraft: draftKey };
         const attachmentsWerePending = await waitForPendingAttachments();
-        if (pendingQueueItem && !pendingQueueItem.isCurrent()) return;
+        if (isChatActionUnavailable() || (pendingQueueItem && !pendingQueueItem.isCurrent())) return;
         if (attachmentsWerePending) {
             void handleSubmitRef.current(resumed);
             return;
@@ -360,6 +361,7 @@ export function useComposerSubmission({
         }
 
         let deferredQuestions: readonly FormRequest[] = [];
+        if (isChatActionUnavailable()) return;
         if (currentSessionId && !queuedOnly && !isBtwActive && !commandPlan) {
             const [deniedPermissions, forms] = await Promise.all([
                 sessionActions.dismissOpenPermissionsForSession(currentSessionId),
@@ -419,7 +421,7 @@ export function useComposerSubmission({
             submitRuntimeKey,
             attachedFiles,
         );
-        if (readOnSendMentions.status === 'runtime-changed') return;
+        if (isChatActionUnavailable() || readOnSendMentions.status === 'runtime-changed') return;
         if (readOnSendMentions.status === 'failed') {
             toast.error(t('chat.chatInput.toast.attachNamedFailed', { name: readOnSendMentions.filename }));
             return;

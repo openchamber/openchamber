@@ -1,8 +1,8 @@
-# Server unavailable screen
+# Connection recovery
 
 ## Ownership
 
-`ServerUnavailableScreen` covers the app while the server the window talks to does not answer. `lib/serverAvailability.ts` owns when it shows: it follows the config store's connection state and reads health itself only while the connection is down. The chat's own load errors, the sign-in gate and the startup recovery screen belong to their modules.
+`ServerUnavailableScreen` shows recovery actions when the server does not answer. `lib/serverAvailability.ts` follows the config store and checks health only while the connection is down. The sign-in gate and the instance picker own their own recovery.
 
 ## Invariants
 
@@ -13,9 +13,12 @@
 - A runtime switch while a check is in flight discards that answer and starts the new runtime's grace period.
 - Coming back to a hidden window with the connection down starts the grace period again, and an answer to a check the window left behind is discarded. A screen that already shows stays up and is rechecked at once.
 - The desktop window on its own local server never shows the screen while main is still starting that server. Main holds the window's requests to the server's address until it listens, so a health request then times out instead of being refused; until the server has answered once in this page, or main reported it already started when the page loaded (`__OPENCHAMBER_LOCAL_SERVER_STARTED__`), that timeout reads as starting. A startup that fails ends the app in main, so only a server that was up and went away shows the screen.
-- The app stays mounted under the screen, cached content included, and the screen leaves on its own once the connection is back. While it shows, the startup recovery screen does not replace the app.
-- A desktop window on a remote host offers the host switcher under either verdict: with that host's OpenCode down, Restart OpenCode may not bring it back from here, and the way out is another host.
-- The screen sits above everything portalled to `document.body`, so what it opens renders into an overlay layer right after it at the same level (`OverlayContainerContext`): the switcher's dialogs, and Settings when the switcher's Add instance asks for it. The layer stays mounted while the screen is away, so Settings opened from the screen stays open and keeps its state when the connection comes back.
+- After a successful connection to this instance, one status notice appears beside the visible composer or in the window chrome. It never takes focus. The transcript and editor stay mounted. The notice goes away when the connection returns.
+- A different runtime clears the record of a successful connection. A route change within the same instance keeps it. Before the first connection the existing full recovery screen stays beside the sign-in gate. Mini Chat keeps its original cold start. Capacitor keeps its picker when there is no endpoint.
+- After the first connection, an unavailable health verdict disables chat submissions and visible Stop controls. A stream drop without a verdict keeps the normal send and retry path. The editor, local attachments and text selection remain available. Stop shortcuts and shared abort paths still attempt to stop the turn.
+- The full screen leaves on its own when the connection returns. It covers the app without replacing it.
+- A desktop window on a remote host offers the host switcher for either verdict, in the full screen and in the notice's Connection options.
+- The host switcher renders its dialogs in the recovery overlay layer (`OverlayContainerContext`). Add instance opens Settings in that same layer, which stays mounted after recovery.
 
 ## Actions per runtime
 
@@ -24,7 +27,7 @@
 | Desktop, local server | Restart OpenCode (server reload route) | Restart OpenChamber (`desktop_restart`) |
 | Desktop, remote host | Restart OpenCode, host switcher | Host switcher; nothing to restart from here |
 | Web, hosted mobile | Restart OpenCode | Check again only |
-| Capacitor | Restart OpenCode | Check again only |
+| Capacitor | Restart OpenCode | Check again also probes the selected instance's routes |
 | VS Code | Restart through the extension (`settings.restartOpenCode`) | Same |
 
 Every variant offers Check again and Copy logs, the diagnostic log `lib/diagnostics` builds (`buildDiagnosticLog`), copied to the clipboard.
@@ -39,10 +42,14 @@ Android cuts a backgrounded app's network after 5 s, so a phone returns disconne
 
 A stream drop happens on every network blip and sleep, and its reconnect pacing is built to stay quiet. The screen needs a verdict about the server, so it asks the server's health once the connection has been down past a grace period, and only then. The startup connection check already retries for seconds, so a launch against a dead server shows the cached UI first and the screen after.
 
-### Why the screen renders beside the sign-in gate and not inside the app
+### Why one notice can move between the composer and the window chrome
 
-`App.tsx`, `MobileApp.tsx` and `VSCodeApp` render different roots, and the screen must stay up when the app shows its startup recovery or when `SessionAuthGate` cannot reach the server at launch and shows its own network error. The entry files (`main.tsx`, `apps/renderMobileApp.tsx`, `apps/renderVSCodeApp.tsx`) render it beside the gate with the same runtime APIs and start the watcher before the first render. A locked or rate-limited gate still answers, so the screen stays away there.
+Each runtime starts the watcher before rendering. One notice uses the active composer's slot when present. It stays reachable in other views without putting a second live status message over the transcript. Cold recovery can still offer its actions when the sign-in gate cannot reach the server.
 
-### Why an overlay layer beside the screen and not the screen element itself
+### Why the full screen sits beside the sign-in gate
 
-Dialogs rendered into the screen's own element are removed with it. The screen leaves by itself as soon as the server answers, which would take down a Settings window the user is typing in. A layer that outlives the screen keeps that window; a dialog the screen itself owns still closes with it, because React unmounts it.
+When `SessionAuthGate` cannot reach the server at launch, it shows its own network error. The full recovery screen can still offer actions beside the gate. A locked or rate-limited gate still answers, so the screen stays away.
+
+### Why the overlay layer outlives the recovery UI
+
+The full screen covers dialogs rendered into `document.body`. The overlay layer sits above the screen and keeps Settings open when the connection returns. The switcher dialog still closes when the recovery UI leaves.

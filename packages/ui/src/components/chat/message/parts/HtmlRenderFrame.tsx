@@ -54,6 +54,7 @@ import { saveFile } from './saveFile';
 import { useHtmlRenderTheme } from './useHtmlRenderTheme';
 import { DeclinePageButton } from './DeclinePageButton';
 import { usePageDecline } from './usePageDecline';
+import { isChatActionUnavailable, useChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import { pageBlocksTurn, usePageAsk } from './usePageAsk';
 import { PageAskStatus } from './PageAskStatus';
 import { UiPageFrame } from './UiPageFrame';
@@ -377,12 +378,14 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
     const [note, setNote] = React.useState('');
     const [noteOpen, setNoteOpen] = React.useState(false);
     const [decline, sendDecline] = usePageDecline(part.sessionID, part.callID);
+    const offline = useChatActionUnavailable();
     const answerState = React.useMemo<HtmlRenderAnswerState>(() => {
         if (ask.kind === 'answered') return { waiting: false, answer: ask.data };
         if (sent) return { waiting: false, answer: sent.data };
         return { waiting: ask.kind === 'waiting' && decline === 'idle', answer: null };
     }, [ask, sent, decline]);
     const deliverAnswer = React.useCallback(async (submission: HtmlRenderSubmission) => {
+        if (isChatActionUnavailable()) throw new Error(t('connection.unavailable.reconnectToSubmit'));
         setSubmitting(true);
         try {
             await answerRenderedPage({ sessionId: part.sessionID, callId: part.callID, ...submission });
@@ -412,7 +415,7 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
     const notDrawn = scriptErrors !== null && (waiting || notDrawnSent || ask.kind === 'not-drawn');
     const handleScriptError = React.useCallback((errors: string[]) => {
         setScriptErrors(errors);
-        if (!waiting || decline !== 'idle' || notDrawnReport !== 'idle') return;
+        if (isChatActionUnavailable() || !waiting || decline !== 'idle' || notDrawnReport !== 'idle') return;
         setNotDrawnReport('sending');
         answerRenderedPage({ sessionId: part.sessionID, callId: part.callID, notDrawn: errors })
             .then(() => setNotDrawnReport('sent'), () => setNotDrawnReport('failed'));
@@ -421,7 +424,7 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
     const blocking = waiting && pageBlocksTurn(ask);
     const [declineInPage, setDeclineInPage] = React.useState<boolean | null>(null);
     const declineButton = waiting && declineInPage === false
-        ? <DeclinePageButton onDecline={sendDecline} disabled={submitting || decline === 'sending' || notDrawnReport === 'sending'} />
+        ? <DeclinePageButton onDecline={sendDecline} disabled={offline || submitting || decline === 'sending' || notDrawnReport === 'sending'} />
         : null;
     const noteShown = waiting && !notDrawn && loadedHtml !== null;
     const answerControls = noteShown || declineButton ? (
@@ -448,7 +451,7 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
                         <NoteOnlyButton
                             className={declineButton ? undefined : 'px-0'}
                             note={note}
-                            disabled={submitting || decline !== 'idle' || notDrawnReport === 'sending'}
+                            disabled={offline || submitting || decline !== 'idle' || notDrawnReport === 'sending'}
                             onAnswer={answerWithNoteOnly}
                         />
                     ) : null}
@@ -463,6 +466,7 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
 
     return (
         <div ref={blockRef} className="group/html-render my-2" data-waiting-page={blocking ? partId : undefined}>
+        {waiting && offline ? <p className="typography-meta text-muted-foreground">{t('connection.unavailable.reconnectToSubmit')}</p> : null}
         {isMobile ? null : (
             <div className={cn(
                 'flex h-6 items-center justify-end gap-0.5 opacity-0 transition-opacity duration-150 has-[:focus-visible]:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100',
