@@ -53,6 +53,12 @@ describe('settings search', () => {
     }
   });
 
+  test('finds no Machines entry while the policy is still unknown, so nothing a policy would allow flickers away and nothing claims a policy', () => {
+    const found = buildSettingsSearchResults({ query: 'machines', runtimeCtx: { ...runtimeCtx, policyKnown: false, remoteMachines: false }, t, getPageTitle: (page) => page })
+      .filter((result) => result.page === 'remote-instances').map((result) => result.id);
+    expect(found).toEqual([]);
+  });
+
   test('finds phone pairing only while the policy leaves devices a way in, and the Machines page only while it has something to show', () => {
     const found = (query: string, context: Partial<SettingsRuntimeContext>) => buildSettingsSearchResults({ query, runtimeCtx: { ...runtimeCtx, ...context }, t, getPageTitle: (page) => page })
       .filter((result) => result.page === 'remote-instances').map((result) => result.id);

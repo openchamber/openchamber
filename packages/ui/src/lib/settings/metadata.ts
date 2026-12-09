@@ -51,6 +51,7 @@ export interface SettingsRuntimeContext {
   accountsAvailable: boolean;
   remoteMachines?: boolean;
   devicesBlocked?: boolean;
+  policyKnown?: boolean;
 }
 
 export interface SettingsPageMeta {

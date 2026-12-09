@@ -30,9 +30,10 @@ const enterprisePolicySchema = z.object({
   workflows: workflowPolicySchema.default(NO_WORKFLOW_POLICY),
 });
 
-type EnterprisePolicy = z.infer<typeof enterprisePolicySchema>;
+type EnterprisePolicy = z.infer<typeof enterprisePolicySchema> & { status: 'unknown' | 'known' };
 
-const NO_POLICY: EnterprisePolicy = {
+const UNKNOWN_POLICY: EnterprisePolicy = {
+  status: 'unknown',
   enterpriseMode: false,
   source: null,
   organization: null,
@@ -48,11 +49,13 @@ const NO_POLICY: EnterprisePolicy = {
   workflows: NO_WORKFLOW_POLICY,
 };
 
+const NO_POLICY: EnterprisePolicy = { ...UNKNOWN_POLICY, status: 'known', remoteMachines: true, remoteMachineFiles: true };
+
 const fetchEnterprisePolicy = async (): Promise<EnterprisePolicy | null> => {
   const response = await runtimeFetch('/api/openchamber/enterprise-policy');
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Enterprise policy request failed (${response.status})`);
-  return enterprisePolicySchema.parse(await response.json());
+  return { ...enterprisePolicySchema.parse(await response.json()), status: 'known' };
 };
 
 interface EnterprisePolicyStoreState extends EnterprisePolicy {
@@ -63,7 +66,7 @@ interface EnterprisePolicyStoreState extends EnterprisePolicy {
 let loadGeneration = 0;
 
 export const useEnterprisePolicyStore = create<EnterprisePolicyStoreState>()((set) => ({
-  ...NO_POLICY,
+  ...UNKNOWN_POLICY,
 
   load: async () => {
     const generation = ++loadGeneration;
@@ -78,7 +81,7 @@ export const useEnterprisePolicyStore = create<EnterprisePolicyStoreState>()((se
 
   resetForRuntime: () => {
     loadGeneration += 1;
-    set(NO_POLICY);
+    set(UNKNOWN_POLICY);
   },
 }));
 

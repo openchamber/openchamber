@@ -61,7 +61,7 @@ const { RemoteInstancesPage } = await import('./RemoteInstancesPage');
 const { createRoot } = await import('react-dom/client');
 let root: Root;
 beforeEach(() => {
-  useEnterprisePolicyStore.setState({ remoteMachines: true });
+  useEnterprisePolicyStore.setState({ status: 'known', remoteMachines: true });
   host = { ...baseHost };
   saved = [];
   directStatus = 'wrong-service';
