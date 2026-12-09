@@ -102,6 +102,14 @@ export const currentTrackerAccountId = (entry: TrackerAuthEntry | undefined): st
   return status?.connected ? status.account?.id ?? '' : '';
 };
 
+export const trackerAccountIdOn = (entry: TrackerAuthEntry | undefined, instance: string | null | undefined): string => {
+  if (!instance) return currentTrackerAccountId(entry);
+  const status = entry?.status;
+  const current = status?.connected ? status.account ?? null : null;
+  if (current && current.instance === instance) return current.id;
+  return status?.accounts?.find((account) => account.instance === instance && account.status !== 'invalid')?.id ?? '';
+};
+
 export async function refreshTrackers(trackers: TrackerAPI | undefined): Promise<void> {
   const registry = useTrackerRegistry.getState();
   await registry.refresh(trackers);

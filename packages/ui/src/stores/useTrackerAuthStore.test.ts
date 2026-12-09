@@ -3,7 +3,7 @@ import type { TrackerAPI, TrackerAuthStatus } from "@/lib/api/types"
 
 mock.module("@/lib/runtime-fetch", () => ({ runtimeFetch: async () => new Response("{}") }))
 
-const { useTrackerAuthStore } = await import("./useTrackerAuthStore")
+const { trackerAccountIdOn, useTrackerAuthStore } = await import("./useTrackerAuthStore")
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void
@@ -163,5 +163,24 @@ describe("tracker auth is scoped to the connected instance", () => {
     expect(asked.sort()).toEqual(["acme-tickets", "linear"])
     expect(entry("linear")?.status?.connected).toBe(true)
     expect(entry("acme-tickets")?.status?.connected).toBe(false)
+  })
+})
+
+describe("the account a call on a site goes through", () => {
+  const A = "https://a.example.com"
+  const B = "https://b.example.com"
+  const account = (id: string, instance: string, current: boolean, status: "valid" | "invalid" = "valid") => ({ id, name: id, instance, current, status })
+  const status: TrackerAuthStatus = {
+    connected: true,
+    account: account("a-1", A, true),
+    accounts: [account("a-1", A, true), account("b-0", B, false, "invalid"), account("b-1", B, false)],
+  }
+
+  test("is the current account on its own site, else the first usable account of that site", () => {
+    const entry = { status, isLoading: false, hasChecked: true }
+    expect(trackerAccountIdOn(entry, undefined)).toBe("a-1")
+    expect(trackerAccountIdOn(entry, A)).toBe("a-1")
+    expect(trackerAccountIdOn(entry, B)).toBe("b-1")
+    expect(trackerAccountIdOn(entry, "https://c.example.com")).toBe("")
   })
 })

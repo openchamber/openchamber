@@ -20,7 +20,7 @@ export type ReferenceResolveDeps = {
     sourceControl: Pick<SourceControlAPI, 'issueGet' | 'issueComments' | 'changeRequestContext' | 'referenceDetail'>;
     context: SourceControlReadContext | null;
     contextOf?: (directory: string) => SourceControlReadContext | null;
-    readTrackerDetail: (provider: string, itemId: string) => Promise<TrackerItem>;
+    readTrackerDetail: (provider: string, itemId: string, instance?: string) => Promise<TrackerItem>;
     trackerName: (provider: string) => string;
 };
 
@@ -74,10 +74,11 @@ const selectionLabel = (selection: ReferencePickerSelection): string => (
 
 type RepositoryProject = { owner: string; name: string };
 
-async function readTrackerItem(deps: ReferenceResolveDeps, provider: string, itemId: string): Promise<ComposerReference> {
-    const item = await deps.readTrackerDetail(provider, itemId);
+async function readTrackerItem(deps: ReferenceResolveDeps, provider: string, itemId: string, instance?: string): Promise<ComposerReference> {
+    const item = await deps.readTrackerDetail(provider, itemId, instance);
     const login = item.assignee?.name;
-    return {
+    const site = item.instance;
+    const reference: Extract<ComposerReference, { kind: 'tracker-item' }> = {
         kind: 'tracker-item',
         provider,
         identifier: item.identifier,
@@ -86,6 +87,8 @@ async function readTrackerItem(deps: ReferenceResolveDeps, provider: string, ite
         contextText: buildTrackerItemContextText(item, deps.trackerName(provider)),
         author: login ? { login, avatarUrl: item.assignee?.avatarUrl || undefined } : undefined,
     };
+    if (site) reference.instance = site;
+    return reference;
 }
 
 async function readIssue(
@@ -141,7 +144,7 @@ async function readChangeRequest(
 }
 
 async function resolveOne(selection: ReferencePickerSelection, deps: ReferenceResolveDeps): Promise<ComposerReference> {
-    if (selection.source === 'tracker') return readTrackerItem(deps, selection.provider, selection.item.id);
+    if (selection.source === 'tracker') return readTrackerItem(deps, selection.provider, selection.item.id, selection.item.instance);
 
     const { sourceControl } = deps;
     const context = selection.directory && deps.contextOf ? deps.contextOf(selection.directory) : deps.context;
@@ -174,10 +177,10 @@ async function resolveOne(selection: ReferencePickerSelection, deps: ReferenceRe
 export type ReferenceLinkTarget =
     | { source: 'repository'; provider: string; instance: string; owner: string; repo: string; kind: 'issue' | 'pull'; number: number }
     | ({ source: 'repository-url' } & RepositoryUrlResolver)
-    | { source: 'tracker'; provider: string; identifier: string };
+    | { source: 'tracker'; provider: string; identifier: string; instance?: string };
 
 export async function resolveReferenceLink(target: ReferenceLinkTarget, deps: ReferenceResolveDeps): Promise<ComposerReference | null> {
-    if (target.source === 'tracker') return readTrackerItem(deps, target.provider, target.identifier);
+    if (target.source === 'tracker') return readTrackerItem(deps, target.provider, target.identifier, target.instance);
     const { context } = deps;
     if (!context || context.provider !== target.provider || context.instance !== target.instance) {
         throw new Error('The repository is not available here');

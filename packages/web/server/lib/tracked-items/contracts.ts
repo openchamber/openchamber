@@ -19,6 +19,7 @@ export interface TrackedWorkItem {
   provider: string;
   kind: 'work-item';
   identifier: string;
+  instance?: string;
 }
 
 export type TrackedItem = TrackedThread | TrackedWorkItem;
@@ -71,6 +72,7 @@ export interface SourceControlReadInput {
 export interface WorkItemsReadInput {
   provider: string;
   identifiers: string[];
+  instance?: string;
 }
 
 export type ThreadSummary = ThreadRef & {

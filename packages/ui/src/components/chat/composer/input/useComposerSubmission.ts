@@ -49,6 +49,7 @@ import { composerReferenceKey, toContextReference } from '../../composer/compose
 import { referencesLinkedIn, withoutSharedPageLinks, withReferencesFromText } from '../../composer/referenceLinks';
 import { type FormRequest } from '@/lib/opencode/model';
 import { postTrackerSessionStarted } from '@/lib/trackers/sessionStatus';
+import { trackerInstanceOfUrl } from '@/lib/trackers/matchTrackerUrl';
 import { runGuestCommand } from '@/lib/guests/run-command';
 import { routeGuestSlashCommand } from '../../composer/submit/guestCommands';
 import { opencodeClient } from '@/lib/opencode/client';
@@ -742,6 +743,7 @@ export function useComposerSubmission({
                     void postTrackerSessionStarted(runtimeTrackers, reference.provider, {
                         sessionId: linkTargetSessionId,
                         identifier: reference.identifier,
+                        instance: reference.instance ?? trackerInstanceOfUrl(reference.url) ?? undefined,
                     });
                 }
             }

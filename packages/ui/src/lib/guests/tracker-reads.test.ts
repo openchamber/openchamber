@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { GuestTrackerRequest } from '@openchamber/sdk';
+import { guestTrackerResultSchema } from '@openchamber/sdk/schemas';
 
 import { acmeTrackerDescriptor } from '@/lib/trackers/descriptor.fixture';
 import type { TrackerAPI, TrackerDescriptor } from '@/lib/trackers/types';
@@ -88,5 +89,20 @@ describe('readGuestTracker', () => {
     expect(await readGuestTracker(provider, { op: 'filters' }, api)).toMatchObject({ ok: false, code: 'HOST_REJECTED' });
     const failing = fakeTrackers({ list: async () => { throw new Error('Tracker is offline.'); } });
     expect(await readGuestTracker(provider, { op: 'list' }, failing.api)).toEqual({ ok: false, code: 'HOST_REJECTED', message: 'Tracker is offline.' });
+  });
+
+  test('answers the guest contract without the site the host labels each item with', async () => {
+    const instance = 'https://jira.example';
+    const sited = { ...item, instance, parent: { ...item, id: '10000', identifier: 'PROJ-0', instance } };
+    const { api } = fakeTrackers({
+      list: async () => ({ connected: true as const, items: [sited], cursor: null, hasMore: false }),
+      get: async () => ({ connected: true as const, item: { ...sited, children: [{ ...item, id: '10002', identifier: 'PROJ-2', instance }] } }),
+    });
+    for (const request of [{ op: 'list' }, { op: 'get', id: 'PROJ-1' }] satisfies GuestTrackerRequest[]) {
+      const answer = await readGuestTracker(provider, request, api);
+      if (!answer.ok) throw new Error(answer.message);
+      expect(guestTrackerResultSchema.safeParse(answer.result).success).toBe(true);
+      expect(JSON.stringify(answer.result)).not.toContain('"instance"');
+    }
   });
 });

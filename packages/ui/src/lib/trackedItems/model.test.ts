@@ -25,6 +25,16 @@ describe('tracked work items', () => {
     expect(trackedItemKey({ provider: 'linear', kind: 'work-item', identifier: 'eng-12' })).toBe('linear|ENG-12');
   });
 
+  test('the same issue key on two sites is two records, each read from its own site', () => {
+    const onA = { provider: 'jira', kind: 'work-item' as const, identifier: 'PROJ-7', instance: 'https://a.example.com' };
+    const onB = { provider: 'jira', kind: 'work-item' as const, identifier: 'proj-7', instance: 'https://b.example.com' };
+    expect(trackedItemKey(onA)).toBe('jira|https://a.example.com|PROJ-7');
+    expect(trackedItemKey(onB)).toBe('jira|https://b.example.com|PROJ-7');
+    expect(trackedItemKey(onA)).not.toBe(trackedItemKey(onB));
+    const record = trackedItemRecordSchema.parse({ key: trackedItemKey(onB), item: onB, state: liveState, fetchedAt: 6 });
+    expect(record?.record).toMatchObject({ type: 'work-item', item: onB, state: liveState });
+  });
+
   // Stored records are checked for id syntax only; which ids are trackers is
   // the registry's answer at read time, where a source-control id is none.
   test('any tracker id keys as provider|IDENTIFIER; a reserved id is no tracker', () => {

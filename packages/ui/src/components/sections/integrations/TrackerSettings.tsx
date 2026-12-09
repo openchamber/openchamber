@@ -128,8 +128,18 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
   const connect = status?.connect;
   const takesToken = Boolean(extension) && descriptor.authMethods.includes('token');
   const takesOauth = descriptor.authMethods.includes('oauth');
-  const needsInstance = Boolean(extension) && connect?.instances.kind === 'user' && !connect.instance;
-  const instanceOrigin = connect?.instance ?? (needsInstance ? typedOrigin(instance) : null);
+  const bothMethods = takesOauth && takesToken;
+  const formMethod: 'oauth' | 'token' = !takesToken ? 'oauth' : !takesOauth ? 'token' : method;
+  const savedClientSite = connect?.clients?.[0] ?? null;
+  const reconnectSite = reconnectFor !== null ? (status?.accounts ?? []).find((entry) => entry.id === reconnectFor)?.instance ?? null : null;
+  const needsInstance = Boolean(extension) && connect?.instances.kind === 'user' && reconnectFor === null
+    && (!connect.instance
+      || (formMethod === 'oauth' && !status?.connected && savedClientSite !== null)
+      || (capabilities.multipleAccounts && adding && formMethod !== 'oauth'));
+  const instanceOrigin = reconnectSite ?? (needsInstance ? typedOrigin(instance) : connect?.instance ?? null);
+  const needsClient = formMethod === 'oauth' && (reconnectSite
+    ? savedClientSite !== reconnectSite
+    : !connect?.hasClient || (needsInstance && instanceOrigin !== null && instanceOrigin !== savedClientSite));
   const tokenFormat = extension?.tracker.token;
   const needsUsername = takesToken && tokenFormat?.username === true;
   const createTokenUrl = tokenFormat?.createPath && instanceOrigin ? `${instanceOrigin}${tokenFormat.createPath}` : null;
@@ -141,6 +151,7 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
       case 'USERNAME_REQUIRED': return t('settings.integrations.tracker.toast.usernameRequired');
       case 'USERNAME_INVALID': return t('settings.integrations.tracker.toast.usernameInvalid', { provider });
       case 'INSTANCE_REQUIRED': return t('settings.integrations.tracker.toast.instanceRequired');
+      case 'INSTANCE_INVALID': return t('settings.integrations.tracker.toast.instanceInvalid');
       case 'INSTANCE_MISMATCH': return t('settings.integrations.tracker.toast.instanceMismatch');
       case 'UNSUPPORTED_INSTANCE': return result.message || t('settings.integrations.tracker.toast.unsupportedInstance', { provider });
       case 'CLIENT_MISSING': return t('settings.integrations.tracker.toast.clientRequired');
@@ -165,13 +176,13 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
           return;
         }
         const nextClientId = clientId.trim();
-        if (nextClientId || !connect?.hasClient) {
+        if (nextClientId || needsClient) {
           if (!nextClientId) {
             toast.error(t('settings.integrations.tracker.toast.clientRequired'));
             return;
           }
           reportSettingsSaveState('saving');
-          const saved = await trackers.authSaveOAuthClient(providerId, { instance: instanceInput, clientId: nextClientId, clientSecret: clientSecret.trim() || undefined });
+          const saved = await trackers.authSaveOAuthClient(providerId, { instance: instanceInput ?? reconnectSite ?? undefined, clientId: nextClientId, clientSecret: clientSecret.trim() || undefined });
           if (!saved.ok) {
             reportSettingsSaveState('error');
             toast.error(failureText(saved));
@@ -213,7 +224,7 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
     } finally {
       setIsBusy(false);
     }
-  }, [clientId, clientSecret, connect?.hasClient, copy, extension, failureText, instance, instanceInput, needsInstance, provider, providerId, reconnectFor, refreshTrackerStatus, stopWaiting, t, trackers]);
+  }, [clientId, clientSecret, needsClient, copy, extension, failureText, instance, instanceInput, needsInstance, provider, providerId, reconnectFor, reconnectSite, refreshTrackerStatus, stopWaiting, t, trackers]);
 
   const connectToken = React.useCallback(async () => {
     if (!trackers) return;
@@ -331,8 +342,6 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
   const expanded = isWaiting || open;
   const settingsItem = `integrations.${providerId}`;
   const showForms = Boolean(extension) && (!connected || (capabilities.multipleAccounts && adding) || reconnectFor !== null);
-  const bothMethods = takesOauth && takesToken;
-  const formMethod: 'oauth' | 'token' = !takesToken ? 'oauth' : !takesOauth ? 'token' : method;
   const fieldClass = 'h-8 min-w-0 flex-1 rounded-md px-3';
 
   const connectForms = showForms ? (
@@ -361,7 +370,7 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
           />
         </SettingsStackedField>
       ) : null}
-      {formMethod === 'oauth' && !connect?.hasClient ? (
+      {formMethod === 'oauth' && needsClient ? (
         <>
           <SettingsStackedField label={t('settings.integrations.tracker.field.clientId')} controlClassName="w-full max-w-none">
             <Input value={clientId} onChange={(event) => setClientId(event.target.value)} autoComplete="off" spellCheck={false} className={fieldClass} disabled={isBusy || isWaiting} />
@@ -418,10 +427,12 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
   ) : null;
 
   const addAccount = () => {
-    if (!extension || (formMethod === 'oauth' && !bothMethods && connect?.hasClient && !needsInstance)) {
+    const picksSite = capabilities.multipleAccounts && connect?.instances.kind === 'user';
+    if (!extension || (!picksSite && formMethod === 'oauth' && !bothMethods && connect?.hasClient && !needsInstance)) {
       void startConnect();
       return;
     }
+    setInstance(connect?.instance ?? '');
     setAdding(true);
   };
 
@@ -570,6 +581,9 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
                           <p className="truncate text-xs text-[var(--status-warning)]">{entry.health.reason}</p>
                         ) : entry.user?.name && entry.user.name !== entry.name ? (
                           <p className="truncate text-xs text-muted-foreground">{entry.user.name}</p>
+                        ) : null}
+                        {entry.instance ? (
+                          <p className="truncate text-xs text-muted-foreground">{t('settings.integrations.tracker.account.instance', { instance: entry.instance })}</p>
                         ) : null}
                       </div>
                       {entry.health ? (

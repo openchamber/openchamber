@@ -557,30 +557,33 @@ export function useRepositoryPullStatusesAcross(contexts: AcrossContexts, items:
     );
 }
 
-const trackerDetailKey = (provider: string, account: string, itemId: string) => JSON.stringify([getRuntimeKey(), provider, account, itemId]);
+const trackerDetailKey = (provider: string, account: string, itemId: string, instance?: string) => (
+    JSON.stringify([getRuntimeKey(), provider, account, instance?.toLowerCase() ?? '', itemId])
+);
 
-const fetchTrackerItem = async (trackers: TrackerAPI, provider: string, itemId: string): Promise<TrackerItem> => {
-    const result = await trackers.get(provider, itemId);
+const fetchTrackerItem = async (trackers: TrackerAPI, provider: string, itemId: string, instance?: string): Promise<TrackerItem> => {
+    const result = await trackers.get(provider, itemId, instance);
     if (result.connected === false) throw new Error(`${provider} is not connected`);
     if (!result.item) throw new Error('Item not found');
     return result.item;
 };
 
-export function readTrackerItemDetail(trackers: TrackerAPI, provider: string, itemId: string): Promise<TrackerItem> {
+export function readTrackerItemDetail(trackers: TrackerAPI, provider: string, itemId: string, instance?: string): Promise<TrackerItem> {
     const account = currentTrackerAccountId(useTrackerAuthStore.getState().entries[provider]);
-    return trackerDetails.ensure(trackerDetailKey(provider, account, itemId), () => fetchTrackerItem(trackers, provider, itemId));
+    return trackerDetails.ensure(trackerDetailKey(provider, account, itemId, instance), () => fetchTrackerItem(trackers, provider, itemId, instance));
 }
 
-export function useTrackerItemDetail(item: { provider: string; id: string; identifier: string } | null, settled: boolean) {
+export function useTrackerItemDetail(item: { provider: string; id: string; identifier: string; instance?: string } | null, settled: boolean) {
     const { trackers } = useRuntimeAPIs();
     const provider = item?.provider ?? null;
     const itemId = item?.id ?? null;
+    const instance = item?.instance;
     const account = useTrackerAccountId(provider);
-    const key = provider && itemId && trackers ? trackerDetailKey(provider, account, itemId) : null;
+    const key = provider && itemId && trackers ? trackerDetailKey(provider, account, itemId, instance) : null;
     const fetch = React.useCallback(async () => {
         if (!trackers || !provider || !itemId) throw new Error('Trackers are not available here');
-        return fetchTrackerItem(trackers, provider, itemId);
-    }, [itemId, provider, trackers]);
+        return fetchTrackerItem(trackers, provider, itemId, instance);
+    }, [instance, itemId, provider, trackers]);
     const cached = useCachedValue(trackerDetails, key, fetch, settled);
     const items = React.useMemo(() => (cached.status === 'ready' ? [cached.value] : []), [cached]);
     const read = key ? trackerDetails.readOf(key) : null;

@@ -3,7 +3,7 @@ import { isWorkItem, threadInstance, trackedItemKey } from './items.js';
 import { joinProjectPath } from '../source-control/project-path.js';
 import type {
   CachedTrackedState, PublicTrackedItemState, ServerTrackedItemState, ThreadRef, ThreadSummary, TrackedItem,
-  TrackedItemRefresh, TrackedItemsReadResult, TrackedItemsServiceOptions, TrackedItemState,
+  TrackedItemRefresh, TrackedItemsReadResult, TrackedItemsServiceOptions, TrackedItemState, WorkItemsReadInput,
 } from './contracts.js';
 
 interface Entry extends TrackedItemState {
@@ -58,7 +58,7 @@ const MAX_ENTRIES = 500;
 const WORK_ITEM_BATCH_LIMIT = 50;
 
 const groupOf = (item: TrackedItem) => {
-  if (isWorkItem(item)) return item.provider;
+  if (isWorkItem(item)) return `${item.provider}|${item.instance?.toLowerCase() ?? ''}`;
   const account = item.accountId ? `@${item.accountId}` : '';
   return `${item.provider}|${threadInstance(item)}${account}`;
 };
@@ -270,7 +270,9 @@ export function createTrackedItemsService({
   const readBatch = async (batch: Batch) => {
     const first = firstItem(batch);
     if (isWorkItem(first)) {
-      return readers.workItems({ provider: first.provider, identifiers: batch.map(([, entry]) => workIdentifier(entry.item)) });
+      const input: WorkItemsReadInput = { provider: first.provider, identifiers: batch.map(([, entry]) => workIdentifier(entry.item)) };
+      if (first.instance) input.instance = first.instance;
+      return readers.workItems(input);
     }
     const refsOf = (kind: 'pull' | 'issue' | 'discussion') => batch.filter(([, entry]) => entry.item.kind === kind).map(([, entry]) => threadRef(entry.item));
     const wantsQueueRemoval = (key: string) => [...queueRemovalOwners].some((owner) => serverInterests.get(owner)?.has(key));

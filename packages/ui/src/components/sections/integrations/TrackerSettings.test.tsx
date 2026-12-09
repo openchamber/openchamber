@@ -13,10 +13,10 @@ const unexpected = (): never => { throw new Error('Unexpected runtime API access
 
 const connectedStatus: TrackerAuthStatus = {
   connected: true,
-  account: { id: 'org-a', name: 'Acme Org', user: { name: 'Ada', avatarUrl: null }, current: true },
+  account: { id: 'org-a', name: 'Acme Org', instance: 'https://acme.atlassian.net', user: { name: 'Ada', avatarUrl: null }, current: true },
   accounts: [
-    { id: 'org-a', name: 'Acme Org', user: { name: 'Ada', avatarUrl: null }, current: true },
-    { id: 'org-b', name: 'Beta Org', user: { name: 'Ada B', avatarUrl: null }, current: false },
+    { id: 'org-a', name: 'Acme Org', instance: 'https://acme.atlassian.net', user: { name: 'Ada', avatarUrl: null }, current: true },
+    { id: 'org-b', name: 'Beta Org', instance: 'https://beta.atlassian.net', user: { name: 'Ada B', avatarUrl: null }, current: false },
   ],
 };
 
@@ -195,6 +195,24 @@ describe('TrackerSettings', () => {
 
     await click('Switch to');
     expect(calls).toContain('activate:linear:org-b');
+  });
+
+  test('adds an account on a second server, prefilled with the active one, and names each account\'s server', async () => {
+    status = { ...connectedStatus, connect: { ...connect, instance: 'https://acme.atlassian.net' } };
+    await mount(youtrack({ authMethods: ['token'] }), extensionOf({ ...tokenAndOauth, authMethods: ['token'], oauth: undefined }));
+    expect(container.textContent).toContain('On https://acme.atlassian.net');
+    expect(container.textContent).toContain('On https://beta.atlassian.net');
+
+    await click('Add account');
+    const address = inputs().find((input) => input.placeholder === 'https://youtrack.example.com');
+    if (!address) throw new Error('Missing server address field');
+    expect(address.value).toBe('https://acme.atlassian.net');
+    await type(address, 'https://second.atlassian.net');
+    const tokenField = inputs().find((input) => input.type === 'password');
+    if (!tokenField) throw new Error('Missing token field');
+    await type(tokenField, 'secret-2');
+    await click('Connect');
+    expect(calls).toContain('token:ext-youtrack:https://second.atlassian.net:secret-2:');
   });
 
   test('shows neither other accounts nor a second sign-in for a tracker with one account', async () => {
@@ -441,12 +459,33 @@ describe('TrackerSettings', () => {
     expect(container.textContent).toContain('Waiting');
   });
 
+  test('a mistyped browser-sign-in site can be corrected and its client re-saved before any account exists', async () => {
+    status = { connected: false, connect: { ...connect, instance: 'https://typo.example.com', hasClient: true, clients: ['https://typo.example.com'] } };
+    await mount(youtrack({ authMethods: ['oauth'] }), extensionOf({ ...tokenAndOauth, authMethods: ['oauth'], token: undefined }));
+    // The saved client pins a site, but no account exists, so the address stays editable.
+    const address = inputs().find((input) => input.placeholder === 'https://youtrack.example.com');
+    if (!address) throw new Error('Missing server address field');
+    expect(container.textContent).not.toContain('Client ID');
+    await type(address, 'https://yt.example.com');
+    // A client saved for another site is not used for this one: the user re-saves it here.
+    expect(container.textContent).toContain('Client ID');
+    const [clientIdField, clientSecretField] = inputs().filter((input) => (input.type === 'text' || input.type === 'password')
+      && !input.readOnly && !input.hidden && !input.getAttribute('aria-hidden')
+      && input.placeholder !== 'https://youtrack.example.com');
+    if (!clientIdField || !clientSecretField) throw new Error('Missing client fields');
+    await type(clientIdField, 'client-1');
+    await type(clientSecretField, 'shh');
+    await click('Connect');
+    expect(calls).toContain('client:ext-youtrack:https://yt.example.com:client-1:shh');
+    expect(calls).toContain('start:ext-youtrack:web');
+  });
+
   test('another account\'s browser sign-in stops waiting on Cancel', async () => {
     status = { ...connectedStatus, connect: { ...connect, instance: 'https://yt.example.com' } };
     await mount(youtrack({ authMethods: ['oauth'] }), extensionOf({ ...tokenAndOauth, authMethods: ['oauth'], token: undefined }));
     await click('Add account');
-    // The mapping selects carry hidden inputs; the client field is the first visible text one.
-    const clientIdField = inputs().find((input) => input.type === 'text' && !input.readOnly && !input.hidden && !input.getAttribute('aria-hidden'));
+    // The mapping selects carry hidden inputs; the server and client fields are the visible text ones.
+    const clientIdField = inputs().filter((input) => input.type === 'text' && !input.readOnly && !input.hidden && !input.getAttribute('aria-hidden')).at(-1);
     if (!clientIdField) throw new Error('Missing client id field');
     await type(clientIdField, 'client-1');
     await click('Connect');

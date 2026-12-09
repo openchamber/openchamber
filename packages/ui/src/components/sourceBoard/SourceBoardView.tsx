@@ -344,7 +344,7 @@ const SourceBoardBody: React.FC<{
     const tracker = trackerOfSource(tab);
     const repositoryFocus = useSourceBoardStore((state) => (tab === 'repository' ? state.repositoryFocus : null));
     const [pinnedLink, setPinnedLink] = React.useState<{ kind: RepositoryReferenceKind; url: string; focus?: typeof repositoryFocus } | null>(null);
-    const [pinnedTrackerId, setPinnedTrackerId] = React.useState<string | null>(null);
+    const [pinnedTracker, setPinnedTracker] = React.useState<{ id: string; instance: string; url: string } | null>(null);
     const [pinRequest, setPinRequest] = React.useState(0);
     const projectRoot = project ? normalizeProjectPath(project.path) : null;
     const pinnedLinkFolder = useLinkRepository(projectRoot ?? '', pinnedLink?.url ?? '', {
@@ -387,13 +387,13 @@ const SourceBoardBody: React.FC<{
         linked: true,
     });
     const pinnedOutsideItem = asksOutside ? pinnedOutside.items.find(namesPinnedLink) ?? null : null;
-    const { detail: pinnedTracker, followed: pinnedTrackerFollowed } = useTrackerItemDetail(
-        tracker && pinnedTrackerId ? { provider: tracker, id: pinnedTrackerId, identifier: pinnedTrackerId } : null,
+    const { detail: pinnedTrackerDetail, followed: pinnedTrackerFollowed } = useTrackerItemDetail(
+        tracker && pinnedTracker ? { provider: tracker, id: pinnedTracker.id, identifier: pinnedTracker.id, instance: pinnedTracker.instance } : null,
         true,
     );
     const pinnedReference = tab === 'repository' ? pinnedAskedItem ?? pinnedOutsideItem : null;
     const pinnedFolder = pinnedOutsideItem ? outsideDirectory : allRepositories ? pinnedAcrossItem?.directory : pinnedDirectory;
-    const pinnedTrackerItem = tracker && pinnedTracker.status === 'ready' ? pinnedTracker.value : null;
+    const pinnedTrackerItem = tracker && pinnedTrackerDetail.status === 'ready' ? pinnedTrackerDetail.value : null;
     const pinnedItem = React.useMemo<ReferencePickerItem | null>(() => {
         if (pinnedReference) return { source: 'repository', reference: pinnedReference, directory: pinnedFolder ?? undefined };
         if (pinnedTrackerItem) return { source: 'tracker', provider: pinnedTrackerItem.provider, item: pinnedTrackerItem };
@@ -418,13 +418,13 @@ const SourceBoardBody: React.FC<{
     const { previewItem, setQuery, selectRepositoryKind, showItem } = browser;
     const shownPinRequestRef = React.useRef(0);
     const trackerFocus = useSourceBoardStore((state) => (
-        tracker && state.trackerFocus?.provider === tracker ? state.trackerFocus.identifier : null
+        tracker && state.trackerFocus?.provider === tracker ? state.trackerFocus : null
     ));
     React.useEffect(() => {
         if (!trackerFocus) return;
         setPinRequest((request) => request + 1);
         setQuery('');
-        setPinnedTrackerId(trackerFocus);
+        setPinnedTracker({ id: trackerFocus.identifier, instance: trackerFocus.instance, url: trackerFocus.url });
         useSourceBoardStore.getState().clearTrackerFocus();
     }, [trackerFocus, setQuery]);
     const takenRepositoryFocusRef = React.useRef<typeof repositoryFocus>(null);
@@ -454,12 +454,12 @@ const SourceBoardBody: React.FC<{
         if (pinnedLink.focus && focus === pinnedLink.focus) useSourceBoardStore.getState().clearRepositoryFocus();
         setPinnedLink(null);
     }, [allRepositories, pinnedLink, pinnedLinkFolder.status, pinnedLinkStatus, pinnedReference]);
-    const pinnedTrackerStatus = pinnedTracker.status;
+    const pinnedTrackerStatus = pinnedTrackerDetail.status;
     React.useEffect(() => {
-        if (!pinnedTrackerId || pinnedTrackerStatus !== 'error') return;
-        setQuery(pinnedTrackerId);
-        setPinnedTrackerId(null);
-    }, [pinnedTrackerId, pinnedTrackerStatus, setQuery]);
+        if (!pinnedTracker || pinnedTrackerStatus !== 'error') return;
+        setQuery(pinnedTracker.url);
+        setPinnedTracker(null);
+    }, [pinnedTracker, pinnedTrackerStatus, setQuery]);
     const currentDirectory = useEffectiveDirectory();
     const worktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
     const [worktreeRequest, setWorktreeRequest] = React.useState<

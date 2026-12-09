@@ -313,7 +313,10 @@ export function createLinearTracker(libraries: TrackerLibraries): TrackerImpleme
       };
     },
 
-    matchUrl: matchLinearUrl,
+    matchUrl: (url: string) => {
+      const identifier = matchLinearUrl(url);
+      return identifier ? { identifier } : null;
+    },
 
     mapping: {
       get: async () => {

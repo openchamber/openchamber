@@ -6,11 +6,11 @@ import { ButtonTooltip, TooltipLabelWithShortcut } from '@/components/ui/action-
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
-import type { TrackerItem } from '@/lib/api/types';
+import type { TrackerCommentCreateInput, TrackerItem } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { formatShortcutForDisplay } from '@/lib/shortcuts';
-import { currentTrackerAccountId, useTrackerAuthEntry } from '@/stores/useTrackerAuthStore';
+import { trackerAccountIdOn, useTrackerAuthEntry } from '@/stores/useTrackerAuthStore';
 import { forgetTrackerReplyDraft, rememberTrackerReplyDraft, trackerReplyDraft, trackerReplyDraftKey } from './trackerReplyDrafts';
 
 const TrackerReplyEditor: React.FC<{
@@ -35,7 +35,9 @@ const TrackerReplyEditor: React.FC<{
         if (!body || busy || !trackers) return;
         setBusy(true);
         try {
-            const result = await trackers.commentCreate(item.provider, { identifier: item.identifier, body, account: account || null });
+            const input: TrackerCommentCreateInput = { identifier: item.identifier, body, account: account || null };
+            if (item.instance) input.instance = item.instance;
+            const result = await trackers.commentCreate(item.provider, input);
             if (!result.connected || !result.comment) {
                 toast.error(t('sourceBoard.reply.toast.commentFailed', { reference: item.identifier }));
                 return;
@@ -86,7 +88,7 @@ export const TrackerReply: React.FC<{
     item: TrackerItem;
     onRefresh: () => void;
 }> = ({ item, onRefresh }) => {
-    const account = currentTrackerAccountId(useTrackerAuthEntry(item.provider));
+    const account = trackerAccountIdOn(useTrackerAuthEntry(item.provider), item.instance);
     const draftKey = trackerReplyDraftKey(item.provider, account, item.identifier);
     return <TrackerReplyEditor key={draftKey} item={item} account={account} draftKey={draftKey} onRefresh={onRefresh} />;
 };

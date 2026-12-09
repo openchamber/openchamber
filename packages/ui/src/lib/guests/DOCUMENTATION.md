@@ -230,7 +230,7 @@ v2 creates the session on a selection, so the first prompt runs on the model the
 
 ### Why the pane answers tracker reads from the frame's provider
 
-A request that named its provider would let one extension read another's tracker. The `tracker` message has no provider field: the pane derives it from the frame's guest id (`ext-<panel.id>`) and calls the tracker routes under that provider, so a panel reads only its own tracker and the account store and service credentials stay on the host side.
+A request that named its provider would let one extension read another's tracker. The `tracker` message has no provider field: the pane derives it from the frame's guest id (`ext-<panel.id>`) and calls the tracker routes under that provider, so a panel reads only its own tracker and the account store and service credentials stay on the host side. The host labels each item with the site of the account that served it (`instance`); the guest item shapes are strict and carry no site, so `tracker-reads.ts` drops it from items, parents and children before the bridge checks the answer, and the guest contract stays as it was.
 
 ### Why the install link parser is pure
 

@@ -22,6 +22,7 @@ export type TrackerProgress = { total: number; done: number; more: boolean };
 
 export type TrackerItemSummary = {
   provider: TrackerProviderId;
+  instance?: string;
   id: string;
   identifier: string;
   title: string;
@@ -64,6 +65,7 @@ export type TrackerListOptions = {
   containerId?: string | null;
   savedFilter?: string | null;
   account?: string | null;
+  instance?: string;
 };
 
 export type TrackerAccountHealth = { state: 'needs-attention'; reason: string; checkedAt: number };
@@ -72,6 +74,7 @@ export type TrackerAccount = {
   id: string;
   login?: string | null;
   name: string | null;
+  instance?: string | null;
   user?: TrackerPerson | null;
   current: boolean;
   authorizedAt?: number | null;
@@ -85,6 +88,7 @@ export type TrackerConnectInfo = {
   instance: string | null;
   instances: { kind: 'fixed'; origin: string } | { kind: 'user'; label: string; placeholder?: string };
   hasClient: boolean;
+  clients?: string[];
   redirectUri: string | null;
 };
 
@@ -95,6 +99,7 @@ export type TrackerAuthStatus =
 export type TrackerConnectFailureCode =
   | 'UNSUPPORTED'
   | 'INSTANCE_REQUIRED'
+  | 'INSTANCE_INVALID'
   | 'INSTANCE_MISMATCH'
   | 'UNSUPPORTED_INSTANCE'
   | 'TOKEN_REQUIRED'
@@ -123,8 +128,8 @@ export type TrackerListResult = Connected<{ items: TrackerItemSummary[]; cursor:
 export type TrackerItemResult = Connected<{ item: TrackerItem | null }>;
 export type TrackerStatesResult = Connected<{ states: TrackerWorkflowState[] }>;
 export type TrackerSavedFiltersResult = Connected<{ filters: TrackerSavedFilter[] }>;
-export type TrackerStateUpdateInput = { id: string; stateId: string };
-export type TrackerCommentCreateInput = { identifier: string; body: string; account?: string | null };
+export type TrackerStateUpdateInput = { id: string; stateId: string; instance?: string };
+export type TrackerCommentCreateInput = { identifier: string; body: string; account?: string | null; instance?: string };
 export type TrackerCommentCreateResult = Connected<{ comment: { id: string } | null }>;
 
 export type TrackerAuthMethod = 'oauth' | 'token';
@@ -147,7 +152,7 @@ export type TrackerDescriptor = {
     hostAccess: boolean;
   };
   stateFilters: string[];
-  urlPatterns: { host: string; path: string; query?: { name: string } }[];
+  urlPatterns: { host: string; path: string; query?: { name: string }; origin?: string }[];
   identifierPattern: string;
 };
 
@@ -165,6 +170,7 @@ export type TrackerSessionStatusPostInput = {
   kind: TrackerSessionStatusKind;
   sessionId: string;
   identifier?: string;
+  instance?: string;
   sessionOrigin?: string;
 };
 
@@ -174,7 +180,7 @@ export type TrackerSessionStatusPostResult =
   | {
     connected: true;
     posted: false;
-    skipped: 'already-posted' | 'issue-not-found' | 'not-started' | 'disabled' | 'origin-not-public' | 'other-server';
+    skipped: 'already-posted' | 'issue-not-found' | 'not-started' | 'disabled' | 'origin-not-public' | 'other-server' | 'instance-unknown' | 'account-not-connected';
   };
 
 export interface TrackerAPI {
@@ -189,8 +195,8 @@ export interface TrackerAPI {
   list(provider: TrackerProviderId, options?: TrackerListOptions): Promise<TrackerListResult>;
   refreshListReads(provider: TrackerProviderId): Promise<void>;
   refreshItemReads(provider: TrackerProviderId, identifier: string): Promise<void>;
-  get(provider: TrackerProviderId, id: string): Promise<TrackerItemResult>;
-  states(provider: TrackerProviderId, containerId: string): Promise<TrackerStatesResult>;
+  get(provider: TrackerProviderId, id: string, instance?: string): Promise<TrackerItemResult>;
+  states(provider: TrackerProviderId, containerId: string, instance?: string): Promise<TrackerStatesResult>;
   savedFilters(provider: TrackerProviderId, account?: string | null): Promise<TrackerSavedFiltersResult>;
   updateState(provider: TrackerProviderId, input: TrackerStateUpdateInput): Promise<TrackerItemResult>;
   commentCreate(provider: TrackerProviderId, input: TrackerCommentCreateInput): Promise<TrackerCommentCreateResult>;
