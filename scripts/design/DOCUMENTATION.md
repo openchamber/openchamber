@@ -11,7 +11,8 @@ and the order and setup of each shot.
 It reuses the perf stand: `scripts/perf/isolated-server.mjs` for the server and
 the fixture provider, `scripts/perf/cdp.mjs` for Chrome, and
 `scripts/perf/fixture-conversations.mjs` for the seeded conversations and the
-scratch project's files. The isolation rules in `scripts/perf/DOCUMENTATION.md`
+scratch project's files. The page's fixed clock and the wait for a still page are
+`scripts/lib/steady-page.mjs`, shared with the reference stand. The isolation rules in `scripts/perf/DOCUMENTATION.md`
 (*Running An Isolated Copy*) apply.
 
 ## Invariants

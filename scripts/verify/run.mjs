@@ -161,7 +161,7 @@ const printMap = (zones, chosen) => {
   }
 }
 
-const WARMUP = [
+export const WARMUP = [
   { do: "session.create", as: "s", title: "Warm-up" },
   { do: "session.send", session: "s", prompt: "Так, виправ у retry.ts." },
   { do: "open", session: "s" },
