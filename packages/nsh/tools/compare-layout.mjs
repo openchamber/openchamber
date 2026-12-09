@@ -54,18 +54,28 @@ for (const expected of react.nodes) {
   if ((expected.background ?? null) !== (actual.background ?? null)) {
     rows.push([expected.testID, "fill", expected.background, actual.background]);
   }
-  if (Math.abs((expected.opacity ?? 1) - (actual.opacity ?? 1)) > 0.001) {
-    rows.push([expected.testID, "opacity", expected.opacity, actual.opacity]);
+  if (Math.abs((expected.effectiveOpacity ?? 1) - (actual.effectiveOpacity ?? 1)) > 0.001) {
+    rows.push([expected.testID, "opacity", expected.effectiveOpacity, actual.effectiveOpacity]);
+  }
+  if (actual.hidden) rows.push([expected.testID, "hidden", false, true]);
+  if (Math.abs((expected.radius ?? 0) - (actual.radius ?? 0)) > tolerance) {
+    rows.push([expected.testID, "radius", expected.radius, actual.radius]);
   }
   const text = firstText(actual);
   if (expected.text && text?.text?.text !== expected.text) {
     rows.push([expected.testID, "text", expected.text, text?.text?.text ?? null]);
   }
-  if (expected.text && text?.text?.color && text.text.color !== expected.color) {
-    rows.push([expected.testID, "text color", expected.color, text.text.color]);
+  if (expected.text && text?.text?.color !== expected.color) {
+    rows.push([expected.testID, "text color", expected.color, text?.text?.color ?? null]);
   }
-  if (expected.font && text?.text?.fontSize && Math.abs(text.text.fontSize - expected.font.size) > 0.01) {
-    rows.push([expected.testID, "font size", expected.font.size, text.text.fontSize]);
+  if (expected.text && expected.font && Math.abs((text?.text?.fontSize ?? 0) - expected.font.size) > 0.01) {
+    rows.push([expected.testID, "font size", expected.font.size, text?.text?.fontSize ?? null]);
+  }
+  if (expected.text && expected.font?.lineHeight && Math.abs((text?.text?.lineHeight ?? 0) - expected.font.lineHeight) > tolerance) {
+    rows.push([expected.testID, "line height", expected.font.lineHeight, text?.text?.lineHeight ?? null]);
+  }
+  if (expected.text && expected.font && text?.text?.fontWeight !== expected.font.weight) {
+    rows.push([expected.testID, "font weight", expected.font.weight, text?.text?.fontWeight ?? null]);
   }
 }
 

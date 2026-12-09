@@ -17,6 +17,15 @@ if [ ! -x "$bin" ]; then
   exit 1
 fi
 
+# The app's generated Cargo workspace (.nsh/rust) starts from the committed
+# lock, so every checkout and worktree resolves the same crate versions and
+# reuses the shared target's artifacts instead of compiling newer ones.
+package="$(cd "$(dirname "$0")/.." && pwd)"
+if [ ! -f "$package/.nsh/rust/Cargo.lock" ] && [ -f "$package/nsh-rust.lock" ]; then
+  mkdir -p "$package/.nsh/rust"
+  cp "$package/nsh-rust.lock" "$package/.nsh/rust/Cargo.lock"
+fi
+
 # NSH's own home (installed nshm, shared nshm builds, the TypeScript it
 # downloads) stays apart from a global ~/.nsh another project may use.
 export NSH_HOME="$home/home"

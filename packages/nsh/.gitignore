@@ -1,3 +1,2 @@
 .nsh/
 target/
-ext/*/Cargo.lock

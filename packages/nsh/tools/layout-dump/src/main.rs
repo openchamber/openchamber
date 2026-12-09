@@ -120,6 +120,7 @@ fn describe(screen: &Screen, node: &LayoutNode) -> Value {
         "radius": node.corners[0].0,
         "background": style.and_then(|s| s.background_color).map(hex),
         "opacity": style.map_or(1.0, |s| s.opacity),
+        "effectiveOpacity": style.map_or(1.0, |s| s.effective_opacity),
     });
     if let Some(text) = &node.text {
         let first = text.text.spans.first().map(|span| span.style);

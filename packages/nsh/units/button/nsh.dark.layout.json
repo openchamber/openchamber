@@ -8,6 +8,7 @@
         "x": 0.0,
         "y": 0.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 2,
       "kind": "Modal",
@@ -24,6 +25,7 @@
         "x": 0.0,
         "y": 0.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 4,
       "kind": "View",
@@ -40,6 +42,7 @@
         "x": 0.0,
         "y": 0.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 6,
       "kind": "View",
@@ -56,6 +59,7 @@
         "x": 16.0,
         "y": 16.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 8,
       "kind": "View",
@@ -72,6 +76,7 @@
         "x": 16.0,
         "y": 18.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 10,
       "kind": "View",
@@ -88,6 +93,7 @@
         "x": 29.0,
         "y": 24.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 12,
       "kind": "Text",
@@ -111,6 +117,7 @@
         "x": 93.0,
         "y": 20.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 16,
       "kind": "View",
@@ -127,6 +134,7 @@
         "x": 104.0,
         "y": 24.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 18,
       "kind": "Text",
@@ -150,6 +158,7 @@
         "x": 166.0,
         "y": 22.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 22,
       "kind": "View",
@@ -166,6 +175,7 @@
         "x": 175.0,
         "y": 26.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 24,
       "kind": "Text",
@@ -189,6 +199,7 @@
         "x": 231.0,
         "y": 16.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 28,
       "kind": "View",
@@ -205,6 +216,7 @@
         "x": 248.0,
         "y": 24.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 30,
       "kind": "Text",
@@ -228,6 +240,7 @@
         "x": 316.0,
         "y": 18.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 34,
       "kind": "View",
@@ -244,6 +257,7 @@
         "x": 328.0,
         "y": 24.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 36,
       "kind": "Text",
@@ -267,6 +281,7 @@
         "x": 356.0,
         "y": 18.0
       },
+      "effectiveOpacity": 0.5,
       "hidden": false,
       "id": 40,
       "kind": "View",
@@ -283,6 +298,7 @@
         "x": 369.0,
         "y": 24.0
       },
+      "effectiveOpacity": 0.5,
       "hidden": false,
       "id": 42,
       "kind": "Text",
@@ -306,6 +322,7 @@
         "x": 16.0,
         "y": 64.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 46,
       "kind": "View",
@@ -322,6 +339,7 @@
         "x": 16.0,
         "y": 66.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 48,
       "kind": "View",
@@ -338,6 +356,7 @@
         "x": 29.0,
         "y": 72.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 50,
       "kind": "Text",
@@ -361,6 +380,7 @@
         "x": 93.0,
         "y": 68.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 54,
       "kind": "View",
@@ -377,6 +397,7 @@
         "x": 104.0,
         "y": 72.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 56,
       "kind": "Text",
@@ -400,6 +421,7 @@
         "x": 166.0,
         "y": 70.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 60,
       "kind": "View",
@@ -416,6 +438,7 @@
         "x": 175.0,
         "y": 74.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 62,
       "kind": "Text",
@@ -439,6 +462,7 @@
         "x": 231.0,
         "y": 64.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 66,
       "kind": "View",
@@ -455,6 +479,7 @@
         "x": 248.0,
         "y": 72.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 68,
       "kind": "Text",
@@ -478,6 +503,7 @@
         "x": 316.0,
         "y": 66.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 72,
       "kind": "View",
@@ -494,6 +520,7 @@
         "x": 328.0,
         "y": 72.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 74,
       "kind": "Text",
@@ -517,6 +544,7 @@
         "x": 356.0,
         "y": 66.0
       },
+      "effectiveOpacity": 0.5,
       "hidden": false,
       "id": 78,
       "kind": "View",
@@ -533,6 +561,7 @@
         "x": 369.0,
         "y": 72.0
       },
+      "effectiveOpacity": 0.5,
       "hidden": false,
       "id": 80,
       "kind": "Text",
@@ -556,6 +585,7 @@
         "x": 16.0,
         "y": 112.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 84,
       "kind": "View",
@@ -572,6 +602,7 @@
         "x": 16.0,
         "y": 114.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 86,
       "kind": "View",
@@ -588,6 +619,7 @@
         "x": 29.0,
         "y": 120.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 88,
       "kind": "Text",
@@ -611,6 +643,7 @@
         "x": 93.0,
         "y": 116.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 92,
       "kind": "View",
@@ -627,6 +660,7 @@
         "x": 104.0,
         "y": 120.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 94,
       "kind": "Text",
@@ -650,6 +684,7 @@
         "x": 166.0,
         "y": 118.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 98,
       "kind": "View",
@@ -666,6 +701,7 @@
         "x": 175.0,
         "y": 122.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 100,
       "kind": "Text",
@@ -689,6 +725,7 @@
         "x": 231.0,
         "y": 112.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 104,
       "kind": "View",
@@ -705,6 +742,7 @@
         "x": 248.0,
         "y": 120.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 106,
       "kind": "Text",
@@ -728,6 +766,7 @@
         "x": 316.0,
         "y": 114.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 110,
       "kind": "View",
@@ -744,6 +783,7 @@
         "x": 328.0,
         "y": 120.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 112,
       "kind": "Text",
@@ -767,6 +807,7 @@
         "x": 356.0,
         "y": 114.0
       },
+      "effectiveOpacity": 0.5,
       "hidden": false,
       "id": 116,
       "kind": "View",
@@ -783,6 +824,7 @@
         "x": 369.0,
         "y": 120.0
       },
+      "effectiveOpacity": 0.5,
       "hidden": false,
       "id": 118,
       "kind": "Text",
@@ -806,6 +848,7 @@
         "x": 16.0,
         "y": 160.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 122,
       "kind": "View",
@@ -822,6 +865,7 @@
         "x": 16.0,
         "y": 162.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 124,
       "kind": "View",
@@ -838,6 +882,7 @@
         "x": 28.0,
         "y": 168.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 126,
       "kind": "Text",
@@ -861,6 +906,7 @@
         "x": 91.0,
         "y": 164.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 130,
       "kind": "View",
@@ -877,6 +923,7 @@
         "x": 101.0,
         "y": 168.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 132,
       "kind": "Text",
@@ -900,6 +947,7 @@
         "x": 162.0,
         "y": 166.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 136,
       "kind": "View",
@@ -916,6 +964,7 @@
         "x": 170.0,
         "y": 170.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 138,
       "kind": "Text",
@@ -939,6 +988,7 @@
         "x": 225.0,
         "y": 160.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 142,
       "kind": "View",
@@ -955,6 +1005,7 @@
         "x": 241.0,
         "y": 168.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 144,
       "kind": "Text",
@@ -978,6 +1029,7 @@
         "x": 308.0,
         "y": 162.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 148,
       "kind": "View",
@@ -994,6 +1046,7 @@
         "x": 320.0,
         "y": 168.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 150,
       "kind": "Text",
@@ -1017,6 +1070,7 @@
         "x": 348.0,
         "y": 162.0
       },
+      "effectiveOpacity": 0.5,
       "hidden": false,
       "id": 154,
       "kind": "View",
@@ -1033,6 +1087,7 @@
         "x": 360.0,
         "y": 168.0
       },
+      "effectiveOpacity": 0.5,
       "hidden": false,
       "id": 156,
       "kind": "Text",
@@ -1056,6 +1111,7 @@
         "x": 16.0,
         "y": 208.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 160,
       "kind": "View",
@@ -1072,6 +1128,7 @@
         "x": 16.0,
         "y": 210.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 162,
       "kind": "View",
@@ -1088,6 +1145,7 @@
         "x": 28.0,
         "y": 216.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 164,
       "kind": "Text",
@@ -1111,6 +1169,7 @@
         "x": 91.0,
         "y": 212.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 168,
       "kind": "View",
@@ -1127,6 +1186,7 @@
         "x": 101.0,
         "y": 216.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 170,
       "kind": "Text",
@@ -1150,6 +1210,7 @@
         "x": 162.0,
         "y": 214.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 174,
       "kind": "View",
@@ -1166,6 +1227,7 @@
         "x": 170.0,
         "y": 218.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 176,
       "kind": "Text",
@@ -1189,6 +1251,7 @@
         "x": 225.0,
         "y": 208.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 180,
       "kind": "View",
@@ -1205,6 +1268,7 @@
         "x": 241.0,
         "y": 216.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 182,
       "kind": "Text",
@@ -1228,6 +1292,7 @@
         "x": 308.0,
         "y": 210.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 186,
       "kind": "View",
@@ -1244,6 +1309,7 @@
         "x": 320.0,
         "y": 216.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 188,
       "kind": "Text",
@@ -1267,6 +1333,7 @@
         "x": 348.0,
         "y": 210.0
       },
+      "effectiveOpacity": 0.5,
       "hidden": false,
       "id": 192,
       "kind": "View",
@@ -1283,6 +1350,7 @@
         "x": 360.0,
         "y": 216.0
       },
+      "effectiveOpacity": 0.5,
       "hidden": false,
       "id": 194,
       "kind": "Text",
@@ -1306,6 +1374,7 @@
         "x": 16.0,
         "y": 256.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 198,
       "kind": "View",
@@ -1322,6 +1391,7 @@
         "x": 16.0,
         "y": 258.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 200,
       "kind": "View",
@@ -1338,6 +1408,7 @@
         "x": 28.0,
         "y": 264.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 202,
       "kind": "Text",
@@ -1361,6 +1432,7 @@
         "x": 91.0,
         "y": 260.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 206,
       "kind": "View",
@@ -1377,6 +1449,7 @@
         "x": 101.0,
         "y": 264.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 208,
       "kind": "Text",
@@ -1400,6 +1473,7 @@
         "x": 162.0,
         "y": 262.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 212,
       "kind": "View",
@@ -1416,6 +1490,7 @@
         "x": 170.0,
         "y": 266.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 214,
       "kind": "Text",
@@ -1439,6 +1514,7 @@
         "x": 225.0,
         "y": 256.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 218,
       "kind": "View",
@@ -1455,6 +1531,7 @@
         "x": 241.0,
         "y": 264.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 220,
       "kind": "Text",
@@ -1478,6 +1555,7 @@
         "x": 308.0,
         "y": 258.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 224,
       "kind": "View",
@@ -1494,6 +1572,7 @@
         "x": 320.0,
         "y": 264.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 226,
       "kind": "Text",
@@ -1517,6 +1596,7 @@
         "x": 348.0,
         "y": 258.0
       },
+      "effectiveOpacity": 0.5,
       "hidden": false,
       "id": 230,
       "kind": "View",
@@ -1533,6 +1613,7 @@
         "x": 360.0,
         "y": 264.0
       },
+      "effectiveOpacity": 0.5,
       "hidden": false,
       "id": 232,
       "kind": "Text",
@@ -1556,6 +1637,7 @@
         "x": 436.0,
         "y": 258.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 236,
       "kind": "View",
@@ -1572,6 +1654,7 @@
         "x": 448.0,
         "y": 264.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 238,
       "kind": "Text",
@@ -1595,6 +1678,7 @@
         "x": 16.0,
         "y": 304.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 242,
       "kind": "View",
@@ -1611,6 +1695,7 @@
         "x": 16.0,
         "y": 306.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 244,
       "kind": "View",
@@ -1627,6 +1712,7 @@
         "x": 28.0,
         "y": 312.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 246,
       "kind": "Text",
@@ -1650,6 +1736,7 @@
         "x": 91.0,
         "y": 308.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 250,
       "kind": "View",
@@ -1666,6 +1753,7 @@
         "x": 101.0,
         "y": 312.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 252,
       "kind": "Text",
@@ -1689,6 +1777,7 @@
         "x": 162.0,
         "y": 310.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 256,
       "kind": "View",
@@ -1705,6 +1794,7 @@
         "x": 170.0,
         "y": 314.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 258,
       "kind": "Text",
@@ -1728,6 +1818,7 @@
         "x": 225.0,
         "y": 304.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 262,
       "kind": "View",
@@ -1744,6 +1835,7 @@
         "x": 241.0,
         "y": 312.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 264,
       "kind": "Text",
@@ -1767,6 +1859,7 @@
         "x": 308.0,
         "y": 306.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 268,
       "kind": "View",
@@ -1783,6 +1876,7 @@
         "x": 320.0,
         "y": 312.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 270,
       "kind": "Text",
@@ -1806,6 +1900,7 @@
         "x": 348.0,
         "y": 306.0
       },
+      "effectiveOpacity": 0.5,
       "hidden": false,
       "id": 274,
       "kind": "View",
@@ -1822,6 +1917,7 @@
         "x": 360.0,
         "y": 312.0
       },
+      "effectiveOpacity": 0.5,
       "hidden": false,
       "id": 276,
       "kind": "Text",
@@ -1845,6 +1941,7 @@
         "x": 16.0,
         "y": 352.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 280,
       "kind": "View",
@@ -1861,6 +1958,7 @@
         "x": 16.0,
         "y": 354.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 282,
       "kind": "View",
@@ -1877,6 +1975,7 @@
         "x": 28.0,
         "y": 360.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 284,
       "kind": "Text",
@@ -1900,6 +1999,7 @@
         "x": 91.0,
         "y": 356.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 288,
       "kind": "View",
@@ -1916,6 +2016,7 @@
         "x": 101.0,
         "y": 360.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 290,
       "kind": "Text",
@@ -1939,6 +2040,7 @@
         "x": 162.0,
         "y": 358.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 294,
       "kind": "View",
@@ -1955,6 +2057,7 @@
         "x": 170.0,
         "y": 362.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 296,
       "kind": "Text",
@@ -1978,6 +2081,7 @@
         "x": 225.0,
         "y": 352.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 300,
       "kind": "View",
@@ -1994,6 +2098,7 @@
         "x": 241.0,
         "y": 360.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 302,
       "kind": "Text",
@@ -2017,6 +2122,7 @@
         "x": 308.0,
         "y": 354.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 306,
       "kind": "View",
@@ -2033,6 +2139,7 @@
         "x": 320.0,
         "y": 360.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 308,
       "kind": "Text",
@@ -2056,6 +2163,7 @@
         "x": 348.0,
         "y": 354.0
       },
+      "effectiveOpacity": 0.5,
       "hidden": false,
       "id": 312,
       "kind": "View",
@@ -2072,6 +2180,7 @@
         "x": 360.0,
         "y": 360.0
       },
+      "effectiveOpacity": 0.5,
       "hidden": false,
       "id": 314,
       "kind": "Text",
@@ -2095,6 +2204,7 @@
         "x": 16.0,
         "y": 400.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 318,
       "kind": "View",
@@ -2111,6 +2221,7 @@
         "x": 16.0,
         "y": 402.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 320,
       "kind": "View",
@@ -2127,6 +2238,7 @@
         "x": 28.0,
         "y": 408.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 322,
       "kind": "Text",
@@ -2150,6 +2262,7 @@
         "x": 91.0,
         "y": 404.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 326,
       "kind": "View",
@@ -2166,6 +2279,7 @@
         "x": 101.0,
         "y": 408.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 328,
       "kind": "Text",
@@ -2189,6 +2303,7 @@
         "x": 162.0,
         "y": 406.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 332,
       "kind": "View",
@@ -2205,6 +2320,7 @@
         "x": 170.0,
         "y": 410.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 334,
       "kind": "Text",
@@ -2228,6 +2344,7 @@
         "x": 225.0,
         "y": 400.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 338,
       "kind": "View",
@@ -2244,6 +2361,7 @@
         "x": 241.0,
         "y": 408.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 340,
       "kind": "Text",
@@ -2267,6 +2385,7 @@
         "x": 308.0,
         "y": 402.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 344,
       "kind": "View",
@@ -2283,6 +2402,7 @@
         "x": 320.0,
         "y": 408.0
       },
+      "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 346,
       "kind": "Text",
@@ -2306,6 +2426,7 @@
         "x": 348.0,
         "y": 402.0
       },
+      "effectiveOpacity": 0.5,
       "hidden": false,
       "id": 350,
       "kind": "View",
@@ -2322,6 +2443,7 @@
         "x": 360.0,
         "y": 408.0
       },
+      "effectiveOpacity": 0.5,
       "hidden": false,
       "id": 352,
       "kind": "Text",

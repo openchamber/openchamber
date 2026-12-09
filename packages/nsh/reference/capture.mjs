@@ -85,8 +85,11 @@ const HELPERS = String.raw`(() => {
     const range = document.createRange();
     range.selectNodeContents(el);
     const text = el.textContent ?? "";
+    let effectiveOpacity = 1;
+    for (let at = el; at; at = at === root ? null : at.parentElement) effectiveOpacity *= parseFloat(getComputedStyle(at).opacity);
     return {
       testID: el.dataset.testid,
+      effectiveOpacity,
       kind: "view",
       bounds: box(el.getBoundingClientRect()),
       ...colors(el),

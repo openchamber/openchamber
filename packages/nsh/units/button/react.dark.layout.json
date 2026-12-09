@@ -12,6 +12,7 @@
   "nodes": [
     {
       "testID": "default-default",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 16,
@@ -68,6 +69,7 @@
     },
     {
       "testID": "default-sm",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 92.828125,
@@ -124,6 +126,7 @@
     },
     {
       "testID": "default-xs",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 165.65625,
@@ -180,6 +183,7 @@
     },
     {
       "testID": "default-lg",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 230.328125,
@@ -236,6 +240,7 @@
     },
     {
       "testID": "default-icon",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 315.15625,
@@ -292,6 +297,7 @@
     },
     {
       "testID": "default-disabled",
+      "effectiveOpacity": 0.5,
       "kind": "view",
       "bounds": {
         "x": 355.15625,
@@ -348,6 +354,7 @@
     },
     {
       "testID": "destructive-default",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 16,
@@ -404,6 +411,7 @@
     },
     {
       "testID": "destructive-sm",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 92.828125,
@@ -460,6 +468,7 @@
     },
     {
       "testID": "destructive-xs",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 165.65625,
@@ -516,6 +525,7 @@
     },
     {
       "testID": "destructive-lg",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 230.328125,
@@ -572,6 +582,7 @@
     },
     {
       "testID": "destructive-icon",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 315.15625,
@@ -628,6 +639,7 @@
     },
     {
       "testID": "destructive-disabled",
+      "effectiveOpacity": 0.5,
       "kind": "view",
       "bounds": {
         "x": 355.15625,
@@ -684,6 +696,7 @@
     },
     {
       "testID": "info-default",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 16,
@@ -740,6 +753,7 @@
     },
     {
       "testID": "info-sm",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 92.828125,
@@ -796,6 +810,7 @@
     },
     {
       "testID": "info-xs",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 165.65625,
@@ -852,6 +867,7 @@
     },
     {
       "testID": "info-lg",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 230.328125,
@@ -908,6 +924,7 @@
     },
     {
       "testID": "info-icon",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 315.15625,
@@ -964,6 +981,7 @@
     },
     {
       "testID": "info-disabled",
+      "effectiveOpacity": 0.5,
       "kind": "view",
       "bounds": {
         "x": 355.15625,
@@ -1020,6 +1038,7 @@
     },
     {
       "testID": "neutral-default",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 16,
@@ -1067,6 +1086,7 @@
     },
     {
       "testID": "neutral-sm",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 90.828125,
@@ -1114,6 +1134,7 @@
     },
     {
       "testID": "neutral-xs",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 161.65625,
@@ -1161,6 +1182,7 @@
     },
     {
       "testID": "neutral-lg",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 224.328125,
@@ -1208,6 +1230,7 @@
     },
     {
       "testID": "neutral-icon",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 307.15625,
@@ -1255,6 +1278,7 @@
     },
     {
       "testID": "neutral-disabled",
+      "effectiveOpacity": 0.5,
       "kind": "view",
       "bounds": {
         "x": 347.15625,
@@ -1302,6 +1326,7 @@
     },
     {
       "testID": "outline-default",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 16,
@@ -1349,6 +1374,7 @@
     },
     {
       "testID": "outline-sm",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 90.828125,
@@ -1396,6 +1422,7 @@
     },
     {
       "testID": "outline-xs",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 161.65625,
@@ -1443,6 +1470,7 @@
     },
     {
       "testID": "outline-lg",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 224.328125,
@@ -1490,6 +1518,7 @@
     },
     {
       "testID": "outline-icon",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 307.15625,
@@ -1537,6 +1566,7 @@
     },
     {
       "testID": "outline-disabled",
+      "effectiveOpacity": 0.5,
       "kind": "view",
       "bounds": {
         "x": 347.15625,
@@ -1584,6 +1614,7 @@
     },
     {
       "testID": "chip-default",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 16,
@@ -1631,6 +1662,7 @@
     },
     {
       "testID": "chip-sm",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 90.828125,
@@ -1678,6 +1710,7 @@
     },
     {
       "testID": "chip-xs",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 161.65625,
@@ -1725,6 +1758,7 @@
     },
     {
       "testID": "chip-lg",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 224.328125,
@@ -1772,6 +1806,7 @@
     },
     {
       "testID": "chip-icon",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 307.15625,
@@ -1819,6 +1854,7 @@
     },
     {
       "testID": "chip-disabled",
+      "effectiveOpacity": 0.5,
       "kind": "view",
       "bounds": {
         "x": 347.15625,
@@ -1866,6 +1902,7 @@
     },
     {
       "testID": "chip-pressed",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 434.921875,
@@ -1913,6 +1950,7 @@
     },
     {
       "testID": "secondary-default",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 16,
@@ -1960,6 +1998,7 @@
     },
     {
       "testID": "secondary-sm",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 90.828125,
@@ -2007,6 +2046,7 @@
     },
     {
       "testID": "secondary-xs",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 161.65625,
@@ -2054,6 +2094,7 @@
     },
     {
       "testID": "secondary-lg",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 224.328125,
@@ -2101,6 +2142,7 @@
     },
     {
       "testID": "secondary-icon",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 307.15625,
@@ -2148,6 +2190,7 @@
     },
     {
       "testID": "secondary-disabled",
+      "effectiveOpacity": 0.5,
       "kind": "view",
       "bounds": {
         "x": 347.15625,
@@ -2195,6 +2238,7 @@
     },
     {
       "testID": "ghost-default",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 16,
@@ -2242,6 +2286,7 @@
     },
     {
       "testID": "ghost-sm",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 90.828125,
@@ -2289,6 +2334,7 @@
     },
     {
       "testID": "ghost-xs",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 161.65625,
@@ -2336,6 +2382,7 @@
     },
     {
       "testID": "ghost-lg",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 224.328125,
@@ -2383,6 +2430,7 @@
     },
     {
       "testID": "ghost-icon",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 307.15625,
@@ -2430,6 +2478,7 @@
     },
     {
       "testID": "ghost-disabled",
+      "effectiveOpacity": 0.5,
       "kind": "view",
       "bounds": {
         "x": 347.15625,
@@ -2477,6 +2526,7 @@
     },
     {
       "testID": "link-default",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 16,
@@ -2524,6 +2574,7 @@
     },
     {
       "testID": "link-sm",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 90.828125,
@@ -2571,6 +2622,7 @@
     },
     {
       "testID": "link-xs",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 161.65625,
@@ -2618,6 +2670,7 @@
     },
     {
       "testID": "link-lg",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 224.328125,
@@ -2665,6 +2718,7 @@
     },
     {
       "testID": "link-icon",
+      "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
         "x": 307.15625,
@@ -2712,6 +2766,7 @@
     },
     {
       "testID": "link-disabled",
+      "effectiveOpacity": 0.5,
       "kind": "view",
       "bounds": {
         "x": 347.15625,
