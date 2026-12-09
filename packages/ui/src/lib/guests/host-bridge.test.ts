@@ -29,6 +29,13 @@ const effects = (overrides: Partial<BridgeEffects> = {}): BridgeEffects => ({
   shellsUnsubscribe: overrides.shellsUnsubscribe ?? (() => {}),
   shellOutput: overrides.shellOutput ?? (async () => ({ output: '', cursor: 0, skipped: false })),
   shellStop: overrides.shellStop ?? (async () => ({ stopped: true })),
+  knowledgeList: overrides.knowledgeList ?? (async ({ projectId }) => ({
+    kind: 'knowledge', projectId, state: 'loading', complete: false, plansTotal: 0, todosTotal: 0, plans: [], todos: [],
+  })),
+  knowledgeSubscribe: overrides.knowledgeSubscribe ?? (() => {}),
+  knowledgeUnsubscribe: overrides.knowledgeUnsubscribe ?? (() => {}),
+  knowledgeReadPlan: overrides.knowledgeReadPlan ?? (async ({ planId }) => ({ id: planId, title: '', body: '' })),
+  knowledgeOpenPlan: overrides.knowledgeOpenPlan ?? (async () => {}),
   microphoneOpen: overrides.microphoneOpen ?? (async () => {}),
   microphoneClose: overrides.microphoneClose ?? (() => {}),
   pickModel: overrides.pickModel ?? (async () => null),

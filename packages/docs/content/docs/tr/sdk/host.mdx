@@ -180,6 +180,21 @@ if (model) save(model.providerID, model.modelID);
 
 Kullanıcı seçiciyi kapatırsa çağrı `null` döner. Çağrı, kullanıcıyı 24 saate kadar bekler. `current`, elinizdeki modeli seçili olarak işaretler. Çağrıyı çerçevenizdeki bir tıklamadan yapın; tıklama olmadan çağrı `HOST_REJECTED` olur. Önce `onReady` içinde `features.modelPicker` değerine bakın; eski OpenChamber sürümleri `UNSUPPORTED` yanıtı verir. Aynı anda tek bir seçici açık olur, bu yüzden açıkken yapılan ikinci çağrı `HOST_REJECTED` olur.
 
+## Proje bilgisi
+
+Onay alındıktan sonra kayıtlı projelerin planlarını ve yapılacaklarını okumak için `contributes.capabilities` içinde `knowledge` bildirin. Kişisel planlar da buna dahildir. Proje kimliğini `listProjects()` ile alın. Notlar, ajan belleği, mutlak dosya yolları ve Sohbetler'in bilgi alanı gizli kalır. Bu izin değişiklik yapmaya olanak vermez.
+
+- `listKnowledge(projectId, options?)` güncel verileri bekler ve en fazla 200 plan ve 200 yapılacak iş döndürür. `plansOffset` ve `todosOffset`, 0 ve üzeri güvenli tam sayılardır. `loading` ilk yüklemeyi belirtir. Veriler yenilenirken durum `ready` kalır. `error` önceki verileri içerebilir.
+- `onKnowledge(projectId, listener)` ilk sayfayı ve o sayfadaki değişiklikleri gönderir. Abonelikten çıkma işlevinin dönmesini bekleyin. Çerçeve başına ortak sınır 32 aboneliktir.
+- `readKnowledgePlan(projectId, planId)` `{ id, title, body }` döndürür. 800.000 bayttan büyük bir plan dosyası listede görünebilir. Dosyayı okuma veya açma isteği `FILE_TOO_LARGE` döndürür.
+- `openKnowledgePlan(projectId, planId)` belirli bir planı Notlar'da gösterir. `openSurface('notes', { tab: 'plans' })` yalnızca sekmeyi açar. Notlar başka bir projeyi gösteriyorsa önce planın projesinde bir oturum açın (`HOST_REJECTED`). Dizin yoksa `NO_DIRECTORY` döner. Electron Mini Chat okumayı destekler, plan açma isteğinde `UNSUPPORTED` döndürür. VS Code uzantıları yüklemez.
+
+Başlangıç konumları listelerin güncel sırasını izler ve 0'dan başlar. İstekler arasında değişiklik olursa öğeler kayabilir. Sayfaları okurken `onKnowledge` akışını izleyin ve `plansTotal` ile `todosTotal` değerlerini karşılaştırın. Toplamlar, sayfalama öncesinde erişilebilen öğeleri sayar. `complete` ancak durum `ready` ise, iki liste de tam ise ve paylaşılan planlar klasöründe hata yoksa `true` olur.
+
+Onay yoksa çağrı `NOT_GRANTED` döndürür. Kayıtsız bir proje ya da bulunamayan bir plan veya dosya `NOT_FOUND` döndürür. Dosya araçlarıyla yapılan düzenlemelerden sonra ilerleme, proje bilgisi değişene, pencere yeniden odaklanana veya bağlantı yenilenene kadar güncellenmeyebilir.
+
+Doğrudan paylaşılan klasörden listelenen planların kimliği `shared:roadmap.md` örneğindeki gibi dosya adını içerir. `sessionId`, planın en son gönderildiği oturumun kimliğidir; plan gönderilmediyse `null` olur.
+
 ## request
 
 ```ts

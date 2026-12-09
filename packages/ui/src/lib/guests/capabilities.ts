@@ -2,6 +2,8 @@ import { hasGuestCapability, isGuestApproved, type GuestCapability } from '@open
 
 import type { InstalledGuest } from './types.ts';
 
+export const NOT_GRANTED_MESSAGE = 'The user has not allowed this capability for the extension.';
+
 export const isGuestActive = (guest: InstalledGuest): boolean => (
   guest.enabled !== false && isGuestApproved(guest.capabilities)
 );

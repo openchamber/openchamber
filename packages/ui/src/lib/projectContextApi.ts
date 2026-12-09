@@ -127,17 +127,31 @@ const requireProjectId = (project: ProjectRef): string => {
   return projectId;
 };
 
-const readErrorMessage = async (response: Response, fallback: string): Promise<string> => {
-  try {
-    const payload = await response.json() as { error?: unknown } | null;
-    if (payload && typeof payload.error === 'string' && payload.error.trim()) {
-      return payload.error;
-    }
-  } catch {
-    // Fall through to the generic message.
+const PLAN_FILE_TOO_LARGE = 'plan_file_too_large';
+
+export class ProjectPlanTooLargeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ProjectPlanTooLargeError';
   }
-  return `${fallback} (${response.status})`;
+}
+
+const readError = async (response: Response, fallback: string): Promise<{ message: string; code: string | null }> => {
+  try {
+    const payload = await response.json() as { error?: unknown; code?: unknown } | null;
+    const code = payload && typeof payload.code === 'string' ? payload.code : null;
+    if (payload && typeof payload.error === 'string' && payload.error.trim()) {
+      return { message: payload.error, code };
+    }
+    return { message: `${fallback} (${response.status})`, code };
+  } catch {
+    return { message: `${fallback} (${response.status})`, code: null };
+  }
 };
+
+const readErrorMessage = async (response: Response, fallback: string): Promise<string> => (
+  (await readError(response, fallback)).message
+);
 
 const parseContext = (payload: unknown): ProjectContextData => {
   const record = payload as Partial<ProjectContextData> | null;
@@ -336,7 +350,9 @@ export const fetchProjectPlan = async (
     return null;
   }
   if (!response.ok) {
-    throw new Error(await readErrorMessage(response, 'Failed to read plan'));
+    const { message, code } = await readError(response, 'Failed to read plan');
+    if (response.status === 413 && code === PLAN_FILE_TOO_LARGE) throw new ProjectPlanTooLargeError(message);
+    throw new Error(message);
   }
   return await response.json() as ProjectPlanContent;
 };

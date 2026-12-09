@@ -171,6 +171,21 @@ if (model) save(model.providerID, model.modelID);
 
 Gdy użytkownik zamknie wybór, wywołanie zwraca `null`. Czeka na użytkownika do 24 godzin. `current` zaznacza model, który rozszerzenie już ma. Wywołuj je z kliknięcia w swojej ramce; bez kliknięcia wywołanie kończy się `HOST_REJECTED`. Najpierw sprawdź `features.modelPicker` w `onReady`; starsze wersje OpenChamber odpowiadają `UNSUPPORTED`. Otwarty może być tylko jeden wybór naraz, więc drugie wywołanie w tym czasie kończy się `HOST_REJECTED`.
 
+## Wiedza projektu
+
+Zadeklaruj `knowledge` w `contributes.capabilities`. Po zatwierdzeniu daje to dostęp do odczytu planów i zadań zarejestrowanych projektów, również planów osobistych. Identyfikator projektu pobierz z `listProjects()`. Notatki, pamięć agentów, bezwzględne ścieżki plików i wiedza obszaru Czaty pozostają prywatne. To uprawnienie nie zezwala na zmiany.
+
+- `listKnowledge(projectId, options?)` czeka na aktualne dane i zwraca do 200 planów i 200 zadań. `plansOffset` i `todosOffset` to nieujemne bezpieczne liczby całkowite. `loading` oznacza pierwsze wczytywanie. Podczas odświeżania stan pozostaje `ready`. `error` może zawierać wcześniejsze dane.
+- `onKnowledge(projectId, listener)` przesyła pierwszą stronę i zmiany na tej stronie. Poczekaj na funkcję anulowania. Wspólny limit to 32 subskrypcje na ramkę.
+- `readKnowledgePlan(projectId, planId)` zwraca `{ id, title, body }`. Plik planu większy niż 800 000 bajtów może pojawić się na liście. Odczyt lub otwarcie takiego planu zwraca `FILE_TOO_LARGE`.
+- `openKnowledgePlan(projectId, planId)` pokazuje wybrany plan w Notatkach. `openSurface('notes', { tab: 'plans' })` otwiera samą kartę. Jeśli Notatki pokazują inny projekt, otwórz najpierw sesję w projekcie planu (`HOST_REJECTED`). Brak katalogu daje `NO_DIRECTORY`. Electron Mini Chat pozwala czytać plany, ale przy otwieraniu zwraca `UNSUPPORTED`. VS Code nie ładuje rozszerzeń.
+
+Przesunięcia liczą się od 0 według aktualnej kolejności. Zmiany między odczytami mogą przesunąć pozycje. Obserwuj `onKnowledge` i porównuj `plansTotal` i `todosTotal` podczas przechodzenia między stronami. Te pola liczą dostępne pozycje przed podziałem na strony. `complete` ma wartość `true` tylko w stanie `ready`, gdy obie listy są pełne i nie ma błędu folderu z udostępnionymi planami.
+
+Brak zgody daje `NOT_GRANTED`. Niezarejestrowany projekt lub brak planu czy jego pliku daje `NOT_FOUND`. Po edycji za pomocą narzędzi plikowych postęp może pozostać nieaktualny do kolejnej zmiany wiedzy projektu, powrotu do okna lub ponownego połączenia.
+
+Identyfikatory planów wyświetlanych bezpośrednio ze wspólnego folderu zawierają nazwę pliku, na przykład `shared:roadmap.md`. `sessionId` określa ostatnią sesję, do której wysłano plan, lub ma wartość `null`.
+
 ## request
 
 ```ts

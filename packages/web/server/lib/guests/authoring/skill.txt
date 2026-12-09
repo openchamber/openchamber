@@ -100,7 +100,9 @@ Limits the package fails on:
 | `@` rows | 20, title and subtitle up to 120 |
 | `providerLogos` | 256, each file up to 1 MB |
 
-Everything a page touches goes through `capabilities` (`prompt`, `sessions`, `files`, `model`, `shells`) or `origins` (https origins it may fetch). `sessionControl`, `instructions`, `marks`, `skills`, `opencodePlugin`, `sessionEvents` and `service` need nothing there: declaring them is the request. The user approves all of it once, and an update that asks for more asks again.
+Everything a page touches goes through `capabilities` (`prompt`, `sessions`, `files`, `model`, `shells`, `knowledge`) or `origins` (https origins it may fetch). `sessionControl`, `instructions`, `marks`, `skills`, `opencodePlugin`, `sessionEvents` and `service` need nothing there: declaring them is the request. The user approves all of it once, and an update that asks for more asks again.
+
+`knowledge` grants read-only access to plans and todos for every project the user has added, including personal plans. Page through `listKnowledge(projectId, { plansOffset, todosOffset })` using `plansTotal` and `todosTotal`. Treat `complete: false` as partial and watch `onKnowledge` for changes to the first page while paging. Use `openKnowledgePlan` for a specific plan in the open project or `openSurface('notes', { tab: 'plans' })` for the tab alone. Mini Chat supports reads and refuses `openKnowledgePlan`.
 
 ## Recipes
 

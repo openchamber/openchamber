@@ -195,6 +195,21 @@ if (model) save(model.providerID, model.modelID);
 
 De aanroep geeft `null` wanneer de gebruiker de kiezer sluit, en wacht tot 24 uur op de gebruiker. `current` markeert het model dat u al hebt als geselecteerd. Roep het aan vanuit een klik in uw frame; zonder klik geeft de aanroep `HOST_REJECTED`. Controleer eerst `features.modelPicker` in `onReady`; oudere versies van OpenChamber antwoorden met `UNSUPPORTED`. Er is één kiezer tegelijk open, dus een tweede aanroep terwijl hij open is geeft `HOST_REJECTED`.
 
+## Projectkennis
+
+Declareer `knowledge` in `contributes.capabilities` om na goedkeuring de plannen en taken van geregistreerde projecten te lezen, inclusief persoonlijke plannen. Haal de project-ID op met `listProjects()`. Notities, agentgeheugen, absolute bestandspaden en de kennis van Chats blijven privé. De machtiging kan niets wijzigen.
+
+- `listKnowledge(projectId, options?)` wacht op actuele gegevens en geeft maximaal 200 plannen en 200 taken. `plansOffset` en `todosOffset` zijn niet-negatieve veilige gehele getallen en beginnen bij 0. `loading` geldt bij de eerste keer laden. Tijdens het verversen blijft de status `ready`. `error` kan eerdere gegevens bevatten.
+- `onKnowledge(projectId, listener)` stuurt de eerste pagina en wijzigingen op die pagina. Wacht op de afmeldfunctie. Per frame zijn maximaal 32 abonnementen mogelijk.
+- `readKnowledgePlan(projectId, planId)` geeft `{ id, title, body }`. Een planbestand groter dan 800.000 bytes kan in de lijst staan. Bij lezen of openen krijgt u `FILE_TOO_LARGE`.
+- `openKnowledgePlan(projectId, planId)` toont een specifiek plan in Notities. `openSurface('notes', { tab: 'plans' })` opent alleen het tabblad. Als Notities een ander project toont, open dan eerst een sessie in het project van het plan (`HOST_REJECTED`). Zonder map krijgt u `NO_DIRECTORY`. Electron Mini Chat ondersteunt lezen en geeft `UNSUPPORTED` bij het openen van een plan. VS Code laadt geen extensies.
+
+De offsets volgen de huidige volgorde. Door wijzigingen tussen verzoeken kunnen items verschuiven. Volg `onKnowledge` en vergelijk `plansTotal` en `todosTotal` tijdens het bladeren. Deze totalen tellen de beschikbare items vóór het opdelen in pagina's. `complete` is alleen `true` bij de status `ready`, twee volledige lijsten en geen fout in de map met gedeelde plannen.
+
+Zonder goedkeuring krijgt u `NOT_GRANTED`. Een onbekend project of een ontbrekend plan of bestand geeft `NOT_FOUND`. Als een agent een bestandstool gebruikt om het plan te wijzigen, kan de voortgang achterlopen tot de volgende wijziging in Projectkennis, vensterfocus of herverbinding.
+
+De ID van plannen die rechtstreeks uit de gedeelde map komen bevat hun bestandsnaam, bijvoorbeeld `shared:roadmap.md`. `sessionId` verwijst naar de sessie waarnaar het plan het laatst is gestuurd, of is `null`.
+
 ## request
 
 ```ts

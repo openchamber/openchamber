@@ -111,6 +111,14 @@ test('an extension cannot stop a command its chat row is already stopping', asyn
   const stop = spyOn(opencodeClient, 'stopBackgroundShells').mockResolvedValue(undefined);
   try {
     const panel = await openPanel();
+    await panel.send({ channel: 'openchamber.sdk', v: 1, type: 'knowledge-list', id: 'knowledge-list-unapproved', payload: { projectId: 'project' } });
+    await panel.send({ channel: 'openchamber.sdk', v: 1, type: 'knowledge-subscribe', id: 'knowledge-subscribe-unapproved', payload: { projectId: 'project', subscriptionId: 'sub' } });
+    await panel.send({ channel: 'openchamber.sdk', v: 1, type: 'knowledge-read-plan', id: 'knowledge-read-unapproved', payload: { projectId: 'project', planId: 'plan' } });
+    await panel.send({ channel: 'openchamber.sdk', v: 1, type: 'knowledge-open-plan', id: 'knowledge-open-unapproved', payload: { projectId: 'project', planId: 'plan' } });
+    expect(panel.received.flatMap((message) => message.type === 'result' && message.id.startsWith('knowledge-') && !message.ok
+      ? [{ id: message.id, code: message.code }] : [])).toEqual(
+      ['list', 'subscribe', 'read', 'open'].map((method) => ({ id: `knowledge-${method}-unapproved`, code: 'NOT_GRANTED' })),
+    );
     applyBackgroundShellEvents('/visible', [{ type: 'shell.started', properties: { shell: {
       id: 'sh_waited', sessionID: 'ses_root', command: 'bun run test', file: '/tmp/sh_waited.out', startedAt: 1,
     } } }]);

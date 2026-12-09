@@ -5,6 +5,7 @@ import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
+import { projectKnowledgeSettingsI18n } from './project-knowledge-settings.i18n';
 import { guestIntegrationsI18n } from './guest-integrations.i18n';
 import { customProviderPricesI18n } from './custom-provider-prices.i18n';
 import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
@@ -1213,9 +1214,6 @@ export const settingsDict = {
   'settings.openchamber.tools.field.agentTerminalToolSummary': 'Pozwala agentowi wylistywać terminale tego folderu i czytać, co wypisały. Terminal przechowuje wszystko, co w nim wpisano, łącznie z sekretami, więc pozostaje wyłączone, dopóki go nie włączysz.',
   'settings.openchamber.tools.field.agentActionsTool': "Akcje projektu",
   'settings.openchamber.tools.field.agentActionsToolSummary': "Pozwala agentowi uruchamiać akcje tego projektu, na przykład serwer deweloperski, czytać ich wyjście i zatrzymywać uruchomienia, które sam rozpoczął. Jego uruchomienia widać w menu akcji jako uruchomione przez agenta.",
-  'settings.openchamber.tools.field.agentKnowledgeTool': "Narzędzie wiedzy o projekcie",
-  'settings.openchamber.tools.field.agentKnowledgeToolAria': "Narzędzie wiedzy o projekcie",
-  'settings.openchamber.tools.field.agentKnowledgeToolSummary': "Agenci czytają i aktualizują notatki, zadania i plany projektu.",
   'settings.openchamber.opencodeCli.tooltipPrefix': 'Opcjonalna ścieżka absolutna do',
   'settings.openchamber.opencodeCli.tooltipSuffix': 'pliku binarnego.',
   'settings.openchamber.passkeys.actions.add': 'Dodaj klucz dostępu (passkey)',
@@ -2917,6 +2915,7 @@ export const settingsDict = {
   ...accountSettingsI18n.pl,
   ...accountMachinesI18n.pl,
   ...accountStorageI18n.pl,
+  ...projectKnowledgeSettingsI18n.pl,
   ...settingsLayoutI18n.pl,
   ...desktopServerSettingsI18n.pl,
   ...mobileAppSettingsI18n.pl,
