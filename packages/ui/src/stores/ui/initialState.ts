@@ -204,6 +204,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'agentWorkflowToolEnabled'
   | 'agentWorkflowAutoApprove'
   | 'agentWorkflowAutoApproveLeads'
+  | 'leadsAutoCompact'
   | 'isolatedSpacesEnabled'
   | 'permissionDefaultMode'
   | 'agentMemoryFeatureAvailable'
@@ -450,6 +451,7 @@ export const createInitialUIState = (): Pick<UIStore,
   agentWorkflowToolEnabled: false,
   agentWorkflowAutoApprove: false,
   agentWorkflowAutoApproveLeads: false,
+  leadsAutoCompact: true,
   isolatedSpacesEnabled: false,
   permissionDefaultMode: 'ask',
   agentMemoryFeatureAvailable: false,

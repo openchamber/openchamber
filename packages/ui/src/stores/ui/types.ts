@@ -320,6 +320,7 @@ export interface UIStore {
   agentWorkflowToolEnabled: boolean;
   agentWorkflowAutoApprove: boolean;
   agentWorkflowAutoApproveLeads: boolean;
+  leadsAutoCompact: boolean;
   isolatedSpacesEnabled: boolean;
   permissionDefaultMode: PermissionMode;
   agentMemoryFeatureAvailable: boolean;
