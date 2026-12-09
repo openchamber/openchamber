@@ -7,7 +7,7 @@ import UserTextPart from '../parts/UserTextPart';
 import { MessageFilesDisplay } from '../../FileAttachment';
 import type { ToolPopupContent, AgentMentionInfo } from '../types';
 import { cn } from '@/lib/utils';
-import { contextPartsPastCollapse, isEmptyTextPart, extractTextContent } from '../partUtils';
+import { contextPartClipsWhenCollapsed, contextPartsPastCollapse, isEmptyTextPart, extractTextContent } from '../partUtils';
 import { attachmentBasename } from '@/lib/attachmentIdentity';
 import type { PromptOrigin } from '@/lib/opencode/prompt-origin';
 import { Button } from '@/components/ui/button';
@@ -112,7 +112,8 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
         return contextPartsPastCollapse(userContentParts, textLines);
     }, [textLinesByPartIndex, userContentParts]);
     const hidesContextParts = collapsibleUserMessages && !messageExpanded && contextPartsToHide.size > 0;
-    const showMessageExpandToggle = collapsibleUserMessages && (messageExpanded || truncatedPartIndexes.size > 0 || hidesContextParts);
+    const clipsContextCard = userContentParts.some((part) => !contextPartsToHide.has(part) && contextPartClipsWhenCollapsed(part));
+    const showMessageExpandToggle = collapsibleUserMessages && (messageExpanded || truncatedPartIndexes.size > 0 || hidesContextParts || clipsContextCard);
 
     const sessionMentionChips = React.useMemo(() => sessionMentionChipsOf(parts), [parts]);
     const userTexts = React.useMemo(() => userContentParts.flatMap((part) => (

@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils';
 import { MessageFilesDisplay } from '../../../FileAttachment';
 import { dispatchRowExpand } from '../../../lib/scroll/timelineScrollIntent';
 import { USER_BUBBLE_TEXT_LINK_CLASS } from '../../../message/body/userBubbleLinkStyle';
-import { contextPartsPastCollapse, extractTextContent, isEmptyTextPart } from '../../../message/partUtils';
+import { contextPartClipsWhenCollapsed, contextPartsPastCollapse, extractTextContent, isEmptyTextPart } from '../../../message/partUtils';
 import { referenceLinkChipsOf, type ReferenceLinkChips } from '../../../message/parts/referenceLinkChips';
 import { sessionMentionChipsOf } from '../../../message/parts/sessionMentionChips';
 import type { AgentMentionInfo, ToolPopupContent } from '../../../message/types';
@@ -140,6 +140,7 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
                 islandsChanged = true;
             }
             entry.card?.setCollapsed(collapsed);
+            truncated ||= collapsed && Boolean(entry.card) && contextPartClipsWhenCollapsed(entry.part);
             const child = entry.card?.element ?? entry.text?.element;
             if (child) children.push(child);
         }
