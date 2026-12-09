@@ -294,6 +294,34 @@ describe('Linux selection clipboard wiring', () => {
     expect(mouseData).toEqual(['browser paste']);
   });
 
+  test('a middle mousedown on Linux keeps the browser from moving focus off the terminal', async () => {
+    const cases: Array<{ platform: string; modifiers: { ctrlKey?: boolean; metaKey?: boolean }; prevented: boolean }> = [
+      { platform: 'Linux x86_64', modifiers: {}, prevented: true },
+      { platform: 'Linux x86_64', modifiers: { ctrlKey: true }, prevented: true },
+      { platform: 'Linux x86_64', modifiers: { metaKey: true }, prevented: true },
+      { platform: 'Win32', modifiers: {}, prevented: false },
+      { platform: 'MacIntel', modifiers: {}, prevented: false },
+    ];
+    for (const { platform, modifiers, prevented } of cases) {
+      const { surface: terminal } = await createSurface({ middleClickPaste: false, platform });
+      const press = new MouseEvent('mousedown', {
+        bubbles: true, cancelable: true, button: 1, clientX: 8, clientY: 8, ...modifiers,
+      });
+      terminal.canvas.dispatchEvent(press);
+      expect(press.defaultPrevented).toBe(prevented);
+      const leftPress = new MouseEvent('mousedown', {
+        bubbles: true, cancelable: true, button: 0, clientX: 8, clientY: 8,
+      });
+      terminal.canvas.dispatchEvent(leftPress);
+      expect(leftPress.defaultPrevented).toBe(true);
+      terminal.dispose();
+      surface = null;
+      await dom?.happyDOM.close();
+      dom = null;
+      restoreGlobals();
+    }
+  });
+
   test('a browser TUI leaves a native middle-click paste alone', async () => {
     const { surface: terminal, mouseData } = await createSurface({ middleClickPaste: false });
     terminal.write('\x1b[?1000h');
