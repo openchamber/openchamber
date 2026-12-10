@@ -35,7 +35,7 @@ It is not a Bun workspace and has no `package.json`, on purpose: `nsh` bundles, 
 
 ## Setup and the pinned CLI
 
-Every command goes through `scripts/nsh`, never a global `nsh`. It runs NSH 0.9.0 from `~/.openchamber-nsh/nsh-0.9.0` with `NSH_HOME=~/.openchamber-nsh/home` and `CARGO_TARGET_DIR=~/.openchamber-nsh/target` (`OPENCHAMBER_NSH_HOME` moves the whole directory). Once per machine:
+Every command goes through `scripts/nsh`, never a global `nsh`. It runs NSH 0.9.0 from `~/.openchamber-nsh/nsh-0.9.0` with `NSH_HOME=~/.openchamber-nsh/home` (`OPENCHAMBER_NSH_HOME` moves the shared directory). Once per machine:
 
 ```sh
 packages/nsh/scripts/setup.sh        # downloads the 0.9.0 release, checks its SHA-256
@@ -57,16 +57,20 @@ The first `check`, `test` and `--target macos` on a machine compile NSH's crates
 ~/.openchamber-nsh/
 ├── nsh-0.9.0/        the pinned CLI and its runtimes
 ├── home/             NSH_HOME: installed nshm and NSH's shared nshm builds, once the app has some
-├── target/           CARGO_TARGET_DIR for the app, shared by every checkout and worktree
+├── target/           CARGO_BUILD_BUILD_DIR for the app, shared by every checkout and worktree
 ├── target-tools/     CARGO_TARGET_DIR for tools/layout-dump
 └── worktrees/<name>  writers' worktrees (scripts/worktree.sh)
 ```
 
-`nsh` writes the app's Cargo workspace into `.nsh/rust` (describe program, headless test runner, a host per platform) and builds it in `CARGO_TARGET_DIR`. Two checkouts of this repo generate the same workspace except for the absolute path of `ext/openchamber-native`, so NSH's crates are the same artifacts for both and only our crate and the programs linking it compile again.
+`nsh` writes the app's Cargo workspace into `.nsh/rust` (describe program, headless test runner, a host per platform). Cargo shares intermediate artifacts through `CARGO_BUILD_BUILD_DIR`, but writes runnable outputs to `CARGO_TARGET_DIR`, which defaults to `.nsh/target` inside each package. Keep that directory unique per worktree if you override it. Older Cargo versions without `build.build-dir` still isolate the outputs but rebuild dependencies in each worktree.
+
+### Why runnable outputs are private to each worktree
+
+NSH launches the same named host again for each window. Cargo locks compilation, but another worktree can replace a shared executable between launches. A local output directory keeps every window on its own host while still reusing the dependencies.
 
 That holds only while every checkout resolves the same crate versions. `nsh` resolves `.nsh/rust` afresh in a new checkout, and a crate published on crates.io since the shared target was built (it happened within an hour: `cpufeatures 0.3.2`) makes the new checkout compile everything above it again, minutes instead of seconds. So the versions are committed: `scripts/nsh` seeds `.nsh/rust/Cargo.lock` from `nsh-rust.lock` when the checkout has none, and `ext/openchamber-native/Cargo.lock` (which `nsh test` uses for the crate's own `cargo test`) is committed too. A change that adds or updates a Rust dependency commits both: `cp .nsh/rust/Cargo.lock nsh-rust.lock` after a green `nsh test`.
 
-Only the app's own workspaces share `target/`. A different Cargo workspace (a tool, a scratch crate) builds in a target of its own: built in `target/`, `tools/layout-dump` replaced artifacts the app's runner and macOS host had built, and each rebuilt for two to three minutes after every dump.
+Only the app's own workspaces share the build directory. Tools and scratch crates keep their own: placing `tools/layout-dump` in the app's build directory previously forced the runner and macOS host to rebuild after each dump.
 
 ## A writer's worktree
 
