@@ -2265,7 +2265,6 @@ const gracefulShutdownRuntime = createGracefulShutdownRuntime({
   setOpenCodeProcess: (value) => {
     openCodeProcess = value;
   },
-  killProcessOnPort: openCodeLifecycleRuntime.killProcessOnPort,
   waitForPortRelease: openCodeLifecycleRuntime.waitForPortRelease,
   getServer: () => server,
   getUiAuthController: () => uiAuthController,
@@ -2976,11 +2975,10 @@ async function main(options: WebUiServerOptions = {}) {
     getManagedOpenCodePreflight: () => openCodeLifecycleRuntime.getManagedOpenCodePreflight(),
     restartOpenCode: () => restartOpenCode(),
     getOpenCodeProcessInfo: () => {
-      const managed = !managedProcessRegistry.supportsRecovery && Boolean((openCodeProcess || openCodePort) && !ENV_SKIP_OPENCODE_START && !isExternalOpenCode);
+      const managed = !managedProcessRegistry.supportsRecovery && Boolean(openCodeProcess && !ENV_SKIP_OPENCODE_START && !isExternalOpenCode);
       return {
         managed,
         pid: managed && isNumber(openCodeProcess?.pid) ? openCodeProcess.pid : null,
-        port: managed ? openCodePort : null,
       };
     },
     stop: (shutdownOptions: { exitProcess?: boolean } = {}) => gracefulShutdown({ exitProcess: shutdownOptions.exitProcess ?? false }),

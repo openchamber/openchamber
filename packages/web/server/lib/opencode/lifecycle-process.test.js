@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createOpenCodeLifecycleRuntime } from './lifecycle.js';
 import { createManagedProcessRegistry, createWebManagedProcessRegistry } from './managed-process-registry.js';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 
 const alive = (pid) => {
@@ -88,6 +88,48 @@ describe('managed process lifecycle with real children', () => {
       }
     }, 15_000);
   }
+});
+
+describe.skipIf(process.platform === 'win32')('managed OpenCode restart', () => {
+  it('leaves a process connected to the old port running', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-port-'));
+    const worker = path.join(root, 'opencode-fixture.cjs');
+    await fs.writeFile(worker, `
+      const port = Number(process.argv.at(-1));
+      require('node:net').createServer().listen(port, '127.0.0.1', () => console.log('server listening on http://127.0.0.1:' + port));
+    `);
+    const state = { openCodeWorkingDirectory: root, openCodePort: null };
+    const runtime = createRuntime(async () => true, state, {
+      env: { ENV_CONFIGURED_OPENCODE_PORT: null, ENV_CONFIGURED_OPENCODE_HOSTNAME: '127.0.0.1' },
+      resolveManagedOpenCodeLaunchSpec: () => ({ binary: process.execPath, args: [worker] }),
+      setOpenCodePort: (port) => { state.openCodePort = port; },
+    });
+    const within = () => ({ signal: AbortSignal.timeout(5_000) });
+    let client;
+    try {
+      await runtime.startOpenCode();
+      const oldPort = state.openCodePort;
+      // A client that has not read the server's close yet still holds a socket to the old port.
+      client = spawn(process.execPath, ['-e', `
+        require('node:net').connect({ port: ${oldPort}, host: '127.0.0.1', allowHalfOpen: true }, () => console.log('connected'));
+        process.stdin.on('data', () => console.log('alive'));
+      `], { stdio: ['pipe', 'pipe', 'ignore'] });
+      client.stdin.on('error', () => {});
+      const exited = once(client, 'exit').then(([code, signal]) => signal ?? `exit ${code}`, () => 'not started');
+      await once(client.stdout, 'data', within());
+
+      await runtime.restartOpenCode();
+
+      client.stdin.write('\n');
+      expect(await Promise.race([exited, once(client.stdout, 'data', within()).then(([chunk]) => String(chunk).trim(), () => 'no answer')])).toBe('alive');
+      // A lookup by port number still finds the client, so this case can catch a cleanup that uses one.
+      expect(execFileSync('lsof', ['-ti', `:${oldPort}`], { encoding: 'utf8' }).split('\n')).toContain(String(client.pid));
+    } finally {
+      client?.kill('SIGKILL');
+      await state.openCodeProcess?.close();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
 
 describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server', () => {

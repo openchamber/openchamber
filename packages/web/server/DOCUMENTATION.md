@@ -85,7 +85,7 @@ it imports.
   runs no Docker commands. Archived space chats remain read-only with either
   switch value.
 - While isolated spaces are enabled, duplicate-directory-header validation runs after the CORS headers, so an allowed cross-origin client can read the refusal, and before body parsers and base API handlers. It rejects malformed input only; authenticated forwarding stays at the normal dispatcher boundary. The header contract belongs to [spaces](lib/spaces/DOCUMENTATION.md).
-- Only a managed OpenCode exposes a process id and port to the desktop killer.
+- Only a managed OpenCode exposes a process id to the desktop killer.
   An external endpoint supplies no kill target even if a caller misreads the
   managed flag.
 - Every OpenChamber-owned user folder follows the selected data root. Legacy
