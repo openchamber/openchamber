@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -26,8 +26,19 @@ export interface HotIdleOptions {
   maxStreamJsRatio?: number;
   maxCommitJsMs?: number;
   timing?: boolean;
+  connected?: ConnectedProof;
   out?: string;
 }
+
+export type ProofPass = "opened" | "full" | "trace";
+
+export interface ConnectedProof {
+  params: { server: string; project: string; permissionSession: string; permissionID: string };
+  assertions: string;
+  around: (pass: ProofPass, run: (onLine?: (line: string) => void) => Promise<string>) => Promise<string>;
+}
+
+const CONNECTED_KEYS = ["server", "project", "permissionSession", "permissionID"] as const;
 
 export interface HotModuleRun {
   module: string;
@@ -158,14 +169,42 @@ interface ReplaySettings {
   step: number;
 }
 
-function runReplay(entry: string, settings: ReplaySettings, mode: "opened" | "full", flag: "--coverage" | "--trace") {
+function launch(args: readonly string[], env: Record<string, string>, onLine?: (line: string) => void): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(path.join(nshHome, "nsh-0.9.0/bin/nsh"), args, { cwd: appDir, env });
+    let output = "";
+    let partial = "";
+    const take = (chunk: Buffer) => {
+      const text = chunk.toString("utf8");
+      output += text;
+      if (!onLine) return;
+      const lines = (partial + text).split("\n");
+      partial = lines.pop() ?? "";
+      for (const line of lines) onLine(line);
+    };
+    child.stdout.on("data", take);
+    child.stderr.on("data", take);
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code === 0) resolve(output);
+      else reject(new Error(`nsh ${args.join(" ")} exited ${code}:\n${output.slice(-4000)}`));
+    });
+  });
+}
+
+async function runReplay(entry: string, settings: ReplaySettings, mode: "opened" | "full", flag: "--coverage" | "--trace", connected?: ConnectedProof) {
   const specifier = path.relative(path.dirname(testFile), path.join(appDir, entry)).split(path.sep).join("/");
+  const assertions = connected ? path.relative(path.dirname(testFile), path.join(appDir, connected.assertions)).split(path.sep).join("/").replace(/\.tsx?$/, "") : "";
   const steps = readFileSync(path.join(import.meta.dir, "replay.steps.tsx"), "utf8")
-    .replace("__ENTRY__", specifier)
-    .replace("__FIXTURES__", settings.fixtures)
-    .replace("__MODE__", mode)
-    .replace("__SCROLLS__", String(settings.scrolls))
-    .replace("__STEP__", String(settings.step));
+    .replace("__CONNECTED_IMPORT__", () => connected ? `import { assertConnectedTransitions, waitForConnectedSeeds } from "${assertions}";` : "")
+    .replace("__ENTRY__", () => specifier)
+    .replace("__FIXTURES__", () => settings.fixtures)
+    .replace("__MODE__", () => mode)
+    .replace("__SCROLLS__", () => String(settings.scrolls))
+    .replace("__STEP__", () => String(settings.step))
+    .replace("__PARAMS__", () => JSON.stringify(connected?.params ?? {}).replaceAll("\\", "\\\\").replaceAll("'", "\\'"))
+    .replace("__WAIT_SEEDS__", () => connected ? "await waitForConnectedSeeds(app);" : "")
+    .replace("__ASSERT_TRANSITIONS__", () => connected ? "await assertConnectedTransitions(app);" : "");
   mkdirSync(path.dirname(testFile), { recursive: true });
   writeFileSync(testFile, steps);
   rmSync(lcovPath, { force: true });
@@ -175,8 +214,11 @@ function runReplay(entry: string, settings: ReplaySettings, mode: "opened" | "fu
     CARGO_BUILD_BUILD_DIR: process.env.CARGO_BUILD_BUILD_DIR ?? path.join(nshHome, "target"),
     CARGO_TARGET_DIR: path.join(appDir, ".nsh/target"),
   };
+  const args = ["test", flag, testFile];
   try {
-    return run(path.join(nshHome, "nsh-0.9.0/bin/nsh"), ["test", flag, testFile], appDir, env);
+    if (!connected) return await launch(args, env);
+    const pass: ProofPass = flag === "--trace" ? "trace" : mode;
+    return await connected.around(pass, (onLine) => launch(args, env, onLine));
   } finally {
     rmSync(testFile, { force: true });
   }
@@ -188,6 +230,12 @@ export async function assertHotModulesIdle(options: HotIdleOptions): Promise<Hot
     scrolls: options.scrolls ?? 60,
     step: options.step ?? 400,
   };
+  const connected = options.connected;
+  if (connected) {
+    const missing = CONNECTED_KEYS.filter((key) => !connected.params[key]);
+    if (missing.length > 0) throw new Error(`a connected proof needs every stand parameter; missing ${missing.join(", ")}`);
+    if (!existsSync(path.join(packageDir, connected.assertions))) throw new Error(`the connected assertions ${connected.assertions} do not exist`);
+  }
   const maxStreamJsMs = options.maxStreamJsMs ?? 75;
   const maxStreamJsRatio = options.maxStreamJsRatio ?? 1.25;
   const maxCommitJsMs = options.maxCommitJsMs ?? 3;
@@ -196,14 +244,14 @@ export async function assertHotModulesIdle(options: HotIdleOptions): Promise<Hot
 
   prepareHotIdleApp();
   try {
-    const coverage = (mode: "opened" | "full") => {
-      runReplay(options.entry, settings, mode, "--coverage");
+    const coverage = async (mode: "opened" | "full") => {
+      await runReplay(options.entry, settings, mode, "--coverage", connected);
       if (!existsSync(lcovPath)) throw new Error(`nsh test --coverage (${mode}) wrote no ${lcovPath}`);
       copyFileSync(lcovPath, path.join(out, `${mode}.lcov.info`));
       return parseLcov(readFileSync(lcovPath, "utf8"));
     };
-    const opened = coverage("opened");
-    const full = coverage("full");
+    const opened = await coverage("opened");
+    const full = await coverage("full");
     const failures: string[] = [];
     const runOf = (module: string): HotModuleRun | null => {
       const before = countsOf(opened, module);
@@ -242,10 +290,10 @@ export async function assertHotModulesIdle(options: HotIdleOptions): Promise<Hot
       return ran;
     });
 
-    const timing = options.timing === false ? null : (() => {
-      const trace = runReplay(options.entry, settings, "full", "--trace");
+    const timing = options.timing === false ? null : await (async () => {
+      const trace = await runReplay(options.entry, settings, "full", "--trace", connected);
       writeFileSync(path.join(out, "full.trace.txt"), trace);
-      const baselineTrace = options.entry === "App.tsx" ? trace : runReplay("App.tsx", settings, "full", "--trace");
+      const baselineTrace = options.entry === "App.tsx" && !connected ? trace : await runReplay("App.tsx", settings, "full", "--trace");
       writeFileSync(path.join(out, "baseline.trace.txt"), baselineTrace);
       const phases = parse(trace);
       const baseline = parse(baselineTrace);
