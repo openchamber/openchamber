@@ -5,8 +5,8 @@ const NO_BODY_STATUS = new Set([101, 204, 205, 304]);
 
 const hostFetch = globalThis.fetch.bind(globalThis);
 
-export function isServerPath(input: RequestInfo | URL): input is string {
-  return input instanceof Object ? false : input.startsWith("/") && !input.startsWith("//");
+export function isServerPath(input: Parameters<typeof fetch>[0]): input is string {
+  return typeof input === "string" && input.startsWith("/") && !input.startsWith("//");
 }
 
 function aborted(signal: AbortSignal) {
@@ -32,7 +32,7 @@ async function bridged(path: string, init: RequestInit | undefined): Promise<Res
   return new Response(empty ? null : answer.body, { status: answer.status, headers: responseHeaders });
 }
 
-export function bridgeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+export function bridgeFetch(input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> {
   return isServerPath(input) ? bridged(input, init) : hostFetch(input, init);
 }
 
