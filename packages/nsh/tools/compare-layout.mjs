@@ -12,6 +12,8 @@ if (files.length !== 2) {
 }
 const tolerance = option("tolerance", 1);
 const widthTolerance = option("width-tolerance", 4);
+const skipAt = args.indexOf("--skip");
+const skip = skipAt >= 0 ? new RegExp(args[skipAt + 1]) : null;
 const [react, nsh] = files.map((file) => JSON.parse(readFileSync(file, "utf8")));
 
 const fixture = nsh.nodes.find((node) => node.testID === "fixture");
@@ -34,6 +36,7 @@ const firstText = (node) => {
 const rows = [];
 let compared = 0;
 for (const expected of react.nodes) {
+  if (skip?.test(expected.testID)) continue;
   const actual = nsh.nodes.find((node) => node.testID === expected.testID);
   if (!actual) {
     rows.push([expected.testID, "missing", "in the React dump", "not in the NSH dump"]);

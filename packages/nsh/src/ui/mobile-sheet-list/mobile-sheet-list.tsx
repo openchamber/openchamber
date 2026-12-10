@@ -83,7 +83,7 @@ export type MobileSheetSearchProps = {
 
 export function MobileSheetSearch(props: MobileSheetSearchProps) {
   return (
-    <View testID={props.testID} class="flex-row items-center gap-1 border-b border-edge-muted px-2 py-1">
+    <View testID={props.testID} class="flex-row items-center gap-1 border-b border-oc-edge-muted px-2 py-1">
       <View class="relative min-w-0 flex-1 flex-row items-center">
         <Icon name="search" class="absolute start-2.5 size-3.5 text-muted-foreground" />
         <Input

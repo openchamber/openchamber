@@ -76,6 +76,7 @@ const HELPERS = String.raw`(() => {
       opacity: parseFloat(s.opacity),
     };
   };
+  const textLeaf = (el) => [...el.children].every((child) => getComputedStyle(child).display === "inline" && textLeaf(child));
   const dump = () => {
   const root = document.getElementById("fixture");
   const origin = root.getBoundingClientRect();
@@ -84,7 +85,7 @@ const HELPERS = String.raw`(() => {
     const s = getComputedStyle(el);
     const range = document.createRange();
     range.selectNodeContents(el);
-    const text = el.textContent ?? "";
+    const text = textLeaf(el) ? el.innerText : "";
     let effectiveOpacity = 1;
     for (let at = el; at; at = at === root ? null : at.parentElement) effectiveOpacity *= parseFloat(getComputedStyle(at).opacity);
     return {

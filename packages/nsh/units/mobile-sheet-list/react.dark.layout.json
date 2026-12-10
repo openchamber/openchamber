@@ -115,13 +115,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "Projects3openchamberopenchamber-nshport/nsh2 days ago",
-      "textBounds": {
-        "x": 24,
-        "y": 61,
-        "width": 312,
-        "height": 122
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -163,13 +158,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "openchamber",
-      "textBounds": {
-        "x": 24,
-        "y": 90,
-        "width": 312,
-        "height": 31
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -211,13 +201,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "openchamber",
-      "textBounds": {
-        "x": 32,
-        "y": 96.5,
-        "width": 296,
-        "height": 18
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 12.5,
         "weight": 500,
@@ -259,13 +244,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "openchamber-nsh",
-      "textBounds": {
-        "x": 24,
-        "y": 121,
-        "width": 312,
-        "height": 31
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -307,13 +287,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "openchamber-nsh",
-      "textBounds": {
-        "x": 32,
-        "y": 127.5,
-        "width": 296,
-        "height": 18
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 12.5,
         "weight": 500,
@@ -355,13 +330,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "port/nsh2 days ago",
-      "textBounds": {
-        "x": 24,
-        "y": 152,
-        "width": 312,
-        "height": 31
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -403,13 +373,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "port/nsh2 days ago",
-      "textBounds": {
-        "x": 32,
-        "y": 158.5,
-        "width": 296,
-        "height": 18
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 12.5,
         "weight": 500,
@@ -451,13 +416,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "ActionsSettingsDisabled actionDelete sessionA very long row label that has to truncate at the end of the sheetmeta",
-      "textBounds": {
-        "x": 24,
-        "y": 191,
-        "width": 418.71875,
-        "height": 153
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -499,13 +459,8 @@
         "left": 0,
         "right": 4
       },
-      "text": "Settings",
-      "textBounds": {
-        "x": 24,
-        "y": 220,
-        "width": 308,
-        "height": 31
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -547,13 +502,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Settings",
-      "textBounds": {
-        "x": 32,
-        "y": 226.5,
-        "width": 260,
-        "height": 18
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 12.5,
         "weight": 500,
@@ -638,13 +588,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "Disabled action",
-      "textBounds": {
-        "x": 24,
-        "y": 251,
-        "width": 312,
-        "height": 31
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -686,13 +631,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Disabled action",
-      "textBounds": {
-        "x": 32,
-        "y": 257.5,
-        "width": 296,
-        "height": 18
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 12.5,
         "weight": 500,
@@ -734,13 +674,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "Delete session",
-      "textBounds": {
-        "x": 24,
-        "y": 282,
-        "width": 312,
-        "height": 31
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -782,13 +717,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Delete session",
-      "textBounds": {
-        "x": 32,
-        "y": 288.5,
-        "width": 296,
-        "height": 18
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 12.5,
         "weight": 500,
@@ -830,13 +760,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "A very long row label that has to truncate at the end of the sheetmeta",
-      "textBounds": {
-        "x": 24,
-        "y": 313,
-        "width": 418.71875,
-        "height": 31
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -878,13 +803,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "A very long row label that has to truncate at the end of the sheetmeta",
-      "textBounds": {
-        "x": 32,
-        "y": 319.5,
-        "width": 410.71875,
-        "height": 18
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 12.5,
         "weight": 500,
