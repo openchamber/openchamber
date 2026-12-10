@@ -87,6 +87,9 @@ const hostProofImports = new Map<string, readonly string[]>([
   ["tests/gates/stores-useSnippetsStore.test.tsx", ["@/stores/useSnippetsStore.test"]],
   ["tests/gates/sync-use-sync.test.tsx", ["@/sync/use-sync.test"]],
   ["tests/gates/bridges-app.tsx", [
+    "@/components/chat/composer/input/useComposerGitStatus",
+    "@/hooks/useRuntimeAPIs",
+    "@/stores/useGitStore",
     "@/components/session/sidebar/sessions/useZoneProjectNames",
     "@/hooks/useAgentStatusLabel",
     "@/lib/i18n",

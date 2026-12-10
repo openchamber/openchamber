@@ -8,6 +8,8 @@
       "@/stores/utils/safeStorage": ["./src/state/safe-storage.ts"],
       "@/*": ["../ui/.tsbuild/ui/src/*"],
       "@ui/*": ["../ui/.tsbuild/ui/src/*"],
+      "@openchamber/ui/*": ["../ui/.tsbuild/ui/src/*"],
+      "@web/api": ["./.nsh/web-api/web/src/api/index.d.ts"],
       "@openchamber/sdk": ["../ui/.tsbuild/sdk/src/index.d.ts"],
       "@openchamber/sdk/schemas": ["../ui/.tsbuild/sdk/src/schemas.d.ts"],
       "zustand": ["./src/state/zustand.ts"],
