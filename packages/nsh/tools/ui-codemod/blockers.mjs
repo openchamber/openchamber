@@ -44,6 +44,10 @@ const uiSource = `${workdir}/../ui/src`;
 const shared = JSON.parse(readFileSync(`${workdir}/shared-modules.json`, "utf8"));
 const nshAliases = JSON.parse(readFileSync(`${workdir}/nsh.json`, "utf8")).resolve.alias;
 const hostPorts = Object.entries(nshAliases).filter(([from, to]) => from.startsWith("@/") && to.startsWith("./src/")).map(([from]) => from.slice(2));
+const allowedPackages = new Set([
+  ...Object.keys(nshAliases).filter((from) => !from.startsWith("@/")).map((from) => from.replace(/\$$/, "")),
+  ...Object.keys(JSON.parse(readFileSync(`${workdir}/tools/shared-ts/packages.json`, "utf8")).packages ?? JSON.parse(readFileSync(`${workdir}/tools/shared-ts/packages.json`, "utf8"))),
+]);
 const proven = new Set([...Object.keys(shared.modules), ...Object.keys(shared.known), ...hostPorts.flatMap((key) => [`${key}.ts`, `${key}.tsx`])]);
 const tsBlockers = (key) => {
   let text;
@@ -63,7 +67,7 @@ const tsBlockers = (key) => {
       const base = stack.join("/");
       const found = [`${base}.ts`, `${base}.tsx`, `${base}/index.ts`].find((candidate) => { try { readFileSync(`${uiSource}/${candidate}`); return true; } catch { return false; } });
       if (found && !proven.has(found)) out.add(found);
-    } else if (specifier !== "react") out.add(specifier);
+    } else if (specifier !== "react" && !allowedPackages.has(specifier) && !allowedPackages.has(specifier.split("/").slice(0, specifier.startsWith("@") ? 2 : 1).join("/"))) out.add(specifier);
   }
   return [...out];
 };

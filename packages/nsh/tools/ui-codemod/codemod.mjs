@@ -54,7 +54,9 @@ function firstHot(key, trail = new Set()) {
 const { units, files: unitFiles, propAdapters } = loadUnits();
 const nshAliases = JSON.parse(readFileSync(path.join(packageDir, "nsh.json"), "utf8")).resolve.alias;
 const hostPorts = new Map(Object.entries(nshAliases).filter(([from, to]) => from.startsWith("@/") && to.startsWith("./src/")).map(([from, to]) => [from.slice(2), to.slice(2)]));
+const aliasedPackages = new Set(Object.entries(nshAliases).filter(([from, to]) => !from.startsWith("@") && to.startsWith("./src/")).map(([from]) => from.replace(/\$$/, "")));
 const options = {
+  aliasedPackages,
   propAdapters,
   hostPorts,
   hot: (key) => firstHot(key),

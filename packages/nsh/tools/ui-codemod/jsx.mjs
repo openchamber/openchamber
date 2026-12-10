@@ -373,12 +373,14 @@ function convertAttributes(node, context, nshKind) {
       continue;
     }
     if (name === "ref") {
-      if (expression?.kind === SyntaxKind.Identifier && context.refUses?.get(expression.text) === true) {
+      const info = expression?.kind === SyntaxKind.Identifier ? context.refUses?.get(expression.text) : null;
+      if (info?.ok) {
         context.nativeRefs.add(expression.text);
         out.push(`ref={(node) => { ${expression.text}.current = node; }}`);
+        if (info.size) out.push(`onLayout={(event) => { ${expression.text}Layout.current = event.bounds; }}`);
         continue;
       }
-      context.issues.push({ level: "error", what: `ref={${raw}}: a DOM ref (measurement, focus) has no NSH counterpart here` });
+      context.issues.push({ level: "error", what: `ref={${raw}}: a DOM ref used for ${info ? [...info.reasons].join(", ") || "a callback" : "a callback"} has no mechanical NSH counterpart (layout: onLayout; outside press: onPressOutside or onFocusOut; scroll: ScrollRef and onScroll)` });
       continue;
     }
     context.issues.push({ level: "error", what: `attribute ${name}=${raw.slice(0, 60)} has no NSH counterpart` });

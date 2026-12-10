@@ -1,12 +1,15 @@
 import path from "node:path";
 import { convertExpression, indentOf, readExportedConstants, resolveModule, rewrite } from "./jsx.mjs";
 import { source, start, SyntaxKind, walk } from "./parse.mjs";
+import { addLayoutRefs, analyzeRefs, rewriteRefUses } from "./refs.mjs";
 
 const NODE_TYPES = /\b(ReactNode|ReactElement|JSX\.Element|React\.ReactNode|React\.ReactElement)\b/;
 const HOOK_CALL = /^(React\.)?use[A-Z]\w*$/;
 
 const DOM_GLOBALS = new Set(["document", "window", "navigator", "getComputedStyle", "ResizeObserver", "IntersectionObserver", "MutationObserver", "HTMLElement", "HTMLDivElement", "HTMLInputElement", "HTMLTextAreaElement", "HTMLButtonElement", "Element", "Node", "localStorage", "sessionStorage", "matchMedia"]);
-const REF_METHODS = new Set(["focus", "blur", "scrollIntoView"]);
+const SEAM_GLOBALS = new Set(["navigator", "localStorage", "sessionStorage", "matchMedia"]);
+const WINDOW_DOM_MEMBERS = new Set(["document", "getComputedStyle", "getSelection", "ResizeObserver", "MutationObserver", "IntersectionObserver", "HTMLElement", "Element", "Node", "frames", "parent", "top", "opener", "postMessage"]);
+const DOCUMENT_SEAM_MEMBERS = new Set(["addEventListener", "removeEventListener", "visibilityState", "hidden", "hasFocus"]);
 const PATTERN_ONLY = new Set(["TooltipTrigger", "TooltipProvider", "useI18n"]);
 const NSH_ELEMENTS = new Set(["View", "Text", "Image", "ScrollView", "TextInput", "Pressable"]);
 
@@ -37,11 +40,12 @@ export function findComponents(sourceFile, text, issues, aliasesOf = []) {
         continue;
       }
       const initializer = declaration.initializer ? source(text, declaration.initializer) : "";
-      if (/^(React\.)?memo\(/.test(initializer) && declaration.initializer.kind === SyntaxKind.CallExpression) {
+      if (/^(React\.)?memo(<[^(]*>)?\(/.test(initializer) && declaration.initializer.kind === SyntaxKind.CallExpression) {
         const inner = declaration.initializer.arguments[0];
         const innerFn = unwrapFunction(inner);
         if (innerFn) {
-          components.push({ statement, name, fn: innerFn, exported, typeFromVariable: null, memo: true });
+          const typeArgument = declaration.initializer.typeArguments?.[0] ?? null;
+          components.push({ statement, name, fn: innerFn, exported, typeFromVariable: null, typeArgument, memo: true });
           continue;
         }
         if (inner?.kind === SyntaxKind.Identifier) {
@@ -56,7 +60,7 @@ export function findComponents(sourceFile, text, issues, aliasesOf = []) {
           }
         }
       }
-      if (/^(React\.)?(memo|forwardRef)\(/.test(initializer)) issues.push({ level: "error", what: `${name} is wrapped in ${initializer.split("(")[0]}; the codemod converts plain function components only` });
+      if (/^(React\.)?(memo|forwardRef)(<[^(]*>)?\(/.test(initializer)) issues.push({ level: "error", what: `${name} is wrapped in ${initializer.split("(")[0]}; the codemod converts plain function components only` });
     }
   }
   return components;
@@ -65,6 +69,7 @@ export function findComponents(sourceFile, text, issues, aliasesOf = []) {
 function propsTypeText(component, text, sourceFile) {
   const parameter = component.fn.parameters[0];
   if (parameter?.type) return source(text, parameter.type);
+  if (component.typeArgument) return source(text, component.typeArgument);
   if (component.typeFromVariable) {
     const typeText = source(text, component.typeFromVariable);
     const generic = /^(?:React\.)?(?:FC|FunctionComponent)<([\s\S]+)>$/.exec(typeText);
@@ -339,7 +344,7 @@ export function convertModule(parsed, options) {
         else if (!options.registry.has(key) && !options.known.has(key)) issues.push({ level: "error", what: `imports ${specifier} (${key}), which is not in shared-modules.json` });
         else if (options.hot(key)) issues.push({ level: "error", what: `imports ${specifier} (${key}), which reaches the hot module ${options.hot(key)}; use its Rust or NSH counterpart` });
       }
-    } else if (!/^import\s+type\b/.test(code)) {
+    } else if (!/^import\s+type\b/.test(code) && !options.aliasedPackages.has(specifier)) {
       issues.push({ level: "error", what: `imports the package ${specifier}` });
     }
     imports.push({ specifier, code: rewritten, react: false });
@@ -350,7 +355,11 @@ export function convertModule(parsed, options) {
     const parent = node.parent;
     if (parent?.kind === SyntaxKind.PropertyAccessExpression && parent.name === node) return undefined;
     if (parent?.kind === SyntaxKind.TypeReference || parent?.kind === SyntaxKind.PropertyAssignment || parent?.kind === SyntaxKind.PropertySignature) return undefined;
-    domGlobals.add(node.text);
+    if (SEAM_GLOBALS.has(node.text)) return undefined;
+    const member = parent?.kind === SyntaxKind.PropertyAccessExpression && parent.expression === node ? parent.name.text : null;
+    if (node.text === "window" && member !== null && !WINDOW_DOM_MEMBERS.has(member)) return undefined;
+    if (node.text === "document" && member !== null && DOCUMENT_SEAM_MEMBERS.has(member)) return undefined;
+    domGlobals.add(member ? `${node.text}.${member}` : node.text);
     return undefined;
   });
   for (const name of domGlobals) issues.push({ level: "error", what: `uses the DOM global ${name}, which NSH does not have` });
@@ -360,15 +369,12 @@ export function convertModule(parsed, options) {
     if (node.kind === SyntaxKind.FunctionDeclaration && node.name && node.parameters[0]?.name.kind === SyntaxKind.Identifier && !isComponentName(node.name.text)) handlers.set(node.name.text, { fn: node, parameter: node.parameters[0].name.text });
     return undefined;
   });
-  const refUses = new Map();
+  const refNames = new Set();
   walk(sourceFile, (node) => {
-    if (node.kind !== SyntaxKind.Identifier || node.parent?.kind !== SyntaxKind.PropertyAccessExpression || node.parent.expression !== node || node.parent.name.text !== "current") return undefined;
-    const holder = node.parent.parent;
-    const member = holder?.kind === SyntaxKind.PropertyAccessExpression && holder.expression === node.parent ? holder.name.text : null;
-    const ok = member !== null && REF_METHODS.has(member) && holder.parent?.kind === SyntaxKind.CallExpression;
-    refUses.set(node.text, (refUses.get(node.text) ?? true) && ok);
+    if (node.kind === SyntaxKind.JsxAttribute && source(text, node.name) === "ref" && node.initializer?.expression?.kind === SyntaxKind.Identifier) refNames.add(node.initializer.expression.text);
     return undefined;
   });
+  const refUses = analyzeRefs(sourceFile, refNames);
   const localComponents = new Set(components.map((component) => component.name));
   const iconNames = options.iconNames;
   const context = { text, file: parsed.file, issues, classes: options.classes, needs, nodeProps: new Set(), localComponents, importedConstants, iconNames, needsT: false, mapped, classRoots: classRoots(sourceFile, text), setupCalls, setup: [], handlers, refUses, nativeRefs: new Set() };
@@ -436,10 +442,11 @@ export function convertModule(parsed, options) {
   if (needs.icons.size > 0) header.push(`import { icons } from "./icons";`);
   if (needs.tooltip) header.push(`import { TooltipContent } from "./tooltip";`);
   if (context.nativeRefs.size > 0) {
+    const sized = [...context.nativeRefs].filter((name) => refUses.get(name)?.size);
     for (let index = 0; index < pieces.length; index += 1) {
-      pieces[index] = pieces[index]
-        .replace(/useRef<HTML\w*Element(\s*\|\s*null)?>/g, "useRef<ViewRef | null>")
-        .replace(/\.scrollIntoView\([^)]*\)/g, '.reveal({ vertical: "nearest" })');
+      let piece = pieces[index].replace(/useRef<HTML\w*Element(\s*\|\s*null)?>/g, "useRef<ViewRef | null>");
+      for (const name of context.nativeRefs) piece = rewriteRefUses(piece, name, refUses.get(name));
+      pieces[index] = addLayoutRefs(piece, sized);
     }
   }
   const eventTypes = context.nativeRefs.size > 0 ? ["ViewRef"] : [];
