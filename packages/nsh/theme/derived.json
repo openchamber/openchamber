@@ -186,6 +186,8 @@
     "btn-ghost-bg-hover": "var(--interactive-hover)",
     "btn-ghost-fg": "var(--foreground)",
     "btn-link-fg": "var(--primary-text)",
+    "choice-border": "color-mix(in srgb, var(--foreground) 40%, var(--interactive-border))",
+    "choice-border-on": "color-mix(in srgb, var(--foreground) 60%, var(--interactive-border))",
     "oc-title-rest": "color-mix(in oklab, var(--foreground) 50%, var(--muted-foreground))",
     "oc-quiet-icon": "color-mix(in oklab, var(--muted-foreground) 60%, var(--background))",
     "chat-user-message-border": "color-mix(in oklab, var(--primary) 5%, transparent)",

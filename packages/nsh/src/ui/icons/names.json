@@ -5,6 +5,7 @@
   "apps-2-add",
   "archive",
   "arrow-down-s",
+  "arrow-right-s",
   "arrow-up",
   "bar-chart",
   "bar-chart-2",
@@ -22,6 +23,7 @@
   "code-box",
   "command",
   "database-2",
+  "discord-fill",
   "donut-chart",
   "edit-box",
   "external-link",
@@ -31,6 +33,7 @@
   "folders",
   "git-branch",
   "git-pull-request",
+  "github-fill",
   "global",
   "home-office",
   "image",
@@ -58,6 +61,8 @@
   "shield-user",
   "signpost",
   "stack",
+  "subtract",
   "target",
-  "terminal-box"
+  "terminal-box",
+  "twitter-xfill"
 ]
