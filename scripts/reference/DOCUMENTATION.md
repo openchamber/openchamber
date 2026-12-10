@@ -46,7 +46,7 @@ Crop selectors pick in the read's tree, so a crop of a cached read needs no stan
 - `key.mjs` owns the key, the React revision and the cache paths; `home.mjs` the daemon's files.
 - `daemon.mjs` is the stand: the pid file, the control socket, the heavy-run slots of its heavy moments, the pool, Chrome, the warm-up and the reads in progress.
 - `pool.mjs` owns the namespaces and the proxy in front of each (*Namespaces*).
-- `capture.mjs` plays one read, of the app or of a unit's fixture page; `unit-dump.mjs` writes packages/nsh's unit dump (moved here from `packages/nsh/reference/capture.mjs`); `collect.mjs` reads a page (screenshot, accessibility, tree, owners); `crop.mjs` and `png.mjs` cut a read to one component; `compare.mjs` compares an NSH tree with a reference.
+- `capture.mjs` plays one read, of the app or of a unit's fixture page; `unit-dump.mjs` writes packages/nsh's unit dump, with the platform fonts Chromium drew each text with (`fonts`) (moved here from `packages/nsh/reference/capture.mjs`); `collect.mjs` reads a page (screenshot, accessibility, tree, owners); `crop.mjs` and `png.mjs` cut a read to one component; `compare.mjs` compares an NSH tree with a reference.
 - `memory.mjs` sums the stand's process tree for `status`.
 - The stand itself is `scripts/verify/stand.mjs` and `browser.mjs`, the steps are `scripts/verify/steps.mjs`, the page's fixed clock and the wait for a still page are `scripts/lib/steady-page.mjs`, shared with `scripts/design/shots.mjs`.
 
@@ -106,7 +106,9 @@ text "Build" [ModelControls ModelControls.tsx]: color #8a8a8aff not from token -
 4 hints; matched 8 of 9 controls and 4 of 4 texts
 ```
 
-`--skip <test-id regex>` omits nodes with matching test IDs on both sides. Use it for known native parts that cannot be tagged, and check their behavior separately.
+`--skip <test-id regex>` omits nodes with matching test IDs on both sides.
+
+`triage.mjs` prints a unit's comparer output as the triage table packages/nsh accepts units by (packages/nsh/DOCUMENTATION.md, *Accepting UI differences*): one row per hint with both boxes and its class, class B decided by measurable criteria. Each hint in `compareTrees`'s result carries the two boxes it compared (`reference`, `nsh`) for it. Use it for known native parts that cannot be tagged, and check their behavior separately.
 
 A label names the nearest owner outside the shared primitives (`components/ui`), the component a writer ports, and the primitive it went through. Both files may be this tool's trees or packages/nsh's unit dumps as they are: the React one (`units/<unit>/react.*.layout.json`) and the NSH one (`tools/layout-dump`); the comparer converts them (`normalizeTree`). The NSH dump has no borders or padding, so those are not compared against it. Nodes are matched in tree order by `testID`, else by role and name (controls), and separately by text (texts), so a button and the label inside it are each compared once. A text pairs first with the same text under the same nearest `testID` (in the unit dumps, the element that holds it), then by content alone in tree order: two trees create a repeated text ("Line 1" in every section of a matrix) in different orders, and only its place says which copy is which. Positions are taken from each tree's root, or from the crop's box for a crop, so a component rendered alone on the NSH side compares with its crop; `--absolute` compares window positions. `--json` prints the hints with their kind and position.
 

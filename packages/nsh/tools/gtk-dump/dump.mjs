@@ -253,6 +253,34 @@ async function fragments(step, reference, measured) {
   return found;
 }
 
+function aggregates(reference, nodes) {
+  if (!reference) return;
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const holderOf = (node) => {
+    for (let at = byId.get(node.parent); at; at = byId.get(at.parent)) {
+      if (at.testID) return at;
+    }
+    return null;
+  };
+  const squash = (text) => text.replace(/\s+/g, " ").trim();
+  for (const wanted of reference.nodes) {
+    if (!wanted.text || !wanted.testID) continue;
+    const holder = nodes.find((node) => node.testID === wanted.testID);
+    if (!holder || holder.text) continue;
+    const parts = nodes.filter((node) => node.text && !node.hidden && node.kind !== "Fragment" && holderOf(node) === holder);
+    if (parts.length < 2 || parts.some((part) => squash(part.text.text) === squash(wanted.text))) continue;
+    if (squash(parts.map((part) => part.text.text).join("")) !== squash(wanted.text)) continue;
+    holder.text = { ...parts[0].text, text: parts.map((part) => part.text.text).join("") };
+    holder.textBounds = parts.reduce((box, part) => union(box, part.textBounds ?? null), null);
+    holder.textParts = parts.map((part) => part.id);
+    for (const part of parts) {
+      part.aggregated = part.text.text;
+      delete part.text;
+      delete part.textBounds;
+    }
+  }
+}
+
 async function dump(scheme) {
   const run = await session(scheme);
   const { step } = run;
@@ -298,6 +326,7 @@ async function dump(scheme) {
       }
     }
     const reference = args.reference ? JSON.parse(fs.readFileSync(args.reference.replace("{scheme}", scheme), "utf8")) : null;
+    aggregates(reference, nodes);
     const split = await fragments(step, reference, nodes);
     const holders = new Set(split.map((fragment) => fragment.parent));
     for (const node of nodes) {
@@ -309,7 +338,11 @@ async function dump(scheme) {
     nodes.push(...split);
     fs.writeFileSync(path.join(run.capture, "gtk.png"), Buffer.from(await step("screenshot"), "base64"));
     const expected = Object.values(texts).sort();
-    const actual = nodes.flatMap((node) => (node.fragmented ? [node.fragmented] : node.text && node.kind !== "Fragment" ? [node.text.text] : [])).sort();
+    const actual = nodes.flatMap((node) => {
+      if (node.fragmented) return [node.fragmented];
+      if (node.aggregated) return [node.aggregated];
+      return node.text && node.kind !== "Fragment" && !node.textParts ? [node.text.text] : [];
+    }).sort();
     const missing = unavailable.filter((node) => node.testID || node.content !== undefined);
     if (missing.length || JSON.stringify(expected) !== JSON.stringify(actual)) {
       fs.writeFileSync(path.join(run.capture, "unavailable.json"), JSON.stringify({ missing, expected, actual }, null, 2));

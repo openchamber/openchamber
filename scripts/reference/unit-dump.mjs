@@ -150,6 +150,12 @@ export const dumpUnit = async (page) => {
   const { root } = await client.send("DOM.getDocument", { depth: 0 })
   for (const node of dump.nodes) {
     const { nodeId } = await client.send("DOM.querySelector", { nodeId: root.nodeId, selector: `[data-testid=${JSON.stringify(node.testID)}]` })
+    // The fonts Chromium drew the element's text with, fallbacks included: which font a glyph came from
+    // explains a width or baseline the NSH side gets from another one.
+    if (node.text) {
+      const { fonts } = await client.send("CSS.getPlatformFontsForNode", { nodeId })
+      node.fonts = fonts.map((font) => ({ family: font.familyName, postScriptName: font.postScriptName, glyphs: font.glyphCount }))
+    }
     node.states = {}
     for (const pseudo of ["hover", "active"]) {
       await client.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: pseudo === "active" ? ["hover", "active"] : ["hover"] })

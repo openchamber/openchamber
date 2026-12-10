@@ -28,10 +28,11 @@ It is not a Bun workspace and has no `package.json`, on purpose: `nsh` bundles, 
 | `snapshots/ui/<unit>.snapshot.test.tsx` | Real-window screenshots of a fixture (run with `--target macos`); `snapshots/screens/` shoots the screens at 1440×900 |
 | `reference/` | The React side: `react/` is a Vite page that renders packages/ui's component in the same fixture (`react/fixtures/<unit>.tsx`), which the reference stand (`scripts/reference`) reads; `tokens.html` is the page the theme codegen reads tokens from |
 | `tools/layout-dump` | Rust tool: the layout tree of a mounted fixture as JSON; `--oc` writes the reference stand's tree format (`src/oc.rs`) |
+| `tools/gtk-dump` | The layout tree of a fixture in the real GTK window, for the strict comparison on Linux (*Proving a unit on GTK*) |
 | `tools/screens.mjs` | Collects the screens' evidence (reference shot and tree, NSH tree, comparer output) and writes `units/screens.html` |
 | `tools/icons.mjs` | Writes `src/ui/icons/` from packages/ui's sprite; `--check` exits 1 when stale |
 | `tools/i18n` | The translation codegen and its check, the formatting tables' extractor, the differential run against React |
-| `units/<unit>/` | Each unit's evidence: `react.{light,dark}.png` and `.layout.json`, `macos.{light,dark}.png`, `nsh.{light,dark}.layout.json`; a screen's (`units/chat`, `units/settings`) has `.tree.json` trees and `compare.{light,dark}.txt` |
+| `units/<unit>/` | Each unit's evidence: `react.{light,dark}.png` and `.layout.json`, `macos.{light,dark}.png`, `nsh.{light,dark}.layout.json`, the GTK proof's `gtk.{light,dark}.layout.json`, `linux.{light,dark}.png`, `triage.json` and `triage.md`; a screen's (`units/chat`, `units/settings`) has `.tree.json` trees and `compare.{light,dark}.txt` |
 | `units/screens.html` | The screens side by side with React for review, and the remaining visible differences (`units/screens.differences.json`) with crops |
 | `scripts/` | `nsh` (the pinned CLI), `setup.sh`, `worktree.sh`, `snapshot.sh`, `layout-dump.sh`; `data-stand.mjs` and `data-proof.sh` for live data ([DATA.md](DATA.md)) |
 | `patches/nsh/` | Ordered NSH patches and the base Cargo resolver configuration; the wrapper restores `.cargo/config.toml` from them |
@@ -84,6 +85,8 @@ Only the app's own workspaces share the build directory. Tools and scratch crate
 
 `scripts/nsh` runs `scripts/nsh-patches.sh` before entering NSH. The materializer applies the ordered series to one pinned source tree, then atomically writes `.cargo/config.toml` with all local NSH overrides and the pinned Rune `parley_engine`. Both the generated build workspace and the native extension resolve that same core. The [macOS text patch](patches/nsh/macos-oversized-text-rgba8.md) limits the backing format only for text too large for the atlas. Before running Cargo directly in a fresh checkout, run `sh packages/nsh/scripts/nsh-patches.sh` from the repository root, then run Cargo from the crate directory so it reads the package configuration.
 
+`0003-scrollbar-thumb-test-id.patch` gives nsh-base's `Scrollbar` a `thumbTestID`, and `0004-test-text-lines.patch` adds the test protocol's `text_lines` query (a text view's lines, baselines and run fonts) on Linux, for the GTK dump; each `.patch` has its pull request text in the `.md` beside it. NSH's TypeScript declarations come with the pinned CLI, not from the patched crates, so a patch that adds a prop declares it beside itself (`0003-scrollbar-thumb-test-id.d.ts` augments `ScrollbarProps`).
+
 ## A writer's worktree
 
 ```sh
@@ -119,6 +122,48 @@ A UI unit can land when its behavior tests pass, its NSH tree matches React stru
 - **C — Visible engine difference.** Text rendering, scrollbar appearance or another visible difference that is not a defect of the unit: accept and add React and NSH crops to `units/screens.html` for bulk review.
 
 Keep the comparer and its thresholds unchanged. Once behavior and structure pass, only a remaining class A hint blocks landing. During seam review, check that the evidence accounts for every hint and each class C item appears on the pairs page.
+
+`node ../../scripts/reference/triage.mjs --unit <unit> --react units/<unit>/react.{scheme}.layout.json --nsh <out>/{scheme}/gtk.layout.json [--state <state>] [--classes units/<unit>/triage.json]` prints, for both themes, the comparer's whole output and exit status, then the table, and exits 1 while a hint is class A or unclassified. It decides class B itself where the measurement says so (`SUB_VISIBLE` in `triage.mjs`):
+
+| Hint | Class B when |
+|---|---|
+| A box's or a text's x, y, width, height or middle | the difference is at most 1.5 px: each engine rounds an edge to a whole point, and two roundings plus half a point of placement make 1.5 |
+| A text's x | the text is end-anchored (right-aligned, right to left): its right edge differs by at most 1 px and its width by no more than the comparer's text tolerance, so its x moved only by the glyph advance difference |
+| A fill, text or border color | no channel, alpha included, differs by more than 3 levels of 8 bits |
+
+Every other hint takes its class, reason and evidence from `units/<unit>/triage.json`, a list of `{ "match": <regex on "label: hint">, "state"?, "scheme"?, "class", "reason", "evidence" }`; one without an entry stays unclassified. Commit `triage.json` and the printed table (`units/<unit>/triage.md`) with the unit's GTK evidence.
+
+## Proving a unit on GTK
+
+The strict comparison runs on Linux, where Chromium and NSH's GTK host lay text out with the same fonts (Fontconfig, FreeType, HarfBuzz), so text extents compare to a hundredth of a point; the React reference is read on the same machine (`ref.mjs unit` on the Linux reference stand).
+
+1. **Bundle.** `nsh build harness/Harness.tsx --out .nsh/layout-dump` in a copy of the package whose `Harness.tsx` registers the unit's fixture, with the dev host (`.nsh/target/debug/nsh-app-openchamber-native-linux-host`, built by `nsh test --target linux` on a checkout with the same `patches/nsh`) linked into its `.nsh/target/debug/`. Bundling runs no Cargo.
+2. **Dump.** `bun tools/gtk-dump/dump.mjs --unit <unit> --app <package> --out <dir> --reference units/<unit>/react.{scheme}.layout.json --text-lines`, under `xvfb-run -a dbus-run-session` with `GDK_BACKEND=x11`. It plays the host as `nsh`'s dev server does, sets the theme and a 1280×800 window, and writes `<dir>/<scheme>/gtk.layout.json` and `gtk.png` for both themes; it fails, with `unavailable.json`, when a view with a test id or a text could not be measured.
+3. **Compare and triage.** `ref.mjs compare` per theme, then `triage.mjs` (*Accepting UI differences*).
+
+What the dump measures, and why:
+
+- **A text's extent, not its view's box.** Chromium reports a text as the union of its DOM range's boxes: the glyphs, line by line. A `Text` view is as wide as its layout gave it, so the box of a short label was 230 px wider than React's text. The dump takes each line's box from the host's range geometry (`text_bounds`, the selection's boxes) and writes their union as `textBounds`; the comparer uses it.
+- **Fragments.** A React fixture may tag parts of one text (`Tagger` spans, one test id per line of a `<pre>`). The dump finds each tagged part, by its characters, in the NSH text that holds them and writes a node with that test id and the range's box; the text they were cut from no longer counts on its own. With `--text-lines` the box's height is the content area Chromium gives an inline span (the font's rounded ascent above the baseline and descent below it, `contentArea`), not the line's height.
+- **Aggregates.** React's unit dump gives an element its whole own text (`label.tsx` and `src/components` as `label.tsxsrc/components`); NSH draws the parts as separate texts. When the texts under one test id concatenate to React's text, the dump gives that view the whole text and the union of their extents.
+- **Run fonts.** With `--text-lines` each text carries `textLines`: its lines' boxes and baselines and each run's font file, ascent and descent (`patches/nsh/0004-test-text-lines.patch`), beside the fonts Chromium used (`fonts` in the React dump, from `CSS.getPlatformFontsForNode`). A width or baseline difference names the fallback font behind it.
+- **States.** `--steps <file>` plays protocol steps after the fixture is ready (`hover`, `press`, `press_key`, `scroll` with `distance`, `wait_for` a selector, `{ "sleep": ms }`); `--params k=v,...` adds `host.params`. NSH 0.9.0's protocol has no step that reads storage: a fixture that needs a real input mid-script shows a view with an `accessibilityLabel` while it waits, and the steps `wait_for` it.
+
+### Recurring causes in a unit
+
+The holds of wave 3 came from a short list of causes. A unit writer avoids them so:
+
+| Cause | What it looked like | Rule |
+|---|---|---|
+| The dump measured a view's box as the text | `w +157 px`, an RTL text's `x -121 px` | Fixed in the measurement (`textBounds`). Compare a text by its extent; never widen a tolerance for it |
+| Hidden or clipped text in the React dump | `missing in NSH` for a closed `<details>` body, `w -514 px` for an ellipsized path | Fixed in `scripts/reference/unit-dump.mjs`: unpainted text is left out and an ellipsis clips the extent. Do not mount collapsed content in NSH to match an old reference: re-read it |
+| Repeated texts paired by creation order | 360 hints on a matrix of identical rows | Fixed in the comparer: a text pairs first under the same test id. Give every repeated row or cell its own test id |
+| A translucent class color read through a canvas | `background #f7f6f44d instead of #f8f5f54d` | Fixed in the comparer (*Why translucent colors compare as a canvas stores them*). Write React's class as it is (`bg-muted/30`, `hover:bg-x/20`); a derived token is only for a color React mixes with another color or paints over a background |
+| The scrollbar's id on its track | the thumb `h +137 px`, `no background`, `radius 0` | `OverlayScroll`'s `thumbTestID` lands on the thumb (`patches/nsh/0003-scrollbar-thumb-test-id.patch`); never put `testID` on `Scrollbar` (lint `openchamber/nsh-scrollbar-thumb-id`). React's thumb element is 10 px wide with 3 px transparent borders around a 4 px fill (`.overlay-scrollbar__thumb` in `index.css`); NSH's thumb is the fill. That difference is class B with the CSS as evidence |
+| Product code split for measurement | one `Text` per line with test ids, `offscreen-before` texts React does not have | Port the component as React draws it (one text for a `<pre>`); the dump measures a fixture's fragments as ranges. A prop that exists only for a measurement is a defect |
+| A fixed wait between scripted steps | rows `y -440 px`: a programmatic scroll was reported after the next step | GTK reports a programmatic scroll later than 50 ms; wait for the reported offset (`onScroll`) before the next step, never a fixed sleep |
+| A synthetic input in the React fixture | rows `y -200 px`: the React fixture dispatched a `WheelEvent` that releases follow without scrolling | Drive the real input in NSH (`--steps` with a marker view and `scroll`), prove its effect (the later output did not follow), and only then put the offset back where React's fixture left it, so a broken release still shows |
+| A glyph the primary font lacks | an Arabic text `w +2.79 px`, an arrow's middle `+2 px` | Chromium and Pango take different fallback fonts for it. Never pick a family per platform to pass the comparison (lint `openchamber/nsh-platform-font`); triage the measured delta with both fonts named |
 
 ## Proving a screen
 
