@@ -1,4 +1,4 @@
-import { computed, effect, keymap, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, keymap, signal, Text, View } from "nsh";
 import type { InputRef } from "nsh";
 import { Input, Popover, Select } from "nsh/base";
 
@@ -227,6 +227,12 @@ export function TimePill(props: TimePillProps) {
     }
   };
 
+  cleanup(() => {
+    unbindHour?.();
+    unbindMinute?.();
+    unbindMinuteLeft?.();
+  });
+
   const partID = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
 
   return (
@@ -251,6 +257,7 @@ export function TimePill(props: TimePillProps) {
         onChange={({ value }) => changeHour(value)}
         onFocus={() => {
           hourDraft.set("");
+          unbindHour?.();
           unbindHour = keymap.bind(
             {
               right: () => {
@@ -300,6 +307,7 @@ export function TimePill(props: TimePillProps) {
           minuteFocused = true;
           minuteCaret = 0;
           bindMinuteLeft();
+          unbindMinute?.();
           unbindMinute = keymap.bind(
             {
               up: () => {
