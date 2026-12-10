@@ -1,4 +1,4 @@
-2597 modules: 646 passed, 45 failed, 1906 reclassified. 1976 test files, 910 ran in QuickJS. Bun 347.2 s, nsh test 43.2 s, types 12.7 s.
+2597 modules: 656 passed, 39 failed, 1902 reclassified. 1976 test files, 914 ran in QuickJS. Bun 338.9 s, nsh test 93.6 s, types 13.5 s.
 
 | Module | Verdict | Cases | `@/` | Reason |
 |---|---|---:|---|---|
@@ -337,7 +337,7 @@
 | `components/auth/sessionAuthGateState.ts` | passed | 4 |  |  |
 | `components/desktop/desktopSshPhase.ts` | passed | 32 |  |  |
 | `components/update/openCodeUpdateDedup.ts` | passed | 29 |  |  |
-| `lib/account/phonePageGenerations.ts` | passed | 6 |  |  |
+| `lib/account/phonePageGenerations.ts` | passed | 17 |  |  |
 | `lib/account/phonePush.ts` | passed | 4 |  |  |
 | `lib/mobileWorkspaceTabs.ts` | passed | 10 | yes |  |
 | `lib/motion/springs.ts` | passed | 14 |  |  |
@@ -447,7 +447,7 @@
 | `lib/projectRepositories.ts` | passed | 22 | yes |  |
 | `lib/quota/providers/index.ts` | passed | 3 |  |  |
 | `lib/quota/windowKeys.ts` | passed | 8 |  |  |
-| `lib/relay/transport-error.ts` | failed | 0 |  | lib/relay/tunnel-client.test.ts: QuickJS: 2 of 27 cases differ; createRelayTunnelClient > a body source with zero chunks still delivers an explicit empty body frame: value 3 of 5 differs (Bun expect {"frameType":1,"streamId":1,"payload":Uint8Array[123,34,109,101,116,104,1, QuickJS expect {"frameType":1,"streamId":1,"payload":Uint8Array[123,34,109,101,116,104,1) |
+| `lib/relay/transport-error.ts` | failed | 0 |  | lib/relay/tunnel-client.test.ts: QuickJS: 3 of 27 cases differ; createRelayTunnelClient > a body source with zero chunks still delivers an explicit empty body frame: value 3 of 5 differs (Bun expect {"frameType":1,"streamId":1,"payload":Uint8Array[123,34,109,101,116,104,1, QuickJS expect {"frameType":1,"streamId":1,"payload":Uint8Array[123,34,109,101,116,104,1) |
 | `lib/routing/autoModel.ts` | passed | 4 |  |  |
 | `lib/routing/contextWindowLimits.ts` | passed | 11 | yes |  |
 | `lib/settings/pageTitle.ts` | passed | 2 |  |  |
@@ -534,7 +534,7 @@
 | `components/chat/engine/native/rows/noticeEnvironment.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/engine/native/rows/turnFold.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime |
 | `components/chat/engine/native/testing/dom.ts` | reclassified | 0 |  | b: its graph imports happy-dom |
-| `components/chat/engine/native/testing/parity.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, @pierre/diffs, heic2any, react-dom, react-dom/client, react/jsx-dev-runtime, sonner |
+| `components/chat/engine/native/testing/parity.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, @pierre/diffs, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/engine/native/tools/index.ts` | reclassified | 0 | yes | its own graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
 | `components/chat/engine/native/tools/patchFiles.ts` | reclassified | 0 | yes | its own graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
 | `components/chat/engine/native/tools/useNativeToolRowsEnvironment.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
@@ -600,7 +600,7 @@
 | `components/chat/message/parts/toolDiffUtils.ts` | reclassified | 0 | yes | b: its graph imports @pierre/diffs |
 | `components/chat/message/parts/toolOutput.ts` | reclassified | 0 | yes | no runnable test: components/chat/message/parts/ToolPart.test.ts: graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
 | `components/chat/message/parts/toolRenderUtils.ts` | passed | 4 | yes |  |
-| `components/chat/message/parts/toolResultContext.ts` | reclassified | 0 | yes | b: it calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/message/parts/toolResultContext.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/chat/message/parts/toolRow/LiveDuration.tsx` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime |
 | `components/chat/message/parts/toolRow/deferredExpandedContent.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/chat/message/parts/toolRow/subagentChildSession.ts` | reclassified | 0 | yes | its own graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
@@ -612,14 +612,14 @@
 | `components/chat/message/parts/toolRow/useOpenSubtask.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/message/parts/toolRow/useShownToolPart.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/chat/message/parts/toolRow/useToolRowOpenActions.ts` | reclassified | 0 | yes | b: its graph imports @pierre/diffs, react/jsx-dev-runtime |
-| `components/chat/message/parts/toolRow/useToolRowTiming.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `components/chat/message/parts/useHtmlRenderTheme.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/message/parts/toolRow/useToolRowTiming.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `components/chat/message/parts/useHtmlRenderTheme.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/chat/message/parts/useHtmlRenderTheme.test.tsx: the test file is JSX) |
 | `components/chat/message/parts/usePageAsk.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/message/parts/usePageDecline.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/message/parts/useShellOutput.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/message/parts/userTextPartContent.ts` | reclassified | 0 | yes | b: its graph imports @streamdown/cjk, @streamdown/math, heic2any, rehype-sanitize, streamdown |
-| `components/chat/message/selectionCommentDictation.ts` | reclassified | 0 | yes | b: its graph imports react-dom |
-| `components/chat/message/selectionCommentHandoff.ts` | reclassified | 0 | yes | b: its graph imports react-dom |
+| `components/chat/message/selectionCommentDictation.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `components/chat/message/selectionCommentHandoff.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/chat/message/selectionMarkdown.ts` | reclassified | 0 | yes | its own graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
 | `components/chat/message/selectionOwner.ts` | reclassified | 0 |  | no runnable test: components/chat/message/selectionOwner.test.ts: graph: imports happy-dom |
 | `components/chat/message/sessionNoticePresentation.ts` | reclassified | 0 | yes | no test: needs cases from the source |
@@ -629,39 +629,39 @@
 | `components/chat/message/toolOutputDialogMermaid.ts` | passed | 2 |  |  |
 | `components/chat/message/useCopyMessageLink.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
 | `components/chat/message/useDefaultDiffViewMode.ts` | reclassified | 0 | yes | no test: needs cases from the source |
-| `components/chat/message/useFactsFit.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/message/useFactsFit.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/chat/message/useFactsFit.test.tsx: the test file is JSX) |
 | `components/chat/message/useOpenAttachment.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/message/useOpenTurnDiff.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, @pierre/diffs, heic2any, react/jsx-dev-runtime, sonner |
-| `components/chat/message/useSelectionCommentState.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/message/useSelectionCommentState.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/chat/message/wake.ts` | reclassified | 7 | yes | runs the same in QuickJS (7 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `components/icon/iconSprite.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/layout/openGuestFrameSurface.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `contexts/theme-system-context.ts` | reclassified | 0 |  | no runnable test: components/chat/__tests__/issue-3036-stale-model.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @base-ui/react/menu, @base-ui/react/tooltip, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @dnd-kit/core, @dnd-kit/sortable, @dnd-kit/utilities, @openchamber/ui/lib/api/files-api, @openchamber/ui/lib/api/files-errors, @openchamber/ui/lib/api/types, @openchamber/ui/lib/desktop, @openchamber/ui/lib/gitApiHttp, @openchamber/ui/lib/locations/localProjectRoots, @openchamber/ui/lib/locations/location, @openchamber/ui/lib/nativeFileShare, @openchamber/ui/lib/opencode/client, @openchamber/ui/lib/router/notificationNavigation, @openchamber/ui/lib/runtime-fetch, @openchamber/ui/lib/runtime-switch, @openchamber/ui/lib/runtime-url, @openchamber/ui/lib/settings/surface, @openchamber/ui/lib/source-control/providers/descriptor, @openchamber/ui/lib/spaces/space-route, @openchamber/ui/lib/terminalApi, @openchamber/ui/lib/trackers/descriptor, @openchamber/ui/lib/trackers/legacyLinear, @openchamber/ui/stores/useDirectoryStore, @opencode/client, @tanstack/react-virtual, happy-dom, heic2any, react-dom, react-dom/client, react/jsx-dev-runtime, sonner |
+| `contexts/theme-system-context.ts` | reclassified | 0 |  | no runnable test: components/chat/__tests__/issue-3036-stale-model.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @base-ui/react/menu, @base-ui/react/tooltip, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @dnd-kit/core, @dnd-kit/sortable, @dnd-kit/utilities, @openchamber/ui/lib/api/files-api, @openchamber/ui/lib/api/files-errors, @openchamber/ui/lib/api/types, @openchamber/ui/lib/desktop, @openchamber/ui/lib/gitApiHttp, @openchamber/ui/lib/locations/localProjectRoots, @openchamber/ui/lib/locations/location, @openchamber/ui/lib/nativeFileShare, @openchamber/ui/lib/opencode/client, @openchamber/ui/lib/router/notificationNavigation, @openchamber/ui/lib/runtime-fetch, @openchamber/ui/lib/runtime-switch, @openchamber/ui/lib/runtime-url, @openchamber/ui/lib/settings/surface, @openchamber/ui/lib/source-control/providers/descriptor, @openchamber/ui/lib/spaces/space-route, @openchamber/ui/lib/terminalApi, @openchamber/ui/lib/trackers/descriptor, @openchamber/ui/lib/trackers/legacyLinear, @openchamber/ui/stores/useDirectoryStore, @opencode/client, @tanstack/react-virtual, happy-dom, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/clockPausedContext.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `hooks/useCommentAnchorRestore.ts` | reclassified | 0 | yes | b: its graph imports streamdown |
-| `hooks/useCommentQuoteRects.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useDeferredExpandedContent.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useElementSize.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useKeepFocusedElementInView.ts` | reclassified | 0 |  | b: it calls React's useLayoutEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useCommentQuoteRects.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useDeferredExpandedContent.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useElementSize.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `hooks/useKeepFocusedElementInView.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `hooks/useNativeMarkdownNavigation.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/usePreviewDismissLayer.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/usePublishToolRowContent.ts` | reclassified | 0 |  | b: it calls React's useLayoutEffect, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useQuoteCommentEditor.ts` | reclassified | 0 | yes | b: its graph imports react-dom |
+| `hooks/usePreviewDismissLayer.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/usePublishToolRowContent.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `hooks/useQuoteCommentEditor.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useReasoningBody.ts` | reclassified | 0 |  | b: its graph imports motion |
-| `hooks/useRoundedBox.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useSelectionCommentDictation.ts` | reclassified | 0 | yes | b: its graph imports react-dom |
-| `hooks/useSelectionCommentHandoff.ts` | reclassified | 0 | yes | b: its graph imports react-dom, streamdown |
-| `hooks/useStackedCommentField.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useRoundedBox.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `hooks/useSelectionCommentDictation.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useSelectionCommentHandoff.ts` | reclassified | 0 | yes | b: its graph imports streamdown |
+| `hooks/useStackedCommentField.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `hooks/useToolContentCompletion.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useToolPreviewOverlayState.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useToolPreviewOverlayState.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `lib/addSelectionToChat.ts` | reclassified | 0 | yes | its own graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
-| `lib/agentStatus.ts` | reclassified | 0 |  | b: it calls Intl, which QuickJS answers differently or NSH's React shim does not run |
+| `lib/agentStatus.ts` | passed | 6 |  |  |
 | `lib/contextWindow/owner.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/contextWindow/protocol.ts` | reclassified | 0 |  | no runnable test: lib/contextWindow/guest-surface.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, happy-dom, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/diagnostics/dialog-availability.ts` | reclassified | 0 |  | no test: needs cases from the source |
-| `lib/guests/provider-logos.ts` | reclassified | 0 | yes | b: lib/runtimeObjectUrl.ts calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `lib/guests/provider-logos.ts` | reclassified | 4 | yes | runs the same in QuickJS (4 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `lib/guests/tool-presentation.ts` | passed | 29 |  |  |
-| `lib/guests/useGuestIconSource.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `lib/guests/useGuestIconSource.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (lib/guests/useGuestIconSource.test.tsx: the test file is JSX) |
 | `lib/openCodeStatus.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/opencode/cancelTool.ts` | passed | 2 |  |  |
 | `lib/opencode/toolContentShells.ts` | passed | 65 |  |  |
@@ -673,15 +673,15 @@
 | `lib/typeToComment.ts` | reclassified | 0 | yes | no runnable test: lib/typeToComment.test.ts: graph: imports happy-dom |
 | `lib/voice/activeReading.ts` | passed | 8 |  |  |
 | `sync/tool-content-completion.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/chat/work-status/leaveWorkStatus.ts` | reclassified | 0 |  | b: it calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/work-status/leaveWorkStatus.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/chat/work-status/loadedSkills.ts` | passed | 6 | yes |  |
 | `components/chat/work-status/presence.tsx` | reclassified | 0 |  | b: its graph imports react/jsx-dev-runtime |
-| `components/chat/work-status/presenceContext.ts` | reclassified | 0 |  | b: it calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/work-status/presenceContext.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/chat/work-status/WorkStatusExtensionSection.test.tsx: the test file is JSX) |
 | `components/chat/work-status/sections.ts` | passed | 25 |  |  |
 | `components/chat/work-status/subagentActivity.ts` | reclassified | 12 | yes | runs the same in QuickJS (12 cases), but its runtime graph reaches lib/opencode/history-image.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'FileReader'.) |
 | `components/chat/work-status/telemetry.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime |
 | `components/chat/work-status/touchContext.ts` | reclassified | 0 |  | no test: needs cases from the source |
-| `components/chat/work-status/useLoadSessionTodos.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/work-status/useLoadSessionTodos.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/chat/work-status/useLoadSessionTodos.test.tsx: the test file is JSX) |
 | `components/chat/work-status/useOpenChildSession.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/work-status/useSubagentCostRollup.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/work-status/useSubagentReports.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
@@ -694,7 +694,7 @@
 | `components/layout/useRunStartedByAgent.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/mcp/useMcpDirectory.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/references/useCopyReferenceLink.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
-| `hooks/useLimitResets.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useLimitResets.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useProjectActionsContext.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useWorkStatusAccounts.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/guests/status-view.ts` | reclassified | 12 | yes | runs the same in QuickJS (12 cases), but it uses what only a browser has (no-DOM type check: TS2584: Cannot find name 'document'. Do you need to change your target library? Try changing the 'lib' compiler option to include 'dom'.) |
@@ -712,7 +712,7 @@
 | `components/layout/sidebarFilesTree/useFileTreeGitMarks.ts` | reclassified | 0 | yes | b: components/views/files/view/fileViewPaths.ts calls localeCompare, which QuickJS answers differently or NSH's React shim does not run |
 | `components/layout/sidebarFilesTree/useFileTreeListing.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/layout/sidebarFilesTree/useFileTreeOpening.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
-| `components/layout/sidebarFilesTree/useFileTreeToggle.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/layout/sidebarFilesTree/useFileTreeToggle.ts` | reclassified | 0 | yes | b: components/views/files/view/fileViewPaths.ts calls localeCompare, which QuickJS answers differently or NSH's React shim does not run |
 | `components/layout/sidebarFilesTree/useVirtualFileTree.ts` | reclassified | 0 |  | b: its graph imports @tanstack/react-virtual |
 | `components/layout/sidebarPendingWidth.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/session/sidebar/folders/newFolderRequest.ts` | reclassified | 0 |  | no test: needs cases from the source |
@@ -731,7 +731,7 @@
 | `components/session/sidebar/list/sessionCollection.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/session/sidebar/list/sessionListDirectories.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime |
 | `components/session/sidebar/list/sidebarStructureKey.ts` | passed | 6 | yes |  |
-| `components/session/sidebar/list/timelineEntries.ts` | reclassified | 0 | yes | b: components/session/sidebar/timelineDates.ts calls Intl, which QuickJS answers differently or NSH's React shim does not run |
+| `components/session/sidebar/list/timelineEntries.ts` | reclassified | 1 | yes | runs the same in QuickJS (1 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `components/session/sidebar/list/useAuthoritativeSessionCleanup.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/session/sidebar/list/useProjectsInSidebarOrder.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/session/sidebar/list/useSessionListSync.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
@@ -778,44 +778,44 @@
 | `components/session/sidebar/sessions/sessionSubtreeActions.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/session/sidebar/sessions/sessionWorkToggle.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/session/sidebar/sessions/useExpandedParents.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime |
-| `components/session/sidebar/sessions/useFolderGoneLabel.ts` | reclassified | 0 | yes | b: lib/i18n/useI18n.ts calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `components/session/sidebar/sessions/useFolderGoneLabel.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/session/sidebar/sessions/useLiveSessionNode.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/session/sidebar/sessions/useProjectLeads.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/session/sidebar/sessions/useRowGuestMarks.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
 | `components/session/sidebar/sessions/useRunWork.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/session/sidebar/sessions/useScrollDismissedTooltip.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/session/sidebar/sessions/useScrollDismissedTooltip.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/session/sidebar/sessions/useScrollDismissedTooltip.test.tsx: the test file is JSX) |
 | `components/session/sidebar/sessions/useSessionActions.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/session/sidebar/sessions/useSessionRefLines.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/session/sidebar/sessions/useSessionRowContext.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/session/sidebar/sessions/useSessionRowInteractions.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/session/sidebar/sessions/useSessionRowLiveState.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/session/sidebar/sessions/useSessionRowMenuState.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/session/sidebar/sessions/useSessionRowMenuState.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/session/sidebar/sessions/useSessionRowMenuState.test.tsx: the test file is JSX) |
 | `components/session/sidebar/sessions/useSessionRowPlace.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/session/sidebar/sessions/useSessionRowRename.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/session/sidebar/sessions/useSessionRowRename.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/session/sidebar/sessions/useSessionRowWork.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/session/sidebar/sessions/useShowsOpenHiddenSession.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/session/sidebar/sessions/useZoneProjectNames.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/session/sidebar/shell/useSessionSearchEffects.ts` | reclassified | 0 |  | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `components/session/sidebar/shell/useSessionSearchEffects.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/session/sidebar/shell/useSessionSearchEffects.test.tsx: the test file is JSX) |
 | `components/session/sidebar/shell/useSidebarSearchState.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/session/sidebar/shell/useSwitcherItems.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/session/sidebar/sidebarConversationSearch.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/session/sidebar/sourceControlDiscovery.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime |
-| `components/session/sidebar/timelineDates.ts` | reclassified | 0 |  | b: it calls Intl, which QuickJS answers differently or NSH's React shim does not run |
-| `components/session/sidebar/useSidebarConversationSearch.ts` | reclassified | 0 | yes | b: hooks/useConversationSearch.ts calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/session/sidebar/timelineDates.ts` | failed | 0 |  | components/session/sidebar/timelineDates.test.ts: QuickJS: 1 of 7 cases differ; timeline days > yesterday is the calendar day before when the clocks change: value 3 of 4 differs (Bun expect {"dayKey":"2026-11-01","dayStartMs":1793505600000,"relation":"yesterday",, QuickJS expect {"dayKey":"2026-11-01","dayStartMs":1793491200000,"relation":"yesterday",) |
+| `components/session/sidebar/useSidebarConversationSearch.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/session/sidebar/sidebarConversationSearch.integration.test.tsx: the test file is JSX) |
 | `components/session/sidebar/utils.tsx` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime |
 | `components/session/sidebar/works/openSessionDraft.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/session/sidebar/works/sidebarWorks.ts` | reclassified | 3 | yes | runs the same in QuickJS (3 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `components/session/sidebar/works/useClosePinnedWork.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/session/sidebar/works/useMachineActionUnavailable.ts` | reclassified | 0 | yes | b: lib/i18n/useI18n.ts calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `components/session/sidebar/works/useMachineActionUnavailable.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/session/sidebar/works/useSessionDraftRow.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/session/sidebar/works/useWorktreeWork.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/session/sidebar/works/workActions.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/ui/contextMenuKeyboard.ts` | reclassified | 0 |  | no test: needs cases from the source |
-| `components/ui/popup-scroller-ref.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useConversationSearch.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useProjectFileManager.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/ui/popup-scroller-ref.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `hooks/useConversationSearch.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/search/searchComponents.test.tsx: the test file is JSX) |
+| `hooks/useProjectFileManager.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useReportedMachineSession.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useShiftKeyHeld.ts` | reclassified | 0 |  | b: it calls React's useSyncExternalStore, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useShiftKeyHeld.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `lib/guests/marks-store.ts` | failed | 0 | yes | lib/guests/marks-store.test.ts: QuickJS: 1 of 8 cases differ; useGuestMarksStore > an update that changes nothing keeps every list a row reads: failed: ReferenceError: structuredClone is not defined |
 | `lib/locations/liveness.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/locations/machineProjectResolver.ts` | reclassified | 8 | yes | runs the same in QuickJS (8 cases), but its runtime graph reaches lib/vscodeBootstrap.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
@@ -839,10 +839,10 @@
 | `stores/usePermissionHookStore.ts` | reclassified | 5 | yes | runs the same in QuickJS (5 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `stores/utils/permissionAutoAccept.ts` | passed | 9 |  |  |
 | `stores/utils/permissionUtils.ts` | reclassified | 0 |  | no test: needs cases from the source |
-| `sync/directory-sync-hooks.ts` | reclassified | 0 | yes | b: it calls React's useSyncExternalStore, which QuickJS answers differently or NSH's React shim does not run |
+| `sync/directory-sync-hooks.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/chat/engine/native/rows/timelineNotice.parity.test.tsx: the test file is JSX) |
 | `sync/recoverable-questions.ts` | reclassified | 57 | yes | runs the same in QuickJS (57 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
-| `sync/request-reveal.ts` | reclassified | 0 |  | b: it calls React's useSyncExternalStore, which QuickJS answers differently or NSH's React shim does not run |
-| `sync/sync-runtime-context.ts` | reclassified | 0 |  | b: it calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `sync/request-reveal.ts` | reclassified | 0 |  | no runnable test: components/session/sidebar/sessions/blockingRequestTarget.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
+| `sync/sync-runtime-context.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (apps/MobileHeader.test.tsx: the test file is JSX) |
 | `sync/use-session-permission-mode.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `sync/vscode-permission-auto-accept.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/ChatInput.tsx` | reclassified | 0 | yes | its own graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
@@ -858,27 +858,27 @@
 | `components/chat/column/ChatColumnProviders.tsx` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/column/ChatTranscriptContext.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/chat/column/RetainedDesktopTranscript.tsx` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/chat/column/chatKeyboardNavigation.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/column/chatKeyboardNavigation.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/chat/column/leadDigestDraft.ts` | reclassified | 0 | yes | no runnable test: components/chat/column/leadDigestState.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/column/leadReplies.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/column/leadTracks.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/column/useChatColumnControls.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/column/useChatColumnScope.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/column/useChatColumnSelection.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/chat/column/useChatSearch.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/column/useChatSearch.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/chat/column/useColumnAutoReadAloud.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/column/useColumnHistory.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/column/useColumnMessages.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/column/useColumnPromptReadOnly.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/chat/column/useColumnQuoteNavigation.ts` | reclassified | 0 |  | b: components/chat/hooks/chatQuoteHighlightStore.ts calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/column/useColumnQuoteNavigation.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/chat/column/useColumnSessionActivity.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/column/useColumnSessionLoad.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/column/useColumnTimelineScroll.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/chat/column/useColumnTurnNavigation.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
-| `components/chat/column/useComposerPresentation.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `components/chat/column/usePromptRail.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `components/chat/column/useStatusOverlayHeight.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `components/chat/column/useTimelineReveal.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/column/useColumnTurnNavigation.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `components/chat/column/useComposerPresentation.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `components/chat/column/usePromptRail.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `components/chat/column/useStatusOverlayHeight.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `components/chat/column/useTimelineReveal.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/chat/column/useWorkStatusPlacement.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/columnAgentLevel.ts` | reclassified | 2 | yes | runs the same in QuickJS (2 cases), but its runtime graph reaches lib/contextWindow/role.ts, which uses what only a browser has (no-DOM type check: TS7017: Element implicitly has an 'any' type because type 'typeof globalThis' has no index signature.) |
 | `components/chat/commandAutocompleteItems.ts` | reclassified | 0 | yes | b: it calls localeCompare, which QuickJS answers differently or NSH's React shim does not run |
@@ -886,9 +886,9 @@
 | `components/chat/composer/attachments/dataTransfer.ts` | passed | 18 | yes |  |
 | `components/chat/composer/attachments/filePaths.ts` | passed | 34 | yes |  |
 | `components/chat/composer/attachments/inlineMentionAttachments.ts` | passed | 20 | yes |  |
-| `components/chat/composer/comment/MobileCommentComposerContext.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/composer/comment/MobileCommentComposerContext.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (apps/MobileChangesSurface.commentLocation.test.tsx: the test file is JSX) |
 | `components/chat/composer/comment/mobileCommentDraft.ts` | reclassified | 0 | yes | no runnable test: components/chat/composer/comment/__tests__/mobileCommentDraft.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/chat/composer/comment/useMobileCommentComposerMode.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react-dom, react/jsx-dev-runtime, sonner |
+| `components/chat/composer/comment/useMobileCommentComposerMode.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/composerReferences.ts` | passed | 68 | yes |  |
 | `components/chat/composer/editor/ComposerEditorView.ts` | reclassified | 0 |  | b: its graph imports @codemirror/view |
 | `components/chat/composer/editor/autocorrect.ts` | reclassified | 14 |  | runs the same in QuickJS (14 cases), but it uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'navigator'.) |
@@ -899,74 +899,74 @@
 | `components/chat/composer/editor/imeNewline.ts` | reclassified | 0 |  | b: its graph imports @codemirror/state, @codemirror/view |
 | `components/chat/composer/editor/inputRedirect.ts` | reclassified | 0 | yes | b: its graph imports @codemirror/view |
 | `components/chat/composer/editor/theme.ts` | reclassified | 0 |  | b: its graph imports @codemirror/view |
-| `components/chat/composer/editor/useComposerHeightLimit.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/composer/editor/useComposerHeightLimit.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/chat/composer/editor/wordBoundaries.ts` | reclassified | 0 |  | b: its graph imports @codemirror/state, @codemirror/view |
 | `components/chat/composer/input/ComposerLazyDialogs.ts` | reclassified | 0 | yes | its own graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
 | `components/chat/composer/input/composerDraftIdentity.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/composerMentionTokens.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/createComposerKeyHandler.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/chat/composer/input/handleComposerSendFailure.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/chat/composer/input/memoComposerControls.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @base-ui/react/menu, @base-ui/react/tooltip, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @dnd-kit/core, @dnd-kit/sortable, @dnd-kit/utilities, @opencode/client, @tanstack/react-virtual, heic2any, react-dom, react/jsx-dev-runtime, sonner |
+| `components/chat/composer/input/memoComposerControls.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @base-ui/react/menu, @base-ui/react/tooltip, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @dnd-kit/core, @dnd-kit/sortable, @dnd-kit/utilities, @opencode/client, @tanstack/react-virtual, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/recordLinkedReferences.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/refuseSpaceModel.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/runComposerActionCommand.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/saveAttachmentsHeldForSend.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/useComposerAbortPrompt.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/useComposerAttachmentCompatibility.ts` | reclassified | 0 | yes | b: its graph imports heic2any, sonner |
-| `components/chat/composer/input/useComposerAttachmentPreview.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `components/chat/composer/input/useComposerAttachmentWork.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `components/chat/composer/input/useComposerAutocompleteState.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/composer/input/useComposerAttachmentPreview.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `components/chat/composer/input/useComposerAttachmentWork.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `components/chat/composer/input/useComposerAutocompleteState.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/chat/composer/input/useComposerColumn.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/useComposerCompletions.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/useComposerControls.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/useComposerDictation.ts` | reclassified | 0 | yes | b: its graph imports sonner |
-| `components/chat/composer/input/useComposerDictationState.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/composer/input/useComposerDictationState.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/chat/composer/input/useComposerDraftHistory.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/useComposerDraftTarget.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/useComposerDraftText.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/chat/composer/input/useComposerDropState.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/composer/input/useComposerDropState.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/chat/composer/input/useComposerEditorActions.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/chat/composer/input/useComposerEditorHandlers.ts` | reclassified | 0 |  | b: components/chat/composer/input/useStableHandler.ts calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `components/chat/composer/input/useComposerEditorState.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/composer/input/useComposerEditorHandlers.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `components/chat/composer/input/useComposerEditorState.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/chat/composer/input/useComposerExpansion.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/useComposerExternalSubmits.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/useComposerFileDrop.ts` | reclassified | 0 | yes | b: its graph imports sonner |
 | `components/chat/composer/input/useComposerFileIntake.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/useComposerFilePicker.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/chat/composer/input/useComposerFocus.ts` | reclassified | 0 |  | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/composer/input/useComposerFocus.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/chat/composer/input/useComposerGitStatus.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
-| `components/chat/composer/input/useComposerHistorySearchState.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/composer/input/useComposerHistorySearchState.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/chat/composer/input/useComposerHistoryValues.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/chat/composer/input/useComposerHistoryValues.test.tsx: the test file is JSX) |
 | `components/chat/composer/input/useComposerInlineContext.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/useComposerLanguage.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/useComposerLargePasteScope.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/chat/composer/input/useComposerLargePasteState.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/composer/input/useComposerLargePasteState.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/chat/composer/input/useComposerPaste.test.tsx: the test file is JSX) |
 | `components/chat/composer/input/useComposerMentionAttachments.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/useComposerMentionPaths.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/chat/composer/input/useComposerMobileActions.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react-dom, react/jsx-dev-runtime, sonner |
-| `components/chat/composer/input/useComposerMobilePanels.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `components/chat/composer/input/useComposerMobileShell.ts` | reclassified | 0 | yes | b: its graph imports react-dom |
+| `components/chat/composer/input/useComposerMobileActions.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
+| `components/chat/composer/input/useComposerMobilePanels.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `components/chat/composer/input/useComposerMobileShell.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/chat/composer/input/useComposerParallelRun.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/useComposerPaste.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/chat/composer/input/useComposerPreferences.ts` | reclassified | 0 | yes | b: lib/hardwareKeyboard.ts calls React's useSyncExternalStore, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/composer/input/useComposerPreferences.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/chat/composer/input/useComposerQueueActions.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/useComposerQueueState.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/app, heic2any |
 | `components/chat/composer/input/useComposerReferenceActions.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/useComposerReferenceDrafts.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/useComposerReferencePicker.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/chat/composer/input/useComposerReferencePickerState.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/composer/input/useComposerReferencePickerState.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/chat/composer/input/useComposerReviewFlow.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/chat/composer/input/useComposerRuntime.ts` | reclassified | 0 | yes | b: hooks/useRuntimeAPIs.ts calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/composer/input/useComposerRuntime.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/chat/composer/input/useComposerSelection.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/chat/composer/input/useComposerSendActions.ts` | reclassified | 0 | yes | b: components/chat/composer/state/composerText.ts calls React's useSyncExternalStore, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/composer/input/useComposerSendActions.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/chat/composer/input/useComposerSendAvailability.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/useComposerSending.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/useComposerSessionLifecycle.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/useComposerSessionScope.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/input/useComposerSubmission.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/chat/composer/input/useStableHandler.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/composer/input/useStableHandler.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/chat/composer/language/tokenize.ts` | reclassified | 0 | yes | b: its graph imports @codemirror/lang-css, @codemirror/lang-html, @codemirror/lang-javascript, @codemirror/lang-json, @codemirror/lang-markdown, @codemirror/lang-python, @codemirror/language, @codemirror/language-data, @codemirror/legacy-modes/mode/shell, @lezer/highlight, heic2any |
-| `components/chat/composer/language/triggers.ts` | reclassified | 0 | yes | b: lib/emoji/shortcodes.ts calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/composer/language/triggers.ts` | passed | 34 | yes |  |
 | `components/chat/composer/largeTextPaste.ts` | reclassified | 6 | yes | runs the same in QuickJS (6 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `components/chat/composer/linkedReferenceDrafts.ts` | reclassified | 6 | yes | runs the same in QuickJS (6 cases), but its runtime graph reaches components/chat/sharePages/received/pageText.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'DOMParser'.) |
 | `components/chat/composer/parallel/useParallelComposer.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
@@ -976,39 +976,39 @@
 | `components/chat/composer/sessionReferences.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/sharedPageChipDrafts.ts` | reclassified | 3 | yes | runs the same in QuickJS (3 cases), but its runtime graph reaches components/chat/sharePages/received/pageText.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'DOMParser'.) |
 | `components/chat/composer/state/abortShortcutReach.ts` | reclassified | 1 |  | runs the same in QuickJS (1 cases), but it uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
-| `components/chat/composer/state/composerText.ts` | reclassified | 0 |  | b: it calls React's useSyncExternalStore, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/composer/state/composerText.ts` | reclassified | 0 |  | no runnable test: components/chat/composer/input/handleComposerSendFailure.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/state/draftProjectPickerRequest.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/chat/composer/state/__tests__/draftProjectPickerRequest.test.tsx: the test file is JSX) |
 | `components/chat/composer/state/machineTargetOptions.ts` | reclassified | 0 | yes | b: it calls localeCompare, which QuickJS answers differently or NSH's React shim does not run |
 | `components/chat/composer/state/mobileComposerMorph.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/chat/composer/state/promptHistorySearch.ts` | passed | 5 |  |  |
 | `components/chat/composer/state/promptHistorySearchRoute.ts` | reclassified | 0 |  | no runnable test: components/chat/composer/state/promptHistorySearchRoute.test.ts: graph: imports happy-dom |
-| `components/chat/composer/state/useAutocompletePosition.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/composer/state/useAutocompletePosition.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/chat/composer/state/useComposerDraft.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/chat/composer/state/useDictationOrigin.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/composer/state/useDictationOrigin.ts` | reclassified | 0 | yes | no runnable test: components/chat/composer/state/__tests__/useDictationOrigin.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/state/useDraftTarget.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/chat/composer/state/useFileMentionCheck.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/composer/state/useFileMentionCheck.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/chat/composer/state/useMachineWorktreeOptions.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/chat/composer/state/useMessageHistory.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `components/chat/composer/state/useMobileComposerShell.ts` | reclassified | 0 | yes | b: its graph imports react-dom |
-| `components/chat/composer/state/useMobileViewportPin.ts` | reclassified | 0 | yes | b: it calls React's useLayoutEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/composer/state/useMessageHistory.ts` | passed | 19 |  |  |
+| `components/chat/composer/state/useMobileComposerShell.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/chat/composer/comment/__tests__/useMobileCommentComposerMode.test.tsx: the test file is JSX) |
+| `components/chat/composer/state/useMobileViewportPin.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/chat/composer/state/__tests__/useMobileViewportPin.test.tsx: the test file is JSX) |
 | `components/chat/composer/state/usePendingComposerText.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/state/useSessionDraftPublishing.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/composer/submit/buildOutgoingMessage.ts` | reclassified | 46 | yes | runs the same in QuickJS (46 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `components/chat/composer/ui/useAutoMachineTarget.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/chat/composer/ui/useAutocompleteSelectionScroll.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `components/chat/composer/ui/usePlaceholderFitsOneLine.ts` | reclassified | 0 |  | b: it calls React's createElement, which QuickJS answers differently or NSH's React shim does not run |
-| `components/chat/composer/ui/usePopupContainers.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `components/chat/composer/ui/useRevealOnOpen.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/composer/ui/useAutocompleteSelectionScroll.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `components/chat/composer/ui/usePlaceholderFitsOneLine.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/chat/composer/ui/__tests__/usePlaceholderFitsOneLine.test.tsx: the test file is JSX) |
+| `components/chat/composer/ui/usePopupContainers.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `components/chat/composer/ui/useRevealOnOpen.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/chat/composer/ui/useRevealOnOpen.test.tsx: the test file is JSX) |
 | `components/chat/composerCodeHighlight.ts` | reclassified | 0 | yes | b: its graph imports @codemirror/lang-css, @codemirror/lang-html, @codemirror/lang-javascript, @codemirror/lang-json, @codemirror/lang-markdown, @codemirror/lang-python, @codemirror/language, @codemirror/language-data, @codemirror/legacy-modes/mode/shell, @lezer/highlight |
 | `components/chat/fileReferenceParser.ts` | passed | 16 | yes |  |
 | `components/chat/fileReferenceStat.ts` | reclassified | 5 | yes | runs the same in QuickJS (5 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `components/chat/formDrafts.ts` | reclassified | 6 | yes | runs the same in QuickJS (6 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `components/chat/formsInChat.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/chat/FormsInChat.test.tsx: the test file is JSX) |
-| `components/chat/hooks/chatQuoteHighlightStore.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `components/chat/hooks/useChatTimelineController.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `components/chat/hooks/useChatTurnNavigation.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `components/chat/hooks/useStreamingTextThrottle.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `components/chat/hooks/useTurnRecords.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/hooks/chatQuoteHighlightStore.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/chat/MessageList.navigation.test.tsx: the test file is JSX) |
+| `components/chat/hooks/useChatTimelineController.ts` | reclassified | 0 | yes | no runnable test: components/chat/hooks/useChatTimelineController.test.ts: graph: imports happy-dom |
+| `components/chat/hooks/useChatTurnNavigation.ts` | reclassified | 0 |  | no runnable test: components/chat/hooks/useChatTurnNavigation.test.ts: graph: imports happy-dom |
+| `components/chat/hooks/useStreamingTextThrottle.ts` | reclassified | 0 |  | no runnable test: components/chat/message/parts/ToolPart.test.ts: graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
+| `components/chat/hooks/useTurnRecords.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/chat/inputHistory.ts` | reclassified | 10 | yes | runs the same in QuickJS (10 cases), but its runtime graph reaches stores/useInputHistoryStore.ts, which uses what only a browser has (no-DOM type check: TS7017: Element implicitly has an 'any' type because type 'typeof globalThis' has no index signature.) |
 | `components/chat/lib/attachSyntheticContext.ts` | reclassified | 60 | yes | runs the same in QuickJS (60 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `components/chat/lib/messageDisplayNormalization.ts` | reclassified | 0 | yes | no test: needs cases from the source |
@@ -1020,8 +1020,8 @@
 | `components/chat/lib/runningSubagentRuns.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/lib/timelineRoles.ts` | passed | 14 | yes |  |
 | `components/chat/lib/visualKit.ts` | reclassified | 0 | yes | no runnable test: components/chat/lib/visualKit.test.ts: graph: imports node:fs |
-| `components/chat/markdown/MarkdownMediaContext.tsx` | reclassified | 0 | yes | b: its graph imports react-dom, react/jsx-dev-runtime |
-| `components/chat/markdown/MarkdownPresentationContext.tsx` | reclassified | 0 |  | b: it calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/markdown/MarkdownMediaContext.tsx` | reclassified | 0 | yes | b: its graph imports react/jsx-dev-runtime |
+| `components/chat/markdown/MarkdownPresentationContext.tsx` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/chat/markdown/bindMarkdownCopy.ts` | reclassified | 0 | yes | its own graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
 | `components/chat/markdown/fileDownloadLink.ts` | passed | 2 |  |  |
 | `components/chat/markdown/frontmatter.ts` | reclassified | 0 |  | b: its graph imports yaml |
@@ -1029,7 +1029,7 @@
 | `components/chat/markdown/hastProperty.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/chat/markdown/highlightedCode.ts` | reclassified | 0 | yes | b: its graph imports @pierre/highlights |
 | `components/chat/markdown/highlightsEngine.ts` | reclassified | 0 | yes | b: its graph imports @pierre/highlights |
-| `components/chat/markdown/markdown-media-context.ts` | reclassified | 0 | yes | b: its graph imports react-dom |
+| `components/chat/markdown/markdown-media-context.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/chat/markdown/MarkdownMedia.test.tsx: the test file is JSX) |
 | `components/chat/markdown/markdownCodeHighlighter.ts` | reclassified | 0 | yes | b: its graph imports @pierre/highlights |
 | `components/chat/markdown/markdownCodeSource.ts` | reclassified | 0 | yes | its own graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
 | `components/chat/markdown/markdownComponents.ts` | reclassified | 0 | yes | its own graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
@@ -1037,12 +1037,12 @@
 | `components/chat/markdown/markdownImageAssets.ts` | reclassified | 0 | yes | no runnable test: components/chat/markdown/markdownImageAssets.test.ts: load-error: Unsupported: unsupported in the shared-ts runner: mock.module |
 | `components/chat/markdown/markdownLinkActions.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/markdown/markdownSuggestion.ts` | passed | 3 |  |  |
-| `components/chat/markdown/markdownWindow.ts` | reclassified | 0 |  | b: its graph imports react-dom |
+| `components/chat/markdown/markdownWindow.ts` | reclassified | 0 |  | no runnable test: components/chat/markdown/markdownWindow.test.ts: graph: imports happy-dom |
 | `components/chat/markdown/mathBlocks.ts` | reclassified | 0 |  | b: its graph imports streamdown |
 | `components/chat/markdown/mermaidRenderers.ts` | reclassified | 0 | yes | b: its graph imports beautiful-mermaid |
 | `components/chat/markdown/mermaidViewer.ts` | reclassified | 0 |  | no runnable test: components/chat/markdown/mermaidViewer.test.ts: graph: imports happy-dom |
 | `components/chat/markdown/rehypeMarkdownPolicy.ts` | reclassified | 0 | yes | no test: needs cases from the source |
-| `components/chat/markdown/remarkEmojiShortcodes.ts` | reclassified | 0 | yes | b: lib/emoji/shortcodes.ts calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/markdown/remarkEmojiShortcodes.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/chat/markdown/remarkGuestLinks.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/chat/markdown/remarkRepositoryReferences.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/chat/markdown/replyTerminal.ts` | reclassified | 4 | yes | runs the same in QuickJS (4 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
@@ -1061,7 +1061,7 @@
 | `components/chat/modelControlsFormat.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime |
 | `components/chat/pinnedComposerSelection.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/search/chatSearchHighlight.ts` | reclassified | 0 | yes | no runnable test: components/chat/search/chatSearchHighlight.test.ts: graph: imports happy-dom |
-| `components/chat/search/reasoningReveal.ts` | reclassified | 0 |  | b: it calls React's useSyncExternalStore, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/search/reasoningReveal.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/chat/engine/native/assistant/assistantMessage.parity.test.tsx: the test file is JSX) |
 | `components/chat/search/searchMatchNavigation.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/chat/search/searchMatchNavigation.test.tsx: the test file is JSX) |
 | `components/chat/sessionMentionResults.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/sessionRecordModel.ts` | reclassified | 0 | yes | no test: needs cases from the source |
@@ -1090,101 +1090,101 @@
 | `components/chat/timeline/useDisplayMessages.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/timeline/useLiveRowEntry.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/timeline/useMessageListHandle.ts` | reclassified | 0 | yes | b: its graph imports streamdown |
-| `components/chat/timeline/useNavigationSettle.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `components/chat/timeline/useStableEvent.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/timeline/useNavigationSettle.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `components/chat/timeline/useStableEvent.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/chat/timeline/useSupersededTurns.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/timeline/useTimelineRowIndexes.ts` | reclassified | 0 | yes | b: its graph imports streamdown |
 | `components/chat/timeline/useTimelineRows.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner, streamdown |
 | `components/chat/timeline/useTurnExpansion.ts` | reclassified | 0 | yes | b: its graph imports streamdown |
-| `components/chat/timeline/useUserSendAnimation.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/timeline/useUserSendAnimation.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/chat/uiBlocks/answer.ts` | passed | 15 |  |  |
-| `components/chat/uiBlocks/blockForm.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/uiBlocks/blockForm.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/chat/uiBlocks/catalog.ts` | passed | 74 |  |  |
 | `components/chat/uiBlocks/generate-guidance.ts` | reclassified | 0 |  | b: its graph imports node:fs, node:url |
 | `components/chat/uiBlocks/guidance.ts` | reclassified | 0 |  | no runnable test: components/chat/uiBlocks/guidance.test.ts: graph: imports node:url |
 | `components/chat/uiBlocks/guidanceModule.ts` | reclassified | 0 |  | b: its graph imports node:url |
 | `components/chat/uiBlocks/replyAnswer.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/uiBlocks/taggedBlocks.ts` | passed | 20 |  |  |
-| `components/chat/uiBlocks/useBlockDelivery.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/uiBlocks/useBlockDelivery.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/chat/uiBlocks/useExtensionBlocks.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/chat/uiBlocks/useUiBlockComponent.ts` | reclassified | 0 | yes | its own graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
-| `components/chat/useChatSurfaceMode.ts` | reclassified | 0 |  | b: it calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/useChatSurfaceMode.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/chat/useConnectProviderAction.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/useDraftHeading.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/useDraftStarters.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @dnd-kit/sortable, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/chat/useMobileAutocompleteMaxHeight.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/useMobileAutocompleteMaxHeight.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/chat/useMobileAutocompleteMaxHeight.test.tsx: the test file is JSX) |
 | `components/chat/useOpenChatLink.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/usePinnedSessionDirectory.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/chat/useShownSessionSelection.ts` | reclassified | 0 | yes | b: it calls React's useDeferredValue, which QuickJS answers differently or NSH's React shim does not run |
+| `components/chat/useShownSessionSelection.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/chat/useShownSessionSelection.test.tsx: the test file is JSX) |
 | `components/chat/workflows/workflowAgentTrail.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/workflows/workflowRunLabels.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/chat/workflows/workflowRunPresentation.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/comments/useCommentFieldPicker.tsx` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react-dom, react/jsx-dev-runtime, sonner |
+| `components/comments/useCommentFieldPicker.tsx` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/inline-picker/placement.ts` | reclassified | 0 | yes | no runnable test: components/inline-picker/placement.test.ts: graph: imports happy-dom |
 | `components/references/useAttachReferences.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/ui/popup-side.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `components/ui/useScrollShadow.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useActiveTurnSpy.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `components/ui/popup-side.ts` | reclassified | 4 |  | runs the same in QuickJS (4 cases), but it uses what only a browser has (no-DOM type check: TS2812: Property 'closest' does not exist on type 'HTMLElement'. Try changing the 'lib' compiler option to include 'dom'.) |
+| `components/ui/useScrollShadow.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/ui/useScrollShadow.test.tsx: the test file is JSX) |
+| `hooks/useActiveTurnSpy.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useAnnotationScreenshots.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useAssistantStatus.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useAutoReadAloud.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/app |
 | `hooks/useBackgroundSessionWork.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useBtwTranscriptFollow.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useChatMessagePresentation.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useBtwTranscriptFollow.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (hooks/useBtwTranscriptFollow.test.tsx: the test file is JSX) |
+| `hooks/useChatMessagePresentation.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useChatSearchDirectory.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useChatTableOverflow.ts` | reclassified | 0 | yes | b: it calls React's useLayoutEffect, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useChatTimelineScroll.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useComposerRecordingPublication.ts` | reclassified | 0 | yes | b: it calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useChatTableOverflow.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useChatTimelineScroll.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/chat/MessageList.navigation.test.tsx: the test file is JSX) |
+| `hooks/useComposerRecordingPublication.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useDesktopTranscriptRetention.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useDictation.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useDraftProjectPickerOwner.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useDropSettledFormDrafts.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useFittingLabels.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useFoldMotion.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useDraftProjectPickerOwner.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/chat/composer/state/__tests__/draftProjectPickerRequest.test.tsx: the test file is JSX) |
+| `hooks/useDropSettledFormDrafts.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useFittingLabels.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `hooks/useFoldMotion.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useGuestScopeSync.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useHeldQueuedSendRestore.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useIsTextTruncated.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useIsTextTruncated.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (hooks/useIsTextTruncated.test.tsx: the test file is JSX) |
 | `hooks/useMarkdownCodeHighlight.ts` | reclassified | 0 | yes | its own graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
 | `hooks/useMarkdownContentDom.ts` | reclassified | 0 | yes | its own graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
-| `hooks/useMarkdownCopyFeedback.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useMarkdownCopyFeedback.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useMarkdownFileLink.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
-| `hooks/useMarkdownRendererToolPopup.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useMarkdownTableMeasurement.ts` | reclassified | 0 |  | b: it calls React's useLayoutEffect, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useMessageSelectionLifetime.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useOpenWhenReady.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useOverlayContainer.ts` | reclassified | 0 | yes | b: it calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useParentSessionBack.ts` | reclassified | 0 |  | b: it calls React's useLayoutEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useMarkdownRendererToolPopup.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `hooks/useMarkdownTableMeasurement.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `hooks/useMessageSelectionLifetime.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useOpenWhenReady.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (hooks/useOpenWhenReady.test.tsx: the test file is JSX) |
+| `hooks/useOverlayContainer.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useParentSessionBack.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `hooks/usePendingDraftDictation.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/usePendingSharedDraftContent.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/usePermissionModesLock.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useQueueActionScope.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useReplyDraftPersistence.ts` | reclassified | 0 |  | b: it calls React's useLayoutEffect, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useReplyJumpTarget.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/usePermissionModesLock.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useQueueActionScope.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `hooks/useReplyDraftPersistence.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `hooks/useReplyJumpTarget.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useRetryModelPick.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useScrollHoverPause.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useScrollHoverPause.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (hooks/useScrollHoverPause.test.tsx: the test file is JSX) |
 | `hooks/useSendWhenSpaceReady.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useSessionActivity.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useSessionAssist.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useSettledCodeLines.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useSettledCodeLines.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `hooks/useSharedPagesFeeds.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useShownAfter.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useSurfaceAttention.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useShownAfter.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (hooks/useShownAfter.test.tsx: the test file is JSX) |
+| `hooks/useSurfaceAttention.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useTranscriptList.ts` | reclassified | 0 | yes | its own graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
-| `hooks/useTranscriptSelectionHold.ts` | reclassified | 0 |  | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useTurnEndArrival.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useTranscriptSelectionHold.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `hooks/useTurnEndArrival.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useUnconfirmedSendRecovery.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useVirtualRows.ts` | reclassified | 0 | yes | b: its graph imports @tanstack/react-virtual |
-| `hooks/useWidthAtLeast.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `lib/account/phonePages.ts` | failed | 0 | yes | lib/account/phonePages.test.ts: QuickJS: 1 of 11 cases differ; pages to the phone's own account > answers through the relay with a reply the sender can open, once: failed: Error: The "base64url" encoding is not supported |
+| `hooks/useWidthAtLeast.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `lib/account/phonePages.ts` | reclassified | 11 | yes | runs the same in QuickJS (11 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `lib/account/phonePagesNative.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/btw.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/codemirror/caretBlink.ts` | reclassified | 0 |  | b: its graph imports @codemirror/view |
 | `lib/cycleThinkingVariant.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `lib/dictation/composerRecording.ts` | reclassified | 0 |  | b: it calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `lib/dictation/composerRecording.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/dictation/ComposerDictation.test.tsx: the test file is JSX) |
 | `lib/dictation/dictation-client.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/core |
 | `lib/dictation/dictation-stream-sender.ts` | passed | 8 |  |  |
 | `lib/draftAttachmentNames.ts` | reclassified | 0 | yes | no test: needs cases from the source |
-| `lib/emoji/shortcodes.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `lib/emoji/shortcodes.ts` | reclassified | 0 |  | no runnable test: components/chat/MarkdownRendererImpl.test.ts: graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
 | `lib/guests/install-link.ts` | passed | 2 |  |  |
 | `lib/guests/mentions.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `lib/guests/open-commit.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
@@ -1193,7 +1193,7 @@
 | `lib/opencode/skill-load-error.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/received-pages/api.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/received-pages/link.ts` | reclassified | 0 |  | no runnable test: components/chat/sharePages/received/pageText.test.ts: graph: imports happy-dom |
-| `lib/share-pages/api.ts` | reclassified | 2 | yes | runs the same in QuickJS (2 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
+| `lib/share-pages/api.ts` | reclassified | 13 | yes | runs the same in QuickJS (13 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `lib/shiki/zedThemeFromAppTheme.ts` | reclassified | 0 |  | no runnable test: lib/shiki/zedThemeFromAppTheme.test.ts: graph: imports @pierre/highlights |
 | `lib/spaces/composer-space-model.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/spaces/parallel-run-place.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
@@ -1205,7 +1205,7 @@
 | `lib/swallowGestureClick.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `lib/timing/runNextTask.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `lib/trackers/sessionStatus.ts` | reclassified | 5 | yes | runs the same in QuickJS (5 cases), but it uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
-| `lib/unconfirmedSends.ts` | reclassified | 0 | yes | no runnable test: lib/unconfirmedSends.test.ts: load-error: ResolveMessage: Cannot find module './unconfirmedSends?without-web-locks=1796912389886' imported from /tmp/shared-ts-wBTC86/out/entry.js |
+| `lib/unconfirmedSends.ts` | reclassified | 0 | yes | no runnable test: lib/unconfirmedSends.test.ts: load-error: ResolveMessage: Cannot find module './unconfirmedSends?without-web-locks=1796914145305' imported from /tmp/shared-ts-PgzpRg/out/entry.js |
 | `lib/workflows/args.ts` | passed | 6 |  |  |
 | `lib/workflows/navigation.ts` | passed | 6 |  |  |
 | `lib/workflows/newWorkflow.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
@@ -1224,7 +1224,7 @@
 | `sync/extension-waits-sync.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `sync/form-recovery.ts` | passed | 5 | yes |  |
 | `sync/form-request-error.ts` | reclassified | 0 | yes | no runnable test: sync/form-request-error.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `sync/live-session-hooks.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `sync/live-session-hooks.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `sync/model-attachment-paths.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `sync/opencode-startup-gate.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `sync/pr-watch-sync.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
@@ -1236,13 +1236,13 @@
 | `sync/transcript-cache-sync.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `sync/user-message-resume.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/sections/account/storage/storageStatusText.ts` | reclassified | 0 |  | b: it calls toLocaleString, which QuickJS answers differently or NSH's React shim does not run |
-| `components/sections/classification/classification-target.ts` | reclassified | 0 | yes | b: it calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
-| `components/sections/classification/classifierSources.ts` | reclassified | 0 | yes | b: lib/i18n/useI18n.ts calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `components/sections/classification/classification-target.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `components/sections/classification/classifierSources.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/sections/extensions/approveExtension.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/sections/extensions/useInstallFolders.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
 | `components/sections/integrations/catalogExtensions.ts` | passed | 3 | yes |  |
 | `components/sections/machines/machine-error.ts` | reclassified | 0 | yes | no test: needs cases from the source |
-| `components/sections/machines/machine-row-text.ts` | failed | 0 | yes | components/sections/machines/machine-row-text.test.ts: QuickJS: 1 of 1 cases differ; offers LAN addresses without assuming where the browser can route: failed: AssertionError: expected false to be true |
+| `components/sections/machines/machine-row-text.ts` | reclassified | 1 | yes | runs the same in QuickJS (1 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `components/sections/machines/useAccountWindows.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/sections/mcp/mcpImport.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/sections/mcp/useMcpOAuthIntegration.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
@@ -1250,17 +1250,17 @@
 | `components/sections/openchamber/desktopRestartDrafts.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/app, heic2any |
 | `components/sections/openchamber/sourceControlProviderSettings.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/sections/integrations/SourceControlProviderCard.test.tsx: the test file is JSX) |
 | `components/sections/openchamber/themeVariantTab.ts` | reclassified | 0 |  | no test: needs cases from the source |
-| `components/sections/openchamber/useDesktopQuakeMode.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/sections/openchamber/useDesktopQuakeMode.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/sections/openchamber/DesktopQuakeModeSettings.test.tsx: the test file is JSX) |
 | `components/sections/openchamber/useProjectWorktrees.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/sections/openchamber/useSavedTunnelLoad.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/sections/openchamber/useSavedTunnelLoad.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/sections/openchamber/voicePreviewAudio.ts` | reclassified | 3 |  | runs the same in QuickJS (3 cases), but it uses what only a browser has (no-DOM type check: TS2812: Property 'onended' does not exist on type 'HTMLAudioElement'. Try changing the 'lib' compiler option to include 'dom'.) |
-| `components/sections/plugins/index.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/checkbox, @base-ui/react/context-menu, @base-ui/react/dialog, @base-ui/react/direction-provider, @base-ui/react/menu, @base-ui/react/popover, @base-ui/react/select, @base-ui/react/switch, @base-ui/react/tooltip, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @dnd-kit/core, @dnd-kit/sortable, @dnd-kit/utilities, @opencode/client, @tanstack/react-virtual, cmdk, heic2any, react-dom, react/jsx-dev-runtime, sonner |
+| `components/sections/plugins/index.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/checkbox, @base-ui/react/context-menu, @base-ui/react/dialog, @base-ui/react/direction-provider, @base-ui/react/menu, @base-ui/react/popover, @base-ui/react/select, @base-ui/react/switch, @base-ui/react/tooltip, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @dnd-kit/core, @dnd-kit/sortable, @dnd-kit/utilities, @opencode/client, @tanstack/react-virtual, cmdk, heic2any, react/jsx-dev-runtime, sonner |
 | `components/sections/plugins/pluginLoadState.ts` | passed | 10 |  |  |
 | `components/sections/plugins/usePluginRuntimeStatus.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/sections/projects/projectSettingsTabs.ts` | reclassified | 0 |  | no runnable test: components/sections/projects/projectSettingsTabs.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/sections/projects/useProjectIdentityAutoSave.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
 | `components/sections/projects/useProjectIdentityForm.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/sections/projects/useProjectSetup.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/sections/projects/useProjectSetup.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/sections/providers/connectableProviders.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/sections/providers/custom-provider-form.ts` | passed | 59 |  |  |
 | `components/sections/providers/custom-provider-persistence.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
@@ -1278,7 +1278,7 @@
 | `components/sections/providers/useProviderIntegrations.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/sections/remote-instances/desktopWindowControls.ts` | reclassified | 1 | yes | runs the same in QuickJS (1 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `components/sections/remote-instances/pairingTransport.ts` | passed | 1 |  |  |
-| `components/sections/remote-instances/useDeviceClientAuth.ts` | reclassified | 0 | yes | b: hooks/useRuntimeAPIs.ts calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `components/sections/remote-instances/useDeviceClientAuth.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/sections/shared/SettingsAutosave.tsx` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
 | `components/sections/shared/settingsChip.styles.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/sections/shared/settingsScrollbarClearance.ts` | reclassified | 0 |  | no test: needs cases from the source |
@@ -1286,51 +1286,51 @@
 | `components/sections/skills/catalog/catalogSettings.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/app, heic2any |
 | `components/sections/skills/catalog/settingsCatalogStore.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/sections/skills/openSkillSettings.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/sections/skills/useDraftFill.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `components/sections/skills/useSupportingFileDialog.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/sections/skills/useDraftFill.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `components/sections/skills/useSupportingFileDialog.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/sections/snippets/useConfirmSnippetReplacement.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/dialog, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/views/settings-detail-history.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/views/settingsOverlayContainer.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/desktop/DesktopHostSwitcher.test.tsx: the test file is JSX) |
 | `hooks/useAccountConsentRequest.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useAccountKeysReady.ts` | reclassified | 0 |  | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useAccountMachineSource.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useAccountKeysReady.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `hooks/useAccountMachineSource.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useAccountStorage.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useAgentSlots.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/app, heic2any |
 | `hooks/useAutoIncludesLocal.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/app, heic2any |
-| `hooks/useCustomServerAddress.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useCustomServerAddress.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useCustomServerVoices.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useDesktopAutoUpdateSetting.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useDesktopServerService.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useDesktopAutoUpdateSetting.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useDesktopServerService.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useEnrolmentFlows.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useEnrolmentLinkCheck.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useEnrolmentLinkCheck.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `hooks/useExternalOpenCodePlugin.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useFallbackPrefill.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useHeavyRunQueue.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useKeyProviders.ts` | reclassified | 0 | yes | b: it calls React's useSyncExternalStore, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useLocalTTS.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useFallbackPrefill.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (hooks/useFallbackPrefill.test.tsx: the test file is JSX) |
+| `hooks/useHeavyRunQueue.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useKeyProviders.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useLocalTTS.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (hooks/useLocalTTS.test.tsx: the test file is JSX) |
 | `hooks/useMachineAccess.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/app, heic2any |
-| `hooks/useMachineAccountJob.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useMachineProviderLogo.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useMachineSettingsSupport.ts` | reclassified | 0 | yes | b: it calls React's useSyncExternalStore, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useMachineAccountJob.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useMachineProviderLogo.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useMachineSettingsSupport.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useMachineUpdate.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
-| `hooks/useManagedByText.ts` | reclassified | 0 | yes | b: lib/i18n/useI18n.ts calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useManagedByText.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useMcpSavedOAuthReconnect.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useMcpSkillsSetting.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useOutboundProxySetting.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/app, heic2any |
 | `hooks/usePendingAccountLink.ts` | reclassified | 0 | yes | no test: needs cases from the source |
-| `hooks/usePlanConflict.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/usePlanConflict.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `hooks/usePluginPageStore.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/usePreviewDomain.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/app, heic2any |
-| `hooks/useProjectIdentity.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useProjectIdentity.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useProjectsFolderSetting.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/app, heic2any |
 | `hooks/usePushDeliveryLocalOnly.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/usePwaDetection.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useRefreshStaleWindows.ts` | reclassified | 0 |  | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useSharedOpenCodeService.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/usePwaDetection.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useRefreshStaleWindows.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `hooks/useSharedOpenCodeService.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useSignInSuggestions.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useSourceControlAccountAdded.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useSourceControlAccountAdded.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useSyncRemovals.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useTrackerSignIn.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useTrackerSignIn.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `lib/account/accountDevicesUrl.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `lib/account/signIns.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/disabledProviders.ts` | reclassified | 0 | yes | no test: needs cases from the source |
@@ -1341,7 +1341,7 @@
 | `lib/guests/source-url.ts` | passed | 3 |  |  |
 | `lib/guests/tabs.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/guests/updates.ts` | reclassified | 0 | yes | no test: needs cases from the source |
-| `lib/locations/machine-update.ts` | reclassified | 0 | yes | b: lib/device.ts calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `lib/locations/machine-update.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `lib/notifications/channels.ts` | reclassified | 2 | yes | runs the same in QuickJS (2 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `lib/pairingResponse.ts` | passed | 6 |  |  |
 | `lib/projectIdentityApi.ts` | reclassified | 0 | yes | no test: needs cases from the source |
@@ -1374,7 +1374,7 @@
 | `stores/useDesktopSshStore.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `stores/useMagicPromptsStore.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/sections/magic-prompts/MagicPromptsPage.test.tsx: the test file is JSX) |
 | `stores/useSmallModelStore.ts` | reclassified | 0 | yes | no runnable test: stores/useSmallModelStore.test.ts: graph: imports happy-dom |
-| `stores/useTranscriptionPromptStore.ts` | reclassified | 0 | yes | no runnable test: hooks/useDictation.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, happy-dom, heic2any, react-dom/client, react/jsx-dev-runtime, sonner |
+| `stores/useTranscriptionPromptStore.ts` | reclassified | 0 | yes | no runnable test: hooks/useDictation.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, happy-dom, heic2any, react/jsx-dev-runtime, sonner |
 | `sync/session-retention.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `sync/session-work-auto-done.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/references/listBackedReferences.ts` | reclassified | 0 |  | b: it calls localeCompare, which QuickJS answers differently or NSH's React shim does not run |
@@ -1382,28 +1382,28 @@
 | `components/review/useChangeRequestReview.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/views/diffFileTree.ts` | reclassified | 0 |  | b: it calls localeCompare, which QuickJS answers differently or NSH's React shim does not run |
 | `components/views/diffFind/findShortcutClaim.ts` | reclassified | 0 |  | no runnable test: components/views/diffFind/findShortcutClaim.test.ts: graph: imports happy-dom |
-| `components/views/diffFind/useDiffFind.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/diffFind/useDiffFind.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/views/diffFind/useDiffFind.test.tsx: the test file is JSX) |
 | `components/views/diffFind/useDiffFindSurface.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, @base-ui/react/tooltip, react/jsx-dev-runtime |
 | `components/views/diffView/heldScroller.ts` | reclassified | 0 |  | no test: needs cases from the source |
-| `components/views/diffView/useChangedFileStepping.ts` | reclassified | 0 | yes | b: hooks/useKeybind.ts calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/diffView/useChangedFileStepping.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/views/diffView/useDiffReviewedFiles.ts` | reclassified | 0 | yes | b: its graph imports @pierre/diffs, react/jsx-dev-runtime |
 | `components/views/diffView/useDiffViewComparisons.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, @pierre/diffs, heic2any, react/jsx-dev-runtime, sonner |
 | `components/views/diffView/useDiffViewEditor.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, @pierre/diffs, react/jsx-dev-runtime, sonner |
-| `components/views/diffView/useDiffViewFileSelection.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/diffView/useDiffViewFileSelection.ts` | reclassified | 0 | yes | b: components/views/diffFileTree.ts calls localeCompare, which QuickJS answers differently or NSH's React shim does not run |
 | `components/views/diffView/useDiffViewFind.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, @base-ui/react/tooltip, @pierre/diffs, react/jsx-dev-runtime |
-| `components/views/diffView/useDiffViewNavigation.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
-| `components/views/diffView/useDiffViewRefresh.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
-| `components/views/diffView/useDiffViewScrollAlignment.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `components/views/diffView/useDiffViewStackedEntries.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `components/views/diffView/useDiffViewStackedViewport.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `components/views/diffView/useDiffViewTreeLayout.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/diffView/useDiffViewNavigation.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `components/views/diffView/useDiffViewRefresh.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `components/views/diffView/useDiffViewScrollAlignment.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/views/diffView/useDiffViewScrollAlignment.test.tsx: the test file is JSX) |
+| `components/views/diffView/useDiffViewStackedEntries.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `components/views/diffView/useDiffViewStackedViewport.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `components/views/diffView/useDiffViewTreeLayout.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/views/diffView/useDiffViewTurnNavigation.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/views/git/ProgressiveRows.tsx` | reclassified | 0 | yes | b: its graph imports react/jsx-dev-runtime |
 | `components/views/git/branchIntegration.ts` | reclassified | 4 | yes | runs the same in QuickJS (4 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `components/views/git/changeIdPreflight.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/views/git/changesTree.ts` | reclassified | 0 |  | b: it calls localeCompare, which QuickJS answers differently or NSH's React shim does not run |
-| `components/views/git/checkRunState.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `components/views/git/contributorDestination.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/git/checkRunState.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `components/views/git/contributorDestination.ts` | reclassified | 1 | yes | runs the same in QuickJS (1 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `components/views/git/detectedUpstreamRepo.ts` | passed | 3 | yes |  |
 | `components/views/git/gitAuthors.ts` | passed | 6 | yes |  |
 | `components/views/git/mergeMethodPreference.ts` | reclassified | 5 |  | runs the same in QuickJS (5 cases), but it uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'localStorage'.) |
@@ -1412,7 +1412,7 @@
 | `components/views/git/retryStash.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/views/git/useCommitBox.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/views/git/useCommitCelebration.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
-| `components/views/git/useGitCleanLine.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/git/useGitCleanLine.ts` | reclassified | 0 | yes | b: lib/easter-eggs/lines.ts calls toLocaleString, which QuickJS answers differently or NSH's React shim does not run |
 | `components/views/git/useGitOperationRecovery.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
 | `components/views/git/useGitPanelRepositories.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, @pierre/diffs, react/jsx-dev-runtime, sonner |
 | `components/views/git/useGitPublishChooser.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/dialog, @base-ui/react/direction-provider, react/jsx-dev-runtime |
@@ -1420,11 +1420,11 @@
 | `components/views/git/useLinesOwed.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
 | `components/views/git/useRepositoryChangeGroups.ts` | reclassified | 0 | yes | b: its graph imports @pierre/diffs, react/jsx-dev-runtime |
 | `components/views/git/useReviewScopeDiffNavigation.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, @base-ui/react/tooltip, @pierre/diffs, react/jsx-dev-runtime |
-| `components/views/git/useScrollToSection.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/git/useScrollToSection.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/views/git/ProgressiveRows.test.tsx: the test file is JSX) |
 | `components/views/git/useTurnChipNavigation.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/views/git/useUnifiedGitPanel.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/git/useUnifiedGitPanel.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/views/git/UnifiedWorkingChangesBody.repositories.test.tsx: the test file is JSX) |
 | `components/views/git/useWorkingChangeActions.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, @pierre/diffs, react/jsx-dev-runtime, sonner |
-| `components/views/git/useWorkingDiffFreshness.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/git/useWorkingDiffFreshness.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/views/git/useWorkingDiffNavigation.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, @base-ui/react/tooltip, @pierre/diffs, react/jsx-dev-runtime |
 | `components/views/git/useWorkingFocus.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
 | `components/views/git/useWorkingReviewedFiles.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, @pierre/diffs, react/jsx-dev-runtime, sonner |
@@ -1432,38 +1432,38 @@
 | `components/views/pierreDiff/diffDom.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/views/pierreDiff/findHighlights.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/views/pierreDiff/sharedVirtualizer.ts` | reclassified | 0 |  | b: its graph imports @pierre/diffs |
-| `components/views/pierreDiff/useContextExpansion.ts` | reclassified | 0 |  | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/pierreDiff/useContextExpansion.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/views/pierreDiff/useDiffAnnotations.ts` | reclassified | 0 | yes | its own graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
 | `components/views/pierreDiff/useDiffComments.ts` | reclassified | 0 | yes | its own graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
 | `components/views/pierreDiff/useDiffInstance.ts` | reclassified | 0 | yes | b: its graph imports @pierre/diffs |
 | `components/views/pierreDiff/useDiffScrollToLine.ts` | reclassified | 0 | yes | b: its graph imports @pierre/diffs |
-| `components/views/pierreDiff/useDiffSwapAfterHighlight.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `components/views/pierreDiff/useDiffThemeVars.ts` | reclassified | 0 |  | b: it calls React's useLayoutEffect, which QuickJS answers differently or NSH's React shim does not run |
-| `components/views/pierreDiff/useFindHighlights.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `components/views/pierreDiff/useHunkActionTargets.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `components/views/pierreDiff/useLineSelectionGestures.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `components/views/walkthrough/useWalkthroughBlockedText.ts` | reclassified | 0 | yes | b: lib/i18n/useI18n.ts calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/pierreDiff/useDiffSwapAfterHighlight.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `components/views/pierreDiff/useDiffThemeVars.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `components/views/pierreDiff/useFindHighlights.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `components/views/pierreDiff/useHunkActionTargets.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `components/views/pierreDiff/useLineSelectionGestures.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `components/views/walkthrough/useWalkthroughBlockedText.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/views/walkthrough/useWalkthroughFind.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, @base-ui/react/tooltip, @pierre/diffs, react/jsx-dev-runtime |
 | `components/views/walkthrough/useWalkthroughReview.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/views/walkthrough/useWalkthroughReviewedFiles.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
-| `components/views/walkthrough/useWalkthroughStageProgress.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/walkthrough/useWalkthroughStageProgress.ts` | passed | 6 |  |  |
 | `components/views/walkthrough/walkthroughAction.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/views/walkthrough/walkthroughFind.ts` | reclassified | 0 | yes | b: its graph imports @pierre/diffs |
-| `hooks/useAvatarImage.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useAvatarImage.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (hooks/useAvatarImage.test.tsx: the test file is JSX) |
 | `hooks/useCommitComparison.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
 | `hooks/useDetectedWorktreeRoot.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useGitmojiList.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useIntersectionRows.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useGitmojiList.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useIntersectionRows.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `hooks/useOpenSourceControlSettings.ts` | reclassified | 0 | yes | no test: needs cases from the source |
-| `hooks/useReadingAnchor.ts` | reclassified | 0 |  | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useRevealOnExpand.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useReviewedFiles.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useRowLimitAfterSettle.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useSelectedTurnDiff.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useSettledFlag.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useStableCallback.ts` | reclassified | 0 |  | b: hooks/useLatestRef.ts calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useStackedLiveRows.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useToolbarStep.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useReadingAnchor.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `hooks/useRevealOnExpand.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `hooks/useReviewedFiles.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useRowLimitAfterSettle.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useSelectedTurnDiff.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `hooks/useSettledFlag.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (hooks/useSettledFlag.test.tsx: the test file is JSX) |
+| `hooks/useStableCallback.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `hooks/useStackedLiveRows.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `hooks/useToolbarStep.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (hooks/useSettledFlag.test.tsx: the test file is JSX) |
 | `lib/diff/pullRequestDiff.ts` | reclassified | 0 | yes | b: its graph imports @pierre/diffs |
 | `lib/git-status/batch.ts` | reclassified | 1 | yes | runs the same in QuickJS (1 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `lib/git/integrateWorktreeCommits.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/views/git/IntegrateConflictCard.test.tsx: the test file is JSX) |
@@ -1477,7 +1477,7 @@
 | `lib/smallModelRequest.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
 | `lib/source-control/applyIdentity.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
 | `lib/source-control/changeRequestReference.ts` | passed | 2 |  |  |
-| `lib/source-control/git-operation-recovery.ts` | reclassified | 0 | yes | no runnable test: components/views/git/useGitOperationRecovery.test.ts: graph: imports @base-ui/react/direction-provider, react-dom/client, react/jsx-dev-runtime, sonner |
+| `lib/source-control/git-operation-recovery.ts` | reclassified | 0 | yes | no runnable test: components/views/git/useGitOperationRecovery.test.ts: graph: imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
 | `lib/source-control/identity.ts` | passed | 64 |  |  |
 | `lib/source-control/issueReference.ts` | passed | 4 |  |  |
 | `lib/source-control/privateNetworkHost.ts` | reclassified | 0 |  | no test: needs cases from the source |
@@ -1496,9 +1496,9 @@
 | `lib/walkthrough/export.ts` | reclassified | 0 | yes | no runnable test: lib/walkthrough/export.test.ts: graph: imports remark-gfm |
 | `stores/useReviewedFilesStore.ts` | reclassified | 6 | yes | runs the same in QuickJS (6 cases), but it uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `components/code/useHighlightedLines.ts` | reclassified | 0 | yes | b: its graph imports @pierre/highlights |
-| `components/comments/useLockedQuoteComment.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/comments/useLockedQuoteComment.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/diagram/index.ts` | reclassified | 0 | yes | b: its graph imports react-drawio, react/jsx-dev-runtime |
-| `components/layout/usePanelItem.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/layout/usePanelItem.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/views/files/createWorkspaceFile.ts` | passed | 2 | yes |  |
 | `components/views/files/imageNeighbors.ts` | passed | 3 | yes |  |
 | `components/views/files/moveWorkspacePath.ts` | reclassified | 3 | yes | runs the same in QuickJS (3 cases), but its runtime graph reaches lib/contextWindow/role.ts, which uses what only a browser has (no-DOM type check: TS7017: Element implicitly has an 'any' type because type 'typeof globalThis' has no index signature.) |
@@ -1512,9 +1512,9 @@
 | `components/views/files/previews/officeDocument.ts` | reclassified | 0 | yes | b: its graph imports @ironcalc/wasm, @ironcalc/wasm/wasm_bg.wasm?url, @jvmr/pptx-to-html, docx-preview, hyparquet, hyparquet-compressors, sql.js/dist/sql-wasm-browser.js, sql.js/dist/sql-wasm-browser.wasm?url |
 | `components/views/files/previews/officeFrame.ts` | reclassified | 0 | yes | no runnable test: components/views/files/previews/officeFrame.test.ts: graph: imports happy-dom |
 | `components/views/files/previews/pdfjs.ts` | reclassified | 0 |  | b: its graph imports pdfjs-dist/legacy/build/pdf.mjs, pdfjs-dist/legacy/build/pdf.worker.min.mjs?url |
-| `components/views/files/previews/tableCells.ts` | reclassified | 0 |  | b: it calls Intl, which QuickJS answers differently or NSH's React shim does not run |
-| `components/views/files/previews/tableChart.ts` | reclassified | 0 |  | b: components/views/files/previews/tableCells.ts calls Intl, which QuickJS answers differently or NSH's React shim does not run |
-| `components/views/files/previews/useMarkdownLocalAssets.ts` | reclassified | 0 | yes | b: its graph imports react-dom |
+| `components/views/files/previews/tableCells.ts` | reclassified | 0 |  | b: it calls Intl beyond the host's constructors, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/files/previews/tableChart.ts` | reclassified | 0 |  | b: components/views/files/previews/tableCells.ts calls Intl beyond the host's constructors, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/files/previews/useMarkdownLocalAssets.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/views/files/previews/useMarkdownLocalAssets.test.tsx: the test file is JSX) |
 | `components/views/files/previews/workbook/formulaEngine.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/views/files/previews/workbook/ironcalc.ts` | reclassified | 0 |  | b: its graph imports @ironcalc/wasm, @ironcalc/wasm/wasm_bg.wasm?url |
 | `components/views/files/previews/workbook/odsDocument.ts` | reclassified | 0 | yes | no test: needs cases from the source |
@@ -1522,36 +1522,36 @@
 | `components/views/files/previews/workbook/workbookDiff.ts` | passed | 3 | yes |  |
 | `components/views/files/previews/workbook/workbookSession.ts` | reclassified | 0 | yes | no runnable test: components/views/files/previews/documentExport.test.ts: graph: imports remark-gfm |
 | `components/views/files/previews/workbook/xlsxDocument.ts` | reclassified | 0 | yes | no test: needs cases from the source |
-| `components/views/files/useFileContentSearch.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `components/views/files/useFileTreeChanges.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `components/views/files/useFileTreeDisclosure.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/files/useFileContentSearch.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/views/files/FileContentSearchResults.test.tsx: the test file is JSX) |
+| `components/views/files/useFileTreeChanges.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/views/files/useFileTreeChanges.test.tsx: the test file is JSX) |
+| `components/views/files/useFileTreeDisclosure.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/views/files/useHtmlPreviewAnnotation.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/views/files/useHtmlPreviewUrl.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `components/views/files/useRawAssetUrl.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/files/useHtmlPreviewUrl.ts` | reclassified | 0 | yes | no runnable test: components/views/files/useHtmlPreviewUrl.test.ts: graph: imports happy-dom |
+| `components/views/files/useRawAssetUrl.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/views/files/protectedAssets.test.tsx: the test file is JSX) |
 | `components/views/files/view/LazyFileArtifacts.tsx` | reclassified | 0 | yes | its own graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
 | `components/views/files/view/buildFileActions.tsx` | reclassified | 0 | yes | b: its graph imports sonner |
 | `components/views/files/view/buildFileModeActions.tsx` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/views/files/view/buildFileSourceActions.tsx` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/views/files/view/fileEncodingSaveError.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/views/files/view/fileViewEntries.ts` | reclassified | 0 |  | b: components/views/files/view/fileViewPaths.ts calls localeCompare, which QuickJS answers differently or NSH's React shim does not run |
-| `components/views/files/view/fileViewKinds.ts` | reclassified | 0 | yes | b: lib/guests/file-editors.ts calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/files/view/fileViewKinds.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/views/files/view/fileViewPaths.ts` | reclassified | 0 |  | b: it calls localeCompare, which QuickJS answers differently or NSH's React shim does not run |
 | `components/views/files/view/useFileClipboard.tsx` | reclassified | 0 | yes | b: its graph imports sonner |
-| `components/views/files/view/useFileClosing.tsx` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/files/view/useFileClosing.tsx` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/views/files/view/unsavedText.test.tsx: the test file is JSX) |
 | `components/views/files/view/useFileDirectory.tsx` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/views/files/view/useFileDocument.tsx` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/files/view/useFileDocument.tsx` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/views/files/view/unsavedText.test.tsx: the test file is JSX) |
 | `components/views/files/view/useFileEditorExtensions.tsx` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, @codemirror/autocomplete, @codemirror/lang-json, @codemirror/language, @codemirror/lint, @codemirror/search, @codemirror/state, @codemirror/view, @lezer/highlight, @pierre/diffs, @pierre/highlights, @replit/codemirror-vim, react/jsx-dev-runtime, sonner, strip-json-comments |
 | `components/views/files/view/useFileExternalActions.tsx` | reclassified | 0 | yes | b: its graph imports @capacitor/app, heic2any, sonner |
 | `components/views/files/view/useFileFreshness.tsx` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/views/files/view/useFileImageFullscreen.tsx` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `components/views/files/view/useFileImageLoading.tsx` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/files/view/useFileImageFullscreen.tsx` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/views/files/view/useFileImageFullscreen.test.tsx: the test file is JSX) |
+| `components/views/files/view/useFileImageLoading.tsx` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/views/files/view/useFileImageNavigation.tsx` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/views/files/view/useFileKeybinds.tsx` | reclassified | 0 | yes | b: hooks/useKeybind.ts calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/files/view/useFileKeybinds.tsx` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/views/files/view/useFileKinds.tsx` | reclassified | 0 | yes | b: components/views/files/view/fileViewPaths.ts calls localeCompare, which QuickJS answers differently or NSH's React shim does not run |
 | `components/views/files/view/useFileLanguage.tsx` | reclassified | 0 | yes | b: its graph imports @codemirror/lang-css, @codemirror/lang-html, @codemirror/lang-javascript, @codemirror/lang-json, @codemirror/lang-markdown, @codemirror/lang-python, @codemirror/language, @codemirror/language-data, @codemirror/legacy-modes/mode/shell, @lezer/highlight |
-| `components/views/files/view/useFileLayout.tsx` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `components/views/files/view/useFileMarkdownPreview.tsx` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `components/views/files/view/useFileMobileKeyboard.tsx` | reclassified | 0 |  | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/files/view/useFileLayout.tsx` | reclassified | 0 |  | no test: needs cases from the source |
+| `components/views/files/view/useFileMarkdownPreview.tsx` | reclassified | 0 | yes | no test: needs cases from the source |
+| `components/views/files/view/useFileMobileKeyboard.tsx` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/views/files/view/useFileNavigation.tsx` | reclassified | 0 | yes | b: its graph imports @codemirror/view |
 | `components/views/files/view/useFileOpening.tsx` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
 | `components/views/files/view/useFileOperations.tsx` | reclassified | 0 | yes | b: its graph imports sonner |
@@ -1561,12 +1561,12 @@
 | `components/views/files/view/useFileSaving.tsx` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/views/files/view/useFileScope.tsx` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/views/files/view/useFileSearch.tsx` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/views/files/view/useFileTabs.tsx` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `components/views/files/view/useFileThemes.tsx` | reclassified | 0 | yes | b: contexts/useThemeSystem.ts calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/files/view/useFileTabs.tsx` | reclassified | 0 | yes | b: components/views/files/view/fileViewPaths.ts calls localeCompare, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/files/view/useFileThemes.tsx` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/views/files/view/useFileUploads.tsx` | reclassified | 0 | yes | b: its graph imports @base-ui/react/dialog, @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
-| `components/views/files/view/useTableDelimiter.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useFileDraftAutoSaver.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/usePdfZoom.ts` | reclassified | 0 | yes | b: its graph imports react-dom |
+| `components/views/files/view/useTableDelimiter.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/views/files/view/useTableDelimiter.test.tsx: the test file is JSX) |
+| `hooks/useFileDraftAutoSaver.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/usePdfZoom.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `lib/codemirror/codeFolding.ts` | reclassified | 0 |  | b: its graph imports @codemirror/language, @codemirror/view |
 | `lib/codemirror/editingAids.ts` | reclassified | 0 |  | b: its graph imports @codemirror/autocomplete, @codemirror/language, @codemirror/search, @codemirror/state, @codemirror/view |
 | `lib/codemirror/gitChangeGutter.ts` | reclassified | 0 |  | b: its graph imports @codemirror/state, @codemirror/view, @pierre/diffs |
@@ -1581,7 +1581,7 @@
 | `lib/fileTypeIcons.ts` | reclassified | 0 | yes | its own graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
 | `lib/filesViewShowGitignored.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/app, heic2any |
 | `lib/guests/file-editor-channel.ts` | passed | 4 |  |  |
-| `lib/guests/file-editors.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `lib/guests/file-editors.ts` | passed | 3 | yes |  |
 | `lib/guests/files.ts` | reclassified | 4 | yes | runs the same in QuickJS (4 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `lib/guests/frame-subscriptions.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `lib/guests/generate-results.ts` | passed | 12 |  |  |
@@ -1599,23 +1599,23 @@
 | `lib/guests/status-controls.ts` | passed | 4 |  |  |
 | `lib/guests/storage.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `lib/guests/tracker-connection.ts` | passed | 2 |  |  |
-| `lib/guests/useGuestFrameUrl.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `lib/guests/useGuestTracker.ts` | reclassified | 0 | yes | b: it calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
-| `lib/guests/useHostDevice.ts` | reclassified | 0 | yes | b: it calls React's createElement, which QuickJS answers differently or NSH's React shim does not run |
-| `lib/guests/useHostTypography.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `lib/guests/useGuestFrameUrl.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (lib/guests/useGuestFrameUrl.test.tsx: the test file is JSX) |
+| `lib/guests/useGuestTracker.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (lib/guests/useGuestTracker.test.tsx: the test file is JSX) |
+| `lib/guests/useHostDevice.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `lib/guests/useHostTypography.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `lib/guests/workspace-effects.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/relay/inline-document.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `stores/utils/vscodeRuntime.ts` | reclassified | 3 | yes | runs the same in QuickJS (3 cases), but its runtime graph reaches lib/vscodeBootstrap.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `sync/document-attachments.ts` | passed | 13 |  |  |
-| `components/layout/zoneSurfaceDragContext.ts` | reclassified | 0 |  | b: it calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `components/layout/zoneSurfaceDragContext.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `lib/ghostty/core.ts` | reclassified | 29 | yes | runs the same in QuickJS (29 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `lib/ghostty/fonts.ts` | reclassified | 3 |  | runs the same in QuickJS (3 cases), but it uses what only a browser has (no-DOM type check: TS2584: Cannot find name 'document'. Do you need to change your target library? Try changing the 'lib' compiler option to include 'dom'.) |
 | `lib/ghostty/hiddenBitmap.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `lib/ghostty/keyCodes.ts` | reclassified | 6 |  | runs the same in QuickJS (6 cases), but it uses what only a browser has (no-DOM type check: TS7017: Element implicitly has an 'any' type because type 'typeof globalThis' has no index signature.) |
 | `lib/ghostty/renderer.ts` | reclassified | 7 | yes | runs the same in QuickJS (7 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
-| `lib/ghostty/runtime.ts` | reclassified | 0 | yes | no runnable test: lib/ghostty/core.test.ts: 10 of 13 cases cannot run under the runner: Error: ENOENT: no such file or directory, open '/tmp/shared-ts-iFMQc9/out/vendor/ghostty-vt.wasm' |
+| `lib/ghostty/runtime.ts` | reclassified | 0 | yes | no runnable test: lib/ghostty/core.test.ts: 10 of 13 cases cannot run under the runner: Error: ENOENT: no such file or directory, open '/tmp/shared-ts-PMuo8J/out/vendor/ghostty-vt.wasm' |
 | `lib/ghostty/surface.ts` | reclassified | 22 | yes | runs the same in QuickJS (22 cases), but it uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'FontFace'.) |
-| `lib/server-offline.ts` | failed | 0 | yes | lib/server-offline.test.ts: QuickJS: 3 of 3 cases differ; isServerOffline > a server on this machine is reachable without a network: failed: AssertionError: expected true to be false |
+| `lib/server-offline.ts` | failed | 0 | yes | lib/server-offline.test.ts: QuickJS: 1 of 3 cases differ; isServerOffline > a loopback address that leads elsewhere is offline too: failed: AssertionError: expected false to be true |
 | `lib/terminalApi.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/core |
 | `lib/terminalFocus.ts` | reclassified | 1 |  | runs the same in QuickJS (1 cases), but it uses what only a browser has (no-DOM type check: TS2693: 'Element' only refers to a type, but is being used as a value here.) |
 | `lib/terminalPreview.ts` | reclassified | 24 | yes | runs the same in QuickJS (24 cases), but it uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
@@ -1643,8 +1643,8 @@
 | `components/session/spaces/spaceModelKeys.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/session/spaces/spaceNetwork.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/session/todoSendExecution.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/session/useExistingRepositorySummary.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `components/session/useHighlightAlignment.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/session/useExistingRepositorySummary.ts` | reclassified | 7 | yes | runs the same in QuickJS (7 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
+| `components/session/useHighlightAlignment.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/session/useReviewFlowStart.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/session/useScheduledTaskTargets.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/session/useSessionAiRenameAction.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
@@ -1654,10 +1654,10 @@
 | `components/views/archive/useArchiveConversationSearch.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/views/archive/useArchiveProjects.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/views/archive/useWorktreeArchiveActions.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/dialog, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useFileSystemAccess.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useFileSystemAccess.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useNestedSessionDiscovery.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useProjectHasSetup.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useSmallModelAvailability.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useSmallModelAvailability.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useWorktreeTopologyEvents.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/worktreeTopologyRevalidation.ts` | reclassified | 15 |  | runs the same in QuickJS (15 cases), but it uses what only a browser has (no-DOM type check: TS2584: Cannot find name 'document'. Do you need to change your target library? Try changing the 'lib' compiler option to include 'dom'.) |
 | `lib/agentMemoryApi.ts` | reclassified | 0 | yes | no runnable test: stores/useAgentMemoryStore.test.ts: load-error: Unsupported: unsupported in the shared-ts runner: mock.module |
@@ -1695,31 +1695,31 @@
 | `sync/extension-session-links.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `sync/lead-avatar-picks.ts` | reclassified | 2 | yes | runs the same in QuickJS (2 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `sync/session-record-intern.ts` | passed | 5 |  |  |
-| `components/browser/AnnotationDictation.tsx` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react-dom, react/jsx-dev-runtime |
-| `components/browser/previewPlaceHints.ts` | reclassified | 0 | yes | b: lib/i18n/useI18n.ts calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `components/browser/AnnotationDictation.tsx` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime |
+| `components/browser/previewPlaceHints.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/browser/useAgentInputMark.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/browser/useAnnotationAttach.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/browser/useAnnotationVoice.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/browser/useAnnotationVoiceRun.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react-dom, react/jsx-dev-runtime, sonner |
+| `components/browser/useAnnotationVoiceRun.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/browser/useBrowserOpenTabRequests.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/browser/useFrameAnnotation.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/browser/usePageDrawn.ts` | reclassified | 0 |  | b: components/browser/useWebviewFocusGuard.ts calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `components/browser/useSteadyStage.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `components/browser/useWebviewFocusGuard.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `components/browser/useWebviewNavigation.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useBrowserAuthRequests.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useBrowserTabReferrer.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/browser/usePageDrawn.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/browser/usePageDrawn.test.tsx: the test file is JSX) |
+| `components/browser/useSteadyStage.ts` | reclassified | 4 | yes | runs the same in QuickJS (4 cases), but it uses what only a browser has (no-DOM type check: TS7017: Element implicitly has an 'any' type because type 'typeof globalThis' has no index signature.) |
+| `components/browser/useWebviewFocusGuard.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/browser/useWebviewFocusGuard.test.tsx: the test file is JSX) |
+| `components/browser/useWebviewNavigation.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/browser/useWebviewNavigation.test.tsx: the test file is JSX) |
+| `hooks/useBrowserAuthRequests.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useBrowserTabReferrer.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (hooks/useBrowserTabReferrer.test.tsx: the test file is JSX) |
 | `hooks/useDevServerWait.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/core |
 | `lib/browser/annotationScreenshot.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `lib/browser/annotationScreenshotStore.ts` | reclassified | 2 | yes | runs the same in QuickJS (2 cases), but it uses what only a browser has (no-DOM type check: TS7017: Element implicitly has an 'any' type because type 'typeof globalThis' has no index signature.) |
 | `lib/browser/annotationSession.ts` | reclassified | 8 |  | runs the same in QuickJS (8 cases), but its runtime graph reaches lib/browser/annotationScreenshot.ts, which uses what only a browser has (no-DOM type check: TS2552: Cannot find name 'Image'. Did you mean 'image'?) |
-| `lib/browser/announcedServers.ts` | reclassified | 0 |  | b: it calls React's useSyncExternalStore, which QuickJS answers differently or NSH's React shim does not run |
+| `lib/browser/announcedServers.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `lib/browser/controlClient.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/browser/controlEvents.ts` | passed | 4 |  |  |
 | `lib/browser/devServerWait.ts` | passed | 122 |  |  |
 | `lib/browser/devServers.ts` | reclassified | 22 | yes | runs the same in QuickJS (22 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `lib/browser/devTunnel.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/core |
-| `lib/browser/hiddenDevServers.ts` | reclassified | 0 | yes | b: it calls React's useSyncExternalStore, which QuickJS answers differently or NSH's React shim does not run |
+| `lib/browser/hiddenDevServers.ts` | reclassified | 1 | yes | runs the same in QuickJS (1 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `lib/browser/history.ts` | passed | 14 |  |  |
 | `lib/browser/hostCapability.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `lib/browser/mobileDevTunnel.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/core |
@@ -1728,7 +1728,7 @@
 | `lib/browser/preferredClient.ts` | reclassified | 13 | yes | runs the same in QuickJS (13 cases), but it uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `lib/browser/previewFrameHost.ts` | reclassified | 6 |  | runs the same in QuickJS (6 cases), but it uses what only a browser has (no-DOM type check: TS2812: Property 'contentWindow' does not exist on type 'HTMLIFrameElement'. Try changing the 'lib' compiler option to include 'dom'.) |
 | `lib/browser/uploads.ts` | reclassified | 0 | yes | no test: needs cases from the source |
-| `lib/shortcuts/bindings.ts` | reclassified | 28 | yes | runs the same in QuickJS (28 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
+| `lib/shortcuts/bindings.ts` | failed | 0 | yes | lib/shortcuts/bindings.test.ts: QuickJS: 2 of 28 cases differ; shortcut sequences > normalizes, parses, and formats up to two chords: failed: AssertionError: expected "⌘ + S, P" to be "Ctrl + S, P" |
 | `lib/shortcuts/config.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `lib/shortcuts/schema.ts` | reclassified | 19 | yes | runs the same in QuickJS (19 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `stores/useBrowserFaviconStore.ts` | reclassified | 0 | yes | no test: needs cases from the source |
@@ -1742,7 +1742,7 @@
 | `components/views/usage/usageStatsStore.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useActivityTokens.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useOpenCodeProjectID.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useUsageHistoryOnOpen.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useUsageHistoryOnOpen.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `lib/opencode/session-stats.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/overview/overviewModel.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/quota/extensionProviders.ts` | reclassified | 0 | yes | no runnable test: stores/useQuotaStore.extensionProviders.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
@@ -1753,7 +1753,7 @@
 | `components/search/conversationContextItems.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @base-ui/react/tooltip, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/search/conversationResultContext.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/search/searchScopes.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/search/searchComponents.test.tsx: the test file is JSX) |
-| `components/search/searchStatusText.ts` | reclassified | 0 | yes | b: lib/i18n/useI18n.ts calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `components/search/searchStatusText.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/search/searchComponents.test.tsx: the test file is JSX) |
 | `lib/paletteCommands.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/search/conversationSearch.ts` | passed | 8 |  |  |
 | `lib/search/fuzzySearch.ts` | passed | 12 |  |  |
@@ -1761,12 +1761,12 @@
 | `apps/deepLinkNavigation.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `apps/deepLinks.ts` | reclassified | 9 | yes | runs the same in QuickJS (9 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `apps/initializeSharedPreferences.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `apps/ipadSidebarResize.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `apps/ipadSidebarResize.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `apps/miniChatConfig.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `apps/mobileAccountMachines.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @capacitor/core |
 | `apps/mobileAppContext.tsx` | reclassified | 0 |  | b: its graph imports react/jsx-dev-runtime |
 | `apps/mobileClientTokenRedeem.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @capacitor/core |
-| `apps/mobileConnectionDebug.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `apps/mobileConnectionDebug.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `apps/mobileConnectionRequests.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @capacitor/core |
 | `apps/mobileConnections.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `apps/mobileHubMachine.ts` | passed | 3 | yes |  |
@@ -1775,7 +1775,7 @@
 | `apps/mobilePushIdentity.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `apps/mobilePushSealKey.ts` | reclassified | 0 |  | b: its graph imports @capacitor/core |
 | `apps/mobilePushTokens.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `apps/mobileQrScan.ts` | failed | 0 | yes | apps/mobileQrScan.test.ts: QuickJS: 3 of 9 cases differ; parseConnectionPayload > parses a v2 pairing link with direct + relay candidates: failed: Error: The "base64url" encoding is not supported |
+| `apps/mobileQrScan.ts` | reclassified | 9 | yes | runs the same in QuickJS (9 cases), but it uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `apps/mobileRelayFetch.ts` | passed | 5 |  |  |
 | `apps/mobileRequestHeaders.ts` | reclassified | 0 |  | no runnable test: apps/mobileConnections.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, node:http, react/jsx-dev-runtime, sonner |
 | `apps/mobileSecureStorage.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage |
@@ -1787,9 +1787,9 @@
 | `apps/mobileWidgetSnapshot.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `apps/notificationInstanceSwitch.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `apps/runtimeEndpointReset.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `apps/useAppFontEffects.ts` | reclassified | 0 | yes | b: it calls React's useLayoutEffect, which QuickJS answers differently or NSH's React shim does not run |
-| `apps/useEdgeSwipe.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `apps/useFontsReady.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `apps/useAppFontEffects.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/chat/message/parts/useHtmlRenderTheme.test.tsx: the test file is JSX) |
+| `apps/useEdgeSwipe.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (apps/useEdgeSwipe.test.tsx: the test file is JSX) |
+| `apps/useFontsReady.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `apps/useMobileChangesReview.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, @pierre/diffs, heic2any, react/jsx-dev-runtime, sonner |
 | `apps/useMobileDeepLinkHandlers.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `apps/useNativePushRegistration.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
@@ -1803,39 +1803,39 @@
 | `components/connection/connectionRecovery.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/chat/FormsInChat.test.tsx: the test file is JSX) |
 | `components/connection/watchConnectionRecovery.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/keyboard, @capacitor/push-notifications, @capacitor/status-bar, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/desktop/desktopSshConnection.ts` | reclassified | 0 | yes | no test: needs cases from the source |
-| `components/desktop/desktopWindowOpens.ts` | reclassified | 0 |  | b: it calls React's useSyncExternalStore, which QuickJS answers differently or NSH's React shim does not run |
-| `components/desktop/useHostMachines.ts` | reclassified | 0 | yes | b: hooks/useMachineList.ts calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `components/desktop/useOpenRemoteInstancesSettings.ts` | reclassified | 0 | yes | b: it calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `components/desktop/desktopWindowOpens.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `components/desktop/useHostMachines.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `components/desktop/useOpenRemoteInstancesSettings.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/layout/useMachineHubProject.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/layout/useVSCodeInitialSession.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/layout/useVSCodeSidebarResize.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/layout/useVSCodeSidebarResize.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/layout/useVSCodeSidebarResize.test.tsx: the test file is JSX) |
 | `components/providers/ThemeProvider.tsx` | reclassified | 0 | yes | b: its graph imports react/jsx-dev-runtime |
 | `components/update/openCodeCompatibilityCheck.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/update/OpenCodeCompatibilityGate.test.tsx: the test file is JSX) |
 | `components/update/openCodeUpgrade.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/update/releaseNotes.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime |
 | `contexts/RuntimeAPIProvider.tsx` | reclassified | 0 | yes | b: its graph imports react/jsx-dev-runtime |
 | `contexts/ThemeSystemContext.tsx` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `contexts/content-cache-owner.ts` | failed | 0 | yes | contexts/content-cache-owner.test.ts: QuickJS: 1 of 7 cases differ; content cache owner > runtime endpoint changes clear cache but keep serving reads: failed: AssertionError: expected "value-1" to be "value-2" |
+| `contexts/content-cache-owner.ts` | reclassified | 7 | yes | runs the same in QuickJS (7 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `contexts/customThemeCache.ts` | passed | 4 | yes |  |
 | `contexts/theme-storage.ts` | reclassified | 29 | yes | runs the same in QuickJS (29 cases), but it uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'localStorage'.) |
-| `hooks/useAccountBrowserStep.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useAccountLoginError.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useAccountBrowserStep.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (hooks/useAccountBrowserStep.test.tsx: the test file is JSX) |
+| `hooks/useAccountLoginError.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `hooks/useAccountPageNotices.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useAccountStoreConnection.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useAgentMemorySync.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useBrowserProviderSync.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useChatViewReveal.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useChatWidthAttribute.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useChatViewReveal.ts` | reclassified | 3 | yes | runs the same in QuickJS (3 cases), but its runtime graph reaches lib/contextWindow/role.ts, which uses what only a browser has (no-DOM type check: TS7017: Element implicitly has an 'any' type because type 'typeof globalThis' has no index signature.) |
+| `hooks/useChatWidthAttribute.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useComposerAbortEscape.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useDesktopWorkflowRunClicks.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useDeviceRequestNotices.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useEnterprisePolicySync.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useFieldRecordingEngine.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react-dom, react/jsx-dev-runtime, sonner |
+| `hooks/useEnterprisePolicySync.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useFieldRecordingEngine.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useGlobalSessionsPolling.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useGuestCatalogSync.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useGuestMarksSync.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useHasNativeSessionBanners.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useHostSwitcherRechecks.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useHostSwitcherRechecks.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useKeepScreenAwake.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useKeyboardShortcuts.ts` | reclassified | 0 | yes | its own graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
 | `hooks/useMergedWorktreeCleanup.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
@@ -1852,19 +1852,19 @@
 | `hooks/usePwaManifestSync.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useQueuedMessageAutoSend.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useQuotaProviderSync.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useRootScrollLock.ts` | reclassified | 0 |  | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useRootScrollLock.ts` | reclassified | 4 |  | runs the same in QuickJS (4 cases), but it uses what only a browser has (no-DOM type check: TS2584: Cannot find name 'document'. Do you need to change your target library? Try changing the 'lib' compiler option to include 'dom'.) |
 | `hooks/useRouter.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useRoutingSync.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useSetAsideSettingsFilesToast.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, @capacitor/app, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useSettingsFileSync.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useSettingsKeyboardShortcuts.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useSettingsKeyboardShortcuts.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (hooks/useKeyboardShortcuts.test.tsx: the test file is JSX) |
 | `hooks/useSourceControlProviderSync.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useTerminalSessionKeepalive.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useTerminalSessionKeepalive.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (hooks/useTerminalSessionKeepalive.test.tsx: the test file is JSX) |
 | `hooks/useTrackerProviderSync.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useUpdatePolling.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useUpdatePolling.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useVSCodeTrustReview.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useWelcomeAccountLinks.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useWindowControlsOverlayLayout.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useWindowControlsOverlayLayout.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useWindowTitle.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/account/accountLinkStore.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `lib/account/browserKeys.ts` | failed | 0 |  | lib/account/browserKeys.test.ts: QuickJS: 1 of 4 cases differ; browser keys > keep their private halves inside the browser: value 3 of 6 differs (Bun rejected "InvalidAccessError: key is not extractable", QuickJS rejected "Error: Userdata of quickjs_jit_stdlib::exceptions::ExceptionPrimordial) |
@@ -1876,19 +1876,19 @@
 | `lib/appearanceAutoSave.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/app, heic2any |
 | `lib/debug.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/desktop-auto-update.ts` | reclassified | 0 | yes | no test: needs cases from the source |
-| `lib/desktop.ts` | failed | 0 | yes | lib/desktop.test.ts: QuickJS: 5 of 14 cases differ; desktop local origin > counts the desktop's own server as local: failed: AssertionError: expected false to be true |
-| `lib/desktopCurrentHost.ts` | failed | 0 | yes | lib/desktopCurrentHost.test.ts: QuickJS: 3 of 6 cases differ; The instance the desktop window is on > names an unsaved address on the packaged page by that address: failed: AssertionError: expected {"id":"custom","label":"Instance","url":""} to equal {"id":"custom","label":"http://127.0.0.1:3000/","url":"http://127.0.0.1:3000/"} |
+| `lib/desktop.ts` | failed | 0 | yes | lib/desktop.test.ts: QuickJS: 1 of 14 cases differ; opening a session in its owning host window > leaves a session of this window instance to the window: failed: AssertionError: expected true to be false |
+| `lib/desktopCurrentHost.ts` | reclassified | 6 | yes | runs the same in QuickJS (6 cases), but it uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `lib/desktopHostActions.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/desktopHostStatus.ts` | reclassified | 0 | yes | no runnable test: lib/desktopHostStatus.test.ts: load-error: Unsupported: unsupported in the shared-ts runner: mock.module |
 | `lib/desktopHostWake.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `lib/desktopHosts.ts` | failed | 0 | yes | lib/desktopCurrentHost.test.ts: QuickJS: 3 of 6 cases differ; The instance the desktop window is on > names an unsaved address on the packaged page by that address: failed: AssertionError: expected {"id":"custom","label":"Instance","url":""} to equal {"id":"custom","label":"http://127.0.0.1:3000/","url":"http://127.0.0.1:3000/"} |
+| `lib/desktopHosts.ts` | reclassified | 6 | yes | runs the same in QuickJS (6 cases), but it uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'navigator'.) |
 | `lib/desktopInstallLinks.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `lib/desktopNative.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `lib/desktopRelayRestore.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/desktopRuntime.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `lib/desktopSafeStart.ts` | reclassified | 4 | yes | runs the same in QuickJS (4 cases), but it uses what only a browser has (no-DOM type check: TS7017: Element implicitly has an 'any' type because type 'typeof globalThis' has no index signature.) |
 | `lib/desktopServerService.ts` | reclassified | 0 | yes | no test: needs cases from the source |
-| `lib/desktopSsh.ts` | failed | 0 | yes | lib/desktopSsh.test.ts: QuickJS: 4 of 6 cases differ; opening a project in an editor over SSH > applies only to a window on an SSH-forwarded instance: failed: AssertionError: expected false to be true |
+| `lib/desktopSsh.ts` | failed | 0 | yes | lib/desktopSsh.test.ts: QuickJS: 1 of 6 cases differ; opening a project in an editor over SSH > applies only to a window on an SSH-forwarded instance: failed: AssertionError: expected false to be true |
 | `lib/diagnostics/capture.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/diagnostics/export.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/diagnostics/timeline.ts` | passed | 8 |  |  |
@@ -1911,7 +1911,7 @@
 | `lib/nativeSharedFiles.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, @capacitor/core, react/jsx-dev-runtime, sonner |
 | `lib/nativeShortcutRequests.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/core |
 | `lib/openCodeProxyNotice.ts` | reclassified | 0 | yes | b: its graph imports sonner |
-| `lib/openInApps.ts` | failed | 0 |  | lib/desktopSsh.test.ts: QuickJS: 4 of 6 cases differ; opening a project in an editor over SSH > applies only to a window on an SSH-forwarded instance: failed: AssertionError: expected false to be true |
+| `lib/openInApps.ts` | failed | 0 |  | lib/desktopSsh.test.ts: QuickJS: 1 of 6 cases differ; opening a project in an editor over SSH > applies only to a window on an SSH-forwarded instance: failed: AssertionError: expected false to be true |
 | `lib/penDragRelay.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/views/git/GitSidebarColumn.test.tsx: the test file is JSX) |
 | `lib/router/notificationNavigation.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (hooks/useRouter.test.tsx: the test file is JSX) |
 | `lib/serverAvailability.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/keyboard, @capacitor/push-notifications, @capacitor/status-bar, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
@@ -1919,7 +1919,7 @@
 | `lib/theme/cssGenerator.ts` | reclassified | 26 | yes | runs the same in QuickJS (26 cases), but it uses what only a browser has (no-DOM type check: TS2584: Cannot find name 'document'. Do you need to change your target library? Try changing the 'lib' compiler option to include 'dom'.) |
 | `lib/theme/themeBackground.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `lib/theme/themeLook.ts` | reclassified | 6 |  | runs the same in QuickJS (6 cases), but it uses what only a browser has (no-DOM type check: TS2584: Cannot find name 'document'. Do you need to change your target library? Try changing the 'lib' compiler option to include 'dom'.) |
-| `lib/timing/useScrollToLineTarget.ts` | reclassified | 0 |  | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `lib/timing/useScrollToLineTarget.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `lib/timing/withDeadline.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `lib/viewedNodePlan.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `lib/vscodeBootstrap.ts` | reclassified | 5 |  | runs the same in QuickJS (5 cases), but it uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
@@ -1934,12 +1934,12 @@
 | `components/layout/zoneSync.ts` | reclassified | 0 | yes | no runnable test: components/layout/zoneSync.test.ts: graph: imports happy-dom |
 | `components/machine-work/machineWorkDialogState.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/layout/HeaderSessionActionsMenuItems.test.tsx: the test file is JSX) |
 | `components/onboarding/desktopRecoveryConfig.ts` | reclassified | 17 | yes | runs the same in QuickJS (17 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
-| `components/references/labelWrites.ts` | reclassified | 0 |  | b: it calls React's useSyncExternalStore, which QuickJS answers differently or NSH's React shim does not run |
-| `components/references/referenceCache.ts` | reclassified | 0 | yes | b: it calls React's useSyncExternalStore, which QuickJS answers differently or NSH's React shim does not run |
+| `components/references/labelWrites.ts` | reclassified | 0 |  | no runnable test: components/references/labelWrites.test.ts: graph: imports happy-dom |
+| `components/references/referenceCache.ts` | passed | 30 | yes |  |
 | `components/references/trackerReplyDrafts.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/references/ReferencePreview.trackerReply.test.tsx: the test file is JSX) |
-| `components/references/usePreviewReturnScroll.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/references/usePreviewReturnScroll.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/references/usePreviewReturnScroll.test.tsx: the test file is JSX) |
 | `components/sourceBoard/boardRepository.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/sourceBoard/changeRequestWrites.ts` | reclassified | 0 |  | b: it calls React's useSyncExternalStore, which QuickJS answers differently or NSH's React shim does not run |
+| `components/sourceBoard/changeRequestWrites.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/sourceBoard/mutationKey.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/sourceBoard/openTrackerItem.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/sourceBoard/pullAttachments.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
@@ -1949,18 +1949,18 @@
 | `components/sourceBoard/updateItemText.ts` | passed | 3 |  |  |
 | `components/sourceBoard/useBoardRevalidation.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/sourceBoard/useOutsideRepository.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/views/branchDiffScope.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/views/branchDiffScope.ts` | passed | 26 |  |  |
 | `components/views/planSendPrompt.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/views/stickyScrollbarBinding.ts` | reclassified | 0 |  | no runnable test: components/views/stickyScrollbarBinding.test.ts: graph: imports happy-dom |
-| `components/views/useDiffToolbarFit.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `components/views/useFilePreviewScrollPosition.ts` | reclassified | 0 | yes | b: its graph imports @pierre/diffs, react-dom |
+| `components/views/useDiffToolbarFit.ts` | reclassified | 0 |  | no runnable test: components/views/git/gitPanelHeaderFit.test.ts: graph: imports happy-dom |
+| `components/views/useFilePreviewScrollPosition.ts` | reclassified | 0 | yes | b: its graph imports @pierre/diffs |
 | `components/views/useFileViewVirtualizer.ts` | reclassified | 0 |  | b: its graph imports @pierre/diffs |
 | `components/views/useLastTurnDiff.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useDesktopTrackerItemClicks.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useIssueAssigneeCandidates.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useKeptProjectProgress.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useSendProjectChoices.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useSessionMovePlan.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useDesktopTrackerItemClicks.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useIssueAssigneeCandidates.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useKeptProjectProgress.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useSendProjectChoices.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useSessionMovePlan.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useTrackerItemRequestAnswers.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/codemirror/documentSymbols.ts` | reclassified | 0 |  | b: its graph imports @codemirror/language |
 | `lib/integrations-catalog/vendor-logos.ts` | reclassified | 0 |  | no test: needs cases from the source |
@@ -1974,31 +1974,31 @@
 | `stores/useSourceBoardStore.ts` | reclassified | 6 | yes | runs the same in QuickJS (6 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `components/comments/codeSelectionComments.ts` | reclassified | 0 | yes | b: its graph imports @codemirror/view |
 | `components/comments/index.ts` | reclassified | 0 | yes | its own graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
-| `components/comments/useCommentEnterSubmit.ts` | reclassified | 0 | yes | b: lib/hardwareKeyboard.ts calls React's useSyncExternalStore, which QuickJS answers differently or NSH's React shim does not run |
+| `components/comments/useCommentEnterSubmit.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/comments/useCommentImagePaste.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/comments/useInlineCommentController.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/comments/useLineNumberDragSelection.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/comments/useLineNumberDragSelection.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/comments/useLineNumberDragSelection.test.tsx: the test file is JSX) |
 | `components/comments/useOpenCommentSource.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, @pierre/diffs, heic2any, react/jsx-dev-runtime, sonner |
-| `components/emoji/useEmojiPicker.tsx` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react-dom, react/jsx-dev-runtime |
-| `components/inline-picker/useTextareaInlinePicker.tsx` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react-dom, react/jsx-dev-runtime |
-| `components/layout/LazyPluginPane.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react-dom, react/jsx-dev-runtime, sonner |
+| `components/emoji/useEmojiPicker.tsx` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime |
+| `components/inline-picker/useTextareaInlinePicker.tsx` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime |
+| `components/layout/LazyPluginPane.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/layout/ProjectActionsScope.tsx` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/layout/ZoneFitArbiter.tsx` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/layout/contextPanelHeaderSlotContext.ts` | reclassified | 0 |  | b: it calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `components/layout/contextPanelHeaderSlotContext.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/layout/guestPaneVisibility.ts` | reclassified | 2 |  | runs the same in QuickJS (2 cases), but it uses what only a browser has (no-DOM type check: TS7017: Element implicitly has an 'any' type because type 'typeof globalThis' has no index signature.) |
-| `components/layout/projectActionsRunnerContext.ts` | reclassified | 0 |  | b: it calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `components/layout/projectActionsRunnerContext.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/layout/ProjectActionsDialog.test.tsx: the test file is JSX) |
 | `components/layout/rawMessagePreview.ts` | reclassified | 0 |  | b: it calls toLocaleString, which QuickJS answers differently or NSH's React shim does not run |
 | `components/layout/rightSlot.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/layout/PluginPane.openSurface.test.tsx: the test file is JSX) |
-| `components/layout/useClosingZoneTab.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/layout/useClosingZoneTab.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `components/layout/useContextPanelDetach.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/layout/useContextZoneCloseAction.ts` | reclassified | 0 | yes | b: lib/i18n/useI18n.ts calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `components/layout/useContextZoneCloseAction.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/layout/useProjectActionsRunner.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `components/layout/useSidebarPeek.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/layout/useSidebarPeek.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/layout/useSidebarPeek.test.tsx: the test file is JSX) |
 | `components/layout/zoneDrag.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/layout/zoneFitWatch.ts` | reclassified | 8 | yes | runs the same in QuickJS (8 cases), but its runtime graph reaches lib/contextWindow/role.ts, which uses what only a browser has (no-DOM type check: TS7017: Element implicitly has an 'any' type because type 'typeof globalThis' has no index signature.) |
 | `components/layout/zoneHosts.ts` | reclassified | 0 |  | no runnable test: components/layout/__tests__/contextPanelTerminalTarget.test.ts: graph: bundle failed: BuildMessage: "key" prop after a {...spread} is deprecated in JSX. Falling back to classic runtime.; Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
-| `components/layout/zoneInteractiveContext.ts` | reclassified | 0 |  | b: it calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
-| `components/model-picker/useModelPickerSectionRail.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `components/layout/zoneInteractiveContext.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `components/model-picker/useModelPickerSectionRail.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/references/liveReferences.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/references/liveReferences.test.tsx: the test file is JSX) |
 | `components/references/projectUploads.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/references/referenceLinks.ts` | reclassified | 0 | yes | no test: needs cases from the source |
@@ -2007,23 +2007,23 @@
 | `components/references/useReferenceBrowser.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/references/useRepositoryFilterMemory.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `components/ui/index.ts` | reclassified | 0 | yes | b: its graph imports sonner |
-| `components/ui/menu-disabled-reason.ts` | reclassified | 0 |  | b: it calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
-| `components/ui/menu-window-dismiss.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `components/ui/menu-disabled-reason.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `components/ui/menu-window-dismiss.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/ui/menu-window-dismiss.test.tsx: the test file is JSX) |
 | `components/ui/tab-strip-wheel.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `components/ui/useCalendarPreferences.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime |
 | `contexts/DiffWorkerProvider.tsx` | reclassified | 0 | yes | b: its graph imports @pierre/diffs, @pierre/diffs/worker, @pierre/diffs/worker/worker.js?worker&url, @pierre/highlights, react/jsx-dev-runtime |
 | `contexts/runtimeAPIContext.ts` | reclassified | 0 |  | no runnable test: components/chat/MarkdownRendererImpl.test.ts: graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
 | `contexts/runtimeAPIRegistry.ts` | passed | 20 |  |  |
-| `contexts/useThemeSystem.ts` | reclassified | 0 |  | b: it calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `contexts/useThemeSystem.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (contexts/theme-import.test.tsx: the test file is JSX) |
 | `hooks/keyboard-shortcut-dom.ts` | reclassified | 0 |  | no runnable test: hooks/keyboard-shortcut-dom.test.ts: graph: imports happy-dom |
 | `hooks/useAccountMachineConnect.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useAccountMachines.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useAccountOnOpen.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useAgentColors.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useAgentStatusLabel.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime |
-| `hooks/useBlobImageUrl.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useBlobImageUrl.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `hooks/useBranchComparisonBase.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useBranchPullRequestRequest.ts` | reclassified | 0 | yes | b: it calls React's useId, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useBranchPullRequestRequest.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useCallableModelProviders.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useChatsRoot.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useComposerAddress.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
@@ -2031,68 +2031,68 @@
 | `hooks/useContextWindowLimits.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useContextWindowOwner.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useContextWindowPanel.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useDebouncedValue.ts` | reclassified | 0 |  | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useDesktopRemoteHostActive.ts` | reclassified | 0 | yes | b: it calls React's useSyncExternalStore, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useDebouncedValue.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `hooks/useDesktopRemoteHostActive.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useDesktopWindowControlsLayout.ts` | reclassified | 0 | yes | no test: needs cases from the source |
-| `hooks/useDurationTicker.ts` | reclassified | 0 | yes | b: it calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useDurationTicker.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (hooks/useDurationTicker.test.tsx: the test file is JSX) |
 | `hooks/useEffectiveDirectory.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useFireworks.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useFireworks.ts` | reclassified | 0 | yes | b: lib/easter-eggs/calendar.ts calls Intl beyond the host's constructors, which QuickJS answers differently or NSH's React shim does not run |
 | `hooks/useFontPreferences.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useGitComparison.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, @pierre/diffs, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useGrowingList.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useGuestInstallLinks.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useGrowingList.ts` | reclassified | 0 |  | no test: needs cases from the source |
+| `hooks/useGuestInstallLinks.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useGuestSurfaces.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useGuestUpdateNotice.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useIdleDesktopUpdate.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useInstallLinks.ts` | reclassified | 0 | yes | b: hooks/useGuestInstallLinks.ts calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useIdleDesktopUpdate.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useInstallLinks.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useIntegrationCatalogPrefetch.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useIsContributorWorktree.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useKeybind.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useKnowledgeDraft.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useLatestRef.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useKeybind.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useKnowledgeDraft.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useLatestRef.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `hooks/useLayoutAnimationMs.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useLimitFailoverNotices.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useListScrollMemory.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useListScrollMemory.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (hooks/useListScrollMemory.test.tsx: the test file is JSX) |
 | `hooks/useMachineBranch.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useMachineCheckoutNavigation.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useMachineList.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useMachineList.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useMachines.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useMenuActions.ts` | reclassified | 0 | yes | its own graph: bundle failed: Could not resolve: "../assets/icons/file-types/sprite.svg?url" |
-| `hooks/useMessageSearch.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useMessageSearch.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (hooks/useMessageSearch.test.tsx: the test file is JSX) |
 | `hooks/useMessageTTS.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useModelLists.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useNestedGitDirectory.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useOnDemandComponent.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useOnDemandComponent.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (hooks/useOnDemandComponent.test.tsx: the test file is JSX) |
 | `hooks/useOpenCodeReadiness.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useOpenUntilSettled.ts` | reclassified | 0 | yes | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/usePageColors.ts` | reclassified | 0 | yes | b: it calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useOpenUntilSettled.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (hooks/useOpenUntilSettled.test.tsx: the test file is JSX) |
+| `hooks/usePageColors.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/usePaletteShortcuts.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/usePinWidthThroughLayoutAnimation.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useProjectContextOwner.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useProjectRepositories.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useProviderLogo.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useProviderLogo.ts` | reclassified | 25 | yes | runs the same in QuickJS (25 cases), but it uses what only a browser has (no-DOM type check: TS2552: Cannot find name 'Image'. Did you mean 'image'?) |
 | `hooks/useProviderModelVisibility.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/app, heic2any |
 | `hooks/usePullRequestComparison.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useQrDataUrl.ts` | reclassified | 0 |  | b: its graph imports qrcode |
 | `hooks/useRelayLimitToast.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
 | `hooks/useRequestedCommitComparison.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
 | `hooks/useReviewScopeCommentJump.ts` | reclassified | 0 | yes | b: its graph imports @pierre/diffs, react/jsx-dev-runtime |
-| `hooks/useRowTooltip.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useRuntimeAPIs.ts` | reclassified | 0 | yes | b: it calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useSayTTS.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useRowTooltip.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useRuntimeAPIs.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useSayTTS.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `hooks/useServerTTS.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useSessionAutoCleanup.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useSessionGoal.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useSessionStatusBootstrap.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `hooks/useSettingsDirectory.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useSettingsRuntimeContext.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useShownSteerWait.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useTakenCommentLocation.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useThemeInstallLinks.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
-| `hooks/useTrackerReferenceFilter.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useShownSteerWait.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useTakenCommentLocation.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useThemeInstallLinks.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `hooks/useTrackerReferenceFilter.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/references/ReferenceBrowser.trackerFilters.test.tsx: the test file is JSX) |
 | `hooks/useTraySync.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `hooks/useWebNotificationStream.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `hooks/useWindowPointerRelease.ts` | reclassified | 0 |  | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `hooks/useWindowPointerRelease.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `hooks/useWorktreeBootstrapPending.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
 | `lib/account/accountKeysPrompt.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/account/machines.ts` | passed | 3 |  |  |
@@ -2114,7 +2114,7 @@
 | `lib/chatDirectories.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/chatDraftPersistence.ts` | reclassified | 12 | yes | runs the same in QuickJS (12 cases), but its runtime graph reaches sync/performance-diagnostics.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `lib/chatQuoteAnchor.ts` | reclassified | 0 |  | b: its graph imports streamdown |
-| `lib/chunkLoadRecovery.ts` | reclassified | 0 | yes | b: it calls React's createElement, which QuickJS answers differently or NSH's React shim does not run |
+| `lib/chunkLoadRecovery.ts` | reclassified | 0 | yes | no runnable test: lib/chunkLoadRecovery.test.ts: graph: imports happy-dom |
 | `lib/clipboard.ts` | reclassified | 7 |  | runs the same in QuickJS (7 cases), but it uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'navigator'.) |
 | `lib/closeTabTarget.ts` | reclassified | 0 | yes | no runnable test: lib/closeTabTarget.test.ts: graph: imports happy-dom |
 | `lib/codemirror/codeHighlight.ts` | reclassified | 0 | yes | b: its graph imports @codemirror/state, @codemirror/view, @pierre/highlights |
@@ -2124,8 +2124,8 @@
 | `lib/codemirror/searchPanelSpace.ts` | reclassified | 0 |  | b: its graph imports @codemirror/search, @codemirror/state, @codemirror/view |
 | `lib/columnWidthMemory.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `lib/commentLocation.ts` | reclassified | 10 | yes | runs the same in QuickJS (10 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
-| `lib/connectLinkHeadersConfirm.ts` | failed | 0 | yes | lib/connectLinkHeadersConfirm.test.ts: QuickJS: 1 of 5 cases differ; a link refused for its headers names the rule it broke: failed: Error: The "base64url" encoding is not supported |
-| `lib/connectionPayload.ts` | failed | 0 |  | apps/mobileQrScan.test.ts: QuickJS: 3 of 9 cases differ; parseConnectionPayload > parses a v2 pairing link with direct + relay candidates: failed: Error: The "base64url" encoding is not supported |
+| `lib/connectLinkHeadersConfirm.ts` | passed | 5 | yes |  |
+| `lib/connectionPayload.ts` | passed | 43 |  |  |
 | `lib/contextFileOpenGuard.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime, sonner |
 | `lib/contextWindow/layoutState.ts` | reclassified | 8 | yes | runs the same in QuickJS (8 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `lib/contextWindow/panel.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
@@ -2135,20 +2135,20 @@
 | `lib/contextWindow/store.ts` | reclassified | 0 |  | no runnable test: lib/contextWindow/guest-surface.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, happy-dom, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/controlStreamHeartbeat.ts` | reclassified | 0 | yes | no runnable test: lib/terminalSessionObserver.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, happy-dom, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/customProviderIcons.ts` | reclassified | 0 | yes | no test: needs cases from the source |
-| `lib/customProviderLogos.ts` | reclassified | 0 | yes | b: lib/runtimeObjectUrl.ts calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `lib/customProviderLogos.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `lib/detectDevServer.ts` | reclassified | 7 | yes | runs the same in QuickJS (7 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
-| `lib/device.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `lib/dictation/fieldDictation.ts` | reclassified | 0 |  | b: its graph imports react-dom |
-| `lib/dictation/use-dictation-audio-source.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `lib/device.ts` | reclassified | 11 | yes | runs the same in QuickJS (11 cases), but it uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
+| `lib/dictation/fieldDictation.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/chat/message/TextSelectionMenu.render.test.tsx: the test file is JSX) |
+| `lib/dictation/use-dictation-audio-source.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (lib/dictation/use-dictation-audio-source.test.tsx: the test file is JSX) |
 | `lib/diff/patchFileDiff.ts` | reclassified | 0 |  | b: its graph imports @pierre/diffs |
 | `lib/diff/workerFactory.ts` | reclassified | 0 |  | b: its graph imports @pierre/diffs/worker/worker.js?worker&url |
 | `lib/diffCommentOrigin.ts` | reclassified | 10 | yes | runs the same in QuickJS (10 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `lib/directoryRequests.ts` | reclassified | 2 | yes | runs the same in QuickJS (2 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `lib/directoryShowHidden.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/app, heic2any |
-| `lib/easter-eggs/calendar.ts` | reclassified | 0 |  | b: it calls Intl, which QuickJS answers differently or NSH's React shim does not run (lib/easter-eggs/lines.test.ts › calendar > moving holidays follow their own calendars: Chinese, Hebrew and Islamic dates come from Intl.DateTimeFormat calendars, which NSH's Intl does not have) |
-| `lib/easter-eggs/easterEggCopy.ts` | reclassified | 0 | yes | b: lib/i18n/useI18n.ts calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
-| `lib/easter-eggs/lines.ts` | reclassified | 0 |  | b: it calls Intl, toLocaleString, which QuickJS answers differently or NSH's React shim does not run (lib/easter-eggs/lines.test.ts › lines > only a clear net deletion gets a line, in the right plural: the plural comes from Intl.PluralRules, which NSH's Intl does not have) |
-| `lib/editorCodeMetrics.ts` | reclassified | 0 | yes | b: lib/device.ts calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `lib/easter-eggs/calendar.ts` | reclassified | 0 |  | b: it calls Intl beyond the host's constructors, which QuickJS answers differently or NSH's React shim does not run (lib/easter-eggs/lines.test.ts › calendar > moving holidays follow their own calendars: Chinese, Hebrew and Islamic dates come from Intl.DateTimeFormat calendars, which NSH's Intl does not have) |
+| `lib/easter-eggs/easterEggCopy.ts` | reclassified | 0 | yes | no test: needs cases from the source |
+| `lib/easter-eggs/lines.ts` | reclassified | 0 |  | b: it calls toLocaleString, which QuickJS answers differently or NSH's React shim does not run (lib/easter-eggs/lines.test.ts › lines > only a clear net deletion gets a line, in the right plural: the plural comes from Intl.PluralRules, which NSH's Intl does not have) |
+| `lib/editorCodeMetrics.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `lib/exportSession.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime |
 | `lib/guests/actions.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime |
 | `lib/guests/capabilities.ts` | reclassified | 0 |  | no runnable test: lib/guests/workspace.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
@@ -2178,7 +2178,7 @@
 | `lib/guests/session-action.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/guests/store.ts` | passed | 39 |  |  |
 | `lib/guests/workspace.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `lib/hardwareKeyboard.ts` | reclassified | 0 |  | b: it calls React's useSyncExternalStore, which QuickJS answers differently or NSH's React shim does not run |
+| `lib/hardwareKeyboard.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `lib/i18n/bootstrap.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `lib/i18n/context.tsx` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime |
 | `lib/i18n/index.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime |
@@ -2186,7 +2186,7 @@
 | `lib/i18n/react-context.ts` | reclassified | 0 |  | no runnable test: the linked tests never load it (components/chat/uiBlocks/UiBlock.test.tsx: the test file is JSX) |
 | `lib/i18n/runtime.ts` | reclassified | 39 (+2 excluded) |  | runs the same in QuickJS (39 cases), but it uses what only a browser has (no-DOM type check: TS2812: Property 'closest' does not exist on type 'Element'. Try changing the 'lib' compiler option to include 'dom'.) |
 | `lib/i18n/store.ts` | reclassified | 23 | yes | runs the same in QuickJS (23 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
-| `lib/i18n/useI18n.ts` | reclassified | 0 |  | b: it calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `lib/i18n/useI18n.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `lib/idle-desktop-update.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `lib/integrations-catalog/generate-brand-icons.mjs` | reclassified | 0 |  | b: its graph imports node:fs |
 | `lib/integrations-catalog/generate-vendor-logos.mjs` | reclassified | 0 |  | b: its graph imports node:fs, node:path, sharp |
@@ -2194,7 +2194,7 @@
 | `lib/layoutAnimation.ts` | reclassified | 9 |  | runs the same in QuickJS (9 cases), but it uses what only a browser has (no-DOM type check: TS7017: Element implicitly has an 'any' type because type 'typeof globalThis' has no index signature.) |
 | `lib/leadReturn.ts` | passed | 7 | yes |  |
 | `lib/linkedIssues.ts` | passed | 48 |  |  |
-| `lib/locations/folderPresence.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
+| `lib/locations/folderPresence.ts` | reclassified | 2 | yes | runs the same in QuickJS (2 cases), but it uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `lib/locations/location.ts` | reclassified | 6 | yes | runs the same in QuickJS (6 cases), but its runtime graph reaches lib/vscodeBootstrap.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `lib/locations/machine-work-api.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (components/sections/machines/MachineAccountDialog.test.tsx: the test file is JSX) |
 | `lib/locations/machineCheckout.ts` | reclassified | 0 | yes | no test: needs cases from the source |
@@ -2216,7 +2216,7 @@
 | `lib/messages/quoteDisplayText.ts` | passed | 11 | yes |  |
 | `lib/modelEfforts.ts` | reclassified | 7 | yes | runs the same in QuickJS (7 cases), but its runtime graph reaches lib/contextWindow/role.ts, which uses what only a browser has (no-DOM type check: TS7017: Element implicitly has an 'any' type because type 'typeof globalThis' has no index signature.) |
 | `lib/motion/tuning.ts` | reclassified | 0 |  | no test: needs cases from the source |
-| `lib/motion/useSizeMorph.ts` | reclassified | 0 |  | b: it calls React's useRef, which QuickJS answers differently or NSH's React shim does not run |
+| `lib/motion/useSizeMorph.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `lib/multirun/createSession.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/multirun/identity.ts` | passed | 12 | yes |  |
 | `lib/multirun/openParallelComposer.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
@@ -2242,7 +2242,7 @@
 | `lib/opencode/integration-catalog.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/opencode/location-plugins.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `lib/opencode/location-work.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `lib/opencode/messageCursor.ts` | failed | 0 |  | lib/opencode/messageCursor.test.ts: QuickJS: 1 of 1 cases differ; encodes the next cursor OpenCode returns for a page ending at the message: failed: Error: The "base64url" encoding is not supported |
+| `lib/opencode/messageCursor.ts` | passed | 1 |  |  |
 | `lib/opencode/messagePaging.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/opencode/plugins.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/opencode/projection.ts` | reclassified | 41 | yes | runs the same in QuickJS (41 cases), but its runtime graph reaches lib/opencode/history-image.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'FileReader'.) |
@@ -2275,19 +2275,19 @@
 | `lib/projectContextApi.ts` | reclassified | 0 | yes | no runnable test: hooks/useProjectContextOwner.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/projectContextSync.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/projectId.ts` | passed | 12 |  |  |
-| `lib/projectMeta.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `lib/projectMeta.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `lib/projectResolution.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/quota/index.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime |
 | `lib/quota/utils.ts` | reclassified | 0 | yes | b: its graph imports @base-ui/react/direction-provider, react/jsx-dev-runtime |
 | `lib/readControlEvents.ts` | reclassified | 0 |  | no test: needs cases from the source |
-| `lib/relay/crypto.ts` | failed | 0 |  | lib/relay/tunnel-client.test.ts: QuickJS: 2 of 27 cases differ; createRelayTunnelClient > a body source with zero chunks still delivers an explicit empty body frame: value 3 of 5 differs (Bun expect {"frameType":1,"streamId":1,"payload":Uint8Array[123,34,109,101,116,104,1, QuickJS expect {"frameType":1,"streamId":1,"payload":Uint8Array[123,34,109,101,116,104,1) |
-| `lib/relay/handshake.ts` | failed | 0 |  | lib/relay/tunnel-client.test.ts: QuickJS: 2 of 27 cases differ; createRelayTunnelClient > a body source with zero chunks still delivers an explicit empty body frame: value 3 of 5 differs (Bun expect {"frameType":1,"streamId":1,"payload":Uint8Array[123,34,109,101,116,104,1, QuickJS expect {"frameType":1,"streamId":1,"payload":Uint8Array[123,34,109,101,116,104,1) |
+| `lib/relay/crypto.ts` | failed | 0 |  | lib/relay/tunnel-client.test.ts: QuickJS: 3 of 27 cases differ; createRelayTunnelClient > a body source with zero chunks still delivers an explicit empty body frame: value 3 of 5 differs (Bun expect {"frameType":1,"streamId":1,"payload":Uint8Array[123,34,109,101,116,104,1, QuickJS expect {"frameType":1,"streamId":1,"payload":Uint8Array[123,34,109,101,116,104,1) |
+| `lib/relay/handshake.ts` | failed | 0 |  | lib/relay/tunnel-client.test.ts: QuickJS: 3 of 27 cases differ; createRelayTunnelClient > a body source with zero chunks still delivers an explicit empty body frame: value 3 of 5 differs (Bun expect {"frameType":1,"streamId":1,"payload":Uint8Array[123,34,109,101,116,104,1, QuickJS expect {"frameType":1,"streamId":1,"payload":Uint8Array[123,34,109,101,116,104,1) |
 | `lib/relay/native-websocket.ts` | reclassified | 0 |  | b: its graph imports @capacitor/core |
-| `lib/relay/protocol.ts` | failed | 0 |  | lib/relay/tunnel-client.test.ts: QuickJS: 2 of 27 cases differ; createRelayTunnelClient > a body source with zero chunks still delivers an explicit empty body frame: value 3 of 5 differs (Bun expect {"frameType":1,"streamId":1,"payload":Uint8Array[123,34,109,101,116,104,1, QuickJS expect {"frameType":1,"streamId":1,"payload":Uint8Array[123,34,109,101,116,104,1) |
+| `lib/relay/protocol.ts` | failed | 0 |  | lib/relay/tunnel-client.test.ts: QuickJS: 3 of 27 cases differ; createRelayTunnelClient > a body source with zero chunks still delivers an explicit empty body frame: value 3 of 5 differs (Bun expect {"frameType":1,"streamId":1,"payload":Uint8Array[123,34,109,101,116,104,1, QuickJS expect {"frameType":1,"streamId":1,"payload":Uint8Array[123,34,109,101,116,104,1) |
 | `lib/relay/runtime-socket.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/core |
 | `lib/relay/runtime-tunnel.ts` | failed | 0 | yes | lib/runtime-switch.test.ts: QuickJS: 3 of 5 cases differ; runtime endpoint switching > uses the injected SSH forward at boot and replaces it on host switches: failed: AssertionError: expected false to be true |
-| `lib/relay/tunnel-client.ts` | failed | 0 | yes | lib/relay/tunnel-client.test.ts: QuickJS: 2 of 27 cases differ; createRelayTunnelClient > a body source with zero chunks still delivers an explicit empty body frame: value 3 of 5 differs (Bun expect {"frameType":1,"streamId":1,"payload":Uint8Array[123,34,109,101,116,104,1, QuickJS expect {"frameType":1,"streamId":1,"payload":Uint8Array[123,34,109,101,116,104,1) |
-| `lib/relay/tunnel-codec.ts` | failed | 0 |  | lib/relay/tunnel-client.test.ts: QuickJS: 2 of 27 cases differ; createRelayTunnelClient > a body source with zero chunks still delivers an explicit empty body frame: value 3 of 5 differs (Bun expect {"frameType":1,"streamId":1,"payload":Uint8Array[123,34,109,101,116,104,1, QuickJS expect {"frameType":1,"streamId":1,"payload":Uint8Array[123,34,109,101,116,104,1) |
+| `lib/relay/tunnel-client.ts` | failed | 0 | yes | lib/relay/tunnel-client.test.ts: QuickJS: 3 of 27 cases differ; createRelayTunnelClient > a body source with zero chunks still delivers an explicit empty body frame: value 3 of 5 differs (Bun expect {"frameType":1,"streamId":1,"payload":Uint8Array[123,34,109,101,116,104,1, QuickJS expect {"frameType":1,"streamId":1,"payload":Uint8Array[123,34,109,101,116,104,1) |
+| `lib/relay/tunnel-codec.ts` | failed | 0 |  | lib/relay/tunnel-client.test.ts: QuickJS: 3 of 27 cases differ; createRelayTunnelClient > a body source with zero chunks still delivers an explicit empty body frame: value 3 of 5 differs (Bun expect {"frameType":1,"streamId":1,"payload":Uint8Array[123,34,109,101,116,104,1, QuickJS expect {"frameType":1,"streamId":1,"payload":Uint8Array[123,34,109,101,116,104,1) |
 | `lib/relay/tunnel-payloads.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `lib/restartOpenCode.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/reviewFlow.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
@@ -2306,17 +2306,17 @@
 | `lib/runtime-fetch.ts` | reclassified | 0 | yes | no runnable test: apps/mobileConnections.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, node:http, react/jsx-dev-runtime, sonner |
 | `lib/runtime-switch.ts` | failed | 0 | yes | components/auth/desktopClientToken.test.ts: QuickJS: 1 of 1 cases differ; a token another window of this app renewed > replaces the revoked token only for the server this window is on: failed: AssertionError: expected "" to be "revoked-token" |
 | `lib/runtime-url.ts` | failed | 0 | yes | lib/runtime-switch.test.ts: QuickJS: 3 of 5 cases differ; runtime endpoint switching > uses the injected SSH forward at boot and replaces it on host switches: failed: AssertionError: expected false to be true |
-| `lib/runtimeObjectUrl.ts` | reclassified | 0 | yes | b: it calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `lib/runtimeObjectUrl.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `lib/runtimeSurface.ts` | reclassified | 0 | yes | no runnable test: lib/runtimeSurface.test.ts: graph: imports happy-dom |
 | `lib/scheduledTasksApi.ts` | reclassified | 2 | yes | runs the same in QuickJS (2 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `lib/serverCompatibility.ts` | reclassified | 4 | yes | runs the same in QuickJS (4 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `lib/settings/machine-target.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/settings/metadata.ts` | reclassified | 0 | yes | no runnable test: lib/settings/search.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
-| `lib/settings/parsers.ts` | reclassified | 0 | yes | b: lib/runtimeObjectUrl.ts calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
-| `lib/settings/referencePreviewDisplayFields.ts` | reclassified | 0 | yes | b: lib/runtimeObjectUrl.ts calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `lib/settings/parsers.ts` | reclassified | 2 | yes | runs the same in QuickJS (2 cases), but its runtime graph reaches lib/customProviderLogos.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'FileReader'.) |
+| `lib/settings/referencePreviewDisplayFields.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `lib/settings/registry-snapshot.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/app, heic2any, node:fs, node:path, node:url |
 | `lib/settings/registry.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/app, heic2any |
-| `lib/settings/sessionCostFields.ts` | reclassified | 0 | yes | b: lib/runtimeObjectUrl.ts calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `lib/settings/sessionCostFields.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `lib/settings/setAsideSettingsFiles.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/app, heic2any |
 | `lib/settings/surface.ts` | reclassified | 0 | yes | no runnable test: stores/useQuotaStore.same-origin.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `lib/settings/vscodeNavigation.ts` | reclassified | 0 |  | no runnable test: apps/vscodeSettingsNavigation.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
@@ -2362,8 +2362,8 @@
 | `lib/trackers/descriptor.ts` | passed | 1 | yes |  |
 | `lib/trackers/matchTrackerUrl.ts` | reclassified | 70 | yes | runs the same in QuickJS (70 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `lib/trackers/registry.ts` | reclassified | 5 | yes | runs the same in QuickJS (5 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
-| `lib/trackers/sources.ts` | reclassified | 0 | yes | b: it calls React's useEffect, which QuickJS answers differently or NSH's React shim does not run |
-| `lib/updateChannel.ts` | reclassified | 0 |  | b: it calls Intl, which QuickJS answers differently or NSH's React shim does not run |
+| `lib/trackers/sources.ts` | reclassified | 0 | yes | no runnable test: the linked tests never load it (lib/trackers/zeroCodeTracker.test.tsx: the test file is JSX) |
+| `lib/updateChannel.ts` | failed | 0 |  | lib/updateChannel.test.ts: QuickJS: 1 of 5 cases differ; formatCanaryBuildDate names the day in the locale, unmoved by the time zone: failed: AssertionError: expected "Oct 30" to be "30 Oct" |
 | `lib/updateInstallError.ts` | reclassified | 5 | yes | runs the same in QuickJS (5 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `lib/url.ts` | reclassified | 22 | yes | runs the same in QuickJS (22 cases), but it uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `lib/utils.ts` | reclassified | 3 | yes | runs the same in QuickJS (3 cases), but it uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'navigator'.) |
@@ -2397,7 +2397,7 @@
 | `lib/worktrees/worktreeUse.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `share-document/messages.ts` | reclassified | 0 | yes | b: its graph imports node:fs, node:path, node:url |
 | `share-document/shims/extension-blocks.ts` | reclassified | 0 | yes | no test: needs cases from the source |
-| `share-document/shims/i18n.ts` | reclassified | 0 | yes | b: lib/i18n/useI18n.ts calls React's useContext, which QuickJS answers differently or NSH's React shim does not run |
+| `share-document/shims/i18n.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `share-document/shims/ui-store.ts` | reclassified | 0 |  | no test: needs cases from the source |
 | `share-document/themes.ts` | reclassified | 0 | yes | no test: needs cases from the source |
 | `stores/appLinkTrustStore.ts` | passed | 9 | yes |  |
@@ -2423,7 +2423,7 @@
 | `stores/config/voice.ts` | reclassified | 0 | yes | b: its graph imports @capacitor/app, heic2any |
 | `stores/config/worktreeProjects.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `stores/configCatalogCache.ts` | failed | 0 |  | stores/configCatalogCache.test.ts: QuickJS: the test did not end in 30 s |
-| `stores/contextStore.ts` | reclassified | 0 | yes | no runnable test: components/chat/__tests__/issue-3036-stale-model.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @base-ui/react/menu, @base-ui/react/tooltip, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @dnd-kit/core, @dnd-kit/sortable, @dnd-kit/utilities, @openchamber/ui/lib/api/files-api, @openchamber/ui/lib/api/files-errors, @openchamber/ui/lib/api/types, @openchamber/ui/lib/desktop, @openchamber/ui/lib/gitApiHttp, @openchamber/ui/lib/locations/localProjectRoots, @openchamber/ui/lib/locations/location, @openchamber/ui/lib/nativeFileShare, @openchamber/ui/lib/opencode/client, @openchamber/ui/lib/router/notificationNavigation, @openchamber/ui/lib/runtime-fetch, @openchamber/ui/lib/runtime-switch, @openchamber/ui/lib/runtime-url, @openchamber/ui/lib/settings/surface, @openchamber/ui/lib/source-control/providers/descriptor, @openchamber/ui/lib/spaces/space-route, @openchamber/ui/lib/terminalApi, @openchamber/ui/lib/trackers/descriptor, @openchamber/ui/lib/trackers/legacyLinear, @openchamber/ui/stores/useDirectoryStore, @opencode/client, @tanstack/react-virtual, happy-dom, heic2any, react-dom, react-dom/client, react/jsx-dev-runtime, sonner |
+| `stores/contextStore.ts` | reclassified | 0 | yes | no runnable test: components/chat/__tests__/issue-3036-stale-model.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @base-ui/react/menu, @base-ui/react/tooltip, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @dnd-kit/core, @dnd-kit/sortable, @dnd-kit/utilities, @openchamber/ui/lib/api/files-api, @openchamber/ui/lib/api/files-errors, @openchamber/ui/lib/api/types, @openchamber/ui/lib/desktop, @openchamber/ui/lib/gitApiHttp, @openchamber/ui/lib/locations/localProjectRoots, @openchamber/ui/lib/locations/location, @openchamber/ui/lib/nativeFileShare, @openchamber/ui/lib/opencode/client, @openchamber/ui/lib/router/notificationNavigation, @openchamber/ui/lib/runtime-fetch, @openchamber/ui/lib/runtime-switch, @openchamber/ui/lib/runtime-url, @openchamber/ui/lib/settings/surface, @openchamber/ui/lib/source-control/providers/descriptor, @openchamber/ui/lib/spaces/space-route, @openchamber/ui/lib/terminalApi, @openchamber/ui/lib/trackers/descriptor, @openchamber/ui/lib/trackers/legacyLinear, @openchamber/ui/stores/useDirectoryStore, @opencode/client, @tanstack/react-virtual, happy-dom, heic2any, react/jsx-dev-runtime, sonner |
 | `stores/globalSessionsMerge.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `stores/linkedChangeRequestSummary.ts` | reclassified | 0 | yes | no runnable test: stores/useGitHubPrStatusStore.test.ts: load-error: Unsupported: unsupported in the shared-ts runner: mock.module |
 | `stores/messageQueueMentions.ts` | reclassified | 0 |  | no test: needs cases from the source |
@@ -2489,9 +2489,9 @@
 | `stores/useSourceControlAuthStore.ts` | reclassified | 5 | yes | runs the same in QuickJS (5 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `stores/useTerminalStore.ts` | reclassified | 154 | yes | runs the same in QuickJS (154 cases), but it uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
 | `stores/useTrackedItemsStore.ts` | reclassified | 5 | yes | runs the same in QuickJS (5 cases), but its runtime graph reaches lib/desktop.ts, which uses what only a browser has (no-DOM type check: TS2304: Cannot find name 'window'.) |
-| `stores/useTrackerAuthStore.ts` | reclassified | 0 | yes | no runnable test: components/sourceBoard/openTrackerItem.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @openchamber/ui/lib/api/files-api, @openchamber/ui/lib/api/files-errors, @openchamber/ui/lib/api/types, @openchamber/ui/lib/desktop, @openchamber/ui/lib/gitApiHttp, @openchamber/ui/lib/locations/localProjectRoots, @openchamber/ui/lib/locations/location, @openchamber/ui/lib/nativeFileShare, @openchamber/ui/lib/opencode/client, @openchamber/ui/lib/router/notificationNavigation, @openchamber/ui/lib/runtime-fetch, @openchamber/ui/lib/runtime-switch, @openchamber/ui/lib/runtime-url, @openchamber/ui/lib/settings/surface, @openchamber/ui/lib/source-control/providers/descriptor, @openchamber/ui/lib/spaces/space-route, @openchamber/ui/lib/terminalApi, @openchamber/ui/lib/trackers/descriptor, @openchamber/ui/lib/trackers/legacyLinear, @openchamber/ui/stores/useDirectoryStore, @opencode/client, happy-dom, heic2any, react-dom/client, react/jsx-dev-runtime, sonner |
+| `stores/useTrackerAuthStore.ts` | reclassified | 0 | yes | no runnable test: components/sourceBoard/openTrackerItem.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @openchamber/ui/lib/api/files-api, @openchamber/ui/lib/api/files-errors, @openchamber/ui/lib/api/types, @openchamber/ui/lib/desktop, @openchamber/ui/lib/gitApiHttp, @openchamber/ui/lib/locations/localProjectRoots, @openchamber/ui/lib/locations/location, @openchamber/ui/lib/nativeFileShare, @openchamber/ui/lib/opencode/client, @openchamber/ui/lib/router/notificationNavigation, @openchamber/ui/lib/runtime-fetch, @openchamber/ui/lib/runtime-switch, @openchamber/ui/lib/runtime-url, @openchamber/ui/lib/settings/surface, @openchamber/ui/lib/source-control/providers/descriptor, @openchamber/ui/lib/spaces/space-route, @openchamber/ui/lib/terminalApi, @openchamber/ui/lib/trackers/descriptor, @openchamber/ui/lib/trackers/legacyLinear, @openchamber/ui/stores/useDirectoryStore, @opencode/client, happy-dom, heic2any, react/jsx-dev-runtime, sonner |
 | `stores/useUIStore.ts` | reclassified | 180 | yes | runs the same in QuickJS (180 cases), but its runtime graph reaches lib/contextWindow/role.ts, which uses what only a browser has (no-DOM type check: TS7017: Element implicitly has an 'any' type because type 'typeof globalThis' has no index signature.) |
-| `stores/useUpdateStore.ts` | reclassified | 0 | yes | b: lib/device.ts calls React's useState, which QuickJS answers differently or NSH's React shim does not run |
+| `stores/useUpdateStore.ts` | reclassified | 0 | yes | no runnable test: stores/useUpdateStore.test.ts: load-error: Unsupported: unsupported in the shared-ts runner: mock.module |
 | `stores/useWalkthroughStore.ts` | reclassified | 0 | yes | no runnable test: lib/guests/open-walkthrough.test.ts: graph: imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `stores/useWebSearchStore.ts` | reclassified | 0 | yes | b: its graph imports @aparajita/capacitor-secure-storage, @base-ui/react/direction-provider, @capacitor/app, @capacitor/core, @capacitor/push-notifications, @opencode/client, heic2any, react/jsx-dev-runtime, sonner |
 | `stores/utils/requestsInFlight.ts` | reclassified | 0 |  | no test: needs cases from the source |

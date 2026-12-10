@@ -215,6 +215,12 @@
       ],
       "cases": 32
     },
+    "components/chat/composer/language/triggers.ts": {
+      "tests": [
+        "components/chat/composer/language/__tests__/triggers.test.ts"
+      ],
+      "cases": 34
+    },
     "components/chat/composer/largeTextPasteOffer.ts": {
       "tests": [
         "components/chat/composer/__tests__/largeTextPasteOffer.test.ts"
@@ -251,6 +257,12 @@
         "components/chat/composer/state/__tests__/promptHistorySearch.test.ts"
       ],
       "cases": 5
+    },
+    "components/chat/composer/state/useMessageHistory.ts": {
+      "tests": [
+        "components/chat/composer/state/__tests__/useMessageHistory.test.ts"
+      ],
+      "cases": 19
     },
     "components/chat/composer/submit/forkCommand.ts": {
       "tests": [
@@ -954,6 +966,13 @@
       ],
       "cases": 8
     },
+    "components/references/referenceCache.ts": {
+      "tests": [
+        "components/references/acrossRepositories.test.ts",
+        "components/references/referenceCache.test.ts"
+      ],
+      "cases": 30
+    },
     "components/references/referenceCommentDrafts.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/components/references/referenceCommentDrafts.cases.js"
@@ -1458,6 +1477,12 @@
       ],
       "cases": 9
     },
+    "components/views/branchDiffScope.ts": {
+      "tests": [
+        "components/views/branchDiffScope.test.ts"
+      ],
+      "cases": 26
+    },
     "components/views/diffFind/findDiffBatch.ts": {
       "tests": [
         "components/views/diffFind/findDiffBatch.test.ts"
@@ -1766,6 +1791,12 @@
       ],
       "cases": 1
     },
+    "components/views/walkthrough/useWalkthroughStageProgress.ts": {
+      "tests": [
+        "components/views/walkthrough/useWalkthroughStageProgress.test.ts"
+      ],
+      "cases": 6
+    },
     "components/views/walkthrough/walkthroughHeaderFit.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/components/views/walkthrough/walkthroughHeaderFit.cases.js"
@@ -1805,9 +1836,10 @@
     },
     "lib/account/phonePageGenerations.ts": {
       "tests": [
+        "lib/account/phonePages.test.ts",
         "../../nsh/tools/shared-ts/cases/lib/account/phonePageGenerations.cases.js"
       ],
-      "cases": 6
+      "cases": 17
     },
     "lib/account/phonePush.ts": {
       "tests": [
@@ -1838,6 +1870,12 @@
         "lib/agentMemoryBadges.test.ts"
       ],
       "cases": 11
+    },
+    "lib/agentStatus.ts": {
+      "tests": [
+        "lib/agentStatus.test.ts"
+      ],
+      "cases": 6
     },
     "lib/api/files-api.ts": {
       "tests": [
@@ -1976,6 +2014,20 @@
         "../../nsh/tools/shared-ts/cases/lib/configUpdate.cases.js"
       ],
       "cases": 10
+    },
+    "lib/connectLinkHeadersConfirm.ts": {
+      "tests": [
+        "lib/connectLinkHeadersConfirm.test.ts"
+      ],
+      "cases": 5
+    },
+    "lib/connectionPayload.ts": {
+      "tests": [
+        "apps/mobileQrScan.test.ts",
+        "lib/connectLinkHeadersConfirm.test.ts",
+        "lib/connectionPayload.test.ts"
+      ],
+      "cases": 43
     },
     "lib/contextObligatoryMessages.ts": {
       "tests": [
@@ -2254,6 +2306,12 @@
         "lib/guests/file-editor-channel.test.ts"
       ],
       "cases": 4
+    },
+    "lib/guests/file-editors.ts": {
+      "tests": [
+        "lib/guests/file-editors.test.ts"
+      ],
+      "cases": 3
     },
     "lib/guests/folders.ts": {
       "tests": [
@@ -2701,6 +2759,12 @@
         "../../nsh/tools/shared-ts/cases/lib/opencode/message-ownership.cases.js"
       ],
       "cases": 13
+    },
+    "lib/opencode/messageCursor.ts": {
+      "tests": [
+        "lib/opencode/messageCursor.test.ts"
+      ],
+      "cases": 1
     },
     "lib/opencode/model.ts": {
       "tests": [
