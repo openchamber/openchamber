@@ -298,6 +298,10 @@ export function convertModule(parsed, options) {
         const localName = element.name.text;
         if (PATTERN_ONLY.has(reactName)) continue;
         const value = unit.values.get(reactName);
+        if (value instanceof Object && !value.setup) {
+          names.push(value.name === localName ? value.name : `${value.name} as ${localName}`);
+          continue;
+        }
         if (value instanceof Object) {
           setupCalls.set(localName, value.setup);
           names.push(value.name === localName ? value.name : `${value.name} as ${localName}`);
@@ -374,7 +378,7 @@ export function convertModule(parsed, options) {
     if (node.kind === SyntaxKind.JsxAttribute && source(text, node.name) === "ref" && node.initializer?.expression?.kind === SyntaxKind.Identifier) refNames.add(node.initializer.expression.text);
     return undefined;
   });
-  const refUses = analyzeRefs(sourceFile, refNames);
+  const refUses = analyzeRefs(sourceFile, refNames, options.refConsumers ?? new Set());
   const localComponents = new Set(components.map((component) => component.name));
   const iconNames = options.iconNames;
   const context = { text, file: parsed.file, issues, classes: options.classes, needs, nodeProps: new Set(), localComponents, importedConstants, iconNames, needsT: false, mapped, classRoots: classRoots(sourceFile, text), setupCalls, setup: [], handlers, refUses, nativeRefs: new Set() };

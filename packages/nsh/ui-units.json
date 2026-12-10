@@ -673,6 +673,25 @@
         "getIntlLocale": "getIntlLocale"
       },
       "hand": true
+    },
+    "lib/motion/useSizeMorph.ts": {
+      "module": "src/ui/motion/size-morph.ts",
+      "exports": {},
+      "values": {
+        "useWidthMorph": {
+          "name": "useWidthMorph",
+          "refConsumer": true
+        },
+        "useHeightMorph": {
+          "name": "useHeightMorph",
+          "refConsumer": true
+        },
+        "useFieldHeightMorph": {
+          "name": "useFieldHeightMorph",
+          "refConsumer": true
+        }
+      },
+      "hand": true
     }
   },
   "props": {

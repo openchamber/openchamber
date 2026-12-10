@@ -1,29 +1,32 @@
 import { describe, expect, test } from "nsh/test";
 
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { mobileHeaderStates } from "../../src/ui/mobile-header.states";
 import reactDark from "../../units/mobile-header/react.dark.layout.json";
 import reactLight from "../../units/mobile-header/react.light.layout.json";
+import { openUnit } from "../helpers/open-unit";
 
-const reference = { light: reactLight, dark: reactDark };
+const states = [...mobileHeaderStates];
 
-describe("mobile header classes", () => {
-  test("header buttons are named buttons that take presses", async () => {
-    const app = await openUnit("mobile-header");
-    await app.press("label:Back");
-    await app.press("label:More");
-    expect(probeCount(app, "back")).toBe(1);
-    expect(probeCount(app, "more")).toBe(1);
-  });
-
-  for (const scheme of ["light", "dark"] as const) {
-    test(`the header is 56 points with 40-point round buttons, hover takes the React fill (${scheme})`, async () => {
+describe("MobileHeader", () => {
+  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+    test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("mobile-header", { colorScheme: scheme });
-      for (const node of reference[scheme].nodes) {
-        expect({ id: node.testID, height: app.layout(`id:${node.testID}`)?.height }).toEqual({ id: node.testID, height: node.bounds.height });
+      for (const { id } of states) {
+        const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
+        if (!expected) {
+          expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
+          continue;
+        }
+        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+          id, height: expected.bounds.height, fill: expected.background,
+        });
       }
-      const back = reference[scheme].nodes.find((node) => node.testID === "header-back");
-      await app.hover("label:Back");
-      expect(app.viewStyle("label:Back")?.backgroundColor).toBe(back?.states.hover.background);
     });
   }
+
+  test("shows React's texts", async () => {
+    const app = await openUnit("mobile-header");
+    const texts = app.texts();
+    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+  });
 });

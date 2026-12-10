@@ -4,6 +4,8 @@ const METHODS = new Map([["focus", "focus"], ["blur", "blur"], ["scrollIntoView"
 const SIZES = new Map([["clientWidth", "width"], ["offsetWidth", "width"], ["clientHeight", "height"], ["offsetHeight", "height"]]);
 const RECT_SIZES = new Set(["width", "height"]);
 
+const callee = (node) => (node.kind === SyntaxKind.Identifier ? node.text : node.kind === SyntaxKind.PropertyAccessExpression ? `${callee(node.expression)}.${node.name.text}` : "");
+
 const isNullCheck = (node) => {
   const parent = node.parent;
   if (!parent) return false;
@@ -33,14 +35,26 @@ function classifyUse(node) {
   return null;
 }
 
-export function analyzeRefs(sourceFile, refNames) {
+export function analyzeRefs(sourceFile, refNames, refConsumers = new Set()) {
   const result = new Map();
-  for (const name of refNames) result.set(name, { ok: true, size: false, aliases: new Set(), reasons: new Set() });
+  const refObjects = new Set();
+  walk(sourceFile, (node) => {
+    if (node.kind === SyntaxKind.VariableDeclaration && node.name.kind === SyntaxKind.Identifier && node.initializer?.kind === SyntaxKind.CallExpression && /^(React\.)?(useRef|createRef)$/.test(callee(node.initializer.expression))) refObjects.add(node.name.text);
+    return undefined;
+  });
+  for (const name of refNames) result.set(name, refObjects.has(name) ? { ok: true, size: false, aliases: new Set(), reasons: new Set() } : { ok: false, size: false, aliases: new Set(), reasons: new Set(["a callback or a ref from elsewhere"]) });
   walk(sourceFile, (node) => {
     if (node.kind !== SyntaxKind.Identifier || !result.has(node.text)) return undefined;
     const parent = node.parent;
-    if (parent?.kind !== SyntaxKind.PropertyAccessExpression || parent.expression !== node || parent.name.text !== "current") return undefined;
     const info = result.get(node.text);
+    if (parent?.kind === SyntaxKind.VariableDeclaration && parent.name === node) return undefined;
+    if (parent?.kind === SyntaxKind.JsxExpression && parent.parent?.kind === SyntaxKind.JsxAttribute) return undefined;
+    if (parent?.kind === SyntaxKind.CallExpression && parent.arguments.includes(node) && refConsumers.has(callee(parent.expression))) return undefined;
+    if (parent?.kind !== SyntaxKind.PropertyAccessExpression || parent.expression !== node || parent.name.text !== "current") {
+      info.ok = false;
+      info.reasons.add(parent?.kind === SyntaxKind.CallExpression ? "passed to a function" : `used as ${SyntaxKind[parent?.kind]}`);
+      return undefined;
+    }
     const holder = parent.parent;
     if (holder?.kind === SyntaxKind.VariableDeclaration && holder.initializer === parent && holder.name.kind === SyntaxKind.Identifier) {
       info.aliases.add(holder.name.text);
