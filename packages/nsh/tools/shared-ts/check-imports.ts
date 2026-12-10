@@ -1,21 +1,34 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
-const packageDir = path.resolve(import.meta.dir, "../..");
-const uiSource = path.resolve(packageDir, "../ui/src");
+import { z } from "zod";
+
 interface SharedModule {
   tests: string[];
   cases: number;
 }
 
-interface Registry {
+export interface Registry {
   modules: Record<string, SharedModule>;
   known: Record<string, string>;
   hot: Record<string, string>;
 }
 
-// SAFETY: sweep.ts --write-registry writes shared-modules.json in this layout.
-const registry = JSON.parse(readFileSync(path.join(packageDir, "shared-modules.json"), "utf8")) as Registry;
+const HotAllowanceSchema = z.object({
+  from: z.string().min(1),
+  hot: z.string().min(1),
+  chain: z.array(z.string().min(1)).min(1),
+  reason: z.string().min(1),
+  proof: z.string().min(1),
+});
+
+const HotAllowancesFile = z.object({ allowances: z.array(HotAllowanceSchema) });
+
+export type HotAllowance = z.infer<typeof HotAllowanceSchema>;
+
+export const parseHotAllowances = (json: string): HotAllowance[] => HotAllowancesFile.parse(JSON.parse(json)).allowances;
+
+export const PROOF_CALL = "assertHotModulesIdle";
 const SKIP = new Set(["tools", "reference", "node_modules", ".nsh", "units", "bench"]);
 const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']([^"']+)["']/g;
 
@@ -72,70 +85,156 @@ const isGeneratedHostTest = (where: string, specifier: string, key: string, text
   && /\.(?:test|spec)\.tsx?$/.test(key)
   && text === `import "../../../src/host/install";\nimport "${specifier}";\n`;
 
-const keyOf = (module: string) => path.relative(uiSource, module).split(path.sep).join("/");
-
-const firstHotReached = new Map<string, string | null>();
-const firstHotModuleReachedFrom = (module: string, trail: Set<string> = new Set()): string | null => {
-  const key = keyOf(module);
-  if (key in registry.hot) return key;
-  if (firstHotReached.has(key)) return firstHotReached.get(key) ?? null;
-  if (trail.has(key)) return null;
-  const walksWholeClosure = trail.size === 0;
-  trail.add(key);
-  let found: string | null = null;
-  for (const [, specifier] of readFileSync(module, "utf8").matchAll(SPECIFIER)) {
-    const base = specifier.startsWith("@/")
-      ? path.join(uiSource, specifier.slice(2))
-      : specifier.startsWith(".") ? path.resolve(path.dirname(module), specifier) : null;
-    const next = base && base.startsWith(uiSource + path.sep) ? resolveFile(base) : null;
-    if (!next) continue;
-    found = firstHotModuleReachedFrom(next, trail);
-    if (found) break;
-  }
-  if (found || walksWholeClosure) firstHotReached.set(key, found);
-  return found;
-};
-
-const shipped = (file: string) => file === path.join(packageDir, "App.tsx") || file.startsWith(path.join(packageDir, "src") + path.sep);
-
-const problems: string[] = [];
-for (const file of walk(packageDir)) {
-  const text = readFileSync(file, "utf8");
-  const where = path.relative(packageDir, file).split(path.sep).join("/");
-  for (const [, specifier] of text.matchAll(SPECIFIER)) {
-    let target: string | null = null;
-    if (specifier.startsWith("@/")) target = path.join(uiSource, specifier.slice(2));
-    else if (specifier.startsWith("@ui/")) {
-      if (!hostProofImports.get(where)?.includes(specifier)) {
-        problems.push(`${where}: ${specifier} uses the host adapter alias; import shared modules as "@/…"`);
-        continue;
-      }
-      target = path.join(uiSource, specifier.slice(4));
-    } else if (specifier.startsWith(".")) {
-      const resolved = path.resolve(path.dirname(file), specifier);
-      if (resolved.startsWith(uiSource + path.sep)) target = resolved;
-    }
-    if (!target) continue;
-    const module = resolveFile(target);
-    if (!module) {
-      problems.push(`${where}: ${specifier} names no file in packages/ui/src`);
-      continue;
-    }
-    const key = path.relative(uiSource, module).split(path.sep).join("/");
-    if (specifier.startsWith(".")) problems.push(`${where}: import packages/ui as "@/${key.replace(/\.tsx?$/, "")}", not by a relative path`);
-    if (!(key in registry.modules) && !(key in registry.known)
-      && !hostProofImports.get(where)?.includes(specifier) && !isGeneratedHostTest(where, specifier, key, text)) {
-      problems.push(`${where}: ${key} is not in shared-modules.json; prove it with tools/shared-ts/sweep.ts first (tools/shared-ts/README.md)`);
-    }
-    const hot = shipped(file) ? firstHotModuleReachedFrom(module) : null;
-    if (hot) {
-      const through = hot === key ? "" : ` through ${key}`;
-      problems.push(`${where}: imports ${hot}${through}, which runs on a hot path in React (${registry.hot[hot]}); the app uses the Rust or NSH counterpart instead`);
-    }
-  }
+export interface CheckInput {
+  packageDir: string;
+  uiSource: string;
+  registry: Registry;
+  allowances: readonly HotAllowance[];
 }
 
-if (problems.length > 0) {
-  console.error(problems.join("\n"));
-  process.exit(1);
+export function checkImports({ packageDir, uiSource, registry, allowances }: CheckInput): string[] {
+  const keyOf = (module: string) => path.relative(uiSource, module).split(path.sep).join("/");
+  const inUi = (file: string) => file.startsWith(uiSource + path.sep);
+
+  const edgesOf = new Map<string, string[]>();
+  const uiImports = (module: string): string[] => {
+    const known = edgesOf.get(module);
+    if (known) return known;
+    const next: string[] = [];
+    for (const [, specifier] of readFileSync(module, "utf8").matchAll(SPECIFIER)) {
+      const base = specifier.startsWith("@/")
+        ? path.join(uiSource, specifier.slice(2))
+        : specifier.startsWith(".") ? path.resolve(path.dirname(module), specifier) : null;
+      const target = base && inUi(base) ? resolveFile(base) : null;
+      if (target && !next.includes(target)) next.push(target);
+    }
+    edgesOf.set(module, next);
+    return next;
+  };
+
+  const hotChains = (roots: readonly string[]): Map<string, string[]> => {
+    const parent = new Map<string, string | null>();
+    const queue: string[] = [];
+    for (const root of roots) {
+      if (parent.has(root)) continue;
+      parent.set(root, null);
+      queue.push(root);
+    }
+    const found = new Map<string, string[]>();
+    for (let at = 0; at < queue.length; at += 1) {
+      const module = queue[at];
+      const key = keyOf(module);
+      if (key in registry.hot && !found.has(key)) {
+        const chain: string[] = [];
+        for (let step: string | null = module; step !== null; step = parent.get(step) ?? null) chain.unshift(keyOf(step));
+        found.set(key, chain);
+      }
+      for (const next of uiImports(module)) {
+        if (parent.has(next)) continue;
+        parent.set(next, module);
+        queue.push(next);
+      }
+    }
+    return found;
+  };
+
+  const shipped = (where: string) => where === "App.tsx" || where.startsWith("src/");
+  const problems: string[] = [];
+  const reached = new Map<string, Map<string, string[]>>();
+  const directImports = new Map<string, string[]>();
+
+  for (const file of walk(packageDir)) {
+    const text = readFileSync(file, "utf8");
+    const where = path.relative(packageDir, file).split(path.sep).join("/");
+    const roots: string[] = [];
+    for (const [, specifier] of text.matchAll(SPECIFIER)) {
+      let target: string | null = null;
+      if (specifier.startsWith("@/")) target = path.join(uiSource, specifier.slice(2));
+      else if (specifier.startsWith("@ui/")) {
+        if (!hostProofImports.get(where)?.includes(specifier)) {
+          problems.push(`${where}: ${specifier} uses the host adapter alias; import shared modules as "@/…"`);
+          continue;
+        }
+        target = path.join(uiSource, specifier.slice(4));
+      } else if (specifier.startsWith(".")) {
+        const resolved = path.resolve(path.dirname(file), specifier);
+        if (inUi(resolved)) target = resolved;
+      }
+      if (!target) continue;
+      const module = resolveFile(target);
+      if (!module) {
+        problems.push(`${where}: ${specifier} names no file in packages/ui/src`);
+        continue;
+      }
+      const key = keyOf(module);
+      if (specifier.startsWith(".")) problems.push(`${where}: import packages/ui as "@/${key.replace(/\.tsx?$/, "")}", not by a relative path`);
+      if (!(key in registry.modules) && !(key in registry.known)
+        && !hostProofImports.get(where)?.includes(specifier) && !isGeneratedHostTest(where, specifier, key, text)) {
+        problems.push(`${where}: ${key} is not in shared-modules.json; prove it with tools/shared-ts/sweep.ts first (tools/shared-ts/README.md)`);
+      }
+      if (!roots.includes(module)) roots.push(module);
+    }
+    directImports.set(where, roots.map(keyOf));
+    if (!shipped(where) || roots.length === 0) continue;
+    const chains = hotChains(roots);
+    if (chains.size > 0) reached.set(where, chains);
+  }
+
+  const allowed = new Map<string, HotAllowance>();
+  for (const allowance of allowances) {
+    const id = `${allowance.from} -> ${allowance.hot}`;
+    if (allowed.has(id)) problems.push(`hot-allowances.json: ${id} is listed twice`);
+    allowed.set(id, allowance);
+  }
+
+  for (const [where, chains] of reached) {
+    for (const [hot, chain] of chains) {
+      if (allowed.has(`${where} -> ${hot}`)) continue;
+      problems.push(`${where}: reaches ${hot} through ${chain.join(" -> ")}, which runs on a hot path in React (${registry.hot[hot]}); the app uses the Rust or NSH counterpart instead, or hot-allowances.json lists this reach with its chain, reason and a proof that calls ${PROOF_CALL}`);
+    }
+  }
+
+  for (const [id, allowance] of allowed) {
+    const where = `hot-allowances.json: ${id}`;
+    if (!(allowance.hot in registry.hot)) problems.push(`${where}: ${allowance.hot} is not a hot module in shared-modules.json`);
+    if (!reached.get(allowance.from)?.has(allowance.hot)) {
+      problems.push(`${where}: ${allowance.from} no longer reaches ${allowance.hot}; remove the allowance`);
+      continue;
+    }
+    const chain = allowance.chain;
+    if (chain.at(-1) !== allowance.hot) problems.push(`${where}: the chain must end at ${allowance.hot}`);
+    if (!directImports.get(allowance.from)?.includes(chain[0])) problems.push(`${where}: ${allowance.from} does not import ${chain[0]}`);
+    for (let at = 0; at + 1 < chain.length; at += 1) {
+      const module = resolveFile(path.join(uiSource, chain[at]));
+      const next = resolveFile(path.join(uiSource, chain[at + 1]));
+      if (!module || !next || !uiImports(module).includes(next)) problems.push(`${where}: ${chain[at]} does not import ${chain[at + 1]}`);
+    }
+    const proof = path.join(packageDir, allowance.proof);
+    if (!existsSync(proof)) {
+      problems.push(`${where}: its proof ${allowance.proof} does not exist`);
+      continue;
+    }
+    const proofText = readFileSync(proof, "utf8");
+    if (!proofText.includes(`${PROOF_CALL}(`)) problems.push(`${where}: its proof ${allowance.proof} does not call ${PROOF_CALL}`);
+    if (!proofText.includes(`"${allowance.hot}"`)) problems.push(`${where}: its proof ${allowance.proof} does not name "${allowance.hot}"`);
+  }
+
+  return problems;
+}
+
+if (import.meta.main) {
+  const packageDir = path.resolve(import.meta.dir, "../..");
+  const allowancesPath = path.join(packageDir, "hot-allowances.json");
+  // SAFETY: sweep.ts --write-registry writes shared-modules.json in this layout.
+  const registry = JSON.parse(readFileSync(path.join(packageDir, "shared-modules.json"), "utf8")) as Registry;
+  const problems = checkImports({
+    packageDir,
+    uiSource: path.resolve(packageDir, "../ui/src"),
+    registry,
+    allowances: existsSync(allowancesPath) ? parseHotAllowances(readFileSync(allowancesPath, "utf8")) : [],
+  });
+  if (problems.length > 0) {
+    console.error(problems.join("\n"));
+    process.exit(1);
+  }
 }
