@@ -5,6 +5,11 @@
 use nsh_core::prelude::*;
 use opencode_kit::model::{Message, Part, ToolStatus};
 
+pub(super) fn project_suffix(messages: &[Message], from: usize) -> (usize, Vec<Row>) {
+    let from = from.min(messages.len());
+    (from, messages[from..].iter().map(row).collect())
+}
+
 /// One message of the open session, as the transcript lists it. Its text is
 /// not here: [`super::MessageText`] reads it in Rust, so a streamed token
 /// changes no row and reaches no TSX.
@@ -97,10 +102,38 @@ fn status(status: &ToolStatus) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use opencode_kit::model::Transcript;
+    mod recording;
+    use opencode_kit::model::{Assistant, Message, OptTimestamp, Part, Parts, ToolPayload, ToolStatus, Transcript};
     use serde_json::json;
 
     use super::{row, text};
+
+    #[test]
+    fn a_tail_delta_does_not_project_the_preceding_924_messages() {
+        let make_step = |index| Message::Assistant(Assistant {
+            id: format!("msg_{index}"),
+            completed: OptTimestamp::some(1),
+            parts: Parts::from_vec(vec![
+                Part::tool("call", "glob", ToolStatus::Completed, Vec::new(), ToolPayload::default()),
+                Part::Text { text: "Fixture".into() },
+            ]),
+            ..Assistant::default()
+        });
+        let mut t = Transcript {
+            session: "long".into(), messages: (0..924).map(make_step).collect(), ..Transcript::default()
+        };
+        for ty in ["session.step.started", "session.text.started"] {
+            assert!(t.apply(ty, &json!({ "sessionID": "long", "assistantMessageID": "msg_tail" }), 1));
+        }
+        let projected: Vec<_> = t.messages.iter().map(row).collect();
+        let at = t.apply_from("session.text.delta", &json!({
+            "sessionID": "long", "assistantMessageID": "msg_tail", "delta": "Hello",
+        }), 1).unwrap();
+        let (from, suffix) = super::project_suffix(&t.messages, at);
+        assert_eq!(from, 924);
+        assert_eq!(suffix, projected[from..]);
+        assert_eq!(text(&t.messages[from]), "Hello");
+    }
 
     fn apply(t: &mut Transcript, ty: &str, data: serde_json::Value) {
         t.apply(ty, &data, 1);

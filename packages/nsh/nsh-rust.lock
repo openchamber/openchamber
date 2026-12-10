@@ -3597,6 +3597,7 @@ dependencies = [
  "nsh-platform-macos",
  "opencode-kit",
  "rustls",
+ "serde",
  "serde_json",
  "tokio",
 ]

@@ -6,12 +6,13 @@
 use nsh_core::prelude::*;
 
 pub mod perf;
+pub mod routes;
 mod sync;
 mod text_probe;
 pub mod transcript;
 
 pub use perf::Perf;
-pub use sync::{Data, MessageText};
+pub use sync::{Data, MessageText, Workspace};
 pub use text_probe::{ImeStep, KeyTiming, TextProbe};
 pub use transcript::{PartText, ToolDiff, ToolOutput, Transcript};
 
@@ -21,6 +22,7 @@ fn native(registry: &mut Registry) {
     registry
         .module::<Native>()
         .module::<Data>()
+        .module::<Workspace>()
         .module::<TextProbe>()
         .module::<Perf>()
         .module::<Transcript>()

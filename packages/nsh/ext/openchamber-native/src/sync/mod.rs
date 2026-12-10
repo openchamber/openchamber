@@ -15,6 +15,9 @@
 mod rows;
 mod text;
 mod timing;
+mod workspace;
+#[cfg(not(target_arch = "wasm32"))]
+mod control_sync;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -32,6 +35,7 @@ use tokio::sync::Notify;
 
 use rows::Row;
 pub use text::MessageText;
+pub use workspace::Workspace;
 use timing::Timing;
 
 /// The environment variable naming the OpenChamber server when `connect`
@@ -181,6 +185,10 @@ impl Data {
         });
         list_sessions();
         spawn(pump(inbox, notify));
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(server) = with_store(|store| store.server.clone()) {
+            spawn(control_sync::follow(server));
+        }
     }
 
     /// The connection's state.
@@ -461,16 +469,7 @@ impl Drain {
         if KitTranscript::may_apply(ty) {
             let (at, reread) = with_store(|store| {
                 let Some(t) = store.transcript.as_mut() else { return (None, false) };
-                match store.gapped.as_mut() {
-                    Some(gapped) => {
-                        let applied = t.apply_caught_from(ty, data, now_ms(), gapped);
-                        if gapped.is_empty() {
-                            store.gapped = None;
-                        }
-                        applied
-                    }
-                    None => (t.apply_from(ty, data, now_ms()), false),
-                }
+                apply_event(t, &mut store.gapped, ty, data)
             })
             .unwrap_or((None, false));
             if reread {
@@ -497,14 +496,14 @@ impl Drain {
     /// their structure changed, and the text of every changed message.
     fn publish(&mut self) {
         let Some(from) = self.changed_from.take() else { return };
-        let Some((rows, texts)) = with_store(|store| {
+        let Some((from, rows, texts)) = with_store(|store| {
             let t = store.transcript.as_ref()?;
-            let rows: Vec<Row> = t.messages.iter().map(rows::row).collect();
-            let texts: Vec<(Signal<SharedString>, String)> = t.messages[from.min(t.messages.len())..]
+            let (from, rows) = rows::project_suffix(&t.messages, from);
+            let texts: Vec<(Signal<SharedString>, String)> = t.messages[from..]
                 .iter()
                 .filter_map(|m| store.texts.get(m.id()).map(|s| (*s, rows::text(m))))
                 .collect();
-            Some((rows, texts))
+            Some((from, rows, texts))
         })
         .flatten() else {
             return;
@@ -513,8 +512,11 @@ impl Drain {
             // A global notifies on every write: write the rows only when
             // they differ, so a token that changes no row reaches no TSX.
             let state = global::<TranscriptState>();
-            if state.with_untracked(|t| t.rows != rows) {
-                state.update(|t| t.rows = rows);
+            if state.with_untracked(|t| t.rows.get(from..) != Some(rows.as_slice())) {
+                state.update(|t| {
+                    t.rows.truncate(from);
+                    t.rows.extend(rows);
+                });
             }
             for (signal, text) in texts {
                 if signal.with_untracked(|s| s.as_ref() != text.as_str()) {
@@ -525,10 +527,81 @@ impl Drain {
     }
 }
 
+fn apply_event(
+    transcript: &mut KitTranscript,
+    gap: &mut Option<HashSet<String>>,
+    ty: &str,
+    data: &Value,
+) -> (Option<usize>, bool) {
+    if data["sessionID"].as_str() != Some(transcript.session.as_str()) {
+        return (None, false);
+    }
+    let Some(gapped) = gap else {
+        return (transcript.apply_from(ty, data, now_ms()), false);
+    };
+    let applied = transcript.apply_caught_from(ty, data, now_ms(), gapped);
+    if gapped.is_empty() {
+        *gap = None;
+    }
+    applied
+}
+
 fn reread_open_session() {
     with_store(|store| {
         if let Some(t) = &store.transcript {
             let _ = store.requests.send(Request::Session(t.session.clone()));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{KitTranscript, apply_event, rows};
+    use opencode_kit::model::Message;
+    use serde_json::json;
+
+    #[test]
+    fn resumed_deltas_do_not_join_across_a_dropped_stream() {
+        let mut transcript = KitTranscript {
+            session: "open".into(),
+            messages: (0..924)
+                .map(|index| Message::User {
+                    id: format!("msg_{index}"),
+                    text: "History".into(),
+                })
+                .collect(),
+            ..KitTranscript::default()
+        };
+        let mut gap = None;
+        let event = |extra: serde_json::Value| {
+            let mut data = json!({"sessionID":"open","assistantMessageID":"msg_tail"});
+            data.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            data
+        };
+        for (ty, payload) in [
+            ("session.step.started", json!({})),
+            ("session.text.started", json!({})),
+            ("session.text.delta", json!({"delta":"Before "})),
+        ] {
+            assert_eq!(apply_event(&mut transcript, &mut gap, ty, &event(payload)), (Some(924), false));
+        }
+
+        gap = Some(transcript.open_steps());
+        let old = rows::text(&transcript.messages[924]);
+        assert_eq!(old, "Before ");
+        assert_eq!(
+            apply_event(&mut transcript, &mut gap, "session.text.delta", &event(json!({"delta":"after"}))),
+            (None, false),
+        );
+        assert_eq!(rows::text(&transcript.messages[924]), old);
+        assert_eq!(
+            apply_event(&mut transcript, &mut gap, "session.text.ended", &event(json!({"text":"Before missing after"}))),
+            (Some(924), false),
+        );
+        assert_eq!(rows::text(&transcript.messages[924]), "Before missing after");
+        assert_eq!(
+            apply_event(&mut transcript, &mut gap, "session.step.ended", &event(json!({}))),
+            (Some(924), true),
+        );
+    }
 }

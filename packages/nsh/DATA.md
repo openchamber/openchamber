@@ -37,6 +37,8 @@ Rules that follow:
 
 ## Routes opencode-kit does not cover
 
+The route foundation's generator, contract inventory and replay commands are documented in [tools/routes/README.md](tools/routes/README.md). Inventory coverage is checked separately from response parity.
+
 `scripts/verify/requests.json` names 213 routes (method and path) that the behavior net's scenarios called. Matched against OpenCode 2.4.6's OpenAPI (`packages/protocol/openapi.json`) and against the paths opencode-kit's code names:
 
 | Group | Routes | Client |
