@@ -87,6 +87,11 @@ for (const module of modules) {
     results.push({ module, unit, status: "exists", issues: [{ level: "note", what: `ported as ${registered.module} (ui-units.json)` }] });
     continue;
   }
+  const elsewhere = [`src/ui/${unit}.ts`, `src/ui/${unit}/${unit}.tsx`, `src/ui/${unit}/${unit}.ts`, `src/ui/${unit}/index.tsx`, `src/ui/${unit}/index.ts`].find((candidate) => existsSync(path.join(packageDir, candidate)));
+  if (elsewhere) {
+    results.push({ module, unit, status: "exists", issues: [{ level: "note", what: `${elsewhere} exists already; --force never overwrites a unit the codemod did not write as src/ui/${unit}.tsx` }] });
+    continue;
+  }
   if (!args.includes("--force") && existsSync(path.join(packageDir, "src/ui", `${unit}.tsx`))) {
     results.push({ module, unit, status: "exists", issues: [{ level: "note", what: `src/ui/${unit}.tsx exists already` }] });
     continue;

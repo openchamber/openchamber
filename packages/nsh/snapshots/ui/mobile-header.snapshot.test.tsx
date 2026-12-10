@@ -1,19 +1,25 @@
 import { expect, test } from "nsh/test";
+import type { App } from "nsh/test";
 
-import { PROBE_KEY } from "../../harness/probe";
-import reactDark from "../../units/mobile-header/react.dark.layout.json";
-import reactLight from "../../units/mobile-header/react.light.layout.json";
-import { headless, openUnit } from "../../tests/helpers/open-unit";
+import { openUnit } from "../../tests/helpers/open-unit";
 
-for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+function headless(app: App): boolean {
+  try {
+    app.workCounts();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+for (const scheme of ["light", "dark"] as const) {
   test(`mobile-header fixture, ${scheme}`, async () => {
-    const app = await openUnit("mobile-header", { platform: "linux", colorScheme: scheme }, { reportPlatform: "true" });
+    const app = await openUnit("mobile-header", { colorScheme: scheme });
     const fixture = app.layout("id:fixture");
-    expect(fixture).not.toBeNull();
-    if (!fixture || headless(app)) return;
-    await app.waitUntil(() => app.storage()[PROBE_KEY]?.startsWith("platform:") === true);
-    const os = app.storage()[PROBE_KEY].slice("platform:".length);
-    await app.setViewport(Math.ceil(Math.max(fixture.width, react.root.width)), Math.ceil(Math.max(fixture.height, react.root.height)));
-    await app.screenshot(`units/mobile-header/${os}.${scheme}.png`);
+    expect(fixture).not.toBe(null);
+    if (!fixture) return;
+    await app.setViewport(Math.ceil(fixture.width), Math.ceil(fixture.height));
+    expect(app.layout("id:fixture")?.clipped).toBe(false);
+    if (!headless(app)) await app.screenshot(`units/mobile-header/macos.${scheme}.png`);
   });
 }

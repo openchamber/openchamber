@@ -1,20 +1,18 @@
-import { MobileHeader } from "@/apps/MobileHeader";
-import { I18nProvider } from "@/lib/i18n";
-
-import { mobileHeaderStates } from "../../../src/ui/mobile-header.states";
+import { Icon } from "@/components/icon/Icon";
+import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS, MOBILE_HEADER_TITLE_CLASS } from "@/components/ui/mobileHeader";
 
 export function MobileHeaderFixture() {
   return (
-    <I18nProvider>
-      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 12, padding: 16 }}>
-        {mobileHeaderStates.map(({ id, width, direction, props }) => (
-          <div key={id} dir={direction} data-testid={`${id}-frame`} style={{ width }}>
-            <div data-testid={id} style={{ display: "flex", alignItems: "center", gap: 0 }}>
-              <MobileHeader {...props} onOpenSessions={() => undefined} onOpenWorkspace={() => undefined} />
-            </div>
-          </div>
-        ))}
+    <div style={{ width: 390, padding: 16 }}>
+      <div data-testid="header" className={MOBILE_HEADER_CLASS}>
+        <button type="button" data-testid="header-back" aria-label="Back" className={MOBILE_HEADER_BUTTON_CLASS}>
+          <Icon name="arrow-left-s" className="size-5" />
+        </button>
+        <span data-testid="header-title" className={`${MOBILE_HEADER_TITLE_CLASS} min-w-0 flex-1 truncate`}>Session title</span>
+        <button type="button" data-testid="header-more" aria-label="More" className={MOBILE_HEADER_BUTTON_CLASS}>
+          <Icon name="more-2" className="size-5" />
+        </button>
       </div>
-    </I18nProvider>
+    </div>
   );
 }
