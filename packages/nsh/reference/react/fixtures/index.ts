@@ -10,6 +10,7 @@ import { SpinnerFixture } from "./spinner";
 import { StatusImageFixture } from "./status-image";
 import { SwitchFixture } from "./switch";
 import { TextFixture } from "./text";
+import { TextareaFixture } from "./textarea";
 import { TooltipFixture } from "./tooltip";
 
 export const fixtures = new Map([
@@ -25,5 +26,6 @@ export const fixtures = new Map([
   ["status-image", StatusImageFixture],
   ["switch", SwitchFixture],
   ["text", TextFixture],
+  ["textarea", TextareaFixture],
   ["tooltip", TooltipFixture],
 ]);

@@ -13,6 +13,7 @@ import { SpinnerFixture } from "./fixtures/spinner";
 import { StatusImageFixture } from "./fixtures/status-image";
 import { SwitchFixture } from "./fixtures/switch";
 import { TextFixture } from "./fixtures/text";
+import { TextareaFixture } from "./fixtures/textarea";
 import { TooltipFixture } from "./fixtures/tooltip";
 import { ChatFixture, SettingsFixture } from "./fixtures/screens";
 
@@ -32,6 +33,7 @@ const fixtures = new Map([
   ["status-image", StatusImageFixture],
   ["switch", SwitchFixture],
   ["text", TextFixture],
+  ["textarea", TextareaFixture],
   ["tooltip", TooltipFixture],
 ]);
 
