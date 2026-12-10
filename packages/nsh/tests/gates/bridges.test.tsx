@@ -15,7 +15,7 @@ const read = (app: App): Record => JSON.parse(app.storage()[RUNS_KEY] ?? '{"runs
 
 const text = (app: App, id: string) => app.accessibility(`id:${id}`)?.name ?? null;
 
-const HOSTS = ["i18n-t", "i18n-status", "sync-list", "sync-status", "sync-session", "projects", "git", "runtime"];
+const HOSTS = ["i18n-t", "i18n-status", "sync-list", "sync-status", "sync-session", "projects", "git", "runtime", "theme"];
 
 async function step(app: App, button: string, settle = 300) {
   const before = read(app).runs;
@@ -108,6 +108,19 @@ describe("packages/ui hooks behind the i18n, sync, projects and runtime API gate
     expect(text(app, "older")).toBe("Older");
     await step(app, "rename-s2");
     expect(text(app, "older")).toBe("Older");
+  });
+
+  test("the theme follows the system appearance, and a scheme change or a chosen mode reruns only the theme reader", async () => {
+    const app = await openApp();
+    expect(text(app, "theme")).toBe("system:openchamber-light");
+    const before = read(app).runs;
+    await app.setColorScheme("dark");
+    await app.clock?.runFor(300);
+    expect(HOSTS.filter((name) => (read(app).runs[name] ?? 0) !== (before[name] ?? 0))).toEqual(["theme"]);
+    expect(text(app, "theme")).toBe("system:openchamber-dark");
+    await app.setColorScheme("light");
+    expect(await step(app, "theme-dark")).toEqual(["theme"]);
+    expect(text(app, "theme")).toBe("dark:openchamber-dark");
   });
 
   test("the same rows again rerun nothing", async () => {
