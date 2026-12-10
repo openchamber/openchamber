@@ -1,0 +1,40 @@
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -12003,7 +12003,8 @@
+    * (events 200 ms apart). Where the browser would scroll the same view, it
+    * does (`wheelNatively`): its notches glide as every page's. Otherwise
+    * notches glide here; Ctrl + wheel (a touchpad's pinch) pinches the view
+-   * under the pointer and never zooms the page.
++   * under the pointer. Where no view zooms or pinches, Ctrl + wheel is the
++   * browser's: it zooms the page, as on any other page.
+    */
+   wheel(e) {
+     // A view listening to `onWheel` nearer than the scroll views under the
+@@ -12013,9 +12014,9 @@
+       return;
+     }
+     if (e.ctrlKey) {
+-      e.preventDefault();
+-      // Over a zoomable scroll view it zooms that, else it pinches.
+-      if (!this.wheelZoom(e)) this.wheelPinch(e);
++      // Over a zoomable scroll view it zooms that, else it pinches a view
++      // that listens; else the browser zooms the page.
++      if (this.wheelZoom(e) || this.wheelPinch(e)) e.preventDefault();
+       return;
+     }
+     const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? this.size[1] : 1;
+@@ -12408,7 +12409,7 @@
+     if (!t) {
+       const view = this.viewOf(e.target);
+       const el = view && this.ancestors(view).find((v) => v._gestures?.pinch);
+-      if (!el) return;
++      if (!el) return false;
+       t = this.wheelPinchState = { el, scale: 1, timer: 0 };
+       this.call((w) => w.nsh_transform_gesture(el._id, 0, 0, 1));
+     }
+@@ -12424,4 +12425,5 @@
+       this.wheelPinchState = null;
+       this.call((w) => w.nsh_transform_gesture(t.el._id, 0, 2, t.scale));
+     }, 150);
++    return true;
+   }

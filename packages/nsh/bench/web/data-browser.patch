@@ -1,0 +1,115 @@
+diff --git a/packages/nsh/App.tsx b/packages/nsh/App.tsx
+index e8c854d21f..dbe082b579 100644
+--- a/packages/nsh/App.tsx
++++ b/packages/nsh/App.tsx
+@@ -1,9 +1,12 @@
+-import { mount, Text, View } from "nsh";
++import { mount, platform, Text, UrlScheme, View } from "nsh";
+ import { Window } from "nsh/desktop";
+ import { Data, Native } from "openchamber-native";
+ import { DataScreen } from "./src/session/session-screen";
+
+-Data.connect();
++// On the web the page's address names the server and the project
++// (`?server=<origin>&project=<dir>`); natively the environment does.
++const address = platform.os === "web" ? new URL(UrlScheme.url() ?? "http://localhost/") : null;
++Data.connect(address?.searchParams.get("server") ?? undefined, address?.searchParams.get("project") ?? undefined);
+
+ function Shell() {
+   return (
+diff --git a/packages/nsh/ext/openchamber-native/Cargo.toml b/packages/nsh/ext/openchamber-native/Cargo.toml
+index f3c42992cc..a1ab12cbc0 100644
+--- a/packages/nsh/ext/openchamber-native/Cargo.toml
++++ b/packages/nsh/ext/openchamber-native/Cargo.toml
+@@ -24,3 +24,6 @@ tokio = { version = "1", default-features = false, features = ["sync"] }
+ # page the browser makes the connections, so no TLS is linked there.
+ [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
++
++[target.'cfg(target_arch = "wasm32")'.dependencies]
++rune-core = { git = "https://github.com/anomalyco/rune", rev = "27dc9cad7d3b3ec0ea54505e199dad75983a7374" }
+diff --git a/packages/nsh/ext/openchamber-native/src/sync/mod.rs b/packages/nsh/ext/openchamber-native/src/sync/mod.rs
+index 86b92c0e93..dfef32893e 100644
+--- a/packages/nsh/ext/openchamber-native/src/sync/mod.rs
++++ b/packages/nsh/ext/openchamber-native/src/sync/mod.rs
+@@ -209,8 +209,10 @@ impl Data {
+         if session.is_empty() {
+             return Err("no session is open".into());
+         }
+-        with_store(|store| store.writes.send(Write::Prompt { session, text }).map_err(|_| "the connection is closed".to_owned()))
+-            .unwrap_or_else(|| Err("not connected".into()))
++        let result = with_store(|store| store.writes.send(Write::Prompt { session, text }).map_err(|_| "the connection is closed".to_owned()))
++            .unwrap_or_else(|| Err("not connected".into()));
++        wake_browser_workers();
++        result
+     }
+
+     /// Starts a session in the project with `text` as its first prompt and
+@@ -266,15 +268,12 @@ pub(crate) fn text_signal(id: &str) -> Signal<SharedString> {
+
+ /// Opens session `id`: its rows empty until opencode-kit's page read lands.
+ fn open(id: String) {
+-    let sent = with_store(|store| {
++    with_store(|store| {
+         store.transcript = Some(KitTranscript { session: id.clone(), ..KitTranscript::default() });
+         store.gapped = None;
+-        store.requests.send(Request::Session(id.clone())).is_ok()
+     });
+-    global::<TranscriptState>().set(TranscriptState { session: id, rows: Vec::new(), loaded: false });
+-    if sent == Some(false) {
+-        fail("the connection is closed");
+-    }
++    global::<TranscriptState>().set(TranscriptState { session: id.clone(), rows: Vec::new(), loaded: false });
++    request_history(id);
+ }
+
+ fn fail(error: impl Into<String>) {
+@@ -526,9 +525,45 @@ impl Drain {
+ }
+
+ fn reread_open_session() {
+-    with_store(|store| {
+-        if let Some(t) = &store.transcript {
+-            let _ = store.requests.send(Request::Session(t.session.clone()));
++    if let Some(id) = with_store(|store| store.transcript.as_ref().map(|t| t.session.clone())).flatten() {
++        request_history(id);
++    }
++}
++
++#[cfg(not(target_arch = "wasm32"))]
++fn request_history(id: String) {
++    if with_store(|store| store.requests.send(Request::Session(id)).is_err()) == Some(true) {
++        fail("the connection is closed");
++    }
++}
++
++#[cfg(target_arch = "wasm32")]
++fn request_history(id: String) {
++    use nsh_core::platform::HttpRequest;
++    let base = global::<Status>().with_untracked(|s| s.server.clone());
++    let url = format!("{}/api/session/{}/message?limit=80&order=desc", base.trim_end_matches('/'), encode(&id));
++    let request = HttpRequest::get(url).header("X-OpenCode-Capabilities", opencode_kit::client::MEDIA_CAPABILITY);
++    spawn(async move {
++        let result = async {
++            let response = fetch(request).await.map_err(|error| format!("{error:?}"))?;
++            if !response.ok() {
++                return Err(format!("message history HTTP {}", response.status()));
++            }
++            model::parse_wire_page(&response.body).map_err(|error| error.to_string())
++        }.await;
++        match result {
++            Ok(page) => {
++                let mut drained = Drain::default();
++                drained.page(id, page.messages);
++                drained.publish();
++            }
++            Err(error) if global::<TranscriptState>().with_untracked(|state| state.session == id) => fail(error),
++            Err(_) => {}
+         }
+     });
+ }
++
++fn wake_browser_workers() {
++    #[cfg(target_arch = "wasm32")]
++    rune_core::task::pump();
++}

@@ -1,0 +1,315 @@
+{
+  "movement": {
+    "movedPx": 29994,
+    "startPx": 482704,
+    "endPx": 482704,
+    "seconds": 15.0175,
+    "frames": 901,
+    "maxFrameMs": 18.80000000000291,
+    "samplesOutsideTarget": 0
+  },
+  "metrics": {
+    "TaskDurationMs": 1532,
+    "ScriptDurationMs": 485,
+    "LayoutDurationMs": 47,
+    "RecalcStyleDurationMs": 157,
+    "LayoutCount": 54,
+    "RecalcStyleCount": 98,
+    "Nodes": 1309
+  },
+  "sampledMs": [
+    {
+      "name": "(idle)",
+      "ms": 12973
+    },
+    {
+      "name": "(program)",
+      "ms": 2362
+    },
+    {
+      "name": "JS",
+      "ms": 332
+    },
+    {
+      "name": "getBoundingClientRect",
+      "ms": 118
+    },
+    {
+      "name": "(garbage collector)",
+      "ms": 50
+    },
+    {
+      "name": "querySelectorAll",
+      "ms": 25
+    },
+    {
+      "name": "tick",
+      "ms": 17
+    },
+    {
+      "name": "closest",
+      "ms": 17
+    },
+    {
+      "name": "querySelector",
+      "ms": 11
+    },
+    {
+      "name": "removeChild",
+      "ms": 6
+    },
+    {
+      "name": "requestAnimationFrame",
+      "ms": 4
+    },
+    {
+      "name": "createElementNS",
+      "ms": 3
+    }
+  ],
+  "hottestSelf": [
+    {
+      "name": "(idle) :0",
+      "ms": 12973
+    },
+    {
+      "name": "(program) :0",
+      "ms": 2362
+    },
+    {
+      "name": "(anonymous) penDragRelay-BuV9mZ0i.js:144",
+      "ms": 130
+    },
+    {
+      "name": "getBoundingClientRect :0",
+      "ms": 118
+    },
+    {
+      "name": "(garbage collector) :0",
+      "ms": 50
+    },
+    {
+      "name": "querySelectorAll :0",
+      "ms": 25
+    },
+    {
+      "name": "(anonymous) penDragRelay-BuV9mZ0i.js:1394",
+      "ms": 23
+    },
+    {
+      "name": "tick :15",
+      "ms": 17
+    },
+    {
+      "name": "closest :0",
+      "ms": 17
+    },
+    {
+      "name": "vsn penDragRelay-BuV9mZ0i.js:1570",
+      "ms": 16
+    },
+    {
+      "name": "querySelector :0",
+      "ms": 11
+    },
+    {
+      "name": "aAe penDragRelay-BuV9mZ0i.js:104",
+      "ms": 11
+    },
+    {
+      "name": "Gbt penDragRelay-BuV9mZ0i.js:1398",
+      "ms": 9
+    },
+    {
+      "name": "releaseSlot penDragRelay-BuV9mZ0i.js:144",
+      "ms": 9
+    },
+    {
+      "name": "removeChild :0",
+      "ms": 6
+    },
+    {
+      "name": "bi vendor-react-RzRIr9nw.js:8",
+      "ms": 6
+    },
+    {
+      "name": "findPreviousReplyStart penDragRelay-BuV9mZ0i.js:140",
+      "ms": 6
+    },
+    {
+      "name": "W1 vendor-react-RzRIr9nw.js:8",
+      "ms": 5
+    },
+    {
+      "name": "indexAtOffset penDragRelay-BuV9mZ0i.js:144",
+      "ms": 5
+    },
+    {
+      "name": "zO penDragRelay-BuV9mZ0i.js:140",
+      "ms": 5
+    },
+    {
+      "name": "onScroll penDragRelay-BuV9mZ0i.js:144",
+      "ms": 5
+    },
+    {
+      "name": "v penDragRelay-BuV9mZ0i.js:104",
+      "ms": 4
+    },
+    {
+      "name": "pI penDragRelay-BuV9mZ0i.js:219",
+      "ms": 4
+    },
+    {
+      "name": "carrierTop penDragRelay-BuV9mZ0i.js:144",
+      "ms": 4
+    },
+    {
+      "name": "requestAnimationFrame :0",
+      "ms": 4
+    }
+  ],
+  "hottestInclusive": [
+    {
+      "name": "(anonymous) penDragRelay-BuV9mZ0i.js:144",
+      "ms": 252
+    },
+    {
+      "name": "AVe.window.requestIdleCallback.timeout penDragRelay-BuV9mZ0i.js:144",
+      "ms": 177
+    },
+    {
+      "name": "(anonymous) penDragRelay-BuV9mZ0i.js:1451",
+      "ms": 125
+    },
+    {
+      "name": "findPreviousReplyStart penDragRelay-BuV9mZ0i.js:140",
+      "ms": 121
+    },
+    {
+      "name": "n penDragRelay-BuV9mZ0i.js:140",
+      "ms": 72
+    },
+    {
+      "name": "nv vendor-react-RzRIr9nw.js:8",
+      "ms": 68
+    },
+    {
+      "name": "carrierTop penDragRelay-BuV9mZ0i.js:144",
+      "ms": 56
+    },
+    {
+      "name": "indexAtOffset penDragRelay-BuV9mZ0i.js:144",
+      "ms": 54
+    },
+    {
+      "name": "updateWindow penDragRelay-BuV9mZ0i.js:144",
+      "ms": 53
+    },
+    {
+      "name": "Mv vendor-react-RzRIr9nw.js:8",
+      "ms": 48
+    },
+    {
+      "name": "ne vendor-react-RzRIr9nw.js:8",
+      "ms": 48
+    },
+    {
+      "name": "Av vendor-react-RzRIr9nw.js:8",
+      "ms": 48
+    },
+    {
+      "name": "build penDragRelay-BuV9mZ0i.js:144",
+      "ms": 47
+    },
+    {
+      "name": "render penDragRelay-BuV9mZ0i.js:1451",
+      "ms": 46
+    },
+    {
+      "name": "a6t penDragRelay-BuV9mZ0i.js:1451",
+      "ms": 46
+    },
+    {
+      "name": "build penDragRelay-BuV9mZ0i.js:1451",
+      "ms": 46
+    },
+    {
+      "name": "buildSlot penDragRelay-BuV9mZ0i.js:144",
+      "ms": 46
+    },
+    {
+      "name": "zO penDragRelay-BuV9mZ0i.js:140",
+      "ms": 46
+    },
+    {
+      "name": "(anonymous) vendor-react-RzRIr9nw.js:8",
+      "ms": 46
+    },
+    {
+      "name": "renderMessage penDragRelay-BuV9mZ0i.js:1451",
+      "ms": 42
+    },
+    {
+      "name": "Nc vendor-react-RzRIr9nw.js:8",
+      "ms": 39
+    },
+    {
+      "name": "T penDragRelay-BuV9mZ0i.js:140",
+      "ms": 39
+    },
+    {
+      "name": "mv vendor-react-RzRIr9nw.js:8",
+      "ms": 38
+    },
+    {
+      "name": "lh vendor-react-RzRIr9nw.js:8",
+      "ms": 38
+    },
+    {
+      "name": "(anonymous) penDragRelay-BuV9mZ0i.js:1570",
+      "ms": 36
+    }
+  ],
+  "traceInclusiveMs": [
+    {
+      "name": "FunctionCall",
+      "ms": 737
+    },
+    {
+      "name": "EventDispatch",
+      "ms": 305
+    },
+    {
+      "name": "UpdateLayoutTree",
+      "ms": 156
+    },
+    {
+      "name": "Paint",
+      "ms": 143
+    },
+    {
+      "name": "Layerize",
+      "ms": 84
+    },
+    {
+      "name": "PrePaint",
+      "ms": 69
+    },
+    {
+      "name": "Layout",
+      "ms": 50
+    }
+  ],
+  "paintTargetsMs": [
+    {
+      "name": "#document #2",
+      "ms": 76
+    },
+    {
+      "name": "DIV class='absolute inset-0 overflow-y-auto overflow-x-hidden z-0 chat-scroll overlay-scrollbar-target' #115",
+      "ms": 67
+    }
+  ],
+  "layoutInvalidations": []
+}

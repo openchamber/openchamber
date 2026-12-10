@@ -1,0 +1,42 @@
+[
+  {
+    "transform": "none",
+    "before": {
+      "top": 69803,
+      "height": 752,
+      "max": 93201
+    },
+    "after": {
+      "top": 80899,
+      "height": 752,
+      "max": 103511
+    },
+    "distance": 11096,
+    "thumb": {
+      "x": 1274,
+      "y": 586.2421875,
+      "width": 4,
+      "height": 32
+    }
+  },
+  {
+    "transform": "matrix(1, 0, 0, 1, 0, 538.249)",
+    "before": {
+      "top": 69803,
+      "height": 752,
+      "max": 93201
+    },
+    "after": {
+      "top": 80899,
+      "height": 752,
+      "max": 103511
+    },
+    "distance": 11096,
+    "thumb": {
+      "x": 1274,
+      "y": 586.2490234375,
+      "width": 4,
+      "height": 32
+    }
+  }
+]

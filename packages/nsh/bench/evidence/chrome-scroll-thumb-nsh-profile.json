@@ -1,0 +1,380 @@
+{
+  "movement": {
+    "movedPx": 29991,
+    "startPx": 69803,
+    "endPx": 69803,
+    "seconds": 15.016799999999996,
+    "frames": 901,
+    "maxFrameMs": 18.700000000004366,
+    "samplesOutsideTarget": 0
+  },
+  "metrics": {
+    "TaskDurationMs": 1856,
+    "ScriptDurationMs": 264,
+    "LayoutDurationMs": 130,
+    "RecalcStyleDurationMs": 57,
+    "LayoutCount": 923,
+    "RecalcStyleCount": 940,
+    "Nodes": 9382
+  },
+  "sampledMs": [
+    {
+      "name": "(idle)",
+      "ms": 13051
+    },
+    {
+      "name": "(program)",
+      "ms": 2644
+    },
+    {
+      "name": "tick",
+      "ms": 125
+    },
+    {
+      "name": "WASM",
+      "ms": 66
+    },
+    {
+      "name": "JS",
+      "ms": 23
+    },
+    {
+      "name": "(garbage collector)",
+      "ms": 9
+    },
+    {
+      "name": "requestAnimationFrame",
+      "ms": 2
+    },
+    {
+      "name": "clearTimeout",
+      "ms": 2
+    },
+    {
+      "name": "setTimeout",
+      "ms": 1
+    },
+    {
+      "name": "remove",
+      "ms": 1
+    },
+    {
+      "name": "append",
+      "ms": 1
+    },
+    {
+      "name": "decode",
+      "ms": 1
+    }
+  ],
+  "hottestSelf": [
+    {
+      "name": "(idle) :0",
+      "ms": 13051
+    },
+    {
+      "name": "(program) :0",
+      "ms": 2644
+    },
+    {
+      "name": "tick :15",
+      "ms": 125
+    },
+    {
+      "name": "(garbage collector) :0",
+      "ms": 9
+    },
+    {
+      "name": "placeRun nsh.ed4d4f2426.js:327",
+      "ms": 5
+    },
+    {
+      "name": "wasm-function[391] nsh.36cb829c36.wasm:1",
+      "ms": 4
+    },
+    {
+      "name": "submit nsh.ed4d4f2426.js:327",
+      "ms": 2
+    },
+    {
+      "name": "requestAnimationFrame :0",
+      "ms": 2
+    },
+    {
+      "name": "placeFrame nsh.ed4d4f2426.js:327",
+      "ms": 2
+    },
+    {
+      "name": "(anonymous) nsh.ed4d4f2426.js:327",
+      "ms": 2
+    },
+    {
+      "name": "clearTimeout :0",
+      "ms": 2
+    },
+    {
+      "name": "wasm-function[2201] nsh.36cb829c36.wasm:1",
+      "ms": 2
+    },
+    {
+      "name": "boundary bootstrap.js:2",
+      "ms": 2
+    },
+    {
+      "name": "wasm-function[14375] nsh.36cb829c36.wasm:1",
+      "ms": 2
+    },
+    {
+      "name": "wasm-function[438] nsh.36cb829c36.wasm:1",
+      "ms": 2
+    },
+    {
+      "name": "wasm-function[2075] nsh.36cb829c36.wasm:1",
+      "ms": 2
+    },
+    {
+      "name": "wasm-function[14236] nsh.36cb829c36.wasm:1",
+      "ms": 2
+    },
+    {
+      "name": "wasm-function[15127] nsh.36cb829c36.wasm:1",
+      "ms": 2
+    },
+    {
+      "name": "lineBreaks nsh.ed4d4f2426.js:327",
+      "ms": 2
+    },
+    {
+      "name": "wasm-function[319] nsh.36cb829c36.wasm:1",
+      "ms": 2
+    },
+    {
+      "name": "measureBatchBaselines nsh.ed4d4f2426.js:327",
+      "ms": 2
+    },
+    {
+      "name": "z nsh.ed4d4f2426.js:1",
+      "ms": 2
+    },
+    {
+      "name": "wasm-function[17912] nsh.36cb829c36.wasm:1",
+      "ms": 2
+    },
+    {
+      "name": "setTimeout :0",
+      "ms": 1
+    },
+    {
+      "name": "wasm-function[1215] nsh.36cb829c36.wasm:1",
+      "ms": 1
+    }
+  ],
+  "hottestInclusive": [
+    {
+      "name": "call nsh.ed4d4f2426.js:327",
+      "ms": 93
+    },
+    {
+      "name": "(anonymous) nsh.ed4d4f2426.js:327",
+      "ms": 91
+    },
+    {
+      "name": "boundary bootstrap.js:2",
+      "ms": 89
+    },
+    {
+      "name": "(anonymous) runtime.js:2",
+      "ms": 88
+    },
+    {
+      "name": "wasm-function[15097] nsh.36cb829c36.wasm:1",
+      "ms": 86
+    },
+    {
+      "name": "js-to-wasm:iiiiii: nsh.36cb829c36.wasm:1",
+      "ms": 73
+    },
+    {
+      "name": "wasm-function[16000] nsh.36cb829c36.wasm:1",
+      "ms": 67
+    },
+    {
+      "name": "wasm-function[14363] nsh.36cb829c36.wasm:1",
+      "ms": 55
+    },
+    {
+      "name": "wasm-function[15098] nsh.36cb829c36.wasm:1",
+      "ms": 55
+    },
+    {
+      "name": "wasm-function[14196] nsh.36cb829c36.wasm:1",
+      "ms": 54
+    },
+    {
+      "name": "wasm-function[14236] nsh.36cb829c36.wasm:1",
+      "ms": 43
+    },
+    {
+      "name": "wasm-function[14375] nsh.36cb829c36.wasm:1",
+      "ms": 42
+    },
+    {
+      "name": "wasm-function[15099] nsh.36cb829c36.wasm:1",
+      "ms": 30
+    },
+    {
+      "name": "wasm-function[14415] nsh.36cb829c36.wasm:1",
+      "ms": 23
+    },
+    {
+      "name": "submit nsh.ed4d4f2426.js:327",
+      "ms": 23
+    },
+    {
+      "name": "apply nsh.ed4d4f2426.js:327",
+      "ms": 19
+    },
+    {
+      "name": "scrolled nsh.ed4d4f2426.js:327",
+      "ms": 17
+    },
+    {
+      "name": "n.addEventListener.passive nsh.ed4d4f2426.js:327",
+      "ms": 17
+    },
+    {
+      "name": "wasm-function[16027] nsh.36cb829c36.wasm:1",
+      "ms": 13
+    },
+    {
+      "name": "wasm-function[8832] nsh.36cb829c36.wasm:1",
+      "ms": 13
+    },
+    {
+      "name": "wasm-function[14551] nsh.36cb829c36.wasm:1",
+      "ms": 12
+    },
+    {
+      "name": "wasm-function[14776] nsh.36cb829c36.wasm:1",
+      "ms": 12
+    },
+    {
+      "name": "wasm-function[14842] nsh.36cb829c36.wasm:1",
+      "ms": 11
+    },
+    {
+      "name": "wasm-function[14960] nsh.36cb829c36.wasm:1",
+      "ms": 11
+    },
+    {
+      "name": "wasm-function[14746] nsh.36cb829c36.wasm:1",
+      "ms": 11
+    }
+  ],
+  "traceInclusiveMs": [
+    {
+      "name": "RunTask",
+      "ms": 1857
+    },
+    {
+      "name": "Paint",
+      "ms": 1055
+    },
+    {
+      "name": "FunctionCall",
+      "ms": 422
+    },
+    {
+      "name": "Layerize",
+      "ms": 151
+    },
+    {
+      "name": "EventDispatch",
+      "ms": 146
+    },
+    {
+      "name": "Layout",
+      "ms": 126
+    },
+    {
+      "name": "UpdateLayoutTree",
+      "ms": 57
+    },
+    {
+      "name": "PrePaint",
+      "ms": 52
+    },
+    {
+      "name": "Commit",
+      "ms": 35
+    }
+  ],
+  "paintTargetsMs": [
+    {
+      "name": "#document #3",
+      "ms": 979
+    },
+    {
+      "name": "DIV class='nsh-v nsh-scroll nsh-oy nsh-sticky' #110",
+      "ms": 70
+    },
+    {
+      "name": "DIV #6",
+      "ms": 5
+    },
+    {
+      "name": "DIV class='nsh-v' #611",
+      "ms": 0
+    },
+    {
+      "name": "DIV class='nsh-v' #658",
+      "ms": 0
+    },
+    {
+      "name": "DIV class='nsh-v' #600",
+      "ms": 0
+    },
+    {
+      "name": "DIV class='nsh-v' #661",
+      "ms": 0
+    },
+    {
+      "name": "SPAN class='nsh-run nsh-b7300ddb' #684",
+      "ms": 0
+    }
+  ],
+  "layoutInvalidations": [
+    {
+      "node": "#110",
+      "count": 923
+    },
+    {
+      "node": "#3",
+      "count": 16
+    },
+    {
+      "node": "#641",
+      "count": 1
+    },
+    {
+      "node": "#642",
+      "count": 1
+    },
+    {
+      "node": "#643",
+      "count": 1
+    },
+    {
+      "node": "#644",
+      "count": 1
+    },
+    {
+      "node": "#645",
+      "count": 1
+    },
+    {
+      "node": "#646",
+      "count": 1
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+--- a/crates/nsh-cli/src/web/start.js
++++ b/crates/nsh-cli/src/web/start.js
+@@ -92,6 +92,9 @@
+       prefetched: (url) => (requested.has(url) ? take(url) : undefined),
+       // nsh.json `web.history`; without it the player's default.
+       history: app.history,
++      // `"realm": "page"` in the page's `#nsh-app`: the app runs in the
++      // page's own realm (a page that embeds it where frames load nothing).
++      realm: app.realm,
+       // nsh.json `web.base`: what the app's relative URLs resolve against.
+       baseURL: app.base,
+       readAsset: (uri) => fonts.get(path(uri)) ?? null,
+--- a/crates/nsh-platform-web/web/browser/runtime.js
++++ b/crates/nsh-platform-web/web/browser/runtime.js
+@@ -152,15 +152,24 @@
+         // view. A frame outside the document has no window. Nor in the
+         // root, which moves: moving a frame discards its document.
+         (document.body ?? document.documentElement).append(frame);
+-        let realm = frame.contentWindow, doc;
+-        try { doc = realm.document; } catch (error) {
+-          // A page with an opaque origin (a `sandbox` without
+-          // `allow-same-origin`) cannot reach its own frames, so the app
+-          // runs in the page's realm. A document keeps the modules and the
+-          // import map it loaded, so that realm runs one app. Any other
+-          // failure is not that.
+-          if (error?.name !== "SecurityError") throw error;
+-          if (pageRealmUsed) throw new Error("this page has an opaque origin and runs one app; reload it to run another");
++        let realm = frame.contentWindow, doc, opaque = false;
++        // `createPlayer`'s `realm: "page"` runs the app in the page's own
++        // realm: for a page whose frames cannot load the app's files, such
++        // as a VS Code webview, whose service worker answers only the
++        // webview's document and not an `about:blank` frame of it.
++        if (player.options?.realm !== "page") {
++          try { doc = realm.document; } catch (error) {
++            // A page with an opaque origin (a `sandbox` without
++            // `allow-same-origin`) cannot reach its own frames, so the app
++            // runs in the page's realm too. Any other failure is not that.
++            if (error?.name !== "SecurityError") throw error;
++            opaque = true;
++          }
++        }
++        if (!doc) {
++          // A document keeps the modules and the import map it loaded, so
++          // the page's realm runs one app.
++          if (pageRealmUsed) throw new Error(`this page ${opaque ? "has an opaque origin" : "runs its app in its own realm"} and runs one app; reload it to run another`);
+           pageRealmUsed = true;
+           frame.remove();
+           frame = null;
+--- a/website/docs/web.md
++++ b/website/docs/web.md
+@@ -398,6 +398,7 @@
+   // dialogs: "viewport",   // Dialog, Sheet and AlertDialog over the whole browser window; by default over the container
+   // overlays: "viewport",  // popovers, menus, tooltips and other anchored overlays over the whole browser window; by default inside the container
+   // embedded: true,        // swipes the app does not take scroll the page; by default only in an iframe
++  // realm: "page",         // run the app in the page's own realm, one app per page; for pages whose frames cannot load the app's files (a VS Code webview)
+ });
+ await player.runModule(new URL("./bundle.js", location.href).href);
+ ```

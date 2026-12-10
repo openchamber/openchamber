@@ -1,0 +1,248 @@
+[
+  {
+    "variant": "nsh",
+    "scrollLayers": {
+      "backendNodeId": 110,
+      "layers": [
+        {
+          "drawsContent": true,
+          "width": 0,
+          "height": 0,
+          "reasons": []
+        },
+        {
+          "backendNodeId": 3,
+          "drawsContent": false,
+          "width": 2560,
+          "height": 1600,
+          "reasons": [
+            "OverflowScrolling"
+          ]
+        },
+        {
+          "backendNodeId": 3,
+          "drawsContent": true,
+          "width": 2560,
+          "height": 1600,
+          "reasons": [
+            "RootScroller",
+            "OverflowScrolling"
+          ]
+        },
+        {
+          "backendNodeId": 7,
+          "drawsContent": true,
+          "width": 2560,
+          "height": 1600,
+          "reasons": [
+            "Overlap"
+          ]
+        },
+        {
+          "backendNodeId": 10,
+          "drawsContent": false,
+          "width": 558,
+          "height": 1504,
+          "reasons": [
+            "OverflowScrolling"
+          ]
+        },
+        {
+          "backendNodeId": 10,
+          "drawsContent": true,
+          "width": 1142,
+          "height": 3160,
+          "reasons": [
+            "Overlap"
+          ]
+        },
+        {
+          "backendNodeId": 110,
+          "drawsContent": false,
+          "width": 2000,
+          "height": 1504,
+          "reasons": [
+            "OverflowScrolling"
+          ]
+        },
+        {
+          "backendNodeId": 110,
+          "drawsContent": true,
+          "width": 2000,
+          "height": 196735,
+          "reasons": [
+            "Overlap"
+          ]
+        },
+        {
+          "backendNodeId": 671,
+          "drawsContent": true,
+          "width": 2000,
+          "height": 194,
+          "reasons": [
+            "Overlap"
+          ]
+        },
+        {
+          "backendNodeId": 666,
+          "drawsContent": true,
+          "width": 2000,
+          "height": 194,
+          "reasons": [
+            "Overlap"
+          ]
+        },
+        {
+          "backendNodeId": 6,
+          "drawsContent": true,
+          "width": 8,
+          "height": 64,
+          "reasons": [
+            "ActiveOpacityAnimation",
+            "StickyPosition"
+          ]
+        },
+        {
+          "backendNodeId": 4349,
+          "drawsContent": true,
+          "width": 2000,
+          "height": 220,
+          "reasons": [
+            "Overlap"
+          ]
+        },
+        {
+          "drawsContent": false,
+          "width": 2560,
+          "height": 1600,
+          "reasons": [
+            "Viewport"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "variant": "nsh-promoted",
+    "scrollLayers": {
+      "backendNodeId": 110,
+      "layers": [
+        {
+          "drawsContent": true,
+          "width": 0,
+          "height": 0,
+          "reasons": []
+        },
+        {
+          "backendNodeId": 3,
+          "drawsContent": false,
+          "width": 2560,
+          "height": 1600,
+          "reasons": [
+            "OverflowScrolling"
+          ]
+        },
+        {
+          "backendNodeId": 3,
+          "drawsContent": true,
+          "width": 2560,
+          "height": 1600,
+          "reasons": [
+            "RootScroller",
+            "OverflowScrolling"
+          ]
+        },
+        {
+          "backendNodeId": 7,
+          "drawsContent": true,
+          "width": 2560,
+          "height": 1600,
+          "reasons": [
+            "Overlap"
+          ]
+        },
+        {
+          "backendNodeId": 10,
+          "drawsContent": false,
+          "width": 558,
+          "height": 1504,
+          "reasons": [
+            "OverflowScrolling"
+          ]
+        },
+        {
+          "backendNodeId": 10,
+          "drawsContent": true,
+          "width": 1142,
+          "height": 3160,
+          "reasons": [
+            "Overlap"
+          ]
+        },
+        {
+          "backendNodeId": 110,
+          "drawsContent": false,
+          "width": 2000,
+          "height": 1504,
+          "reasons": [
+            "OverflowScrolling"
+          ]
+        },
+        {
+          "backendNodeId": 110,
+          "drawsContent": true,
+          "width": 2000,
+          "height": 196735,
+          "reasons": [
+            "Overlap"
+          ]
+        },
+        {
+          "backendNodeId": 669,
+          "drawsContent": true,
+          "width": 2000,
+          "height": 194,
+          "reasons": [
+            "Overlap"
+          ]
+        },
+        {
+          "backendNodeId": 666,
+          "drawsContent": true,
+          "width": 2000,
+          "height": 194,
+          "reasons": [
+            "Overlap"
+          ]
+        },
+        {
+          "backendNodeId": 6,
+          "drawsContent": true,
+          "width": 8,
+          "height": 64,
+          "reasons": [
+            "ActiveOpacityAnimation",
+            "StickyPosition"
+          ]
+        },
+        {
+          "backendNodeId": 4344,
+          "drawsContent": true,
+          "width": 2000,
+          "height": 220,
+          "reasons": [
+            "Overlap"
+          ]
+        },
+        {
+          "drawsContent": false,
+          "width": 2560,
+          "height": 1600,
+          "reasons": [
+            "Viewport"
+          ]
+        }
+      ]
+    }
+  }
+]

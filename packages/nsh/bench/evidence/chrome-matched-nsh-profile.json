@@ -1,0 +1,339 @@
+{
+  "movement": {
+    "movedPx": 29996,
+    "startPx": 69803,
+    "endPx": 69803,
+    "seconds": 15.032600000000002,
+    "frames": 900,
+    "maxFrameMs": 33.599999999998545,
+    "samplesOutsideTarget": 0
+  },
+  "metrics": {
+    "TaskDurationMs": 3131,
+    "ScriptDurationMs": 426,
+    "LayoutDurationMs": 214,
+    "RecalcStyleDurationMs": 80,
+    "LayoutCount": 922,
+    "RecalcStyleCount": 940,
+    "Nodes": 5306
+  },
+  "sampledMs": [
+    {
+      "name": "(idle)",
+      "ms": 11427
+    },
+    {
+      "name": "(program)",
+      "ms": 3683
+    },
+    {
+      "name": "tick",
+      "ms": 277
+    },
+    {
+      "name": "WASM",
+      "ms": 97
+    },
+    {
+      "name": "JS",
+      "ms": 34
+    },
+    {
+      "name": "(garbage collector)",
+      "ms": 11
+    },
+    {
+      "name": "remove",
+      "ms": 2
+    },
+    {
+      "name": "append",
+      "ms": 2
+    },
+    {
+      "name": "insertBefore",
+      "ms": 2
+    },
+    {
+      "name": "wasm-to-js",
+      "ms": 1
+    },
+    {
+      "name": "unattributed",
+      "ms": 1
+    },
+    {
+      "name": "contains",
+      "ms": 1
+    }
+  ],
+  "hottestSelf": [
+    {
+      "name": "(idle) :0",
+      "ms": 11427
+    },
+    {
+      "name": "(program) :0",
+      "ms": 3683
+    },
+    {
+      "name": "tick :15",
+      "ms": 277
+    },
+    {
+      "name": "(garbage collector) :0",
+      "ms": 11
+    },
+    {
+      "name": "collect bootstrap.js:2",
+      "ms": 7
+    },
+    {
+      "name": "wasm-function[373] nsh.36cb829c36.wasm:1",
+      "ms": 6
+    },
+    {
+      "name": "wasm-function[319] nsh.36cb829c36.wasm:1",
+      "ms": 5
+    },
+    {
+      "name": "placeRun nsh.ed4d4f2426.js:327",
+      "ms": 4
+    },
+    {
+      "name": "wasm-function[15127] nsh.36cb829c36.wasm:1",
+      "ms": 4
+    },
+    {
+      "name": "(anonymous) nsh.ed4d4f2426.js:327",
+      "ms": 3
+    },
+    {
+      "name": "wasm-function[572] nsh.36cb829c36.wasm:1",
+      "ms": 3
+    },
+    {
+      "name": "op_f nsh.ed4d4f2426.js:327",
+      "ms": 2
+    },
+    {
+      "name": "wasm-function[518] nsh.36cb829c36.wasm:1",
+      "ms": 2
+    },
+    {
+      "name": "wasm-function[997] nsh.36cb829c36.wasm:1",
+      "ms": 2
+    },
+    {
+      "name": "remove :0",
+      "ms": 2
+    },
+    {
+      "name": "wasm-function[14199] nsh.36cb829c36.wasm:1",
+      "ms": 2
+    },
+    {
+      "name": "append :0",
+      "ms": 2
+    },
+    {
+      "name": "(anonymous) bootstrap.js:2",
+      "ms": 2
+    },
+    {
+      "name": "lineBaseline nsh.ed4d4f2426.js:327",
+      "ms": 2
+    },
+    {
+      "name": "wasm-function[10378] nsh.36cb829c36.wasm:1",
+      "ms": 2
+    },
+    {
+      "name": "wasm-function[12048] nsh.36cb829c36.wasm:1",
+      "ms": 2
+    },
+    {
+      "name": "n.addEventListener.passive nsh.ed4d4f2426.js:327",
+      "ms": 2
+    },
+    {
+      "name": "wasm-function[12959] nsh.36cb829c36.wasm:1",
+      "ms": 2
+    },
+    {
+      "name": "wasm-function[14615] nsh.36cb829c36.wasm:1",
+      "ms": 2
+    },
+    {
+      "name": "insertBefore :0",
+      "ms": 2
+    }
+  ],
+  "hottestInclusive": [
+    {
+      "name": "wasm-function[15097] nsh.36cb829c36.wasm:1",
+      "ms": 127
+    },
+    {
+      "name": "(anonymous) runtime.js:2",
+      "ms": 126
+    },
+    {
+      "name": "boundary bootstrap.js:2",
+      "ms": 126
+    },
+    {
+      "name": "js-to-wasm:iiiiii: nsh.36cb829c36.wasm:1",
+      "ms": 123
+    },
+    {
+      "name": "(anonymous) nsh.ed4d4f2426.js:327",
+      "ms": 122
+    },
+    {
+      "name": "call nsh.ed4d4f2426.js:327",
+      "ms": 122
+    },
+    {
+      "name": "wasm-function[16000] nsh.36cb829c36.wasm:1",
+      "ms": 120
+    },
+    {
+      "name": "wasm-function[14363] nsh.36cb829c36.wasm:1",
+      "ms": 78
+    },
+    {
+      "name": "wasm-function[15098] nsh.36cb829c36.wasm:1",
+      "ms": 77
+    },
+    {
+      "name": "wasm-function[14196] nsh.36cb829c36.wasm:1",
+      "ms": 75
+    },
+    {
+      "name": "wasm-function[14236] nsh.36cb829c36.wasm:1",
+      "ms": 59
+    },
+    {
+      "name": "wasm-function[14375] nsh.36cb829c36.wasm:1",
+      "ms": 56
+    },
+    {
+      "name": "wasm-function[15099] nsh.36cb829c36.wasm:1",
+      "ms": 50
+    },
+    {
+      "name": "wasm-function[14415] nsh.36cb829c36.wasm:1",
+      "ms": 38
+    },
+    {
+      "name": "submit nsh.ed4d4f2426.js:327",
+      "ms": 33
+    },
+    {
+      "name": "apply nsh.ed4d4f2426.js:327",
+      "ms": 31
+    },
+    {
+      "name": "wasm-function[14960] nsh.36cb829c36.wasm:1",
+      "ms": 26
+    },
+    {
+      "name": "wasm-function[14551] nsh.36cb829c36.wasm:1",
+      "ms": 26
+    },
+    {
+      "name": "wasm-function[14776] nsh.36cb829c36.wasm:1",
+      "ms": 25
+    },
+    {
+      "name": "wasm-function[14842] nsh.36cb829c36.wasm:1",
+      "ms": 23
+    },
+    {
+      "name": "wasm-function[14746] nsh.36cb829c36.wasm:1",
+      "ms": 22
+    },
+    {
+      "name": "wasm-function[14754] nsh.36cb829c36.wasm:1",
+      "ms": 22
+    },
+    {
+      "name": "wasm-function[8832] nsh.36cb829c36.wasm:1",
+      "ms": 21
+    },
+    {
+      "name": "wasm-function[12659] nsh.36cb829c36.wasm:1",
+      "ms": 18
+    },
+    {
+      "name": "wasm-function[15110] nsh.36cb829c36.wasm:1",
+      "ms": 16
+    }
+  ],
+  "traceInclusiveMs": [
+    {
+      "name": "Paint",
+      "ms": 1905
+    },
+    {
+      "name": "FunctionCall",
+      "ms": 687
+    },
+    {
+      "name": "Layerize",
+      "ms": 252
+    },
+    {
+      "name": "EventDispatch",
+      "ms": 220
+    },
+    {
+      "name": "Layout",
+      "ms": 207
+    },
+    {
+      "name": "PrePaint",
+      "ms": 108
+    },
+    {
+      "name": "UpdateLayoutTree",
+      "ms": 80
+    }
+  ],
+  "paintTargetsMs": [
+    {
+      "name": "#document #3",
+      "ms": 1780
+    },
+    {
+      "name": "DIV class='nsh-v nsh-scroll nsh-oy nsh-sticky' #110",
+      "ms": 119
+    },
+    {
+      "name": "DIV #6",
+      "ms": 6
+    },
+    {
+      "name": "DIV class='nsh-v' #612",
+      "ms": 0
+    },
+    {
+      "name": "DIV class='nsh-v' #623",
+      "ms": 0
+    },
+    {
+      "name": "DIV class='nsh-v' #651",
+      "ms": 0
+    },
+    {
+      "name": "DIV class='nsh-v' #655",
+      "ms": 0
+    },
+    {
+      "name": "DIV class='nsh-v nsh-ad41917b' #616",
+      "ms": 0
+    }
+  ],
+  "layoutInvalidations": []
+}
