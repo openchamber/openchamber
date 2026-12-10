@@ -57,25 +57,23 @@ export function ToolScrollableSection(props: ToolScrollableSectionProps) {
     lastOffset = offset;
   };
 
+  const maxHeight = () => toolScrollableMaxHeight(props.maxHeightClass ?? "max-h-[60vh]", windowSize().height);
+
   return (
-    <View
-      class={`w-full min-w-0 flex-none flex-col ${props.outerClass ?? ""}`}
-      style={{ maxHeight: toolScrollableMaxHeight(props.maxHeightClass ?? "max-h-[60vh]", windowSize().height) }}
-      onWheel={wheel}
-    >
+    <View class={`w-full min-w-0 flex-none ${props.outerClass ?? ""}`} onWheel={wheel}>
       <ScrollableOverlay
         testID={props.testID}
         ref={(ref) => {
           scroll = ref;
           props.ref?.(ref);
         }}
-        outerClass="min-h-0 shrink"
+        fillContainer={false}
         useScrollShadow
         scrollShadowSize={24}
         disableHorizontal={props.disableHorizontal}
         onScroll={scrolled}
         onScrollShadowChange={props.onScrollShadowChange}
-        class={`min-w-0 ${props.class ?? ""}`}
+        class={`min-w-0 max-h-[${maxHeight()}px] ${props.class ?? ""}`}
       >
         <View class="w-full min-w-0">{props.children}</View>
       </ScrollableOverlay>
