@@ -250,7 +250,7 @@ export const OPENCHAMBER_WORKFLOW_ANSWER_ACTIONS = Object.freeze(
 export const REPORT_TOOL = 'openchamber_report';
 
 export const OPENCHAMBER_REPORT_ACTION_DEFINITIONS = Object.freeze([
-  { action: 'report.send', title: 'Report status', description: 'Only for a session another agent runs: where this session stands as its turn ends. state with summary; waiting also takes waitingFor and minutes, and waitingOn with the ids of what will wake it, needs-decision takes question. Checked on the spot; a mismatch says what to fix' },
+  { action: 'report.send', title: 'Report status', description: 'Only for a session another agent runs: where this session stands as its turn ends. Fields: see parameters. Checked on the spot; a mismatch says what to fix' },
 ]);
 
 export const OPENCHAMBER_REPORT_ACTIONS = Object.freeze(

@@ -56,6 +56,7 @@ import { SECRET_PARAMETER_PROPERTIES, SECRET_TOOL_DESCRIPTION } from './secret-t
 import { ACTIONS_PARAMETER_PROPERTIES, ACTIONS_TOOL_DESCRIPTION } from './actions-tool.js';
 import { ACTION_PARAMETER_NAMES, agentOnlyUsageError, LINK_PARAMETER, SECRET_RUN_FIELDS, unknownParameterError } from './action-parameters.js';
 import type { ParameterSchema } from './action-parameters.js';
+import { booleanNormalizationBlock, dependsOnRevivalBlock, xmlMarkerRevivalBlock } from './normalization-blocks.js';
 import { createProjectActionsTool } from '../openchamber-control/project-actions.js';
 import type { ProjectActionsDependencies } from '../openchamber-control/project-actions.js';
 import { createCallbackAddress } from './callback-address.js';
@@ -407,33 +408,6 @@ const createResult = ({ ok, action, data, error, exitCode }: ResultFields) => {
   return result;
 };
 
-const booleanNormalizationBlock = (parameters: Record<string, ParameterSchema>) => {
-  const booleanParameters = Object.entries(parameters)
-    .filter(([, schema]) => schema.type === 'boolean')
-    .map(([parameter]) => parameter);
-  if (booleanParameters.length === 0) return '';
-  return String.raw`        // A harness can stringify a boolean on the way here, and every
-        // downstream === true would read "true" as false. Exactly the two
-        // spellings are normalized, for the fields this tool declares boolean;
-        // every other value keeps its identity for the server's strict check.
-        for (const field of ${JSON.stringify(booleanParameters)}) {
-          if (args[field] === "true") args[field] = true
-          else if (args[field] === "false") args[field] = false
-        }
-`;
-};
-
-const dependsOnRevivalBlock = (parameters: Record<string, ParameterSchema>) => {
-  if (!Object.hasOwn(parameters, 'dependsOn')) return '';
-  return String.raw`        if (typeof args.dependsOn === "string") {
-          try {
-            const revived = JSON.parse(args.dependsOn)
-            if (Array.isArray(revived)) args.dependsOn = revived
-          } catch {}
-        }
-`;
-};
-
 const multiActionSchema = (definitions: readonly ActionDefinition[]) => ({
   property: {
     type: 'string',
@@ -486,6 +460,7 @@ const SECRET_RUN_PERMISSION = String.raw`        if (args.action === "secret.run
 const createToolEntry = ({ name, description, definitions, parameters, codeMode, answers = null, secretRun = false, shareFields = null }: ToolEntryOptions) => {
   const normalizeBooleans = booleanNormalizationBlock(parameters);
   const reviveDependsOn = dependsOnRevivalBlock(parameters);
+  const reviveXmlMarkers = xmlMarkerRevivalBlock(parameters);
   const [definition] = definitions;
   const actionSchema = definitions.length === 1 && definition ? singleActionSchema(definition) : multiActionSchema(definitions);
   const secretRunNormalize = secretRun ? '        if (args.action === "run") args.action = "secret.run"\n' : '';
@@ -518,7 +493,7 @@ const createToolEntry = ({ name, description, definitions, parameters, codeMode,
             if (revived !== null && typeof revived === 'object' && !Array.isArray(revived)) args.link = revived
           } catch {}
         }
-${reviveDependsOn}${actionSchema.normalize}${shareFoldBlock(shareFields)}${secretRunNormalize}${normalizeBooleans}        const actionTitles = ${JSON.stringify(AGENT_TOOL_ACTION_TITLES)}
+${reviveXmlMarkers}${reviveDependsOn}${actionSchema.normalize}${shareFoldBlock(shareFields)}${secretRunNormalize}${normalizeBooleans}        const actionTitles = ${JSON.stringify(AGENT_TOOL_ACTION_TITLES)}
         const title = Object.hasOwn(actionTitles, args.action) ? actionTitles[args.action] : args.action
         const progress = (extra) => context.progress({
           ${name}: {
