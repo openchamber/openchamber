@@ -293,23 +293,6 @@
       "proof": "tools/hot-idle/proofs/live.prove.ts"
     },
     {
-      "from": "src/state/settings-bridge.ts",
-      "hot": "sync/optimistic.ts",
-      "chain": [
-        "lib/persistence.ts",
-        "lib/settings/registry.ts",
-        "stores/messageQueueStore.ts",
-        "stores/messageQueueServer.ts",
-        "lib/messages/contextParts.ts",
-        "lib/leadReturn.ts",
-        "components/chat/lib/runningStep.ts",
-        "components/chat/lib/timelineRoles.ts",
-        "sync/optimistic.ts"
-      ],
-      "reason": "reads settings on start and when the native settings or project signals change (control stream ready frames), through packages/ui's persistence; never per event",
-      "proof": "tools/hot-idle/proofs/live.prove.ts"
-    },
-    {
       "via": "stores/useConfigStore.ts",
       "hot": "sync/optimistic.ts",
       "chain": [
@@ -358,10 +341,9 @@
       "proof": "tools/hot-idle/proofs/live.prove.ts"
     },
     {
-      "from": "src/chat/contracts/project-icon.ts",
+      "via": "lib/persistence.ts",
       "hot": "sync/optimistic.ts",
       "chain": [
-        "stores/useDirectoryStore.ts",
         "lib/persistence.ts",
         "lib/settings/registry.ts",
         "stores/messageQueueStore.ts",
@@ -372,25 +354,7 @@
         "components/chat/lib/timelineRoles.ts",
         "sync/optimistic.ts"
       ],
-      "reason": "The project mark selects session and worktree metadata. Native transcript sync handles streamed messages; resolving a mark does not apply React sync events.",
-      "proof": "tools/hot-idle/proofs/live.prove.ts"
-    },
-    {
-      "from": "src/chat/contracts/permission.ts",
-      "hot": "sync/optimistic.ts",
-      "chain": [
-        "stores/useDirectoryStore.ts",
-        "lib/persistence.ts",
-        "lib/settings/registry.ts",
-        "stores/messageQueueStore.ts",
-        "stores/messageQueueServer.ts",
-        "lib/messages/contextParts.ts",
-        "lib/leadReturn.ts",
-        "components/chat/lib/runningStep.ts",
-        "components/chat/lib/timelineRoles.ts",
-        "sync/optimistic.ts"
-      ],
-      "reason": "The permission actions read shortcut overrides and the home directory for display. Permission replies use the native session route, independently of transcript event processing.",
+      "reason": "packages/ui's settings read and write: runs on start, on settings changes and on user edits, never per streamed event; its chain to sync/optimistic.ts goes through the settings registry's message-queue defaults",
       "proof": "tools/hot-idle/proofs/live.prove.ts"
     }
   ]

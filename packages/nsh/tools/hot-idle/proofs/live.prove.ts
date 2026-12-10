@@ -21,6 +21,7 @@ test("with packages/ui's app-level bridges and the live contracts active, the ho
       "sync/session-ui-store.ts",
       "stores/useGlobalSessionsStore.ts",
       "stores/useProjectsStore.ts",
+      "lib/persistence.ts",
     ],
     activeDuringStream: ["src/chat/ChatScreen.tsx", "src/stores/transcript.ts"],
   });
