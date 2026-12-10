@@ -29,7 +29,7 @@ function Item({ item }: { item: ContextMenuFixtureItem }) {
       className={item.destructive ? "text-destructive" : undefined}
     >
       {item.icon ? <Icon name={item.icon} /> : null}
-      <span data-testid={`item-${item.id}-label`}>{item.label}</span>
+      <span>{item.label}</span>
     </ContextMenuItem>
   );
 }
@@ -60,13 +60,13 @@ export function ContextMenuFixture() {
         >
           {contextMenuTrigger}
         </ContextMenuTrigger>
-        <ContextMenuContent data-testid="popup">
+        <ContextMenuContent>
           {contextMenuItems.map((item) => (
             <Item key={item.id} item={item} />
           ))}
           <ContextMenuSub>
             <ContextMenuSubTrigger data-testid={`item-${contextMenuSubmenu.id}`}>
-              <span data-testid={`item-${contextMenuSubmenu.id}-label`}>{contextMenuSubmenu.label}</span>
+              <span>{contextMenuSubmenu.label}</span>
             </ContextMenuSubTrigger>
             <ContextMenuSubContent>
               {contextMenuSubmenu.items.map((item) => (

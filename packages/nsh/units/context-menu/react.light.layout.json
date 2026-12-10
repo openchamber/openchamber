@@ -68,49 +68,6 @@
       }
     },
     {
-      "testID": "popup",
-      "effectiveOpacity": 1,
-      "kind": "view",
-      "bounds": {
-        "x": 138,
-        "y": 51,
-        "width": 128,
-        "height": 153
-      },
-      "background": "#f3f1ef80",
-      "color": "#262521ff",
-      "border": null,
-      "opacity": 1,
-      "radius": 12,
-      "padding": {
-        "left": 4,
-        "right": 4
-      },
-      "text": null,
-      "textBounds": null,
-      "font": {
-        "size": 16,
-        "weight": 400,
-        "lineHeight": 24,
-        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
-      },
-      "shadow": "rgba(255, 255, 255, 0.7) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.14) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.08) 0px 1px 2px -0.5px, rgba(0, 0, 0, 0.11) 0px 4px 10px -2px, rgba(0, 0, 0, 0.12) 0px 14px 28px -6px",
-      "states": {
-        "hover": {
-          "background": "#f3f1ef80",
-          "color": "#262521ff",
-          "border": null,
-          "opacity": 1
-        },
-        "active": {
-          "background": "#f3f1ef80",
-          "color": "#262521ff",
-          "border": null,
-          "opacity": 1
-        }
-      }
-    },
-    {
       "testID": "item-rename",
       "effectiveOpacity": 1,
       "kind": "view",
@@ -129,49 +86,6 @@
         "left": 8,
         "right": 8
       },
-      "text": null,
-      "textBounds": null,
-      "font": {
-        "size": 13.5,
-        "weight": 400,
-        "lineHeight": 20,
-        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
-      },
-      "shadow": null,
-      "states": {
-        "hover": {
-          "background": "#0000000a",
-          "color": "#262521ff",
-          "border": null,
-          "opacity": 1
-        },
-        "active": {
-          "background": "#0000000a",
-          "color": "#262521ff",
-          "border": null,
-          "opacity": 1
-        }
-      }
-    },
-    {
-      "testID": "item-rename-label",
-      "effectiveOpacity": 1,
-      "kind": "view",
-      "bounds": {
-        "x": 172,
-        "y": 59,
-        "width": 50.453125,
-        "height": 20
-      },
-      "background": null,
-      "color": "#262521ff",
-      "border": null,
-      "opacity": 1,
-      "radius": 0,
-      "padding": {
-        "left": 0,
-        "right": 0
-      },
       "text": "Rename",
       "textBounds": {
         "x": 172,
@@ -188,13 +102,13 @@
       "shadow": null,
       "states": {
         "hover": {
-          "background": null,
+          "background": "#0000000a",
           "color": "#262521ff",
           "border": null,
           "opacity": 1
         },
         "active": {
-          "background": null,
+          "background": "#0000000a",
           "color": "#262521ff",
           "border": null,
           "opacity": 1
@@ -220,49 +134,6 @@
         "left": 8,
         "right": 8
       },
-      "text": null,
-      "textBounds": null,
-      "font": {
-        "size": 13.5,
-        "weight": 400,
-        "lineHeight": 20,
-        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
-      },
-      "shadow": null,
-      "states": {
-        "hover": {
-          "background": "#0000000a",
-          "color": "#262521ff",
-          "border": null,
-          "opacity": 1
-        },
-        "active": {
-          "background": "#0000000a",
-          "color": "#262521ff",
-          "border": null,
-          "opacity": 1
-        }
-      }
-    },
-    {
-      "testID": "item-archive-label",
-      "effectiveOpacity": 1,
-      "kind": "view",
-      "bounds": {
-        "x": 172,
-        "y": 87,
-        "width": 46.859375,
-        "height": 20
-      },
-      "background": null,
-      "color": "#262521ff",
-      "border": null,
-      "opacity": 1,
-      "radius": 0,
-      "padding": {
-        "left": 0,
-        "right": 0
-      },
       "text": "Archive",
       "textBounds": {
         "x": 172,
@@ -279,13 +150,13 @@
       "shadow": null,
       "states": {
         "hover": {
-          "background": null,
+          "background": "#0000000a",
           "color": "#262521ff",
           "border": null,
           "opacity": 1
         },
         "active": {
-          "background": null,
+          "background": "#0000000a",
           "color": "#262521ff",
           "border": null,
           "opacity": 1
@@ -311,49 +182,6 @@
         "left": 8,
         "right": 8
       },
-      "text": null,
-      "textBounds": null,
-      "font": {
-        "size": 13.5,
-        "weight": 400,
-        "lineHeight": 20,
-        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
-      },
-      "shadow": null,
-      "states": {
-        "hover": {
-          "background": "#0000000a",
-          "color": "#262521ff",
-          "border": null,
-          "opacity": 0.5
-        },
-        "active": {
-          "background": "#0000000a",
-          "color": "#262521ff",
-          "border": null,
-          "opacity": 0.5
-        }
-      }
-    },
-    {
-      "testID": "item-move-label",
-      "effectiveOpacity": 0.5,
-      "kind": "view",
-      "bounds": {
-        "x": 150,
-        "y": 115,
-        "width": 90.21875,
-        "height": 20
-      },
-      "background": null,
-      "color": "#262521ff",
-      "border": null,
-      "opacity": 1,
-      "radius": 0,
-      "padding": {
-        "left": 0,
-        "right": 0
-      },
       "text": "Move to folder",
       "textBounds": {
         "x": 150,
@@ -370,16 +198,16 @@
       "shadow": null,
       "states": {
         "hover": {
-          "background": null,
+          "background": "#0000000a",
           "color": "#262521ff",
           "border": null,
-          "opacity": 1
+          "opacity": 0.5
         },
         "active": {
-          "background": null,
+          "background": "#0000000a",
           "color": "#262521ff",
           "border": null,
-          "opacity": 1
+          "opacity": 0.5
         }
       }
     },
@@ -402,49 +230,6 @@
         "left": 8,
         "right": 8
       },
-      "text": null,
-      "textBounds": null,
-      "font": {
-        "size": 13.5,
-        "weight": 400,
-        "lineHeight": 20,
-        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
-      },
-      "shadow": null,
-      "states": {
-        "hover": {
-          "background": "#0000000a",
-          "color": "#262521ff",
-          "border": null,
-          "opacity": 1
-        },
-        "active": {
-          "background": "#0000000a",
-          "color": "#262521ff",
-          "border": null,
-          "opacity": 1
-        }
-      }
-    },
-    {
-      "testID": "item-share-label",
-      "effectiveOpacity": 1,
-      "kind": "view",
-      "bounds": {
-        "x": 150,
-        "y": 143,
-        "width": 36.09375,
-        "height": 20
-      },
-      "background": null,
-      "color": "#262521ff",
-      "border": null,
-      "opacity": 1,
-      "radius": 0,
-      "padding": {
-        "left": 0,
-        "right": 0
-      },
       "text": "Share",
       "textBounds": {
         "x": 150,
@@ -461,13 +246,13 @@
       "shadow": null,
       "states": {
         "hover": {
-          "background": null,
+          "background": "#0000000a",
           "color": "#262521ff",
           "border": null,
           "opacity": 1
         },
         "active": {
-          "background": null,
+          "background": "#0000000a",
           "color": "#262521ff",
           "border": null,
           "opacity": 1
@@ -536,49 +321,6 @@
         "left": 8,
         "right": 8
       },
-      "text": null,
-      "textBounds": null,
-      "font": {
-        "size": 13.5,
-        "weight": 400,
-        "lineHeight": 20,
-        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
-      },
-      "shadow": null,
-      "states": {
-        "hover": {
-          "background": "#ba453b1a",
-          "color": "#b7493fff",
-          "border": null,
-          "opacity": 1
-        },
-        "active": {
-          "background": "#ba453b1a",
-          "color": "#b7493fff",
-          "border": null,
-          "opacity": 1
-        }
-      }
-    },
-    {
-      "testID": "item-delete-label",
-      "effectiveOpacity": 1,
-      "kind": "view",
-      "bounds": {
-        "x": 172,
-        "y": 176,
-        "width": 40.5,
-        "height": 20
-      },
-      "background": null,
-      "color": "#b7493fff",
-      "border": null,
-      "opacity": 1,
-      "radius": 0,
-      "padding": {
-        "left": 0,
-        "right": 0
-      },
       "text": "Delete",
       "textBounds": {
         "x": 172,
@@ -595,13 +337,13 @@
       "shadow": null,
       "states": {
         "hover": {
-          "background": null,
+          "background": "#ba453b1a",
           "color": "#b7493fff",
           "border": null,
           "opacity": 1
         },
         "active": {
-          "background": null,
+          "background": "#ba453b1a",
           "color": "#b7493fff",
           "border": null,
           "opacity": 1

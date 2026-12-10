@@ -127,7 +127,7 @@
       }
     },
     {
-      "background": null,
+      "background": "#1b191985",
       "bounds": {
         "height": 153.0,
         "width": 128.0,
@@ -146,10 +146,10 @@
     {
       "background": null,
       "bounds": {
-        "height": 153.0,
-        "width": 128.0,
-        "x": 136.0,
-        "y": 51.0
+        "height": 145.0,
+        "width": 120.0,
+        "x": 140.0,
+        "y": 55.0
       },
       "effectiveOpacity": 1.0,
       "hidden": false,
@@ -161,101 +161,16 @@
       "testID": null
     },
     {
-      "background": "#1b191985",
-      "bounds": {
-        "height": 153.0,
-        "width": 128.0,
-        "x": 136.0,
-        "y": 51.0
-      },
-      "effectiveOpacity": 1.0,
-      "hidden": false,
-      "id": 18,
-      "kind": "View",
-      "opacity": 1.0,
-      "parent": 7,
-      "radius": 12.0,
-      "testID": "popup"
-    },
-    {
-      "background": "#ffffff0a",
-      "bounds": {
-        "height": 1.0,
-        "width": 104.0,
-        "x": 148.0,
-        "y": 51.0
-      },
-      "effectiveOpacity": 1.0,
-      "hidden": false,
-      "id": 20,
-      "kind": "View",
-      "opacity": 1.0,
-      "parent": 7,
-      "radius": 0.0,
-      "testID": null
-    },
-    {
       "background": null,
       "bounds": {
-        "height": 154.0,
-        "width": 129.0,
-        "x": 136.0,
-        "y": 51.0
+        "height": 28.0,
+        "width": 120.0,
+        "x": 140.0,
+        "y": 55.0
       },
       "effectiveOpacity": 1.0,
       "hidden": false,
-      "id": 22,
-      "kind": "View",
-      "opacity": 1.0,
-      "parent": 7,
-      "radius": 12.5,
-      "testID": null
-    },
-    {
-      "background": null,
-      "bounds": {
-        "height": 153.0,
-        "width": 128.0,
-        "x": 136.0,
-        "y": 51.0
-      },
-      "effectiveOpacity": 1.0,
-      "hidden": false,
-      "id": 24,
-      "kind": "View",
-      "opacity": 1.0,
-      "parent": 7,
-      "radius": 0.0,
-      "testID": null
-    },
-    {
-      "background": null,
-      "bounds": {
-        "height": 153.0,
-        "width": 128.0,
-        "x": 136.0,
-        "y": 51.0
-      },
-      "effectiveOpacity": 1.0,
-      "hidden": false,
-      "id": 26,
-      "kind": "View",
-      "opacity": 1.0,
-      "parent": 24,
-      "radius": 12.0,
-      "testID": null
-    },
-    {
-      "background": null,
-      "bounds": {
-        "height": 4.0,
-        "width": 128.0,
-        "x": 136.0,
-        "y": 51.0
-      },
-      "effectiveOpacity": 1.0,
-      "hidden": false,
-      "id": 28,
+      "id": 44,
       "kind": "View",
       "opacity": 1.0,
       "parent": 7,
@@ -272,10 +187,10 @@
       },
       "effectiveOpacity": 1.0,
       "hidden": false,
-      "id": 54,
+      "id": 46,
       "kind": "View",
       "opacity": 1.0,
-      "parent": 7,
+      "parent": 44,
       "radius": 9.0,
       "testID": "item-rename"
     },
@@ -289,10 +204,10 @@
       },
       "effectiveOpacity": 1.0,
       "hidden": false,
-      "id": 60,
+      "id": 48,
       "kind": "Image",
       "opacity": 1.0,
-      "parent": 54,
+      "parent": 46,
       "radius": 0.0,
       "testID": null
     },
@@ -306,12 +221,12 @@
       },
       "effectiveOpacity": 1.0,
       "hidden": false,
-      "id": 56,
+      "id": 50,
       "kind": "Text",
       "opacity": 1.0,
-      "parent": 54,
+      "parent": 46,
       "radius": 0.0,
-      "testID": "item-rename-label",
+      "testID": null,
       "text": {
         "color": "#ebe7dcff",
         "fontSize": 13.5,
@@ -330,10 +245,27 @@
       },
       "effectiveOpacity": 1.0,
       "hidden": false,
-      "id": 62,
+      "id": 54,
       "kind": "View",
       "opacity": 1.0,
       "parent": 7,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 28.0,
+        "width": 120.0,
+        "x": 140.0,
+        "y": 83.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 56,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 54,
       "radius": 9.0,
       "testID": "item-archive"
     },
@@ -347,10 +279,10 @@
       },
       "effectiveOpacity": 1.0,
       "hidden": false,
-      "id": 68,
+      "id": 58,
       "kind": "Image",
       "opacity": 1.0,
-      "parent": 62,
+      "parent": 56,
       "radius": 0.0,
       "testID": null
     },
@@ -364,12 +296,12 @@
       },
       "effectiveOpacity": 1.0,
       "hidden": false,
-      "id": 64,
+      "id": 60,
       "kind": "Text",
       "opacity": 1.0,
-      "parent": 62,
+      "parent": 56,
       "radius": 0.0,
-      "testID": "item-archive-label",
+      "testID": null,
       "text": {
         "color": "#ebe7dcff",
         "fontSize": 13.5,
@@ -386,12 +318,29 @@
         "x": 140.0,
         "y": 111.0
       },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 64,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 7,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 28.0,
+        "width": 120.0,
+        "x": 140.0,
+        "y": 111.0
+      },
       "effectiveOpacity": 0.5,
       "hidden": false,
-      "id": 70,
+      "id": 66,
       "kind": "View",
       "opacity": 0.5,
-      "parent": 7,
+      "parent": 64,
       "radius": 9.0,
       "testID": "item-move"
     },
@@ -405,12 +354,12 @@
       },
       "effectiveOpacity": 0.5,
       "hidden": false,
-      "id": 72,
+      "id": 68,
       "kind": "Text",
       "opacity": 1.0,
-      "parent": 70,
+      "parent": 66,
       "radius": 0.0,
-      "testID": "item-move-label",
+      "testID": null,
       "text": {
         "color": "#ebe7dcff",
         "fontSize": 13.5,
@@ -429,7 +378,7 @@
       },
       "effectiveOpacity": 1.0,
       "hidden": false,
-      "id": 32,
+      "id": 18,
       "kind": "View",
       "opacity": 1.0,
       "parent": 7,
@@ -446,10 +395,10 @@
       },
       "effectiveOpacity": 1.0,
       "hidden": false,
-      "id": 34,
+      "id": 20,
       "kind": "View",
       "opacity": 1.0,
-      "parent": 32,
+      "parent": 18,
       "radius": 0.0,
       "testID": null
     },
@@ -463,10 +412,27 @@
       },
       "effectiveOpacity": 1.0,
       "hidden": false,
-      "id": 36,
+      "id": 22,
       "kind": "View",
       "opacity": 1.0,
-      "parent": 34,
+      "parent": 20,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 28.0,
+        "width": 120.0,
+        "x": 140.0,
+        "y": 139.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 24,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 22,
       "radius": 9.0,
       "testID": "item-share"
     },
@@ -480,12 +446,12 @@
       },
       "effectiveOpacity": 1.0,
       "hidden": false,
-      "id": 38,
+      "id": 26,
       "kind": "Text",
       "opacity": 1.0,
-      "parent": 36,
+      "parent": 24,
       "radius": 0.0,
-      "testID": "item-share-label",
+      "testID": null,
       "text": {
         "color": "#ebe7dcff",
         "fontSize": 13.5,
@@ -504,10 +470,10 @@
       },
       "effectiveOpacity": 1.0,
       "hidden": false,
-      "id": 42,
+      "id": 30,
       "kind": "Image",
       "opacity": 1.0,
-      "parent": 36,
+      "parent": 24,
       "radius": 0.0,
       "testID": null
     },
@@ -521,7 +487,7 @@
       },
       "effectiveOpacity": 1.0,
       "hidden": false,
-      "id": 44,
+      "id": 32,
       "kind": "View",
       "opacity": 1.0,
       "parent": 7,
@@ -538,10 +504,27 @@
       },
       "effectiveOpacity": 1.0,
       "hidden": false,
-      "id": 46,
+      "id": 34,
       "kind": "View",
       "opacity": 1.0,
       "parent": 7,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 28.0,
+        "width": 120.0,
+        "x": 140.0,
+        "y": 172.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 36,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 34,
       "radius": 9.0,
       "testID": "item-delete"
     },
@@ -555,10 +538,10 @@
       },
       "effectiveOpacity": 1.0,
       "hidden": false,
-      "id": 52,
+      "id": 38,
       "kind": "Image",
       "opacity": 1.0,
-      "parent": 46,
+      "parent": 36,
       "radius": 0.0,
       "testID": null
     },
@@ -572,12 +555,12 @@
       },
       "effectiveOpacity": 1.0,
       "hidden": false,
-      "id": 48,
+      "id": 40,
       "kind": "Text",
       "opacity": 1.0,
-      "parent": 46,
+      "parent": 36,
       "radius": 0.0,
-      "testID": "item-delete-label",
+      "testID": null,
       "text": {
         "color": "#da5b4aff",
         "fontSize": 13.5,
@@ -585,23 +568,6 @@
         "lineHeight": 20.0,
         "text": "Delete"
       }
-    },
-    {
-      "background": null,
-      "bounds": {
-        "height": 4.0,
-        "width": 128.0,
-        "x": 136.0,
-        "y": 200.0
-      },
-      "effectiveOpacity": 1.0,
-      "hidden": false,
-      "id": 30,
-      "kind": "View",
-      "opacity": 1.0,
-      "parent": 7,
-      "radius": 0.0,
-      "testID": null
     }
   ],
   "scheme": "dark",

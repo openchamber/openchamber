@@ -136,14 +136,17 @@
       "id": 5,
       "kind": "View",
       "parent": 2,
-      "role": "menu"
+      "role": "menu",
+      "style": {
+        "background": "#f3f1ef80"
+      }
     },
     {
       "bounds": [
-        136.0,
-        51.0,
-        128.0,
-        153.0
+        140.0,
+        55.0,
+        120.0,
+        145.0
       ],
       "id": 7,
       "kind": "Scroll",
@@ -151,94 +154,12 @@
     },
     {
       "bounds": [
-        136.0,
-        51.0,
-        128.0,
-        153.0
+        140.0,
+        55.0,
+        120.0,
+        28.0
       ],
-      "corners": [
-        12.0,
-        12.0,
-        12.0,
-        12.0
-      ],
-      "id": 18,
-      "kind": "View",
-      "parent": 7,
-      "style": {
-        "background": "#f3f1ef80"
-      },
-      "testID": "popup"
-    },
-    {
-      "bounds": [
-        148.0,
-        51.0,
-        104.0,
-        1.0
-      ],
-      "id": 20,
-      "kind": "View",
-      "parent": 7,
-      "style": {
-        "background": "#ffffffb3"
-      }
-    },
-    {
-      "bounds": [
-        136.0,
-        51.0,
-        129.0,
-        154.0
-      ],
-      "corners": [
-        12.5,
-        12.5,
-        12.5,
-        12.5
-      ],
-      "id": 22,
-      "kind": "View",
-      "parent": 7
-    },
-    {
-      "bounds": [
-        136.0,
-        51.0,
-        0.0,
-        0.0
-      ],
-      "hidden": true,
-      "id": 24,
-      "kind": "View",
-      "parent": 7
-    },
-    {
-      "bounds": [
-        136.0,
-        51.0,
-        0.0,
-        0.0
-      ],
-      "corners": [
-        12.0,
-        12.0,
-        12.0,
-        12.0
-      ],
-      "hidden": true,
-      "id": 26,
-      "kind": "View",
-      "parent": 24
-    },
-    {
-      "bounds": [
-        136.0,
-        51.0,
-        128.0,
-        4.0
-      ],
-      "id": 28,
+      "id": 44,
       "kind": "View",
       "parent": 7
     },
@@ -255,10 +176,10 @@
         9.0,
         9.0
       ],
-      "id": 54,
+      "id": 46,
       "kind": "View",
       "name": "Rename",
-      "parent": 7,
+      "parent": 44,
       "role": "menuitem",
       "testID": "item-rename"
     },
@@ -269,9 +190,9 @@
         14.0,
         14.0
       ],
-      "id": 60,
+      "id": 48,
       "kind": "Image",
-      "parent": 54
+      "parent": 46
     },
     {
       "bounds": [
@@ -280,10 +201,9 @@
         51.0,
         20.0
       ],
-      "id": 56,
+      "id": 50,
       "kind": "Text",
-      "parent": 54,
-      "testID": "item-rename-label",
+      "parent": 46,
       "text": {
         "box": [
           170.0,
@@ -309,16 +229,27 @@
         120.0,
         28.0
       ],
+      "id": 54,
+      "kind": "View",
+      "parent": 7
+    },
+    {
+      "bounds": [
+        140.0,
+        83.0,
+        120.0,
+        28.0
+      ],
       "corners": [
         9.0,
         9.0,
         9.0,
         9.0
       ],
-      "id": 62,
+      "id": 56,
       "kind": "View",
       "name": "Archive",
-      "parent": 7,
+      "parent": 54,
       "role": "menuitem",
       "testID": "item-archive"
     },
@@ -329,9 +260,9 @@
         14.0,
         14.0
       ],
-      "id": 68,
+      "id": 58,
       "kind": "Image",
-      "parent": 62
+      "parent": 56
     },
     {
       "bounds": [
@@ -340,10 +271,9 @@
         47.0,
         20.0
       ],
-      "id": 64,
+      "id": 60,
       "kind": "Text",
-      "parent": 62,
-      "testID": "item-archive-label",
+      "parent": 56,
       "text": {
         "box": [
           170.0,
@@ -369,6 +299,17 @@
         120.0,
         28.0
       ],
+      "id": 64,
+      "kind": "View",
+      "parent": 7
+    },
+    {
+      "bounds": [
+        140.0,
+        111.0,
+        120.0,
+        28.0
+      ],
       "corners": [
         9.0,
         9.0,
@@ -376,10 +317,10 @@
         9.0
       ],
       "effectiveOpacity": 0.5,
-      "id": 70,
+      "id": 66,
       "kind": "View",
       "name": "Move to folder",
-      "parent": 7,
+      "parent": 64,
       "role": "menuitem",
       "states": [
         "disabled"
@@ -397,10 +338,9 @@
         20.0
       ],
       "effectiveOpacity": 0.5,
-      "id": 72,
+      "id": 68,
       "kind": "Text",
-      "parent": 70,
-      "testID": "item-move-label",
+      "parent": 66,
       "text": {
         "box": [
           148.0,
@@ -426,7 +366,7 @@
         120.0,
         28.0
       ],
-      "id": 32,
+      "id": 18,
       "kind": "View",
       "parent": 7
     },
@@ -437,9 +377,20 @@
         120.0,
         28.0
       ],
-      "id": 34,
+      "id": 20,
       "kind": "View",
-      "parent": 32
+      "parent": 18
+    },
+    {
+      "bounds": [
+        140.0,
+        139.0,
+        120.0,
+        28.0
+      ],
+      "id": 22,
+      "kind": "View",
+      "parent": 20
     },
     {
       "bounds": [
@@ -454,10 +405,10 @@
         9.0,
         9.0
       ],
-      "id": 36,
+      "id": 24,
       "kind": "View",
       "name": "Share",
-      "parent": 34,
+      "parent": 22,
       "role": "menuitem",
       "testID": "item-share"
     },
@@ -468,10 +419,9 @@
         37.0,
         20.0
       ],
-      "id": 38,
+      "id": 26,
       "kind": "Text",
-      "parent": 36,
-      "testID": "item-share-label",
+      "parent": 24,
       "text": {
         "box": [
           148.0,
@@ -497,9 +447,9 @@
         14.0,
         14.0
       ],
-      "id": 42,
+      "id": 30,
       "kind": "Image",
-      "parent": 36
+      "parent": 24
     },
     {
       "bounds": [
@@ -508,7 +458,7 @@
         128.0,
         1.0
       ],
-      "id": 44,
+      "id": 32,
       "kind": "View",
       "parent": 7,
       "style": {
@@ -523,16 +473,27 @@
         120.0,
         28.0
       ],
+      "id": 34,
+      "kind": "View",
+      "parent": 7
+    },
+    {
+      "bounds": [
+        140.0,
+        172.0,
+        120.0,
+        28.0
+      ],
       "corners": [
         9.0,
         9.0,
         9.0,
         9.0
       ],
-      "id": 46,
+      "id": 36,
       "kind": "View",
       "name": "Delete",
-      "parent": 7,
+      "parent": 34,
       "role": "menuitem",
       "testID": "item-delete"
     },
@@ -543,9 +504,9 @@
         14.0,
         14.0
       ],
-      "id": 52,
+      "id": 38,
       "kind": "Image",
-      "parent": 46
+      "parent": 36
     },
     {
       "bounds": [
@@ -554,10 +515,9 @@
         41.0,
         20.0
       ],
-      "id": 48,
+      "id": 40,
       "kind": "Text",
-      "parent": 46,
-      "testID": "item-delete-label",
+      "parent": 36,
       "text": {
         "box": [
           170.0,
@@ -575,17 +535,6 @@
         },
         "lines": 1
       }
-    },
-    {
-      "bounds": [
-        136.0,
-        200.0,
-        128.0,
-        4.0
-      ],
-      "id": 30,
-      "kind": "View",
-      "parent": 7
     }
   ],
   "scheme": "light",

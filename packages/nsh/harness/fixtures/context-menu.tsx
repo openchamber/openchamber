@@ -13,7 +13,6 @@ export function ContextMenuFixture() {
   return (
     <View testID="fixture" class="w-[480px] h-[300px] items-start p-4 bg-background text-foreground antialiased">
       <ContextMenu
-        testID="popup"
         triggerTestID="trigger"
         triggerClass="h-20 w-60 items-center justify-center rounded-[9px] border border-dashed border-border"
         onOpenChange={(open) => probe(open ? "open" : "close")()}
@@ -38,7 +37,7 @@ export function ContextMenuFixture() {
           testID={`item-${contextMenuDanger.id}`}
           label={contextMenuDanger.label}
           icon={contextMenuDanger.icon}
-          destructive
+          variant="destructive"
           onSelect={probe(`select:${contextMenuDanger.id}`)}
         />
       </ContextMenu>

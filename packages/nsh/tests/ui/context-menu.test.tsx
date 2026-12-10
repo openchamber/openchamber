@@ -47,7 +47,7 @@ describe("ContextMenu", () => {
     const app = await openUnit("context-menu");
     await app.rightClick("id:trigger");
     expect(app.accessibility("id:item-rename")?.role).toBe("menuitem");
-    const destructive = reactLight.nodes.find((node) => node.testID === "item-delete-label")?.color;
+    const destructive = reactLight.nodes.find((node) => node.testID === "item-delete")?.color;
     expect(app.spanStyle("text:Delete").color).toBe(destructive);
   });
 
