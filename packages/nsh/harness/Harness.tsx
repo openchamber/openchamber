@@ -4,6 +4,7 @@ import { ButtonFixture } from "./fixtures/button";
 import { DateTimeClockFixture, DateTimeFixture, DateTimeOpenFixture } from "./fixtures/date-time";
 import { DiffCountFixture } from "./fixtures/diff-count";
 import { DropdownMenuFixture, DropdownMenuLongFixture } from "./fixtures/dropdown-menu";
+import { DropdownMenuKeyboardFixture } from "./fixtures/dropdown-menu";
 import { DropdownTriggerFixture } from "./fixtures/dropdown-trigger";
 import { InputFixture } from "./fixtures/input";
 import { LevitatingLogoFixture } from "./fixtures/levitating-logo";
@@ -17,6 +18,7 @@ import { ChatFixture, SettingsFixture } from "./fixtures/screens";
 const fixtures = new Map([
   ["button", ButtonFixture],
   ["dropdown-menu", DropdownMenuFixture],
+  ["dropdown-menu-keyboard", DropdownMenuKeyboardFixture],
   ["dropdown-menu-long", DropdownMenuLongFixture],
   ["dropdown-trigger", DropdownTriggerFixture],
   ["input", InputFixture],
