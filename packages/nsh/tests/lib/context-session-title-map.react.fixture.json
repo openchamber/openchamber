@@ -1,0 +1,384 @@
+[
+  {
+    "operation": "buildSessionTitleMap",
+    "input": [
+      [
+        {
+          "session": [
+            {
+              "id": "a",
+              "title": " older ",
+              "time": {
+                "updated": 5
+              }
+            },
+            {
+              "id": "b",
+              "title": "Beta"
+            },
+            {
+              "id": "c",
+              "title": ""
+            }
+          ]
+        },
+        {
+          "session": [
+            {
+              "id": "a",
+              "title": " newer ",
+              "time": {
+                "updated": 7
+              }
+            },
+            {
+              "id": "b",
+              "title": "  "
+            },
+            {
+              "id": "c",
+              "title": null
+            }
+          ]
+        },
+        {
+          "session": [
+            {
+              "id": "a",
+              "title": "   equal later   ",
+              "time": {
+                "updated": 7
+              }
+            },
+            {
+              "id": "b"
+            }
+          ]
+        }
+      ],
+      [
+        "b",
+        "a",
+        "c",
+        "missing"
+      ]
+    ],
+    "expected": [
+      [
+        "a",
+        "equal later"
+      ],
+      [
+        "b",
+        "Beta"
+      ]
+    ]
+  },
+  {
+    "operation": "buildSessionTitleMap",
+    "input": [
+      [
+        {
+          "session": [
+            {
+              "id": "a",
+              "title": "   equal later   ",
+              "time": {
+                "updated": 7
+              }
+            },
+            {
+              "id": "b"
+            }
+          ]
+        },
+        {
+          "session": [
+            {
+              "id": "a",
+              "title": " newer ",
+              "time": {
+                "updated": 7
+              }
+            },
+            {
+              "id": "b",
+              "title": "  "
+            },
+            {
+              "id": "c",
+              "title": null
+            }
+          ]
+        },
+        {
+          "session": [
+            {
+              "id": "a",
+              "title": " older ",
+              "time": {
+                "updated": 5
+              }
+            },
+            {
+              "id": "b",
+              "title": "Beta"
+            },
+            {
+              "id": "c",
+              "title": ""
+            }
+          ]
+        }
+      ],
+      [
+        "a",
+        "b"
+      ]
+    ],
+    "expected": [
+      [
+        "a",
+        "newer"
+      ],
+      [
+        "b",
+        "Beta"
+      ]
+    ]
+  },
+  {
+    "operation": "buildSessionTitleMap",
+    "input": [
+      [
+        {
+          "session": [
+            {
+              "id": "a",
+              "title": " older ",
+              "time": {
+                "updated": 5
+              }
+            },
+            {
+              "id": "b",
+              "title": "Beta"
+            },
+            {
+              "id": "c",
+              "title": ""
+            }
+          ]
+        }
+      ],
+      []
+    ],
+    "expected": []
+  },
+  {
+    "operation": "buildSessionTitleMap",
+    "input": [
+      [],
+      [
+        "a"
+      ]
+    ],
+    "expected": []
+  },
+  {
+    "operation": "buildSessionTitleMap",
+    "input": [
+      [
+        {
+          "session": [
+            {
+              "id": "a",
+              "title": " older ",
+              "time": {
+                "updated": 5
+              }
+            },
+            {
+              "id": "b",
+              "title": "Beta"
+            },
+            {
+              "id": "c",
+              "title": ""
+            }
+          ]
+        },
+        {
+          "session": [
+            {
+              "id": "a",
+              "title": " newer ",
+              "time": {
+                "updated": 7
+              }
+            },
+            {
+              "id": "b",
+              "title": "  "
+            },
+            {
+              "id": "c",
+              "title": null
+            }
+          ]
+        },
+        {
+          "session": [
+            {
+              "id": "a",
+              "title": "   equal later   ",
+              "time": {
+                "updated": 7
+              }
+            },
+            {
+              "id": "b"
+            }
+          ]
+        }
+      ],
+      [
+        "missing",
+        "c"
+      ]
+    ],
+    "expected": []
+  },
+  {
+    "operation": "areTitleMapsEqual",
+    "input": [
+      [],
+      []
+    ],
+    "expected": true
+  },
+  {
+    "operation": "areTitleMapsEqual",
+    "input": [
+      [
+        [
+          "a",
+          "A"
+        ]
+      ],
+      []
+    ],
+    "expected": false
+  },
+  {
+    "operation": "areTitleMapsEqual",
+    "input": [
+      [
+        [
+          "a",
+          "A"
+        ]
+      ],
+      [
+        [
+          "a",
+          "B"
+        ]
+      ]
+    ],
+    "expected": false
+  },
+  {
+    "operation": "areTitleMapsEqual",
+    "input": [
+      [
+        [
+          "a",
+          "A"
+        ],
+        [
+          "b",
+          "B"
+        ]
+      ],
+      [
+        [
+          "b",
+          "B"
+        ],
+        [
+          "a",
+          "A"
+        ]
+      ]
+    ],
+    "expected": true
+  },
+  {
+    "operation": "areTitleMapsEqual",
+    "input": [
+      [
+        [
+          "a",
+          "A"
+        ]
+      ],
+      [
+        [
+          "b",
+          "A"
+        ]
+      ]
+    ],
+    "expected": false
+  },
+  {
+    "operation": "getSessionIDFromDedupeKey",
+    "input": [
+      null
+    ],
+    "expected": null
+  },
+  {
+    "operation": "getSessionIDFromDedupeKey",
+    "input": [
+      ""
+    ],
+    "expected": null
+  },
+  {
+    "operation": "getSessionIDFromDedupeKey",
+    "input": [
+      "session:"
+    ],
+    "expected": null
+  },
+  {
+    "operation": "getSessionIDFromDedupeKey",
+    "input": [
+      "session:   "
+    ],
+    "expected": null
+  },
+  {
+    "operation": "getSessionIDFromDedupeKey",
+    "input": [
+      "not-session:a"
+    ],
+    "expected": null
+  },
+  {
+    "operation": "getSessionIDFromDedupeKey",
+    "input": [
+      "session:  a  "
+    ],
+    "expected": "a"
+  },
+  {
+    "operation": "getSessionIDFromDedupeKey",
+    "input": [
+      "session:a:b"
+    ],
+    "expected": "a:b"
+  }
+]
