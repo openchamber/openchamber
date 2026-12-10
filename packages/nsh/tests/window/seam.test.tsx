@@ -75,6 +75,25 @@ describe("packages/ui code on NSH's window seam", () => {
     expect(read(app).log).toContain("popstate:/");
   });
 
+  test("document.activeElement is the port's focused text field, the same node while it keeps the focus, and nothing otherwise", async () => {
+    const app = await openApp("ios");
+    const probe = async () => {
+      await app.press("id:probe-active");
+      return read(app).log.at(-1);
+    };
+    expect(await probe()).toBe("active:none");
+    await app.press("id:focus-draft");
+    expect(await probe()).toBe("active:TEXTAREA:hello:2-4:new");
+    expect(await probe()).toBe("active:TEXTAREA:hello:2-4:same");
+    await app.press("id:focus-search");
+    await app.press("id:stale-clear-draft");
+    expect(await probe()).toBe("active:INPUT::0-0:new");
+    await app.press("id:focus-draft");
+    await app.press("id:blur-active");
+    expect(read(app).log).toContain("blur:draft");
+    expect(await probe()).toBe("active:none");
+  });
+
   test("Capacitor's App plugin hears the app state and the links that open the app", async () => {
     const app = await openApp("ios");
     await app.setLifecycle("background");

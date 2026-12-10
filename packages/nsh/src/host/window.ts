@@ -1,8 +1,10 @@
-import { colorScheme, effect, inputModality, keyboardFrame, lifecycle, network, openUrl, pixelRatio, platform, reduceMotion, untracked, wakeCount, windowSize } from "nsh";
+import { colorScheme, effect, inputModality, keyboardFrame, lifecycle, network, pixelRatio, platform, reduceMotion, untracked, wakeCount, windowSize } from "nsh";
 import { Application, currentWindow, isAvailable as desktopAvailable } from "nsh/desktop";
 
 import { getRuntimeApiBaseUrl } from "../state/runtime-switch";
 import { Capacitor } from "./capacitor/core";
+import { type FocusedField, focusedField } from "./focus";
+import { openExternal } from "./open";
 
 export type HostListener = ((event: Event) => void) | { handleEvent(event: Event): void };
 
@@ -20,10 +22,6 @@ type MediaQuery = {
 const phone = platform.os === "ios" || platform.os === "android";
 
 const touch = platform.idiom === "phone" || platform.idiom === "pad";
-
-const openOutside = (url: string) => {
-  void openUrl(url).catch((error: Error) => console.warn(`could not open ${url}: ${error.message}`));
-};
 
 function noDom(name: string): never {
   throw new Error(`${name}: NSH has no DOM; a packages/ui path that builds or measures DOM nodes is hand work there`);
@@ -192,12 +190,12 @@ const hostLocation = {
   assign(url: string) {
     const target = new URL(url, currentUrl());
     if (sameApp(target)) navigateInApp(target.href, "push");
-    else openOutside(target.href);
+    else openExternal(target.href);
   },
   replace(url: string) {
     const target = new URL(url, currentUrl());
     if (sameApp(target)) navigateInApp(target.href, "replace");
-    else openOutside(target.href);
+    else openExternal(target.href);
   },
   reload,
   toString() { return currentUrl().href; },
@@ -300,18 +298,56 @@ function hidden(): boolean {
   return lifecycle() === "background";
 }
 
+function fieldElement(field: FocusedField) {
+  const tagName = field.kind === "textarea" ? "TEXTAREA" : "INPUT";
+  return {
+    nodeType: 1,
+    tagName,
+    nodeName: tagName,
+    localName: tagName.toLowerCase(),
+    isContentEditable: false,
+    blur: () => field.blur(),
+    focus: () => undefined,
+    get value() { return field.value; },
+    get selectionStart() { return field.selectionStart; },
+    get selectionEnd() { return field.selectionEnd; },
+  };
+}
+
+type FieldElement = ReturnType<typeof fieldElement>;
+
+const elementOfFocusedField = new WeakMap<FocusedField, FieldElement>();
+
+function focusedFieldElement(): FieldElement | null {
+  const field = untracked(focusedField);
+  if (!field) return null;
+  const known = elementOfFocusedField.get(field);
+  if (known) return known;
+  const element = fieldElement(field);
+  elementOfFocusedField.set(field, element);
+  return element;
+}
+
+type DocumentState = {
+  readonly visibilityState: "hidden" | "visible";
+  readonly hidden: boolean;
+  readonly defaultView: typeof globalThis;
+  readonly activeElement: FieldElement | null;
+};
+
 function focused(): boolean {
   return lifecycle() === "active";
 }
 
+// SAFETY: the descriptors below add exactly DocumentState's getters to documentEvents.
 const hostDocument = Object.assign(Object.defineProperties(documentEvents, {
   visibilityState: { get: () => (untracked(hidden) ? "hidden" : "visible"), enumerable: true },
   hidden: { get: () => untracked(hidden), enumerable: true },
   defaultView: { get: () => globalThis, enumerable: true },
-}), {
+  activeElement: { get: focusedFieldElement, enumerable: true },
+}) as typeof documentEvents & DocumentState, {
   nodeType: 9,
   hasFocus: () => untracked(focused),
-  activeElement: null,
   documentElement: elementStub("html"),
   body: elementStub("body"),
   head: elementStub("head"),
@@ -356,8 +392,7 @@ const windowProperties = {
   matchMedia: { value: matchMedia, writable: true },
   open: {
     value: (url?: string | URL) => {
-      if (url) openOutside(String(new URL(String(url), currentUrl())));
-      return null;
+      return url ? openExternal(String(new URL(String(url), currentUrl()))) : null;
     },
     writable: true,
   },

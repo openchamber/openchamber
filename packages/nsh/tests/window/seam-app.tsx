@@ -9,6 +9,7 @@ import { subscribeWorktreeTopologyRevalidation } from "@/hooks/worktreeTopologyR
 import { useDeviceInfo, useTabletLayout } from "@/lib/device";
 import { isCapacitorApp } from "@/lib/platform";
 import { onSurfaceAttentionChange } from "@/lib/surfaceAttention";
+import { type FocusedField, clearFocusedIfHeldBy, setFocused } from "../../src/host/focus";
 import { useHook } from "../../src/state/hooks/use-hook";
 import { RUNS_KEY } from "./seam-keys";
 
@@ -94,6 +95,25 @@ function Hosts() {
   );
 }
 
+const draft: FocusedField = {
+  kind: "textarea",
+  value: "hello",
+  selectionStart: 2,
+  selectionEnd: 4,
+  blur: () => {
+    note("blur:draft");
+    clearFocusedIfHeldBy(draft);
+  },
+};
+const search: FocusedField = { kind: "input", value: "", selectionStart: 0, selectionEnd: 0, blur: () => clearFocusedIfHeldBy(search) };
+let seenActive: typeof document.activeElement = null;
+
+function probeActive() {
+  const active = document.activeElement;
+  note(active ? `active:${active.tagName}:${active.value}:${active.selectionStart}-${active.selectionEnd}:${active === seenActive ? "same" : "new"}` : "active:none");
+  seenActive = active;
+}
+
 mount(() => (
   <View>
     <Hosts />
@@ -101,5 +121,10 @@ mount(() => (
     <Button id="navigate" onPress={() => location.assign("/session/42")} />
     <Button id="external" onPress={() => location.assign("https://example.com/docs")} />
     <Button id="back" onPress={() => history.back()} />
+    <Button id="focus-draft" onPress={() => setFocused(draft)} />
+    <Button id="focus-search" onPress={() => setFocused(search)} />
+    <Button id="stale-clear-draft" onPress={() => clearFocusedIfHeldBy(draft)} />
+    <Button id="blur-active" onPress={() => document.activeElement?.blur()} />
+    <Button id="probe-active" onPress={probeActive} />
   </View>
 ));
