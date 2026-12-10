@@ -138,5 +138,16 @@ describe("ToolScrollableSection", () => {
     expect(offset(app, "tss-live")).toBe(560);
   });
 
+  test("output that grows and finishes in one update stays where follow left it", async () => {
+    const app = await openLive();
+    await app.press("id:live-rows-30");
+    expect(offset(app, "tss-live")).toBe(360);
+    await app.press("id:live-complete-40");
+    expect(offset(app, "tss-live")).toBe(360);
+    expect(lastShadow(app, "tss-live")).toBe("both");
+    await app.press("id:live-stream");
+    expect(offset(app, "tss-live")).toBe(560);
+  });
+
   test.todo("HOLD: a wheel up stops following before any scroll arrives (nsh/test has no wheel step; prove in a real window)");
 });

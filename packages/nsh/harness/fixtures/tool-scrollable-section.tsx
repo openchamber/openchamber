@@ -15,6 +15,8 @@ import {
 import type { ToolScrollableMaxHeight, ToolScrollableState } from "../../src/ui/tool-scrollable-section.states";
 import { probe } from "../probe";
 
+type Output = { rows: number; streaming: boolean };
+
 const STEP_SETTLE_MS = 50;
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, STEP_SETTLE_MS));
 
@@ -59,8 +61,7 @@ function Section(props: {
 
 function ScriptedCell(props: { state: ToolScrollableState; onDone: () => void }) {
   const { state } = props;
-  const rows = signal(state.rows);
-  const streaming = signal(state.streaming === true);
+  const output = signal<Output>({ rows: state.rows, streaming: state.streaming === true });
   let scroll: ScrollRef | undefined;
 
   const play = async () => {
@@ -71,8 +72,7 @@ function ScriptedCell(props: { state: ToolScrollableState; onDone: () => void })
     }
     for (const [index, step] of (state.steps ?? []).entries()) {
       if (step.do === "output") {
-        rows.set(step.rows);
-        streaming.set(step.streaming);
+        output.set({ rows: step.rows, streaming: step.streaming });
       } else if (step.do === "scroll") {
         if (step.to === "end") scroll?.scrollToEnd({ animated: false });
         else scroll?.scrollTo({ y: step.to, animated: false });
@@ -93,8 +93,8 @@ function ScriptedCell(props: { state: ToolScrollableState; onDone: () => void })
     <Section
       id={state.id}
       maxHeight={state.maxHeight}
-      rows={rows()}
-      streaming={streaming()}
+      rows={output().rows}
+      streaming={output().streaming}
       wideRow={state.wideRow}
       disableHorizontal={state.disableHorizontal}
       onScrollRef={(ref) => {
@@ -128,18 +128,19 @@ function ScriptedMatrix() {
 const LIVE_ROWS = [8, 16, 20, 25, 30, 40] as const;
 
 function LiveSection() {
-  const rows = signal(8);
-  const streaming = signal(true);
+  const output = signal<Output>({ rows: 8, streaming: true });
+  const update = (next: Partial<Output>) => output.set({ ...output(), ...next });
   return (
     <View testID="fixture" class="self-start gap-4 bg-background p-4 text-foreground">
       <View class="flex-row flex-wrap gap-2">
         {LIVE_ROWS.map((count) => (
-          <Button testID={`live-rows-${count}`} label={`${count} rows`} onPress={() => rows.set(count)} />
+          <Button testID={`live-rows-${count}`} label={`${count} rows`} onPress={() => update({ rows: count })} />
         ))}
-        <Button testID="live-complete" label="Complete" onPress={() => streaming.set(false)} />
-        <Button testID="live-stream" label="Stream" onPress={() => streaming.set(true)} />
+        <Button testID="live-complete" label="Complete" onPress={() => update({ streaming: false })} />
+        <Button testID="live-complete-40" label="40 rows, complete" onPress={() => update({ rows: 40, streaming: false })} />
+        <Button testID="live-stream" label="Stream" onPress={() => update({ streaming: true })} />
       </View>
-      <Section id="tss-live" maxHeight="max-h-60" rows={rows()} streaming={streaming()} />
+      <Section id="tss-live" maxHeight="max-h-60" rows={output().rows} streaming={output().streaming} />
     </View>
   );
 }
