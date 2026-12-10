@@ -1,0 +1,3 @@
+text "تم العثور على ملفين.": x -2.79 px
+text "Updated 2 files.": missing in NSH (reference at 32,302, 91.578125×17)
+2 hints; matched 29 of 29 controls and 5 of 6 texts
