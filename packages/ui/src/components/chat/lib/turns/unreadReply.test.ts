@@ -32,7 +32,7 @@ describe('findUnreadReplyRow', () => {
 
     test('names the first row after the prompt of the first turn answered since the last view', () => {
         const found = findUnreadReplyRow(entries, rows, 25, false);
-        const firstOfSecondTurn = rows.find((row) => row.kind !== 'ungrouped' && row.kind !== 'turn-head' && row.entry.turn.turnId === 'u2');
+        const firstOfSecondTurn = rows.find((row) => row.kind !== 'ungrouped' && row.kind !== 'turn-head' && row.kind !== 'quick-push-record' && row.entry.turn.turnId === 'u2');
         expect(found?.rowKey).toBe(firstOfSecondTurn?.key);
         expect(found?.messageId).toBe('a2');
     });

@@ -79,7 +79,7 @@ export type TranscriptListState = {
 
 type Anchor = RowAnchor<Slot>;
 
-const turnIdOf = (row: TimelineRow): string | null => (row.kind === 'ungrouped' ? null : row.entry.turn.turnId);
+const turnIdOf = (row: TimelineRow): string | null => (row.kind === 'ungrouped' || row.kind === 'quick-push-record' ? null : row.entry.turn.turnId);
 
 const setStyleHeight = (carrier: HTMLElement, height: number | null): void => {
     carrier.style.height = height === null ? '' : `${height}px`;

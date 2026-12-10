@@ -1,6 +1,6 @@
 import express from 'express';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { registerOpenCodeProxy } from './lib/opencode/proxy.js';
 
@@ -40,11 +40,16 @@ describe('license conversation gate', () => {
   let upstreamServer;
   let proxyServer;
 
+  beforeEach(() => {
+    vi.stubEnv('MADUODUO_BUILD_PROFILE', 'customer');
+  });
+
   afterEach(async () => {
     await closeServer(proxyServer);
     await closeServer(upstreamServer);
     proxyServer = undefined;
     upstreamServer = undefined;
+    vi.unstubAllEnvs();
   });
 
   const setup = async ({ session, promptStatus = 200, licenseRuntime = null, upstreamCalls = [] } = {}) => {

@@ -225,7 +225,7 @@ const unifiedRows = (entry: TurnEntry, options: TimelineRowsOptions, fields: Tur
             items.push(-1);
             return;
         }
-        if (row.kind === 'ungrouped' || row.depth === 0) item += 1;
+        if (row.kind === 'ungrouped' || row.kind === 'quick-push-record' || row.depth === 0) item += 1;
         items.push(item);
     });
     if (expansion === undefined && item + notes <= 0) return work;
@@ -247,7 +247,7 @@ const turnRows = (entry: TurnEntry, options: TimelineRowsOptions, heldKeys: read
     const endsWithLine = last.kind === 'turn-group' || last.kind === 'turn-fold' || (last.kind === 'turn-head' && entry.turn.userMessage.info.role !== 'user')
         || (lastMessage !== undefined && lastMessage.info.role === 'assistant' && lastMessage.info.error === undefined && visibleMessageParts(lastMessage, options.showReasoningTraces).length === 0);
     const lineFollows = next !== undefined && next.info.role !== 'user';
-    if (last.kind !== 'ungrouped' && !isHiddenUserMessage(next) && !(endsWithLine && lineFollows)) rows[rows.length - 1] = { ...last, gapBelow: true };
+    if (last.kind !== 'ungrouped' && last.kind !== 'quick-push-record' && !isHiddenUserMessage(next) && !(endsWithLine && lineFollows)) rows[rows.length - 1] = { ...last, gapBelow: true };
     return rows;
 };
 
@@ -344,7 +344,7 @@ export const buildTimelineRows = (
     const heldKeys = (entry: TurnEntry): string[] => {
         const { turnId } = entry.turn;
         if (options.isTurnHeld?.(turnId) !== true) return [];
-        return previous.flatMap((row) => (row.kind !== 'ungrouped' && row.kind !== 'turn-head' && row.kind !== 'turn-fold' && row.entry.turn.turnId === turnId ? [row.key] : []));
+        return previous.flatMap((row) => (row.kind !== 'ungrouped' && row.kind !== 'quick-push-record' && row.kind !== 'turn-head' && row.kind !== 'turn-fold' && row.entry.turn.turnId === turnId ? [row.key] : []));
     };
     for (const entry of entries) {
         let built: TimelineRow[];

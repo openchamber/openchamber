@@ -28,6 +28,7 @@ export function assistantRowInput(row: RenderRow, entry: RenderEntry, env: Timel
             reviewTransferDirection: env.reviewTransferDirection,
         };
     }
+    if (row.kind === 'quick-push-record' || entry.kind === 'quick-push-record') return;
     if (row.kind !== 'turn-message') return;
     const state = turnMessageState(entry.turn, activeId);
     const message = state.assistantById.get(row.messageId);

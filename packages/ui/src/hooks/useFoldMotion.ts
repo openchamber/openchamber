@@ -40,7 +40,7 @@ const settledFold = (previous: readonly RenderRow[], next: readonly RenderRow[])
     if (!before || before.kind !== 'turn-fold' || !before.live) return undefined;
     const kept = new Set(next.map((row) => row.key));
     const { turnId } = fold.entry.turn;
-    const inside = new Set(previous.flatMap((row) => (row.kind !== 'ungrouped' && row.entry.turn.turnId === turnId && !kept.has(row.key) ? [row.key] : [])));
+    const inside = new Set(previous.flatMap((row) => (row.kind !== 'ungrouped' && row.kind !== 'quick-push-record' && row.entry.turn.turnId === turnId && !kept.has(row.key) ? [row.key] : [])));
     return inside.size > 0 ? { key: fold.key, inside } : undefined;
 };
 

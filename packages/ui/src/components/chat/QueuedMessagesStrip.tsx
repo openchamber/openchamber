@@ -123,9 +123,8 @@ const QueuedMessageRow: React.FC<QueuedMessageRowProps> = ({ message, target, co
                                 variant="ghost"
                                 size="sm"
                                 onClick={() => onSend(message)}
-                                disabled={offline}
+                                disabled={offline || sendDisabled}
                                 onMouseDown={(event) => event.preventDefault()}
-                                disabled={sendDisabled}
                                 className={ROW_ACTION_CLASS}
                             >
                                 <Icon name="send-plane" className="size-3.5" aria-hidden="true" />

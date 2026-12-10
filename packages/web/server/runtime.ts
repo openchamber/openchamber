@@ -2725,7 +2725,10 @@ async function main(options: WebUiServerOptions = {}) {
       }
     },
     getPublicBaseUrl: () => process.env.OPENCHAMBER_PUBLIC_URL || tunnelRuntimeContextHolder?.tunnelService?.getPublicUrl?.() || '',
-    isSessionAutoAccepting: (sessionId, directory) => permissionAutoAcceptRuntime.isSessionAutoAccepting(sessionId, directory),
+    isSessionAutoAccepting: async (sessionId, directory) => {
+      const mode = await permissionAutoAcceptRuntime.effectiveMode(sessionId, directory ?? '');
+      return mode === 'safety' || mode === 'auto';
+    },
   });
   globalMessageStreamHub.subscribeEvent((event) => {
     for (const translated of event.translated()) {

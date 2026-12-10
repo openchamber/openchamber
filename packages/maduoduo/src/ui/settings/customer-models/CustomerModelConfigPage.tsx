@@ -301,7 +301,7 @@ export const CustomerModelConfigPage: React.FC = () => {
       const catalog = peekIntegrationCatalog(settingsDirectory)
         ?? await loadIntegrationCatalog(settingsDirectory).catch(() => null);
       if (catalog) {
-        await removeProviderCredentials(catalog.integrations, providerID).catch(() => undefined);
+        await removeProviderCredentials(settingsDirectory, catalog.integrations, providerID).catch(() => undefined);
       }
       await reloadOpenCodeConfiguration({ scopes: ['providers'] });
       await loadProviders({ directory: settingsDirectory, source: 'customerModelConfig:delete', fresh: true });

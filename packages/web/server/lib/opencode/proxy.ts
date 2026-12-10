@@ -1329,7 +1329,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
         const upstreamModel = await readUpstreamSessionModel(sessionID, readSessionDirectoryHeaders(req));
         hasModel = upstreamModel === null || Boolean(upstreamModel.providerID && upstreamModel.modelID);
       }
-      if (!hasModel) {
+      if (!hasModel && getMaduoduoBuildProfile() !== 'internal') {
         res.status(400).json({
           error: NO_MODEL_CONFIGURED,
           message: 'No model configured. Please select a provider and model in settings first.',

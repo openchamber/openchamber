@@ -133,7 +133,7 @@ export const useTimelineRows = (
             ];
         }
         const position = new Map(displayMessagesRef.current.map((message, index) => [message.info.id, index] as const));
-        const at = (entry: RenderEntry) => position.get(entry.kind === 'turn' ? entry.turn.userMessageId : entry.message.info.id) ?? 0;
+        const at = (entry: RenderEntry) => entry.kind === 'quick-push-record' ? -1 : position.get(entry.kind === 'turn' ? entry.turn.userMessageId : entry.message.info.id) ?? 0;
         const liveAt = at(liveRowEntry);
         const isAfterLive = (entry: RenderEntry) => entry.kind === 'ungrouped' && at(entry) > liveAt;
         const after = [...mergedEntries.filter(isAfterLive), ...waitingEntries].sort((a, b) => at(a) - at(b));

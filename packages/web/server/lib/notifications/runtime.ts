@@ -156,6 +156,29 @@ const isJsonArray = (value: JsonField): value is JsonValue[] => Array.isArray(va
 const errorMessage = (cause: unknown) => hasErrorMessage(cause) ? cause.message : undefined;
 const isTriggerEvent = (event: NotificationTriggerEvent | null | undefined): event is NotificationTriggerEvent =>
   event !== null && typeof event === 'object';
+const formatModelId = (raw: TriggerInfo['modelID']) => {
+  const value = isString(raw) ? raw.trim() : '';
+  if (!value) {
+    return 'Assistant';
+  }
+
+  const tokens = value.split(/[-_]+/).filter(Boolean);
+  const result: string[] = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const current = tokens[i] ?? '';
+    const next = tokens[i + 1];
+    if (/^\d+$/.test(current) && next && /^\d+$/.test(next)) {
+      result.push(`${current}.${next}`);
+      i += 1;
+      continue;
+    }
+    result.push(current);
+  }
+
+  return result
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+};
 const localeOf = (value: JsonField) => {
   if (jsonField(value, 'trim') != null) throw new TypeError('value?.trim is not a function');
   return isString(value) ? value : undefined;

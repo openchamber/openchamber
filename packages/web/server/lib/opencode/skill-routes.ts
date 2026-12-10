@@ -7,7 +7,7 @@ import { setSkillEnabled } from './skill-switch.js';
 import { buildSkillListResponse } from './external-skill-switches.js';
 import { asNonEmptyString, isRecord, isString } from '../shared/guards.js';
 import { isInternalSkill } from '../maduoduo/internal-skills.js';
-import { appendInstalledSources, isInstalledFromSource, readInstalledSources, removeInstalledSources } from '../skills-catalog/installed-sources.js';
+import { appendInstalledSources, readInstalledSources, removeInstalledSources } from '../skills-catalog/installed-sources.js';
 import { getSkillDirAt, serializeSkillWrite } from './skills.js';
 import { catalogInstallation, checkedInstallationId, validSkillFolder } from './catalog-installation.js';
 import { listMcpConfigs } from './mcp.js';

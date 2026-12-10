@@ -14,6 +14,10 @@ import { fileArtifactsI18n } from './file-artifacts.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
+// @maduoduo i18n modules do not have Galician variants yet; fall back to the English values.
+import { quickPushI18n } from '@maduoduo/assets/i18n/quick-push.i18n';
+import { customerModelsI18n } from '@maduoduo/assets/i18n/customer-models.i18n';
+import { conflictManagerI18n } from '@maduoduo/assets/i18n/conflict-manager.i18n';
 import { mcpAppsI18n } from './mcp-apps.i18n';
 import { browserAuthI18n } from './browser-auth.i18n';
 import { accountLoginI18n } from './account-login.i18n';
@@ -252,6 +256,9 @@ export const dict: LocaleDictionary = {
   ...projectKnowledgeI18n.gl,
   ...linearPanelI18n.gl,
   ...routingI18n.gl,
+  ...quickPushI18n.en,
+  ...customerModelsI18n.en,
+  ...conflictManagerI18n.en,
   ...pluginPanelI18n.gl,
   ...surfacePanelI18n.gl,
   ...fileArtifactsI18n.gl,
@@ -4201,4 +4208,15 @@ export const dict: LocaleDictionary = {
   "chat.promptHistorySearch.attachmentsPlural": "{count} ficheiros anexos",
   "chat.promptHistorySearch.hint": "↑ ↓ para explorar · Enter para cargar · Esc para pechar",
   "helpDialog.item.searchPromptHistory": "Buscar no historial de prompts (entrada do chat)",
+  "sessions.sidebar.footer.license.valid": "Licensed",
+  "sessions.sidebar.footer.license.remainingDays": "{days} days",
+  "sessions.sidebar.footer.license.notImported": "License not imported",
+  "sessions.sidebar.footer.license.trial": "Trial",
+  "sessions.sidebar.footer.license.formal": "Full version",
+  "sessions.sidebar.footer.license.commercialEdition": "Commercial",
+  "sessions.sidebar.footer.license.channelEdition": "Channel",
+  "sessions.sidebar.footer.license.invalid": "License issue",
+  "sessions.sidebar.footer.license.todayUsage": "Today {used}/{limit}",
+  "chat.sendError.dailyLimit": "Daily trial limit reached. Import a License to continue.",
+  "chat.sendError.noModel": "No model configured. Choose a provider and model in Settings.",
 };

@@ -15,6 +15,7 @@ export default defineConfig({
       { find: '@openchamber/sdk/ui', replacement: path.resolve(here, '../sdk/src/ui/index.ts') },
       { find: '@openchamber/sdk', replacement: path.resolve(here, '../sdk/src/index.ts') },
       { find: '@openchamber/ui', replacement: path.resolve(here, '../ui/src') },
+      { find: '@maduoduo', replacement: path.resolve(here, '../maduoduo/src') },
       { find: '@web', replacement: path.resolve(here, './src') },
       { find: /^@\//, replacement: `${path.resolve(here, '../ui/src')}/` },
     ],

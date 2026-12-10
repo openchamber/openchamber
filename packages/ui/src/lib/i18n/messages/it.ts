@@ -13,6 +13,10 @@ import { fileArtifactsI18n } from './file-artifacts.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
+// @maduoduo i18n modules do not have Italian variants yet; fall back to the English values.
+import { quickPushI18n } from '@maduoduo/assets/i18n/quick-push.i18n';
+import { customerModelsI18n } from '@maduoduo/assets/i18n/customer-models.i18n';
+import { conflictManagerI18n } from '@maduoduo/assets/i18n/conflict-manager.i18n';
 import { mcpAppsI18n } from './mcp-apps.i18n';
 import { browserAuthI18n } from './browser-auth.i18n';
 import { accountLoginI18n } from './account-login.i18n';
@@ -241,6 +245,9 @@ export const dict = {
   ...projectKnowledgeI18n.it,
   ...linearPanelI18n.it,
   ...routingI18n.it,
+  ...quickPushI18n.en,
+  ...customerModelsI18n.en,
+  ...conflictManagerI18n.en,
   ...pluginPanelI18n.it,
   ...surfacePanelI18n.it,
   ...fileArtifactsI18n.it,
@@ -4200,4 +4207,15 @@ export const dict = {
   'chat.promptHistorySearch.attachmentsPlural': "{count} allegati",
   'chat.promptHistorySearch.hint': "↑ ↓ per scorrere · Invio per caricare · Esc per chiudere",
   'helpDialog.item.searchPromptHistory': "Cerca nella cronologia dei prompt (input della chat)",
+  "sessions.sidebar.footer.license.valid": "Licensed",
+  "sessions.sidebar.footer.license.remainingDays": "{days} days",
+  "sessions.sidebar.footer.license.notImported": "License not imported",
+  "sessions.sidebar.footer.license.trial": "Trial",
+  "sessions.sidebar.footer.license.formal": "Full version",
+  "sessions.sidebar.footer.license.commercialEdition": "Commercial",
+  "sessions.sidebar.footer.license.channelEdition": "Channel",
+  "sessions.sidebar.footer.license.invalid": "License issue",
+  "sessions.sidebar.footer.license.todayUsage": "Today {used}/{limit}",
+  "chat.sendError.dailyLimit": "Daily trial limit reached. Import a License to continue.",
+  "chat.sendError.noModel": "No model configured. Choose a provider and model in Settings.",
 };

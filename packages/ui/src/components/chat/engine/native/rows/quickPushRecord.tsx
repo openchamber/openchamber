@@ -3,7 +3,7 @@ import { GitQuickPushRecordRow } from '@maduoduo/ui/components/chat/GitQuickPush
 import { el } from '../dom';
 import type { IslandHandle } from '../islandHub';
 import type { NativeContext } from '../types';
-import type { GitQuickPushRecord } from '@/stores/useGitQuickPushStore';
+import type { GitQuickPushRecord } from '@maduoduo/ui/stores/useGitQuickPushStore';
 
 export type QuickPushRecordInput = {
     record: GitQuickPushRecord;

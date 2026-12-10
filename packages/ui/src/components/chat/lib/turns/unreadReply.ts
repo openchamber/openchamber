@@ -15,7 +15,7 @@ export const findUnreadReplyRow = (
     if (unread?.kind !== 'turn') return null;
     const { turn } = unread;
     for (const row of rows) {
-        if (row.kind === 'ungrouped' || row.kind === 'turn-head') continue;
+        if (row.kind === 'ungrouped' || row.kind === 'turn-head' || row.kind === 'quick-push-record') continue;
         const holdsTurn = row.kind === 'earlier-lines' && !row.open
             ? row.hiddenTurnIds.includes(turn.turnId)
             : row.entry.turn.turnId === turn.turnId;
