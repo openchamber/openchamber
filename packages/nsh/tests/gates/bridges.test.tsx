@@ -94,6 +94,22 @@ describe("packages/ui hooks behind the i18n, sync, projects and runtime API gate
     expect(text(app, "second")).toBe("Renamed");
   });
 
+  test("a session the native list unarchives loses its archived time", async () => {
+    const app = await openApp();
+    await step(app, "archive-s2");
+    expect(text(app, "archived")).toBe("1700000500000");
+    await step(app, "rename-s2");
+    expect(text(app, "archived")).toBe("none");
+  });
+
+  test("a session packages/ui fetched outside the native page stays when the list changes", async () => {
+    const app = await openApp();
+    await step(app, "open-older");
+    expect(text(app, "older")).toBe("Older");
+    await step(app, "rename-s2");
+    expect(text(app, "older")).toBe("Older");
+  });
+
   test("the same rows again rerun nothing", async () => {
     const app = await openApp();
     expect(await step(app, "same")).toEqual([]);
