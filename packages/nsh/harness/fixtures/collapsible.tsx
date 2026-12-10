@@ -15,20 +15,18 @@ function Section(props: { state: CollapsibleState }) {
         probe(`${props.state.id}:${next ? "open" : "close"}`)();
       }}
       disabled={props.state.disabled}
-      content={
-        <CollapsibleContent
-          testID={`${props.state.id}-content`}
-          class="px-2 pt-1 text-[12.5px] leading-[18px] text-muted-foreground"
-        >
-          <Text>{props.state.content}</Text>
-        </CollapsibleContent>
-      }
     >
       <CollapsibleTrigger
         testID={`${props.state.id}-trigger`}
         class="text-[13.5px] leading-[20px]"
         label={props.state.trigger}
       />
+      <CollapsibleContent
+        testID={`${props.state.id}-content`}
+        class="px-2 pt-1 text-[12.5px] leading-[18px] text-muted-foreground"
+      >
+        <Text>{props.state.content}</Text>
+      </CollapsibleContent>
     </Collapsible>
   );
 }

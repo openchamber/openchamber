@@ -1,4 +1,4 @@
-import { context, createMotion, effect, signal, Text, View } from "nsh";
+import { context, createMotion, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Collapsible as BaseCollapsible } from "nsh/base";
 
@@ -76,10 +76,15 @@ export type CollapsibleContentProps = {
 
 export function CollapsibleContent(props: CollapsibleContentProps) {
   const state = CollapsibleContext();
-  const fade = createMotion();
-  effect(() => {
-    if (state?.open() ?? true) void fade.play("fadeIn", { duration: 100, easing: "easeOut" });
-  });
+  return (
+    <If when={state?.open() ?? true}>
+      <CollapsiblePanel {...props} />
+    </If>
+  );
+}
+
+function CollapsiblePanel(props: CollapsibleContentProps) {
+  const fade = createMotion({ enter: "fadeIn", duration: 100, easing: "easeOut" });
   return (
     <View testID={props.testID} class={props.class} style={fade.style}>
       {props.children}
