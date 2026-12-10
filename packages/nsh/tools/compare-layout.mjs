@@ -34,6 +34,14 @@ const firstText = (node) => {
 const textCount = (node) =>
   (node.text ? 1 : 0) + (children.get(node.id) ?? []).reduce((sum, child) => sum + textCount(child), 0);
 
+const inside = (inner, outer) =>
+  inner.bounds.x >= outer.bounds.x - 0.5 &&
+  inner.bounds.y >= outer.bounds.y - 0.5 &&
+  inner.bounds.x + inner.bounds.width <= outer.bounds.x + outer.bounds.width + 0.5 &&
+  inner.bounds.y + inner.bounds.height <= outer.bounds.y + outer.bounds.height + 0.5;
+const textHeldInside = (node) =>
+  react.nodes.some((other) => other !== node && other.text && other.text === node.text && inside(other, node));
+
 const rows = [];
 let compared = 0;
 for (const expected of react.nodes) {
@@ -64,7 +72,7 @@ for (const expected of react.nodes) {
   if (Math.abs((expected.radius ?? 0) - (actual.radius ?? 0)) > tolerance) {
     rows.push([expected.testID, "radius", expected.radius, actual.radius]);
   }
-  if (textCount(actual) > 1) continue;
+  if (textCount(actual) > 1 || textHeldInside(expected)) continue;
   const text = firstText(actual);
   if (expected.text && text?.text?.text !== expected.text) {
     rows.push([expected.testID, "text", expected.text, text?.text?.text ?? null]);

@@ -1,0 +1,788 @@
+{
+  "nodes": [
+    {
+      "background": null,
+      "bounds": {
+        "height": 800.0,
+        "width": 1280.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 2,
+      "kind": "Modal",
+      "opacity": 1.0,
+      "parent": 1,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#120f0eff",
+      "bounds": {
+        "height": 800.0,
+        "width": 1280.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 4,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 2,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#120f0eff",
+      "bounds": {
+        "height": 180.0,
+        "width": 632.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 6,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 4,
+      "radius": 0.0,
+      "testID": "fixture"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 28.0,
+        "width": 600.0,
+        "x": 16.0,
+        "y": 16.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 8,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 0.0,
+      "testID": "heap-idle"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 18.0,
+        "width": 350.0,
+        "x": 16.0,
+        "y": 21.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 10,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 8,
+      "radius": 0.0,
+      "testID": "heap-idle-status"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 18.0,
+        "width": 350.0,
+        "x": 16.0,
+        "y": 21.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 18,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 10,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#9a978dff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0,
+        "text": "For memory reports. The file can hold API keys, prompts and file contents, so share it privately."
+      }
+    },
+    {
+      "background": "#1e1c1bff",
+      "bounds": {
+        "height": 28.0,
+        "width": 242.0,
+        "x": 374.0,
+        "y": 16.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 22,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 8,
+      "radius": 7.0,
+      "testID": "heap-idle-action"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 222.0,
+        "x": 384.0,
+        "y": 20.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 24,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 22,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#ebe7dcff",
+        "fontSize": 13.5,
+        "fontWeight": 500,
+        "lineHeight": 20.0,
+        "text": "Save OpenCode memory snapshot"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 28.0,
+        "width": 600.0,
+        "x": 16.0,
+        "y": 56.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 28,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 0.0,
+      "testID": "heap-writing"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 16.0,
+        "width": 16.0,
+        "x": 16.0,
+        "y": 62.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 42,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 28,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 16.0,
+        "width": 16.0,
+        "x": 16.0,
+        "y": 62.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 44,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 42,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#9a978dff",
+      "bounds": {
+        "height": 4.0,
+        "width": 2.0,
+        "x": 23.0,
+        "y": 63.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 46,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 44,
+      "radius": 9999.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 16.0,
+        "width": 16.0,
+        "x": 16.0,
+        "y": 62.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 48,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 42,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#9a978dff",
+      "bounds": {
+        "height": 4.0,
+        "width": 2.0,
+        "x": 23.0,
+        "y": 63.0
+      },
+      "effectiveOpacity": 0.2199999988079071,
+      "hidden": false,
+      "id": 50,
+      "kind": "View",
+      "opacity": 0.2199999988079071,
+      "parent": 48,
+      "radius": 9999.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 16.0,
+        "width": 16.0,
+        "x": 16.0,
+        "y": 62.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 52,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 42,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#9a978dff",
+      "bounds": {
+        "height": 4.0,
+        "width": 2.0,
+        "x": 23.0,
+        "y": 63.0
+      },
+      "effectiveOpacity": 0.25999999046325684,
+      "hidden": false,
+      "id": 54,
+      "kind": "View",
+      "opacity": 0.25999999046325684,
+      "parent": 52,
+      "radius": 9999.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 16.0,
+        "width": 16.0,
+        "x": 16.0,
+        "y": 62.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 56,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 42,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#9a978dff",
+      "bounds": {
+        "height": 4.0,
+        "width": 2.0,
+        "x": 23.0,
+        "y": 63.0
+      },
+      "effectiveOpacity": 0.3199999928474426,
+      "hidden": false,
+      "id": 58,
+      "kind": "View",
+      "opacity": 0.3199999928474426,
+      "parent": 56,
+      "radius": 9999.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 16.0,
+        "width": 16.0,
+        "x": 16.0,
+        "y": 62.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 60,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 42,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#9a978dff",
+      "bounds": {
+        "height": 4.0,
+        "width": 2.0,
+        "x": 23.0,
+        "y": 63.0
+      },
+      "effectiveOpacity": 0.4000000059604645,
+      "hidden": false,
+      "id": 62,
+      "kind": "View",
+      "opacity": 0.4000000059604645,
+      "parent": 60,
+      "radius": 9999.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 16.0,
+        "width": 16.0,
+        "x": 16.0,
+        "y": 62.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 64,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 42,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#9a978dff",
+      "bounds": {
+        "height": 4.0,
+        "width": 2.0,
+        "x": 23.0,
+        "y": 63.0
+      },
+      "effectiveOpacity": 0.5199999809265137,
+      "hidden": false,
+      "id": 66,
+      "kind": "View",
+      "opacity": 0.5199999809265137,
+      "parent": 64,
+      "radius": 9999.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 16.0,
+        "width": 16.0,
+        "x": 16.0,
+        "y": 62.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 68,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 42,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#9a978dff",
+      "bounds": {
+        "height": 4.0,
+        "width": 2.0,
+        "x": 23.0,
+        "y": 63.0
+      },
+      "effectiveOpacity": 0.6600000262260437,
+      "hidden": false,
+      "id": 70,
+      "kind": "View",
+      "opacity": 0.6600000262260437,
+      "parent": 68,
+      "radius": 9999.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 16.0,
+        "width": 16.0,
+        "x": 16.0,
+        "y": 62.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 72,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 42,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#9a978dff",
+      "bounds": {
+        "height": 4.0,
+        "width": 2.0,
+        "x": 23.0,
+        "y": 63.0
+      },
+      "effectiveOpacity": 0.8199999928474426,
+      "hidden": false,
+      "id": 74,
+      "kind": "View",
+      "opacity": 0.8199999928474426,
+      "parent": 72,
+      "radius": 9999.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 18.0,
+        "width": 326.0,
+        "x": 40.0,
+        "y": 61.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 30,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 28,
+      "radius": 0.0,
+      "testID": "heap-writing-status"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 18.0,
+        "width": 326.0,
+        "x": 40.0,
+        "y": 61.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 38,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 30,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#9a978dff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0,
+        "text": "Writing the snapshot. OpenCode pauses until it's done."
+      }
+    },
+    {
+      "background": "#1e1c1bff",
+      "bounds": {
+        "height": 28.0,
+        "width": 242.0,
+        "x": 374.0,
+        "y": 56.0
+      },
+      "effectiveOpacity": 0.5,
+      "hidden": false,
+      "id": 76,
+      "kind": "View",
+      "opacity": 0.5,
+      "parent": 28,
+      "radius": 7.0,
+      "testID": "heap-writing-action"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 222.0,
+        "x": 384.0,
+        "y": 60.0
+      },
+      "effectiveOpacity": 0.5,
+      "hidden": false,
+      "id": 78,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 76,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#ebe7dcff",
+        "fontSize": 13.5,
+        "fontWeight": 500,
+        "lineHeight": 20.0,
+        "text": "Save OpenCode memory snapshot"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 28.0,
+        "width": 600.0,
+        "x": 16.0,
+        "y": 96.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 82,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 0.0,
+      "testID": "heap-written"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 18.0,
+        "width": 256.0,
+        "x": 16.0,
+        "y": 101.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 84,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 82,
+      "radius": 0.0,
+      "testID": "heap-written-status"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 18.0,
+        "width": 256.0,
+        "x": 16.0,
+        "y": 101.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 92,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 84,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#9a978dff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0,
+        "text": "Saved to /Users/me/.local/share/opencode/heap-2026-12-10T09-41-07.heapsnapshot"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 28.0,
+        "width": 86.0,
+        "x": 280.0,
+        "y": 96.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 102,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 82,
+      "radius": 7.0,
+      "testID": "heap-written-path"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 66.0,
+        "x": 290.0,
+        "y": 100.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 104,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 102,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#ebe7dcff",
+        "fontSize": 13.5,
+        "fontWeight": 500,
+        "lineHeight": 20.0,
+        "text": "Copy path"
+      }
+    },
+    {
+      "background": "#1e1c1bff",
+      "bounds": {
+        "height": 28.0,
+        "width": 242.0,
+        "x": 374.0,
+        "y": 96.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 96,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 82,
+      "radius": 7.0,
+      "testID": "heap-written-action"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 222.0,
+        "x": 384.0,
+        "y": 100.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 98,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 96,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#ebe7dcff",
+        "fontSize": 13.5,
+        "fontWeight": 500,
+        "lineHeight": 20.0,
+        "text": "Save OpenCode memory snapshot"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 28.0,
+        "width": 600.0,
+        "x": 16.0,
+        "y": 136.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 108,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 0.0,
+      "testID": "heap-failed"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 18.0,
+        "width": 350.0,
+        "x": 16.0,
+        "y": 141.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 110,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 108,
+      "radius": 0.0,
+      "testID": "heap-failed-status"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 18.0,
+        "width": 350.0,
+        "x": 16.0,
+        "y": 141.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 118,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 110,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#da5b4aff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0,
+        "text": "OpenCode couldn't write the snapshot."
+      }
+    },
+    {
+      "background": "#1e1c1bff",
+      "bounds": {
+        "height": 28.0,
+        "width": 242.0,
+        "x": 374.0,
+        "y": 136.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 122,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 108,
+      "radius": 7.0,
+      "testID": "heap-failed-action"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 222.0,
+        "x": 384.0,
+        "y": 140.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 124,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 122,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#ebe7dcff",
+        "fontSize": 13.5,
+        "fontWeight": 500,
+        "lineHeight": 20.0,
+        "text": "Save OpenCode memory snapshot"
+      }
+    }
+  ],
+  "scheme": "dark",
+  "source": "nsh",
+  "unit": "heap-snapshot",
+  "viewport": {
+    "height": 800.0,
+    "width": 1280.0
+  }
+}

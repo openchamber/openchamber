@@ -1,0 +1,359 @@
+{
+  "source": "react",
+  "unit": "status-dialog",
+  "scheme": "light",
+  "scale": 2,
+  "root": {
+    "width": 800,
+    "height": 640,
+    "background": "#fdfcfaff",
+    "color": "#262521ff"
+  },
+  "nodes": [
+    {
+      "testID": "status-popup",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 64,
+        "y": 165,
+        "width": 672,
+        "height": 310
+      },
+      "background": "#fdfcfaff",
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 20,
+      "padding": {
+        "left": 20,
+        "right": 20
+      },
+      "text": "Diagnostic timelineLocal events in time order. Private log text and remote sources are excluded.CopyDownload log09:41:02.118 server  started OpenCode 1.4.2 on 127.0.0.1:4096\n09:41:02.301 sync    connected to the event stream\n09:41:05.774 session ses_7f2c opened in ~/projects/openchamber\n09:41:06.020 model   anthropic/claude-sonnet answered in 1.8 s\n09:41:07.512 sync    reconnected after 312 msFor memory reports. The file can hold API keys, prompts and file contents, so share it privately.Save OpenCode memory snapshotClose",
+      "textBounds": {
+        "x": 84,
+        "y": 175,
+        "width": 668.40625,
+        "height": 280
+      },
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "rgba(0, 0, 0, 0.14) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.055) 0px 2px 6px -1px, rgba(0, 0, 0, 0.106) 0px 12px 28px -6px, rgba(0, 0, 0, 0.16) 0px 32px 72px -12px",
+      "states": {
+        "hover": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "status-actions",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 84,
+        "y": 241,
+        "width": 632,
+        "height": 32
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "CopyDownload log",
+      "textBounds": {
+        "x": 538.015625,
+        "y": 241,
+        "width": 177.984375,
+        "height": 32
+      },
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "status-copy",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 538.015625,
+        "y": 241,
+        "width": 57.140625,
+        "height": 32
+      },
+      "background": "#fdfcfaff",
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": "Copy",
+      "textBounds": {
+        "x": 550.015625,
+        "y": 249,
+        "width": 33.140625,
+        "height": 16
+      },
+      "font": {
+        "size": 13.5,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "color(srgb 0.14902 0.145098 0.129412 / 0.16) 0px 0px 0px 0.5px inset, rgba(0, 0, 0, 0.08) 0px 1px 1.5px 0px",
+      "states": {
+        "hover": {
+          "background": "#f3f2f0ff",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#e9e8e6ff",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "status-download",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 603.15625,
+        "y": 241,
+        "width": 112.84375,
+        "height": 32
+      },
+      "background": "#f6ebe3ff",
+      "color": "#934113ff",
+      "border": {
+        "width": 1,
+        "color": "#b552191f"
+      },
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": "Download log",
+      "textBounds": {
+        "x": 616.15625,
+        "y": 249,
+        "width": 86.84375,
+        "height": 16
+      },
+      "font": {
+        "size": 13.5,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "rgba(255, 255, 255, 0.2) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.1) 0px 1px 1.5px 0px",
+      "states": {
+        "hover": {
+          "background": "#f1e0d6ff",
+          "color": "#934113ff",
+          "border": {
+            "width": 1,
+            "color": "#b552191f"
+          },
+          "opacity": 1
+        },
+        "active": {
+          "background": "#edd6c8ff",
+          "color": "#934113ff",
+          "border": {
+            "width": 1,
+            "color": "#b552191f"
+          },
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "status-log",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 84,
+        "y": 289,
+        "width": 632,
+        "height": 122
+      },
+      "background": "#f7f6f4ff",
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 9,
+      "padding": {
+        "left": 0,
+        "right": 6
+      },
+      "text": "09:41:02.118 server  started OpenCode 1.4.2 on 127.0.0.1:4096\n09:41:02.301 sync    connected to the event stream\n09:41:05.774 session ses_7f2c opened in ~/projects/openchamber\n09:41:06.020 model   anthropic/claude-sonnet answered in 1.8 s\n09:41:07.512 sync    reconnected after 312 ms",
+      "textBounds": {
+        "x": 84,
+        "y": 289,
+        "width": 632,
+        "height": 122
+      },
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#f7f6f4ff",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#f7f6f4ff",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "status-log-text",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 84,
+        "y": 289,
+        "width": 626,
+        "height": 122
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 16,
+        "right": 16
+      },
+      "text": "09:41:02.118 server  started OpenCode 1.4.2 on 127.0.0.1:4096\n09:41:02.301 sync    connected to the event stream\n09:41:05.774 session ses_7f2c opened in ~/projects/openchamber\n09:41:06.020 model   anthropic/claude-sonnet answered in 1.8 s\n09:41:07.512 sync    reconnected after 312 ms",
+      "textBounds": {
+        "x": 100,
+        "y": 307,
+        "width": 447.9375,
+        "height": 86
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "status-snapshot",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 84,
+        "y": 427,
+        "width": 632,
+        "height": 28
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "For memory reports. The file can hold API keys, prompts and file contents, so share it privately.Save OpenCode memory snapshot",
+      "textBounds": {
+        "x": 84,
+        "y": 427,
+        "width": 632,
+        "height": 28
+      },
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    }
+  ]
+}
