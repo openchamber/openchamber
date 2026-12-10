@@ -21,7 +21,7 @@ export function buildSessionTitleMap(states: Iterable<SessionSlice>, sessionIDs:
       const title = session.title?.trim();
       if (!title) continue;
       const updated = session.time?.updated;
-      const updatedAt = typeof updated === "number" && Number.isFinite(updated) ? updated : 0;
+      const updatedAt = updated !== undefined && Number.isFinite(updated) ? updated : 0;
       const seenAt = updatedAtById.get(session.id);
       if (seenAt !== undefined && seenAt > updatedAt) continue;
       updatedAtById.set(session.id, updatedAt);

@@ -13,7 +13,10 @@ type FixtureCase =
   | { operation: "areTitleMapsEqual"; input: [Entries, Entries]; expected: boolean }
   | { operation: "getSessionIDFromDedupeKey"; input: [string | null]; expected: string | null };
 
-for (const [index, row] of (fixture as FixtureCase[]).entries()) {
+// SAFETY: the frozen React fixture uses the tagged operation and its matching argument tuple for every row.
+const cases = fixture as FixtureCase[];
+
+for (const [index, row] of cases.entries()) {
   test(`${row.operation} matches React fixture case ${index + 1}`, () => {
     switch (row.operation) {
       case "buildSessionTitleMap": {
