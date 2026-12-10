@@ -35,31 +35,38 @@ function memoryStorage(entries: Map<string, string>, write?: { set(key: string, 
   };
 }
 
-async function loadMirror(): Promise<{ storage: SyncStorage; state: MirrorState }> {
-  const entries = new Map<string, string>();
+const entries = new Map<string, string>();
+
+const report = (reason: Error) => console.error("Failed to persist storage value", reason);
+
+let state: MirrorState = { durable: true };
+
+export const localStorage: SyncStorage = memoryStorage(entries, {
+  set: (key, value) => {
+    if (state.durable) void NativeStorage.setItem(key, value).catch(report);
+  },
+  remove: (key) => {
+    if (state.durable) void NativeStorage.removeItem(key).catch(report);
+  },
+  clear: () => {
+    if (state.durable) void NativeStorage.clear().catch(report);
+  },
+});
+
+export const localStorageState = (): MirrorState => state;
+
+async function loadMirror(): Promise<void> {
   try {
     for (const key of await NativeStorage.keys()) {
+      if (entries.has(key)) continue;
       const value = await NativeStorage.getItem(key);
       if (value !== null) entries.set(key, value);
     }
   } catch (reason) {
-    return { storage: memoryStorage(entries), state: { durable: false, reason } };
+    state = { durable: false, reason };
   }
-  const report = (reason: Error) => console.error("Failed to persist storage value", reason);
-  return {
-    storage: memoryStorage(entries, {
-      set: (key, value) => void NativeStorage.setItem(key, value).catch(report),
-      remove: (key) => void NativeStorage.removeItem(key).catch(report),
-      clear: () => void NativeStorage.clear().catch(report),
-    }),
-    state: { durable: true },
-  };
 }
 
-const mirror = await loadMirror();
-
-export const localStorage: SyncStorage = mirror.storage;
-
-export const localStorageState: MirrorState = mirror.state;
+export const storageReady: Promise<void> = loadMirror();
 
 export const sessionStorage: SyncStorage = memoryStorage(new Map());

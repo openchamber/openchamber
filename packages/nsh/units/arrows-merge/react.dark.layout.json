@@ -1,0 +1,272 @@
+{
+  "source": "react",
+  "unit": "arrows-merge",
+  "scheme": "dark",
+  "scale": 2,
+  "root": {
+    "width": 352,
+    "height": 104,
+    "background": "#120f0eff",
+    "color": "#ebe7dcff"
+  },
+  "nodes": [
+    {
+      "testID": "arrows-merge-base-frame",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 16,
+        "width": 320,
+        "height": 16
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "arrows-merge-base",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 16,
+        "width": 16,
+        "height": 16
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "arrows-merge-narrow-frame",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 44,
+        "width": 160,
+        "height": 16
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "arrows-merge-narrow",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 44,
+        "width": 16,
+        "height": 16
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "arrows-merge-rtl-frame",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 72,
+        "width": 320,
+        "height": 16
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "arrows-merge-rtl",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 320,
+        "y": 72,
+        "width": 16,
+        "height": 16
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,272 @@
+{
+  "source": "react",
+  "unit": "diff-icon",
+  "scheme": "dark",
+  "scale": 2,
+  "root": {
+    "width": 352,
+    "height": 134,
+    "background": "#120f0eff",
+    "color": "#ebe7dcff"
+  },
+  "nodes": [
+    {
+      "testID": "diff-icon-base-frame",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 16,
+        "width": 320,
+        "height": 26
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "diff-icon-base",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 16,
+        "width": 20,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 2,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "diff-icon-narrow-frame",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 54,
+        "width": 160,
+        "height": 26
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "diff-icon-narrow",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 54,
+        "width": 20,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 2,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "diff-icon-rtl-frame",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 92,
+        "width": 320,
+        "height": 26
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "diff-icon-rtl",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 316,
+        "y": 92,
+        "width": 20,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 2,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    }
+  ]
+}

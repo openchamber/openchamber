@@ -39,7 +39,7 @@ The tests are packages/ui's own (the files `candidates.tsv` links to a module th
 | `bun-test.ts` | What `bun:test` resolves to in both runtimes |
 | `record.ts` | The Bun side of one file |
 | `sweep.ts` | The run above |
-| `check-imports.ts` | NSH imports packages/ui only through `@/` and only modules `shared-modules.json` lists: one the sweep proved (`modules`) or one taken knowingly with its reason (`known`) |
+| `check-imports.ts` | NSH imports packages/ui only through `@/` and only modules `shared-modules.json` lists: one the sweep proved (`modules`) or one taken knowingly with its reason (`known`); `App.tsx` and `src/` reach no `hot` module unless `hot-allowances.json` lists the reach with its chain, reason and proof (DOCUMENTATION.md, *Shared modules*). Its own tests: `bun test ./tools/shared-ts/check-imports.rules.ts` |
 | `candidates.tsv` | The candidates and their linked tests: the port ledger's classes a, b and c at `d1726db391`, less the wave-3 units' modules, plus the modules NSH had copied |
 | `packages.json` | The packages a shared graph may hold, each plain JavaScript without a DOM, with why |
 | `excluded-cases.json` | Cases QuickJS cannot run as written, each with why and the module it blames, or `null` when the difference is the test's environment or the engine's own text |

@@ -238,7 +238,24 @@ Logic packages/ui already has is imported, not copied: `import { normalizeFilePa
 
 A module is imported only once `tools/shared-ts` proved it (`tools/shared-ts/README.md`): its packages/ui tests, or cases written from its source where it has none, run in QuickJS and record exactly what they record in Bun with `nsh.json`'s aliases to the host modules in place, it calls nothing QuickJS answers differently (`Intl`, `localeCompare`), no file it executes needs a browser (a no-DOM type check of its runtime graph), and its graph holds no package but the plain-JavaScript ones `tools/shared-ts/packages.json` lists (`zod`, `@openchamber/sdk`, `fuse.js`, ...). Candidates are every module of the port ledger's classes a, b and c, so a store or a module behind one host edge is admitted once it holds. `units/shared-ts/report.md` is the last run's verdict for every candidate.
 
-`shared-modules.json` lists the proven modules (`modules`, with the tests and case count), the two taken before the proof existed with the reason (`known`), and the proven ones that run per streamed delta or per scroll frame in React (`hot`). Each `hot` entry names the Rust or NSH code that does the work in the app. The walk caches a module's result once it is known: a hot module found, or a miss from a walk that started at that module; a miss seen inside another module's walk, where an import cycle was cut, is not cached, since the cut part may still reach a hot module. `scripts/nsh` runs `tools/shared-ts/check-imports.ts` before `check` and `test`: it rejects packages/ui imports that are not `@/` or listed, and any import in `App.tsx` or `src/` that reaches a `hot` module directly or transitively. State, hooks, and host adapter proofs have exact import allowances that do not admit those imports for other callers.
+`shared-modules.json` lists the proven modules (`modules`, with the tests and case count), the two taken before the proof existed with the reason (`known`), and the proven ones that run per streamed delta or per scroll frame in React (`hot`). Each `hot` entry names the Rust or NSH code that does the work in the app.
+
+`scripts/nsh` runs `tools/shared-ts/check-imports.ts` before `check` and `test`: it rejects packages/ui imports that are not `@/` or listed, and walks every import of `App.tsx` and `src/` through packages/ui's import graph to every `hot` module it reaches. `import type` and `export type … from` are no edges: NSH's bundler (oxc, `only_remove_type_imports`) erases them, so they load nothing at run time; they need no registry entry either, since the registry proves code that runs, and `nsh check` already checks them against packages/ui's declarations; they still name packages/ui through `@/`. `import { type A }` stays an edge, since the bundler keeps such a declaration for its side effects when no value specifier is left, and a type import with a comment inside its braces counts as a value import, so the walk never misses a reach. A reach fails unless `hot-allowances.json` lists it:
+
+```json
+{ "from": "src/state/sync-bridge.ts", "hot": "sync/optimistic.ts",
+  "chain": ["sync/session-message-loader.ts", "sync/optimistic.ts"],
+  "reason": "why the per-event path never runs here",
+  "proof": "tools/hot-idle/proofs/bridges.prove.ts" }
+```
+
+A store that many units read through the state binding takes one entry per hot module it reaches instead of one per unit: `{ "via": "stores/useUIStore.ts", "hot": "sync/optimistic.ts", "chain": ["stores/useUIStore.ts", …, "sync/optimistic.ts"], "reason", "proof" }`. The walk stops at every store with a `via` entry, so a unit that reaches a hot module only through such stores passes, and one that also reaches it another way fails with that other chain. The store must be admitted (`modules` or `known`), its entries must list every hot module it reaches, each chain must match the imports, and the proof must name the store and the hot module; a per-file allowance for a reach a store now carries is stale. The runtime proof is what makes this safe: it mounts the stores bound and subscribed as the units use them (`activeAtMount`) and holds the hot modules idle through the stream and the scroll. It can only speak for what the proof's entry mounts, so the entry mounts the stores' subscribers the transcript screen has while a reply streams. Imports that `nsh.json` `resolve.alias` sends to an NSH port in `src/` (`@/lib/runtime-switch`, `@/stores/utils/safeStorage`) load no packages/ui file: they need no registry entry, and the walk stops at them, since the port is shipped code the checker walks itself.
+
+The checker holds each allowance to the code: `from` imports the chain's first module, each module imports the next, the chain ends at `hot`, the proof file exists, calls `assertHotModulesIdle` and names `hot`, and the reach still exists (a stale allowance fails, so does one listed twice). A failure prints the chain it found. `bun test ./tools/shared-ts/check-imports.rules.ts` holds the rule itself: an unlisted reach fails, a listed one without its proof, with a missing edge or for a reach that is gone fails, a reach through an import cycle is found, tests may reach hot modules.
+
+An allowance is a claim that the module is imported but its per-event code does not run; the proof runs it. `assertHotModulesIdle({ entry, hot, activeAtMount?, activeDuringStream?, fixtures?, maxStreamJsMs = 75, maxCommitJsMs = 3 })` (`tools/hot-idle/hot-idle.ts`) opens `entry` (an app entry relative to `packages/nsh`, which installs what it needs before importing `App.tsx`) on the transcript replay (`fixtures`, `$OPENCHAMBER_NSH_FIXTURES`, the recorded 910-message session when it exists, else `tests/fixtures/transcript-small`), and runs it three times headless: under `--coverage` up to the opened transcript, under `--coverage` through the recorded reply and 60 scrolls of 400 pt each way, and under `--trace` through the same. Every line and function of each `hot` module must have the same hit count in both coverage runs, so it ran zero times while the reply streamed and the transcript scrolled (opening a session may run it, which is a user action); a module with no coverage record fails, since the proof could not tell. `activeDuringStream` names modules that must run while the reply streams or the transcript scrolls (the bridges' and contracts' own selectors and subscriptions), so a proof cannot pass by keeping the code it allows from running at all. `activeAtMount` names modules that must have run by the time the transcript is open. Both take packages/ui keys or paths of files in `packages/nsh` (`src/state/sync-bridge.ts`, `tools/hot-idle/proofs/stores-live.ts`); a path that names a file in `packages/nsh` is that file. A module counts as run at mount once any of its lines ran, and evaluating a module runs its top level, so name the code that subscribes (the proof's own helper), not only the store it subscribes to. Drive `activeDuringStream` code with what the replay really does (rows rendering, store reads, the composer's input), never a timer that fires per token. The trace must show at most 75 ms of JS in commits for the streamed reply and 3 ms in any one commit, the class hot-paths landed at (50.2 ms per reply, 1.17 ms per commit at most on the M5; 103.5 ms and 3.95 ms before). It writes both LCOV files, the trace and `report.json` under `.nsh/hot-idle/<entry>/` and throws with every failure. A proof is a `bun test` file under `tools/hot-idle/proofs/` (`*.prove.ts`, outside `nsh test`'s and `nsh check`'s files), run as `bun test ./tools/hot-idle/proofs/<name>.prove.ts`. `tools/hot-idle/hot-idle.control.ts` shows the proof can fail: an entry that calls `@/lib/fileSize` on a timer fails it and counts that module as active, plain `App.tsx` keeps it idle and fails it as active.
+
+State, hooks, and host adapter proofs have exact import allowances that do not admit those imports for other callers.
 
 ```sh
 bun tools/shared-ts/sweep.ts --modules tools/shared-ts/candidates.tsv --write-registry
@@ -562,24 +579,109 @@ In NSH (`tests/hooks`), the hook tests without JSX or happy-dom run unchanged: `
 | A Zustand change outside the hook's selector | none | none |
 | 1000 streamed updates of signals and a store no hook reads, in one press | none | the stream's text |
 
+### react-dom in NSH
+
+packages/ui takes four things from `react-dom` (38 files outside tests). What each becomes in NSH:
+
+| packages/ui | Files | NSH |
+|---|---:|---|
+| `createPortal(children, document.body or the overlay container)`: menus, popovers, selection toolbars, mobile sheets and drawers (`ui/overlay-portal`, `MobileOverlayPanel`, `SelectionCommentPopup`, `ChatQuoteMarkPopover`, `TextSelectionMenu`, `GuestPopover`, `ModelPickerList`, `useInlinePicker`, `ModelMultiSelect`, `ZoneDropOverlay`, `ServerUnavailableScreen`, `MobileWorkspaceDrawer`, `MobileQrScannerOverlay`, `MobileSessionsSheet`, `MobileFullscreenSurface`) | 15 | `<Overlay>` from `nsh` (placed, flipped and shrunk within the window's safe area): the ported unit renders its content in an `Overlay` instead of portalling it |
+| `createPortal(children, slotNode)` into a node another component owns (`contextPanelHeaderSlot`, `SidebarHeader`'s list controls, `CrossfadeZoneHeaders`, `SidebarRefLinks`, `ChatContainer`'s work status host, `MovablePane`, `ToolExpandedContent`'s header actions) | 7 | a slot signal: the owner renders `{() => slot()}` where the node was, the filler sets the slot to its content while it lives and clears it in `cleanup` |
+| `createPortal(children, node)` into nodes a DOM renderer made (CodeMirror widgets in `CodeMirrorEditor` and `ComposerEditor`, Pierre diff in `PierreDiffViewer` and `PierreDiffCommentOverlays`, `MarkdownMermaid`, the native engine's `IslandHost`, `markdownIslands`, `toolRowIslands`) | 8 | no portal: the native view hosts its own children (a Rust component's slots, a text view's inline views); each is hand work with its view |
+| `flushSync(fn)` | 10 | in hooks run by `useHook`, the layer's `flushSync` renders the hosts the update touched before it returns (`tests/hooks/flush-sync.test.tsx`). In a ported unit, NSH signals apply a write at once, so `flushSync(fn)` is `fn()`; where it exists to measure the DOM right after (`usePdfZoom`, `useMobileComposerShell`'s morph), the measuring step is hand work |
+| `createRoot`, `renderToStaticMarkup` | entries and export | app entries (`main.tsx`, `apps/render*`, `share-document/entry`) are NSH's `mount`; `renderMarkdownForExport` renders HTML for export, which NSH has no counterpart for yet |
+
+`findDOMNode` and `unstable_batchedUpdates` are not used.
+
 ### Why our own runtime and not React's
 
 React itself loads in QuickJS, but its only renderer here, react-dom, reads the global `window` on every update (`window.event`), and giving NSH a `window` would send every packages/ui module that checks `typeof window` down its browser path. A renderer without a DOM, `react-reconciler`, is not a dependency of the repository. The layer's semantics are pinned by packages/ui's own hook tests, run against React and against the layer in the same process setup.
 
 ### Which modules the layer carries
 
-`bun tools/state/classify.ts <ledger.tsv> <out.tsv> --layer` sorts the class c modules again with the layer in place: covered when their own React is hooks the layer runs and they read no `window`, `document` or DOM element, and every hook they call or re-export is covered too.
+`bun tools/state/classify.ts <ledger.tsv> <out.tsv> --layer [--window-map <map.tsv>]` sorts the class c modules again with the layer in place: covered when their own React is hooks the layer runs, they read no DOM element, every app-level context they read is one NSH provides (*App-level state*), and every hook they call or re-export is covered too. A hook imported through an index is followed to the module that defines it, so a barrel's other exports do not count. Without `--window-map`, any read of `window` or `document` makes a module author judgement. The map is the host adapters' per-reference classification (`~/.openchamber-nsh/evidence/host-adapters-window-147.tsv`): a read inside a `typeof` guard takes Bun's branch and counts as covered, a DOM read is hand work, and the rest wait for a named host seam.
 
-On the ledger of `d1726db391` (`~/Documents/openchamber-nsh-hooks-classes.tsv` has the list, with the reason per module), by the binding's earlier verdict:
+On the ledger of `d1726db391`, with the map and the bridges below (`~/Documents/openchamber-nsh-gates-classes.tsv` has the reason per module): 837 covered, 148 author judgement, 200 hand work, of 1185.
 
-| Binding verdict | Modules | Covered with the layer | Judgement | Hand work |
-|---|---:|---:|---:|---:|
-| Hand work | 616 | 221 | 237 | 158 |
-| Author judgement | 202 | 77 | 109 | 16 |
-| Covered | 367 | 318 | 33 | 16 |
-| Total | 1185 | 616 | 379 | 190 |
+- Judgement: 81 read `window` or `document` through a seam NSH does not have yet (45 window and document events such as `visibilitychange` and the app's own `openchamber:*` events, 21 timers called as `window.setTimeout`, 8 navigation, 7 other window properties), 1 reads `ThemeSystemContext`, and 66 call a hook of one of those.
+- Hand work: 182 read DOM elements (a ref's node, an observer, an element type), 10 are DOM-bound through `document` or `window` (`createElement`, `matchMedia`, `innerWidth`), 8 need `lazy`, `Suspense`, `use(promise)`, a portal or `flushSync`.
 
-Judgement is now a dependency: 147 modules read `window` or `document` and need a host adapter, 232 call or re-export a hook that is not covered yet. The second group waits on a few modules: `lib/i18n/context.tsx` (91 callers), `sync/sync-context.tsx` (49), `stores/useProjectsStore.ts` (30), `stores/useGitStore.ts` (10), each of which reads browser globals. Hand work is 182 modules that read DOM elements (a ref's node, an observer, an element type) and 8 that need `lazy`, `Suspense`, `use(promise)`, a portal or `flushSync`. 49 modules the binding counted as covered read `window` or DOM elements of their own, which the binding's count left out.
+## App-level state
+
+React's App gives packages/ui's hooks a few providers at its root. `bridgePackagesUi()` (`src/state/app-bridges.ts`) gives NSH's hooks the same, from the native data layer the app already runs; call it once in the root component, after `src/host/install` and before a packages/ui hook runs.
+
+| packages/ui reads | NSH gives | Source |
+|---|---|---|
+| `useI18n` (`I18nContext`), `useI18nStore` | NSH's locale and catalog, formatted by packages/ui's `formatMessage` | `src/state/i18n-bridge.ts` |
+| `useSyncRuntime`, `useSyncSystem`, every hook over them (`useSessions`, `useSession`, `useSessionStatus`, `useDirectorySync`) | packages/ui's own `ChildStoreManager`, filled from `Workspace.sessions()` per directory; a directory a hook asks for is loaded by `Workspace.loadSessions` | `src/state/sync-bridge.ts` |
+| `useProjectsStore` after a settings read | packages/ui's own settings read (`loadDesktopSettings`) handed to `synchronizeFromSettings`, at start and when the native settings or project signals change | `src/state/settings-bridge.ts` |
+| `useThemeSystem` (`ThemeSystemContext`) | the theme preferences packages/ui stores per runtime (`contexts/theme-storage`), resolved against `colorScheme()` in system mode; the chosen family is drawn with `setTheme` from its generated `theme/themes/<family>.theme.json` and `setColorScheme` follows the mode. Only the themes the codegen generated are offered; importing or deleting a custom theme rejects, since NSH has no generated tokens for it. `src/state/theme-files.generated.ts` lists one `?url` import per generated family: regenerate it with the theme codegen's output | `src/state/theme-bridge.ts` |
+| `useRuntimeAPIs` (`RuntimeAPIContext`, `runtimeAPIRegistry`) | packages/web's `createWebAPIs()`, with NSH's notifications (`Notifications`) and theme-file picking (`Picker.pickFiles`, the picker the composer's attachments use) | `src/state/runtime-apis-bridge.ts` |
+
+Every request these make is a relative fetch, which the route bridge sends through the native connection; JS names no host. A session's record comes from opencode-kit's parsed session (`SessionRow`), which has no token counts: they are zero, and packages/ui reads all-zero tokens as no usage known. A session object is kept while its row is unchanged and its busy state lives only in `session_status`, so a session that went busy reruns only its status readers.
+
+`tests/gates/bridges.test.tsx` hosts real packages/ui hooks behind each gate (`useI18n`, `useAgentStatusLabel`, `useSessions`, `useSessionStatus`, `useSession`, `useZoneProjectNames`, `useComposerGitStatus` with `useGitStore`, `useIsVSCodeRuntime`) and counts what reruns: a language switch reruns only the i18n readers, a session going busy only its status reader, a renamed session the list and that session's readers, the same rows nothing, a settings change only the projects reader. `tests/gates/*.test.tsx` run packages/ui's own tests of the modules behind the gates unchanged; those that replace modules (`mock.module`) or import a JSX component stay on Bun.
+
+`packages/web/src/api` is checked against declarations `scripts/nsh` writes into `.nsh/web-api` (`tools/web-api/tsconfig.json`), as packages/ui's are.
+
+### Which runtime NSH says it is
+
+packages/ui decides "desktop", "mobile" and "VS Code" in two places. `RuntimeAPIs.runtime` is one; React's desktop (Electron) and mobile (Capacitor) apps both get it from `createWebAPIs()`, so both answer `platform: 'web'`, `isDesktop: false`. The other is a global on `window` each shell injects: Electron's bridge `window.__OPENCHAMBER_DESKTOP__` and `__OPENCHAMBER_PLATFORM__` behind `isDesktopShell()`, Capacitor's `window.Capacitor` behind `isCapacitorApp()`, and the window's size and pointer behind `useDeviceInfo()`. With the *Window seam* NSH has a `window`: the desktop shell's globals stay unset until the desktop bridge installs them (`installDesktopShell`), so `isDesktopShell()` answers false until then, and on phones `window.Capacitor` answers the native-platform identity.
+
+| Check | What it gates | React desktop | React mobile | NSH desktop | NSH phone |
+|---|---|---|---|---|---|
+| `runtime.platform`, `isWebRuntime()` (8 sites) | update channel when no shell is detected, passkey and PWA settings (all also require no desktop shell or Capacitor), touch terminal input, browser-client file actions | `web` | `web` | `web` (label `nsh-desktop`) | `web` (label `nsh-mobile`) |
+| `runtime.isDesktop` (4 sites) | image opening in the file viewer, file reads in the OpenCode client | false | false | false | false |
+| `runtime.isVSCode`, `isVSCodeRuntime()` (346 sites) | VS Code webview behavior | false | false | false | false |
+| `isDesktopShell()` (126 sites, 69 files), `isElectronShell()` (32, 14), `canUseElectronDesktopIPC()` (29, 13), `isDesktopLocalOriginActive()` (60, 32) | window controls and title bar, tray, app menu and its shortcuts, updater, launch at login, keep awake, mini chat and context windows, host switcher and remote hosts, local server service, open in app and reveal in Finder, desktop deep links (session, tracker item, workflow run), desktop sign-in token, diagnostics export, LAN address | true | false | **false: owed** | false |
+| `isBrowserClientRuntime()` (4 sites: `platform === 'web'` and no desktop shell) | file tree and context panel act as a browser client (no reveal in Finder, no local paths) | false | true | **true: owed with the desktop shell** | true |
+| `isCapacitorApp()` (93 sites, 44 files), `isMobileSurfaceRuntime()` (44, 36) | mobile app layout and navigation, keyboard handling, screen keep-awake, push registration | false | true | false | true (*Window seam*; plugins it lacks reject `UNIMPLEMENTED`) |
+| `useDeviceInfo()` (76 sites, 71 files) | mobile and tablet layouts by window width, touch input | by window | by window | by window (*Window seam*) | by window (*Window seam*) |
+| `runtime.clipboard` (`clipboard.selection`) | the terminal's select-to-copy and middle-click paste through Linux's primary selection | Linux only | none | **none: owed on Linux** (NSH's clipboard has no primary selection) | none, as React |
+
+Owed, with what a user of the NSH app sees until it lands:
+
+- **Desktop shell (Electron bridge), 59 IPC commands** (`invokeDesktop`: window state, close, minimize, maximize, drag, pin, fullscreen; tray and app menu; updater check, channel, download and install; launch at login, keep awake, minimize to tray; mini chat and context windows; local server service status, restart and stop; open path, reveal path, open in app, installed apps; pending session, tracker and workflow links; diagnostics; LAN address; markdown save) and the bridge's `openDialog` (2 sites) and `pathForFile` (1). Every packages/ui hook behind `isDesktopShell()` takes its browser branch in NSH: no desktop settings page, tray, updater or deep links through packages/ui. NSH's own shell has native counterparts for several of these (windows, menus, notifications, the picker), so the bridge is an NSH object answering these commands, found by these checks through a host seam instead of `window`.
+- **Mobile identity**: answered by the *Window seam* on phones; what its Capacitor plugins lack is listed there.
+- **Linux primary selection**: the terminal loses select-to-copy and middle-click paste on Linux; macOS and Windows match React.
+
+### Why the storage mirror's wait is in the host install
+
+packages/ui's modules import each other in cycles (`lib/persistence` and `lib/settings/registry` through `lib/directoryShowHidden`, among others), and QuickJS never finishes evaluating a cycle that contains a module waiting on a top-level await: the import stays pending with no error. `src/state/storage.ts`, which every module reaches through `safeStorage`, therefore awaits nothing; it exports `storageReady`, and `src/host/storage.ts`, which only an app's entry imports (through `src/host/install`), awaits it. Static imports after the install still run after the wait, so a persisted store hydrates before its first read.
+
+## Window seam
+
+packages/ui decides layout, lifecycle and platform from `window`, `document` and `window.Capacitor`, and NSH has none of them. `src/host/window.ts`, installed by `src/host/install` before any packages/ui module, makes `window` the global object (as in a browser, so `window.setTimeout`, `window.localStorage` and `window.fetch` are the globals NSH already has) and answers from NSH's own state. It installs nothing where a real `window` exists (NSH's web target).
+
+| packages/ui reads | NSH answers from | Events it fires |
+|---|---|---|
+| `innerWidth`, `innerHeight`, `outerWidth`, `outerHeight`, `screen`, `visualViewport` | `windowSize()`; on a phone the visual viewport's height leaves out `keyboardFrame()` | `resize`, `orientationchange`, `visualViewport` `resize` |
+| `devicePixelRatio` | `pixelRatio()` | |
+| `matchMedia` | `prefers-color-scheme` from `colorScheme()`, `prefers-reduced-motion` from `reduceMotion()`, `pointer`/`hover` from the device idiom (coarse on phones and tablets), `orientation` and `min-`/`max-width`/`height` from `windowSize()`, `display-mode: standalone` true; any other feature does not match | `change` on each list whose answer changed |
+| `document.visibilityState`, `document.hidden`, `document.hasFocus()` | `lifecycle()`: `background` is hidden, `active` is focused | `visibilitychange`, `freeze`, `resume`; `focus`, `blur`; `pagehide`, `pageshow` |
+| `navigator.onLine` (host adapters) | `network()` | `online`, `offline` |
+| the system waking | `wakeCount()` | `openchamber:system-resume`, as Electron sends it |
+| `location`, `history` | an in-app history starting at `/`, on the server's origin (`getRuntimeApiBaseUrl()`); `assign`/`replace` of the app's own origin move it, another origin opens outside through `openUrl`; `reload` restarts the desktop app (`Application.restart()`) | `popstate`, `hashchange` |
+| `window.open`, `focus`, `close` | `openUrl`; the desktop window's `focus`/`close` | |
+| `requestIdleCallback` | a timer of at most 50 ms | |
+| `document.documentElement`, `document.body` | element stand-ins that keep attributes, classes, `lang`, `dir` and style properties; NSH does not draw from them | |
+| `window.Capacitor` (phones only), `@capacitor/core`, `app`, `keyboard`, `status-bar`, `push-notifications` | `src/host/capacitor/*`, aliased in `nsh.json`: the native-platform identity, `App` state from `lifecycle()`, launch and opened links from `UrlScheme`, the Android back button from `BackHandler`, `Keyboard` show/hide from `keyboardFrame()`, `ClipboardText` from `Clipboard`, `WindowLayout` edge-to-edge; every other plugin method rejects with `UNIMPLEMENTED`, as Capacitor does for a plugin the native app lacks | `appStateChange`, `resume`, `pause`, `appUrlOpen`, `backButton`, `keyboardWillShow`/`DidShow`/`WillHide`/`DidHide` |
+
+The desktop shell's own globals (`__OPENCHAMBER_DESKTOP__`, `__OPENCHAMBER_ELECTRON__`, `__OPENCHAMBER_PLATFORM__`) come from `installDesktopShell(bridge, identity)`, and its native events reach packages/ui's `window` listeners through `emitToPackagesUi(event, detail)`, as Electron's preload dispatches them; the bridge itself is `src/desktop` (`createDesktopBridge`).
+
+What the seam does not answer, and what a user of the NSH app sees until something does:
+
+- **DOM**: `document.createElement` and the other node builders, `document.body.appendChild`, `getComputedStyle`, `document.fonts` throw a plain error naming the call; queries (`querySelector`, `getElementById`, `getSelection`) find nothing. Paths that build DOM (download links, measuring text) stay hand work.
+- **Focus**: `document.activeElement` is always `null`, so packages/ui code that asks which input is focused (whether the soft keyboard is up for a tablet relayout, whether to swallow a shortcut while typing) sees none.
+- **Input events on `window` and `document`**: `keydown`, `keyup`, pointer, mouse, `click`, `scroll`, `wheel`, `selectionchange`, `focusin`/`focusout`, `paste` never fire: NSH delivers input to its views, not to a global target. packages/ui's window-level keyboard shortcuts (27 listeners) and outside-click dismissal do not run.
+- **`beforeunload`** never fires; NSH's `quitRequest` is the desktop counterpart, not wired.
+- **Audio**: `AudioContext` is absent, so packages/ui's text-to-speech playback reports itself unavailable.
+- **Phone**: `location.reload()` throws (no app restart on phones); push registration, keep-awake, status bar, share, camera captures, shared files, widgets and the other plugins of OpenChamber's Capacitor app reject `UNIMPLEMENTED`.
+- Events that never fire because NSH has no such source, which is the true answer: `storage` (one app, no other tabs), `message`, `appinstalled`, `beforeinstallprompt`, `securitypolicyviolation`.
+
+`tests/window/seam.test.tsx` hosts packages/ui's `useDeviceInfo`, `useTabletLayout`, `useDebouncedValue`, `onSurfaceAttentionChange` and `subscribeWorktreeTopologyRevalidation` and checks what reruns on a resize, a lifecycle change, a network change and navigation, on a desktop and on a phone. `tests/window/load-graph.test.tsx` loads the 629 packages/ui modules NSH runs (class c, not hand work, no JSX in their graph; regenerate `load-graph.modules.ts` when the classification changes) with and without the seam and fails on any module that loads without it and not with it. `tests/window/own/` runs packages/ui's own tests of the modules behind the seam.
+
+`bun tools/state/classify.ts <ledger.tsv> <out.tsv> --layer --window-map <map.tsv> --window-seam` judges each window or document read and event from the host adapters' map against what the seam answers.
 
 ## What to expect from NSH
 

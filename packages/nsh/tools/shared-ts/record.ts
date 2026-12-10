@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -60,7 +60,7 @@ const LIFECYCLE_CALL = lifecycleHooks.length > 0 ? new RegExp(`\\b(${lifecycleHo
 const IMPORTS_REACT = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["']react["']/;
 let aliased = false;
 
-const work = mkdtempSync(path.join(tmpdir(), "shared-ts-"));
+const work = realpathSync(mkdtempSync(path.join(tmpdir(), "shared-ts-")));
 const relative = (file: string) => (file.startsWith(uiSource) ? path.relative(uiSource, file) : path.relative(path.dirname(uiSource), file));
 interface Outcome {
   status: "graph" | "graph-only" | "load-error" | "ran";
@@ -106,6 +106,8 @@ try {
         setup(builder) {
           builder.onResolve({ filter: /^bun:test$/ }, () => ({ path: facade }));
           builder.onResolve({ filter: /^@(?:ui)?\// }, (args) => {
+            const host = appAliasTargets.get(args.path) ?? appAliasTargets.get(`${args.path}$`);
+            if (graphOnly && host && args.path.startsWith("@/") && host.startsWith(path.join(packageDir, "src") + path.sep)) return { path: host, external: true };
             const file = resolveAlias(args.path);
             if (!file) throw new Error(`cannot resolve ${args.path}`);
             return { path: file };

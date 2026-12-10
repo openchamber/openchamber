@@ -3,6 +3,7 @@ import type { Context as ReactContext } from "react";
 
 import { memo } from "../bind";
 import { commit, Fiber, flushPassive, renderComponent, unmount, type Context, type Pass } from "./fiber";
+import { inFlushSync } from "./roots";
 
 export type ProvidedContext = { push(): void; pop(): void };
 
@@ -18,6 +19,12 @@ export function provide<T>(context: ReactContext<T> | Context<T>, read: () => T)
   };
 }
 
+const appContexts: ProvidedContext[] = [];
+
+export function provideToEveryHook(context: ProvidedContext): void {
+  if (!appContexts.includes(context)) appContexts.push(context);
+}
+
 const emptyPass = (): Pass => ({ rendered: [], removed: [], toggled: [] });
 
 export function useHook<T>(call: () => T, contexts: readonly ProvidedContext[] = []): Accessor<T> {
@@ -27,6 +34,10 @@ export function useHook<T>(call: () => T, contexts: readonly ProvidedContext[] =
   const version = signal(0);
   let queued = false;
   root.request = () => {
+    if (inFlushSync()) {
+      version.update((count) => count + 1);
+      return;
+    }
     if (queued) return;
     queued = true;
     queueMicrotask(() => {
@@ -38,14 +49,15 @@ export function useHook<T>(call: () => T, contexts: readonly ProvidedContext[] =
     version();
     untracked(flushPassive);
     let value: T | undefined;
-    for (const context of contexts) context.push();
+    const provided = [...appContexts, ...contexts];
+    for (const context of provided) context.push();
     try {
       renderComponent(fiber, () => {
         value = call();
         return null;
       }, {});
     } finally {
-      for (const context of contexts) context.pop();
+      for (const context of [...provided].reverse()) context.pop();
     }
     const pass = emptyPass();
     pass.rendered.push(fiber);

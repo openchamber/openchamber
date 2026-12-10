@@ -244,7 +244,7 @@ const verdicts: Verdict[] = candidates.map(({ module, linked, written: own }) =>
 });
 
 const typesStarted = Date.now();
-const probeDir = path.join(packageDir, ".nsh/shared-ts-probe");
+const probeDir = path.join(packageDir, `.nsh/shared-ts-probe-${process.pid}-${Date.now()}`);
 const nshConfig = path.join(packageDir, ".nsh/tsconfig.json");
 const nshTypeDir = path.join(packageDir, ".nsh/types");
 const tsc = path.resolve(packageDir, "../../node_modules/.bin/tsc");
@@ -301,7 +301,13 @@ const probeConfig = JSON.stringify({
 });
 writeFileSync(path.join(probeDir, "tsconfig.json"), probeConfig);
 const typeCheck = Bun.spawnSync([tsc, "-p", path.join(probeDir, "tsconfig.json")], { cwd: packageDir, stdout: "pipe", stderr: "pipe" });
-for (const line of typeCheck.stdout.toString().split("\n")) {
+const diagnostics = typeCheck.stdout.toString().split("\n").filter((line) => /^(.+?)\(\d+,\d+\): error TS\d+: /.test(line));
+if (typeCheck.exitCode !== 0 && diagnostics.length === 0) {
+  rmSync(probeDir, { recursive: true, force: true });
+  console.error(`the type phase failed without file diagnostics (tsc exit ${typeCheck.exitCode}); no verdicts written:\n${typeCheck.stdout.toString()}${typeCheck.stderr.toString()}`.slice(0, 4000));
+  process.exit(1);
+}
+for (const line of diagnostics) {
   const error = /^(.+?)\(\d+,\d+\): error (TS\d+: .*)$/.exec(line);
   if (!error) continue;
   const file = path.relative(uiSource, path.resolve(packageDir, error[1]));

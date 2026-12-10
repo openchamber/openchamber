@@ -1,7 +1,26 @@
 {
   "known": {
     "lib/updateChannel.ts": "parseCanaryVersion is pure; formatCanaryBuild formats with the global Intl, which in NSH writes some locales (uk, ar, he) in English. Imported by src/ui/update-dialog before the sweep existed",
-    "lib/i18n/messages/en.ts": "The English catalog as data, for the update dialog fixture's release notes"
+    "lib/i18n/messages/en.ts": "The English catalog as data, for the update dialog fixture's release notes",
+    "lib/i18n/react-context.ts": "packages/ui's I18nContext object, which src/state/i18n-bridge.ts provides to every hook useHook runs so useI18n sees NSH's locale",
+    "lib/i18n/runtime.ts": "LOCALES and getLocaleDirection, for the context value src/state/i18n-bridge.ts provides",
+    "lib/i18n/store.ts": "useI18nStore and formatMessage: src/state/i18n-bridge.ts writes NSH's locale and dictionary into the store and formats t() as packages/ui's provider does",
+    "lib/opencode/client.ts": "packages/ui's OpenCode client, whose requests the route bridge carries: src/state/sync-bridge.ts hands it to the SessionMessageLoader and as the sync runtime's sdk, as React's SyncProvider does",
+    "sync/child-store.ts": "packages/ui's per-directory sync stores, which src/state/sync-bridge.ts fills from the native session lists",
+    "sync/session-message-loader.ts": "packages/ui's message page loader, part of the sync runtime src/state/sync-bridge.ts provides",
+    "sync/sync-runtime-context.ts": "packages/ui's SyncContext and SyncRuntimeContext, which src/state/sync-bridge.ts provides to every hook",
+    "lib/persistence.ts": "packages/ui's settings read (loadDesktopSettings), which src/state/settings-bridge.ts runs where the browser's settings-synced event would",
+    "stores/useUIStore.ts": "runs through the state binding (zustand aliased to src/state/zustand.ts); reaches no sync hot module; its globalThis and window reads are answered by the window seam (src/host/window.ts) where installed",
+    "contexts/theme-storage.ts": "packages/ui's theme preference storage per runtime, which src/state/theme-bridge.ts reads and writes as React's ThemeSystemProvider does",
+    "contexts/theme-system-context.ts": "packages/ui's ThemeSystemContext, which src/state/theme-bridge.ts provides to every hook",
+    "lib/theme/themes/index.ts": "packages/ui's built-in theme definitions and defaults; src/state/theme-bridge.ts lists those NSH's theme codegen generated",
+    "stores/useConfigStore.ts": "runs through the state binding (zustand aliased to src/state/zustand.ts); its reach of the sync hot modules is allowed through hot-allowances.json and proven idle by tools/hot-idle/proofs/live.prove.ts",
+    "sync/session-ui-store.ts": "runs through the state binding (zustand aliased to src/state/zustand.ts); its reach of the sync hot modules is allowed through hot-allowances.json and proven idle by tools/hot-idle/proofs/live.prove.ts",
+    "stores/useGlobalSessionsStore.ts": "runs through the state binding (zustand aliased to src/state/zustand.ts); its reach of the sync hot modules is allowed through hot-allowances.json and proven idle by tools/hot-idle/proofs/live.prove.ts",
+    "stores/useProjectsStore.ts": "src/state/settings-bridge.ts calls synchronizeFromSettings, as packages/ui's settings-synced listener does",
+    "contexts/runtimeAPIContext.ts": "packages/ui's RuntimeAPIContext, which src/state/runtime-apis-bridge.ts provides to every hook with packages/web's APIs",
+    "contexts/runtimeAPIRegistry.ts": "src/state/runtime-apis-bridge.ts registers the same APIs for packages/ui code that reads them outside a hook, as React's App does",
+    "lib/api/types.ts": "RuntimeAPIs and its parts, the types src/state/runtime-apis-bridge.ts assembles"
   },
   "hot": {
     "components/chat/lib/streamTextCommit.ts": "decides how much of a streaming reply to show, on every delta; in NSH ext/openchamber-native/src/transcript/stream_commit.rs ports it, checked against cases recorded from this module (tools/stream-commit), and PartText applies it in Rust",
@@ -521,6 +540,12 @@
       ],
       "cases": 17
     },
+    "components/chat/markdown/remarkGuestLinks.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/chat/markdown/remarkGuestLinks.cases.js"
+      ],
+      "cases": 4
+    },
     "components/chat/markdown/remarkMathCompatibility.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/components/chat/markdown/remarkMathCompatibility.cases.js"
@@ -910,6 +935,12 @@
         "components/layout/contextBreakdown.test.ts"
       ],
       "cases": 5
+    },
+    "components/layout/contextPanelHeaderSlotContext.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/layout/contextPanelHeaderSlotContext.cases.js"
+      ],
+      "cases": 1
     },
     "components/layout/contextPanelPaths.ts": {
       "tests": [
@@ -1815,6 +1846,12 @@
       ],
       "cases": 4
     },
+    "contexts/runtimeAPIContext.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/contexts/runtimeAPIContext.cases.js"
+      ],
+      "cases": 1
+    },
     "contexts/runtimeAPIRegistry.ts": {
       "tests": [
         "components/chat/work-status/prRowTarget.test.ts",
@@ -1870,6 +1907,12 @@
         "../../nsh/tools/shared-ts/cases/lib/account/syncKinds.cases.js"
       ],
       "cases": 5
+    },
+    "lib/agentLabel.ts": {
+      "tests": [
+        "lib/agentLabel.test.ts"
+      ],
+      "cases": 3
     },
     "lib/agentMemoryBadges.ts": {
       "tests": [
@@ -2876,6 +2919,12 @@
         "lib/path-utils.test.ts"
       ],
       "cases": 16
+    },
+    "lib/pathNormalization.ts": {
+      "tests": [
+        "lib/pathNormalization.test.ts"
+      ],
+      "cases": 23
     },
     "lib/permissionSafetyHold.ts": {
       "tests": [

@@ -1,0 +1,361 @@
+{
+  "allowances": [
+    {
+      "from": "src/state/sync-bridge.ts",
+      "hot": "sync/eviction.ts",
+      "chain": [
+        "sync/child-store.ts",
+        "sync/eviction.ts"
+      ],
+      "reason": "mirrors the native Workspace session lists into ChildStoreManager on list changes (create, archive, reconnect) and live busy flips; message events are applied in Rust and never reach these modules",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "from": "src/state/sync-bridge.ts",
+      "hot": "sync/message-ordering.ts",
+      "chain": [
+        "sync/session-message-loader.ts",
+        "sync/message-ordering.ts"
+      ],
+      "reason": "mirrors the native Workspace session lists into ChildStoreManager on list changes (create, archive, reconnect) and live busy flips; message events are applied in Rust and never reach these modules",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "from": "src/state/sync-bridge.ts",
+      "hot": "sync/optimistic.ts",
+      "chain": [
+        "sync/session-message-loader.ts",
+        "sync/optimistic.ts"
+      ],
+      "reason": "mirrors the native Workspace session lists into ChildStoreManager on list changes (create, archive, reconnect) and live busy flips; message events are applied in Rust and never reach these modules",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "from": "src/state/sync-bridge.ts",
+      "hot": "sync/session-cache.ts",
+      "chain": [
+        "sync/session-message-loader.ts",
+        "sync/session-cache.ts"
+      ],
+      "reason": "mirrors the native Workspace session lists into ChildStoreManager on list changes (create, archive, reconnect) and live busy flips; message events are applied in Rust and never reach these modules",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "stores/useConfigStore.ts",
+      "hot": "sync/message-ordering.ts",
+      "chain": [
+        "stores/useConfigStore.ts",
+        "stores/config/agents.ts",
+        "sync/sync-refs.ts",
+        "sync/materialization.ts",
+        "sync/message-ordering.ts"
+      ],
+      "reason": "configuration store: written when settings, agents, providers or models load or change, never per streamed event; in NSH events are applied in Rust",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "stores/useConfigStore.ts",
+      "hot": "sync/session-cache.ts",
+      "chain": [
+        "stores/useConfigStore.ts",
+        "stores/config/agents.ts",
+        "sync/session-ui-store.ts",
+        "sync/session-actions.ts",
+        "sync/session-cache.ts"
+      ],
+      "reason": "configuration store: written when settings, agents, providers or models load or change, never per streamed event; in NSH events are applied in Rust",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "stores/useConfigStore.ts",
+      "hot": "sync/sanitize.ts",
+      "chain": [
+        "stores/useConfigStore.ts",
+        "stores/config/agents.ts",
+        "sync/session-ui-store.ts",
+        "stores/useGlobalSessionsStore.ts",
+        "stores/globalSessions.ts",
+        "sync/sanitize.ts"
+      ],
+      "reason": "configuration store: written when settings, agents, providers or models load or change, never per streamed event; in NSH events are applied in Rust",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "stores/useConfigStore.ts",
+      "hot": "sync/session-event-freshness.ts",
+      "chain": [
+        "stores/useConfigStore.ts",
+        "stores/config/agents.ts",
+        "sync/session-ui-store.ts",
+        "sync/sync-context.tsx",
+        "sync/event-reducer.ts",
+        "sync/session-event-freshness.ts"
+      ],
+      "reason": "configuration store: written when settings, agents, providers or models load or change, never per streamed event; in NSH events are applied in Rust",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "stores/useConfigStore.ts",
+      "hot": "sync/eviction.ts",
+      "chain": [
+        "stores/useConfigStore.ts",
+        "stores/config/agents.ts",
+        "sync/session-ui-store.ts",
+        "sync/sync-context.tsx",
+        "sync/child-store.ts",
+        "sync/eviction.ts"
+      ],
+      "reason": "configuration store: written when settings, agents, providers or models load or change, never per streamed event; in NSH events are applied in Rust",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "sync/session-ui-store.ts",
+      "hot": "sync/session-cache.ts",
+      "chain": [
+        "sync/session-ui-store.ts",
+        "sync/session-actions.ts",
+        "sync/session-cache.ts"
+      ],
+      "reason": "session UI store: written on user navigation (open, select, close a session) and session list changes, never per streamed event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "sync/session-ui-store.ts",
+      "hot": "sync/message-ordering.ts",
+      "chain": [
+        "sync/session-ui-store.ts",
+        "sync/session-actions.ts",
+        "sync/message-ordering.ts"
+      ],
+      "reason": "session UI store: written on user navigation (open, select, close a session) and session list changes, never per streamed event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "sync/session-ui-store.ts",
+      "hot": "sync/sanitize.ts",
+      "chain": [
+        "sync/session-ui-store.ts",
+        "stores/useGlobalSessionsStore.ts",
+        "stores/globalSessions.ts",
+        "sync/sanitize.ts"
+      ],
+      "reason": "session UI store: written on user navigation (open, select, close a session) and session list changes, never per streamed event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "sync/session-ui-store.ts",
+      "hot": "sync/session-event-freshness.ts",
+      "chain": [
+        "sync/session-ui-store.ts",
+        "sync/sync-context.tsx",
+        "sync/event-reducer.ts",
+        "sync/session-event-freshness.ts"
+      ],
+      "reason": "session UI store: written on user navigation (open, select, close a session) and session list changes, never per streamed event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "sync/session-ui-store.ts",
+      "hot": "sync/eviction.ts",
+      "chain": [
+        "sync/session-ui-store.ts",
+        "sync/sync-context.tsx",
+        "sync/child-store.ts",
+        "sync/eviction.ts"
+      ],
+      "reason": "session UI store: written on user navigation (open, select, close a session) and session list changes, never per streamed event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "stores/useGlobalSessionsStore.ts",
+      "hot": "sync/sanitize.ts",
+      "chain": [
+        "stores/useGlobalSessionsStore.ts",
+        "stores/globalSessions.ts",
+        "sync/sanitize.ts"
+      ],
+      "reason": "global sessions list: refreshed on list polling and session create/archive, never per streamed event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "stores/useGlobalSessionsStore.ts",
+      "hot": "sync/session-cache.ts",
+      "chain": [
+        "stores/useGlobalSessionsStore.ts",
+        "lib/reviewFlow.ts",
+        "sync/session-actions.ts",
+        "sync/session-cache.ts"
+      ],
+      "reason": "global sessions list: refreshed on list polling and session create/archive, never per streamed event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "stores/useGlobalSessionsStore.ts",
+      "hot": "sync/message-ordering.ts",
+      "chain": [
+        "stores/useGlobalSessionsStore.ts",
+        "lib/reviewFlow.ts",
+        "sync/session-actions.ts",
+        "sync/message-ordering.ts"
+      ],
+      "reason": "global sessions list: refreshed on list polling and session create/archive, never per streamed event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "stores/useGlobalSessionsStore.ts",
+      "hot": "sync/session-event-freshness.ts",
+      "chain": [
+        "stores/useGlobalSessionsStore.ts",
+        "lib/reviewFlow.ts",
+        "sync/session-ui-store.ts",
+        "sync/sync-context.tsx",
+        "sync/event-reducer.ts",
+        "sync/session-event-freshness.ts"
+      ],
+      "reason": "global sessions list: refreshed on list polling and session create/archive, never per streamed event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "stores/useGlobalSessionsStore.ts",
+      "hot": "sync/eviction.ts",
+      "chain": [
+        "stores/useGlobalSessionsStore.ts",
+        "lib/reviewFlow.ts",
+        "sync/session-ui-store.ts",
+        "sync/sync-context.tsx",
+        "sync/child-store.ts",
+        "sync/eviction.ts"
+      ],
+      "reason": "global sessions list: refreshed on list polling and session create/archive, never per streamed event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "stores/useProjectsStore.ts",
+      "hot": "sync/session-cache.ts",
+      "chain": [
+        "stores/useProjectsStore.ts",
+        "sync/session-ui-store.ts",
+        "sync/session-actions.ts",
+        "sync/session-cache.ts"
+      ],
+      "reason": "projects store: written from settings reads (src/state/settings-bridge.ts) and user project actions, never per streamed event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "stores/useProjectsStore.ts",
+      "hot": "sync/message-ordering.ts",
+      "chain": [
+        "stores/useProjectsStore.ts",
+        "sync/session-ui-store.ts",
+        "sync/session-actions.ts",
+        "sync/message-ordering.ts"
+      ],
+      "reason": "projects store: written from settings reads (src/state/settings-bridge.ts) and user project actions, never per streamed event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "stores/useProjectsStore.ts",
+      "hot": "sync/sanitize.ts",
+      "chain": [
+        "stores/useProjectsStore.ts",
+        "sync/session-ui-store.ts",
+        "stores/useGlobalSessionsStore.ts",
+        "stores/globalSessions.ts",
+        "sync/sanitize.ts"
+      ],
+      "reason": "projects store: written from settings reads (src/state/settings-bridge.ts) and user project actions, never per streamed event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "stores/useProjectsStore.ts",
+      "hot": "sync/session-event-freshness.ts",
+      "chain": [
+        "stores/useProjectsStore.ts",
+        "sync/session-ui-store.ts",
+        "sync/sync-context.tsx",
+        "sync/event-reducer.ts",
+        "sync/session-event-freshness.ts"
+      ],
+      "reason": "projects store: written from settings reads (src/state/settings-bridge.ts) and user project actions, never per streamed event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "stores/useProjectsStore.ts",
+      "hot": "sync/eviction.ts",
+      "chain": [
+        "stores/useProjectsStore.ts",
+        "sync/session-ui-store.ts",
+        "sync/sync-context.tsx",
+        "sync/child-store.ts",
+        "sync/eviction.ts"
+      ],
+      "reason": "projects store: written from settings reads (src/state/settings-bridge.ts) and user project actions, never per streamed event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "stores/useConfigStore.ts",
+      "hot": "sync/optimistic.ts",
+      "chain": [
+        "stores/useConfigStore.ts",
+        "stores/config/agents.ts",
+        "sync/sync-refs.ts",
+        "sync/materialization.ts",
+        "sync/optimistic.ts"
+      ],
+      "reason": "configuration store: written when settings, agents, providers or models load or change, never per streamed event; in NSH events are applied in Rust",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "sync/session-ui-store.ts",
+      "hot": "sync/optimistic.ts",
+      "chain": [
+        "sync/session-ui-store.ts",
+        "sync/session-actions.ts",
+        "sync/optimistic.ts"
+      ],
+      "reason": "session UI store: written on user navigation (open, select, close a session) and session list changes, never per streamed event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "stores/useGlobalSessionsStore.ts",
+      "hot": "sync/optimistic.ts",
+      "chain": [
+        "stores/useGlobalSessionsStore.ts",
+        "lib/reviewFlow.ts",
+        "sync/session-actions.ts",
+        "sync/optimistic.ts"
+      ],
+      "reason": "global sessions list: refreshed on list polling and session create/archive, never per streamed event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "stores/useProjectsStore.ts",
+      "hot": "sync/optimistic.ts",
+      "chain": [
+        "stores/useProjectsStore.ts",
+        "sync/session-ui-store.ts",
+        "sync/session-actions.ts",
+        "sync/optimistic.ts"
+      ],
+      "reason": "projects store: written from settings reads (src/state/settings-bridge.ts) and user project actions, never per streamed event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "lib/persistence.ts",
+      "hot": "sync/optimistic.ts",
+      "chain": [
+        "lib/persistence.ts",
+        "lib/settings/registry.ts",
+        "stores/messageQueueStore.ts",
+        "stores/messageQueueServer.ts",
+        "lib/messages/contextParts.ts",
+        "lib/leadReturn.ts",
+        "components/chat/lib/runningStep.ts",
+        "components/chat/lib/timelineRoles.ts",
+        "sync/optimistic.ts"
+      ],
+      "reason": "packages/ui's settings read and write: runs on start, on settings changes and on user edits, never per streamed event; its chain to sync/optimistic.ts goes through the settings registry's message-queue defaults",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    }
+  ]
+}

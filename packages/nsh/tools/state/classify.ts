@@ -7,6 +7,9 @@ const ledgerPath = process.argv[2];
 const outPath = process.argv[3];
 if (!ledgerPath || !outPath) throw new Error("usage: bun tools/state/classify.ts <ledger.tsv> <out.tsv> [--layer]");
 const layer = process.argv.includes("--layer");
+const windowMapFlag = process.argv.indexOf("--window-map");
+const windowMapPath = windowMapFlag > 0 ? process.argv[windowMapFlag + 1] : undefined;
+const windowSeam = process.argv.includes("--window-seam");
 
 const REACTIVE_FUNCTION_HOOKS = new Set(["useMemo", "useCallback", "useDebugValue"]);
 const EXTERNAL_STORE_HOOKS = new Set(["useSyncExternalStore"]);
@@ -40,6 +43,7 @@ type Facts = {
   domRefs: boolean;
   localDeps: string[];
   calledHooks: Set<string>;
+  contexts: Set<string>;
 };
 
 const isFile = (p: string) => {
@@ -83,7 +87,7 @@ function namedBindings(list: string | undefined): Array<{ imported: string; loca
 function facts(path: string): Facts {
   const text = readFileSync(path, "utf8");
   const js = transpilers[path.endsWith("x") ? "tsx" : "ts"].transformSync(text);
-  const result: Facts = { path, jsx: false, reactHooks: new Set(), reactOther: new Set(), zustand: new Set(), windowUse: false, domRefs: false, localDeps: [], calledHooks: new Set() };
+  const result: Facts = { path, jsx: false, reactHooks: new Set(), reactOther: new Set(), zustand: new Set(), windowUse: false, domRefs: false, localDeps: [], calledHooks: new Set(), contexts: new Set() };
   const reactNames = new Map<string, string>();
   const reactNamespaces = new Set<string>();
   const localHookImports = new Map<string, string>();
@@ -105,13 +109,23 @@ function facts(path: string): Facts {
     const local = resolveLocal(path, spec);
     if (!local) continue;
     result.localDeps.push(local);
-    for (const binding of bindings) if (/^use[A-Z]/.test(binding.local)) localHookImports.set(binding.local, local);
+    for (const binding of bindings) if (/^use[A-Z]/.test(binding.local)) localHookImports.set(binding.local, definingModule(local, binding.imported));
   }
-  for (const match of js.matchAll(/export\s+(?:\*|\{[^}]*\})\s+from\s*["']([^"']+)["']/g)) {
-    const local = resolveLocal(path, match[1]);
+  for (const match of js.matchAll(/export\s+(\*|\{([^}]*)\})\s+from\s*["']([^"']+)["']/g)) {
+    const local = resolveLocal(path, match[3]);
     if (!local) continue;
     result.localDeps.push(local);
-    result.calledHooks.add(local);
+    if (match[1] === "*") {
+      result.calledHooks.add(local);
+      continue;
+    }
+    for (const binding of namedBindings(match[2])) {
+      if (/^use[A-Z]/.test(binding.local)) {
+        const defining = definingModule(local, binding.imported);
+        result.localDeps.push(defining);
+        result.calledHooks.add(defining);
+      }
+    }
   }
   result.jsx = /\bjsxDEV\(|\bjsx\(|\bjsxs\(|\b_jsx\w*\(/.test(js);
   result.windowUse = /(?<![.\w$])(window|document)\b/.test(js.replace(/typeof\s+(window|document)/g, ""));
@@ -126,19 +140,95 @@ function facts(path: string): Facts {
   for (const namespace of reactNamespaces) {
     for (const match of js.matchAll(new RegExp(`(?<![.\\w$])${namespace}\\.([A-Za-z_$][\\w$]*)`, "g"))) classifyReact(match[1]);
   }
+  for (const match of js.matchAll(/\buseContext\(\s*([A-Za-z_$][\w$]*)/g)) result.contexts.add(match[1]);
   for (const [local, dep] of localHookImports) {
-    if (new RegExp(`(?<![.\\w$])${local.replace(/\$/g, "\\$")}\\s*\\(`).test(js)) result.calledHooks.add(dep);
+    if (new RegExp(`(?<![.\\w$])${local.replace(/\$/g, "\\$")}\\s*\\(`).test(js)) {
+      result.localDeps.push(dep);
+      result.calledHooks.add(dep);
+    }
   }
   return result;
 }
 
+const reexportMemo = new Map<string, Map<string, { from: string; name: string }>>();
+
+function reexportsOf(path: string): Map<string, { from: string; name: string }> {
+  let known = reexportMemo.get(path);
+  if (known) return known;
+  known = new Map();
+  for (const match of readFileSync(path, "utf8").matchAll(/export\s+(?:type\s+)?\{([^}]*)\}\s+from\s*["']([^"']+)["']/g)) {
+    const from = resolveLocal(path, match[2]);
+    if (from) for (const binding of namedBindings(match[1])) known.set(binding.local, { from, name: binding.imported });
+  }
+  reexportMemo.set(path, known);
+  return known;
+}
+
+function definingModule(path: string, name: string, seen = new Set<string>()): string {
+  if (seen.has(path)) return path;
+  seen.add(path);
+  const next = reexportsOf(path).get(name);
+  return next ? definingModule(next.from, next.name, seen) : path;
+}
+
 const DOM_TYPES = /\b(HTML\w*Element|SVG\w*Element|Element|Node|DOMRect|ResizeObserver|IntersectionObserver|MutationObserver)\b(?!\s*[:(])/;
 const DOM_CALLS = /\.current\??\.(scroll\w*|getBoundingClientRect|getClientRects|focus|blur|select|addEventListener|removeEventListener|querySelector\w*|style|offset\w+|client\w+|contains|closest|setPointerCapture|releasePointerCapture|parentElement|firstElementChild|children|dataset|classList|setAttribute|getAttribute|animate|matches)\b/;
-const LAYER_UNSUPPORTED = new Set(["lazy", "Suspense", "use", "createPortal", "flushSync", "useOptimistic", "useActionState"]);
+const APP_CONTEXTS = new Map<string, string | null>([
+  ["I18nContext", "src/state/i18n-bridge.ts"],
+  ["SyncContext", "src/state/sync-bridge.ts"],
+  ["SyncRuntimeContext", "src/state/sync-bridge.ts"],
+  ["RuntimeAPIContext", "src/state/runtime-apis-bridge.ts"],
+  ["ThemeSystemContext", "src/state/theme-bridge.ts"],
+]);
+const LAYER_UNSUPPORTED = new Set(["lazy", "Suspense", "use", "createPortal", "useOptimistic", "useActionState"]);
 
 type Verdict = "covered" | "judgement" | "hand";
 
 type Judged = { verdict: Verdict; why: string };
+
+const windowMap = new Map<string, Judged>();
+
+const SEAM_MEMBERS = new Set([
+  "window", "document",
+  "window.addEventListener", "window.removeEventListener", "window.dispatchEvent",
+  "window.setTimeout", "window.clearTimeout", "window.setInterval", "window.clearInterval",
+  "window.requestAnimationFrame", "window.cancelAnimationFrame", "window.requestIdleCallback", "window.cancelIdleCallback",
+  "window.location", "window.history", "window.open", "window.focus", "window.close",
+  "window.localStorage", "window.sessionStorage", "window.navigator", "window.fetch", "window.isSecureContext",
+  "window.matchMedia", "window.visualViewport", "window.innerWidth", "window.innerHeight", "window.outerWidth", "window.outerHeight",
+  "window.devicePixelRatio", "window.screen", "window.Capacitor",
+  "document.addEventListener", "document.removeEventListener", "document.dispatchEvent",
+  "document.visibilityState", "document.hidden", "document.hasFocus", "document.documentElement", "document.title",
+  "document.activeElement", "document.querySelector", "document.querySelectorAll", "document.getElementById", "document.getSelection",
+]);
+const SEAM_EVENTS = new Set([
+  "resize", "orientationchange", "focus", "blur", "pagehide", "pageshow", "visibilitychange", "freeze", "resume",
+  "online", "offline", "popstate", "hashchange",
+  "storage", "message", "appinstalled", "beforeinstallprompt", "securitypolicyviolation",
+]);
+const DOM_MEMBERS = /^document\.(createElement|createElementNS|createTextNode|createRange|createTreeWalker|body|head|fonts|elementFromPoint|execCommand)|^window\.getComputedStyle/;
+const SHELL_GLOBAL = /^window\.__(OPENCHAMBER|VSCODE|zustand|openchamber)/;
+
+function seamVerdict(members: string[], events: string[], fallback: Judged): Judged {
+  const dom = members.filter((member) => DOM_MEMBERS.test(member));
+  if (dom.length > 0) return { verdict: "hand", why: `window seam: DOM-bound (${dom.join(" ")})` };
+  const missing = members.filter((member) => !SEAM_MEMBERS.has(member) && !SHELL_GLOBAL.test(member));
+  const unheard = events.filter((event) => !SEAM_EVENTS.has(event) && !/^(openchamber:|oc:)|^[A-Z_]+$/.test(event));
+  if (missing.length === 0 && unheard.length === 0) return { verdict: "covered", why: "window seam answers its reads and events" };
+  if (fallback.verdict === "hand") return fallback;
+  return { verdict: "judgement", why: `window seam does not answer: ${[...missing, ...unheard.map((event) => `event ${event}`)].join(" ")}` };
+}
+if (windowMapPath) {
+  const [mapHeader, ...mapRows] = readFileSync(windowMapPath, "utf8").trim().split("\n").map((line) => line.split("\t"));
+  const at = (name: string) => mapHeader.indexOf(name);
+  for (const row of mapRows) {
+    const layerVerdict = row[at("layer_verdict")];
+    const verdict: Verdict = layerVerdict.startsWith("judgement") ? "judgement" : layerVerdict === "hand" ? "hand" : "covered";
+    const mapped: Judged = { verdict, why: `window/document: ${row[at("class")]}` };
+    const list = (name: string) => (row[at(name)] ?? "").split(",").filter(Boolean);
+    windowMap.set(row[at("source_path")], windowSeam ? seamVerdict([...list("unguarded_members"), ...list("guarded_members")], list("events"), mapped) : mapped);
+  }
+}
 
 const ledger = readFileSync(ledgerPath, "utf8").trim().split("\n");
 const header = ledger[0].split("\t");
@@ -163,7 +253,13 @@ function layerVerdict(f: Facts): Judged {
   if (f.jsx) return { verdict: "hand", why: "renders: JSX" };
   if (unsupported.length > 0) return { verdict: "hand", why: `layer does not do: ${unsupported.join(" ")}` };
   if (f.domRefs) return { verdict: "hand", why: "reads DOM elements (refs, observers, element types)" };
-  if (f.windowUse) return { verdict: "judgement", why: "browser globals (window, document): needs a host adapter" };
+  const unprovided = [...f.contexts].filter((name) => APP_CONTEXTS.has(name) && APP_CONTEXTS.get(name) === null);
+  if (unprovided.length > 0) return { verdict: "judgement", why: `reads ${unprovided.join(" ")}, an app-level context NSH does not provide yet` };
+  if (f.windowUse) {
+    const mapped = windowMap.get(relative(repo, f.path));
+    if (!mapped) return { verdict: "judgement", why: "browser globals (window, document): needs a host adapter" };
+    if (mapped.verdict !== "covered") return mapped;
+  }
   const hooks = [...f.reactHooks];
   return { verdict: "covered", why: hooks.length > 0 ? `hooks layer: ${hooks.join(" ")}` : f.zustand.size > 0 ? `zustand ${[...f.zustand].join(" ")}` : "no React or store binding of its own" };
 }

@@ -65,8 +65,48 @@ import { ToolBlockLineFixture } from "./tool-block-line";
 import { ToolScrollableSectionFixture } from "./tool-scrollable-section";
 import { TooltipFixture } from "./tooltip";
 import { UpdateDialogFixture } from "./update-dialog";
+import { SidebarSearchEmptyStateFixture } from "./sidebar-search-empty-state";
+import { OpenChamberBadgeFixture } from "./account-badges";
+import { WaitingReceivedPagesBadgeFixture } from "./waiting-received-pages-badge";
+import { SessionsTabTitleFixture } from "./sessions-tab-title";
+import { ArrowsMergeFixture } from "./arrows-merge";
+import { FusionIconFixture } from "./fusion-icon";
+import { McpIconFixture } from "./mcp-icon";
+import { StopIconFixture } from "./stop-icon";
+import { MinDurationShineTextFixture } from "./min-duration-shine-text";
+import { SectionFixture } from "./usage-stats-section";
+import { AccountWindowNoticeFixture } from "./account-window-notice";
+import { ChatQuoteBodyFixture } from "./chat-quote-body";
+import { WorkflowAgentPlaceFixture } from "./workflow-agent-place";
+import { AutocompleteLoadingRowFixture } from "./autocomplete-row-parts";
+import { SessionMenuItemHintFixture } from "./session-menu-item-hint";
+import { ArtifactMetaBarFixture } from "./artifact-meta-bar";
+import { DeclinePageButtonFixture } from "./decline-page-button";
+import { SpacePreparingFixture } from "./space-preparing";
+import { DiffViewIconFixture } from "./diff-icon";
+import { UnreviewedFilesToggleFixture } from "./unreviewed-files-toggle";
 
 export const fixtures = new Map([
+  ["account-badges", OpenChamberBadgeFixture],
+  ["account-window-notice", AccountWindowNoticeFixture],
+  ["arrows-merge", ArrowsMergeFixture],
+  ["artifact-meta-bar", ArtifactMetaBarFixture],
+  ["autocomplete-row-parts", AutocompleteLoadingRowFixture],
+  ["chat-quote-body", ChatQuoteBodyFixture],
+  ["decline-page-button", DeclinePageButtonFixture],
+  ["diff-icon", DiffViewIconFixture],
+  ["fusion-icon", FusionIconFixture],
+  ["mcp-icon", McpIconFixture],
+  ["min-duration-shine-text", MinDurationShineTextFixture],
+  ["session-menu-item-hint", SessionMenuItemHintFixture],
+  ["sessions-tab-title", SessionsTabTitleFixture],
+  ["sidebar-search-empty-state", SidebarSearchEmptyStateFixture],
+  ["space-preparing", SpacePreparingFixture],
+  ["stop-icon", StopIconFixture],
+  ["unreviewed-files-toggle", UnreviewedFilesToggleFixture],
+  ["usage-stats-section", SectionFixture],
+  ["waiting-received-pages-badge", WaitingReceivedPagesBadgeFixture],
+  ["workflow-agent-place", WorkflowAgentPlaceFixture],
   ...fireworksFixtures,
   ["about-dialog", AboutDialogFixture],
   ["about-logo", AboutLogoFixture],

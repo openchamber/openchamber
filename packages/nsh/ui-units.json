@@ -1,0 +1,751 @@
+{
+  "units": {
+    "components/chat/ChatQuoteBody.tsx": {
+      "module": "src/ui/chat-quote-body.tsx",
+      "exports": {
+        "ChatQuoteBody": "ChatQuoteBody"
+      }
+    },
+    "components/chat/column/HydrationSkeleton.tsx": {
+      "module": "src/ui/hydration-skeleton.tsx",
+      "exports": {
+        "HydrationSkeleton": "HydrationSkeleton"
+      }
+    },
+    "components/chat/composer/ui/AutocompleteRowParts.tsx": {
+      "module": "src/ui/autocomplete-row-parts.tsx",
+      "exports": {
+        "AutocompleteLoadingRow": "AutocompleteLoadingRow",
+        "AutocompleteRowDetail": "AutocompleteRowDetail"
+      }
+    },
+    "components/chat/message/parts/DeclinePageButton.tsx": {
+      "module": "src/ui/decline-page-button.tsx",
+      "exports": {
+        "DeclinePageButton": "DeclinePageButton"
+      }
+    },
+    "components/chat/message/parts/MinDurationShineText.tsx": {
+      "module": "src/ui/min-duration-shine-text.tsx",
+      "exports": {
+        "MinDurationShineText": "MinDurationShineText"
+      }
+    },
+    "components/chat/sharePages/accountBadges.tsx": {
+      "module": "src/ui/account-badges.tsx",
+      "exports": {
+        "OpenChamberBadge": "OpenChamberBadge"
+      }
+    },
+    "components/chat/sharePages/received/WaitingReceivedPagesBadge.tsx": {
+      "module": "src/ui/waiting-received-pages-badge.tsx",
+      "exports": {
+        "WaitingReceivedPagesBadge": "WaitingReceivedPagesBadge"
+      }
+    },
+    "components/chat/workflows/WorkflowAgentPlace.tsx": {
+      "module": "src/ui/workflow-agent-place.tsx",
+      "exports": {
+        "WorkflowAgentPlace": "WorkflowAgentPlace"
+      }
+    },
+    "components/icon/Icon.tsx": {
+      "module": "src/ui/icon.tsx",
+      "exports": {
+        "Icon": "Icon"
+      }
+    },
+    "components/icon/icons.ts": {
+      "module": "src/ui/icons/index.ts",
+      "exports": {},
+      "values": {
+        "IconName": "IconName"
+      },
+      "hand": true
+    },
+    "components/icons/ArrowsMerge.tsx": {
+      "module": "src/ui/arrows-merge.tsx",
+      "exports": {
+        "ArrowsMerge": "ArrowsMerge"
+      }
+    },
+    "components/icons/DiffIcon.tsx": {
+      "module": "src/ui/diff-icon.tsx",
+      "exports": {
+        "DiffViewIcon": "DiffViewIcon"
+      }
+    },
+    "components/icons/FusionIcon.tsx": {
+      "module": "src/ui/fusion-icon.tsx",
+      "exports": {
+        "FusionIcon": "FusionIcon"
+      }
+    },
+    "components/icons/McpIcon.tsx": {
+      "module": "src/ui/mcp-icon.tsx",
+      "exports": {
+        "McpIcon": "McpIcon"
+      }
+    },
+    "components/icons/StopIcon.tsx": {
+      "module": "src/ui/stop-icon.tsx",
+      "exports": {
+        "StopIcon": "StopIcon"
+      }
+    },
+    "components/sections/machines/AccountWindowNotice.tsx": {
+      "module": "src/ui/account-window-notice.tsx",
+      "exports": {
+        "AccountWindowNotice": "AccountWindowNotice"
+      }
+    },
+    "components/sections/shared/SettingsLegacyFormatNote.tsx": {
+      "module": "src/ui/settings-legacy-format-note.tsx",
+      "exports": {
+        "SettingsLegacyFormatNote": "SettingsLegacyFormatNote"
+      }
+    },
+    "components/session/SessionMenuItemHint.tsx": {
+      "module": "src/ui/session-menu-item-hint.tsx",
+      "exports": {
+        "SessionMenuItemHint": "SessionMenuItemHint"
+      }
+    },
+    "components/session/SessionsTabTitle.tsx": {
+      "module": "src/ui/sessions-tab-title.tsx",
+      "exports": {
+        "SessionsTabTitle": "SessionsTabTitle"
+      }
+    },
+    "components/session/sidebar/sessions/RowMarkTooltip.tsx": {
+      "module": "src/ui/sidebar-row-mark-tooltip.tsx",
+      "exports": {
+        "RowMarkTooltip": "SidebarRowMarkTooltip"
+      },
+      "hand": true
+    },
+    "components/session/sidebar/shell/SidebarSearchEmptyState.tsx": {
+      "module": "src/ui/sidebar-search-empty-state.tsx",
+      "exports": {
+        "SidebarSearchEmptyState": "SidebarSearchEmptyState"
+      }
+    },
+    "components/session/spaces/SpacePreparing.tsx": {
+      "module": "src/ui/space-preparing.tsx",
+      "exports": {
+        "SpacePreparing": "SpacePreparing"
+      }
+    },
+    "components/ui/AboutDialog.tsx": {
+      "module": "src/ui/about-dialog/about-dialog.tsx",
+      "exports": {
+        "AboutDialog": "AboutDialog"
+      }
+    },
+    "components/ui/AboutLogo.tsx": {
+      "module": "src/ui/about-logo/about-logo.tsx",
+      "exports": {
+        "AboutLogo": "AboutLogo"
+      }
+    },
+    "components/ui/action-toolbar.tsx": {
+      "module": "src/ui/action-toolbar/action-toolbar.tsx",
+      "exports": {
+        "ActionToolbar": "ActionToolbar",
+        "ToolbarButton": "ToolbarButton",
+        "ToolbarTooltipButton": "ToolbarTooltipButton",
+        "TooltipLabelWithShortcut": "TooltipLabelWithShortcut",
+        "ButtonTooltip": {
+          "name": "Tooltip",
+          "module": "src/ui/tooltip.tsx",
+          "rename": {
+            "label": {
+              "to": "content",
+              "text": true
+            },
+            "className": {
+              "to": "triggerClass",
+              "classes": true
+            }
+          }
+        }
+      },
+      "hand": true
+    },
+    "components/ui/AttachedOverlayScrollbar.tsx": {
+      "module": "src/ui/attached-overlay-scrollbar/attached-overlay-scrollbar.tsx",
+      "exports": {
+        "AttachedOverlayScrollbar": "AttachedOverlayScrollbar",
+        "PopupOverlayScrollbar": "PopupOverlayScrollbar"
+      }
+    },
+    "components/ui/busy-dots.tsx": {
+      "module": "src/ui/busy-dots.tsx",
+      "exports": {
+        "BusyDots": "BusyDots"
+      }
+    },
+    "components/ui/button.tsx": {
+      "module": "src/ui/button.tsx",
+      "exports": {
+        "Button": "Button"
+      }
+    },
+    "components/ui/card.tsx": {
+      "module": "src/ui/card.tsx",
+      "exports": {
+        "Card": "Card",
+        "CardHeader": "CardHeader",
+        "CardTitle": "CardTitle",
+        "CardContent": "CardContent"
+      }
+    },
+    "components/ui/checkbox.tsx": {
+      "module": "src/ui/checkbox.tsx",
+      "exports": {
+        "Checkbox": "Checkbox"
+      }
+    },
+    "components/ui/CodeMirrorEditor.tsx": {
+      "module": "src/ui/code-mirror-editor/code-mirror-editor.tsx",
+      "exports": {
+        "CodeMirrorEditor": "CodeMirrorEditor"
+      }
+    },
+    "components/ui/collapsible.tsx": {
+      "module": "src/ui/collapsible.tsx",
+      "exports": {
+        "Collapsible": "Collapsible",
+        "CollapsibleTrigger": "CollapsibleTrigger",
+        "CollapsibleContent": "CollapsibleContent"
+      }
+    },
+    "components/ui/ColumnResizeHandle.tsx": {
+      "module": "src/ui/column-resize-handle.tsx",
+      "exports": {
+        "ColumnResizeHandle": "ColumnResizeHandle"
+      }
+    },
+    "components/ui/command.tsx": {
+      "module": "src/ui/command.tsx",
+      "exports": {
+        "Command": "Command"
+      }
+    },
+    "components/ui/CommandPalette.tsx": {
+      "module": "src/ui/command-palette/command-palette.tsx",
+      "exports": {
+        "CommandPalette": "CommandPalette"
+      }
+    },
+    "components/ui/confirm-dialog.tsx": {
+      "module": "src/ui/confirm-dialog.tsx",
+      "exports": {},
+      "values": {
+        "useConfirmDialog": {
+          "name": "useConfirmDialog",
+          "setup": "useConfirmDialog({ cancel: t(\"dialog.common.actions.cancel\") })"
+        }
+      },
+      "hand": true
+    },
+    "components/ui/content-state.tsx": {
+      "module": "src/ui/content-state.tsx",
+      "exports": {
+        "ContentState": "ContentState",
+        "ContentLoadingState": "ContentLoadingState"
+      }
+    },
+    "components/ui/context-menu.tsx": {
+      "module": "src/ui/context-menu.tsx",
+      "exports": {
+        "ContextMenu": "ContextMenu",
+        "ContextMenuSub": "ContextMenuSub",
+        "ContextMenuItem": "ContextMenuItem",
+        "ContextMenuSeparator": "ContextMenuSeparator",
+        "ContextMenuTrigger": {
+          "part": "trigger",
+          "rename": {
+            "className": {
+              "to": "triggerClass",
+              "classes": true
+            }
+          }
+        },
+        "ContextMenuContent": {
+          "part": "content",
+          "rename": {
+            "className": {
+              "to": "popupClass",
+              "classes": true
+            }
+          }
+        }
+      },
+      "hand": true
+    },
+    "components/ui/ContextUsageDisplay.tsx": {
+      "module": "src/ui/context-usage-display/context-usage-display.tsx",
+      "exports": {
+        "ContextUsageDisplay": "ContextUsageDisplay"
+      }
+    },
+    "components/ui/date-time.tsx": {
+      "module": "src/ui/date-time/date-time.tsx",
+      "exports": {
+        "TimePill": "TimePill",
+        "DatePicker": "DatePicker"
+      }
+    },
+    "components/ui/dialog.tsx": {
+      "module": "src/ui/dialog/dialog.tsx",
+      "exports": {
+        "Dialog": "Dialog",
+        "DialogContent": "DialogContent",
+        "DialogDescription": "DialogDescription",
+        "DialogFooter": "DialogFooter",
+        "DialogHeader": "DialogHeader",
+        "DialogTitle": "DialogTitle",
+        "DialogTrigger": "DialogTrigger"
+      }
+    },
+    "components/ui/diff-count.tsx": {
+      "module": "src/ui/diff-count/diff-count.tsx",
+      "exports": {
+        "DiffCount": "DiffCount"
+      }
+    },
+    "components/ui/dropdown-menu.tsx": {
+      "module": "src/ui/dropdown-menu/dropdown-menu.tsx",
+      "exports": {
+        "DropdownMenu": "DropdownMenu",
+        "DropdownMenuLabel": "DropdownMenuLabel",
+        "DropdownMenuItem": "DropdownMenuItem",
+        "DropdownMenuRadioGroup": "DropdownMenuRadioGroup",
+        "DropdownMenuRadioItem": "DropdownMenuRadioItem",
+        "DropdownMenuCheckboxItem": "DropdownMenuCheckboxItem",
+        "DropdownMenuSeparator": "DropdownMenuSeparator",
+        "DropdownMenuSub": "DropdownMenuSub",
+        "DropdownMenuTrigger": {
+          "part": "trigger"
+        },
+        "DropdownMenuContent": {
+          "part": "content",
+          "rename": {
+            "className": {
+              "to": "contentClass",
+              "classes": true
+            },
+            "portalToBody": {
+              "to": null,
+              "note": "NSH menus open in the overlay layer"
+            }
+          }
+        },
+        "DropdownMenuSubTrigger": {
+          "part": "label"
+        },
+        "DropdownMenuSubContent": {
+          "part": "content",
+          "rename": {
+            "className": {
+              "to": null,
+              "note": "the NSH submenu draws its own popup"
+            }
+          }
+        }
+      },
+      "hand": true
+    },
+    "components/ui/ErrorBoundary.tsx": {
+      "module": "src/ui/error-boundary/error-boundary.tsx",
+      "exports": {
+        "ErrorBoundary": "ErrorBoundary"
+      }
+    },
+    "components/ui/glass-redraw-guard.tsx": {
+      "module": null,
+      "exports": {
+        "GlassRedrawGuard": null
+      },
+      "reason": "it forces Chromium to redraw glass behind open popups; NSH's native hosts need no such workaround",
+      "hand": true
+    },
+    "components/ui/HelpDialog.tsx": {
+      "module": "src/ui/help-dialog/help-dialog.tsx",
+      "exports": {
+        "HelpDialog": "HelpDialog"
+      }
+    },
+    "components/ui/index.ts": {
+      "module": "src/ui/toast.ts",
+      "exports": {},
+      "values": {
+        "toast": "toast"
+      },
+      "hand": true
+    },
+    "components/ui/input.tsx": {
+      "module": "src/ui/input/input.tsx",
+      "exports": {
+        "Input": {
+          "name": "Input",
+          "rename": {
+            "inputSize": {
+              "to": "size"
+            },
+            "aria-label": {
+              "to": "label"
+            },
+            "onChange": {
+              "to": "onChange",
+              "adapt": "value"
+            },
+            "onKeyDown": {
+              "to": "onSubmit",
+              "adapt": "enter"
+            }
+          }
+        }
+      },
+      "hand": true
+    },
+    "components/ui/JsonTreeView.tsx": {
+      "module": "src/ui/json-tree/json-tree-view.tsx",
+      "exports": {
+        "JsonTreeView": "JsonTreeView"
+      }
+    },
+    "components/ui/JsonTreeViewer.tsx": {
+      "module": "src/ui/json-tree/json-tree-viewer.tsx",
+      "exports": {
+        "JsonTreeViewer": "JsonTreeViewer"
+      }
+    },
+    "components/ui/LevitatingLogo.tsx": {
+      "module": "src/ui/levitating-logo/levitating-logo.tsx",
+      "exports": {
+        "LevitatingLogo": "LevitatingLogo"
+      }
+    },
+    "components/ui/MatchHighlight.tsx": {
+      "module": "src/ui/match-highlight/match-highlight.tsx",
+      "exports": {
+        "MatchHighlight": "MatchHighlight"
+      }
+    },
+    "components/ui/MemoryDebugPanel.tsx": {
+      "module": "src/ui/memory-debug/memory-debug-panel.tsx",
+      "exports": {
+        "MemoryDebugPanel": "MemoryDebugPanel"
+      }
+    },
+    "components/ui/menu-availability.tsx": {
+      "module": "src/ui/dropdown-menu/menu-availability.tsx",
+      "exports": {
+        "MenuAvailability": "MenuAvailability"
+      }
+    },
+    "components/ui/MobileOverlayPanel.tsx": {
+      "module": "src/ui/mobile-overlay-panel/mobile-overlay-panel.tsx",
+      "exports": {
+        "MobileOverlayPanel": "MobileOverlayPanel"
+      }
+    },
+    "components/ui/MobileSheetList.tsx": {
+      "module": "src/ui/mobile-sheet-list/mobile-sheet-list.tsx",
+      "exports": {
+        "PICKER_SECTION_HEADER_CLASS": "PICKER_SECTION_HEADER_CLASS",
+        "MobileSheetSection": "MobileSheetSection",
+        "MobileSheetRow": "MobileSheetRow",
+        "MobileSheetSearch": "MobileSheetSearch"
+      }
+    },
+    "components/ui/number-input.tsx": {
+      "module": "src/ui/number-input/number-input.tsx",
+      "exports": {
+        "NumberInput": "NumberInput"
+      }
+    },
+    "components/ui/OpenChamberLogo.tsx": {
+      "module": "src/ui/openchamber-logo/openchamber-logo.tsx",
+      "exports": {
+        "OpenChamberLogo": "OpenChamberLogo"
+      }
+    },
+    "components/ui/OpenCodeStatusDialog.tsx": {
+      "module": "src/ui/opencode-status/opencode-status-dialog.tsx",
+      "exports": {
+        "OpenCodeStatusDialog": "OpenCodeStatusDialog"
+      }
+    },
+    "components/ui/OverlayScrollbar.tsx": {
+      "module": null,
+      "exports": {
+        "OverlayScrollbar": null
+      },
+      "reason": "NSH's scroll views draw their own overlay scrollbar (OverlayScroll); a separate scrollbar element has nothing to attach to",
+      "hand": true
+    },
+    "components/ui/pause-clock.tsx": {
+      "module": "src/ui/pause-clock.tsx",
+      "exports": {
+        "PauseClock": "PauseClock"
+      }
+    },
+    "components/ui/ProviderLogo.tsx": {
+      "module": "src/ui/provider-logo.tsx",
+      "exports": {
+        "ProviderLogo": "ProviderLogo"
+      }
+    },
+    "components/ui/radio.tsx": {
+      "module": "src/ui/radio.tsx",
+      "exports": {
+        "Radio": "Radio"
+      }
+    },
+    "components/ui/ResizableSidebarColumn.tsx": {
+      "module": "src/ui/resizable-sidebar-column.tsx",
+      "exports": {
+        "ResizableSidebarColumn": "ResizableSidebarColumn"
+      }
+    },
+    "components/ui/row-tooltip.tsx": {
+      "module": "src/ui/tooltip.tsx",
+      "exports": {
+        "HoverTooltip": {
+          "name": "Tooltip",
+          "rename": {
+            "label": {
+              "to": "content",
+              "text": true
+            }
+          }
+        },
+        "DelegatedTooltip": null
+      },
+      "hand": true,
+      "reason": "NSH gives each row its own tooltip prop; the codemod turns data-row-tooltip on the rows into tooltip"
+    },
+    "components/ui/ScrollableOverlay.tsx": {
+      "module": "src/ui/scrollable-overlay.tsx",
+      "exports": {
+        "ScrollableOverlay": "ScrollableOverlay"
+      }
+    },
+    "components/ui/ScrollShadow.tsx": {
+      "module": "src/ui/scroll-shadow.tsx",
+      "exports": {
+        "ScrollShadow": "ScrollShadow"
+      }
+    },
+    "components/ui/select.tsx": {
+      "module": "src/ui/select.tsx",
+      "exports": {
+        "Select": "Select"
+      }
+    },
+    "components/ui/skeleton.tsx": {
+      "module": "src/ui/skeleton.tsx",
+      "exports": {
+        "Skeleton": "Skeleton"
+      }
+    },
+    "components/ui/slot.tsx": {
+      "module": "src/ui/slot.tsx",
+      "exports": {
+        "Slot": "Slot"
+      }
+    },
+    "components/ui/sonner.tsx": {
+      "module": "src/ui/sonner.tsx",
+      "exports": {
+        "Toaster": "Toaster"
+      }
+    },
+    "components/ui/sortable-tabs-strip.tsx": {
+      "module": "src/ui/sortable-tabs-strip.tsx",
+      "exports": {
+        "SortableTabsStrip": "SortableTabsStrip"
+      }
+    },
+    "components/ui/spinner.tsx": {
+      "module": "src/ui/spinner.tsx",
+      "exports": {
+        "Spinner": "Spinner"
+      }
+    },
+    "components/ui/status-image.tsx": {
+      "module": "src/ui/status-image.tsx",
+      "exports": {
+        "StatusImage": "StatusImage"
+      }
+    },
+    "components/ui/switch.tsx": {
+      "module": "src/ui/switch.tsx",
+      "exports": {
+        "Switch": "Switch"
+      }
+    },
+    "components/ui/text.tsx": {
+      "module": "src/ui/text.tsx",
+      "exports": {
+        "Text": "Text"
+      }
+    },
+    "components/ui/textarea.tsx": {
+      "module": "src/ui/textarea.tsx",
+      "exports": {
+        "Textarea": {
+          "name": "Textarea",
+          "rename": {
+            "onChange": {
+              "to": "onChange",
+              "adapt": "value"
+            },
+            "aria-label": {
+              "to": "accessibilityLabel"
+            },
+            "className": {
+              "to": "outerClass",
+              "classes": true
+            }
+          }
+        }
+      },
+      "hand": true
+    },
+    "components/ui/toast.ts": {
+      "module": "src/ui/toast.ts",
+      "exports": {},
+      "values": {
+        "toast": "toast"
+      },
+      "hand": true
+    },
+    "components/ui/tooltip.tsx": {
+      "module": "src/ui/tooltip.tsx",
+      "exports": {
+        "Tooltip": "Tooltip",
+        "TooltipContent": "TooltipContent"
+      }
+    },
+    "components/ui/UpdateDialog.tsx": {
+      "module": "src/ui/update-dialog/index.tsx",
+      "exports": {
+        "UpdateDialog": "UpdateDialog"
+      }
+    },
+    "components/views/files/previews/ArtifactMetaBar.tsx": {
+      "module": "src/ui/artifact-meta-bar.tsx",
+      "exports": {
+        "ArtifactMetaBar": "ArtifactMetaBar"
+      }
+    },
+    "components/views/SubmoduleDiffSummary.tsx": {
+      "module": "src/ui/submodule-diff-summary.tsx",
+      "exports": {
+        "SubmoduleDiffSummary": "SubmoduleDiffSummary"
+      }
+    },
+    "components/views/UnreviewedFilesToggle.tsx": {
+      "module": "src/ui/unreviewed-files-toggle.tsx",
+      "exports": {
+        "UnreviewedFilesToggle": "UnreviewedFilesToggle"
+      }
+    },
+    "components/views/usage/UsageStatsSection.tsx": {
+      "module": "src/ui/usage-stats-section.tsx",
+      "exports": {
+        "Section": "Section"
+      }
+    },
+    "lib/i18n/index.ts": {
+      "module": "src/lib/i18n/index.ts",
+      "exports": {},
+      "values": {
+        "I18nKey": "I18nKey",
+        "Locale": "Locale",
+        "I18nParams": "I18nParams",
+        "getInlineStartSide": "getInlineStartSide",
+        "getCurrentIntlLocale": "currentIntlLocale",
+        "getIntlLocale": "getIntlLocale"
+      },
+      "hand": true
+    },
+    "lib/motion/useSizeMorph.ts": {
+      "module": "src/ui/motion/size-morph.ts",
+      "exports": {},
+      "values": {
+        "useWidthMorph": {
+          "name": "useWidthMorph",
+          "refConsumer": true
+        },
+        "useHeightMorph": {
+          "name": "useHeightMorph",
+          "refConsumer": true
+        },
+        "useFieldHeightMorph": {
+          "name": "useFieldHeightMorph",
+          "refConsumer": true
+        }
+      },
+      "hand": true
+    }
+  },
+  "props": {
+    "src/ui/scrollable-overlay.tsx#ScrollableOverlay": {
+      "outerClassName": {
+        "to": "outerClass",
+        "classes": true
+      },
+      "as": {
+        "to": null,
+        "note": "NSH draws a View whatever element React picks"
+      }
+    },
+    "src/ui/switch.tsx#Switch": {
+      "onCheckedChange": {
+        "to": "onChange"
+      },
+      "aria-label": {
+        "to": "label"
+      }
+    },
+    "src/ui/radio.tsx#Radio": {
+      "ariaLabel": {
+        "to": "accessibilityLabel"
+      }
+    },
+    "src/ui/action-toolbar/action-toolbar.tsx#ToolbarTooltipButton": {
+      "onClick": {
+        "to": "onSelect"
+      },
+      "iconClassName": {
+        "to": "iconClass",
+        "classes": true
+      }
+    },
+    "src/ui/dropdown-menu/dropdown-menu.tsx#DropdownMenuItem": {
+      "onClick": {
+        "to": "onSelect"
+      },
+      "closeOnClick": {
+        "to": "closeOnSelect"
+      }
+    },
+    "src/ui/input/input.tsx#Input": {
+      "aria-invalid": {
+        "to": "invalid"
+      }
+    },
+    "src/ui/spinner.tsx#Spinner": {
+      "aria-hidden": {
+        "to": null,
+        "note": "the NSH spinner is decorative to assistive technologies"
+      }
+    },
+    "src/ui/checkbox.tsx#Checkbox": {}
+  }
+}
