@@ -8,6 +8,7 @@ import { runtimeFetch } from '@/lib/runtime-fetch';
 import { canUseElectronDesktopIPC, isDesktopLocalOriginActive, isVSCodeRuntime } from '@/lib/desktop';
 import { z } from 'zod';
 import { clearDiagnosticEvents, diagnosticIdentity, recordDiagnosticEvent, type DiagnosticEvent, recordRendererConsole, rendererErrorDetail, rendererRejectionDetail } from './timeline';
+import { buildEnv } from '@/lib/buildEnv';
 
 type Status = { initialized: boolean; connected: boolean; stream: string; session: boolean; directory: boolean };
 export type DiagnosticHealthSample = {
@@ -103,7 +104,7 @@ const status = (): Status => ({
   directory: Boolean(useDirectoryStore.getState().currentDirectory),
 });
 
-export function startDiagnosticCapture({ captureConsole = !import.meta.env.DEV }: { captureConsole?: boolean } = {}): () => void {
+export function startDiagnosticCapture({ captureConsole = !buildEnv.DEV }: { captureConsole?: boolean } = {}): () => void {
   let previous = status();
   let scope = getRuntimeKey();
   let local = isLocalDiagnosticRuntime();

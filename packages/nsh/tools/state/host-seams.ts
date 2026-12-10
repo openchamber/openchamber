@@ -7,6 +7,7 @@ const check = process.argv.includes("--check");
 const SEAMS = new Map([
   [resolve(ui, "lib/runtime-switch.ts"), "@/lib/runtime-switch"],
   [resolve(ui, "stores/utils/safeStorage.ts"), "@/stores/utils/safeStorage"],
+  [resolve(ui, "lib/buildEnv.ts"), "@/lib/buildEnv"],
 ]);
 
 const SPECIFIER = /(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(["'])(\.{1,2}\/[^"']+)\2/g;

@@ -29,6 +29,24 @@ export function createContext<T>(defaultValue: T) {
 }
 
 export const createElement = needsLifecycle("createElement");
+export const cloneElement = needsLifecycle("cloneElement");
+export const Suspense = needsLifecycle("Suspense");
+
+export function memo<T>(component: T): T {
+  return component;
+}
+
+export function lazy<T>(_load: () => Promise<T>) {
+  return needsLifecycle("lazy");
+}
+
+const ELEMENT_TYPES = [Symbol.for("react.transitional.element"), Symbol.for("react.element")];
+
+type ElementLike = { $$typeof?: symbol } | null | undefined;
+
+export function isValidElement(value: ElementLike): boolean {
+  return ELEMENT_TYPES.some((type) => type === value?.$$typeof);
+}
 
 export default {
   useMemo,
@@ -48,4 +66,9 @@ export default {
   useImperativeHandle,
   createContext,
   createElement,
+  cloneElement,
+  Suspense,
+  memo,
+  lazy,
+  isValidElement,
 };

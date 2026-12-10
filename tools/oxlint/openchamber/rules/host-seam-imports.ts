@@ -6,13 +6,13 @@ import type { ESTree } from "@oxlint/plugins";
 
 import { toPosix } from "../shared/scope.ts";
 
-const SEAMS = ["/packages/ui/src/lib/runtime-switch", "/packages/ui/src/stores/utils/safeStorage"];
+const SEAMS = ["/packages/ui/src/lib/runtime-switch", "/packages/ui/src/stores/utils/safeStorage", "/packages/ui/src/lib/buildEnv"];
 
 export const hostSeamImportsRule = defineRule({
   meta: {
     type: "problem",
     docs: {
-      description: "Import the host seams (runtime-switch, safeStorage) through the @/ alias.",
+      description: "Import the host seams (runtime-switch, safeStorage, buildEnv) through the @/ alias.",
     },
     messages: {
       relative:

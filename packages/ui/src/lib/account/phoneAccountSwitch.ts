@@ -2,13 +2,14 @@ import { accountRelayOrigin } from '@openchamber/account-core';
 import { z } from 'zod';
 
 import { isCapacitorApp } from '@/lib/platform';
+import { buildEnv } from '@/lib/buildEnv';
 
 const SWITCH_KEY = 'openchamber.accountApiUrl';
 const OFF = 'off';
 const ACCOUNT_HOST_SUFFIX = '.openchamber.dev';
 
-const builtUrl = z.string().url().safeParse(import.meta.env.OPENCHAMBER_ACCOUNT_API_URL);
-const builtRelay = z.string().url().safeParse(import.meta.env.OPENCHAMBER_ACCOUNT_RELAY_URL);
+const builtUrl = z.string().url().safeParse(buildEnv.OPENCHAMBER_ACCOUNT_API_URL);
+const builtRelay = z.string().url().safeParse(buildEnv.OPENCHAMBER_ACCOUNT_RELAY_URL);
 
 export const accountApiOriginOf = (value: string): string | null => {
   let parsed: URL;

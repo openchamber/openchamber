@@ -16,8 +16,9 @@ import { markPhoneAccountLeaving } from './phonePageGenerations';
 import { createPhonePush } from './phonePush';
 import { loadStoredPushToken } from '@/apps/mobilePushTokens';
 import { MOBILE_CONNECTIONS_CHANGED_EVENT } from '@/apps/mobileConnections';
+import { buildEnv } from '@/lib/buildEnv';
 
-const builtProductionUrl = z.string().url().safeParse(import.meta.env.OPENCHAMBER_ACCOUNT_PRODUCTION_API_URL);
+const builtProductionUrl = z.string().url().safeParse(buildEnv.OPENCHAMBER_ACCOUNT_PRODUCTION_API_URL);
 const buildConfig = {
   get url() { return phoneAccountApiUrl(); },
   productionUrl: builtProductionUrl.success ? builtProductionUrl.data : '',

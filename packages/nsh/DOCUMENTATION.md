@@ -24,6 +24,7 @@ It is not a Bun workspace and has no `package.json`, on purpose: `nsh` bundles, 
 | `tests/<group>/<unit>.test.tsx` | Behavior tests, headless. `tests/helpers/open-unit.ts` opens the harness on a unit |
 | `tests/quickjs/` | `packages/ui` modules run unchanged in QuickJS, against what Bun gives |
 | `shared-modules.json`, `tools/shared-ts/` | The packages/ui modules NSH imports through `@/` and the sweep that proves them (*Shared modules from packages/ui*) |
+| `src/host`, `tests/host`, `tools/host` | The host adapters packages/ui's platform-API logic runs on, their tests, and the runner that plays packages/ui's own test files in QuickJS (*Host adapters*, below) |
 | `snapshots/ui/<unit>.snapshot.test.tsx` | Real-window screenshots of a fixture (run with `--target macos`); `snapshots/screens/` shoots the screens at 1440×900 |
 | `reference/` | The React side: `react/` is a Vite page that renders packages/ui's component in the same fixture (`react/fixtures/<unit>.tsx`), which the reference stand (`scripts/reference`) reads; `tokens.html` is the page the theme codegen reads tokens from |
 | `tools/layout-dump` | Rust tool: the layout tree of a mounted fixture as JSON; `--oc` writes the reference stand's tree format (`src/oc.rs`) |
@@ -404,6 +405,43 @@ Checked from source under NSH's library, every shared module that mentions a bro
 ### Why runtime-switch is ported and safeStorage is not
 
 packages/ui's `runtime-switch` announces changes as `window` events and, on a switch, reconfigures the URL resolver, the auth endpoint and the relay tunnel, 19 modules of the browser transport that the native data layer owns here. The port keeps the module's keys, generations and listener order without them. `safeStorage` depends on the browser only for where its base storage comes from, so it reads the host's storage when one is set and stays shared.
+
+## Host adapters
+
+packages/ui's logic that is not UI but reads a platform API (the ledger's class b) runs here unchanged on a few shared adapters. `src/host/install.ts` installs them; import it once, before any packages/ui module loads (an app entry, a test file, the generated wrappers of `tools/host`).
+
+| Group | NSH 0.9.0 gives | Adapter |
+|---|---|---|
+| Timers, clock | `setTimeout`, `setInterval`, `queueMicrotask`, `requestAnimationFrame`, `performance.now`, `Date` | none; `requestIdleCallback` is absent, and the modules that use it fall back to `setTimeout` as they do under Bun |
+| Transport | `fetch` (under `capabilities.network`), `URL`, `URLSearchParams`, `AbortController`/`AbortSignal` (with `timeout` and `any`), `Headers`, `Request`, `Response`, streams, `TextEncoder`/`TextDecoder`, `WebSocket`, `Blob`, `File`, `FormData` | none yet; `EventSource`, `FileReader`, `CompressionStream`/`DecompressionStream` are absent. The authenticated route bridge for packages/ui's `/api` calls is separate work |
+| Locale | an `Intl` with `NumberFormat`, `DateTimeFormat`, `ListFormat`, `RelativeTimeFormat`, no `PluralRules`, `Collator` or `Segmenter`, English output for uk, ar, he, gl | `src/host/locale.ts` defines the port's `src/lib/i18n/intl` classes on the global `Intl`, so `new Intl.NumberFormat("uk-UA")` writes what the React app writes (*Numbers and dates*) |
+| Storage | none | `src/host/storage.ts`: `localStorage` and `sessionStorage` are the copies `src/state/storage.ts` keeps |
+| Navigator | none | `src/host/navigator.ts`: `platform` and `userAgent` from `nsh`'s `platform` in the browser's forms (`MacIntel`, `Win32`, `iPhone`), `language`/`languages` from `locale()`, `onLine` from `network()`, `maxTouchPoints`, `clipboard.writeText`/`readText` over `Clipboard` |
+| Encoding | `atob`, `btoa`, a `Buffer` without `base64url` | `src/host/buffer.ts` teaches `Buffer.from` and `toString` `base64url` (`lib/connectionPayload.ts` prefers `Buffer` when one exists) |
+| Build environment | `import.meta.env` is undefined | packages/ui reads it through the seam `@/lib/buildEnv`, which `nsh.json` aliases to `src/host/build-env.ts` (production values) |
+| Packages | the bundler resolves the `browser` export condition | `decode-named-character-reference` (micromark) is aliased to its plain entry; its browser one reads `document` at load |
+
+`window`, `document`, `location` and the DOM observers are not provided: Bun has none of them either, so a module guarded by `typeof window` takes the same branch here as in its tests. Installing a `window` would switch every such guard to its browser branch, which then reaches `document`, `addEventListener` and the rest of the DOM.
+
+### What NSH keeps locked
+
+NSH freezes the built-in prototypes. `Function.prototype.call` and `apply`, `Date.prototype.toLocaleDateString`/`toLocaleTimeString` and `String.prototype.localeCompare` are non-writable and non-configurable; `Number.prototype.toLocaleString`, `Date.prototype.toLocaleString` and `Object.prototype.toString` are accessors whose setter leaves the prototype as it was. Hence:
+
+- `toLocale*String` cannot be replaced: they keep NSH's output (English for uk, ar, he, gl) where React writes the language's. Call the port's `Intl` (or `src/lib/i18n/intl`'s `formatNumberToLocaleString` and `dateTo*String`) instead.
+- `localeCompare` compares code units (`A B Z _x a b`) where Bun and browsers collate (`_x a A b B`); a sort through it orders differently.
+- An assignment that shadows a frozen property throws in strict code: `Object.assign(fn, { call })` in `@opencode/client`'s `make2` fails with `'call' is read-only`, so `lib/opencode/client.ts`, which builds its service when it loads, fails to load, and so does every module that imports it.
+
+### Proving it on packages/ui's own tests
+
+`bun tools/host/nsh-run.ts <list> <out.jsonl>` runs packages/ui test files, one path per line, unchanged under `nsh test` with the adapters installed: it writes a wrapper per file into `tests/host/ui-gen` (`import` of the install, then of the test file; removed at the end) and runs the directory. `bun:test` is `tests/support/bun-test.ts`, `nsh/test` with Bun's `mock`, `spyOn`, `jest` (fake timers included) and the matchers `nsh/test` lacks. `bun tools/host/ui-tests.ts bun <list> <dir>` runs the same files under Bun, each in its own process, for the comparison.
+
+A file that throws while it loads leaves `nsh test`'s runner waiting instead of failing (NSH 0.9.0), so the runner kills its process group when nothing is printed for `STALL_MS` (60 s; 15 s after a load error), records the first file without a result as hanging and starts again on the rest.
+
+On the 448 own test files of the class b modules (`d1726db391`'s ledger) Bun passes 446. Without adapters, 272 pass every test in QuickJS; the rest fail at load, mostly on the frozen `call` above.
+
+### Why the adapters are globals and not aliased modules
+
+The modules read `localStorage`, `navigator.platform` and `Intl` as globals, often behind a `typeof` guard, and their tests replace the same globals. A global behaves as the browser's does for both, and one install covers every module; an alias works only for an import, which these modules do not have.
 
 ## What to expect from NSH
 

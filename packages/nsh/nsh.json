@@ -21,8 +21,12 @@
     "alias": {
       "@/lib/runtime-switch": "./src/state/runtime-switch.ts",
       "@/stores/utils/safeStorage": "./src/state/safe-storage.ts",
+      "@/lib/buildEnv": "./src/host/build-env.ts",
       "@": "../ui/src",
       "@ui": "../ui/src",
+      "@openchamber/sdk/schemas$": "../sdk/src/schemas.ts",
+      "@openchamber/sdk$": "../sdk/src/index.ts",
+      "decode-named-character-reference$": "../../node_modules/.bun/decode-named-character-reference@1.3.0/node_modules/decode-named-character-reference/index.js",
       "zustand/react/shallow": "./src/state/zustand-shallow.ts",
       "zustand/shallow": "./src/state/zustand-shallow.ts",
       "zustand$": "./src/state/zustand.ts",

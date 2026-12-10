@@ -83,10 +83,10 @@ import {
   readProviderPolicyConfig,
   type IntegrationPolicy,
 } from "./projection"
+import { DEFAULT_BASE_URL } from "./defaultBaseUrl"
 
 export type { OpenCodeClient }
 
-const DEFAULT_BASE_URL = import.meta.env.VITE_OPENCODE_URL || "/api"
 const CONFIG_CACHE_TTL_MS = 10_000
 const OPENCODE_HEALTH_TIMEOUT_MS = 4_000
 const DEFAULT_SESSION_PAGE_LIMIT = 100
