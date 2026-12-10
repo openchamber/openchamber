@@ -79,6 +79,7 @@ describe("packages/ui code on NSH's window seam", () => {
     await app.setLifecycle("active");
     await app.openWithUrl("openchamber://session/7");
     await app.clock?.runFor(100);
-    expect(read(app).log).toEqual(expect.arrayContaining(["state:false", "state:true", "url:openchamber://session/7"]));
+    const { log } = read(app);
+    for (const entry of ["state:false", "state:true", "url:openchamber://session/7"]) expect(log).toContain(entry);
   });
 });

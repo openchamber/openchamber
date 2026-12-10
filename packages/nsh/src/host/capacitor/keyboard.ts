@@ -11,14 +11,24 @@ type KeyboardEvents = {
   keyboardDidHide: undefined;
 };
 
-type KeyboardListeners = { [Name in keyof KeyboardEvents]: Set<(event: KeyboardEvents[Name]) => void> };
+const willShow = new Set<(event: KeyboardInfo) => void>();
+const didShow = new Set<(event: KeyboardInfo) => void>();
+const willHide = new Set<(event: undefined) => void>();
+const didHide = new Set<(event: undefined) => void>();
 
-const listeners = {
-  keyboardWillShow: new Set(),
-  keyboardDidShow: new Set(),
-  keyboardWillHide: new Set(),
-  keyboardDidHide: new Set(),
-} satisfies KeyboardListeners;
+const join = <Event>(set: Set<(event: Event) => void>) => (listener: (event: Event) => void) => {
+  set.add(listener);
+  return () => void set.delete(listener);
+};
+
+type KeyboardSubscribers = { [Name in keyof KeyboardEvents]: (listener: (event: KeyboardEvents[Name]) => void) => () => void };
+
+const subscribers: KeyboardSubscribers = {
+  keyboardWillShow: join(willShow),
+  keyboardDidShow: join(didShow),
+  keyboardWillHide: join(willHide),
+  keyboardDidHide: join(didHide),
+};
 
 let shownHeight = untracked(keyboardFrame).height;
 
@@ -29,11 +39,11 @@ effect(() => {
     const closed = shownHeight > 0 && height === 0;
     shownHeight = height;
     if (height > 0) {
-      for (const listener of [...listeners.keyboardWillShow]) listener({ keyboardHeight: height });
-      for (const listener of [...listeners.keyboardDidShow]) listener({ keyboardHeight: height });
+      for (const listener of [...willShow]) listener({ keyboardHeight: height });
+      for (const listener of [...didShow]) listener({ keyboardHeight: height });
     } else if (closed) {
-      for (const listener of [...listeners.keyboardWillHide]) listener(undefined);
-      for (const listener of [...listeners.keyboardDidHide]) listener(undefined);
+      for (const listener of [...willHide]) listener(undefined);
+      for (const listener of [...didHide]) listener(undefined);
     }
   });
 });
@@ -49,8 +59,7 @@ export const Keyboard = {
     if (options.isVisible) throw unimplemented("Keyboard", "setAccessoryBarVisible");
   },
   async addListener<Name extends keyof KeyboardEvents>(event: Name, listener: (event: KeyboardEvents[Name]) => void): Promise<PluginListenerHandle> {
-    const set = listeners[event];
-    set.add(listener);
-    return { remove: async () => void set.delete(listener) };
+    const stop = subscribers[event](listener);
+    return { remove: async () => stop() };
   },
 };

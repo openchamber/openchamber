@@ -174,9 +174,9 @@ function reload() {
   else throw new Error("location.reload: the NSH phone build has no app restart yet");
 }
 
-const location = {
+const hostLocation = {
   get href() { return currentUrl().href; },
-  set href(url: string) { location.assign(url); },
+  set href(url: string) { hostLocation.assign(url); },
   get origin() { return currentUrl().origin; },
   get protocol() { return currentUrl().protocol; },
   get host() { return currentUrl().host; },
@@ -222,7 +222,7 @@ const historyApi = {
   forward() { historyApi.go(1); },
 };
 
-const visualViewport = Object.defineProperties(viewportEvents, {
+const hostViewport = Object.defineProperties(viewportEvents, {
   width: { get: () => untracked(windowSize).width, enumerable: true },
   height: { get: () => untracked(viewportHeight), enumerable: true },
   offsetTop: { value: 0, enumerable: true },
@@ -297,7 +297,7 @@ function focused(): boolean {
   return lifecycle() === "active";
 }
 
-const document = Object.assign(Object.defineProperties(documentEvents, {
+const hostDocument = Object.assign(Object.defineProperties(documentEvents, {
   visibilityState: { get: () => (untracked(hidden) ? "hidden" : "visible"), enumerable: true },
   hidden: { get: () => untracked(hidden), enumerable: true },
   defaultView: { get: () => globalThis, enumerable: true },
@@ -326,10 +326,10 @@ const document = Object.assign(Object.defineProperties(documentEvents, {
 const windowProperties = {
   window: { value: globalThis, writable: true },
   self: { value: globalThis, writable: true },
-  document: { value: document, writable: true },
-  location: { get: () => location, set: (url: string) => location.assign(url) },
+  document: { value: hostDocument, writable: true },
+  location: { get: () => hostLocation, set: (url: string) => hostLocation.assign(url) },
   history: { value: historyApi, writable: true },
-  visualViewport: { value: visualViewport, writable: true },
+  visualViewport: { value: hostViewport, writable: true },
   innerWidth: { get: () => untracked(windowSize).width },
   innerHeight: { get: () => untracked(viewportHeight) },
   outerWidth: { get: () => untracked(windowSize).width },
@@ -362,8 +362,8 @@ const windowProperties = {
     writable: true,
   },
   cancelIdleCallback: { value: (handle: ReturnType<typeof setTimeout>) => clearTimeout(handle), writable: true },
-  addEventListener: { value: (type: string, listener: HostListener | null, options?: boolean | AddEventListenerOptions) => listener && windowEvents.addEventListener(type, listener, options), writable: true },
-  removeEventListener: { value: (type: string, listener: HostListener | null, options?: boolean | EventListenerOptions) => listener && windowEvents.removeEventListener(type, listener, options), writable: true },
+  addEventListener: { value: (type: string, listener: HostListener | null, options?: Parameters<EventTarget["addEventListener"]>[2]) => listener && windowEvents.addEventListener(type, listener, options), writable: true },
+  removeEventListener: { value: (type: string, listener: HostListener | null, options?: Parameters<EventTarget["removeEventListener"]>[2]) => listener && windowEvents.removeEventListener(type, listener, options), writable: true },
   dispatchEvent: { value: (event: Event) => windowEvents.dispatchEvent(event), writable: true },
 } satisfies PropertyDescriptorMap;
 
@@ -460,3 +460,19 @@ export function emitToPackagesUi<Detail>(event: string, detail?: Detail): void {
   windowEvents.dispatchEvent(detail === undefined ? new Event(event) : new CustomEvent(event, { detail }));
 }
 
+type HostWindowEvents = Pick<EventTarget, "addEventListener" | "removeEventListener" | "dispatchEvent">;
+
+declare global {
+  var window: typeof globalThis;
+  var document: typeof hostDocument;
+  var location: typeof hostLocation;
+  var history: typeof historyApi;
+  var visualViewport: typeof hostViewport;
+  var innerWidth: number;
+  var innerHeight: number;
+  var devicePixelRatio: number;
+  var matchMedia: (query: string) => MediaQuery;
+  var addEventListener: HostWindowEvents["addEventListener"];
+  var removeEventListener: HostWindowEvents["removeEventListener"];
+  var dispatchEvent: HostWindowEvents["dispatchEvent"];
+}
