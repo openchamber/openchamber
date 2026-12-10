@@ -45,6 +45,7 @@ import { RowTooltipFixture } from "./row-tooltip";
 import { ScrollableOverlayFixture } from "./scrollable-overlay";
 import { SelectFixture } from "./select";
 import { SettingsLegacyFormatNoteFixture } from "./settings-legacy-format-note";
+import { SidebarRowMarkTooltipFixture } from "./sidebar-row-mark-tooltip";
 import { SkeletonFixture } from "./skeleton";
 import { SonnerFixture } from "./sonner";
 import { SortableTabsStripFixture } from "./sortable-tabs-strip";
@@ -114,6 +115,7 @@ export const fixtures = new Map([
   ["scrollable-overlay", ScrollableOverlayFixture],
   ["select", SelectFixture],
   ["settings-legacy-format-note", SettingsLegacyFormatNoteFixture],
+  ["sidebar-row-mark-tooltip", SidebarRowMarkTooltipFixture],
   ["skeleton", SkeletonFixture],
   ["sonner", SonnerFixture],
   ["sortable-tabs-strip", SortableTabsStripFixture],
