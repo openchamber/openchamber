@@ -1,0 +1,1590 @@
+{
+  "source": "react",
+  "unit": "submodule-diff-summary",
+  "scheme": "light",
+  "scale": 2,
+  "root": {
+    "width": 293.203125,
+    "height": 644,
+    "background": "#fdfcfaff",
+    "color": "#262521ff"
+  },
+  "nodes": [
+    {
+      "testID": "submodule-staged-changed",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 293.203125,
+        "height": 60
+      },
+      "background": "#fdfcfaff",
+      "color": "#262521ff",
+      "border": {
+        "width": 1,
+        "color": "#e4e1df86"
+      },
+      "opacity": 1,
+      "radius": 9,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#e4e1df86"
+          },
+          "opacity": 1
+        },
+        "active": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#e4e1df86"
+          },
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-staged-changed-title",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 13,
+        "y": 9,
+        "width": 267.203125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Submodule",
+      "textBounds": {
+        "x": 13,
+        "y": 10,
+        "width": 75.984375,
+        "height": 18
+      },
+      "font": {
+        "size": 13.5,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-staged-changed-commit",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 13,
+        "y": 33,
+        "width": 267.203125,
+        "height": 18
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Commit 1a2b3c4 → 2b3c4d5",
+      "textBounds": {
+        "x": 13,
+        "y": 33,
+        "width": 168.109375,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-unstaged-changed",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 0,
+        "y": 60,
+        "width": 293.203125,
+        "height": 104
+      },
+      "background": "#fdfcfaff",
+      "color": "#262521ff",
+      "border": {
+        "width": 1,
+        "color": "#e4e1df86"
+      },
+      "opacity": 1,
+      "radius": 9,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#e4e1df86"
+          },
+          "opacity": 1
+        },
+        "active": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#e4e1df86"
+          },
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-unstaged-changed-title",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 13,
+        "y": 69,
+        "width": 267.203125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Submodule",
+      "textBounds": {
+        "x": 13,
+        "y": 70,
+        "width": 75.984375,
+        "height": 18
+      },
+      "font": {
+        "size": 13.5,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-unstaged-changed-commit",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 13,
+        "y": 93,
+        "width": 267.203125,
+        "height": 18
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Commit 2b3c4d5 → 3c4d5e6",
+      "textBounds": {
+        "x": 13,
+        "y": 93,
+        "width": 168.140625,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-unstaged-changed-tracked",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 13,
+        "y": 115,
+        "width": 267.203125,
+        "height": 18
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Has uncommitted changes",
+      "textBounds": {
+        "x": 13,
+        "y": 115,
+        "width": 157.328125,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-unstaged-changed-untracked",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 13,
+        "y": 137,
+        "width": 267.203125,
+        "height": 18
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Has untracked files",
+      "textBounds": {
+        "x": 13,
+        "y": 137,
+        "width": 111.859375,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-conflict",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 0,
+        "y": 164,
+        "width": 293.203125,
+        "height": 60
+      },
+      "background": "#fdfcfaff",
+      "color": "#262521ff",
+      "border": {
+        "width": 1,
+        "color": "#e4e1df86"
+      },
+      "opacity": 1,
+      "radius": 9,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#e4e1df86"
+          },
+          "opacity": 1
+        },
+        "active": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#e4e1df86"
+          },
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-conflict-title",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 13,
+        "y": 173,
+        "width": 267.203125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Submodule",
+      "textBounds": {
+        "x": 13,
+        "y": 174,
+        "width": 75.984375,
+        "height": 18
+      },
+      "font": {
+        "size": 13.5,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-conflict-commit",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 13,
+        "y": 197,
+        "width": 267.203125,
+        "height": 18
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Merge conflict on the recorded commit",
+      "textBounds": {
+        "x": 13,
+        "y": 197,
+        "width": 229.078125,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-unchanged",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 0,
+        "y": 224,
+        "width": 293.203125,
+        "height": 60
+      },
+      "background": "#fdfcfaff",
+      "color": "#262521ff",
+      "border": {
+        "width": 1,
+        "color": "#e4e1df86"
+      },
+      "opacity": 1,
+      "radius": 9,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#e4e1df86"
+          },
+          "opacity": 1
+        },
+        "active": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#e4e1df86"
+          },
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-unchanged-title",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 13,
+        "y": 233,
+        "width": 267.203125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Submodule",
+      "textBounds": {
+        "x": 13,
+        "y": 234,
+        "width": 75.984375,
+        "height": 18
+      },
+      "font": {
+        "size": 13.5,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-unchanged-commit",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 13,
+        "y": 257,
+        "width": 267.203125,
+        "height": 18
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Still on commit 2b3c4d5",
+      "textBounds": {
+        "x": 13,
+        "y": 257,
+        "width": 140.75,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-added",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 0,
+        "y": 284,
+        "width": 293.203125,
+        "height": 60
+      },
+      "background": "#fdfcfaff",
+      "color": "#262521ff",
+      "border": {
+        "width": 1,
+        "color": "#e4e1df86"
+      },
+      "opacity": 1,
+      "radius": 9,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#e4e1df86"
+          },
+          "opacity": 1
+        },
+        "active": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#e4e1df86"
+          },
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-added-title",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 13,
+        "y": 293,
+        "width": 267.203125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Submodule",
+      "textBounds": {
+        "x": 13,
+        "y": 294,
+        "width": 75.984375,
+        "height": 18
+      },
+      "font": {
+        "size": 13.5,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-added-commit",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 13,
+        "y": 317,
+        "width": 267.203125,
+        "height": 18
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "New submodule at commit 2b3c4d5",
+      "textBounds": {
+        "x": 13,
+        "y": 317,
+        "width": 211.640625,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-removed",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 0,
+        "y": 344,
+        "width": 293.203125,
+        "height": 60
+      },
+      "background": "#fdfcfaff",
+      "color": "#262521ff",
+      "border": {
+        "width": 1,
+        "color": "#e4e1df86"
+      },
+      "opacity": 1,
+      "radius": 9,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#e4e1df86"
+          },
+          "opacity": 1
+        },
+        "active": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#e4e1df86"
+          },
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-removed-title",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 13,
+        "y": 353,
+        "width": 267.203125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Submodule",
+      "textBounds": {
+        "x": 13,
+        "y": 354,
+        "width": 75.984375,
+        "height": 18
+      },
+      "font": {
+        "size": 13.5,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-removed-commit",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 13,
+        "y": 377,
+        "width": 267.203125,
+        "height": 18
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Submodule removed, was at commit 1a2b3c4",
+      "textBounds": {
+        "x": 13,
+        "y": 377,
+        "width": 267.203125,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-not-checked-out",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 0,
+        "y": 404,
+        "width": 293.203125,
+        "height": 60
+      },
+      "background": "#fdfcfaff",
+      "color": "#262521ff",
+      "border": {
+        "width": 1,
+        "color": "#e4e1df86"
+      },
+      "opacity": 1,
+      "radius": 9,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#e4e1df86"
+          },
+          "opacity": 1
+        },
+        "active": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#e4e1df86"
+          },
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-not-checked-out-title",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 13,
+        "y": 413,
+        "width": 267.203125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Submodule",
+      "textBounds": {
+        "x": 13,
+        "y": 414,
+        "width": 75.984375,
+        "height": 18
+      },
+      "font": {
+        "size": 13.5,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-not-checked-out-commit",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 13,
+        "y": 437,
+        "width": 267.203125,
+        "height": 18
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Not checked out. Recorded commit: 2b3c4d5",
+      "textBounds": {
+        "x": 13,
+        "y": 437,
+        "width": 262.890625,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-no-commits",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 0,
+        "y": 464,
+        "width": 293.203125,
+        "height": 38
+      },
+      "background": "#fdfcfaff",
+      "color": "#262521ff",
+      "border": {
+        "width": 1,
+        "color": "#e4e1df86"
+      },
+      "opacity": 1,
+      "radius": 9,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#e4e1df86"
+          },
+          "opacity": 1
+        },
+        "active": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#e4e1df86"
+          },
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-no-commits-title",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 13,
+        "y": 473,
+        "width": 267.203125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Submodule",
+      "textBounds": {
+        "x": 13,
+        "y": 474,
+        "width": 75.984375,
+        "height": 18
+      },
+      "font": {
+        "size": 13.5,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-tracked-only",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 0,
+        "y": 502,
+        "width": 293.203125,
+        "height": 60
+      },
+      "background": "#fdfcfaff",
+      "color": "#262521ff",
+      "border": {
+        "width": 1,
+        "color": "#e4e1df86"
+      },
+      "opacity": 1,
+      "radius": 9,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#e4e1df86"
+          },
+          "opacity": 1
+        },
+        "active": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#e4e1df86"
+          },
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-tracked-only-title",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 13,
+        "y": 511,
+        "width": 267.203125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Submodule",
+      "textBounds": {
+        "x": 13,
+        "y": 512,
+        "width": 75.984375,
+        "height": 18
+      },
+      "font": {
+        "size": 13.5,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-tracked-only-tracked",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 13,
+        "y": 535,
+        "width": 267.203125,
+        "height": 18
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Has uncommitted changes",
+      "textBounds": {
+        "x": 13,
+        "y": 535,
+        "width": 157.328125,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-untracked-only",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 0,
+        "y": 562,
+        "width": 293.203125,
+        "height": 82
+      },
+      "background": "#fdfcfaff",
+      "color": "#262521ff",
+      "border": {
+        "width": 1,
+        "color": "#e4e1df86"
+      },
+      "opacity": 1,
+      "radius": 9,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#e4e1df86"
+          },
+          "opacity": 1
+        },
+        "active": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#e4e1df86"
+          },
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-untracked-only-title",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 13,
+        "y": 571,
+        "width": 267.203125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Submodule",
+      "textBounds": {
+        "x": 13,
+        "y": 572,
+        "width": 75.984375,
+        "height": 18
+      },
+      "font": {
+        "size": 13.5,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-untracked-only-commit",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 13,
+        "y": 595,
+        "width": 267.203125,
+        "height": 18
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Still on commit 2b3c4d5",
+      "textBounds": {
+        "x": 13,
+        "y": 595,
+        "width": 140.75,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "submodule-untracked-only-untracked",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 13,
+        "y": 617,
+        "width": 267.203125,
+        "height": 18
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Has untracked files",
+      "textBounds": {
+        "x": 13,
+        "y": 617,
+        "width": 111.859375,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    }
+  ]
+}

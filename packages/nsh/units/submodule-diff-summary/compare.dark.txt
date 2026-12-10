@@ -1,0 +1,49 @@
+#submodule-staged-changed: w +14.8 px
+#submodule-staged-changed-title: w +14.8 px
+text "Submodule": w -8.98 px
+#submodule-staged-changed-commit: w +14.8 px
+#submodule-unstaged-changed: w +14.8 px
+#submodule-unstaged-changed-title: w +14.8 px
+text "Submodule": w -8.98 px
+#submodule-unstaged-changed-commit: w +14.8 px
+#submodule-unstaged-changed-tracked: w +14.8 px
+#submodule-unstaged-changed-untracked: w +14.8 px
+text "Has untracked files": w +19.14 px
+#submodule-conflict: w +14.8 px
+#submodule-conflict-title: w +14.8 px
+text "Submodule": w -8.98 px
+#submodule-conflict-commit: w +14.8 px
+text "Merge conflict on the recorded commit": w +25.92 px
+#submodule-unchanged: w +14.8 px
+#submodule-unchanged-title: w +14.8 px
+text "Submodule": w -8.98 px
+#submodule-unchanged-commit: w +14.8 px
+text "Still on commit 2b3c4d5": w +18.25 px
+#submodule-added: w +14.8 px
+#submodule-added-title: w +14.8 px
+text "Submodule": w -8.98 px
+#submodule-added-commit: w +14.8 px
+#submodule-removed: w +14.8 px
+#submodule-removed-title: w +14.8 px
+text "Submodule": w -8.98 px
+#submodule-removed-commit: w +14.8 px
+#submodule-not-checked-out: w +14.8 px
+#submodule-not-checked-out-title: w +14.8 px
+text "Submodule": w -8.98 px
+#submodule-not-checked-out-commit: w +14.8 px
+text "Not checked out. Recorded commit: 2b3c4…": w +19.11 px
+#submodule-no-commits: w +14.8 px
+#submodule-no-commits-title: w +14.8 px
+text "Submodule": w -8.98 px
+#submodule-tracked-only: w +14.8 px
+#submodule-tracked-only-title: w +14.8 px
+text "Submodule": w -8.98 px
+#submodule-tracked-only-tracked: w +14.8 px
+#submodule-untracked-only: w +14.8 px
+#submodule-untracked-only-title: w +14.8 px
+text "Submodule": w -8.98 px
+#submodule-untracked-only-commit: w +14.8 px
+text "Still on commit 2b3c4d5": w +18.25 px
+#submodule-untracked-only-untracked: w +14.8 px
+text "Has untracked files": w +19.14 px
+48 hints; matched 32 of 32 controls and 22 of 22 texts

@@ -1,0 +1,1134 @@
+{
+  "source": "nsh",
+  "unit": "submodule-diff-summary",
+  "scheme": "light",
+  "viewport": {
+    "width": 1280.0,
+    "height": 800.0
+  },
+  "nodes": [
+    {
+      "id": 2,
+      "parent": 1,
+      "kind": "Modal",
+      "testID": null,
+      "bounds": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 1280.0,
+        "height": 800.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 4,
+      "parent": 2,
+      "kind": "View",
+      "testID": null,
+      "bounds": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 1280.0,
+        "height": 800.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": "#fdfcfaff",
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 6,
+      "parent": 4,
+      "kind": "View",
+      "testID": "fixture",
+      "bounds": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 308.0,
+        "height": 644.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": "#fdfcfaff",
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 8,
+      "parent": 6,
+      "kind": "View",
+      "testID": "submodule-staged-changed",
+      "bounds": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 308.0,
+        "height": 60.0
+      },
+      "hidden": false,
+      "radius": 9.0,
+      "background": "#fdfcfaff",
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 10,
+      "parent": 8,
+      "kind": "View",
+      "testID": "submodule-staged-changed-title",
+      "bounds": {
+        "x": 13.0,
+        "y": 9.0,
+        "width": 282.0,
+        "height": 20.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 12,
+      "parent": 10,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 13.0,
+        "y": 9.0,
+        "width": 67.0,
+        "height": 20.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "Submodule",
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 600,
+        "lineHeight": 20.0
+      }
+    },
+    {
+      "id": 16,
+      "parent": 8,
+      "kind": "View",
+      "testID": "submodule-staged-changed-commit",
+      "bounds": {
+        "x": 13.0,
+        "y": 33.0,
+        "width": 282.0,
+        "height": 18.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 18,
+      "parent": 16,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 13.0,
+        "y": 33.0,
+        "width": 165.0,
+        "height": 18.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "Commit 1a2b3c4 → 2b3c4d5",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0
+      }
+    },
+    {
+      "id": 22,
+      "parent": 6,
+      "kind": "View",
+      "testID": "submodule-unstaged-changed",
+      "bounds": {
+        "x": 0.0,
+        "y": 60.0,
+        "width": 308.0,
+        "height": 104.0
+      },
+      "hidden": false,
+      "radius": 9.0,
+      "background": "#fdfcfaff",
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 24,
+      "parent": 22,
+      "kind": "View",
+      "testID": "submodule-unstaged-changed-title",
+      "bounds": {
+        "x": 13.0,
+        "y": 69.0,
+        "width": 282.0,
+        "height": 20.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 26,
+      "parent": 24,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 13.0,
+        "y": 69.0,
+        "width": 67.0,
+        "height": 20.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "Submodule",
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 600,
+        "lineHeight": 20.0
+      }
+    },
+    {
+      "id": 30,
+      "parent": 22,
+      "kind": "View",
+      "testID": "submodule-unstaged-changed-commit",
+      "bounds": {
+        "x": 13.0,
+        "y": 93.0,
+        "width": 282.0,
+        "height": 18.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 32,
+      "parent": 30,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 13.0,
+        "y": 93.0,
+        "width": 165.0,
+        "height": 18.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "Commit 2b3c4d5 → 3c4d5e6",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0
+      }
+    },
+    {
+      "id": 36,
+      "parent": 22,
+      "kind": "View",
+      "testID": "submodule-unstaged-changed-tracked",
+      "bounds": {
+        "x": 13.0,
+        "y": 115.0,
+        "width": 282.0,
+        "height": 18.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 38,
+      "parent": 36,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 13.0,
+        "y": 115.0,
+        "width": 159.0,
+        "height": 18.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "Has uncommitted changes",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0
+      }
+    },
+    {
+      "id": 42,
+      "parent": 22,
+      "kind": "View",
+      "testID": "submodule-unstaged-changed-untracked",
+      "bounds": {
+        "x": 13.0,
+        "y": 137.0,
+        "width": 282.0,
+        "height": 18.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 44,
+      "parent": 42,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 13.0,
+        "y": 137.0,
+        "width": 131.0,
+        "height": 18.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "Has untracked files",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0
+      }
+    },
+    {
+      "id": 48,
+      "parent": 6,
+      "kind": "View",
+      "testID": "submodule-conflict",
+      "bounds": {
+        "x": 0.0,
+        "y": 164.0,
+        "width": 308.0,
+        "height": 60.0
+      },
+      "hidden": false,
+      "radius": 9.0,
+      "background": "#fdfcfaff",
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 50,
+      "parent": 48,
+      "kind": "View",
+      "testID": "submodule-conflict-title",
+      "bounds": {
+        "x": 13.0,
+        "y": 173.0,
+        "width": 282.0,
+        "height": 20.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 52,
+      "parent": 50,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 13.0,
+        "y": 173.0,
+        "width": 67.0,
+        "height": 20.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "Submodule",
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 600,
+        "lineHeight": 20.0
+      }
+    },
+    {
+      "id": 56,
+      "parent": 48,
+      "kind": "View",
+      "testID": "submodule-conflict-commit",
+      "bounds": {
+        "x": 13.0,
+        "y": 197.0,
+        "width": 282.0,
+        "height": 18.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 58,
+      "parent": 56,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 13.0,
+        "y": 197.0,
+        "width": 255.0,
+        "height": 18.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "Merge conflict on the recorded commit",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0
+      }
+    },
+    {
+      "id": 62,
+      "parent": 6,
+      "kind": "View",
+      "testID": "submodule-unchanged",
+      "bounds": {
+        "x": 0.0,
+        "y": 224.0,
+        "width": 308.0,
+        "height": 60.0
+      },
+      "hidden": false,
+      "radius": 9.0,
+      "background": "#fdfcfaff",
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 64,
+      "parent": 62,
+      "kind": "View",
+      "testID": "submodule-unchanged-title",
+      "bounds": {
+        "x": 13.0,
+        "y": 233.0,
+        "width": 282.0,
+        "height": 20.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 66,
+      "parent": 64,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 13.0,
+        "y": 233.0,
+        "width": 67.0,
+        "height": 20.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "Submodule",
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 600,
+        "lineHeight": 20.0
+      }
+    },
+    {
+      "id": 70,
+      "parent": 62,
+      "kind": "View",
+      "testID": "submodule-unchanged-commit",
+      "bounds": {
+        "x": 13.0,
+        "y": 257.0,
+        "width": 282.0,
+        "height": 18.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 72,
+      "parent": 70,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 13.0,
+        "y": 257.0,
+        "width": 159.0,
+        "height": 18.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "Still on commit 2b3c4d5",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0
+      }
+    },
+    {
+      "id": 76,
+      "parent": 6,
+      "kind": "View",
+      "testID": "submodule-added",
+      "bounds": {
+        "x": 0.0,
+        "y": 284.0,
+        "width": 308.0,
+        "height": 60.0
+      },
+      "hidden": false,
+      "radius": 9.0,
+      "background": "#fdfcfaff",
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 78,
+      "parent": 76,
+      "kind": "View",
+      "testID": "submodule-added-title",
+      "bounds": {
+        "x": 13.0,
+        "y": 293.0,
+        "width": 282.0,
+        "height": 20.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 80,
+      "parent": 78,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 13.0,
+        "y": 293.0,
+        "width": 67.0,
+        "height": 20.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "Submodule",
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 600,
+        "lineHeight": 20.0
+      }
+    },
+    {
+      "id": 84,
+      "parent": 76,
+      "kind": "View",
+      "testID": "submodule-added-commit",
+      "bounds": {
+        "x": 13.0,
+        "y": 317.0,
+        "width": 282.0,
+        "height": 18.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 86,
+      "parent": 84,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 13.0,
+        "y": 317.0,
+        "width": 214.0,
+        "height": 18.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "New submodule at commit 2b3c4d5",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0
+      }
+    },
+    {
+      "id": 90,
+      "parent": 6,
+      "kind": "View",
+      "testID": "submodule-removed",
+      "bounds": {
+        "x": 0.0,
+        "y": 344.0,
+        "width": 308.0,
+        "height": 60.0
+      },
+      "hidden": false,
+      "radius": 9.0,
+      "background": "#fdfcfaff",
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 92,
+      "parent": 90,
+      "kind": "View",
+      "testID": "submodule-removed-title",
+      "bounds": {
+        "x": 13.0,
+        "y": 353.0,
+        "width": 282.0,
+        "height": 20.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 94,
+      "parent": 92,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 13.0,
+        "y": 353.0,
+        "width": 67.0,
+        "height": 20.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "Submodule",
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 600,
+        "lineHeight": 20.0
+      }
+    },
+    {
+      "id": 98,
+      "parent": 90,
+      "kind": "View",
+      "testID": "submodule-removed-commit",
+      "bounds": {
+        "x": 13.0,
+        "y": 377.0,
+        "width": 282.0,
+        "height": 18.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 100,
+      "parent": 98,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 13.0,
+        "y": 377.0,
+        "width": 275.0,
+        "height": 18.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "Submodule removed, was at commit 1a2b3c4",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0
+      }
+    },
+    {
+      "id": 104,
+      "parent": 6,
+      "kind": "View",
+      "testID": "submodule-not-checked-out",
+      "bounds": {
+        "x": 0.0,
+        "y": 404.0,
+        "width": 308.0,
+        "height": 60.0
+      },
+      "hidden": false,
+      "radius": 9.0,
+      "background": "#fdfcfaff",
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 106,
+      "parent": 104,
+      "kind": "View",
+      "testID": "submodule-not-checked-out-title",
+      "bounds": {
+        "x": 13.0,
+        "y": 413.0,
+        "width": 282.0,
+        "height": 20.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 108,
+      "parent": 106,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 13.0,
+        "y": 413.0,
+        "width": 67.0,
+        "height": 20.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "Submodule",
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 600,
+        "lineHeight": 20.0
+      }
+    },
+    {
+      "id": 112,
+      "parent": 104,
+      "kind": "View",
+      "testID": "submodule-not-checked-out-commit",
+      "bounds": {
+        "x": 13.0,
+        "y": 437.0,
+        "width": 282.0,
+        "height": 18.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 114,
+      "parent": 112,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 13.0,
+        "y": 437.0,
+        "width": 282.0,
+        "height": 18.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "Not checked out. Recorded commit: 2b3c4d5",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0
+      }
+    },
+    {
+      "id": 118,
+      "parent": 6,
+      "kind": "View",
+      "testID": "submodule-no-commits",
+      "bounds": {
+        "x": 0.0,
+        "y": 464.0,
+        "width": 308.0,
+        "height": 38.0
+      },
+      "hidden": false,
+      "radius": 9.0,
+      "background": "#fdfcfaff",
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 120,
+      "parent": 118,
+      "kind": "View",
+      "testID": "submodule-no-commits-title",
+      "bounds": {
+        "x": 13.0,
+        "y": 473.0,
+        "width": 282.0,
+        "height": 20.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 122,
+      "parent": 120,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 13.0,
+        "y": 473.0,
+        "width": 67.0,
+        "height": 20.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "Submodule",
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 600,
+        "lineHeight": 20.0
+      }
+    },
+    {
+      "id": 126,
+      "parent": 6,
+      "kind": "View",
+      "testID": "submodule-tracked-only",
+      "bounds": {
+        "x": 0.0,
+        "y": 502.0,
+        "width": 308.0,
+        "height": 60.0
+      },
+      "hidden": false,
+      "radius": 9.0,
+      "background": "#fdfcfaff",
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 128,
+      "parent": 126,
+      "kind": "View",
+      "testID": "submodule-tracked-only-title",
+      "bounds": {
+        "x": 13.0,
+        "y": 511.0,
+        "width": 282.0,
+        "height": 20.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 130,
+      "parent": 128,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 13.0,
+        "y": 511.0,
+        "width": 67.0,
+        "height": 20.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "Submodule",
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 600,
+        "lineHeight": 20.0
+      }
+    },
+    {
+      "id": 134,
+      "parent": 126,
+      "kind": "View",
+      "testID": "submodule-tracked-only-tracked",
+      "bounds": {
+        "x": 13.0,
+        "y": 535.0,
+        "width": 282.0,
+        "height": 18.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 136,
+      "parent": 134,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 13.0,
+        "y": 535.0,
+        "width": 159.0,
+        "height": 18.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "Has uncommitted changes",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0
+      }
+    },
+    {
+      "id": 140,
+      "parent": 6,
+      "kind": "View",
+      "testID": "submodule-untracked-only",
+      "bounds": {
+        "x": 0.0,
+        "y": 562.0,
+        "width": 308.0,
+        "height": 82.0
+      },
+      "hidden": false,
+      "radius": 9.0,
+      "background": "#fdfcfaff",
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 142,
+      "parent": 140,
+      "kind": "View",
+      "testID": "submodule-untracked-only-title",
+      "bounds": {
+        "x": 13.0,
+        "y": 571.0,
+        "width": 282.0,
+        "height": 20.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 144,
+      "parent": 142,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 13.0,
+        "y": 571.0,
+        "width": 67.0,
+        "height": 20.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "Submodule",
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 600,
+        "lineHeight": 20.0
+      }
+    },
+    {
+      "id": 148,
+      "parent": 140,
+      "kind": "View",
+      "testID": "submodule-untracked-only-commit",
+      "bounds": {
+        "x": 13.0,
+        "y": 595.0,
+        "width": 282.0,
+        "height": 18.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 150,
+      "parent": 148,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 13.0,
+        "y": 595.0,
+        "width": 159.0,
+        "height": 18.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "Still on commit 2b3c4d5",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0
+      }
+    },
+    {
+      "id": 154,
+      "parent": 140,
+      "kind": "View",
+      "testID": "submodule-untracked-only-untracked",
+      "bounds": {
+        "x": 13.0,
+        "y": 617.0,
+        "width": 282.0,
+        "height": 18.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 156,
+      "parent": 154,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 13.0,
+        "y": 617.0,
+        "width": 131.0,
+        "height": 18.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "Has untracked files",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0
+      }
+    }
+  ]
+}

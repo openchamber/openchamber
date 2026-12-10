@@ -48,6 +48,7 @@ import { SonnerFixture } from "./sonner";
 import { SortableTabsStripFixture } from "./sortable-tabs-strip";
 import { SpinnerFixture } from "./spinner";
 import { StartupOverlaysFixture } from "./startup-overlays";
+import { SubmoduleDiffSummaryFixture } from "./submodule-diff-summary";
 import { StatusImageFixture } from "./status-image";
 import { SwitchFixture } from "./switch";
 import { TextFixture } from "./text";
@@ -116,6 +117,7 @@ export const fixtures = new Map([
   ["startup-overlays", StartupOverlaysFixture],
   ["status-dialog", StatusDialogFixture],
   ["status-dialog-empty", StatusDialogEmptyFixture],
+  ["submodule-diff-summary", SubmoduleDiffSummaryFixture],
   ["status-image", StatusImageFixture],
   ["switch", SwitchFixture],
   ["text", TextFixture],
