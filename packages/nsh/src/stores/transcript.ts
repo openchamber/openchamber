@@ -78,7 +78,22 @@ export function createTranscriptStore(source: TranscriptSource) {
     const dirtyTurns = new Set<string>();
     let sent: string | null = null;
     for (const change of changes) {
-      if (change.kind === "message" && change.message) {
+      if (change.kind === "replace" && change.messages) {
+        const previous = new Set(messages.map((message) => message.id));
+        messages = change.messages;
+        reindex();
+        cache.clear();
+        if (awaitingPrompt) {
+          const prompt = messages.find((message) => message.role === "user" && !previous.has(message.id));
+          if (prompt) {
+            awaitingPrompt = false;
+            sent = prompt.id;
+          }
+        }
+        dirtyMessages.clear();
+        dirtyTurns.clear();
+        rebuild(new Set());
+      } else if (change.kind === "message" && change.message) {
         const fresh = !index.has(change.message.id);
         upsertMessage(change.message);
         if (fresh && change.message.role === "user" && awaitingPrompt) {
@@ -117,6 +132,21 @@ export function createTranscriptStore(source: TranscriptSource) {
 
   let stop: (() => void) | null = null;
 
+  const openSnapshot = (initiallyOpen: Iterable<string> = []) => {
+    session.set(source.open());
+    messages = source.messages();
+    reindex();
+    cache.clear();
+    busy.set(false);
+    open.set(new Set(initiallyOpen));
+    rebuild(new Set());
+  };
+
+  const followChanges = () => {
+    stop?.();
+    stop = source.subscribe(apply);
+  };
+
   return {
     session,
     busy,
@@ -129,15 +159,11 @@ export function createTranscriptStore(source: TranscriptSource) {
     scrollToRow: (index: number) => scrollRequest.set({ index }),
     scrollToEnd: () => scrollRequest.set({ end: true }),
     isOpen: (key: string) => open().has(key),
+    open: openSnapshot,
+    follow: followChanges,
     load(initiallyOpen: Iterable<string> = []) {
-      stop?.();
-      session.set(source.open());
-      messages = source.messages();
-      reindex();
-      cache.clear();
-      open.set(new Set(initiallyOpen));
-      rebuild(new Set());
-      stop = source.subscribe(apply);
+      openSnapshot(initiallyOpen);
+      followChanges();
     },
     toggle(row: Row) {
       const next = new Set(open());
@@ -161,9 +187,12 @@ export function createTranscriptStore(source: TranscriptSource) {
       rebuild(new Set(), new Set([turnId]));
     },
     turnIds: () => turns.map((turn) => turn.id),
-    send(text: string) {
+    send(session: string, text: string) {
       awaitingPrompt = true;
-      source.send(text);
+      return source.send(session, text).catch((error: Error) => {
+        awaitingPrompt = false;
+        throw error;
+      });
     },
     dispose() {
       stop?.();

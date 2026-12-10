@@ -1,0 +1,98 @@
+import { expect, test } from "nsh/test";
+import type { MessageShell, PartShell, SessionShell, TranscriptChange } from "openchamber-native";
+
+import type { Row } from "../../src/chat/rows";
+import { createTranscriptStore } from "../../src/stores/transcript";
+import type { TranscriptSource } from "../../src/sources/transcript-source";
+
+const session: SessionShell = { id: "s", title: "t", directory: "/p", messages: 0, parts: 0 };
+
+function part(id: string, messageId: string, kind = "text", tool?: string): PartShell {
+  return { id, messageId, kind, tool, additions: 0, deletions: 0, hasDiff: false, chars: 0, live: false };
+}
+
+function user(id: string): MessageShell {
+  return { id, role: "user", created: 1, parts: [part(`${id}:text:0`, id)] };
+}
+
+function assistant(id: string, parts: PartShell[]): MessageShell {
+  return { id, role: "assistant", created: 2, completed: 3, finish: "stop", parts };
+}
+
+function source(initial: MessageShell[], send: (session: string, text: string) => Promise<void> = async () => {}) {
+  let listener: ((changes: TranscriptChange[]) => void) | undefined;
+  return {
+    open: () => session,
+    messages: () => initial,
+    subscribe: (next: (changes: TranscriptChange[]) => void) => {
+      listener = next;
+      return () => {
+        listener = undefined;
+      };
+    },
+    send,
+    emit: (changes: TranscriptChange[]) => listener?.(changes),
+  } satisfies TranscriptSource & { emit: (changes: TranscriptChange[]) => void };
+}
+
+const users = (rows: Row[]) => rows.flatMap((row) => (row.kind === "user" ? [row.messageId] : []));
+const texts = (rows: Row[]) => rows.flatMap((row) => (row.kind === "text" ? [row] : []));
+const fold = (rows: Row[]) => rows.find((row) => row.kind === "fold");
+
+test("a page read rebuilds the rows in its order and keeps selection and folds", () => {
+  const u1 = user("u1");
+  const a1 = assistant("a1", [part("a1:tool:0", "a1", "tool", "bash"), part("a1:text:1", "a1")]);
+  const a2 = assistant("a2", [part("a2:text:0", "a2")]);
+  const u2 = user("u2");
+  const live = source([u1, a1, a2]);
+  const store = createTranscriptStore(live);
+  store.load();
+
+  const open = fold(store.rows());
+  expect(open?.open).toBe(false);
+  if (!open) throw new Error("the first turn has no fold");
+  store.toggle(open);
+  store.select("picked");
+  void store.send("s", "next");
+
+  live.emit([{ kind: "replace", messages: [u1, a1, u2, a2] }, { kind: "busy", busy: false }]);
+
+  expect(users(store.rows())).toEqual(["u1", "u2"]);
+  expect(texts(store.rows()).map((row) => row.partId)).toEqual(["a1:text:1", "a2:text:0"]);
+  expect(texts(store.rows())[1].turnId).toBe("u2");
+  expect(store.selection()).toBe("picked");
+  expect(fold(store.rows())?.open).toBe(true);
+  expect(store.sentPrompt()).toBe("u2");
+});
+
+test("a rejected prompt is reported and stops waiting for a new message", async () => {
+  const live = source([], async () => {
+    throw new Error("server said no");
+  });
+  const store = createTranscriptStore(live);
+  store.load();
+
+  let caught: unknown;
+  try {
+    await store.send("s", "hello");
+  } catch (error) {
+    caught = error;
+  }
+
+  expect(String(caught)).toContain("server said no");
+  live.emit([{ kind: "replace", messages: [user("u1")], busy: false }]);
+  expect(store.sentPrompt()).toBe(null);
+});
+
+test("a prompt carries the session the composer was showing", async () => {
+  const calls: [string, string][] = [];
+  const live = source([], async (session, text) => {
+    calls.push([session, text]);
+  });
+  const store = createTranscriptStore(live);
+  store.load();
+
+  await store.send("u2", "hello");
+
+  expect(calls).toEqual([["u2", "hello"]]);
+});

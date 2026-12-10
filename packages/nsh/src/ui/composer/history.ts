@@ -11,6 +11,12 @@ export class DraftHistory {
     this.entries = initial.filter((text) => text.trim().length > 0).map((text) => ({ text, attachments: [] }));
   }
 
+  clear(): void {
+    this.entries.length = 0;
+    this.index = null;
+    this.before = { text: "", attachments: [] };
+  }
+
   sent(draft: HistoryDraft): void {
     this.index = null;
     const previous = this.entries.at(-1);

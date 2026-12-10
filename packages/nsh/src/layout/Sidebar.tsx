@@ -1,7 +1,7 @@
 import { List, Text, View } from "nsh";
 
 import { Button } from "../ui/button";
-import type { SessionEntry, SessionsStore } from "../stores/sessions";
+import type { SessionEntry, SessionListStore } from "../stores/sessions";
 
 const ago = (updated: number, now: number) => {
   const minutes = Math.max(1, Math.round((now - updated) / 60_000));
@@ -10,7 +10,7 @@ const ago = (updated: number, now: number) => {
   return hours < 24 ? `${hours}h` : `${Math.round(hours / 24)}d`;
 };
 
-export function Sidebar(props: { store: SessionsStore; project: string; now: number }) {
+export function Sidebar(props: { store: SessionListStore; project: string; now: number }) {
   const store = props.store;
   return (
     <View class="w-[280px] bg-sidebar border-r border-border">
@@ -27,6 +27,7 @@ export function Sidebar(props: { store: SessionsStore; project: string; now: num
       >
         {(entry: () => SessionEntry) => (
           <View
+            testID={`session-${entry().id}`}
             role="button"
             onPress={() => store.select(entry().id)}
             class={`h-8 flex-row items-center gap-2 rounded-lg px-2 hover:bg-interactive-hover ${store.current() === entry().id ? "bg-interactive-active" : ""}`}

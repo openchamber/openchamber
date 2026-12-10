@@ -3,8 +3,7 @@
 # shows a turn streaming into it: opens the project's newest session, sends a
 # prompt to it through the OpenChamber server from outside the app
 # (OPENCHAMBER_NSH_PROMPT_DELAY seconds after the app starts, 8), waits for
-# the reply to grow in the transcript, prints the update path timing, and
-# takes a screenshot.
+# the reply to grow in the live chat transcript, and takes a screenshot.
 #
 #   OPENCHAMBER_NSH_SERVER=... OPENCHAMBER_NSH_PROJECT=... \
 #     packages/nsh/scripts/data-proof.sh [--target macos] [--trace] [out.png]
@@ -36,13 +35,12 @@ session=$(curl -sf "$OPENCHAMBER_NSH_SERVER/api/session?limit=1&order=desc&direc
 steps=$(cat <<EOF
 await app.waitFor("id:session-$session", { timeout: 20000 });
 await app.press("id:session-$session");
-await app.waitUntil(() => app.texts().some((t) => /^[1-9]\\d* messages/.test(t)), { timeout: 20000 });
+await app.waitFor("id:transcript", { timeout: 20000 });
+await app.wait(1500);
 const before = app.texts().join("\\n").length;
 console.log("app ready; waiting for the reply to stream");
 await app.waitUntil(() => app.texts().join("\\n").length > before + 600, { timeout: 120000 });
-await app.wait(1500);
-await app.press("id:timing-read");
-console.log(app.texts().find((t) => t.startsWith("wakes ")));
+console.log("reply grew from", before, "to", app.texts().join("\\n").length);
 EOF
 )
 # Headless runs have no pixels: only a window takes the screenshot.

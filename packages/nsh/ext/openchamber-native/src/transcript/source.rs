@@ -51,6 +51,20 @@ pub trait TranscriptSource {
     fn follow(&self, sink: Rc<dyn Fn(Vec<Event>)>) -> Following;
 }
 
+/// The live session open in the data layer. Its changes are mirrored into the
+/// store by the engine, so following it has nothing more to deliver.
+pub struct LiveSource;
+
+impl TranscriptSource for LiveSource {
+    fn load(&self) -> Result<Snapshot, String> {
+        crate::sync::live::snapshot()
+    }
+
+    fn follow(&self, _sink: Rc<dyn Fn(Vec<Event>)>) -> Following {
+        Following::idle()
+    }
+}
+
 /// The recorded fixtures (`tools/record-transcript`): `session.json` is the
 /// history, `stream.jsonl` a recorded turn replayed at its recorded pace.
 pub struct FixtureSource {

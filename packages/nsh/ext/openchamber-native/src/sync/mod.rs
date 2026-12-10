@@ -12,6 +12,7 @@
 //!   `TextView` inside a Rust component, so a token goes from the event
 //!   stream to the view with no QuickJS in between.
 
+pub(crate) mod live;
 mod rows;
 mod text;
 mod timing;
@@ -28,7 +29,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use nsh_core::prelude::*;
 // `std`'s clocks panic in a page; NSH's work there and are `std`'s elsewhere.
 use nsh_core::time::Instant;
-use opencode_kit::client::{Incoming, Request, Server, Write};
+use opencode_kit::client::{Incoming, Request, Server};
 use opencode_kit::model::{self, Message, SessionInfo, Transcript as KitTranscript};
 use serde_json::Value;
 use tokio::sync::Notify;
@@ -98,13 +99,13 @@ struct Store {
     server: Server,
     project: String,
     requests: Sender<Request>,
-    writes: Sender<Write>,
     transcript: Option<KitTranscript>,
     /// The open session's steps that were mid-text when the event stream
     /// dropped (opencode-kit's catching-up barrier): their deltas are held
     /// back until whole text arrives. `None` while nothing is caught up.
     gapped: Option<HashSet<String>>,
     texts: HashMap<String, Signal<SharedString>>,
+    titles: HashMap<String, String>,
     timing: Timing,
     /// A session list read is in flight; another was asked for meanwhile.
     listing: bool,
@@ -168,16 +169,16 @@ impl Data {
                 notify.notify_one();
             })
         };
-        let (requests, writes, inbox) = opencode_kit::client::connect(client.clone(), wake);
+        let (requests, _writes, inbox) = opencode_kit::client::connect(client.clone(), wake);
         STORE.with(|store| {
             *store.borrow_mut() = Some(Store {
                 server: client,
                 project,
                 requests,
-                writes,
                 transcript: None,
                 gapped: None,
                 texts: HashMap::new(),
+                titles: HashMap::new(),
                 timing: Timing::default(),
                 listing: false,
                 relist: false,
@@ -211,14 +212,11 @@ impl Data {
         open(id);
     }
 
-    /// Sends `text` as a prompt to the open session.
-    pub fn send(text: String, _cx: &mut ModuleCx) -> Result<(), String> {
-        let session = global::<TranscriptState>().with_untracked(|t| t.session.clone());
-        if session.is_empty() {
-            return Err("no session is open".into());
-        }
-        with_store(|store| store.writes.send(Write::Prompt { session, text }).map_err(|_| "the connection is closed".to_owned()))
-            .unwrap_or_else(|| Err("not connected".into()))
+    /// Sends `text` to session `session` as a prompt, waiting for the server
+    /// to accept it; an error means it did not.
+    pub async fn prompt(session: String, text: String) -> Result<(), String> {
+        let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
+        off_thread(move || server.send_prompt(&session, &text).map_err(|e| e.to_string())).await?
     }
 
     /// Starts a session in the project with `text` as its first prompt and
@@ -315,7 +313,12 @@ fn list_sessions() {
         })
         .unwrap_or(false);
         match read {
-            Ok(Ok(list)) => global::<Sessions>().set(Sessions { items: list.iter().map(session_row).collect(), loaded: true }),
+            Ok(Ok(list)) => {
+                with_store(|store| {
+                    store.titles = list.iter().map(|info| (info.id.to_string(), info.title.to_string())).collect();
+                });
+                global::<Sessions>().set(Sessions { items: list.iter().map(session_row).collect(), loaded: true });
+            }
             Ok(Err(e)) => fail(e.to_string()),
             Err(e) => fail(e),
         }
@@ -466,6 +469,9 @@ impl Drain {
     }
 
     fn event(&mut self, ty: &str, data: &Value) {
+        if matches!(ty, "session.execution.started" | "session.inbox.delivered") {
+            reread_open_session();
+        }
         if KitTranscript::may_apply(ty) {
             let (at, reread) = with_store(|store| {
                 let Some(t) = store.transcript.as_mut() else { return (None, false) };
@@ -524,6 +530,7 @@ impl Drain {
                 }
             }
         });
+        live::mirror(from);
     }
 }
 

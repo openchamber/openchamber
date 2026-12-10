@@ -1,9 +1,7 @@
 import { List, signal, Text, View } from "nsh";
 import { Data, MessageText } from "openchamber-native";
 
-const status = await Data.status();
-const sessions = await Data.sessions();
-const transcript = await Data.transcript();
+import { sessions, status, transcript } from "../sources/desktop-data";
 
 let rowRenders = 0;
 const timingLine = signal("");

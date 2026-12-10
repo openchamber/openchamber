@@ -8,7 +8,7 @@
 
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::Rc,
 };
 
@@ -97,15 +97,18 @@ pub struct PartShell {
 }
 
 /// A change TSX hears about: a message or part that appeared or moved,
-/// or the session starting or stopping work.
+/// a page read that replaced the history, or the session starting or
+/// stopping work.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct TranscriptChange {
-    /// `"message"`, `"part"`, `"removed"` or `"busy"`.
+    /// `"message"`, `"part"`, `"removed"`, `"replace"` or `"busy"`.
     pub kind: SharedString,
     /// The message, for `"message"` (with its parts) and `"removed"` (its id).
     pub message: Option<MessageShell>,
     /// The part, for `"part"`.
     pub part: Option<PartShell>,
+    /// The history, in page order, for `"replace"`.
+    pub messages: Option<Vec<MessageShell>>,
     /// Whether the session works, for `"busy"`.
     pub busy: Option<bool>,
 }
@@ -481,6 +484,35 @@ impl Store {
         }
     }
 
+    /// Replaces the whole history with a page read: messages take the page's
+    /// order, removed ones go, and matching parts keep their signals.
+    fn replace_messages(&mut self, messages: Vec<(Message, Vec<Part>)>, busy: bool) {
+        let keep_parts: HashSet<String> =
+            messages.iter().flat_map(|(_, parts)| parts.iter().map(|part| part.id.clone())).collect();
+        self.parts.retain(|id, _| keep_parts.contains(id));
+        self.messages = messages
+            .iter()
+            .map(|(message, _)| Message { parts: message.parts.clone(), ..message.clone() })
+            .collect();
+        self.index = self.messages.iter().enumerate().map(|(at, message)| (message.id.clone(), at)).collect();
+        self.busy = busy;
+        for (_, parts) in messages {
+            for part in parts {
+                self.insert_part(part);
+            }
+        }
+        let history = self.messages.iter().map(|message| self.shell_of_message(message)).collect();
+        let mut changes = vec![TranscriptChange {
+            kind: "replace".into(),
+            messages: Some(history),
+            ..Default::default()
+        }];
+        changes.push(TranscriptChange { kind: "busy".into(), busy: Some(busy), ..Default::default() });
+        for (_, listener) in &self.listeners {
+            listener.post(changes.clone());
+        }
+    }
+
     /// Once the session stops, nothing is still arriving.
     fn settle_live_parts(&mut self, changes: &mut Vec<TranscriptChange>) {
         let live: Vec<String> = self
@@ -526,6 +558,52 @@ impl Store {
     pub fn unlisten(&mut self, id: u32) {
         self.listeners.retain(|(listener, _)| *listener != id);
     }
+}
+
+/// Mirrors the live data layer's messages into the store: each message's
+/// structure and all its parts, as the engine already applied them.
+pub fn apply_live(messages: Vec<(Message, Vec<Part>)>, busy: bool, replace: bool) {
+    if replace {
+        let writes = {
+            let store = store();
+            let mut store = store.borrow_mut();
+            store.replace_messages(messages, busy);
+            store.take_writes()
+        };
+        batch(|| {
+            for write in writes {
+                write();
+            }
+        });
+        return;
+    }
+    let mut events = Vec::with_capacity(messages.len() * 2 + 1);
+    for (message, parts) in messages {
+        events.push(Event::MessageUpdated(message));
+        for incoming in parts {
+            let streamed = matches!(incoming.kind, PartKind::Text | PartKind::Reasoning);
+            if streamed && let Some(old) = part(&incoming.id) && incoming.text.starts_with(&old.text) {
+                if incoming.text.len() > old.text.len() {
+                    events.push(Event::TextDelta {
+                        part_id: incoming.id.clone(),
+                        delta: incoming.text[old.text.len()..].to_owned(),
+                    });
+                }
+                if incoming.live != old.live {
+                    events.push(Event::PartUpdated(incoming));
+                }
+                continue;
+            }
+            events.push(Event::PartUpdated(incoming));
+        }
+    }
+    events.push(Event::Busy(busy));
+    apply(events);
+}
+
+/// How many messages the transcript store holds.
+pub fn message_count() -> usize {
+    store().borrow().messages.len()
 }
 
 /// Applies `events` to the app's store, then writes the signals they

@@ -179,6 +179,20 @@ describe("Composer", () => {
     expect(app.shows("id:paste-offer")).toBe(false);
   });
 
+  test("the live text-only composer keeps a long paste in the text", async () => {
+    const app = await openUnit("composer", {}, { textOnly: "1" });
+    const long = Array.from({ length: 40 }, (_, i) => `log line ${i}`).join("\n");
+    await app.paste(INPUT, { text: long });
+    expect(app.value(INPUT)).toBe(long);
+    expect(app.shows("id:paste-offer")).toBe(false);
+    expect(app.shows("id:attach")).toBe(false);
+    await app.paste(INPUT, { files: ["tests/fixtures/shot.png"] });
+    expect(app.value(INPUT)).toBe(long);
+    await app.keyboard.press("enter");
+    expect(sent(app).map((m) => m.text)).toEqual([long]);
+    expect(sent(app)[0].attachments).toEqual([]);
+  });
+
   test("a long paste goes in as text and can become an attachment", async () => {
     const app = await openUnit("composer");
     const long = Array.from({ length: 40 }, (_, i) => `log line ${i}`).join("\n");

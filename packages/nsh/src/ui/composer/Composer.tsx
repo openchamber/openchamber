@@ -46,6 +46,8 @@ export type ComposerApi = {
   redirectKey: (event: KeyEvent) => boolean;
   insertText: (text: string) => void;
   setText: (text: string) => void;
+  setNotice: (text: string | null) => void;
+  resetDraft: () => void;
   text: () => string;
 };
 
@@ -62,6 +64,7 @@ export type ComposerProps = {
   onDecorations?: (decorations: InputDecoration[]) => void;
   enterToSend?: boolean;
   sendDisabled?: boolean;
+  textOnly?: boolean;
   autoFocus?: boolean;
   initialText?: string;
   dictation?: Dictation;
@@ -348,6 +351,16 @@ export function Composer(props: ComposerProps) {
     });
 
   const onPaste = (event: PasteEvent) => {
+    if (props.textOnly) {
+      if (!event.text) return;
+      edit(() => {
+        pendingPaste = null;
+        programmatic = true;
+        input?.insertText(event.text);
+        return "changes";
+      });
+      return;
+    }
     notice.set(event.tooLarge.length > 0 ? `${event.tooLarge[0].name} is too large to attach` : null);
     const files: IncomingFile[] = [
       ...event.files.map((file) => ({
@@ -446,6 +459,7 @@ export function Composer(props: ComposerProps) {
     selection = { start: text.length, end: text.length };
     input?.setSelection(text.length);
     decorate(text, null);
+    props.onDraftChange?.(text);
   };
 
   const canRecall = computed(() => focused() && !open() && !composing() && history.canStep(draft()));
@@ -508,6 +522,17 @@ export function Composer(props: ComposerProps) {
       draft.set(text);
       decorate(text, null);
     },
+    setNotice: (text) => notice.set(text),
+    resetDraft: () => {
+      history.clear();
+      pool.set([]);
+      offer.set(null);
+      trigger.set(null);
+      notice.set(null);
+      draft.set("");
+      selection = { start: 0, end: 0 };
+      decorate("", null);
+    },
     text: () => untracked(draft),
   });
 
@@ -541,10 +566,13 @@ export function Composer(props: ComposerProps) {
         testID="composer-box"
         accessibilityState={{ expanded: expanded() }}
         class={`rounded-[12px] bg-oc-composer-background ${dragging() ? DRAG_RING : RAISED} ${expanded() ? "flex-1" : ""}`}
-        onFileDragEnter={() => dragging.set(true)}
+        onFileDragEnter={() => {
+          if (!props.textOnly) dragging.set(true);
+        }}
         onFileDragLeave={() => dragging.set(false)}
         onFileDrop={(event) => {
           dragging.set(false);
+          if (props.textOnly) return;
           attach(
             event.uris.map((uri, index) => {
               const path = pathOfFileUri(uri);
@@ -638,7 +666,7 @@ export function Composer(props: ComposerProps) {
             style={expanded() ? { flexGrow: 1 } : { height: editorHeight() }}
           />
         </View>
-        <If when={offer()}>
+        <If when={!props.textOnly && offer()}>
           <View testID="paste-offer" class="flex-row items-center gap-2 px-3 pb-1">
             <Text class="text-[12.5px] leading-[18px] text-surface-muted-foreground">Large paste</Text>
             <View
@@ -667,7 +695,9 @@ export function Composer(props: ComposerProps) {
           )}
         </If>
         <View class="h-11 flex-row items-center gap-1.5 pl-2.5 pr-2">
-          <FooterButton testID="attach" label="Add attachment" icon="add-circle" onPress={() => void pickFiles()} />
+          <If when={!props.textOnly}>
+            <FooterButton testID="attach" label="Add attachment" icon="add-circle" onPress={() => void pickFiles()} />
+          </If>
           <View class="flex-1" />
           {dictation ? (
             <FooterButton

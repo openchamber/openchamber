@@ -4,7 +4,7 @@ export interface TranscriptSource {
   open(): SessionShell;
   messages(): MessageShell[];
   subscribe(listener: (changes: TranscriptChange[]) => void): () => void;
-  send(text: string): void;
+  send(session: string, text: string): Promise<void>;
 }
 
 export function fixtureSource(options: { dir?: string; speed?: number } = {}): TranscriptSource {
@@ -12,6 +12,9 @@ export function fixtureSource(options: { dir?: string; speed?: number } = {}): T
     open: () => Transcript.openFixture(options.dir),
     messages: () => Transcript.messages(),
     subscribe: (listener) => Transcript.subscribe(listener),
-    send: () => Transcript.startStream(options.dir, options.speed),
+    send: () => {
+      Transcript.startStream(options.dir, options.speed);
+      return Promise.resolve();
+    },
   };
 }

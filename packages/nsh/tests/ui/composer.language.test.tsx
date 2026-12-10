@@ -1,7 +1,7 @@
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
-import { DECORATIONS_KEY, SENT_KEY } from "../../harness/fixtures/composer";
+import { DECORATIONS_KEY, DRAFT_KEY, SENT_KEY } from "../../harness/fixtures/composer";
 import { headless, openUnit } from "../helpers/open-unit";
 
 type Decoration = {
@@ -81,15 +81,17 @@ describe("Composer language", () => {
   });
 
   test("Up in an empty composer recalls sent prompts, Down walks back to empty", async () => {
-    const app = await open();
+    const app = await openUnit("composer", {}, { recordDraft: "1" });
     await app.keyboard.press("up");
     expect(app.value(INPUT)).toBe("Second prompt in history");
+    expect(app.storage()[DRAFT_KEY]).toBe("Second prompt in history");
     await app.keyboard.press("up");
     expect(app.value(INPUT)).toBe("First prompt in history");
     await app.keyboard.press("down");
     expect(app.value(INPUT)).toBe("Second prompt in history");
     await app.keyboard.press("down");
     expect(app.value(INPUT)).toBe("");
+    expect(app.storage()[DRAFT_KEY]).toBe("");
   });
 
   test("a sent prompt is the next one Up recalls", async () => {

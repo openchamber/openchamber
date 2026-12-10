@@ -14,7 +14,7 @@ use nsh_core::prelude::*;
 pub use store::{MessageShell, PartShell, SessionShell, TranscriptChange};
 pub use view::{PartText, ToolDiff, ToolOutput};
 
-use source::FixtureSource;
+use source::{FixtureSource, LiveSource};
 use store::store;
 
 /// Where the recorded fixtures are when `openFixture` names none:
@@ -38,6 +38,15 @@ pub struct Transcript;
 
 #[module]
 impl Transcript {
+    /// Opens the live session the data layer has open, with its history in
+    /// the store; later changes arrive from the engine.
+    pub fn open_live() -> Result<SessionShell, String> {
+        let store = store();
+        let mut store = store.borrow_mut();
+        store.open(&LiveSource)?;
+        store.session().ok_or_else(|| "no session".to_owned())
+    }
+
     /// Opens the recorded fixtures in `dir` (the default fixtures when left
     /// out): the session, with its history in the store.
     pub fn open_fixture(dir: Option<String>) -> Result<SessionShell, String> {

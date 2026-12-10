@@ -19,6 +19,7 @@ export const SENT_KEY = "__sent__";
 export const PROBE_KEY = "__text_probe__";
 export const COMPOSITION_KEY = "__composition__";
 export const DECORATIONS_KEY = "__decorations__";
+export const DRAFT_KEY = "__composer_draft__";
 
 type Arrival = { at: number; length: number };
 
@@ -87,6 +88,7 @@ export function ComposerFixture() {
       </View>
       <View class={`w-full px-10 pb-4 ${expanded() ? "flex-1 pt-6" : ""}`}>
         <Composer
+          textOnly={host.params.textOnly === "1"}
           files={fixtureFiles}
           commands={fixtureCommands}
           skills={fixtureSkills}
@@ -103,7 +105,10 @@ export function ComposerFixture() {
           autoFocus
           onSend={record}
           onReady={(ready) => (api = ready)}
-          onDraftChange={(text) => arrivals.push({ at: TextProbe.now(), length: text.length })}
+          onDraftChange={(text) => {
+            arrivals.push({ at: TextProbe.now(), length: text.length });
+            if (host.params.recordDraft === "1") void Storage.setItem(DRAFT_KEY, text);
+          }}
           onCompositionChange={(text) => {
             compositions.push(text);
             void Storage.setItem(COMPOSITION_KEY, JSON.stringify(compositions));

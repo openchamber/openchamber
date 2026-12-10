@@ -3,6 +3,7 @@ import { Window } from "nsh/desktop";
 import { Data, Native, Perf } from "openchamber-native";
 
 import { ChatScreen } from "./src/chat/ChatScreen";
+import { LiveChatScreen } from "./src/chat/LiveChatScreen";
 import { direction, initializeLocale } from "./src/lib/i18n";
 import { MobileChat } from "./src/mobile/MobileChat";
 import { SELECTION_KEY } from "./src/perf/selection-probe";
@@ -13,6 +14,7 @@ const fixtures = host.params.fixtures ? String(host.params.fixtures) : undefined
 const perf = Perf.flags();
 const phone = platform.os === "ios" || platform.os === "android" || host.params.layout === "phone";
 const replay = fixtures !== undefined || perf.marks || perf.scrollLog || perf.autoSendMs != null;
+const diagnostics = host.params.dataDiagnostics === "true";
 const onSelection = host.params.selectionProbe ? (text: string) => void Storage.setItem(SELECTION_KEY, text) : undefined;
 
 if (!phone && !replay) Data.connect();
@@ -25,7 +27,7 @@ function Shell() {
         <Text class="text-foreground">OpenChamber</Text>
         <Text testID="native-version" class="text-xs text-foreground opacity-60">{`native ${Native.version()}`}</Text>
       </View>
-      <DataScreen />
+      {diagnostics ? <DataScreen /> : <LiveChatScreen />}
     </View>
   );
 }

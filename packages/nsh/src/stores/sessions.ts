@@ -2,7 +2,13 @@ import { signal, untracked } from "nsh";
 
 export type SessionEntry = { id: string; title: string; updated: number; busy: boolean };
 
-export type SessionsStore = ReturnType<typeof createSessionsStore>;
+export type SessionListStore = {
+  sessions: () => SessionEntry[];
+  current: () => string | null;
+  select: (id: string) => void;
+};
+
+export type SessionsStore = ReturnType<typeof createSessionsStore> & SessionListStore;
 
 const RECENT_TITLES = [
   "Повтор запиту спрацьовує після скасування",
