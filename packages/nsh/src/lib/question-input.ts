@@ -13,8 +13,14 @@ export type QuestionListResult = { success: true; data: JsonValue[] } | { succes
 
 type DecodedJson = { ok: true; value: JsonValue } | { ok: false };
 
+const stringValueOf = String.prototype.valueOf;
+
 export function isJsonString(value: JsonValue | undefined): value is string {
-  return String(value) === value;
+  try {
+    return stringValueOf.call(value) === value;
+  } catch {
+    return false;
+  }
 }
 
 export function isJsonObject(value: JsonValue | undefined): value is JsonObject {

@@ -71,6 +71,12 @@ test("one question object follows Zod's plain record rules", () => {
   const hidden = { question: "Q" };
   Object.defineProperty(hidden, Symbol("key"), { value: 1, enumerable: false });
   expect(parseQuestionList(hidden).success).toBe(true);
+  expect(JSON.stringify(parseQuestionList({ __proto__: null, question: "Q" })))
+    .toBe(JSON.stringify({ success: true, data: [{ question: "Q" }] }));
+  expect(JSON.stringify(parseQuestionList({ toString: null, valueOf: null })))
+    .toBe(JSON.stringify({ success: true, data: [{ toString: null, valueOf: null }] }));
+  expect(JSON.stringify(askedQuestions({ questions: [{ question: { toString: null, valueOf: null }, options: [{ label: { __proto__: null } }] }] })))
+    .toBe(JSON.stringify([{ question: "", options: [] }]));
 });
 
 test("questions sent as JSON text with a non-finite number are rejected, a direct list is not", () => {
