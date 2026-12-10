@@ -16,6 +16,10 @@ async function exercise() {
     const response = await fetch("/api/session/abc", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "Renamed" }) });
     return `${response.status} ${await response.text()}`;
   });
+  await step("binary", async () => {
+    const response = await fetch("/api/binary");
+    return new Uint8Array(await response.arrayBuffer()).join(",");
+  });
   await step("missing", async () => {
     const response = await fetch("/api/missing");
     return `${response.status} ${response.ok}`;
