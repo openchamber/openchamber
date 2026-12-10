@@ -4,6 +4,7 @@ import { HoverTooltip } from "@/components/ui/row-tooltip";
 import { Tooltip, TooltipContent } from "@/components/ui/tooltip";
 
 import { ROW_CONTROL, rowTooltipStates } from "../../../src/ui/row-tooltip.states";
+import { PortalsInFixture } from "./portals";
 
 const controlStyle: React.CSSProperties = {
   ...ROW_CONTROL,
@@ -32,6 +33,7 @@ function OpenRowTooltip({ id, glyph, label, side }: { id: string; glyph: string;
 export function RowTooltipFixture() {
   return (
     <div style={{ display: "flex", flexDirection: "row", gap: 8, padding: "48px 48px" }}>
+      <PortalsInFixture />
       {rowTooltipStates.map((state) =>
         state.open && state.label ? (
           <OpenRowTooltip key={state.id} id={state.id} glyph={state.glyph} label={state.label} side={state.side} />

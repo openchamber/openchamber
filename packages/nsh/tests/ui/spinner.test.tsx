@@ -19,13 +19,13 @@ function openRunning(): Promise<App> {
     width: 1280,
     height: 800,
     clock: {},
-    host: { params: { unit: "spinner", running: true } },
+    host: { params: { unit: "spinner", running: true, bars: true } },
   });
 }
 
 describe("Spinner", () => {
   test("a paused clock shows the first bar lit and the tail fading behind it", async () => {
-    const app = await openUnit("spinner");
+    const app = await open("../../harness/Harness.tsx", { platform: "macos", host: { params: { unit: "spinner", bars: true } } });
     expect(opacities(app, "spinner-default")).toEqual([1, 0.22, 0.26, 0.32, 0.4, 0.52, 0.66, 0.82]);
   });
 
@@ -43,7 +43,7 @@ describe("Spinner", () => {
     const app = await open("../../harness/Harness.tsx", {
       platform: "macos",
       clock: {},
-      host: { params: { unit: "spinner" } },
+      host: { params: { unit: "spinner", bars: true } },
     });
     const start = opacities(app, "spinner-default");
     await app.clock?.runFor(1000);

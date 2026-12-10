@@ -35,7 +35,7 @@ export function Switch(props: SwitchProps) {
       <View
         testID={props.testID ? `${props.testID}-thumb` : undefined}
         class={`items-center justify-center rounded-full transition-transform ${size().thumb} ${
-          props.loading ? "bg-status-warning text-background" : "bg-muted-foreground group-checked:bg-primary-foreground"
+          props.loading ? "bg-status-warning text-background group-checked:bg-primary-foreground" : "bg-muted-foreground group-checked:bg-primary-foreground"
         }`}
       >
         {props.loading ? <Spinner class="size-3" testID={props.testID ? `${props.testID}-spinner` : undefined} /> : null}

@@ -32,9 +32,9 @@
       "text": "OpenAI",
       "textBounds": {
         "x": 26,
-        "y": 20,
-        "width": 204,
-        "height": 20
+        "y": 22,
+        "width": 46.28125,
+        "height": 16
       },
       "font": {
         "size": 13.5,
@@ -77,8 +77,13 @@
         "left": 10,
         "right": 10
       },
-      "text": null,
-      "textBounds": null,
+      "text": "Choose a provider",
+      "textBounds": {
+        "x": 26,
+        "y": 62,
+        "width": 114.171875,
+        "height": 16
+      },
       "font": {
         "size": 13.5,
         "weight": 400,
@@ -123,9 +128,9 @@
       "text": "Anthropic",
       "textBounds": {
         "x": 26,
-        "y": 100,
-        "width": 204,
-        "height": 20
+        "y": 102,
+        "width": 60.875,
+        "height": 16
       },
       "font": {
         "size": 13.5,
@@ -171,9 +176,9 @@
       "text": "Ollama",
       "textBounds": {
         "x": 26,
-        "y": 140,
-        "width": 204,
-        "height": 20
+        "y": 142,
+        "width": 43.21875,
+        "height": 16
       },
       "font": {
         "size": 13.5,
@@ -219,9 +224,9 @@
       "text": "Anthropic",
       "textBounds": {
         "x": 26,
-        "y": 180,
-        "width": 204,
-        "height": 20
+        "y": 182,
+        "width": 60.875,
+        "height": 16
       },
       "font": {
         "size": 13.5,
@@ -239,54 +244,6 @@
         },
         "active": {
           "background": "#e9e8e6ff",
-          "color": "#262521ff",
-          "border": null,
-          "opacity": 1
-        }
-      }
-    },
-    {
-      "testID": "select-open-popup",
-      "effectiveOpacity": 1,
-      "kind": "view",
-      "bounds": {
-        "x": 13,
-        "y": 208,
-        "width": 230,
-        "height": 237
-      },
-      "background": "#f3f1ef80",
-      "color": "#262521ff",
-      "border": null,
-      "opacity": 1,
-      "radius": 12,
-      "padding": {
-        "left": 0,
-        "right": 0
-      },
-      "text": "CloudAnthropicOpenAIGoogleOn this machineOllamaLM Studio",
-      "textBounds": {
-        "x": 13,
-        "y": 208,
-        "width": 230,
-        "height": 237
-      },
-      "font": {
-        "size": 16,
-        "weight": 400,
-        "lineHeight": 24,
-        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
-      },
-      "shadow": "rgba(255, 255, 255, 0.7) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.14) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.08) 0px 1px 2px -0.5px, rgba(0, 0, 0, 0.11) 0px 4px 10px -2px, rgba(0, 0, 0, 0.12) 0px 14px 28px -6px",
-      "states": {
-        "hover": {
-          "background": "#f3f1ef80",
-          "color": "#262521ff",
-          "border": null,
-          "opacity": 1
-        },
-        "active": {
-          "background": "#f3f1ef80",
           "color": "#262521ff",
           "border": null,
           "opacity": 1
@@ -363,9 +320,9 @@
       "text": "Anthropic",
       "textBounds": {
         "x": 25,
-        "y": 248,
-        "width": 200,
-        "height": 20
+        "y": 250,
+        "width": 60.875,
+        "height": 16
       },
       "font": {
         "size": 13.5,
@@ -411,9 +368,9 @@
       "text": "OpenAI",
       "textBounds": {
         "x": 25,
-        "y": 280,
-        "width": 200,
-        "height": 20
+        "y": 282,
+        "width": 46.28125,
+        "height": 16
       },
       "font": {
         "size": 13.5,
@@ -459,9 +416,9 @@
       "text": "Google",
       "textBounds": {
         "x": 25,
-        "y": 312,
-        "width": 200,
-        "height": 20
+        "y": 314,
+        "width": 44.71875,
+        "height": 16
       },
       "font": {
         "size": 13.5,
@@ -598,9 +555,9 @@
       "text": "Ollama",
       "textBounds": {
         "x": 25,
-        "y": 383,
-        "width": 200,
-        "height": 20
+        "y": 385,
+        "width": 43.21875,
+        "height": 16
       },
       "font": {
         "size": 13.5,
@@ -646,9 +603,9 @@
       "text": "LM Studio",
       "textBounds": {
         "x": 25,
-        "y": 415,
-        "width": 200,
-        "height": 20
+        "y": 417,
+        "width": 63.25,
+        "height": 16
       },
       "font": {
         "size": 13.5,

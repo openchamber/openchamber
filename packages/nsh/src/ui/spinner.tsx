@@ -10,6 +10,7 @@ export type SpinnerProps = {
   class?: string;
   accessibilityLabel?: string;
   testID?: string;
+  barTestIDs?: boolean;
 };
 
 export function Spinner(props: SpinnerProps) {
@@ -24,7 +25,7 @@ export function Spinner(props: SpinnerProps) {
     >
       {TAIL_OPACITY.map((_, index) => (
         <Image
-          testID={props.testID ? `${props.testID}-bar-${index}` : undefined}
+          testID={props.testID && props.barTestIDs ? `${props.testID}-bar-${index}` : undefined}
           src={bar}
           class="absolute inset-0 tint-current"
           style={{

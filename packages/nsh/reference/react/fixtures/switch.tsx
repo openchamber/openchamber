@@ -9,6 +9,11 @@ export function SwitchFixture() {
         <div key={row[0].id} dir={row === switchRtlRow ? "rtl" : undefined} style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 16 }}>
           {row.map((state) => (
             <Switch
+              ref={(el: HTMLElement | null) => {
+                const thumb = el?.firstElementChild;
+                thumb?.setAttribute("data-testid", `${state.id}-thumb`);
+                thumb?.querySelector("svg")?.setAttribute("data-testid", `${state.id}-spinner`);
+              }}
               key={state.id}
               data-testid={state.id}
               checked={state.checked}

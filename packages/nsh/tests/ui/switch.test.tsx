@@ -37,7 +37,7 @@ describe("Switch", () => {
   test("a loading switch says it is busy and shows a spinner in its thumb", async () => {
     const app = await openUnit("switch");
     expect(app.accessibility("id:switch-default-loading")?.busy).toBe(true);
-    expect(app.viewStyle("id:switch-default-loading-thumb")?.backgroundColor).toBe("#886914ff");
+    expect(app.viewStyle("id:switch-default-loading-thumb")?.backgroundColor).toBe("#ffffffff");
     expect(app.layout("id:switch-default-loading-spinner")?.width).toBe(12);
     expect(app.viewStyle("id:switch-default-on-thumb")?.backgroundColor).toBe("#ffffffff");
   });

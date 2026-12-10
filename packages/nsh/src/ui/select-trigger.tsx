@@ -35,7 +35,7 @@ export function SelectTrigger(props: SelectTriggerProps) {
         radius={7}
         class={props.invalid ? "border-status-error" : "border-foreground/16 dark:border-foreground/14"}
       />
-      {props.children ?? <Text class="min-w-0 flex-1 whitespace-nowrap">{props.value}</Text>}
+      {props.children ?? <Text class="min-w-0 shrink whitespace-nowrap">{props.value}</Text>}
       <Icon name="arrow-down-s" class="text-muted-foreground opacity-50" />
     </View>
   );

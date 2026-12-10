@@ -9,7 +9,7 @@ export function SpinnerFixture() {
     <View testID="fixture" class="self-start flex-row items-center gap-4 p-4 bg-background text-foreground">
       <PauseClock paused={host.params.running !== true}>
         {spinnerStates.map((state) => (
-          <Spinner testID={state.id} class={state.class} accessibilityLabel="Loading" />
+          <Spinner testID={state.id} class={state.class} accessibilityLabel="Loading" barTestIDs={host.params.bars === true} />
         ))}
       </PauseClock>
     </View>

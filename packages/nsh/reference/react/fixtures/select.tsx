@@ -3,12 +3,14 @@ import * as React from "react";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 import { selectOptions, selectStates } from "../../../src/ui/select.states";
+import { PortalsInFixture } from "./portals";
 
 const groups = [...new Set(selectOptions.map((option) => option.group ?? ""))];
 
 export function SelectFixture() {
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 12, padding: 16, width: 320, height: 420 }}>
+      <PortalsInFixture />
       {selectStates.map((state) => (
         <Select key={state.id} defaultValue={state.value} disabled={state.disabled} open={state.open ? true : undefined}>
           <SelectTrigger data-testid={state.id} aria-label={state.label} aria-invalid={state.invalid || undefined} className="w-56">
@@ -16,7 +18,7 @@ export function SelectFixture() {
               {(value) => selectOptions.find((option) => option.value === value)?.title ?? state.placeholder}
             </SelectValue>
           </SelectTrigger>
-          <SelectContent data-testid={`${state.id}-popup`}>
+          <SelectContent>
             {groups.map((group, index) => (
               <React.Fragment key={group}>
                 {index > 0 ? <SelectSeparator data-testid={`${state.id}-separator-${index}`} /> : null}

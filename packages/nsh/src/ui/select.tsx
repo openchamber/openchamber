@@ -80,7 +80,7 @@ export function Select(props: SelectProps) {
             <View testID={props.testID ? `${props.testID}-separator-${groups().indexOf(group.title)}` : undefined} class="-mx-1 my-1 h-px bg-border" />
           ) : null}
           <View testID={props.testID ? `${props.testID}-group-${groups().indexOf(group.title)}` : undefined} class="px-2 py-1.5">
-            <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{group.title}</Text>
+            <Text class="self-start text-[12.5px] leading-[18px] text-muted-foreground">{group.title}</Text>
           </View>
         </View>
       )}
@@ -88,7 +88,7 @@ export function Select(props: SelectProps) {
         const option = optionOf(entry.value);
         return (
           <View testID={props.testID ? `${props.testID}-item-${entry.value}` : undefined} class="relative flex-1 flex-row items-center gap-2 rounded-[9px] py-1.5 pe-8 ps-2 group-hover:bg-interactive-hover group-focus:bg-interactive-hover group-disabled:opacity-50">
-            {option && props.renderOption ? props.renderOption(option) : <Text class="flex-1">{entry.title}</Text>}
+            {option && props.renderOption ? props.renderOption(option) : <Text class="shrink">{entry.title}</Text>}
             <View class="absolute end-2 size-3.5 items-center justify-center opacity-0 group-selected:opacity-100">
               <Icon name="check" class="text-foreground" />
             </View>
