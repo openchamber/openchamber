@@ -59,8 +59,34 @@ import { TextFixture } from "./text";
 import { TextareaFixture } from "./textarea";
 import { TooltipFixture } from "./tooltip";
 import { UpdateDialogFixture } from "./update-dialog";
+import { SidebarSearchEmptyStateFixture } from "./sidebar-search-empty-state";
+import { OpenChamberBadgeFixture } from "./account-badges";
+import { WaitingReceivedPagesBadgeFixture } from "./waiting-received-pages-badge";
+import { SessionsTabTitleFixture } from "./sessions-tab-title";
+import { ArrowsMergeFixture } from "./arrows-merge";
+import { FusionIconFixture } from "./fusion-icon";
+import { McpIconFixture } from "./mcp-icon";
+import { StopIconFixture } from "./stop-icon";
+import { MinDurationShineTextFixture } from "./min-duration-shine-text";
+import { SectionFixture } from "./usage-stats-section";
+import { AccountWindowNoticeFixture } from "./account-window-notice";
+import { ChatQuoteBodyFixture } from "./chat-quote-body";
+import { WorkflowAgentPlaceFixture } from "./workflow-agent-place";
 
 export const fixtures = new Map([
+  ["account-badges", OpenChamberBadgeFixture],
+  ["account-window-notice", AccountWindowNoticeFixture],
+  ["arrows-merge", ArrowsMergeFixture],
+  ["chat-quote-body", ChatQuoteBodyFixture],
+  ["fusion-icon", FusionIconFixture],
+  ["mcp-icon", McpIconFixture],
+  ["min-duration-shine-text", MinDurationShineTextFixture],
+  ["sessions-tab-title", SessionsTabTitleFixture],
+  ["sidebar-search-empty-state", SidebarSearchEmptyStateFixture],
+  ["stop-icon", StopIconFixture],
+  ["usage-stats-section", SectionFixture],
+  ["waiting-received-pages-badge", WaitingReceivedPagesBadgeFixture],
+  ["workflow-agent-place", WorkflowAgentPlaceFixture],
   ...fireworksFixtures,
   ["about-dialog", AboutDialogFixture],
   ["about-logo", AboutLogoFixture],

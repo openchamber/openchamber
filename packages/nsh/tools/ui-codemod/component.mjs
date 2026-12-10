@@ -1,0 +1,282 @@
+import path from "node:path";
+import { convertExpression, indentOf, readExportedConstants, resolveModule, rewrite } from "./jsx.mjs";
+import { source, start, SyntaxKind, walk } from "./parse.mjs";
+
+const NODE_TYPES = /\b(ReactNode|ReactElement|JSX\.Element|React\.ReactNode|React\.ReactElement)\b/;
+const HOOK_CALL = /^(React\.)?use[A-Z]\w*$/;
+
+const isComponentName = (name) => /^[A-Z]/.test(name);
+
+function unwrapFunction(node) {
+  if (!node) return null;
+  if (node.kind === SyntaxKind.ArrowFunction || node.kind === SyntaxKind.FunctionExpression) return node;
+  if (node.kind === SyntaxKind.ParenthesizedExpression) return unwrapFunction(node.expression);
+  return null;
+}
+
+export function findComponents(sourceFile, text, issues) {
+  const components = [];
+  for (const statement of sourceFile.statements) {
+    const exported = (statement.modifiers ?? []).some((modifier) => modifier.kind === SyntaxKind.ExportKeyword);
+    if (statement.kind === SyntaxKind.FunctionDeclaration && statement.name && isComponentName(statement.name.text)) {
+      components.push({ statement, name: statement.name.text, fn: statement, exported, typeFromVariable: null });
+      continue;
+    }
+    if (statement.kind !== SyntaxKind.VariableStatement) continue;
+    for (const declaration of statement.declarationList.declarations) {
+      const name = declaration.name?.text;
+      if (!name || !isComponentName(name)) continue;
+      const fn = unwrapFunction(declaration.initializer);
+      if (fn) {
+        components.push({ statement, name, fn, exported, typeFromVariable: declaration.type ?? null });
+        continue;
+      }
+      const initializer = declaration.initializer ? source(text, declaration.initializer) : "";
+      if (/^(React\.)?(memo|forwardRef)\(/.test(initializer)) issues.push({ level: "error", what: `${name} is wrapped in ${initializer.split("(")[0]}; the codemod converts plain function components only` });
+    }
+  }
+  return components;
+}
+
+function propsTypeText(component, text, sourceFile) {
+  const parameter = component.fn.parameters[0];
+  if (parameter?.type) return source(text, parameter.type);
+  if (component.typeFromVariable) {
+    const typeText = source(text, component.typeFromVariable);
+    const generic = /^(?:React\.)?(?:FC|FunctionComponent)<([\s\S]+)>$/.exec(typeText);
+    if (generic) return generic[1];
+  }
+  return null;
+}
+
+function localTypeMembers(typeText, sourceFile, text) {
+  if (!typeText) return null;
+  if (typeText.startsWith("{")) return typeText;
+  for (const statement of sourceFile.statements) {
+    if ((statement.kind === SyntaxKind.InterfaceDeclaration || statement.kind === SyntaxKind.TypeAliasDeclaration) && statement.name.text === typeText) {
+      if (statement.kind === SyntaxKind.InterfaceDeclaration) return `{${statement.members.map((member) => source(text, member)).join(" ")}}`;
+      return source(text, statement.type);
+    }
+  }
+  return null;
+}
+
+export function propMembers(typeLiteral) {
+  if (!typeLiteral) return [];
+  const members = [];
+  const body = typeLiteral.trim().replace(/^\{/, "").replace(/\}$/, "");
+  let depth = 0;
+  let current = "";
+  for (const ch of body) {
+    if ("<({[".includes(ch)) depth += 1;
+    if (">)}]".includes(ch)) depth -= 1;
+    if ((ch === ";" || ch === "\n" || ch === ",") && depth === 0) {
+      if (current.trim()) members.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim()) members.push(current.trim());
+  return members.map((member) => {
+    const match = /^(readonly\s+)?([\w$]+)(\?)?\s*:\s*([\s\S]+)$/.exec(member);
+    return match ? { name: match[2], optional: Boolean(match[3]), type: match[4].trim() } : null;
+  }).filter((member) => member !== null);
+}
+
+function bindingPrologue(parameter, text) {
+  if (!parameter) return "";
+  if (parameter.name.kind === SyntaxKind.Identifier) return `const ${parameter.name.text} = props;`;
+  const pattern = rewrite(parameter.name, { text }, (child) => {
+    if (child.kind === SyntaxKind.BindingElement && !child.propertyName && child.name.kind === SyntaxKind.Identifier && child.name.text === "className") {
+      return `class: className${child.initializer ? ` = ${source(text, child.initializer)}` : ""}`;
+    }
+    return null;
+  });
+  const flat = pattern.replace(/\s*\n\s*/g, " ").replace(/,\s*\}/, " }").replace(/\{\s+/, "{ ");
+  return `const ${flat} = props;`;
+}
+
+function usesHooks(body, text) {
+  let found = false;
+  walk(body, (node) => {
+    if (found) return false;
+    if (node !== body && (node.kind === SyntaxKind.ArrowFunction || node.kind === SyntaxKind.FunctionExpression || node.kind === SyntaxKind.FunctionDeclaration)) return false;
+    if (node.kind === SyntaxKind.CallExpression && HOOK_CALL.test(source(text, node.expression)) && source(text, node.expression) !== "useI18n") found = true;
+    return undefined;
+  });
+  return found;
+}
+
+function convertBody(component, context, hookMode) {
+  const { text } = context;
+  const fn = component.fn;
+  const body = fn.body;
+  const returned = (expression) => {
+    context.rootTestID = true;
+    try {
+      return convertExpression(expression, context);
+    } finally {
+      context.rootTestID = false;
+    }
+  };
+  if (body.kind !== SyntaxKind.Block) {
+    const jsx = returned(body);
+    return hookMode ? `return () => (${jsx});` : `return ${jsx};`;
+  }
+  const statements = [];
+  for (const statement of body.statements) {
+    const code = source(text, statement);
+    if (/^const\s*\{\s*t\s*\}\s*=\s*useI18n\(\);?$/.test(code)) {
+      context.needsT = true;
+      continue;
+    }
+    if (/\buseI18n\(/.test(code)) context.issues.push({ level: "error", what: `useI18n() used beyond const { t } = useI18n(): ${code.slice(0, 80)}` });
+    if (statement.kind === SyntaxKind.ReturnStatement) {
+      const bare = statement.expression ? unwrapParens(statement.expression) : null;
+      const pure = bare && (bare.kind === SyntaxKind.JsxElement || bare.kind === SyntaxKind.JsxSelfClosingElement || bare.kind === SyntaxKind.JsxFragment);
+      const converted = statement.expression ? returned(pure ? bare : statement.expression) : "null";
+      const expression = pure ? converted : dedent(converted, indentOf(text, statement));
+      const wrapped = expression.includes("\n") && !expression.startsWith("(") ? `(\n  ${expression.split("\n").join("\n  ")}\n)` : expression;
+      statements.push(hookMode ? `return () => ${wrapped.startsWith("(") ? wrapped : `(${wrapped})`};` : `return ${wrapped};`);
+      continue;
+    }
+    const converted = rewrite(statement, context, (child) => {
+      if (child.kind === SyntaxKind.ReturnStatement && enclosedBy(child, statement, fn)) {
+        const inner = child.expression ? unwrapParens(child.expression) : null;
+        const raw = inner ? returned(inner) : "null";
+        const expression = raw.includes("\n") ? `(\n  ${raw.split("\n").join("\n  ")}\n)` : raw;
+        return hookMode ? `return () => ${raw.includes("\n") ? expression : `(${expression})`};` : `return ${expression};`;
+      }
+      if (child.kind === SyntaxKind.JsxElement || child.kind === SyntaxKind.JsxSelfClosingElement || child.kind === SyntaxKind.JsxFragment) return convertExpression(child, context);
+      if (child.kind === SyntaxKind.ArrowFunction || child.kind === SyntaxKind.FunctionExpression || child.kind === SyntaxKind.FunctionDeclaration) return convertExpression(child, context);
+      return null;
+    });
+    statements.push(dedent(converted, indentOf(text, statement)));
+  }
+  return statements.join("\n");
+}
+
+function unwrapParens(node) {
+  return node.kind === SyntaxKind.ParenthesizedExpression ? unwrapParens(node.expression) : node;
+}
+
+function dedent(code, column) {
+  const prefix = new RegExp(`^[ \\t]{0,${column}}`);
+  return code.split("\n").map((line, index) => (index === 0 ? line : line.replace(prefix, ""))).join("\n");
+}
+
+function enclosedBy(node, statement) {
+  return node !== statement;
+}
+
+export function convertModule(parsed, options) {
+  const { text, sourceFile } = parsed;
+  const issues = [];
+  const needs = { elements: new Set(), icons: new Set(), tooltip: false, cx: false, token: false };
+  const components = findComponents(sourceFile, text, issues);
+  const exportedComponents = components.filter((component) => component.exported || new RegExp(`export\\s*\\{[^}]*\\b${component.name}\\b`).test(text));
+  if (components.length === 0) issues.push({ level: "error", what: "no function component found in the module" });
+  const importedConstants = new Map();
+  const imports = [];
+  let needsReact = false;
+  for (const statement of sourceFile.statements) {
+    if (statement.kind !== SyntaxKind.ImportDeclaration) continue;
+    const specifier = statement.moduleSpecifier.text;
+    const code = source(text, statement);
+    if (specifier === "react") {
+      imports.push({ specifier, code, react: true });
+      continue;
+    }
+    if (specifier === "@/lib/utils" && /\bcn\b/.test(code) && !/,/.test(code.replace(/\{[^}]*\bcn\b[^}]*\}/, (m) => m.replace(/,/g, "")))) continue;
+    if (specifier === "@/lib/i18n" && /\buseI18n\b/.test(code)) continue;
+    if (specifier === "@/components/icon/Icon") continue;
+    const resolved = resolveModule(parsed.file, specifier, options.uiSource);
+    let rewritten = code;
+    if (resolved && specifier.startsWith(".")) {
+      const key = path.relative(options.uiSource, resolved).replace(/\.(tsx?|jsx?)$/, "").replace(/\/index$/, "");
+      rewritten = code.replace(/(['"])[^'"]+\1\s*;?$/, `"@/${key}";`);
+    }
+    if (resolved) {
+      const key = path.relative(options.uiSource, resolved);
+      const typeOnly = /^import\s+type\b/.test(code);
+      if (typeOnly && !options.registry.has(key) && !options.known.has(key)) issues.push({ level: "error", what: `imports types from ${specifier} (${key}), which is not in shared-modules.json; declare the type in the unit` });
+      if (!typeOnly) {
+        for (const [name, value] of readExportedConstants(resolved)) importedConstants.set(name, value);
+        if (/\.tsx$/.test(resolved)) issues.push({ level: "error", what: `imports ${specifier}, a React module (${key})` });
+        else if (!options.registry.has(key) && !options.known.has(key)) issues.push({ level: "error", what: `imports ${specifier} (${key}), which is not in shared-modules.json` });
+      }
+    } else if (!/^import\s+type\b/.test(code)) {
+      issues.push({ level: "error", what: `imports the package ${specifier}` });
+    }
+    imports.push({ specifier, code: rewritten, react: false });
+  }
+  const localComponents = new Set(components.map((component) => component.name));
+  const iconNames = options.iconNames;
+  const context = { text, file: parsed.file, issues, classes: options.classes, needs, nodeProps: new Set(), localComponents, importedConstants, iconNames, needsT: false };
+  const pieces = [];
+  const typeDeclarations = [];
+  for (const statement of sourceFile.statements) {
+    if (statement.kind === SyntaxKind.ImportDeclaration) continue;
+    if (statement.kind === SyntaxKind.ExportDeclaration) continue;
+    const component = components.find((candidate) => candidate.statement === statement);
+    if (!component) {
+      const isPropsType = (statement.kind === SyntaxKind.InterfaceDeclaration || statement.kind === SyntaxKind.TypeAliasDeclaration) && components.some((candidate) => propsTypeText(candidate, text, sourceFile) === statement.name.text);
+      if (isPropsType) continue;
+      pieces.push(convertExpression(statement, context));
+      continue;
+    }
+    const typeText = propsTypeText(component, text, sourceFile);
+    const members = propMembers(localTypeMembers(typeText, sourceFile, text));
+    if (typeText && members.length === 0) issues.push({ level: "error", what: `${component.name}'s props type ${typeText} is not declared in the module` });
+    for (const member of members) if (NODE_TYPES.test(member.type)) context.nodeProps.add(member.name);
+    const propsName = `${component.name}Props`;
+    const nshType = (type) => type.replace(/\b(?:React\.)?(?:ReactNode|ReactElement)\b/g, "JSX.Element").replace(/\b(?:React\.)?CSSProperties\b/g, "Record<string, string | number>");
+    const nshMembers = members.map((member) => (member.name === "className" ? "class?: string;" : `${member.name}${member.optional ? "?" : ""}: ${nshType(member.type)};`));
+    if (!members.some((member) => member.name === "testID")) nshMembers.push("testID?: string;");
+    typeDeclarations.push(`${component === exportedComponents[0] || component.exported ? "export " : ""}type ${propsName} = {\n  ${nshMembers.join("\n  ")}\n};`);
+    const hookMode = component.fn.body ? usesHooks(component.fn.body, text) : false;
+    if (hookMode) {
+      needsReact = true;
+      context.hookMode = true;
+    }
+    const prologue = bindingPrologue(component.fn.parameters[0], text);
+    const body = convertBody(component, context, hookMode);
+    const exportWord = component.exported || exportedComponents.includes(component) ? "export " : "";
+    const inner = hookMode
+      ? `  const view = useHook(() => {\n    ${prologue}\n    ${body.split("\n").join("\n    ")}\n  });\n  return () => view()();`
+      : `  return () => {\n${prologue ? `    ${prologue}\n` : ""}    ${body.split("\n").join("\n    ")}\n  };`;
+    pieces.push(`${exportWord}function ${component.name}(props: ${propsName}) {\n${inner}\n}`);
+    component.members = members;
+    component.hookMode = hookMode;
+  }
+  const header = [];
+  const elements = [...needs.elements].filter((element) => element !== "Fragment").sort();
+  const fromNsh = [...elements, ...(needs.token ? ["token"] : [])];
+  if (fromNsh.length > 0) header.push(`import { ${fromNsh.join(", ")} } from "nsh";`);
+  if (needsReact) header.push(`import { useHook } from "../state/hooks/use-hook";`);
+  for (const entry of imports) {
+    if (entry.react) {
+      if (needsReact) header.push(entry.code);
+      continue;
+    }
+    header.push(entry.code);
+  }
+  const passesT = context.needsT && pieces.some((piece) => /[(,]\s*t\s*[,)]/.test(piece));
+  if (passesT) for (let index = 0; index < pieces.length; index += 1) pieces[index] = pieces[index].replace(/([(,]\s*)t(\s*[,)])/g, "$1translate$2");
+  const usesT = context.needsT && pieces.some((piece) => /\bt\(/.test(piece));
+  if (context.needsT) header.push(`import { ${[usesT ? "t" : null, passesT ? "translate" : null].filter(Boolean).join(", ")} } from "../lib/i18n";`);
+  if (needs.cx) header.push(`import { cx } from "./class-names";`);
+  if (needs.icons.size > 0) header.push(`import { icons } from "./icons";`);
+  if (needs.tooltip) header.push(`import { TooltipContent } from "./tooltip";`);
+  if (typeDeclarations.some((declaration) => /\bJSX\./.test(declaration))) header.splice(header.findIndex((line) => line.includes('from "nsh"')) + 1, 0, 'import type { JSX } from "nsh";');
+  const code = `${header.join("\n")}\n\n${typeDeclarations.join("\n\n")}\n\n${pieces.join("\n\n")}\n`;
+  const seen = new Set();
+  const unique = issues.filter((issue) => {
+    const key = `${issue.level}:${issue.what}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return { code, issues: unique, components, exportedComponents, needs };
+}
