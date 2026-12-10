@@ -507,7 +507,9 @@ packages/ui's logic that is not UI but reads a platform API (the ledger's class 
 | Transport | `fetch` (under `capabilities.network`), `URL`, `URLSearchParams`, `AbortController`/`AbortSignal` (with `timeout` and `any`), `Headers`, `Request`, `Response`, streams, `TextEncoder`/`TextDecoder`, `WebSocket`, `Blob`, `File`, `FormData` | none yet; `EventSource`, `FileReader`, `CompressionStream`/`DecompressionStream` are absent. The authenticated route bridge for packages/ui's `/api` calls is separate work |
 | Locale | an `Intl` with `NumberFormat`, `DateTimeFormat`, `ListFormat`, `RelativeTimeFormat`, no `PluralRules`, `Collator` or `Segmenter`, English output for uk, ar, he, gl | `src/host/locale.ts` defines the port's `src/lib/i18n/intl` classes on the global `Intl`, so `new Intl.NumberFormat("uk-UA")` writes what the React app writes (*Numbers and dates*) |
 | Storage | none | `src/host/storage.ts`: `localStorage` and `sessionStorage` are the copies `src/state/storage.ts` keeps |
-| Navigator | none | `src/host/navigator.ts`: `platform` and `userAgent` from `nsh`'s `platform` in the browser's forms (`MacIntel`, `Win32`, `iPhone`), `language`/`languages` from `locale()`, `onLine` from `network()`, `maxTouchPoints`, `clipboard.writeText`/`readText` over `Clipboard` |
+| Navigator | none | `src/host/navigator.ts`: `platform` and `userAgent` from `nsh`'s `platform` in the browser's forms (`MacIntel`, `Win32`, `iPhone`), `language`/`languages` from `locale()`, `onLine` from `network()`, `maxTouchPoints`, `clipboard.writeText`/`readText`/`write` over `Clipboard` |
+| Clipboard items | `Clipboard.write({ text, html })`, `Clipboard.writeImage(dataUrl)`; no `ClipboardItem` | `src/host/clipboard.ts`: a `ClipboardItem` global (`supports` text/plain, text/html, image/png) and `navigator.clipboard.write` of one item, as Chromium takes: image/png goes to `writeImage` as a data URL (it wins over text in the same item, since NSH puts one or the other on the clipboard), text and HTML to `write`; another type, several items or a refusal reject with `NotAllowedError`, as a browser's denied write |
+| External addresses | `openUrl` (under `capabilities.openUrl`, which `nsh.json` does not grant yet) | `src/host/open.ts`: `openExternal(url)` opens what packages/ui's `isExternalHttpUrl` or `isMailtoUrl` admits and refuses the rest with a warning; it returns null as a `noopener` open does and never throws, the platform's refusal included. The window seam's `window.open` calls it for addresses outside the app; it is no global of its own |
 | Encoding | `atob`, `btoa`, a `Buffer` without `base64url` | `src/host/buffer.ts` teaches `Buffer.from` and `toString` `base64url` (`lib/connectionPayload.ts` prefers `Buffer` when one exists) |
 | Build environment | `import.meta.env` is undefined | packages/ui reads it through the seam `@/lib/buildEnv`, which `nsh.json` aliases to `src/host/build-env.ts` (production values) |
 | Packages | the bundler resolves the `browser` export condition | `decode-named-character-reference` (micromark) is aliased to its plain entry; its browser one reads `document` at load |
@@ -529,6 +531,10 @@ NSH freezes the built-in prototypes. `Function.prototype.call` and `apply`, `Dat
 A file that throws while it loads leaves `nsh test`'s runner waiting instead of failing (NSH 0.9.0), so the runner kills its process group when nothing is printed for `STALL_MS` (60 s; 15 s after a load error), records the first file without a result as hanging and starts again on the rest.
 
 On the 448 own test files of the class b modules (`d1726db391`'s ledger) Bun passes 446. Without adapters, 272 pass every test in QuickJS; the rest fail at load, mostly on the frozen `call` above.
+
+### Why openExternal checks addresses with packages/ui's rules
+
+`openExternal` admits what `lib/url.ts`'s `isExternalHttpUrl` and `isMailtoUrl` admit, so the addresses packages/ui hands to `window.open` and the ones the host opens cannot drift apart. App-link schemes (`openConfirmedAppLinkUrl`) are refused like every other scheme: opening one needs its own `openUrl` grant and a confirmed product path, neither of which exists yet.
 
 ### Why the adapters are globals and not aliased modules
 
