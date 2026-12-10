@@ -66,33 +66,32 @@ function letters(text: string): string[] {
 
 export function Text(props: TextProps): JSX.Element {
   const variant = props.variant ?? "static";
-  const text = props.children === null || props.children === undefined ? "" : String(props.children);
+  const text = () => String(props.children ?? "");
   if (variant === "generate-effect") {
-    if (text === "") return null;
-    return <GenerateEffect {...props} />;
+    return <If when={text() !== ""}><GenerateEffect {...props} /></If>;
   }
   if (variant === "glitch") {
     return (
       <View testID={props.testID} class="group relative self-start overflow-hidden font-medium">
-        <NshText class={`opacity-0 ${props.class ?? ""}`} style={props.style}>{text}</NshText>
+        <NshText class={`opacity-0 ${props.class ?? ""}`} style={props.style}>{text()}</NshText>
         <NshText
           class={`absolute top-0 start-0 transition-transform duration-500 ease-in-out group-hover:-translate-y-full group-hover:duration-300 ${props.class ?? ""}`}
           style={props.style}
         >
-          {text}
+          {text()}
         </NshText>
         <NshText
           class={`absolute top-0 start-0 translate-y-full transition-transform duration-500 ease-in-out group-hover:translate-y-0 group-hover:duration-300 ${props.class ?? ""}`}
           style={props.style}
         >
-          {text}
+          {text()}
         </NshText>
       </View>
     );
   }
   if (variant === "hover-enter") {
     const row = (from: string, to: string) =>
-      letters(text).map((letter, index) => (
+      letters(text()).map((letter, index) => (
         <NshText
           class={`transition-transform duration-[250ms] ease-in-out ${from} ${to}`}
           style={{ transitionDelay: `${index * 25}ms` }}
@@ -108,14 +107,14 @@ export function Text(props: TextProps): JSX.Element {
     );
   }
   if (variant === "shake") {
-    return <NshText testID={props.testID} class={props.class} style={props.style}>{text}</NshText>;
+    return <NshText testID={props.testID} class={props.class} style={props.style}>{text()}</NshText>;
   }
   if (variant === "hover-decoration") {
     return (
       <View testID={props.testID} class="group relative self-start">
-        <NshText class={props.class} style={props.style}>{text}</NshText>
+        <NshText class={props.class} style={props.style}>{text()}</NshText>
       </View>
     );
   }
-  return <NshText testID={props.testID} class={props.class} style={props.style}>{text}</NshText>;
+  return <NshText testID={props.testID} class={props.class} style={props.style}>{text()}</NshText>;
 }

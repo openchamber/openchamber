@@ -4,6 +4,20 @@ import { openUnit } from "../helpers/open-unit";
 import { generateMask } from "../../src/ui/text";
 
 describe("Text", () => {
+  test("updates a mounted label and reveals an initially empty generate effect", async () => {
+    const app = await open("../../harness/Harness.tsx", {
+      platform: "macos",
+      clock: {},
+      host: { params: { unit: "text", replaceText: true } },
+    });
+    expect(app.texts()).toContain("Original");
+    expect(app.texts()).not.toContain("Updated");
+    await app.press("id:replace-text");
+    await app.clock?.runFor(300);
+    expect(app.texts()).not.toContain("Original");
+    expect(app.texts().filter((text) => text === "Updated")).toHaveLength(2);
+  });
+
   test("every variant shows its text once settled, in the text color", async () => {
     const app = await openUnit("text");
     for (const text of ["src/components/ui/text.tsx", "Reading packages/ui", "Shake", "Underlined on hover"]) expect(app.texts()).toContain(text);

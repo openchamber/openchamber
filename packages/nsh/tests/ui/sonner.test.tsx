@@ -19,6 +19,22 @@ function openClocked(duration?: number) {
 }
 
 describe("Toaster", () => {
+  test("replacing a loading toast updates its title and action", async () => {
+    const app = await open("../../harness/Harness.tsx", {
+      platform: "macos",
+      width: 1280,
+      height: 800,
+      clock: {},
+      host: { params: { unit: "sonner", replaceToast: true } },
+    });
+    expect(app.texts()).toContain("Saving first image");
+    await app.press("id:replace-toast");
+    expect(app.texts()).toContain("Saved second image");
+    expect(app.texts()).not.toContain("Saving first image");
+    await app.press("id:save-action");
+    expect(probeCount(app, "reveal-replacement")).toBe(1);
+  });
+
   test("each toast shows its title and description; a loading toast has a spinner and no close button", async () => {
     const app = await openUnit("sonner");
     for (const text of ["Session saved", "3 files changed", "An update is ready", "Couldn't reach the server", "Saving images", "Message archived"]) {

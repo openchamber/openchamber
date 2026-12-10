@@ -236,18 +236,22 @@ export function Toaster(props: ToasterProps) {
       >
         <Each of={toaster.shown()} key={(entry: ToastEntry) => entry.id}>
           {(entry) => {
-            const content = toaster.contents()[entry().id];
-            return content ? (
-              <ToastItem
-                entry={entry()}
-                content={content}
-                layout={props.layout ?? "corner"}
-                paused={toaster.expanded()}
-                closeLabel={props.closeLabel ?? "Close"}
-                toasterId={props.id ?? "default"}
-                testID={props.testIDs?.[entry().id] ?? entry().id}
-              />
-            ) : null;
+            const content = () => toaster.contents()[entry().id];
+            return (
+              <If when={content()}>
+                {(current) => (
+                  <ToastItem
+                    entry={entry()}
+                    content={current()}
+                    layout={props.layout ?? "corner"}
+                    paused={toaster.expanded()}
+                    closeLabel={props.closeLabel ?? "Close"}
+                    toasterId={props.id ?? "default"}
+                    testID={props.testIDs?.[entry().id] ?? entry().id}
+                  />
+                )}
+              </If>
+            );
           }}
         </Each>
       </ToastStack>
