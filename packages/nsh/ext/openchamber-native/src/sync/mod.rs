@@ -74,6 +74,24 @@ pub struct SessionRow {
     pub updated: f64,
     /// A turn is running in it.
     pub busy: bool,
+    /// The session that started it, for a subagent's session.
+    pub parent_id: Option<String>,
+    /// Its project's id.
+    pub project_id: String,
+    /// The directory it runs in.
+    pub directory: String,
+    /// When it was created, in milliseconds since the epoch.
+    pub created: f64,
+    /// When it last went idle.
+    pub idle: Option<f64>,
+    /// When someone last viewed it.
+    pub viewed: Option<f64>,
+    /// When it was archived.
+    pub archived: Option<f64>,
+    /// Its agent.
+    pub agent: Option<String>,
+    /// What its runs cost so far.
+    pub cost: f64,
 }
 
 /// A project's sessions, newest first.
@@ -355,6 +373,15 @@ fn session_row(info: &SessionInfo) -> SessionRow {
             (Some(_), None) => true,
             _ => false,
         },
+        parent_id: info.parent.as_deref().map(str::to_owned),
+        project_id: info.project.as_str().to_owned(),
+        directory: info.directory.as_str().to_owned(),
+        created: info.created as f64,
+        idle: info.idle.get().map(|at| at as f64),
+        viewed: info.viewed.get().map(|at| at as f64),
+        archived: info.archived.get().map(|at| at as f64),
+        agent: Some(info.agent.as_str()).filter(|agent| !agent.is_empty()).map(str::to_owned),
+        cost: info.cost,
     }
 }
 
