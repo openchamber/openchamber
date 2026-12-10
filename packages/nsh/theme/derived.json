@@ -219,6 +219,10 @@
         "var(--surface-elevated)"
       ]
     },
-    "error-summary-hover": "color-mix(in oklab, var(--interactive-hover) 80%, transparent)"
+    "error-summary-hover": "color-mix(in oklab, var(--interactive-hover) 80%, transparent)",
+    "tile-inset": {
+      "light": "color-mix(in srgb, var(--foreground) 6%, transparent)",
+      "dark": "color-mix(in srgb, var(--foreground) 4.5%, transparent)"
+    }
   }
 }

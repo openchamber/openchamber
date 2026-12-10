@@ -6,6 +6,7 @@ import { Button } from "../button";
 import type { ButtonProps } from "../button";
 import { Edge } from "../edge";
 import { Icon } from "../icon";
+import type { IconName } from "../icon";
 
 type DialogRoot = {
   open: () => boolean;
@@ -173,11 +174,13 @@ function textAlign(sheet: boolean) {
   return sheet ? "items-start" : "items-center sm:items-start";
 }
 
-export function DialogTitle(props: DialogTextProps) {
+export function DialogTitle(props: DialogTextProps & { icon?: IconName }) {
   const surface = SurfaceContext();
   effect(() => surface.setTitle(props.children));
+  const layout = () => (props.icon ? "flex-row items-center gap-2" : textAlign(surface.sheet));
   return (
-    <View testID={props.testID} role="header" class={`${textAlign(surface.sheet)} font-semibold text-foreground ${props.class ?? ""}`}>
+    <View testID={props.testID} role="header" class={`${layout()} font-semibold text-foreground ${props.class ?? ""}`}>
+      {props.icon ? <Icon name={props.icon} class="size-5" /> : null}
       <Text class="text-[14px] leading-[14px]">{props.children}</Text>
     </View>
   );

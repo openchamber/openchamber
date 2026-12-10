@@ -246,7 +246,8 @@
       "composer-placeholder": "#586c7399",
       "field-bg": "#f5f2e2ff",
       "field-bg-hover": "#ebe9d9ff",
-      "error-summary-hover": "#00000008"
+      "error-summary-hover": "#00000008",
+      "tile-inset": "#2233330f"
     },
     "dark": {
       "accent": "#0a2329ff",
@@ -494,7 +495,8 @@
       "composer-placeholder": "#808e8f99",
       "field-bg": "#082127ff",
       "field-bg-hover": "#193037ff",
-      "error-summary-hover": "#ffffff0b"
+      "error-summary-hover": "#ffffff0b",
+      "tile-inset": "#e8e8e80b"
     }
   }
 }
