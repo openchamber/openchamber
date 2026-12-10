@@ -12,6 +12,7 @@ test("with packages/ui's app-level bridges and the live contracts active, the ho
       "src/state/settings-bridge.ts",
       "src/state/runtime-apis-bridge.ts",
       "tools/hot-idle/proofs/stores-live.ts",
+      "tools/hot-idle/proofs/contracts-live.ts",
       "src/chat/contracts/project-icon.ts",
       "src/chat/contracts/directory-action.ts",
       "src/chat/contracts/permission.ts",
