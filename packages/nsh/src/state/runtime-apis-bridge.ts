@@ -1,4 +1,4 @@
-import { Notifications } from "nsh";
+import { Notifications, Picker, platform } from "nsh";
 import { createWebAPIs } from "@web/api";
 
 import { RuntimeAPIContext } from "@/contexts/runtimeAPIContext";
@@ -6,7 +6,9 @@ import { registerRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import type { NotificationPayload, NotificationsAPI, RuntimeAPIs } from "@/lib/api/types";
 import { provide, provideToEveryHook } from "./hooks/use-hook";
 
-// The web's notifications read the page (document focus, window.location, the browser's Notification); in NSH they are the platform's.
+const THEME_PACKAGE_MAX_BYTES = 48 * 1024 * 1024;
+const THEME_TEXT_MAX_BYTES = 512 * 1024;
+
 const notifications: NotificationsAPI = {
   async notifyAgentCompletion(payload?: NotificationPayload) {
     if ((await Notifications.permission()) !== "granted") return false;
@@ -19,16 +21,33 @@ const notifications: NotificationsAPI = {
   canNotify: async () => (await Notifications.permission()) === "granted",
 };
 
-/**
- * Gives packages/ui the platform APIs React's app gets from RuntimeAPIProvider: packages/web's own (git, files, settings, source control, trackers, terminal, permissions, push, client auth), whose server requests the route bridge carries, with NSH's notifications in place of the browser's and no desktop-only clipboard or theme-file picker. The runtime says `web` because packages/ui branches on it to reach the server over HTTP, which is what NSH does; its label tells NSH apart.
- */
+const themeFiles: NonNullable<RuntimeAPIs["themeFiles"]> = {
+  async pick() {
+    const [picked] = await Picker.pickFiles({
+      multiple: false,
+      filters: [{ name: "Themes", extensions: ["json", "jsonc", "octheme"] }],
+      maxSize: THEME_PACKAGE_MAX_BYTES,
+    });
+    if (!picked) return { status: "picked", file: null };
+    const { name, size, file } = picked;
+    if (name.toLowerCase().endsWith(".octheme")) {
+      if (!file) return { status: "picked", file: { name, size } };
+      return { status: "picked", file: { name, size, bytes: new Uint8Array(await file.arrayBuffer()) } };
+    }
+    if (!file || size > THEME_TEXT_MAX_BYTES) return { status: "picked", file: { name, size, text: "" } };
+    return { status: "picked", file: { name, size, text: await file.text() } };
+  },
+};
+
+const phone = platform.os === "ios" || platform.os === "android";
+
 export function bridgeRuntimeAPIs(): RuntimeAPIs {
   const web = createWebAPIs();
   const apis: RuntimeAPIs = {
     ...web,
     clipboard: undefined,
-    themeFiles: undefined,
-    runtime: { platform: "web", isDesktop: false, isVSCode: false, label: "nsh" },
+    themeFiles,
+    runtime: { platform: "web", isDesktop: false, isVSCode: false, label: phone ? "nsh-mobile" : "nsh-desktop" },
     notifications,
   };
   registerRuntimeAPIs(apis);
