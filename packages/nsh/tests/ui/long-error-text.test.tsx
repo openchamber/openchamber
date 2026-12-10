@@ -6,20 +6,33 @@ import { openUnit } from "../helpers/open-unit";
 
 for (const [scheme, reference] of [["light", light], ["dark", dark]] as const) {
   test(`renders the frozen error texts and controls in ${scheme}`, async () => {
-    const app = await openUnit("long-error-text", { colorScheme: scheme, height: reference.root.height });
-    expect(app.texts()).toEqual(reference.nodes.flatMap((node) => node.text ? [node.text] : []));
+    const { width, height } = reference.root;
+    const app = await openUnit("long-error-text", { colorScheme: scheme, width, height });
+    const fixture = app.layout("id:fixture")!;
+    expect(fixture.width).toBe(width);
+    const viewportHeight = Math.max(height, Math.ceil(fixture.y + fixture.height));
+    if (viewportHeight > height) await app.setViewport(width, viewportHeight);
     for (const node of reference.nodes) {
-      expect(app.count(`id:${node.testID}`)).toBe(1);
+      const selector = `id:${node.testID}`;
+      expect({ id: node.testID, count: app.count(selector) }).toEqual({ id: node.testID, count: 1 });
+      if (node.text !== null) {
+        expect({ id: node.testID, showsText: app.shows(`${selector} >> text:${node.text}`) })
+          .toEqual({ id: node.testID, showsText: true });
+      }
       if (node.testID.endsWith("-viewport")) {
-        expect(app.layout(`id:${node.testID}`)?.width).toBe(node.bounds.width);
+        expect(app.layout(selector)?.width).toBe(node.bounds.width);
       }
       if (node.testID.endsWith("-toggle")) {
-        expect(app.layout(`id:${node.testID}`)?.height).toBe(node.bounds.height);
-        expect(app.accessibility(`id:${node.testID}`)).toMatchObject({
+        const toggle = app.layout(selector)!;
+        expect(toggle.height).toBe(node.bounds.height);
+        expect(toggle.y + toggle.height).toBeLessThanOrEqual(viewportHeight);
+        expect(toggle.clipped).toBe(false);
+        expect(app.accessibility(selector)).toMatchObject({
           role: "button", name: node.text, expanded: node.text === "Show less",
         });
       }
     }
+    expect(app.texts()).toEqual(reference.nodes.flatMap((node) => node.text ? [node.text] : []));
     for (const id of ["short", "chars-1000"]) {
       expect(app.count(`id:${id}-toggle`)).toBe(0);
       expect(app.count(`id:${id}-viewport`)).toBe(0);
