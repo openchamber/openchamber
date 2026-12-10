@@ -4,6 +4,7 @@ import { Input } from "nsh/base";
 import type { InputDecoration } from "nsh/base";
 import { ComposerLanguage, FileDropZone } from "openchamber-native";
 
+import { reportFocus } from "../../host/focus";
 import { Icon } from "../icon";
 import type { IconName } from "../icon";
 import { assignFilenames, citationOf, citationsIn, isImage, mimeTypeOf } from "./attachments";
@@ -168,6 +169,7 @@ export function Composer(props: ComposerProps) {
   let plainPrefix = "";
   let programmatic = false;
   let selection = { start: draft().length, end: draft().length };
+  const report = reportFocus("textarea", { value: () => untracked(draft), selection: () => selection, node: () => input });
   let nextId = 1;
   let generation = 0;
   let edits: Edit[] = [];
@@ -685,8 +687,14 @@ export function Composer(props: ComposerProps) {
               if (!event.composing && waiting === "composition") waitFor("settle", COMMIT_SETTLE_MS);
             }}
             onContentSizeChange={({ size }) => textHeight.set(Math.ceil(size.height))}
-            onFocus={() => focused.set(true)}
-            onBlur={() => focused.set(false)}
+            onFocus={() => {
+              focused.set(true);
+              report.onFocus();
+            }}
+            onBlur={() => {
+              focused.set(false);
+              report.onBlur();
+            }}
             onSubmit={() => send()}
             onPaste={onPaste}
             class="pr-3 text-[14px] leading-[21px] text-surface-foreground placeholder:text-surface-muted-foreground/60 caret-surface-foreground"

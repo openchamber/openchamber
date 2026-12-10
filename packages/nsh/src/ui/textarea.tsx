@@ -2,6 +2,8 @@ import { Image, PanResponder, signal, View } from "nsh";
 import type { JSX } from "nsh";
 import { Input } from "nsh/base";
 
+import { reportFocus } from "../host/focus";
+
 import { Edge, TopLight } from "./edge";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import resizeGlyph from "./textarea-resize.svg";
@@ -29,6 +31,7 @@ export type TextareaProps = {
 export function Textarea(props: TextareaProps) {
   const own = signal(props.defaultValue ?? "");
   const value = () => props.value ?? own();
+  const report = reportFocus("textarea", { value });
   const change = (next: string) => {
     own.set(next);
     props.onChange?.(next);
@@ -51,6 +54,9 @@ export function Textarea(props: TextareaProps) {
           multiline
           value={value()}
           onChange={({ value: next }) => change(next)}
+          ref={report.ref}
+          onFocus={report.onFocus}
+          onBlur={report.onBlur}
           placeholder={props.placeholder}
           accessibilityLabel={props.accessibilityLabel}
           readonly={props.disabled}
@@ -89,6 +95,9 @@ export function Textarea(props: TextareaProps) {
           multiline
           value={value()}
           onChange={({ value: next }) => change(next)}
+          ref={report.ref}
+          onFocus={report.onFocus}
+          onBlur={report.onBlur}
           placeholder={props.placeholder}
           accessibilityLabel={props.accessibilityLabel}
           readonly={props.disabled}
