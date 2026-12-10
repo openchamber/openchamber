@@ -9,7 +9,8 @@ export type HostListener = ((event: Event) => void) | { handleEvent(event: Event
 type MediaQuery = {
   readonly media: string;
   readonly matches: boolean;
-  onchange: ((event: Event) => void) | null;
+  get onchange(): ((event: Event) => void) | null;
+  set onchange(handler: ((event: Event) => void) | null);
   addEventListener(type: string, listener: HostListener): void;
   removeEventListener(type: string, listener: HostListener): void;
   addListener(listener: (event: Event) => void): void;
@@ -71,18 +72,42 @@ const queries = new Set<QueryEntry>();
 
 function matchMedia(query: string): MediaQuery {
   const target = new EventTarget();
+  const heard = new Set<HostListener>();
+  let onchange: ((event: Event) => void) | null = null;
+  const watch = () => {
+    if (heard.size > 0 || onchange) {
+      if (!queries.has(entry)) {
+        entry.matches = untracked(() => evaluate(query));
+        queries.add(entry);
+      }
+    } else queries.delete(entry);
+  };
   const list: MediaQuery = {
     media: query,
     get matches() {
       return untracked(() => evaluate(query));
     },
-    onchange: null,
-    addEventListener: (type, listener) => target.addEventListener(type, listener),
-    removeEventListener: (type, listener) => target.removeEventListener(type, listener),
-    addListener: (listener) => target.addEventListener("change", listener),
-    removeListener: (listener) => target.removeEventListener("change", listener),
+    get onchange() {
+      return onchange;
+    },
+    set onchange(handler) {
+      onchange = handler;
+      watch();
+    },
+    addEventListener: (type, listener) => {
+      target.addEventListener(type, listener);
+      if (type === "change") heard.add(listener);
+      watch();
+    },
+    removeEventListener: (type, listener) => {
+      target.removeEventListener(type, listener);
+      if (type === "change") heard.delete(listener);
+      watch();
+    },
+    addListener: (listener) => list.addEventListener("change", listener),
+    removeListener: (listener) => list.removeEventListener("change", listener),
   };
-  queries.add({ query, matches: untracked(() => evaluate(query)), target, list });
+  const entry: QueryEntry = { query, matches: false, target, list };
   return list;
 }
 
@@ -193,14 +218,14 @@ const historyApi = {
   forward() { historyApi.go(1); },
 };
 
-const visualViewport = Object.assign(viewportEvents, {
-  get width() { return untracked(windowSize).width; },
-  get height() { return untracked(viewportHeight); },
-  get offsetTop() { return 0; },
-  get offsetLeft() { return 0; },
-  get pageTop() { return 0; },
-  get pageLeft() { return 0; },
-  get scale() { return 1; },
+const visualViewport = Object.defineProperties(viewportEvents, {
+  width: { get: () => untracked(windowSize).width, enumerable: true },
+  height: { get: () => untracked(viewportHeight), enumerable: true },
+  offsetTop: { value: 0, enumerable: true },
+  offsetLeft: { value: 0, enumerable: true },
+  pageTop: { value: 0, enumerable: true },
+  pageLeft: { value: 0, enumerable: true },
+  scale: { value: 1, enumerable: true },
 });
 
 function elementStub(tag: string) {
@@ -268,10 +293,12 @@ function focused(): boolean {
   return lifecycle() === "active";
 }
 
-const document = Object.assign(documentEvents, {
+const document = Object.assign(Object.defineProperties(documentEvents, {
+  visibilityState: { get: () => (untracked(hidden) ? "hidden" : "visible"), enumerable: true },
+  hidden: { get: () => untracked(hidden), enumerable: true },
+  defaultView: { get: () => globalThis, enumerable: true },
+}), {
   nodeType: 9,
-  get visibilityState() { return untracked(hidden) ? "hidden" : "visible"; },
-  get hidden() { return untracked(hidden); },
   hasFocus: () => untracked(focused),
   activeElement: null,
   documentElement: elementStub("html"),
@@ -279,7 +306,6 @@ const document = Object.assign(documentEvents, {
   head: elementStub("head"),
   title: "",
   referrer: "",
-  get defaultView() { return globalThis; },
   createElement: (tag: string) => noDom(`document.createElement("${tag}")`),
   createElementNS: () => noDom("document.createElementNS"),
   createTextNode: () => noDom("document.createTextNode"),
