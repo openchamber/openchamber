@@ -160,49 +160,12 @@
       "proof": "tools/hot-idle/proofs/live.prove.ts"
     },
     {
-      "from": "src/state/i18n-bridge.ts",
-      "hot": "sync/optimistic.ts",
-      "chain": [
-        "lib/i18n/store.ts",
-        "lib/runtime-switch.ts",
-        "lib/relay/runtime-tunnel.ts",
-        "lib/relay/tunnel-client.ts",
-        "lib/platform.ts",
-        "lib/desktop.ts",
-        "lib/settings/registry.ts",
-        "stores/messageQueueStore.ts",
-        "lib/messages/contextParts.ts",
-        "lib/leadReturn.ts",
-        "components/chat/lib/runningStep.ts",
-        "components/chat/lib/timelineRoles.ts",
-        "sync/optimistic.ts"
-      ],
-      "reason": "writes NSH locale and dictionary into useI18nStore once per language change; the store module graph reaches the sync layer through runtime-switch consumers, no session event goes through it",
-      "proof": "tools/hot-idle/proofs/live.prove.ts"
-    },
-    {
-      "from": "src/state/runtime-apis-bridge.ts",
-      "hot": "sync/optimistic.ts",
-      "chain": [
-        "lib/api/types.ts",
-        "lib/settings/registry.ts",
-        "stores/messageQueueStore.ts",
-        "lib/messages/contextParts.ts",
-        "lib/leadReturn.ts",
-        "components/chat/lib/runningStep.ts",
-        "components/chat/lib/timelineRoles.ts",
-        "sync/optimistic.ts"
-      ],
-      "reason": "builds RuntimeAPIs once at startup; RuntimeAPIContext and the API types reach the sync layer by import only, calls happen on user actions",
-      "proof": "tools/hot-idle/proofs/live.prove.ts"
-    },
-    {
       "from": "src/state/settings-bridge.ts",
       "hot": "sync/eviction.ts",
       "chain": [
         "stores/useProjectsStore.ts",
         "sync/session-ui-store.ts",
-        "sync/sync-refs.ts",
+        "sync/sync-context.tsx",
         "sync/child-store.ts",
         "sync/eviction.ts"
       ],
@@ -328,8 +291,11 @@
       "from": "src/state/sync-bridge.ts",
       "hot": "sync/session-event-freshness.ts",
       "chain": [
-        "sync/session-message-loader.ts",
-        "sync/materialization.ts",
+        "lib/opencode/client.ts",
+        "lib/spaces/spaces-store.ts",
+        "lib/spaces/space-drafts.ts",
+        "sync/session-ui-store.ts",
+        "sync/sync-context.tsx",
         "sync/event-reducer.ts",
         "sync/session-event-freshness.ts"
       ],
