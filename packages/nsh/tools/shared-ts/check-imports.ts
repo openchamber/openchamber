@@ -22,6 +22,17 @@ const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']([^"']+)["']/g;
 const hostProofImports = new Map<string, readonly string[]>([
   ["src/state/safe-storage.ts", ["@ui/stores/utils/safeStorage"]],
   ["tests/host/adapters.test.tsx", ["@/lib/buildEnv"]],
+  ["tests/hooks/pilot/branch-diff-scope.test.tsx", ["@/components/views/branchDiffScope.test"]],
+  ["tests/hooks/pilot/use-existing-repository-summary.test.tsx", ["@/components/session/useExistingRepositorySummary.test"]],
+  ["tests/hooks/pilot/use-git-operation-recovery.test.tsx", ["@/components/views/git/useGitOperationRecovery.test"]],
+  ["tests/hooks/pilot/use-provider-logo.test.tsx", ["@/hooks/useProviderLogo.test"]],
+  ["tests/hooks/use-hook-app.tsx", [
+    "@/components/session/sidebar/sessions/useSessionRowMenuState",
+    "@/components/session/useExistingRepositorySummary",
+    "@/lib/api/types",
+    "@/lib/runtime-switch",
+    "@/sync/lead-avatar-picks",
+  ]],
   ["tests/state/binding-app.tsx", [
     "@/components/session/sidebar/projects/useProjectSessionLists",
     "@/components/session/sidebar/sessions/sessionOwnership",
