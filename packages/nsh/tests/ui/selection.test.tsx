@@ -7,7 +7,7 @@ import { headless, openUnit } from "../helpers/open-unit";
 const selection = (app: App) => JSON.parse(app.storage()[SELECTION_KEY] ?? "null");
 
 test("a selection inside a message survives scrolling its row out of the list and back", async () => {
-  const app = await openUnit("selection", { width: 900, height: 500 });
+  const app = await openUnit("selection", { colorScheme: "light", width: 900, height: 500 });
   await app.drag("id:m2", { x: 240, y: 0 });
   const before = selection(app);
   expect(before?.text.length).toBeGreaterThan(5);
