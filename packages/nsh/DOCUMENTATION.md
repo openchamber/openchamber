@@ -11,7 +11,8 @@ It is not a Bun workspace and has no `package.json`, on purpose: `nsh` bundles, 
 | `nsh.json` | The app: name, window title, the NSH version (`"nsh": "=0.9.0"`), theme, the `openchamber-native` dependency |
 | `App.tsx`, `App.test.tsx` | The app's entry (one window titled OpenChamber) and its smoke test |
 | `src/ui/<unit>.tsx` | Ported units. `src/ui/<unit>.states.ts` lists a unit's fixture states, shared with the React fixture |
-| `ext/openchamber-native` | Our Rust crate (`#[native_module("openchamber-native")]`) |
+| `ext/openchamber-native` | Our Rust crate (`#[native_module("openchamber-native")]`); `src/sync` runs opencode-kit against an OpenChamber server ([DATA.md](DATA.md)) |
+| `src/session/` | The session screen: a project's sessions and the open session's transcript, from `Data` |
 | `theme/openchamber.theme.json` | The theme's tokens, light and dark, written by `reference/write-theme.mjs` |
 | `harness/` | The test harness app: `Harness.tsx` mounts the fixture `host.params.unit` names (`harness/fixtures/<unit>.tsx`); `probe.ts` records handler calls |
 | `tests/<group>/<unit>.test.tsx` | Behavior tests, headless. `tests/helpers/open-unit.ts` opens the harness on a unit |
@@ -20,7 +21,9 @@ It is not a Bun workspace and has no `package.json`, on purpose: `nsh` bundles, 
 | `tools/layout-dump` | Rust tool: the layout tree of a mounted fixture as JSON |
 | `tools/compare-layout.mjs` | Compares an NSH dump with the React dump, by test id |
 | `units/<unit>/` | Each unit's evidence: `react.{light,dark}.png` and `.layout.json`, `macos.{light,dark}.png`, `nsh.{light,dark}.layout.json` |
-| `scripts/` | `nsh` (the pinned CLI), `setup.sh`, `worktree.sh`, `snapshot.sh`, `layout-dump.sh` |
+| `scripts/` | `nsh` (the pinned CLI), `setup.sh`, `worktree.sh`, `snapshot.sh`, `layout-dump.sh`; `data-stand.mjs` and `data-proof.sh` for live data ([DATA.md](DATA.md)) |
+| `tests/quickjs/` | `packages/ui` modules run unchanged in QuickJS, against what Bun gives |
+| `.cargo/config.toml` | The `[patch]` opencode-kit's Rune dependencies need ([DATA.md](DATA.md)) |
 
 ## Setup and the pinned CLI
 
