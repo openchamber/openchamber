@@ -84,3 +84,6 @@ artifacts/
 # TypeScript build-mode caches: UI declarations for project references
 packages/ui/.tsbuild/
 *.tsbuildinfo
+
+# Throwaway app tools/hot-idle builds for one proof run
+packages/nsh-hot-idle/
