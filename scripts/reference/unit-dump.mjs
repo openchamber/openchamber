@@ -58,11 +58,19 @@ const HELPERS = String.raw`(() => {
     const root = document.getElementById("fixture");
     const origin = root.getBoundingClientRect();
     const box = (r) => ({ x: r.left - origin.left, y: r.top - origin.top, width: r.width, height: r.height });
+    const ownText = (el) => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let text = "";
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.parentElement?.closest("[data-testid]") === el) text += node.textContent;
+      }
+      return text;
+    };
     const textExtent = (el) => {
       const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
       let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (!node.textContent.trim()) continue;
+        if (!node.textContent.trim() || node.parentElement?.closest("[data-testid]") !== el) continue;
         const range = document.createRange();
         range.selectNodeContents(node);
         for (const rect of range.getClientRects()) {
@@ -77,7 +85,7 @@ const HELPERS = String.raw`(() => {
     };
     const nodes = [...root.querySelectorAll("[data-testid]")].map((el) => {
       const s = getComputedStyle(el);
-      const text = el.textContent ?? "";
+      const text = ownText(el);
       let effectiveOpacity = 1;
       for (let at = el; at; at = at === root ? null : at.parentElement) effectiveOpacity *= parseFloat(getComputedStyle(at).opacity);
       return {

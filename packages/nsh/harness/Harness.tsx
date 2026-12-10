@@ -4,6 +4,7 @@ import { ButtonFixture } from "./fixtures/button";
 import { PauseClockFixture } from "./fixtures/pause-clock";
 import { RadioFixture } from "./fixtures/radio";
 import { RowTooltipFixture } from "./fixtures/row-tooltip";
+import { ScrollableOverlayFixture } from "./fixtures/scrollable-overlay";
 import { SelectFixture } from "./fixtures/select";
 import { SkeletonFixture } from "./fixtures/skeleton";
 import { SpinnerFixture } from "./fixtures/spinner";
@@ -18,6 +19,7 @@ const fixtures = new Map([
   ["pause-clock", PauseClockFixture],
   ["radio", RadioFixture],
   ["row-tooltip", RowTooltipFixture],
+  ["scrollable-overlay", ScrollableOverlayFixture],
   ["select", SelectFixture],
   ["skeleton", SkeletonFixture],
   ["spinner", SpinnerFixture],

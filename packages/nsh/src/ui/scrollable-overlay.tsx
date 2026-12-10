@@ -1,0 +1,77 @@
+import { signal, View } from "nsh";
+import type { JSX, ScrollEvent, ScrollRef, ViewRef } from "nsh";
+import { Scrollbar } from "nsh/base";
+
+import { ScrollShadow } from "./scroll-shadow";
+import type { ScrollShadowVisibility } from "./scroll-shadow";
+
+const memory = new Map<string, number>();
+
+export type ScrollableOverlayProps = {
+  class?: string;
+  outerClass?: string;
+  contentClass?: string;
+  disableHorizontal?: boolean;
+  fillContainer?: boolean;
+  useScrollShadow?: boolean;
+  scrollShadowSize?: number;
+  scrollShadowSurfaceClass?: string;
+  hideTopScrollShadow?: boolean;
+  hideBottomScrollShadow?: boolean;
+  hideDelayMs?: number;
+  minThumbSize?: number;
+  verticalTrackStart?: number;
+  contentOffset?: number;
+  memoryKey?: string | null;
+  memoryReady?: boolean;
+  onScroll?: (event: ScrollEvent) => void;
+  onScrollShadowChange?: (state: ScrollShadowVisibility) => void;
+  ref?: (ref: ScrollRef) => void;
+  testID?: string;
+  frameTestID?: string;
+  children?: JSX.Element;
+};
+
+export function ScrollableOverlay(props: ScrollableOverlayProps) {
+  const scroller = signal<ViewRef | undefined>(undefined);
+  const remembered = () => (props.memoryKey && props.memoryReady !== false ? memory.get(props.memoryKey) : undefined);
+  return (
+    <View
+      testID={props.frameTestID}
+      class={`relative min-h-0 w-full flex-col overflow-hidden pr-[6px] ${props.outerClass ?? ""}`}
+    >
+      <ScrollShadow
+        testID={props.testID}
+        ref={(ref) => {
+          scroller.set(ref);
+          props.ref?.(ref);
+        }}
+        isEnabled={props.useScrollShadow === true}
+        size={props.scrollShadowSize}
+        surfaceClass={props.useScrollShadow ? props.scrollShadowSurfaceClass : undefined}
+        hideTopShadow={props.hideTopScrollShadow}
+        hideBottomShadow={props.hideBottomScrollShadow}
+        onVisibilityChange={props.onScrollShadowChange}
+        contentOffset={remembered() ?? props.contentOffset}
+        onScroll={(event) => {
+          if (props.memoryKey && props.memoryReady !== false) memory.set(props.memoryKey, event.offset.y);
+          props.onScroll?.(event);
+        }}
+        class={`${props.fillContainer === false ? "w-full" : "min-h-0 w-full flex-1"} ${props.class ?? ""}`}
+        frameClass={props.fillContainer === false ? "w-full" : "min-h-0 w-full flex-1"}
+        contentClass={props.contentClass}
+      >
+        {props.children}
+      </ScrollShadow>
+      <Scrollbar
+        scroll={scroller()}
+        mode="scrolling"
+        motion={{ idle: props.hideDelayMs ?? 1000, exit: 200 }}
+        minThumbLength={props.minThumbSize ?? 32}
+        class="absolute end-0 w-2.5 px-[3px] hover:px-[2px]"
+        style={{ top: props.verticalTrackStart ?? 8, bottom: 8 }}
+        thumbClass="w-full rounded-full bg-oc-scrollbar-thumb opacity-80 transition-colors hover:bg-oc-scrollbar-thumb-hover hover:opacity-100 active:bg-oc-scrollbar-thumb-hover active:opacity-100"
+      />
+    </View>
+  );
+}
