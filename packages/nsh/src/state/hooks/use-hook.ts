@@ -1,11 +1,17 @@
 import { cleanup, computed, effect, signal, untracked, type Accessor } from "nsh";
+import type { Context as ReactContext } from "react";
 
 import { memo } from "../bind";
 import { commit, Fiber, flushPassive, renderComponent, unmount, type Context, type Pass } from "./fiber";
 
 export type ProvidedContext = { push(): void; pop(): void };
 
-export function provide<T>(context: Context<T>, read: () => T): ProvidedContext {
+function isLayerContext<T>(context: ReactContext<T> | Context<T>): context is Context<T> {
+  return "provided" in context && Array.isArray(context.provided);
+}
+
+export function provide<T>(context: ReactContext<T> | Context<T>, read: () => T): ProvidedContext {
+  if (!isLayerContext(context)) throw new Error("This context was not made by the NSH hooks layer: check that nsh.json aliases react to src/state/hooks/react.ts");
   return {
     push: () => context.provided.push(read),
     pop: () => context.provided.pop(),
