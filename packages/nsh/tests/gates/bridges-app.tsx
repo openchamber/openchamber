@@ -28,7 +28,7 @@ function ran(name: string) {
 
 const DIRECTORY = "/work/app";
 
-const row = (id: string, title: string, busy = false): SessionRow => ({
+const row = (id: string, title: string, busy = false, archived: number | null = null): SessionRow => ({
   id,
   title,
   updated: 1_700_000_000_000,
@@ -39,7 +39,7 @@ const row = (id: string, title: string, busy = false): SessionRow => ({
   created: 1_699_000_000_000,
   idle: null,
   viewed: null,
-  archived: null,
+  archived,
   agent: "build",
   cost: 0,
 });
@@ -115,6 +115,8 @@ function Hosts() {
     ran("sync-session");
     return useSession("s2", DIRECTORY)?.title ?? "none";
   });
+  const archived = useHook(() => String(useSession("s2", DIRECTORY)?.time.archived ?? "none"));
+  const older = useHook(() => useSession("s0", DIRECTORY)?.title ?? "none");
   const tokens = useHook(() => String(useSession("s2", DIRECTORY)?.tokens.input ?? "none"));
   const zones = useHook(() => {
     ran("projects");
@@ -139,6 +141,8 @@ function Hosts() {
       <Show id="busy" read={busy} />
       <Show id="second" read={second} />
       <Show id="tokens" read={tokens} />
+      <Show id="archived" read={archived} />
+      <Show id="older" read={older} />
       <Show id="zones" read={() => String(zones())} />
     </View>
   );
@@ -155,6 +159,8 @@ mount(() => (
     <Button id="add-s3" onPress={() => replace([row("s1", "First"), row("s2", "Second"), row("s3", "Third")])} />
     <Button id="live-busy-s1" onPress={() => live.set({ items: [{ id: "s1", title: "First", updated: 1_700_000_000_000, busy: true, parentId: null, projectId: "project-app", directory: DIRECTORY, created: 1_699_000_000_000, idle: null, viewed: null, archived: null, agent: "build", cost: 0 }], loaded: true })} />
     <Button id="enrich-s2" onPress={() => runtime.childStores.getChild(DIRECTORY)?.setState((state) => ({ session: state.session.map((session) => (session.id === "s2" ? { ...session, tokens: { ...session.tokens, input: 42 } } : session)) }))} />
+    <Button id="archive-s2" onPress={() => replace([row("s1", "First"), row("s2", "Second", false, 1_700_000_500_000)])} />
+    <Button id="open-older" onPress={() => runtime.childStores.getChild(DIRECTORY)?.setState((state) => ({ session: [{ ...state.session[0], id: "s0", title: "Older" }, ...state.session] }))} />
     <Button id="reversed" onPress={() => replace([row("s2", "Second"), row("s1", "First")])} />
     <Button id="same" onPress={() => replace([row("s1", "First"), row("s2", "Second")])} />
     <Button id="settings-changed" onPress={() => { projectCount = 2; settingsRevision.update((value) => value + 1); }} />
