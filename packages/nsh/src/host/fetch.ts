@@ -1,5 +1,3 @@
-import { Routes } from "openchamber-native";
-
 const PARSE_BASE = "http://route.invalid";
 const NO_BODY_STATUS = new Set([101, 204, 205, 304]);
 
@@ -22,6 +20,7 @@ async function bridged(path: string, init: RequestInit | undefined): Promise<Res
   const bytes = method === "GET" || method === "HEAD" ? null : new Uint8Array(await request.arrayBuffer());
   const headers: Array<{ name: string; value: string }> = [];
   request.headers.forEach((value, name) => headers.push({ name, value }));
+  const { Routes } = await import("openchamber-native");
   const sent = Routes.request(method, `${target.pathname}${target.search}`, headers, bytes && bytes.byteLength > 0 ? bytes : null);
   const answer = await (signal
     ? Promise.race([sent, new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(aborted(signal)), { once: true }))])
