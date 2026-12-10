@@ -395,6 +395,7 @@
         20.0,
         20.0
       ],
+      "effectiveOpacity": 0.2199999988079071,
       "id": 70,
       "kind": "Image",
       "parent": 66,
@@ -409,6 +410,7 @@
         20.0,
         20.0
       ],
+      "effectiveOpacity": 0.25999999046325684,
       "id": 72,
       "kind": "Image",
       "parent": 66,
@@ -423,6 +425,7 @@
         20.0,
         20.0
       ],
+      "effectiveOpacity": 0.3199999928474426,
       "id": 74,
       "kind": "Image",
       "parent": 66,
@@ -437,6 +440,7 @@
         20.0,
         20.0
       ],
+      "effectiveOpacity": 0.4000000059604645,
       "id": 76,
       "kind": "Image",
       "parent": 66,
@@ -451,6 +455,7 @@
         20.0,
         20.0
       ],
+      "effectiveOpacity": 0.5199999809265137,
       "id": 78,
       "kind": "Image",
       "parent": 66,
@@ -465,6 +470,7 @@
         20.0,
         20.0
       ],
+      "effectiveOpacity": 0.6600000262260437,
       "id": 80,
       "kind": "Image",
       "parent": 66,
@@ -479,6 +485,7 @@
         20.0,
         20.0
       ],
+      "effectiveOpacity": 0.8199999928474426,
       "id": 82,
       "kind": "Image",
       "parent": 66,

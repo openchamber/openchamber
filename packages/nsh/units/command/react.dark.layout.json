@@ -900,7 +900,7 @@
       "textBounds": null,
       "font": {
         "size": 16,
-        "weight": 400,
+        "weight": 500,
         "lineHeight": 24,
         "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
       },

@@ -4,6 +4,27 @@ import { ColumnResizeHandle } from "@/components/ui/ColumnResizeHandle";
 
 import { resizeColumns } from "../../../src/ui/column-resize-handle.states";
 
+function RightToLeft() {
+  const [width, setWidth] = React.useState(120);
+  const row = React.useRef<HTMLTableRowElement>(null);
+  React.useLayoutEffect(() => {
+    const handle = row.current?.querySelector<HTMLElement>('[role="separator"]');
+    if (handle) handle.dataset.testid = "handle-rtl";
+  }, []);
+  return (
+    <table dir="rtl" style={{ borderCollapse: "separate", borderSpacing: 0, tableLayout: "fixed", marginTop: 16 }}>
+      <thead>
+        <tr ref={row}>
+          <th data-testid="cell-rtl" className="relative h-8 bg-muted px-2 text-start typography-ui-label font-medium" style={{ width }}>
+            <span className="block">الاسم</span>
+            <ColumnResizeHandle label="Resize" onResize={setWidth} onResizeEnd={setWidth} onReset={() => setWidth(120)} />
+          </th>
+        </tr>
+      </thead>
+    </table>
+  );
+}
+
 export function ColumnResizeHandleFixture() {
   const [widths, setWidths] = React.useState(() => resizeColumns.map((column) => column.width));
   const row = React.useRef<HTMLTableRowElement>(null);
@@ -38,6 +59,7 @@ export function ColumnResizeHandleFixture() {
           </tr>
         </thead>
       </table>
+      <RightToLeft />
     </div>
   );
 }

@@ -8,7 +8,7 @@ function RightToLeft() {
   const width = signal(120);
   return (
     <View class="flex-row" style={{ direction: "rtl" }}>
-      <View testID="cell-rtl" class="relative h-8 shrink-0 justify-center bg-muted px-2" style={{ width: width() }}>
+      <View testID="cell-rtl" class="relative h-8 shrink-0 justify-center bg-muted px-2 text-[13.5px] leading-[20px] font-medium" style={{ width: width() }}>
         <Text>الاسم</Text>
         <ColumnResizeHandle
           testID="handle-rtl"
@@ -56,9 +56,9 @@ export function ColumnResizeHandleFixture() {
             </View>
           ))}
         </View>
-      </View>
-      <View class="self-start p-4">
-        <RightToLeft />
+        <View class="mt-4 self-start">
+          <RightToLeft />
+        </View>
       </View>
     </View>
   );

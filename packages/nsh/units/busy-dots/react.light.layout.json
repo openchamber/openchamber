@@ -32,9 +32,9 @@
       "text": "Working ...",
       "textBounds": {
         "x": 16,
-        "y": 16,
+        "y": 18,
         "width": 66.921875,
-        "height": 20
+        "height": 16
       },
       "font": {
         "size": 13.5,
