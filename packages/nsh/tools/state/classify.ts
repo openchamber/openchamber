@@ -7,6 +7,8 @@ const ledgerPath = process.argv[2];
 const outPath = process.argv[3];
 if (!ledgerPath || !outPath) throw new Error("usage: bun tools/state/classify.ts <ledger.tsv> <out.tsv> [--layer]");
 const layer = process.argv.includes("--layer");
+const windowMapFlag = process.argv.indexOf("--window-map");
+const windowMapPath = windowMapFlag > 0 ? process.argv[windowMapFlag + 1] : undefined;
 
 const REACTIVE_FUNCTION_HOOKS = new Set(["useMemo", "useCallback", "useDebugValue"]);
 const EXTERNAL_STORE_HOOKS = new Set(["useSyncExternalStore"]);
@@ -40,6 +42,7 @@ type Facts = {
   domRefs: boolean;
   localDeps: string[];
   calledHooks: Set<string>;
+  contexts: Set<string>;
 };
 
 const isFile = (p: string) => {
@@ -83,7 +86,7 @@ function namedBindings(list: string | undefined): Array<{ imported: string; loca
 function facts(path: string): Facts {
   const text = readFileSync(path, "utf8");
   const js = transpilers[path.endsWith("x") ? "tsx" : "ts"].transformSync(text);
-  const result: Facts = { path, jsx: false, reactHooks: new Set(), reactOther: new Set(), zustand: new Set(), windowUse: false, domRefs: false, localDeps: [], calledHooks: new Set() };
+  const result: Facts = { path, jsx: false, reactHooks: new Set(), reactOther: new Set(), zustand: new Set(), windowUse: false, domRefs: false, localDeps: [], calledHooks: new Set(), contexts: new Set() };
   const reactNames = new Map<string, string>();
   const reactNamespaces = new Set<string>();
   const localHookImports = new Map<string, string>();
@@ -105,13 +108,23 @@ function facts(path: string): Facts {
     const local = resolveLocal(path, spec);
     if (!local) continue;
     result.localDeps.push(local);
-    for (const binding of bindings) if (/^use[A-Z]/.test(binding.local)) localHookImports.set(binding.local, local);
+    for (const binding of bindings) if (/^use[A-Z]/.test(binding.local)) localHookImports.set(binding.local, definingModule(local, binding.imported));
   }
-  for (const match of js.matchAll(/export\s+(?:\*|\{[^}]*\})\s+from\s*["']([^"']+)["']/g)) {
-    const local = resolveLocal(path, match[1]);
+  for (const match of js.matchAll(/export\s+(\*|\{([^}]*)\})\s+from\s*["']([^"']+)["']/g)) {
+    const local = resolveLocal(path, match[3]);
     if (!local) continue;
     result.localDeps.push(local);
-    result.calledHooks.add(local);
+    if (match[1] === "*") {
+      result.calledHooks.add(local);
+      continue;
+    }
+    for (const binding of namedBindings(match[2])) {
+      if (/^use[A-Z]/.test(binding.local)) {
+        const defining = definingModule(local, binding.imported);
+        result.localDeps.push(defining);
+        result.calledHooks.add(defining);
+      }
+    }
   }
   result.jsx = /\bjsxDEV\(|\bjsx\(|\bjsxs\(|\b_jsx\w*\(/.test(js);
   result.windowUse = /(?<![.\w$])(window|document)\b/.test(js.replace(/typeof\s+(window|document)/g, ""));
@@ -126,19 +139,65 @@ function facts(path: string): Facts {
   for (const namespace of reactNamespaces) {
     for (const match of js.matchAll(new RegExp(`(?<![.\\w$])${namespace}\\.([A-Za-z_$][\\w$]*)`, "g"))) classifyReact(match[1]);
   }
+  for (const match of js.matchAll(/\buseContext\(\s*([A-Za-z_$][\w$]*)/g)) result.contexts.add(match[1]);
   for (const [local, dep] of localHookImports) {
-    if (new RegExp(`(?<![.\\w$])${local.replace(/\$/g, "\\$")}\\s*\\(`).test(js)) result.calledHooks.add(dep);
+    if (new RegExp(`(?<![.\\w$])${local.replace(/\$/g, "\\$")}\\s*\\(`).test(js)) {
+      result.localDeps.push(dep);
+      result.calledHooks.add(dep);
+    }
   }
   return result;
 }
 
+// A barrel's named re-export is followed to the module that defines the name, so a hook imported through an index depends on its own module and not on every sibling the index also re-exports.
+const reexportMemo = new Map<string, Map<string, { from: string; name: string }>>();
+
+function reexportsOf(path: string): Map<string, { from: string; name: string }> {
+  let known = reexportMemo.get(path);
+  if (known) return known;
+  known = new Map();
+  for (const match of readFileSync(path, "utf8").matchAll(/export\s+(?:type\s+)?\{([^}]*)\}\s+from\s*["']([^"']+)["']/g)) {
+    const from = resolveLocal(path, match[2]);
+    if (from) for (const binding of namedBindings(match[1])) known.set(binding.local, { from, name: binding.imported });
+  }
+  reexportMemo.set(path, known);
+  return known;
+}
+
+function definingModule(path: string, name: string, seen = new Set<string>()): string {
+  if (seen.has(path)) return path;
+  seen.add(path);
+  const next = reexportsOf(path).get(name);
+  return next ? definingModule(next.from, next.name, seen) : path;
+}
+
 const DOM_TYPES = /\b(HTML\w*Element|SVG\w*Element|Element|Node|DOMRect|ResizeObserver|IntersectionObserver|MutationObserver)\b(?!\s*[:(])/;
 const DOM_CALLS = /\.current\??\.(scroll\w*|getBoundingClientRect|getClientRects|focus|blur|select|addEventListener|removeEventListener|querySelector\w*|style|offset\w+|client\w+|contains|closest|setPointerCapture|releasePointerCapture|parentElement|firstElementChild|children|dataset|classList|setAttribute|getAttribute|animate|matches)\b/;
+// Contexts packages/ui provides once, at the app's root (App.tsx, main.tsx, apps/*), with no usable default: a hook that reads one throws or reads nothing unless NSH provides it to every hook (useHook's provideToEveryHook). The bridge named is the NSH module that does.
+const APP_CONTEXTS = new Map<string, string | null>([
+  ["I18nContext", "src/state/i18n-bridge.ts"],
+  ["SyncContext", "src/state/sync-bridge.ts"],
+  ["SyncRuntimeContext", "src/state/sync-bridge.ts"],
+  ["RuntimeAPIContext", null],
+  ["ThemeSystemContext", null],
+]);
 const LAYER_UNSUPPORTED = new Set(["lazy", "Suspense", "use", "createPortal", "flushSync", "useOptimistic", "useActionState"]);
 
 type Verdict = "covered" | "judgement" | "hand";
 
 type Judged = { verdict: Verdict; why: string };
+
+// The host adapters session's per-reference map of the modules that read window or document: guarded or typeof-only reads run as in Bun (covered), DOM reads are hand work, and the rest wait for a named host seam.
+const windowMap = new Map<string, Judged>();
+if (windowMapPath) {
+  const [mapHeader, ...mapRows] = readFileSync(windowMapPath, "utf8").trim().split("\n").map((line) => line.split("\t"));
+  const at = (name: string) => mapHeader.indexOf(name);
+  for (const row of mapRows) {
+    const layerVerdict = row[at("layer_verdict")];
+    const verdict: Verdict = layerVerdict.startsWith("judgement") ? "judgement" : layerVerdict === "hand" ? "hand" : "covered";
+    windowMap.set(row[at("source_path")], { verdict, why: `window/document: ${row[at("class")]}` });
+  }
+}
 
 const ledger = readFileSync(ledgerPath, "utf8").trim().split("\n");
 const header = ledger[0].split("\t");
@@ -163,7 +222,13 @@ function layerVerdict(f: Facts): Judged {
   if (f.jsx) return { verdict: "hand", why: "renders: JSX" };
   if (unsupported.length > 0) return { verdict: "hand", why: `layer does not do: ${unsupported.join(" ")}` };
   if (f.domRefs) return { verdict: "hand", why: "reads DOM elements (refs, observers, element types)" };
-  if (f.windowUse) return { verdict: "judgement", why: "browser globals (window, document): needs a host adapter" };
+  const unprovided = [...f.contexts].filter((name) => APP_CONTEXTS.has(name) && APP_CONTEXTS.get(name) === null);
+  if (unprovided.length > 0) return { verdict: "judgement", why: `reads ${unprovided.join(" ")}, an app-level context NSH does not provide yet` };
+  if (f.windowUse) {
+    const mapped = windowMap.get(relative(repo, f.path));
+    if (!mapped) return { verdict: "judgement", why: "browser globals (window, document): needs a host adapter" };
+    if (mapped.verdict !== "covered") return mapped;
+  }
   const hooks = [...f.reactHooks];
   return { verdict: "covered", why: hooks.length > 0 ? `hooks layer: ${hooks.join(" ")}` : f.zustand.size > 0 ? `zustand ${[...f.zustand].join(" ")}` : "no React or store binding of its own" };
 }
