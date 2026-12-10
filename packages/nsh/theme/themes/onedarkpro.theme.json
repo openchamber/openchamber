@@ -245,7 +245,10 @@
       "select-trigger": "#f5f6f8ff",
       "composer-placeholder": "#61677099",
       "field-bg": "#ebeceeff",
-      "field-bg-hover": "#e2e3e5ff"
+      "field-bg-hover": "#e2e3e5ff",
+      "dropdown-trigger-bg": "#f5f6f8ff",
+      "dropdown-trigger-bg-hover": "#ebeceeff",
+      "dropdown-trigger-bg-open": "#e2e3e5ff"
     },
     "dark": {
       "accent": "#272c37ff",
@@ -492,7 +495,10 @@
       "select-trigger": "#272b33ff",
       "composer-placeholder": "#8e98a299",
       "field-bg": "#22262eff",
-      "field-bg-hover": "#34373fff"
+      "field-bg-hover": "#34373fff",
+      "dropdown-trigger-bg": "#2a2d35ff",
+      "dropdown-trigger-bg-hover": "#34373fff",
+      "dropdown-trigger-bg-open": "#3d4148ff"
     }
   }
 }

@@ -4,6 +4,7 @@ import icon_ai_agent from "./ai-agent.svg";
 import icon_apps_2_add from "./apps-2-add.svg";
 import icon_archive from "./archive.svg";
 import icon_arrow_down_s from "./arrow-down-s.svg";
+import icon_arrow_right_s from "./arrow-right-s.svg";
 import icon_arrow_up from "./arrow-up.svg";
 import icon_bar_chart from "./bar-chart.svg";
 import icon_bar_chart_2 from "./bar-chart-2.svg";
@@ -15,10 +16,12 @@ import icon_calendar_schedule from "./calendar-schedule.svg";
 import icon_chat_4 from "./chat-4.svg";
 import icon_chat_ai_3 from "./chat-ai-3.svg";
 import icon_chat_history from "./chat-history.svg";
+import icon_check from "./check.svg";
 import icon_close from "./close.svg";
 import icon_cloud from "./cloud.svg";
 import icon_command from "./command.svg";
 import icon_database_2 from "./database-2.svg";
+import icon_delete_bin from "./delete-bin.svg";
 import icon_donut_chart from "./donut-chart.svg";
 import icon_edit_box from "./edit-box.svg";
 import icon_external_link from "./external-link.svg";
@@ -64,6 +67,7 @@ export const icons = {
   "apps-2-add": icon_apps_2_add,
   "archive": icon_archive,
   "arrow-down-s": icon_arrow_down_s,
+  "arrow-right-s": icon_arrow_right_s,
   "arrow-up": icon_arrow_up,
   "bar-chart": icon_bar_chart,
   "bar-chart-2": icon_bar_chart_2,
@@ -75,10 +79,12 @@ export const icons = {
   "chat-4": icon_chat_4,
   "chat-ai-3": icon_chat_ai_3,
   "chat-history": icon_chat_history,
+  "check": icon_check,
   "close": icon_close,
   "cloud": icon_cloud,
   "command": icon_command,
   "database-2": icon_database_2,
+  "delete-bin": icon_delete_bin,
   "donut-chart": icon_donut_chart,
   "edit-box": icon_edit_box,
   "external-link": icon_external_link,
