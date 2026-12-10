@@ -133,8 +133,17 @@ export function act<T>(callback: () => T | PromiseLike<T>): PromiseLike<T> {
   return Promise.resolve(result);
 }
 
+let syncDepth = 0;
+
+export const inFlushSync = (): boolean => syncDepth > 0;
+
 export function flushSync<T>(run: () => T): T {
-  const value = actScope(run);
-  flushWork();
-  return value;
+  syncDepth++;
+  try {
+    const value = actScope(run);
+    flushWork();
+    return value;
+  } finally {
+    syncDepth--;
+  }
 }
