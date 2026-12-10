@@ -49,6 +49,7 @@ export type ComposerProps = {
   files?: readonly string[];
   commands?: readonly CommandEntry[];
   enterToSend?: boolean;
+  sendDisabled?: boolean;
   autoFocus?: boolean;
   initialText?: string;
   dictation?: Dictation;
@@ -156,7 +157,7 @@ export function Composer(props: ComposerProps) {
   };
   const open = () => focused() && suggestions().length > 0;
   const cited = () => citationsIn(draft(), pool());
-  const canSend = () => draft().trim().length > 0 || cited().length > 0;
+  const canSend = () => !props.sendDisabled && (draft().trim().length > 0 || cited().length > 0);
   const editorHeight = () =>
     Math.min(Math.max(textHeight(), COMPOSER_LINE_HEIGHT), COMPOSER_LINE_HEIGHT * COMPOSER_MAX_LINES);
 

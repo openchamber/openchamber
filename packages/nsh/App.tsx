@@ -1,11 +1,19 @@
-import { mount, Text, View } from "nsh";
+import { host, mount, Storage, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { Data, Native } from "openchamber-native";
+import { Data, Native, Perf } from "openchamber-native";
 
+import { ChatScreen } from "./src/chat/ChatScreen";
 import { direction, initializeLocale } from "./src/lib/i18n";
+import { SELECTION_KEY } from "./src/perf/selection-probe";
 import { DataScreen } from "./src/session/session-screen";
+import { fixtureSource } from "./src/sources/transcript-source";
 
-Data.connect();
+const fixtures = host.params.fixtures ? String(host.params.fixtures) : undefined;
+const perf = Perf.flags();
+const replay = fixtures !== undefined || perf.marks || perf.scrollLog || perf.autoSendMs != null;
+const onSelection = host.params.selectionProbe ? (text: string) => void Storage.setItem(SELECTION_KEY, text) : undefined;
+
+if (!replay) Data.connect();
 void initializeLocale();
 
 function Shell() {
@@ -22,6 +30,10 @@ function Shell() {
 
 mount(() => (
   <Window id="main" title="OpenChamber">
-    {Shell}
+    {() => replay ? (
+      <View style={{ direction: direction() }} class="flex-1">
+        <ChatScreen source={fixtureSource({ dir: fixtures })} onSelection={onSelection} />
+      </View>
+    ) : <Shell />}
   </Window>
 ));

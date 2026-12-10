@@ -1,0 +1,653 @@
+//! The transcript store: one session's messages and parts, kept in Rust.
+//!
+//! Text bodies never cross into TSX. Each text, reasoning and tool part has
+//! a signal of its own that the part's view binds to, so a streamed delta
+//! reaches exactly the one `TextView` that shows it without a JS turn. TSX
+//! gets the structure only (`MessageShell`, `PartShell`): which messages and
+//! parts exist and where each tool call is, posted as changes when it moves.
+
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    rc::Rc,
+};
+
+use nsh_core::prelude::*;
+
+use super::{
+    model::{Event, Message, Part, PartKind, Role, ToolStatus},
+    source::{Following, SessionInfo, TranscriptSource},
+};
+
+/// A part's live values, which its view binds to.
+#[derive(Clone, Copy)]
+pub struct PartSignals {
+    /// Text and reasoning: the text; a tool: its output.
+    pub text: Signal<SharedString>,
+    /// The text is still arriving.
+    pub live: Signal<bool>,
+    /// Bumped when anything else about the part changes (a tool's status,
+    /// its change).
+    pub revision: Signal<u32>,
+}
+
+struct Entry {
+    part: Part,
+    /// Made when a view first binds to the part; until then a change only
+    /// updates the record.
+    signals: Option<PartSignals>,
+}
+
+/// A message as TSX sees it: everything but its parts' bodies.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct MessageShell {
+    /// The message's id.
+    pub id: SharedString,
+    /// `"user"`, `"assistant"` or `"other"`.
+    pub role: SharedString,
+    /// When it was created (ms since the epoch).
+    pub created: f64,
+    /// When the assistant finished it.
+    pub completed: Option<f64>,
+    /// The model that wrote it.
+    pub model_id: Option<SharedString>,
+    /// The agent that wrote it.
+    pub agent: Option<SharedString>,
+    /// Why the assistant stopped.
+    pub finish: Option<SharedString>,
+    /// The error it ended with.
+    pub error: Option<SharedString>,
+    /// Its parts, in order.
+    pub parts: Vec<PartShell>,
+}
+
+/// A part as TSX sees it: no text, only what decides its row.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct PartShell {
+    /// The part's id.
+    pub id: SharedString,
+    /// The message it belongs to.
+    pub message_id: SharedString,
+    /// `"text"`, `"reasoning"`, `"tool"`, `"file"` or `"agent"`.
+    pub kind: SharedString,
+    /// A tool's name.
+    pub tool: Option<SharedString>,
+    /// A tool's status: `"pending"`, `"running"`, `"completed"` or `"error"`.
+    pub status: Option<SharedString>,
+    /// What a tool acts on (a path, a pattern, a command); a file's or an
+    /// agent's name.
+    pub target: Option<SharedString>,
+    /// Lines a tool's change added.
+    pub additions: u32,
+    /// Lines a tool's change removed.
+    pub deletions: u32,
+    /// The tool changed a file and has a diff to show.
+    pub has_diff: bool,
+    /// The part's text length in characters (its output, for a tool).
+    pub chars: u32,
+    /// The start of a reasoning or user text part, on one line, for a
+    /// collapsed row (at most 160 characters).
+    pub preview: Option<SharedString>,
+    /// The text is still arriving.
+    pub live: bool,
+    /// When it started (ms since the epoch).
+    pub started: Option<f64>,
+    /// When it ended.
+    pub ended: Option<f64>,
+}
+
+/// A change TSX hears about: a message or part that appeared or moved,
+/// or the session starting or stopping work.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct TranscriptChange {
+    /// `"message"`, `"part"`, `"removed"` or `"busy"`.
+    pub kind: SharedString,
+    /// The message, for `"message"` (with its parts) and `"removed"` (its id).
+    pub message: Option<MessageShell>,
+    /// The part, for `"part"`.
+    pub part: Option<PartShell>,
+    /// Whether the session works, for `"busy"`.
+    pub busy: Option<bool>,
+}
+
+/// The session a transcript shows, as TSX sees it.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct SessionShell {
+    /// The session's id.
+    pub id: SharedString,
+    /// Its title.
+    pub title: SharedString,
+    /// Its directory.
+    pub directory: SharedString,
+    /// How many messages it holds.
+    pub messages: u32,
+    /// How many parts they hold.
+    pub parts: u32,
+}
+
+#[derive(Default)]
+pub struct Store {
+    session: Option<SessionInfo>,
+    messages: Vec<Message>,
+    index: HashMap<String, usize>,
+    parts: HashMap<String, Entry>,
+    owner: Option<Owner>,
+    busy: bool,
+    listeners: Vec<(u32, Callback<Vec<TranscriptChange>>)>,
+    next_listener: u32,
+    following: Option<Following>,
+    /// Signal writes held until the store is released: a write notifies at
+    /// once, and a binding it wakes may read the store.
+    writes: Vec<Box<dyn FnOnce()>>,
+}
+
+thread_local! {
+    static STORE: Rc<RefCell<Store>> = Rc::new(RefCell::new(Store::default()));
+}
+
+/// The app's transcript store.
+pub fn store() -> Rc<RefCell<Store>> {
+    STORE.with(Rc::clone)
+}
+
+/// The live values of `part_id`, once the store has the part: made the
+/// first time a view asks (views run with the reactive graph entered).
+pub fn part_signals(part_id: &str) -> Option<PartSignals> {
+    STORE.with(|store| {
+        let mut store = store.borrow_mut();
+        let owner = store.owner();
+        let entry = store.parts.get_mut(part_id)?;
+        if entry.signals.is_none() {
+            let part = &entry.part;
+            entry.signals = Some(owner.run(|| PartSignals {
+                text: signal(SharedString::from(part.text.clone())),
+                live: signal(part.live),
+                revision: signal(0_u32),
+            }));
+        }
+        entry.signals
+    })
+}
+
+/// A part's record, once the store has it.
+pub fn part(part_id: &str) -> Option<Part> {
+    STORE.with(|store| store.borrow().parts.get(part_id).map(|entry| entry.part.clone()))
+}
+
+fn shell_of_part(part: &Part, user: bool) -> PartShell {
+    let tool = part.tool.as_ref();
+    let (additions, deletions) = tool.map(|tool| tool.line_counts()).unwrap_or((0, 0));
+    PartShell {
+        id: part.id.clone().into(),
+        message_id: part.message_id.clone().into(),
+        kind: part.kind.name().into(),
+        tool: tool.map(|tool| tool.name.clone().into()),
+        status: tool.map(|tool| tool.status.name().into()),
+        target: tool.and_then(|tool| tool.target()).or_else(|| part.name.clone()).map(Into::into),
+        additions,
+        deletions,
+        has_diff: tool.is_some_and(|tool| tool.patch().is_some()),
+        chars: part.text.chars().count() as u32,
+        preview: (part.kind == PartKind::Reasoning || user).then(|| preview(&part.text)),
+        live: part.live,
+        started: part.started,
+        ended: part.ended,
+    }
+}
+
+/// `text` on one line, cut at 160 characters.
+fn preview(text: &str) -> SharedString {
+    let line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut cut: String = line.chars().take(160).collect();
+    if cut.len() < line.len() {
+        cut.push('…');
+    }
+    cut.into()
+}
+
+impl Store {
+    fn shell_of_message(&self, message: &Message) -> MessageShell {
+        MessageShell {
+            id: message.id.clone().into(),
+            role: message.role.name().into(),
+            created: message.created,
+            completed: message.completed,
+            model_id: message.model_id.clone().map(Into::into),
+            agent: message.agent.clone().map(Into::into),
+            finish: message.finish.clone().map(Into::into),
+            error: message.error.clone().map(Into::into),
+            parts: message
+                .parts
+                .iter()
+                .filter_map(|id| self.parts.get(id))
+                .map(|entry| shell_of_part(&entry.part, message.role == Role::User))
+                .collect(),
+        }
+    }
+
+    /// The session, if one is open.
+    pub fn session(&self) -> Option<SessionShell> {
+        let session = self.session.as_ref()?;
+        Some(SessionShell {
+            id: session.id.clone().into(),
+            title: session.title.clone().into(),
+            directory: session.directory.clone().into(),
+            messages: self.messages.len() as u32,
+            parts: self.parts.len() as u32,
+        })
+    }
+
+    /// Every message, in order.
+    pub fn messages(&self) -> Vec<MessageShell> {
+        self.messages.iter().map(|message| self.shell_of_message(message)).collect()
+    }
+
+    pub fn busy(&self) -> bool {
+        self.busy
+    }
+
+    fn insert_part(&mut self, part: Part) -> bool {
+        if let Some(entry) = self.parts.get_mut(&part.id) {
+            let structural = shell_of_part(&entry.part, false) != shell_of_part(&part, false);
+            let text_changed = entry.part.text != part.text;
+            let live_changed = entry.part.live != part.live;
+            entry.part = part;
+            let Some(signals) = entry.signals else {
+                return structural;
+            };
+            if text_changed {
+                let text = SharedString::from(entry.part.text.clone());
+                self.writes.push(Box::new(move || signals.text.set(text)));
+            }
+            if live_changed {
+                let live = entry.part.live;
+                self.writes.push(Box::new(move || signals.live.set(live)));
+            }
+            if structural {
+                self.writes.push(Box::new(move || signals.revision.update(|n| *n += 1)));
+            }
+            return structural;
+        }
+        if let Some(&at) = self.index.get(&part.message_id) {
+            let message = &mut self.messages[at];
+            if !message.parts.contains(&part.id) {
+                message.parts.push(part.id.clone());
+            }
+        }
+        self.parts.insert(part.id.clone(), Entry { part, signals: None });
+        true
+    }
+
+    fn upsert_message(&mut self, mut message: Message) -> bool {
+        if let Some(&at) = self.index.get(&message.id) {
+            message.parts = std::mem::take(&mut self.messages[at].parts);
+            let changed = self.messages[at] != message;
+            self.messages[at] = message;
+            return changed;
+        }
+        let mut orphans: Vec<String> = self
+            .parts
+            .values()
+            .filter(|entry| entry.part.message_id == message.id && !message.parts.contains(&entry.part.id))
+            .map(|entry| entry.part.id.clone())
+            .collect();
+        orphans.sort();
+        message.parts.extend(orphans);
+        self.index.insert(message.id.clone(), self.messages.len());
+        self.messages.push(message);
+        true
+    }
+
+    /// Replaces everything with `source`'s history.
+    pub fn open(&mut self, source: &dyn TranscriptSource) -> Result<(), String> {
+        let snapshot = source.load()?;
+        self.following = None;
+        // The old parts' signals stay with the owner until it is replaced
+        // where the graph is entered (`follow`, a view); only one session
+        // opens per window for now.
+        self.messages.clear();
+        self.index.clear();
+        self.parts.clear();
+        self.busy = false;
+        self.session = Some(snapshot.session);
+        for (message, parts) in snapshot.messages {
+            self.upsert_message(message);
+            for part in parts {
+                self.insert_part(part);
+            }
+        }
+        Ok(())
+    }
+
+    /// Applies `events` and tells the listeners what changed in structure.
+    pub fn apply(&mut self, events: Vec<Event>) {
+        let mut changes = Vec::new();
+        let mut touched_messages: Vec<String> = Vec::new();
+        for event in events {
+            match event {
+                Event::MessageUpdated(message) => {
+                    let id = message.id.clone();
+                    if self.upsert_message(message) && !touched_messages.contains(&id) {
+                        touched_messages.push(id);
+                    }
+                }
+                Event::MessagePatched { message_id, completed, finish, error } => {
+                    if let Some(&at) = self.index.get(&message_id) {
+                        let message = &mut self.messages[at];
+                        if completed.is_some() {
+                            message.completed = completed;
+                        }
+                        if finish.is_some() {
+                            message.finish = finish;
+                        }
+                        if error.is_some() {
+                            message.error = error;
+                        }
+                        if !touched_messages.contains(&message_id) {
+                            touched_messages.push(message_id);
+                        }
+                    }
+                }
+                Event::MessageRemoved(message_id) => {
+                    if let Some(at) = self.index.remove(&message_id) {
+                        let message = self.messages.remove(at);
+                        for id in &message.parts {
+                            self.parts.remove(id);
+                        }
+                        for (index, message) in self.messages.iter().enumerate().skip(at) {
+                            self.index.insert(message.id.clone(), index);
+                        }
+                        changes.push(TranscriptChange {
+                            kind: "removed".into(),
+                            message: Some(MessageShell { id: message_id.into(), ..Default::default() }),
+                            ..Default::default()
+                        });
+                    }
+                }
+                Event::PartUpdated(part) => {
+                    let id = part.id.clone();
+                    if self.insert_part(part) {
+                        self.queue_part(&mut changes, &id);
+                    }
+                }
+                Event::PartsReplaced { message_id, parts } => {
+                    if let Some(&at) = self.index.get(&message_id) {
+                        let kept: Vec<String> = parts.iter().map(|part| part.id.clone()).collect();
+                        for id in std::mem::take(&mut self.messages[at].parts) {
+                            if !kept.contains(&id) {
+                                self.parts.remove(&id);
+                            }
+                        }
+                        for part in parts {
+                            self.insert_part(part);
+                        }
+                        self.messages[at].parts = kept;
+                        if !touched_messages.contains(&message_id) {
+                            touched_messages.push(message_id);
+                        }
+                    }
+                }
+                Event::TextDelta { part_id, delta } => {
+                    if let Some(entry) = self.parts.get_mut(&part_id) {
+                        entry.part.text.push_str(&delta);
+                        let first = !entry.part.live;
+                        entry.part.live = true;
+                        let Some(signals) = entry.signals else { continue };
+                        let text = SharedString::from(entry.part.text.clone());
+                        self.writes.push(Box::new(move || {
+                            signals.text.set(text);
+                            if first {
+                                signals.live.set(true);
+                            }
+                        }));
+                    }
+                }
+                Event::ToolCalled { part_id, input, start } => {
+                    self.update_tool(&mut changes, &part_id, |part| {
+                        if let Some(tool) = part.tool.as_mut() {
+                            tool.status = ToolStatus::Running;
+                            tool.input = input;
+                        }
+                        part.started = Some(start);
+                    });
+                }
+                Event::ToolProgress { part_id, metadata } => {
+                    self.update_tool(&mut changes, &part_id, |part| {
+                        if let Some(tool) = part.tool.as_mut() {
+                            tool.metadata = metadata;
+                        }
+                    });
+                }
+                Event::ToolSettled { part_id, ok, output, metadata, end } => {
+                    self.update_tool(&mut changes, &part_id, |part| {
+                        if let Some(tool) = part.tool.as_mut() {
+                            tool.status = if ok { ToolStatus::Completed } else { ToolStatus::Error };
+                            if let Some(metadata) = metadata {
+                                tool.metadata = metadata;
+                            }
+                        }
+                        part.text = output;
+                        part.ended = Some(end);
+                    });
+                }
+                Event::Busy(busy) => {
+                    if self.busy != busy {
+                        self.busy = busy;
+                        if !busy {
+                            self.settle_live_parts(&mut changes);
+                        }
+                        changes.push(TranscriptChange { kind: "busy".into(), busy: Some(busy), ..Default::default() });
+                    }
+                }
+            }
+        }
+        let messages: Vec<TranscriptChange> = touched_messages
+            .iter()
+            .filter_map(|id| self.index.get(id))
+            .map(|&at| TranscriptChange { kind: "message".into(), message: Some(self.shell_of_message(&self.messages[at])), ..Default::default() })
+            .collect();
+        changes.splice(0..0, messages);
+        if changes.is_empty() {
+            return;
+        }
+        for (_, listener) in &self.listeners {
+            listener.post(changes.clone());
+        }
+    }
+
+    /// The owner of the store's signals and tasks, made with the graph
+    /// entered.
+    fn owner(&mut self) -> Owner {
+        *self.owner.get_or_insert_with(|| nsh_core::element::create_root(|| ()).0)
+    }
+
+    fn is_user(&self, message_id: &str) -> bool {
+        self.index.get(message_id).is_some_and(|&at| self.messages[at].role == Role::User)
+    }
+
+    fn queue_part(&self, changes: &mut Vec<TranscriptChange>, id: &str) {
+        if let Some(entry) = self.parts.get(id) {
+            let shell = shell_of_part(&entry.part, self.is_user(&entry.part.message_id));
+            changes.retain(|change| change.part.as_ref().is_none_or(|part| part.id != shell.id));
+            changes.push(TranscriptChange { kind: "part".into(), part: Some(shell), ..Default::default() });
+        }
+    }
+
+    fn update_tool(&mut self, changes: &mut Vec<TranscriptChange>, part_id: &str, change: impl FnOnce(&mut Part)) {
+        let Some(mut part) = self.parts.get(part_id).map(|entry| entry.part.clone()) else { return };
+        change(&mut part);
+        if self.insert_part(part) {
+            self.queue_part(changes, part_id);
+        }
+    }
+
+    /// Once the session stops, nothing is still arriving.
+    fn settle_live_parts(&mut self, changes: &mut Vec<TranscriptChange>) {
+        let live: Vec<String> = self
+            .parts
+            .values()
+            .filter(|entry| entry.part.live)
+            .map(|entry| entry.part.id.clone())
+            .collect();
+        for id in live {
+            if let Some(entry) = self.parts.get_mut(&id) {
+                entry.part.live = false;
+                if let Some(signals) = entry.signals {
+                    self.writes.push(Box::new(move || signals.live.set(false)));
+                }
+            }
+            self.queue_part(changes, &id);
+        }
+    }
+
+    /// The signal writes `apply` held back.
+    fn take_writes(&mut self) -> Vec<Box<dyn FnOnce()>> {
+        std::mem::take(&mut self.writes)
+    }
+
+    /// Starts following `source`'s changes; the previous one stops.
+    pub fn follow(&mut self, source: &dyn TranscriptSource) {
+        self.following = None;
+        let sink: Rc<dyn Fn(Vec<Event>)> = Rc::new(apply);
+        let owner = self.owner();
+        self.following = Some(owner.run(|| source.follow(sink)));
+    }
+
+    pub fn stop_following(&mut self) {
+        self.following = None;
+    }
+
+    pub fn listen(&mut self, listener: Callback<Vec<TranscriptChange>>) -> u32 {
+        self.next_listener += 1;
+        self.listeners.push((self.next_listener, listener));
+        self.next_listener
+    }
+
+    pub fn unlisten(&mut self, id: u32) {
+        self.listeners.retain(|(listener, _)| *listener != id);
+    }
+}
+
+/// Applies `events` to the app's store, then writes the signals they
+/// changed in one batch, with the store released.
+pub fn apply(events: Vec<Event>) {
+    let writes = {
+        let store = store();
+        let mut store = store.borrow_mut();
+        store.apply(events);
+        store.take_writes()
+    };
+    batch(|| {
+        for write in writes {
+            write();
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transcript::source::{Snapshot, snapshot_from_json};
+    use serde_json::json;
+
+    struct Fixed(Snapshot);
+
+    impl TranscriptSource for Fixed {
+        fn load(&self) -> Result<Snapshot, String> {
+            Ok(self.0.clone())
+        }
+        fn follow(&self, _sink: Rc<dyn Fn(Vec<Event>)>) -> Following {
+            Following::idle()
+        }
+    }
+
+    fn history() -> Fixed {
+        Fixed(
+            snapshot_from_json(&json!({
+                "session": { "id": "ses_1", "title": "t", "directory": "/p" },
+                "messages": [
+                    { "info": { "id": "msg_1", "role": "user", "time": { "created": 1 } },
+                      "parts": [{ "id": "prt_1", "messageID": "msg_1", "type": "text", "text": "Hi" }] },
+                    { "info": { "id": "msg_2", "role": "assistant", "time": { "created": 2 } },
+                      "parts": [{ "id": "prt_2", "messageID": "msg_2", "type": "text", "text": "", "time": { "start": 2 } }] }
+                ]
+            }))
+            .unwrap(),
+        )
+    }
+
+    #[test]
+    fn a_delta_changes_only_the_text_signal() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let mut store = Store::default();
+        store.open(&history()).unwrap();
+        let owner = store.owner();
+        let part = store.parts.get_mut("prt_2").unwrap();
+        part.signals = Some(owner.run(|| PartSignals { text: signal(SharedString::from("")), live: signal(false), revision: signal(0_u32) }));
+        let signals = part.signals.unwrap();
+        store.apply(vec![Event::TextDelta { part_id: "prt_2".into(), delta: "Hel".into() }]);
+        store.apply(vec![Event::TextDelta { part_id: "prt_2".into(), delta: "lo".into() }]);
+        for write in store.take_writes() {
+            write();
+        }
+        assert_eq!(signals.text.get_untracked().as_ref(), "Hello");
+        assert_eq!(signals.revision.get_untracked(), 0);
+        assert_eq!(store.messages()[1].parts[0].kind.as_ref(), "text");
+    }
+
+    fn text_part(id: &str, message: &str, text: &str) -> Part {
+        crate::transcript::model::part_from_json(&json!({ "id": id, "messageID": message, "type": "text", "text": text })).unwrap()
+    }
+
+    fn assistant(id: &str) -> Message {
+        crate::transcript::model::message_from_json(&json!({ "id": id, "role": "assistant", "time": { "created": 3 } })).unwrap()
+    }
+
+    #[test]
+    fn a_part_before_its_message_joins_it() {
+        let mut store = Store::default();
+        store.open(&history()).unwrap();
+        store.apply(vec![Event::PartUpdated(text_part("prt_9", "msg_9", "early")), Event::MessageUpdated(assistant("msg_9"))]);
+        assert_eq!(store.messages()[2].parts.len(), 1);
+    }
+
+    #[test]
+    fn replaced_parts_keep_their_signals() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let mut store = Store::default();
+        store.open(&history()).unwrap();
+        let owner = store.owner();
+        let part = store.parts.get_mut("prt_2").unwrap();
+        part.signals = Some(owner.run(|| PartSignals { text: signal(SharedString::from("")), live: signal(false), revision: signal(0_u32) }));
+        let signals = part.signals.unwrap();
+        store.apply(vec![Event::PartsReplaced { message_id: "msg_2".into(), parts: vec![text_part("prt_2", "msg_2", "NEW")] }]);
+        for write in store.take_writes() {
+            write();
+        }
+        assert_eq!(signals.text.get_untracked().as_ref(), "NEW");
+    }
+
+    #[test]
+    fn new_messages_are_reported_in_order() {
+        let mut store = Store::default();
+        store.open(&history()).unwrap();
+        let user = crate::transcript::model::message_from_json(&json!({ "id": "msg_7", "role": "user", "time": { "created": 7 } })).unwrap();
+        store.apply(vec![Event::MessageUpdated(user), Event::MessageUpdated(assistant("msg_8"))]);
+        let ids: Vec<String> = store.messages().iter().map(|m| m.id.to_string()).collect();
+        assert_eq!(&ids[2..], ["msg_7", "msg_8"]);
+    }
+
+    #[test]
+    fn idle_ends_live_text() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let mut store = Store::default();
+        store.open(&history()).unwrap();
+        store.apply(vec![Event::Busy(true), Event::TextDelta { part_id: "prt_2".into(), delta: "x".into() }]);
+        assert!(store.parts["prt_2"].part.live);
+        store.apply(vec![Event::Busy(false)]);
+        assert!(!store.parts["prt_2"].part.live);
+    }
+}
