@@ -21,6 +21,7 @@ import { DiffCountFixture } from "./diff-count";
 import { DropdownMenuFixture } from "./dropdown-menu";
 import { DropdownTriggerFixture } from "./dropdown-trigger";
 import { ErrorBoundaryDetailsFixture, ErrorBoundaryFixture } from "./error-boundary";
+import { ErrorResponseDetailsFixture } from "./error-response-details";
 import { FileSearchBusyFixture, FileSearchFixture, FileSearchResultsFixture } from "./file-content-search";
 import { fireworksFixtures } from "./fireworks";
 import { HelpDialogFixture } from "./help-dialog";
@@ -91,6 +92,7 @@ export const fixtures = new Map([
   ["dropdown-trigger", DropdownTriggerFixture],
   ["error-boundary", ErrorBoundaryFixture],
   ["error-boundary-details", ErrorBoundaryDetailsFixture],
+  ["error-response-details", ErrorResponseDetailsFixture],
   ["file-search", FileSearchFixture],
   ["file-search-busy", FileSearchBusyFixture],
   ["file-search-results", FileSearchResultsFixture],
