@@ -2523,6 +2523,12 @@
       ],
       "cases": 48
     },
+    "lib/locations/directoryKey.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/locations/directoryKey.cases.js"
+      ],
+      "cases": 2
+    },
     "lib/locations/localProjectRoots.ts": {
       "tests": [
         "lib/locations/localProjectRoots.test.ts"
@@ -3385,6 +3391,12 @@
         "lib/terminalInput.test.ts"
       ],
       "cases": 1
+    },
+    "lib/terminalSessionList.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/terminalSessionList.cases.js"
+      ],
+      "cases": 2
     },
     "lib/terminalShell.ts": {
       "tests": [

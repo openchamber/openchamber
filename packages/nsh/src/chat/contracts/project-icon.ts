@@ -1,7 +1,7 @@
 import { computed, effect, signal, type Accessor } from "nsh";
 import { Workspace } from "openchamber-native";
 import { isChatDirectoryForHome } from "@/lib/chatDirectories";
-import { nodeIdOfLocation } from "@/lib/locations/location";
+import { nodeIdOfLocation } from "@/lib/locations/directoryKey";
 import { machineProjectOfSession, nodeMarkOf, useNodesStore } from "@/lib/locations/nodes-store";
 import { matchSidebarHubProject } from "@/lib/locations/matchSidebarHubProject";
 import { normalizePath } from "@/lib/pathNormalization";

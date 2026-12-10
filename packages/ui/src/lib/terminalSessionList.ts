@@ -1,6 +1,7 @@
+import { normalizeTerminalDirectory as normalizeDirectory } from './pathNormalization';
 import { z } from 'zod';
 import type { TerminalServerSession } from './api/types';
-import { directoryKeyOn, locationOf } from './locations/location';
+import { directoryKeyOn, locationOf } from './locations/directoryKey';
 
 export const terminalModeSchema = z.enum(['interactive', 'command']);
 export const terminalSessionPurposeSchema = z.discriminatedUnion('type', [
@@ -26,3 +27,14 @@ export function parseTerminalSessionList(payload: unknown, cwd: string): Termina
     return session ? [{ ...session, cwd: directoryKeyOn(location, session.cwd) }] : [];
   });
 }
+
+export const groupTerminalSessionsByDirectory = (sessions: TerminalServerSession[]): Map<string, TerminalServerSession[]> => {
+  const groups = new Map<string, TerminalServerSession[]>();
+  for (const session of sessions) {
+    const directory = normalizeDirectory(session.cwd);
+    const group = groups.get(directory);
+    if (group) group.push(session);
+    else groups.set(directory, [session]);
+  }
+  return groups;
+};

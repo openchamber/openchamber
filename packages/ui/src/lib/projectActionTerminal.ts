@@ -247,13 +247,4 @@ export const reconcileTerminalSessionAuthority = (
 };
 
 
-export const groupTerminalSessionsByDirectory = (sessions: TerminalServerSession[]): Map<string, TerminalServerSession[]> => {
-  const groups = new Map<string, TerminalServerSession[]>();
-  for (const session of sessions) {
-    const directory = normalizeDirectory(session.cwd);
-    const group = groups.get(directory);
-    if (group) group.push(session);
-    else groups.set(directory, [session]);
-  }
-  return groups;
-};
+export { groupTerminalSessionsByDirectory } from './terminalSessionList';

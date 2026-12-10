@@ -3,8 +3,7 @@ import { isActiveProjectActionTab, useTerminalStore } from "@/stores/useTerminal
 import { select } from "../../state/bind";
 import { effect } from "nsh";
 import { Workspace } from "openchamber-native";
-import { parseTerminalSessionList } from "@/lib/terminalSessionList";
-import { groupTerminalSessionsByDirectory } from "@/lib/projectActionTerminal";
+import { groupTerminalSessionsByDirectory, parseTerminalSessionList } from "@/lib/terminalSessionList";
 
 const revision = await Workspace.terminalRevision();
 
