@@ -1,0 +1,128 @@
+[
+  {
+    "operation": "formatDuration",
+    "input": [
+      10000,
+      null,
+      10000
+    ],
+    "expected": "0s"
+  },
+  {
+    "operation": "formatDuration",
+    "input": [
+      10000,
+      null,
+      9999
+    ],
+    "expected": "0s"
+  },
+  {
+    "operation": "formatDuration",
+    "input": [
+      10000,
+      null,
+      13999
+    ],
+    "expected": "3s"
+  },
+  {
+    "operation": "formatDuration",
+    "input": [
+      10000,
+      null,
+      69999
+    ],
+    "expected": "59s"
+  },
+  {
+    "operation": "formatDuration",
+    "input": [
+      10000,
+      null,
+      70000
+    ],
+    "expected": "1m 0s"
+  },
+  {
+    "operation": "formatDuration",
+    "input": [
+      10000,
+      null,
+      71003
+    ],
+    "expected": "1m 1s"
+  },
+  {
+    "operation": "formatDuration",
+    "input": [
+      10000,
+      9999,
+      80000
+    ],
+    "expected": "0.1s"
+  },
+  {
+    "operation": "formatDuration",
+    "input": [
+      10000,
+      10000,
+      80000
+    ],
+    "expected": "0.1s"
+  },
+  {
+    "operation": "formatDuration",
+    "input": [
+      10000,
+      10049,
+      80000
+    ],
+    "expected": "0.1s"
+  },
+  {
+    "operation": "formatDuration",
+    "input": [
+      10000,
+      11234,
+      80000
+    ],
+    "expected": "1.2s"
+  },
+  {
+    "operation": "formatDuration",
+    "input": [
+      10000,
+      69999,
+      80000
+    ],
+    "expected": "60.0s"
+  },
+  {
+    "operation": "formatDuration",
+    "input": [
+      10000,
+      70000,
+      80000
+    ],
+    "expected": "1m 0s"
+  },
+  {
+    "operation": "formatDuration",
+    "input": [
+      10000,
+      3610000,
+      80000
+    ],
+    "expected": "1h"
+  },
+  {
+    "operation": "formatDuration",
+    "input": [
+      10000,
+      3730000,
+      80000
+    ],
+    "expected": "1h 2m"
+  }
+]
