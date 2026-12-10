@@ -1,8 +1,10 @@
-import { colorScheme, effect, inputModality, keyboardFrame, lifecycle, network, openUrl, pixelRatio, platform, reduceMotion, untracked, wakeCount, windowSize } from "nsh";
+import { colorScheme, effect, inputModality, keyboardFrame, lifecycle, network, pixelRatio, platform, reduceMotion, untracked, wakeCount, windowSize } from "nsh";
 import { Application, currentWindow, isAvailable as desktopAvailable } from "nsh/desktop";
 
-import { getRuntimeApiBaseUrl } from "../state/runtime-switch";
+import { getRuntimeApiBaseUrl, IN_APP_ORIGIN } from "../state/runtime-switch";
 import { Capacitor } from "./capacitor/core";
+import { type FocusedField, focusedField } from "./focus";
+import { openExternal } from "./open";
 
 export type HostListener = ((event: Event) => void) | { handleEvent(event: Event): void };
 
@@ -130,8 +132,6 @@ const firstEntry: HistoryEntry = { url: "/", state: null };
 
 const history = { entries: [firstEntry], index: 0 };
 
-const IN_APP_ORIGIN = "http://nsh.invalid";
-
 export function appOrigin(): string {
   try {
     return new URL(getRuntimeApiBaseUrl()).origin;
@@ -188,12 +188,12 @@ const hostLocation = {
   assign(url: string) {
     const target = new URL(url, currentUrl());
     if (sameApp(target)) navigateInApp(target.href, "push");
-    else void openUrl(target.href);
+    else openExternal(target.href);
   },
   replace(url: string) {
     const target = new URL(url, currentUrl());
     if (sameApp(target)) navigateInApp(target.href, "replace");
-    else void openUrl(target.href);
+    else openExternal(target.href);
   },
   reload,
   toString() { return currentUrl().href; },
@@ -279,9 +279,12 @@ function elementStub(tag: string) {
     },
     matches: () => false,
     contains: () => false,
-    appendChild: () => noDom(`${tag}.appendChild`),
-    removeChild: () => noDom(`${tag}.removeChild`),
-    append: () => noDom(`${tag}.append`),
+    textContent: "",
+    children: [],
+    appendChild: <Child>(child: Child) => child,
+    removeChild: <Child>(child: Child) => child,
+    append: () => undefined,
+    remove: () => undefined,
     querySelector: () => null,
     querySelectorAll: () => [],
     addEventListener: () => undefined,
@@ -293,26 +296,76 @@ function hidden(): boolean {
   return lifecycle() === "background";
 }
 
+function fieldElement(field: FocusedField) {
+  const tagName = field.kind === "textarea" ? "TEXTAREA" : "INPUT";
+  const element = {
+    nodeType: 1,
+    tagName,
+    nodeName: tagName,
+    localName: tagName.toLowerCase(),
+    isContentEditable: false,
+    blur: () => field.blur(),
+    focus: () => undefined,
+    type: field.kind === "input" ? "text" : "textarea",
+    parentElement: null,
+    parentNode: null,
+    closest: (_selector: string) => null,
+    matches: (_selector: string) => false,
+    contains: (other: { readonly nodeType: number } | null) => other === element,
+    getAttribute: (_name: string) => null,
+    hasAttribute: (_name: string) => false,
+    setSelectionRange: (_start: number, _end: number) => undefined,
+    get value() { return field.value; },
+    get selectionStart() { return field.selectionStart; },
+    set selectionStart(_start: number | null | undefined) {},
+    get selectionEnd() { return field.selectionEnd; },
+    set selectionEnd(_end: number | null | undefined) {},
+  };
+  return element;
+}
+
+type FieldElement = ReturnType<typeof fieldElement>;
+
+const elementOfFocusedField = new WeakMap<FocusedField, FieldElement>();
+
+function focusedFieldElement(): FieldElement | null {
+  const field = untracked(focusedField);
+  if (!field) return null;
+  const known = elementOfFocusedField.get(field);
+  if (known) return known;
+  const element = fieldElement(field);
+  elementOfFocusedField.set(field, element);
+  return element;
+}
+
+type DocumentState = {
+  readonly visibilityState: "hidden" | "visible";
+  readonly hidden: boolean;
+  readonly defaultView: typeof globalThis;
+  readonly activeElement: FieldElement | null;
+};
+
 function focused(): boolean {
   return lifecycle() === "active";
 }
 
+// SAFETY: the descriptors below add exactly DocumentState's getters to documentEvents.
 const hostDocument = Object.assign(Object.defineProperties(documentEvents, {
   visibilityState: { get: () => (untracked(hidden) ? "hidden" : "visible"), enumerable: true },
   hidden: { get: () => untracked(hidden), enumerable: true },
   defaultView: { get: () => globalThis, enumerable: true },
-}), {
+  activeElement: { get: focusedFieldElement, enumerable: true },
+}) as typeof documentEvents & DocumentState, {
   nodeType: 9,
   hasFocus: () => untracked(focused),
-  activeElement: null,
   documentElement: elementStub("html"),
   body: elementStub("body"),
   head: elementStub("head"),
   title: "",
   referrer: "",
-  createElement: (tag: string) => noDom(`document.createElement("${tag}")`),
-  createElementNS: () => noDom("document.createElementNS"),
-  createTextNode: () => noDom("document.createTextNode"),
+  createElement: (tag: string) => elementStub(tag),
+  createElementNS: (_namespace: string, tag: string) => elementStub(tag),
+  createTextNode: (text: string) => ({ nodeType: 3, textContent: text }),
   createRange: () => noDom("document.createRange"),
   createTreeWalker: () => noDom("document.createTreeWalker"),
   getElementById: () => null,
@@ -349,8 +402,7 @@ const windowProperties = {
   matchMedia: { value: matchMedia, writable: true },
   open: {
     value: (url?: string | URL) => {
-      if (url) void openUrl(String(new URL(String(url), currentUrl())));
-      return null;
+      return url ? openExternal(String(new URL(String(url), currentUrl()))) : null;
     },
     writable: true,
   },

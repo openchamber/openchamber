@@ -109,7 +109,7 @@ function segmentSentences(text: string): string[] {
     );
   }
   try {
-    return text.split(new RegExp('(?<=[.!?…])\\s+'));
+    return text.split(new RegExp('(?<=[.!?…])(?=\\s)'));
   } catch {
     return [text];
   }

@@ -5,8 +5,8 @@ import { RUNS_KEY } from "./bridges-keys";
 
 type Record = { runs: { [name: string]: number }; requests: string[] };
 
-const openApp = async () => {
-  const app = await open("./bridges-app.tsx", { platform: "macos", width: 1280, height: 2000, clock: {} });
+const openApp = async (modules?: NonNullable<Parameters<typeof open>[1]>["modules"]) => {
+  const app = await open("./bridges-app.tsx", { platform: "macos", width: 1280, height: 2000, clock: {}, modules });
   await app.clock?.runFor(300);
   return app;
 };
@@ -124,11 +124,60 @@ describe("packages/ui hooks behind the i18n, sync, projects and runtime API gate
   });
 
   test("a scoped session read goes through packages/ui's SessionMessageLoader and SDK as a same-origin request with the session's directory", async () => {
-    const app = await openApp();
+    const directories: string[] = [];
+    const app = await openApp({ "openchamber-native": {
+      "Routes.request": (method: string, path: string, headers: { name: string; value: string }[]) => {
+        if (method !== "GET" || !path.startsWith("/api/session/s1/message?")) {
+          return { status: 404, headers: [], body: [] };
+        }
+        directories.push(decodeURIComponent(headers.find(({ name }) => name === "x-opencode-directory")?.value ?? ""));
+        return {
+          status: 200,
+          headers: [{ name: "content-type", value: "application/json" }],
+          body: [...new TextEncoder().encode('{"data":[],"cursor":{}}')],
+        };
+      },
+    } });
     await app.press("id:load-s1");
     await app.waitUntil(() => (text(app, "message-read") ?? "") !== "");
-    const origin = text(app, "location-origin");
-    expect(JSON.parse(text(app, "message-read") ?? "{}")).toEqual({ origin, directory: "/work/app" });
+    expect(text(app, "message-read")).toBe("complete");
+    expect(directories).toEqual(["/work/app"]);
+  });
+
+  test("a switch between base paths on one origin cannot send either form of a request to the old native connection", async () => {
+    const requests: string[] = [];
+    const app = await openApp({ "openchamber-native": {
+      "Routes.connectedBase": () => "https://host.example/old/",
+      "Routes.request": (method: string, path: string) => {
+        requests.push(`${method} ${path}`);
+        return { status: 200, headers: [], body: [] };
+      },
+    } });
+    await app.press("id:probe-route");
+    await app.waitUntil(() => Boolean(text(app, "route-probe")));
+    expect(text(app, "route-probe")).toBe("rejected,rejected");
+    expect(requests).toEqual(["GET /api/route-probe"]);
+  });
+
+  test("an abort while preparing the body does not send it to the server", async () => {
+    const requests: string[] = [];
+    const app = await openApp({ "openchamber-native": {
+      "Routes.request": (_method: string, path: string) => {
+        requests.push(path);
+        return { status: 200, headers: [], body: [] };
+      },
+    } });
+    await app.press("id:probe-abort");
+    await app.waitUntil(() => Boolean(text(app, "route-probe")));
+    expect(text(app, "route-probe")).toBe("AbortError");
+    expect(requests).toEqual([]);
+  });
+
+  test("switching to a runtime with its own saved theme adopts that runtime's preferences", async () => {
+    const app = await openApp();
+    expect(text(app, "theme")).toBe("system:openchamber-light");
+    await step(app, "switch-runtime");
+    expect(text(app, "theme")).toBe("dark:openchamber-dark");
   });
 
   test("the same rows again rerun nothing", async () => {

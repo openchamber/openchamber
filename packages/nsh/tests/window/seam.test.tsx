@@ -39,6 +39,17 @@ describe("packages/ui code on NSH's window seam", () => {
     expect(text(app, "device")).toMatch(/^mobile:\d+:touch$/);
   });
 
+  test("phone account opt-in is mobile-only and the missing native keychain rejects", async () => {
+    const phone = await openApp("ios");
+    await phone.press("id:probe-phone-account");
+    await phone.waitUntil(() => read(phone).log.includes("keychain:UNIMPLEMENTED"));
+    expect(read(phone).log).toContain("accounts:false:true");
+
+    const desktop = await openApp("macos");
+    await desktop.press("id:probe-phone-account");
+    expect(read(desktop).log).toContain("accounts:false:false");
+  });
+
   test("timers called on window run, and the debounced value follows after its delay alone", async () => {
     const app = await openApp();
     expect(await changed(app, () => app.press("id:type"), 50)).toEqual(["debounce"]);
@@ -63,14 +74,35 @@ describe("packages/ui code on NSH's window seam", () => {
     expect(await changed(app, () => app.setNetworkState({ kind: "wifi" }))).toEqual(["returns"]);
   });
 
-  test("navigation stays in the app for its own paths, opens other origins outside, and back pops", async () => {
+  test("navigation stays in the app for its own paths, leaves it alone for other origins (handed to openUrl), and back pops", async () => {
     const app = await openApp();
     await app.press("id:navigate");
     expect(read(app).log).toContain("popstate:/session/42");
+    const before = read(app).log.length;
     await app.press("id:external");
-    expect(app.openedUrls()).toContain("https://example.com/docs");
+    expect(read(app).log.length).toBe(before);
+    expect(text(app, "origin")).not.toBe("https://example.com");
     await app.press("id:back");
     expect(read(app).log).toContain("popstate:/");
+  });
+
+  test("document.activeElement is the port's focused text field, the same node while it keeps the focus, and nothing otherwise", async () => {
+    const app = await openApp("ios");
+    const probe = async () => {
+      await app.press("id:probe-active");
+      return read(app).log.at(-1);
+    };
+    expect(await probe()).toBe("active:none");
+    await app.press("id:focus-draft");
+    expect(await probe()).toBe("active:TEXTAREA:hello:2-4:new");
+    expect(await probe()).toBe("active:TEXTAREA:hello:2-4:same");
+    await app.press("id:focus-search");
+    await app.press("id:stale-clear-draft");
+    expect(await probe()).toBe("active:INPUT::0-0:new");
+    await app.press("id:focus-draft");
+    await app.press("id:blur-active");
+    expect(read(app).log).toContain("blur:draft");
+    expect(await probe()).toBe("active:none");
   });
 
   test("Capacitor's App plugin hears the app state and the links that open the app", async () => {

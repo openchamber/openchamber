@@ -1,6 +1,7 @@
 import { View } from "nsh";
 import { Input } from "nsh/base";
 
+import { reportFocus } from "../host/focus";
 import { Edge } from "./edge";
 import { Icon } from "./icon";
 
@@ -13,6 +14,7 @@ export type SearchFieldProps = {
 };
 
 export function SearchField(props: SearchFieldProps) {
+  const report = reportFocus("input", { value: () => props.value ?? "" });
   return (
     <View
       class={`group relative h-7 flex-row items-center gap-1.5 rounded-[7px] bg-card pl-2 pr-1 text-muted-foreground shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] ${props.class ?? ""}`}
@@ -22,6 +24,9 @@ export function SearchField(props: SearchFieldProps) {
       <Input
         value={props.value ?? ""}
         onChange={({ value }) => props.onChange?.(value)}
+        ref={report.ref}
+        onFocus={report.onFocus}
+        onBlur={report.onBlur}
         placeholder={props.placeholder}
         accessibilityLabel={props.label}
         class="h-5 flex-1 text-[13.5px] text-foreground placeholder:text-muted-foreground"

@@ -20,7 +20,8 @@
     "stores/useProjectsStore.ts": "src/state/settings-bridge.ts calls synchronizeFromSettings, as packages/ui's settings-synced listener does",
     "contexts/runtimeAPIContext.ts": "packages/ui's RuntimeAPIContext, which src/state/runtime-apis-bridge.ts provides to every hook with packages/web's APIs",
     "contexts/runtimeAPIRegistry.ts": "src/state/runtime-apis-bridge.ts registers the same APIs for packages/ui code that reads them outside a hook, as React's App does",
-    "lib/api/types.ts": "RuntimeAPIs and its parts, the types src/state/runtime-apis-bridge.ts assembles"
+    "lib/api/types.ts": "RuntimeAPIs and its parts, the types src/state/runtime-apis-bridge.ts assembles",
+    "lib/clipboard.ts": "Sweep 2026-12-10 (Mac2, logs host-adapters-sweep): its 7 cases run the same in QuickJS; reclassified only because it reads `navigator`, which src/host/navigator.ts installs (clipboard.writeText, readText and write with ClipboardItem). tests/host/clipboard-open-app.tsx runs its copyMarkdownToClipboard unchanged"
   },
   "hot": {
     "components/chat/lib/streamTextCommit.ts": "decides how much of a streaming reply to show, on every delta; in NSH ext/openchamber-native/src/transcript/stream_commit.rs ports it, checked against cases recorded from this module (tools/stream-commit), and PartText applies it in Rust",
@@ -2227,6 +2228,12 @@
         "lib/easter-eggs/lines.test.ts"
       ],
       "cases": 28
+    },
+    "lib/externalUrlSafety.ts": {
+      "tests": [
+        "lib/url.test.ts"
+      ],
+      "cases": 19
     },
     "lib/fileContentInvalidation.ts": {
       "tests": [

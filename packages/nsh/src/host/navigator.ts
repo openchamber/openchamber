@@ -1,5 +1,7 @@
 import { Clipboard, locale, network, platform } from "nsh";
 
+import { writeClipboardItems } from "./clipboard";
+
 const USER_AGENTS = {
   macos: { platform: "MacIntel", device: "Macintosh; Intel Mac OS X 10_15_7" },
   ios: { platform: "iPhone", device: "iPhone; CPU iPhone OS 17_0 like Mac OS X" },
@@ -29,6 +31,7 @@ const hostNavigator = {
       if ((await Clipboard.writeText(String(text))) === "failed") throw new DOMException("The clipboard refused the text.", "NotAllowedError");
     },
     readText: () => Clipboard.readText(),
+    write: writeClipboardItems,
   },
 };
 

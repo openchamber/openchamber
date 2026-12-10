@@ -1,6 +1,7 @@
 import { context, effect, keymap, signal, View } from "nsh";
 import { Input as BaseInput } from "nsh/base";
 
+import { reportFocus } from "../../host/focus";
 import { Edge, TopLight } from "../edge";
 
 export type InputSize = "default" | "compact";
@@ -51,6 +52,7 @@ export function Input(props: InputProps) {
   const escapeAction = InputEscapeAction();
   const focused = signal(false);
   const composing = signal(false);
+  const report = reportFocus("input", { value: () => props.value ?? "" });
   if (escapeAction) {
     effect(() => {
       if (focused() && !composing()) return keymap.bind("escape", escapeAction, { when: "always" });
@@ -64,6 +66,7 @@ export function Input(props: InputProps) {
     <View testID={props.testID} class={classes()}>
       {props.bare ? null : <FieldEdges radius={7} invalid={props.invalid} />}
       <BaseInput
+        ref={report.ref}
         value={props.value ?? ""}
         placeholder={props.placeholder}
         readonly={props.disabled}
@@ -78,11 +81,13 @@ export function Input(props: InputProps) {
         onSubmit={({ text }) => props.onSubmit?.(text)}
         onFocus={() => {
           focused.set(true);
+          report.onFocus();
           props.onFocus?.();
         }}
         onBlur={() => {
           focused.set(false);
           composing.set(false);
+          report.onBlur();
           props.onBlur?.();
         }}
         onCompositionChange={({ composing: active }) => composing.set(active)}

@@ -1,2 +1,2 @@
-import "../../../src/host/install";
+import "../../support/desktop-browser";
 import "@/apps/deepLinkNavigation.test";
