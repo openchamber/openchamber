@@ -85,7 +85,7 @@ const items = spec.items.map(
   <h3>${escape(item.title)}</h3>
   <p>${escape(item.what)}</p>
   <p class="cause"><b>Cause:</b> ${escape(item.cause)}</p>
-  ${item.remove ? `<p class="cause"><b>What removes it:</b> ${escape(item.remove)}</p>` : ""}
+${item.remove ? `  <p class="cause"><b>What removes it:</b> ${escape(item.remove)}</p>` : ""}
   <div class="crops">${(item.crops ?? [])
     .map((c) => {
       const unit = byId.get(c.unit) ?? { id: c.unit, width: 0 };

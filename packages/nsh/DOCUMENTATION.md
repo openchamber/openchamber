@@ -160,6 +160,31 @@ Without the committed lock (above) the same new worktree took 24 s for its first
 
 ## What to expect from NSH
 
+The [D to O gallery](units/primitives-b.html) pairs each React fixture with the
+native window in both appearances. `scripts/primitives-b-snapshots.sh` runs the
+window tests as one batch. Regenerate the page with `node tools/units-gallery.mjs
+primitives-b --reference-cli /absolute/path/to/scripts/reference/ref.mjs`.
+
+`KeepAlive` preserves each retained child's state. A hidden child's effects
+stay active unless they read the `KeepAliveVisible` accessor and return their
+cleanup when visibility changes. React's `Activity` disconnects them automatically.
+The DOM overlay container and portal have no native node of their own: dialogs
+and menus use the native overlay layer. The glass redraw guard only sets a
+document attribute for Chromium's compositor and has no native counterpart.
+
+| Unit | Native behavior and differences |
+|---|---|
+| Date picker, time pill, number input | Use platform locale and clock preferences. The numeric field commits or restores the draft on blur; its phone variant keeps the touch controls. |
+| Dialog, HelpDialog, OpenCodeStatusDialog, OpenCodeHeapSnapshot | The same dialog hosts the shortcuts list, the diagnostics report and the heap snapshot controls. The host supplies diagnostics, copy and snapshot actions. |
+| DropdownMenu and DropdownTrigger | The native menu owns the popup; the app adds disabled-reason groups and Ctrl+N/P navigation within the focused menu level. |
+| Input, DiffCount and MatchHighlight | The text field uses native editing. Colored counts and matched ranges use styled text runs. |
+| ErrorBoundary | Retrying recreates the failed subtree. The native stack can be copied; there is no React component stack. |
+| FileContentSearchPalette | The host supplies search and open callbacks. An old result remains visible during a new search in the same directory. Changing directory invalidates the old selection. |
+| JsonTreeView and JsonTreeViewer | Native rows show parsed JSON or JSONC. Expand/collapse changes the visible row list. Long unwrapped rows clip horizontally. |
+| MemoryDebugPanel | The host supplies memory, streaming and in-flight request snapshots. Native canvases draw the request charts. |
+| MobileOverlayPanel, MobileSheetList, mobile header and OverlayScrollbar | The sheet owns its backdrop and slide, and uses the native scroller. Its search, rows and footer handle their own presses. |
+| OpenChamberLogo, LevitatingLogo, FireworksAnimation, shows and holiday ornaments | The tiered logo switches art on its timer. The levitating logo and fireworks use native canvases; their tests compare drawing commands and particle positions with recorded React frames. |
+
 - `nsh test [PATH]` takes one path, the app's directory or one file. A directory without its own `nsh.json` is not a filter (`no App.tsx in …`), and a file not named `*.test.tsx` is taken as an app entry to drive from stdin. So plain `nsh test` runs every test file, and window-only files (`snapshots/`) check what they can headless and shoot only on a real host.
 - `open(entry)` resolves `entry` against the test file. `tests/helpers/open-unit.ts` assumes test files two levels below the package (`tests/<group>/`, `snapshots/<group>/`).
 - Headless runs lay text out with approximate glyph widths: heights, positions down a column and colors are exact, a text's width is not. `tools/layout-dump` lays text out with CoreText on macOS, so its widths are the window's; behavior tests compare heights and fills, never widths.
