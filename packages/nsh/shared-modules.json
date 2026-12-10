@@ -913,6 +913,12 @@
       ],
       "cases": 3
     },
+    "components/connection/connectionRecovery.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/connection/connectionRecovery.cases.js"
+      ],
+      "cases": 4
+    },
     "components/desktop/desktopSshPhase.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/components/desktop/desktopSshPhase.cases.js"
@@ -1848,6 +1854,18 @@
       ],
       "cases": 20
     },
+    "contexts/useThemeSystem.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/contexts/useThemeSystem.cases.js"
+      ],
+      "cases": 1
+    },
+    "hooks/useRuntimeAPIs.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/hooks/useRuntimeAPIs.cases.js"
+      ],
+      "cases": 1
+    },
     "lib/account/backend.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/account/backend.cases.js"
@@ -1937,6 +1955,12 @@
         "../../nsh/tools/shared-ts/cases/lib/api/source-control-errors.cases.js"
       ],
       "cases": 5
+    },
+    "lib/attachmentIdentity.ts": {
+      "tests": [
+        "lib/attachmentIdentity.test.ts"
+      ],
+      "cases": 11
     },
     "lib/browser/annotationOverlay.ts": {
       "tests": [
@@ -2246,6 +2270,12 @@
         "lib/fileContentInvalidation.test.ts"
       ],
       "cases": 2
+    },
+    "lib/fileDrafts.ts": {
+      "tests": [
+        "lib/fileDrafts.test.ts"
+      ],
+      "cases": 3
     },
     "lib/fileEditorAutosave.ts": {
       "tests": [
@@ -3847,6 +3877,13 @@
       ],
       "cases": 16
     },
+    "stores/useFilesViewTabsStore.ts": {
+      "tests": [
+        "stores/useFilesViewTabsStore.windows.test.ts",
+        "stores/useFilesViewTabsStore.test.ts"
+      ],
+      "cases": 16
+    },
     "stores/usePullRequestSelectionStore.ts": {
       "tests": [
         "stores/usePullRequestSelectionStore.test.ts"
@@ -4028,6 +4065,12 @@
         "sync/scoped-blocking-requests.test.ts"
       ],
       "cases": 3
+    },
+    "sync/selection-store.ts": {
+      "tests": [
+        "sync/selection-store.test.ts"
+      ],
+      "cases": 10
     },
     "sync/send-failure-log.ts": {
       "tests": [
