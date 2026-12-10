@@ -28,6 +28,8 @@ test("packages/ui's fetch of a server path, or of a URL or Request on the page's
   expect(results.aborted).toMatch(/^error AbortError/);
   expect(results.absolute).toBe("404");
   expect(results.request).toBe('200 {"ok":true}');
+  expect(results.requestAborted).toMatch(/^error AbortError/);
+  expect(results.requestDetached).toBe('200 {"ok":true}');
   expect(results.elsewhere).toBe("200 outside");
 
   expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual([
@@ -37,6 +39,7 @@ test("packages/ui's fetch of a server path, or of a URL or Request on the page's
     "GET /api/missing",
     "GET /api/session/abc/message?directory=%2Frepo",
     "PATCH /api/session/abc",
+    "GET /api/session/abc",
   ]);
   expect(calls[0].headers).toContainEqual({ name: "x-opencode-directory", value: "/repo" });
   expect(Object.values(calls[1].body ?? {})).toEqual(json('{"title":"Renamed"}'));

@@ -39,6 +39,19 @@ async function exercise() {
     const response = await fetch(new Request("http://nsh.invalid/api/session/abc", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "From a Request" }) }));
     return `${response.status} ${await response.text()}`;
   });
+  const abortedRequest = () => {
+    const controller = new AbortController();
+    controller.abort();
+    return new Request("http://nsh.invalid/api/session/abc", { signal: controller.signal });
+  };
+  await step("requestAborted", async () => {
+    await fetch(abortedRequest());
+    return "sent";
+  });
+  await step("requestDetached", async () => {
+    const response = await fetch(abortedRequest(), { signal: null });
+    return `${response.status} ${await response.text()}`;
+  });
   await step("elsewhere", async () => {
     const response = await fetch("https://example.test/health");
     return `${response.status} ${await response.text()}`;
