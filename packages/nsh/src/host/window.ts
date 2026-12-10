@@ -130,13 +130,17 @@ const firstEntry: HistoryEntry = { url: "/", state: null };
 
 const history = { entries: [firstEntry], index: 0 };
 
-function baseOrigin(): string {
+const IN_APP_ORIGIN = "http://nsh.invalid";
+
+export function appOrigin(): string {
   try {
     return new URL(getRuntimeApiBaseUrl()).origin;
   } catch {
-    return "http://localhost";
+    return IN_APP_ORIGIN;
   }
 }
+
+const baseOrigin = appOrigin;
 
 function currentUrl(): URL {
   const raw = history.entries[history.index]?.url ?? "/";

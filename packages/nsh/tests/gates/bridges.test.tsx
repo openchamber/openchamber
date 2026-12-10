@@ -123,6 +123,14 @@ describe("packages/ui hooks behind the i18n, sync, projects and runtime API gate
     expect(text(app, "theme")).toBe("dark:openchamber-dark");
   });
 
+  test("a scoped session read goes through packages/ui's SessionMessageLoader and SDK as a same-origin request with the session's directory", async () => {
+    const app = await openApp();
+    await app.press("id:load-s1");
+    await app.waitUntil(() => (text(app, "message-read") ?? "") !== "");
+    const origin = text(app, "location-origin");
+    expect(JSON.parse(text(app, "message-read") ?? "{}")).toEqual({ origin, directory: "/work/app" });
+  });
+
   test("the same rows again rerun nothing", async () => {
     const app = await openApp();
     expect(await step(app, "same")).toEqual([]);
