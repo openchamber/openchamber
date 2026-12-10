@@ -28,6 +28,7 @@ import { HydrationSkeletonFixture } from "./hydration-skeleton";
 import { InputFixture } from "./input";
 import { JsonTreeFixture } from "./json-tree";
 import { LevitatingLogoFixture } from "./levitating-logo";
+import { LongErrorTextFixture } from "./long-error-text";
 import { MatchHighlightFixture } from "./match-highlight";
 import { McpRuntimeStatusBadgeFixture } from "./mcp-runtime-status-badge";
 import { MemoryDebugFixture, MemoryDebugRequestsFixture, MemoryDebugStreamingFixture } from "./memory-debug";
@@ -98,6 +99,7 @@ export const fixtures = new Map([
   ["input", InputFixture],
   ["json-tree", JsonTreeFixture],
   ["levitating-logo", LevitatingLogoFixture],
+  ["long-error-text", LongErrorTextFixture],
   ["match-highlight", MatchHighlightFixture],
   ["mcp-runtime-status-badge", McpRuntimeStatusBadgeFixture],
   ["memory-debug", MemoryDebugFixture],
