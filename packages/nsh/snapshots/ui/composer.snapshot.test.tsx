@@ -50,7 +50,8 @@ test("right-to-left and mixed lines", async () => {
 test("composer growing to its limit, with attachments and an RTL line", async () => {
   const app = await openUnit("composer", { colorScheme: "light", width: 806, height: 420 });
   await app.type(INPUT, "Compare these two screens");
-  await app.dropFiles("id:composer-box", ["file:///tmp/screens/before.png", "file:///tmp/notes/plan.md"]);
+  await app.paste(INPUT, { files: ["tests/fixtures/shot.png"] });
+  await app.paste(INPUT, { files: ["tests/fixtures/shot.png"] });
   await app.keyboard.press("shift+enter");
   await app.type(INPUT, "שלום, תקן את retry.ts בבקשה");
   for (let line = 3; line <= 10; line += 1) {
@@ -114,8 +115,8 @@ for (const scheme of ["light", "dark"] as const) {
   test(`attached file, ${scheme}`, async () => {
     const app = await openUnit("composer", { colorScheme: scheme, ...FORM, height: 172 });
     if (headless(app)) return;
-    await app.dropFiles("id:composer-box", ["file:///tmp/notes.txt"]);
-    await app.waitFor("id:attachment-notes.txt");
+    await app.paste(INPUT, { files: ["tests/fixtures/shot.png"] });
+    await app.waitFor("id:attachment-shot.png");
     await app.type(INPUT, "read this");
     await shoot(app, `reference-attachment.${scheme}`);
   });

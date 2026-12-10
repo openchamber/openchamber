@@ -12,6 +12,7 @@
 //!   `TextView` inside a Rust component, so a token goes from the event
 //!   stream to the view with no QuickJS in between.
 
+mod attachments;
 pub(crate) mod live;
 mod rows;
 mod text;
@@ -34,6 +35,7 @@ use opencode_kit::model::{self, Message, SessionInfo, Transcript as KitTranscrip
 use serde_json::Value;
 use tokio::sync::Notify;
 
+pub use attachments::PromptAttachment;
 use rows::Row;
 pub use text::MessageText;
 pub use workspace::Workspace;
@@ -100,6 +102,8 @@ struct Store {
     project: String,
     requests: Sender<Request>,
     transcript: Option<KitTranscript>,
+    /// Each known session's directory, for a file saved for it.
+    directories: HashMap<String, String>,
     /// The open session's steps that were mid-text when the event stream
     /// dropped (opencode-kit's catching-up barrier): their deltas are held
     /// back until whole text arrives. `None` while nothing is caught up.
@@ -176,6 +180,7 @@ impl Data {
                 project,
                 requests,
                 transcript: None,
+                directories: HashMap::new(),
                 gapped: None,
                 texts: HashMap::new(),
                 titles: HashMap::new(),
@@ -212,11 +217,20 @@ impl Data {
         open(id);
     }
 
-    /// Sends `text` to session `session` as a prompt, waiting for the server
-    /// to accept it; an error means it did not.
-    pub async fn prompt(session: String, text: String) -> Result<(), String> {
-        let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
-        off_thread(move || server.send_prompt(&session, &text).map_err(|e| e.to_string())).await?
+    /// Sends `text` and its `attachments` to session `session` as a prompt,
+    /// waiting for the server to accept it; an error means it did not.
+    pub async fn prompt(session: String, text: String, attachments: Vec<PromptAttachment>) -> Result<(), String> {
+        let (server, project, directory) = with_store(|store| {
+            (store.server.clone(), store.project.clone(), store.directories.get(&session).cloned())
+        })
+        .ok_or("not connected")?;
+        let directory = directory.unwrap_or(project);
+        off_thread(move || {
+            let files = attachments::files(&server, &directory, attachments)?;
+            let prompt = opencode_kit::prompt::Prompt { text, files, ..Default::default() };
+            server.send(&session, &prompt).map(|_| ()).map_err(|error| error.to_string())
+        })
+        .await?
     }
 
     /// Starts a session in the project with `text` as its first prompt and
@@ -316,6 +330,9 @@ fn list_sessions() {
             Ok(Ok(list)) => {
                 with_store(|store| {
                     store.titles = list.iter().map(|info| (info.id.to_string(), info.title.to_string())).collect();
+                    for info in &list {
+                        store.directories.insert(info.id.to_string(), info.directory.to_string());
+                    }
                 });
                 global::<Sessions>().set(Sessions { items: list.iter().map(session_row).collect(), loaded: true });
             }

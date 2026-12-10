@@ -31,7 +31,7 @@ export function ChatScreen(props: { source: TranscriptSource; onSelection?: (tex
 
   const flags = Perf.flags();
   Perf.watchCommands((command) => {
-    if (command === "send") transcript.send(transcript.session()?.id ?? "", STREAM_PROMPT);
+    if (command === "send") transcript.send(transcript.session()?.id ?? "", { text: STREAM_PROMPT, attachments: [] });
     else if (command === "end") transcript.scrollToEnd();
     else if (command.startsWith("row ")) transcript.scrollToRow(Number(command.slice(4)));
     else if (command === "tall") {
@@ -43,7 +43,7 @@ export function ChatScreen(props: { source: TranscriptSource; onSelection?: (tex
   });
   if (flags.marks) Perf.log(`mounted rows=${transcript.rows().length}`);
   if (flags.autoSendMs != null) {
-    const timer = setTimeout(() => transcript.send(transcript.session()?.id ?? "", STREAM_PROMPT), flags.autoSendMs);
+    const timer = setTimeout(() => transcript.send(transcript.session()?.id ?? "", { text: STREAM_PROMPT, attachments: [] }), flags.autoSendMs);
     cleanup(() => clearTimeout(timer));
   }
   if (flags.marks) {
@@ -63,7 +63,7 @@ export function ChatScreen(props: { source: TranscriptSource; onSelection?: (tex
         <View class="flex-1">
           <Transcript store={transcript} />
           <View class="absolute bottom-0 inset-x-0 items-center px-6 pb-4">
-            <Composer sendDisabled={transcript.busy()} onSend={({ text }) => void transcript.send(transcript.session()?.id ?? "", text)} />
+            <Composer sendDisabled={transcript.busy()} onSend={({ text, attachments }) => void transcript.send(transcript.session()?.id ?? "", { text, attachments })} />
             <Text class="text-[12.5px] text-muted-foreground">
               {transcript.busy() ? "Working" : "perf/agent-20tools-300cps"}
             </Text>

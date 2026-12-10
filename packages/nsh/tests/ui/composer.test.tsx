@@ -142,6 +142,19 @@ describe("Composer", () => {
     expect(app.shows("id:suggestions")).toBe(false);
   });
 
+  test("restoring a failed draft puts its chip back and sends the same file", async () => {
+    const app = await openUnit("composer");
+    await app.host.send("composer.restore", {
+      text: "still here [note.txt] ",
+      attachments: [{ id: 7, filename: "note.txt", mimeType: "text/plain", size: 5, source: "large-paste", text: "hello" }],
+    });
+    await app.waitFor("id:attachment-note.txt");
+    expect(app.value(INPUT)).toBe("still here [note.txt] ");
+    await app.press("id:send");
+    expect(sent(app)).toEqual([{ text: "still here [note.txt] ", attachments: [{ filename: "note.txt", mimeType: "text/plain", source: "large-paste", size: 5 }] }]);
+    expect(app.value(INPUT)).toBe("");
+  });
+
   test("a pasted image becomes an attachment cited in the text and goes with the send", async () => {
     const app = await openUnit("composer");
     await app.type(INPUT, "what is this");
@@ -179,7 +192,7 @@ describe("Composer", () => {
     expect(app.shows("id:paste-offer")).toBe(false);
   });
 
-  test("the live text-only composer keeps a long paste in the text", async () => {
+  test("a text-only composer keeps a long paste in the text", async () => {
     const app = await openUnit("composer", {}, { textOnly: "1" });
     const long = Array.from({ length: 40 }, (_, i) => `log line ${i}`).join("\n");
     await app.paste(INPUT, { text: long });
@@ -229,11 +242,12 @@ describe("Composer", () => {
     expect(app.shows("id:paste-offer")).toBe(false);
   });
 
-  test("dropped files attach with their names", async () => {
+  test("a dropped path the platform cannot read leaves no chip and says so", async () => {
     const app = await openUnit("composer");
-    await app.dropFiles("id:composer-box", ["file:///tmp/notes/plan.md", "file:///tmp/screens/a%20b.png"]);
-    expect(app.value(INPUT)).toBe("[plan.md] [a b.png] ");
-    expect(app.shows("id:attachment-plan.md")).toBe(true);
+    await app.dropFiles("id:composer-box", ["file:///no/such/file.png"]);
+    await app.waitFor("id:composer-notice");
+    expect(app.texts()).toContain("file.png could not be read");
+    expect(app.shows("id:attachments")).toBe(false);
   });
 
   test("the attach button picks files and cites them", async () => {

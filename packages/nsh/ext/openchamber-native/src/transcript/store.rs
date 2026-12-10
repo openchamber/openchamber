@@ -77,6 +77,10 @@ pub struct PartShell {
     /// What a tool acts on (a path, a pattern, a command); a file's or an
     /// agent's name.
     pub target: Option<SharedString>,
+    /// A file's media type.
+    pub mime: Option<SharedString>,
+    /// A file's size in bytes.
+    pub size: f64,
     /// Lines a tool's change added.
     pub additions: u32,
     /// Lines a tool's change removed.
@@ -179,6 +183,7 @@ pub fn part(part_id: &str) -> Option<Part> {
 
 fn shell_of_part(part: &Part, user: bool) -> PartShell {
     let tool = part.tool.as_ref();
+    let file = part.file.as_ref();
     let (additions, deletions) = tool.map(|tool| tool.line_counts()).unwrap_or((0, 0));
     PartShell {
         id: part.id.clone().into(),
@@ -187,6 +192,8 @@ fn shell_of_part(part: &Part, user: bool) -> PartShell {
         tool: tool.map(|tool| tool.name.clone().into()),
         status: tool.map(|tool| tool.status.name().into()),
         target: tool.and_then(|tool| tool.target()).or_else(|| part.name.clone()).map(Into::into),
+        mime: file.map(|file| file.mime.clone().into()),
+        size: file.map_or(0.0, |file| file.bytes.len() as f64),
         additions,
         deletions,
         has_diff: tool.is_some_and(|tool| tool.patch().is_some()),

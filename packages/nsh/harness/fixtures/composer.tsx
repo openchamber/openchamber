@@ -4,6 +4,7 @@ import type { ImeStep } from "openchamber-native";
 
 import { Composer } from "../../src/ui/composer/Composer";
 import type { ComposerApi, ComposerMessage } from "../../src/ui/composer/Composer";
+import type { Attachment } from "../../src/ui/composer/attachments";
 import {
   fixtureAgents,
   fixtureCommands,
@@ -33,6 +34,7 @@ export function ComposerFixture() {
   let api: ComposerApi | undefined;
 
   host.on<string>("composer.fill", (text) => api?.setText(text));
+  host.on<{ text: string; attachments: Attachment[] }>("composer.restore", (message) => api?.setDraft(message));
   host.on<string>("dictation.hear", (text) => dictationInsert?.(text));
   host.on("composer.focus", () => api?.focus());
   host.on<{ id: number; steps: ImeStep[] }>("ime.compose", ({ id, steps }) => {

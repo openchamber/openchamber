@@ -2,7 +2,7 @@ import { batch, signal } from "nsh";
 import type { MessageShell, SessionShell, TranscriptChange } from "openchamber-native";
 
 import { reuseRows, splitTurns, turnRows, type Row, type Turn } from "../chat/rows";
-import type { TranscriptSource } from "../sources/transcript-source";
+import type { TranscriptMessage, TranscriptSource } from "../sources/transcript-source";
 
 export type TranscriptStore = ReturnType<typeof createTranscriptStore>;
 
@@ -187,9 +187,9 @@ export function createTranscriptStore(source: TranscriptSource) {
       rebuild(new Set(), new Set([turnId]));
     },
     turnIds: () => turns.map((turn) => turn.id),
-    send(session: string, text: string) {
+    send(session: string, message: TranscriptMessage) {
       awaitingPrompt = true;
-      return source.send(session, text).catch((error: Error) => {
+      return source.send(session, message).catch((error: Error) => {
         awaitingPrompt = false;
         throw error;
       });

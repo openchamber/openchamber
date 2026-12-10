@@ -4,6 +4,8 @@
 //! (recorded fixtures now, the live data layer later) hands these over; the
 //! store keeps them and the views read them.
 
+use std::sync::Arc;
+
 use serde_json::Value;
 
 /// Who wrote a message.
@@ -92,6 +94,14 @@ impl ToolStatus {
     }
 }
 
+/// A file on a message: its bytes, for a preview.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileData {
+    pub name: String,
+    pub mime: String,
+    pub bytes: Arc<[u8]>,
+}
+
 /// One part of a message.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Part {
@@ -107,6 +117,8 @@ pub struct Part {
     pub tool: Option<ToolCall>,
     /// A file: its name; an agent: its name.
     pub name: Option<String>,
+    /// A file's bytes and media type.
+    pub file: Option<FileData>,
 }
 
 /// A tool part's call.
@@ -221,6 +233,14 @@ pub fn message_from_json(info: &Value) -> Option<Message> {
     })
 }
 
+fn data_url_bytes(url: &str) -> Option<Vec<u8>> {
+    let (head, payload) = url.strip_prefix("data:")?.split_once(',')?;
+    if !head.ends_with(";base64") {
+        return None;
+    }
+    opencode_kit::model::base64_decode(payload)
+}
+
 /// A part's record from its JSON (`model.ts` `Part`).
 pub fn part_from_json(part: &Value) -> Option<Part> {
     let id = string(part, "id")?;
@@ -243,6 +263,7 @@ pub fn part_from_json(part: &Value) -> Option<Part> {
         ended: number(part, &["time", "end"]),
         tool: None,
         name: None,
+        file: None,
     };
     match kind {
         PartKind::Text | PartKind::Reasoning => {
@@ -265,7 +286,13 @@ pub fn part_from_json(part: &Value) -> Option<Part> {
                 metadata: state.get("metadata").cloned().unwrap_or(Value::Null),
             });
         }
-        PartKind::File => record.name = string(part, "filename").or_else(|| string(part, "mime")),
+        PartKind::File => {
+            record.name = string(part, "filename").or_else(|| string(part, "name"));
+            let mime = string(part, "mime").unwrap_or_default();
+            let url = string(part, "url").or_else(|| part.get("source").and_then(|source| string(source, "url")));
+            let bytes = url.as_deref().and_then(data_url_bytes).unwrap_or_default();
+            record.file = Some(FileData { name: record.name.clone().unwrap_or_default(), mime, bytes: bytes.into() });
+        }
         PartKind::Agent => record.name = string(part, "name"),
     }
     Some(record)

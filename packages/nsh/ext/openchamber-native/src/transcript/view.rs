@@ -10,6 +10,32 @@ use nsh_core::prelude::*;
 
 use super::store::{PartSignals, part, part_signals};
 
+const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const MAX_PREVIEW_BYTES: usize = 4 * 1024 * 1024;
+
+fn base64(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let a = chunk[0] as u32;
+        let b = chunk.get(1).copied().unwrap_or(0) as u32;
+        let c = chunk.get(2).copied().unwrap_or(0) as u32;
+        let bits = (a << 16) | (b << 8) | c;
+        out.push(BASE64[((bits >> 18) & 63) as usize] as char);
+        out.push(BASE64[((bits >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { BASE64[((bits >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { BASE64[(bits & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+fn file_url(part_id: &str) -> String {
+    let Some(file) = part(part_id).and_then(|part| part.file) else { return String::new() };
+    if !file.mime.starts_with("image/") || file.bytes.is_empty() || file.bytes.len() > MAX_PREVIEW_BYTES {
+        return String::new();
+    }
+    format!("data:{};base64,{}", file.mime, base64(&file.bytes))
+}
+
 fn token(name: &'static str) -> impl Fn() -> AdaptiveColor + Copy + 'static {
     move || theme().color(name).unwrap_or_else(|| theme().foreground)
 }
@@ -85,6 +111,16 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
             _ => token("markdown-prose")(),
         })
         .line_height(move || px(if variant().as_ref() == "user" { 24.0 } else { 23.0 }))
+}
+
+/// A file part's image, from the bytes the message carries.
+#[component]
+pub fn PartImage(props: ToolBodyProps) -> impl IntoElement {
+    let source = computed(move || file_url(&props.part_id.get()));
+    image(move || source.get())
+        .w(px(128.0))
+        .h(px(96.0))
+        .rounded(px(8.0))
 }
 
 /// The props of [`ToolDiff`] and [`ToolOutput`].

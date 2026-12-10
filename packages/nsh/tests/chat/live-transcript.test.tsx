@@ -3,23 +3,28 @@ import type { MessageShell, PartShell, SessionShell, TranscriptChange } from "op
 
 import type { Row } from "../../src/chat/rows";
 import { createTranscriptStore } from "../../src/stores/transcript";
-import type { TranscriptSource } from "../../src/sources/transcript-source";
+import type { TranscriptMessage, TranscriptSource } from "../../src/sources/transcript-source";
 
 const session: SessionShell = { id: "s", title: "t", directory: "/p", messages: 0, parts: 0 };
 
 function part(id: string, messageId: string, kind = "text", tool?: string): PartShell {
-  return { id, messageId, kind, tool, additions: 0, deletions: 0, hasDiff: false, chars: 0, live: false };
+  return { id, messageId, kind, tool, additions: 0, deletions: 0, hasDiff: false, chars: 0, size: 0, live: false };
 }
 
 function user(id: string): MessageShell {
   return { id, role: "user", created: 1, parts: [part(`${id}:text:0`, id)] };
 }
 
+function userWithFile(id: string, name: string, mime: string, size: number): MessageShell {
+  const file = { ...part(`${id}:file:0`, id, "file"), target: name, mime, size };
+  return { id, role: "user", created: 1, parts: [part(`${id}:text:0`, id), file] };
+}
+
 function assistant(id: string, parts: PartShell[]): MessageShell {
   return { id, role: "assistant", created: 2, completed: 3, finish: "stop", parts };
 }
 
-function source(initial: MessageShell[], send: (session: string, text: string) => Promise<void> = async () => {}) {
+function source(initial: MessageShell[], send: (session: string, message: TranscriptMessage) => Promise<void> = async () => {}) {
   let listener: ((changes: TranscriptChange[]) => void) | undefined;
   return {
     open: () => session,
@@ -53,7 +58,7 @@ test("a page read rebuilds the rows in its order and keeps selection and folds",
   if (!open) throw new Error("the first turn has no fold");
   store.toggle(open);
   store.select("picked");
-  void store.send("s", "next");
+  void store.send("s", { text: "next", attachments: [] });
 
   live.emit([{ kind: "replace", messages: [u1, a1, u2, a2] }, { kind: "busy", busy: false }]);
 
@@ -74,7 +79,7 @@ test("a rejected prompt is reported and stops waiting for a new message", async 
 
   let caught: unknown;
   try {
-    await store.send("s", "hello");
+    await store.send("s", { text: "hello", attachments: [] });
   } catch (error) {
     caught = error;
   }
@@ -84,15 +89,39 @@ test("a rejected prompt is reported and stops waiting for a new message", async 
   expect(store.sentPrompt()).toBe(null);
 });
 
+test("a prompt keeps the files it was sent with", async () => {
+  const calls: TranscriptMessage[] = [];
+  const live = source([], async (_session, message) => {
+    calls.push(message);
+  });
+  const store = createTranscriptStore(live);
+  store.load();
+  const attachment = { id: 1, filename: "shot.png", mimeType: "image/png", size: 12, source: "paste" as const, file: new File([new Uint8Array(12)], "shot.png", { type: "image/png" }) };
+
+  await store.send("u2", { text: "look", attachments: [attachment] });
+
+  expect(calls).toEqual([{ text: "look", attachments: [attachment] }]);
+});
+
+test("a user message names the files it carries", () => {
+  const live = source([userWithFile("u1", "shot.png", "image/png", 12)]);
+  const store = createTranscriptStore(live);
+  store.load();
+
+  const row = store.rows().find((entry) => entry.kind === "user");
+  if (row?.kind !== "user") throw new Error("no user row");
+  expect(row.files.map((file) => [file.target, file.mime, file.size])).toEqual([["shot.png", "image/png", 12]]);
+});
+
 test("a prompt carries the session the composer was showing", async () => {
   const calls: [string, string][] = [];
-  const live = source([], async (session, text) => {
-    calls.push([session, text]);
+  const live = source([], async (session, message) => {
+    calls.push([session, message.text]);
   });
   const store = createTranscriptStore(live);
   store.load();
 
-  await store.send("u2", "hello");
+  await store.send("u2", { text: "hello", attachments: [] });
 
   expect(calls).toEqual([["u2", "hello"]]);
 });

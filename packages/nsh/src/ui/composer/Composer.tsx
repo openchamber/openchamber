@@ -2,19 +2,11 @@ import { computed, effect, keymap, Overlay, Picker, platform, signal, Text, untr
 import type { Bounds, InputRef, KeyEvent, PasteEvent } from "nsh";
 import { Input } from "nsh/base";
 import type { InputDecoration } from "nsh/base";
-import { ComposerLanguage } from "openchamber-native";
+import { ComposerLanguage, FileDropZone } from "openchamber-native";
 
 import { Icon } from "../icon";
 import type { IconName } from "../icon";
-import {
-  assignFilenames,
-  basename,
-  citationOf,
-  citationsIn,
-  isImage,
-  mimeTypeOf,
-  pathOfFileUri,
-} from "./attachments";
+import { assignFilenames, citationOf, citationsIn, isImage, mimeTypeOf } from "./attachments";
 import type { Attachment, IncomingFile } from "./attachments";
 import { decorationsFor } from "./decorations";
 import { DraftHistory } from "./history";
@@ -30,7 +22,8 @@ export const COMPOSER_MAX_LINES = 8;
 const COMMIT_WAIT_MS = 300;
 const COMMIT_SETTLE_MS = 50;
 const CHANGE_WAIT_MS = 150;
-const PICK_MAX_BYTES = 50 * 1024 * 1024;
+const MAX_INLINE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 const AUTO_CORRECT = platform.os === "windows" || platform.os === "ios" || platform.os === "android";
 
 export type ComposerMessage = { text: string; attachments: Attachment[] };
@@ -46,9 +39,11 @@ export type ComposerApi = {
   redirectKey: (event: KeyEvent) => boolean;
   insertText: (text: string) => void;
   setText: (text: string) => void;
+  setDraft: (message: ComposerMessage) => void;
   setNotice: (text: string | null) => void;
   resetDraft: () => void;
   text: () => string;
+  attachments: () => Attachment[];
 };
 
 export type ComposerProps = {
@@ -70,6 +65,7 @@ export type ComposerProps = {
   dictation?: Dictation;
   onSend?: (message: ComposerMessage) => void;
   onDraftChange?: (text: string) => void;
+  onAttachmentsChange?: (attachments: Attachment[]) => void;
   onCompositionChange?: (composing: string | null) => void;
   onReady?: (api: ComposerApi) => void;
   testID?: string;
@@ -173,6 +169,7 @@ export function Composer(props: ComposerProps) {
   let programmatic = false;
   let selection = { start: draft().length, end: draft().length };
   let nextId = 1;
+  let generation = 0;
   let edits: Edit[] = [];
   let waiting: Waiting = null;
   let waitTimer: ReturnType<typeof setTimeout> | undefined;
@@ -252,6 +249,14 @@ export function Composer(props: ComposerProps) {
     }, ms);
   };
 
+  const cancelEdits = () => {
+    generation += 1;
+    edits = [];
+    waiting = null;
+    clearTimeout(waitTimer);
+    pendingPaste = null;
+  };
+
   const runEdits = () => {
     clearTimeout(waitTimer);
     waiting = null;
@@ -270,9 +275,12 @@ export function Composer(props: ComposerProps) {
   };
 
   const edit = (action: Edit) => {
-    edits.push(action);
+    const at = generation;
+    edits.push(() => (at === generation ? action() : "done"));
     if (waiting === null) runEdits();
   };
+
+  const notifyAttachments = () => props.onAttachmentsChange?.(untracked(pool));
 
   const insertAtCaret = (text: string) =>
     edit(() => {
@@ -298,24 +306,29 @@ export function Composer(props: ComposerProps) {
     });
   };
 
-  const attach = (incoming: IncomingFile[]) => {
-    if (incoming.length === 0) return;
+  const attach = (incoming: IncomingFile[], source: Attachment["source"] = "paste") => {
+    const accepted = incoming.filter((file) => file.size <= MAX_INLINE_ATTACHMENT_BYTES);
+    if (accepted.length < incoming.length) {
+      const refused = incoming.find((file) => file.size > MAX_INLINE_ATTACHMENT_BYTES);
+      if (refused) notice.set(`${refused.name} is too large to attach`);
+    }
+    if (accepted.length === 0) return;
     edit(() => {
       const names = assignFilenames(
-        incoming,
+        accepted,
         untracked(pool).map((a) => a.filename),
       );
-      const added = incoming.map((file, index) => ({
+      const added = accepted.map((file, index) => ({
         id: nextId++,
         filename: names[index],
         mimeType: file.mimeType,
         size: file.size,
-        source: "paste" as const,
-        uri: file.uri,
+        source,
         file: file.file,
         text: file.text,
       }));
       pool.update((current) => [...current, ...added]);
+      notifyAttachments();
       const before = untracked(draft).slice(0, selection.start);
       const lead = before.length > 0 && !/\s$/.test(before) ? " " : "";
       input?.focus();
@@ -326,19 +339,21 @@ export function Composer(props: ComposerProps) {
   };
 
   const pickFiles = async () => {
-    const picked = await Picker.pickFiles({ multiple: true, maxSize: PICK_MAX_BYTES }).catch(() => []);
+    const picked = await Picker.pickFiles({ multiple: true, maxSize: MAX_ATTACHMENT_BYTES }).catch(() => []);
     const tooLarge = picked.filter((file) => file.status === "tooLarge");
     if (tooLarge.length > 0) notice.set(`${tooLarge[0].name} is too large to attach`);
     attach(
       picked
         .filter((file) => file.status === "read")
         .map((file) => ({ name: file.name, mimeType: file.type, size: file.size, file: file.file ?? undefined })),
+      "pick",
     );
   };
 
   const removeAttachment = (attachment: Attachment) =>
     edit(() => {
       pool.update((current) => current.filter((a) => a.id !== attachment.id));
+      notifyAttachments();
       const text = untracked(draft);
       const citation = citationOf(attachment.filename);
       const at = text.indexOf(citation);
@@ -362,21 +377,18 @@ export function Composer(props: ComposerProps) {
       return;
     }
     notice.set(event.tooLarge.length > 0 ? `${event.tooLarge[0].name} is too large to attach` : null);
-    const files: IncomingFile[] = [
-      ...event.files.map((file) => ({
-        name: file.name || "image.png",
-        mimeType: file.type || mimeTypeOf(file.name),
-        size: file.size,
-        file,
-      })),
-      ...event.uris.map((uri) => {
-        const path = pathOfFileUri(uri);
-        const name = basename(path);
-        return { name, mimeType: mimeTypeOf(name), size: 0, uri };
-      }),
-    ];
+    const files: IncomingFile[] = event.files.map((file) => ({
+      name: file.name || "image.png",
+      mimeType: file.type || mimeTypeOf(file.name),
+      size: file.size,
+      file,
+    }));
     if (files.length > 0) {
       attach(files);
+      return;
+    }
+    if (event.uris.length > 0) {
+      notice.set("Copied file paths are not read by this platform; use Add attachment");
       return;
     }
     if (event.tooLarge.length > 0 || !event.text) return;
@@ -413,6 +425,7 @@ export function Composer(props: ComposerProps) {
         ...all,
         { id: nextId++, filename, mimeType: "text/plain", size: current.text.length, source: "large-paste", text: current.text },
       ]);
+      notifyAttachments();
       input?.focus();
       programmatic = true;
       input?.setSelection(current.from, current.to);
@@ -456,6 +469,7 @@ export function Composer(props: ComposerProps) {
     const { text, attachments } = recalled;
     draft.set(text);
     pool.set(attachments);
+    notifyAttachments();
     selection = { start: text.length, end: text.length };
     input?.setSelection(text.length);
     decorate(text, null);
@@ -522,8 +536,21 @@ export function Composer(props: ComposerProps) {
       draft.set(text);
       decorate(text, null);
     },
+    setDraft: (message) => {
+      cancelEdits();
+      for (const attachment of message.attachments) nextId = Math.max(nextId, attachment.id + 1);
+      draft.set(message.text);
+      pool.set(message.attachments);
+      selection = { start: message.text.length, end: message.text.length };
+      input?.setSelection(message.text.length);
+      offer.set(null);
+      trigger.set(null);
+      notice.set(null);
+      decorate(message.text, null);
+    },
     setNotice: (text) => notice.set(text),
     resetDraft: () => {
+      cancelEdits();
       history.clear();
       pool.set([]);
       offer.set(null);
@@ -534,12 +561,30 @@ export function Composer(props: ComposerProps) {
       decorate("", null);
     },
     text: () => untracked(draft),
+    attachments: () => untracked(pool),
   });
 
   const dictation = props.dictation;
 
   return (
-    <View testID={props.testID ?? "composer"} class={`w-full max-w-[720px] self-center ${expanded() ? "flex-1" : ""}`}>
+    <FileDropZone
+      testID={props.testID ?? "composer"}
+      class={`w-full max-w-[720px] self-center ${expanded() ? "flex-1" : ""}`}
+      onFiles={({ files }) => {
+        dragging.set(false);
+        if (props.textOnly) return;
+        if (files.rejected.length > 0) notice.set(`${files.rejected[0]} could not be read`);
+        attach(
+          files.items.map((file) => ({
+            name: file.filename,
+            mimeType: file.mime,
+            size: file.size,
+            file: new File([file.bytes], file.filename, { type: file.mime }),
+          })),
+          "drop",
+        );
+      }}
+    >
       <If when={open() ? caret() : null}>
         {(anchor) => (
           <Overlay anchor={anchor()} placement="top" align="start" offset={6}>
@@ -570,24 +615,6 @@ export function Composer(props: ComposerProps) {
           if (!props.textOnly) dragging.set(true);
         }}
         onFileDragLeave={() => dragging.set(false)}
-        onFileDrop={(event) => {
-          dragging.set(false);
-          if (props.textOnly) return;
-          attach(
-            event.uris.map((uri, index) => {
-              const path = pathOfFileUri(uri);
-              const name = basename(path);
-              const read = event.files[index];
-              return {
-                name,
-                mimeType: event.mimeTypes[index] || mimeTypeOf(name),
-                size: read?.size ?? 0,
-                uri,
-                file: read?.file ?? undefined,
-              };
-            }),
-          );
-        }}
       >
         <If when={cited().length > 0}>
           <View testID="attachments" class="flex-row flex-wrap gap-1.5 px-3 pt-3">
@@ -630,7 +657,7 @@ export function Composer(props: ComposerProps) {
             submitBehavior={props.enterToSend === false || expanded() ? "newline" : "submit"}
             returnKeyType="send"
             pasteBehavior="report"
-            pasteMaxSize={PICK_MAX_BYTES}
+            pasteMaxSize={MAX_ATTACHMENT_BYTES}
             scrollbar={textHeight() > editorHeight()}
             onChange={({ value }) => {
               const inserted = value.length > untracked(draft).length;
@@ -723,6 +750,6 @@ export function Composer(props: ComposerProps) {
           </View>
         </View>
       </View>
-    </View>
+    </FileDropZone>
   );
 }

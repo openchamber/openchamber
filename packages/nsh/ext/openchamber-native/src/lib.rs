@@ -7,6 +7,7 @@ use nsh_core::prelude::*;
 
 mod composer_language;
 mod emoji;
+mod files;
 pub mod perf;
 pub mod routes;
 mod sync;
@@ -15,10 +16,11 @@ pub mod transcript;
 
 pub use composer_language::{Chip, ComposerLanguage, LanguageContext, Reading, Segment, SessionLink};
 pub use emoji::{Emoji, EmojiMatch};
+pub use files::{DroppedFile, DroppedFiles, FileDropEvent, FileDropZone};
 pub use perf::Perf;
 pub use sync::{Data, MessageText, Workspace};
 pub use text_probe::{ImeStep, KeyTiming, TextProbe};
-pub use transcript::{PartText, ToolDiff, ToolOutput, Transcript};
+pub use transcript::{PartImage, PartText, ToolDiff, ToolOutput, Transcript};
 
 /// What the crate exports to TSX, imported from `openchamber-native`.
 #[native_module("openchamber-native")]
@@ -30,9 +32,11 @@ fn native(registry: &mut Registry) {
         .module::<TextProbe>()
         .module::<ComposerLanguage>()
         .module::<Emoji>()
+        .register::<FileDropZone>()
         .module::<Perf>()
         .module::<Transcript>()
         .register::<MessageText>()
+        .register::<PartImage>()
         .register::<PartText>()
         .register::<ToolDiff>()
         .register::<ToolOutput>();

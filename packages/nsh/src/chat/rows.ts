@@ -3,7 +3,7 @@ import type { MessageShell, PartShell } from "openchamber-native";
 export type ToolPhase = "explore" | "edit" | "run" | "other";
 
 export type Row =
-  | { kind: "user"; key: string; turnId: string; messageId: string; partId: string | null; created: number }
+  | { kind: "user"; key: string; turnId: string; messageId: string; partId: string | null; files: PartShell[]; created: number }
   | { kind: "fold"; key: string; turnId: string; open: boolean; live: boolean; summary: Summary; hidden: number }
   | { kind: "group"; key: string; turnId: string; depth: number; open: boolean; live: boolean; summary: Summary }
   | { kind: "text"; key: string; turnId: string; depth: number; partId: string; live: boolean }
@@ -117,7 +117,8 @@ export function turnRows(turn: Turn, expansion: Expansion, live: boolean): Row[]
   const turnId = turn.id;
   if (turn.user) {
     const text = turn.user.parts.find((part) => part.kind === "text");
-    rows.push({ kind: "user", key: `u:${turn.user.id}`, turnId, messageId: turn.user.id, partId: text?.id ?? null, created: turn.user.created });
+    const files = turn.user.parts.filter((part) => part.kind === "file");
+    rows.push({ kind: "user", key: `u:${turn.user.id}`, turnId, messageId: turn.user.id, partId: text?.id ?? null, files, created: turn.user.created });
   }
   const parts = turn.assistant.flatMap((message) => message.parts.filter(isDrawn));
   const answer = answerParts(turn, live);

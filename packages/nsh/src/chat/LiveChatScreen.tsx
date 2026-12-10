@@ -1,4 +1,4 @@
-import { cleanup, effect, Text, View } from "nsh";
+import { cleanup, effect, signal, Text, View } from "nsh";
 
 import { Sidebar } from "../layout/Sidebar";
 import { sessions as listed, status, transcript as live } from "../sources/desktop-data";
@@ -12,13 +12,15 @@ import { createLiveDrafts } from "./live-drafts";
 
 export function LiveChatScreen() {
   const drafts = createLiveDrafts();
+  const sending = signal<ReadonlySet<string>>(new Set());
   let composer: ComposerApi | undefined;
   let loaded: string | null = null;
   const transcript = createTranscriptStore(liveSource());
   const sessions = createLiveSessionsStore(listed, live);
-  const show = (id: string, text: string) => {
+
+  const show = (id: string, draft: ReturnType<typeof drafts.draft>) => {
     if (live().session !== id) return;
-    composer?.setText(text);
+    composer?.setDraft(draft);
     composer?.setNotice(drafts.error(id));
   };
 
@@ -28,6 +30,7 @@ export function LiveChatScreen() {
     if (!id || id === loaded) return;
     loaded = id;
     transcript.open();
+    transcript.scrollToEnd();
     drafts.move("", id);
     composer?.resetDraft();
     show(id, drafts.draft(id));
@@ -48,8 +51,7 @@ export function LiveChatScreen() {
           <Transcript store={transcript} />
           <View class="absolute bottom-0 inset-x-0 items-center px-6 pb-4">
             <Composer
-              textOnly
-              sendDisabled={transcript.session() == null || transcript.busy()}
+              sendDisabled={transcript.session() == null || transcript.busy() || sending().has(live().session)}
               onReady={(api) => {
                 composer = api;
                 api.resetDraft();
@@ -58,20 +60,36 @@ export function LiveChatScreen() {
               onDraftChange={(text) => {
                 const id = live().session || "";
                 const hadError = drafts.error(id) !== null;
-                drafts.edit(id, text);
+                drafts.edit(id, text, drafts.draft(id).attachments);
                 if (hadError && live().session === id) composer?.setNotice(null);
               }}
-              onSend={({ text }) => {
+              onAttachmentsChange={(attachments) => {
+                const id = live().session || "";
+                drafts.edit(id, composer?.text() ?? drafts.draft(id).text, attachments);
+              }}
+              onSend={({ text, attachments }) => {
                 const id = live().session;
                 if (!id) return;
-                drafts.sent(id);
-                void transcript.send(id, text).catch((error: Error) => {
-                  const newer = drafts.draft(id).length > 0;
-                  const draft = drafts.failed(id, text, `Message not sent: ${String(error)}`);
-                  if (live().session !== id) return;
-                  if (!newer) composer?.setText(draft);
-                  composer?.setNotice(drafts.error(id));
-                });
+                const token = drafts.sent(id);
+                if (token === null) return;
+                sending.update((current) => new Set(current).add(id));
+                void transcript
+                  .send(id, { text, attachments })
+                  .catch((error: Error) => {
+                    const draft = drafts.failed(id, { text, attachments }, `Message not sent: ${String(error)}`, token);
+                    if (!draft || live().session !== id) return;
+                    composer?.setDraft(draft);
+                    composer?.setNotice(drafts.error(id));
+                  })
+                  .finally(() => {
+                    drafts.settled(id, token);
+                    sending.update((current) => {
+                      if (!current.has(id)) return current;
+                      const next = new Set(current);
+                      next.delete(id);
+                      return next;
+                    });
+                  });
               }}
             />
           </View>

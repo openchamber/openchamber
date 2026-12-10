@@ -161,7 +161,7 @@ export function MobileChat(props: { source: TranscriptSource }) {
   marks.log(`mounted rows=${transcript.rows().length}`);
   if (marks.enabled) effect(() => marks.log(transcript.busy() ? "busy" : "idle"));
   marks.onCommand((command) => {
-    if (command === "send") transcript.send(transcript.session()?.id ?? "", STREAM_PROMPT);
+    if (command === "send") transcript.send(transcript.session()?.id ?? "", { text: STREAM_PROMPT, attachments: [] });
     else if (command === "end") transcript.scrollToEnd();
     else if (command === "drawer") settle(true);
     else if (command === "close") {
@@ -213,7 +213,7 @@ export function MobileChat(props: { source: TranscriptSource }) {
           commands={fixtureCommands}
           onReady={(api) => (composer = api)}
           onSend={(message) => {
-            transcript.send(transcript.session()?.id ?? "", message.text);
+            transcript.send(transcript.session()?.id ?? "", message);
             Haptics.impact("light");
           }}
         />

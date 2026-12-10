@@ -6,7 +6,6 @@ export type Attachment = {
   mimeType: string;
   size: number;
   source: AttachmentSource;
-  uri?: string;
   file?: File;
   text?: string;
 };
@@ -15,7 +14,6 @@ export type IncomingFile = {
   name: string;
   mimeType: string;
   size: number;
-  uri?: string;
   file?: File;
   text?: string;
 };
@@ -48,21 +46,6 @@ export function citationsIn(text: string, pool: readonly Attachment[]): Attachme
   const cited = new Set<string>();
   for (const match of text.matchAll(/\[([^\]\n]+)\]/g)) cited.add(citationKey(match[1]));
   return pool.filter((attachment) => cited.has(citationKey(attachment.filename)));
-}
-
-export function basename(path: string): string {
-  const clean = path.replace(/\/+$/, "");
-  const slash = clean.lastIndexOf("/");
-  return slash === -1 ? clean : clean.slice(slash + 1);
-}
-
-export function pathOfFileUri(uri: string): string {
-  if (!uri.startsWith("file://")) return uri;
-  try {
-    return decodeURIComponent(uri.slice("file://".length));
-  } catch {
-    return uri.slice("file://".length);
-  }
 }
 
 const EXTENSION_TYPES = new Map(

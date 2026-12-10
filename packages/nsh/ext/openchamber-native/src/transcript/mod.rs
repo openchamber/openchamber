@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use nsh_core::prelude::*;
 
 pub use store::{MessageShell, PartShell, SessionShell, TranscriptChange};
-pub use view::{PartText, ToolDiff, ToolOutput};
+pub use view::{PartImage, PartText, ToolDiff, ToolOutput};
 
 use source::{FixtureSource, LiveSource};
 use store::store;

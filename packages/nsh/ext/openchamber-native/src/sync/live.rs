@@ -6,7 +6,7 @@
 
 use opencode_kit::model::{self, Message as KitMessage, Part as KitPart, ToolStatus as KitStatus};
 
-use crate::transcript::model::{Message, Part, PartKind, Role, ToolCall, ToolStatus};
+use crate::transcript::model::{FileData, Message, Part, PartKind, Role, ToolCall, ToolStatus};
 use crate::transcript::source::{SessionInfo, Snapshot};
 
 use super::with_store;
@@ -18,7 +18,7 @@ pub(crate) fn snapshot() -> Result<Snapshot, String> {
         Some((
             transcript.session.clone(),
             store.titles.get(&transcript.session).cloned().unwrap_or_default(),
-            store.project.clone(),
+            store.directories.get(&transcript.session).cloned().unwrap_or_else(|| store.project.clone()),
             transcript.messages.iter().map(message).collect(),
         ))
     })
@@ -48,7 +48,11 @@ pub(super) fn mirror(from: usize) {
 fn message(message: &KitMessage) -> (Message, Vec<Part>) {
     match message {
         KitMessage::User { id, text } => {
-            let part = text_part(format!("{id}:text:0"), id, text, false);
+            let text = text_part(format!("{id}:text:0"), id, text, false);
+            let mut parts = vec![text.clone()];
+            for (index, attachment) in model::user_files(id).iter().enumerate() {
+                parts.push(file_part(format!("{id}:file:{index}"), id, attachment));
+            }
             (
                 Message {
                     id: id.clone(),
@@ -60,9 +64,9 @@ fn message(message: &KitMessage) -> (Message, Vec<Part>) {
                     agent: None,
                     finish: None,
                     error: None,
-                    parts: vec![part.id.clone()],
+                    parts: parts.iter().map(|part| part.id.clone()).collect(),
                 },
-                vec![part],
+                parts,
             )
         }
         KitMessage::Assistant(step) => {
@@ -128,6 +132,26 @@ fn text_part(id: String, message_id: &str, text: &str, live: bool) -> Part {
         ended: None,
         tool: None,
         name: None,
+        file: None,
+    }
+}
+
+fn file_part(id: String, message_id: &str, attachment: &model::Attachment) -> Part {
+    Part {
+        id,
+        message_id: message_id.to_owned(),
+        kind: PartKind::File,
+        text: String::new(),
+        live: false,
+        started: None,
+        ended: None,
+        tool: None,
+        name: Some(attachment.name.clone()),
+        file: Some(FileData {
+            name: attachment.name.clone(),
+            mime: attachment.mime.clone(),
+            bytes: attachment.bytes.clone(),
+        }),
     }
 }
 
@@ -144,6 +168,7 @@ fn assistant_part(message_id: &str, index: usize, part: &KitPart, live: bool) ->
             ended: completed.get().map(|at| at as f64),
             tool: None,
             name: None,
+            file: None,
         },
         KitPart::Tool(tool) => {
             let status = tool_status(&tool.status);
@@ -166,6 +191,7 @@ fn assistant_part(message_id: &str, index: usize, part: &KitPart, live: bool) ->
                     metadata: tool.payload.metadata(),
                 }),
                 name: None,
+                file: None,
             }
         }
     }

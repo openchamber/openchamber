@@ -1,6 +1,8 @@
 import { Text, View } from "nsh";
-import { PartText, ToolDiff, ToolOutput } from "openchamber-native";
+import { PartImage, PartText, ToolDiff, ToolOutput } from "openchamber-native";
 
+import { formatFileSize } from "../lib/file-size";
+import type { PartShell } from "openchamber-native";
 import type { Row } from "./rows";
 import { summaryText } from "./rows";
 
@@ -28,9 +30,33 @@ function Counts(props: { additions: () => number; deletions: () => number }) {
   );
 }
 
+function UserFile(props: { file: () => PartShell }) {
+  const name = () => props.file().target ?? "File";
+  const image = () => (props.file().mime ?? "").startsWith("image/");
+  const detail = () => {
+    const extension = name().includes(".") ? name().split(".").pop()?.toUpperCase() ?? "" : "";
+    return [extension, formatFileSize(props.file().size)].filter(Boolean).join(" · ");
+  };
+  return (
+    <View testID={`message-file-${name()}`} class={image() ? "items-start gap-1" : "h-16 w-36 justify-between rounded-lg bg-muted px-2 py-1"}>
+      <If when={image()} else={<View class="flex-1 justify-between"><Text class="text-[12.5px] leading-[17px] text-surface-foreground">{name()}</Text><Text class={`${META} text-muted-foreground`}>{detail()}</Text></View>}>
+        <PartImage partId={props.file().id} />
+        <Text class="max-w-[128px] text-[12.5px] leading-[17px] text-surface-foreground">{name()}</Text>
+      </If>
+    </View>
+  );
+}
+
 export function UserRow(props: { row: () => Of<"user"> }) {
   return (
     <View class="items-end pt-4">
+      <If when={props.row().files.length > 0}>
+        <View class="mb-2 flex-row flex-wrap justify-end gap-1.5">
+          <Each of={props.row().files} key={(file) => file.id}>
+            {(file) => <UserFile file={file} />}
+          </Each>
+        </View>
+      </If>
       <View class="max-w-[85%] rounded-xl rounded-br-sm border border-primary/5 bg-chat-user-message-bg px-5 py-3">
         <If when={props.row().partId}>{(partId) => <PartText partId={partId()} variant="user" />}</If>
       </View>
