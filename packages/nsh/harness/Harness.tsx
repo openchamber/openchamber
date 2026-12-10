@@ -44,6 +44,7 @@ import { OpenChamberLogoFixture } from "./fixtures/openchamber-logo";
 import { HeapSnapshotFixture, HeapSnapshotLocalFixture, StatusDialogEmptyFixture, StatusDialogFixture } from "./fixtures/opencode-status";
 import { OverlayScrollbarFixture, OverlayScrollbarLiveFixture } from "./fixtures/overlay-scrollbar";
 import { PauseClockFixture } from "./fixtures/pause-clock";
+import { PlainDiffFallbackFixture } from "./fixtures/plain-diff-fallback";
 import { ProviderLogoFixture } from "./fixtures/provider-logo";
 import { RadioFixture } from "./fixtures/radio";
 import { ResizableSidebarColumnFixture } from "./fixtures/resizable-sidebar-column";
@@ -136,6 +137,7 @@ const fixtures = new Map([
   ["overlay-scrollbar", OverlayScrollbarFixture],
   ["overlay-scrollbar-live", OverlayScrollbarLiveFixture],
   ["pause-clock", PauseClockFixture],
+  ["plain-diff-fallback", PlainDiffFallbackFixture],
   ["provider-logo", ProviderLogoFixture],
   ["radio", RadioFixture],
   ["resizable-sidebar-column", ResizableSidebarColumnFixture],
