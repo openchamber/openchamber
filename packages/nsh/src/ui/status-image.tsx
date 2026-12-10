@@ -42,27 +42,31 @@ function LoadingState(props: { label: string }) {
 export function StatusImage(props: StatusImageProps) {
   const labels = () => props.labels ?? ENGLISH;
   const attempt = signal(0);
-  const settled = signal<{ attempt: number; status: ImageStatus } | null>(null);
+  const settled = signal<{ src: string; attempt: number; status: ImageStatus } | null>(null);
   const status = (): ImageStatus => {
     const current = settled();
-    return current && current.attempt === attempt() ? current.status : "loading";
+    return current && current.src === props.src && current.attempt === attempt() ? current.status : "loading";
   };
   const blink = waitingBlink(() => props.variant === "thumbnail" && status() === "loading");
 
   const image = () => {
     const run = attempt();
+    const src = props.src;
     return (
       <Image
         testID={props.testID ? `${props.testID}-img` : undefined}
-        src={props.src}
+        src={src}
         accessibilityLabel={props.alt}
         role="image"
         class={`${props.imgClass ?? ""} ${status() === "loading" ? "opacity-0" : ""}`}
         onLoad={({ size }) => {
-          settled.set({ attempt: run, status: "ready" });
+          if (props.src !== src || attempt() !== run) return;
+          settled.set({ src, attempt: run, status: "ready" });
           props.onLoad?.(size);
         }}
-        onError={() => settled.set({ attempt: run, status: "failed" })}
+        onError={() => {
+          if (props.src === src && attempt() === run) settled.set({ src, attempt: run, status: "failed" });
+        }}
       />
     );
   };

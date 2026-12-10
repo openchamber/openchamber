@@ -101,6 +101,7 @@ function ToastItem(props: {
   layout: ToastLayout;
   paused: boolean;
   closeLabel: string;
+  toasterId: string;
   testID?: string;
 }) {
   const id = props.testID;
@@ -108,7 +109,7 @@ function ToastItem(props: {
   const banner = () => props.layout === "banner";
   const buttons = () => Boolean(content().action || content().cancel);
   const close = () => {
-    dismissToast(props.entry.id);
+    dismissToast(props.entry.id, props.toasterId);
   };
   const icon = (): JSX.Element => {
     const kind = content().kind;
@@ -243,6 +244,7 @@ export function Toaster(props: ToasterProps) {
                 layout={props.layout ?? "corner"}
                 paused={toaster.expanded()}
                 closeLabel={props.closeLabel ?? "Close"}
+                toasterId={props.id ?? "default"}
                 testID={props.testIDs?.[entry().id] ?? entry().id}
               />
             ) : null;
