@@ -255,6 +255,14 @@
           "var(--surface-elevated)"
         ]
       }
+    },
+    "dropdown-popup-bg": {
+      "light": "color-mix(in srgb, var(--surface-elevated) 50%, transparent)",
+      "dark": "color-mix(in srgb, var(--surface-elevated) 52%, transparent)"
+    },
+    "dropdown-item-destructive-hover": {
+      "light": "color-mix(in oklab, var(--destructive) 10%, transparent)",
+      "dark": "color-mix(in oklab, var(--destructive) 20%, transparent)"
     }
   }
 }
