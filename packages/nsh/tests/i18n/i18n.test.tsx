@@ -87,7 +87,7 @@ describe("i18n", () => {
     await showLocale("ar");
     const parts = tRich("chat.chatInput.agentStatus.selected", { agent: node });
     expect(parts).toContain(node);
-    expect(parts.filter((part) => typeof part === "string").join("")).not.toContain("%{");
+    expect(parts.filter((part) => part !== node).join("")).not.toContain("%{");
     await showLocale("en");
   });
 });

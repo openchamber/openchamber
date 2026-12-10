@@ -2,6 +2,8 @@ import { digitsOf, round, toDecimal } from "./decimal";
 import { resolveLocale, type ResolvedLocale } from "./locale-data";
 import { PLURAL_CATEGORIES, pluralCategory, type PluralCategory } from "./plural";
 
+export type ResolvedPluralRulesOptions = { locale: string; type: "cardinal"; pluralCategories: PluralCategory[] };
+
 export class PluralRules {
   readonly #locale: ResolvedLocale;
 
@@ -17,7 +19,7 @@ export class PluralRules {
     return pluralCategory(this.#locale.language, digitsOf(rounded, minFraction, 0));
   }
 
-  resolvedOptions(): { locale: string; type: "cardinal"; pluralCategories: PluralCategory[] } {
-    return { locale: this.#locale.entry.plural, type: "cardinal", pluralCategories: PLURAL_CATEGORIES[this.#locale.language] ?? ["one", "other"] };
+  resolvedOptions(): ResolvedPluralRulesOptions {
+    return { locale: this.#locale.entry.plural, type: "cardinal", pluralCategories: PLURAL_CATEGORIES.get(this.#locale.language) ?? ["one", "other"] };
   }
 }

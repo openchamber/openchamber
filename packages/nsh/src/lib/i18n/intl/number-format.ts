@@ -36,6 +36,8 @@ export type ResolvedNumberFormatOptions = {
   compactDisplay?: string;
 };
 
+type CompactRounded = { rounded: Rounded; entry: CompactEntry | null };
+
 function checkDigits(name: string, value: number | undefined, min: number, max: number): number | undefined {
   if (value === undefined) return undefined;
   const number = Math.floor(Number(value));
@@ -142,7 +144,7 @@ export class NumberFormat {
     return digitsOf(result, minFraction, minSignificant, this.#minInteger);
   }
 
-  #compactRounded(value: Decimal, table: CompactEntry[]): { rounded: Rounded; entry: CompactEntry | null } {
+  #compactRounded(value: Decimal, table: CompactEntry[]): CompactRounded {
     if (isZero(value)) return { rounded: this.#rounded(value), entry: table[0] ?? null };
     const entryAt = (power: number) => table[Math.min(Math.max(power, 0), table.length - 1)];
     const multiplierAt = (power: number) => (power < 0 ? 0 : -(Math.min(power, table.length - 1) - entryAt(power).digits + 1));
@@ -162,7 +164,7 @@ export class NumberFormat {
   }
 
   format(input: number | bigint | string): string {
-    const value = typeof input === "number" ? input : Number(input);
+    const value = Number(input);
     const { symbols } = this.#locale.table;
     if (Number.isNaN(value)) return this.#style.positive.replace("{n}", symbols.nan);
     if (!Number.isFinite(value)) return (value < 0 ? this.#style.negative : this.#style.positive).replace("{n}", symbols.infinity);

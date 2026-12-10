@@ -54,6 +54,7 @@ export function loadLocale(target: Locale): Promise<void> {
     pending = (async () => {
       const response = await fetch(CATALOG_URLS[target]);
       if (!response.ok) throw new Error(`the ${target} catalog did not load (${response.status})`);
+      // SAFETY: CATALOG_URLS name the catalogs tools/i18n/codegen.mjs writes, each a flat object of key to text.
       const dictionary = (await response.json()) as Record<string, string>;
       addTranslations({ [target]: dictionary });
       loaded.add(target);
@@ -96,8 +97,9 @@ async function storedLocale(): Promise<Locale | undefined> {
   try {
     const raw = await Storage.getItem(LOCALE_STORAGE_KEY);
     if (!raw) return undefined;
-    const parsed = JSON.parse(raw) as { locale?: unknown };
-    return typeof parsed.locale === "string" ? normalizeLocale(parsed.locale) : undefined;
+    // SAFETY: the stored value is read as unknown; only a string locale passes the check below.
+    const stored = (JSON.parse(raw) as { locale?: unknown }).locale;
+    return String(stored) === stored ? normalizeLocale(stored) : undefined;
   } catch {
     return undefined;
   }
@@ -120,7 +122,8 @@ export async function initializeLocale(hostLanguage?: string): Promise<Locale> {
   return current();
 }
 
-const translateRaw = nshT as unknown as (key: string) => string;
+// SAFETY: called without parameters, nsh's t returns the text with its %{name} placeholders as written, which formatTemplate fills.
+const translateRaw = nshT as (key: I18nKey) => string;
 
 export function template(key: I18nKey): string {
   return formatTemplate(translateRaw(key));
@@ -132,16 +135,17 @@ export function applyPlural(text: string, count: number, target: Locale = curren
   return applyPluralTemplate(text, count, category, number);
 }
 
-export function t<K extends I18nKey>(key: K, ...args: TranslateArgs<K>): string {
-  const params = args[0] as I18nParams | undefined;
+export function t<K extends I18nKey>(key: K, ...args: TranslateArgs<K>): string;
+export function t(key: I18nKey, params?: I18nParams): string {
   let text = translateRaw(key);
-  if (params && typeof params.count === "number" && text.includes("{count, plural,")) {
-    text = applyPlural(text, params.count);
+  const count = Number(params?.count);
+  if (params && Object.is(count, params.count) && text.includes("{count, plural,")) {
+    text = applyPlural(text, count);
   }
   return formatTemplate(text, params);
 }
 
-const isPrimitive = (value: unknown): value is I18nValue => value === null || (typeof value !== "object" && typeof value !== "function");
+const isPrimitive = <N>(value: N | I18nValue): value is I18nValue => value === null || Object(value) !== value;
 
 export function tRich<N>(key: I18nKey, values: Record<string, N | I18nValue>): Array<string | N> {
   const raw = translateRaw(key);
@@ -155,7 +159,10 @@ export function tRich<N>(key: I18nKey, values: Record<string, N | I18nValue>): A
     const value = values[part.name];
     if (value === null || value === undefined) parts.push(`{${part.name}}`);
     else if (!isPrimitive(value)) parts.push(value);
-    else parts.push(typeof value === "string" ? isolateInsertedText(value, sentenceHasRightToLeft) : String(value));
+    else {
+      const text = String(value);
+      parts.push(text === value ? isolateInsertedText(text, sentenceHasRightToLeft) : text);
+    }
   }
   return parts;
 }

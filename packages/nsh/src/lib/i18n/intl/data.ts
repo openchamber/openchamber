@@ -31,7 +31,7 @@ export type TagEntry = { resolved: string; plural: string; table: string };
 
 export type IntlData = {
   source: { electron: string; chrome: string; icu: string; cldr: string };
-  shapes: string[];
+  skeletons: string[];
   tags: Record<string, TagEntry>;
   tables: Record<string, LocaleTable>;
   pool: string[][];

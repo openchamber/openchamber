@@ -1,14 +1,6 @@
-// Runs under Electron's own Node (ELECTRON_RUN_AS_NODE), which formats
-// with the ICU and CLDR data the React app's renderer uses, and prints the
-// formatting tables the NSH app formats with (src/lib/i18n/intl) as JSON.
-// `intl.mjs` starts it; see DOCUMENTATION.md, *Formatting*.
-//
-// A table is read from what Intl writes (formatToParts), not from CLDR's
-// files, so a language Electron's ICU lacks (Galician) formats in the NSH
-// app as it does in the React app: as English.
 'use strict';
 
-const { DATE_SHAPES, LOCALE_TAGS, UNITS, CURRENCIES, RELATIVE_UNITS } = JSON.parse(process.argv[2]);
+const { DATE_SKELETONS, LOCALE_TAGS, UNITS, CURRENCIES, RELATIVE_UNITS } = JSON.parse(process.argv[2]);
 
 const NUMERIC = new Set(['integer', 'group', 'decimal', 'fraction']);
 
@@ -16,8 +8,6 @@ const fail = (message) => {
   throw new Error(message);
 };
 
-// A number's parts as a pattern: the run of digits and separators is `{n}`,
-// every other part is kept as written.
 const numberPattern = (parts) => {
   let out = '';
   let inNumber = false;
@@ -41,11 +31,10 @@ const digitsOf = (tag) => {
   return digits === '0123456789' ? null : digits;
 };
 
-// `scale` reads a style that multiplies (percent: 100) at the number it shows.
-const grouping = (tag, options, scale = 1) => {
-  const parts = new Intl.NumberFormat(tag, options).formatToParts(1234567890 / scale);
+const grouping = (tag, options, styleMultiplier = 1) => {
+  const parts = new Intl.NumberFormat(tag, options).formatToParts(1234567890 / styleMultiplier);
   const integers = parts.filter((part) => part.type === 'integer').map((part) => Array.from(part.value).length);
-  const groupsOf = (value) => new Intl.NumberFormat(tag, options).formatToParts(value / scale).filter((part) => part.type === 'group').length;
+  const groupsOf = (value) => new Intl.NumberFormat(tag, options).formatToParts(value / styleMultiplier).filter((part) => part.type === 'group').length;
   return {
     primary: integers.length > 1 ? integers[integers.length - 1] : 0,
     secondary: integers.length > 2 ? integers[integers.length - 2] : (integers.length > 1 ? integers[integers.length - 1] : 0),
@@ -66,18 +55,15 @@ const symbolsOf = (tag) => {
   };
 };
 
-// The positive and negative pattern of a style.
-const stylePatterns = (tag, options, scale = 1) => {
+const stylePatterns = (tag, options, styleMultiplier = 1) => {
   const format = new Intl.NumberFormat(tag, options);
   return {
     positive: numberPattern(format.formatToParts(1234.5)),
     negative: numberPattern(format.formatToParts(-1234.5)),
-    grouping: grouping(tag, options, scale),
+    grouping: grouping(tag, options, styleMultiplier),
   };
 };
 
-// Patterns by plural category collapse to one (`*`, `-*` for negative
-// numbers) when every category writes the same.
 const collapse = (byCategory) => {
   const out = {};
   for (const negative of [false, true]) {
@@ -94,7 +80,6 @@ const SAMPLES = [
   1000, 1000000, 0.5, 1.5, 2.5, 0.1, 1.1, 2.1, 1.25,
 ];
 
-// Per plural category, the pattern a counted style writes.
 const pluralPatterns = (tag, format, pluralRules, values = SAMPLES) => {
   const byCategory = {};
   for (const value of values) {
@@ -112,30 +97,20 @@ const pluralPatterns = (tag, format, pluralRules, values = SAMPLES) => {
   return collapse(byCategory);
 };
 
-// The plural of a compact number is the shown number's (`1,5 million`,
-// `2 millions`): ICU does not apply CLDR's exponent operand here.
 const compactCategory = (tag, shown) => new Intl.PluralRules(tag).select(shown);
 
-// The number a compact form shows; a form without digits (French `mille`)
-// is the one for exactly 1.
 const shownNumber = (parts) => (parts.some((part) => part.type === 'integer') ? Number(parts
   .filter((part) => part.type === 'integer' || part.type === 'fraction' || part.type === 'decimal')
   .map((part) => (part.type === 'decimal' ? '.' : part.value))
   .join('')) : 1);
 
-// Numbers with `digits` integer digits, as a compact form shows them,
-// enough to meet every plural category: all of them up to three digits
-// (and the decimals of one digit), a thousand spread over the range above.
-const compactShown = (digits) => {
+const compactSamples = (digits) => {
   const low = 10 ** (digits - 1);
   if (digits > 3) return Array.from({ length: 1000 }, (_, index) => low + index * Math.max(1, Math.floor((9 * low) / 1000)) + (index % 10));
   const integers = Array.from({ length: 9 * low }, (_, index) => low + index);
   return digits === 1 ? [...integers, ...Array.from({ length: 89 }, (_, index) => Math.round((1.1 + index * 0.1) * 10) / 10)] : integers;
 };
 
-// Compact notation: per power of ten, how many digits it shows (the rest
-// is the unit, `K`), and the pattern for each plural category, with the
-// plural taken as ICU takes it, from the shown number and its exponent.
 const compactTable = (tag, options) => {
   const format = new Intl.NumberFormat(tag, { notation: 'compact', ...options });
   const table = [];
@@ -145,7 +120,7 @@ const compactTable = (tag, options) => {
     const digits = Math.max(1, Array.from(shown).length);
     const entry = { digits, patterns: {} };
     const scale = 10 ** (magnitude - digits + 1);
-    for (const shownValue of compactShown(digits)) {
+    for (const shownValue of compactSamples(digits)) {
       const value = Math.round(shownValue * scale * 1000) / 1000;
       if (Math.floor(Math.log10(value)) !== magnitude) continue;
       for (const sign of [1, -1]) {
@@ -220,15 +195,8 @@ const listTable = (tag) => {
   return table;
 };
 
-// Date shapes ---------------------------------------------------------------
-
 const PROBE = (month, day, hour, minute, second) => new Date(Date.UTC(2026, month, day, hour, minute, second));
 
-// The pattern of a shape: its parts in order, each field with how it is
-// written (numeric, 2-digit, or names read per value), the literals as
-// they are. Fields come from a date in UTC so the probe's values are known.
-// Lists of names (months, weekdays, day periods) are kept once and named
-// by their index in `pool`.
 const pool = [];
 const pooled = new Map();
 const intern = (names) => {
@@ -240,19 +208,19 @@ const intern = (names) => {
   return pooled.get(key);
 };
 
-const datePattern = (tag, shape) => {
-  const options = { ...shape, timeZone: 'UTC' };
+const datePattern = (tag, skeleton) => {
+  const options = { ...skeleton, timeZone: 'UTC' };
   const format = new Intl.DateTimeFormat(tag, options);
   const resolved = format.resolvedOptions();
   const sample = format.formatToParts(PROBE(0, 5, 3, 4, 5));
   const late = format.formatToParts(PROBE(10, 25, 15, 34, 45));
   if (sample.length !== late.length || sample.some((part, index) => part.type !== late[index].type)) {
-    fail(`${tag} ${JSON.stringify(shape)}: the parts change with the date`);
+    fail(`${tag} ${JSON.stringify(skeleton)}: the parts change with the date`);
   }
   const tokens = [];
   for (const [index, part] of sample.entries()) {
     if (part.type === 'literal') {
-      if (late[index].value !== part.value) fail(`${tag} ${JSON.stringify(shape)}: literal ${JSON.stringify(part.value)} changes with the date`);
+      if (late[index].value !== part.value) fail(`${tag} ${JSON.stringify(skeleton)}: literal ${JSON.stringify(part.value)} changes with the date`);
       tokens.push(`'${part.value}`);
       continue;
     }
@@ -273,17 +241,15 @@ const datePattern = (tag, shape) => {
       const letter = { h11: 'K', h12: 'h', h23: 'H', h24: 'k' }[resolved.hourCycle] ?? fail(`${tag}: no hour cycle`);
       tokens.push(twice(letter, width(part.value)));
     } else {
-      fail(`${tag} ${JSON.stringify(shape)}: no support for the ${part.type} part`);
+      fail(`${tag} ${JSON.stringify(skeleton)}: no support for the ${part.type} part`);
     }
   }
   return [resolved.hourCycle ?? '', ...tokens];
 };
 
-// A shape's key, as src/lib/i18n/intl/date-time-format.ts writes it.
-const SHAPE_FIELDS = ['weekday', 'year', 'month', 'day', 'hour', 'minute', 'second', 'dateStyle', 'timeStyle', 'hour12'];
-const shapeKey = (shape) => SHAPE_FIELDS.filter((field) => shape[field] !== undefined).map((field) => `${field}=${shape[field]}`).join(',');
+const SKELETON_FIELDS = ['weekday', 'year', 'month', 'day', 'hour', 'minute', 'second', 'dateStyle', 'timeStyle', 'hour12'];
+const skeletonKey = (skeleton) => SKELETON_FIELDS.filter((field) => skeleton[field] !== undefined).map((field) => `${field}=${skeleton[field]}`).join(',');
 
-// Reads one table per locale tag; tags whose tables are equal share one.
 const tables = {};
 const tags = {};
 const seen = new Map();
@@ -306,7 +272,7 @@ for (const tag of LOCALE_TAGS) {
       };
     }
   }
-  const dates = DATE_SHAPES.map((shape) => datePattern(tag, shape));
+  const dates = DATE_SKELETONS.map((skeleton) => datePattern(tag, skeleton));
   const table = {
     digits: digitsOf(tag),
     symbols: symbolsOf(tag),
@@ -338,7 +304,7 @@ process.stdout.write(JSON.stringify({
     icu: process.versions.icu,
     cldr: process.versions.cldr,
   },
-  shapes: DATE_SHAPES.map(shapeKey),
+  skeletons: DATE_SKELETONS.map(skeletonKey),
   tags,
   tables,
   pool,

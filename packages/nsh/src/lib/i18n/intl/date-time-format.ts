@@ -1,6 +1,6 @@
 import { localeSettings } from "nsh";
 
-import { localizeDigits, namesAt, resolveLocale, shapeIndex, type ResolvedLocale } from "./locale-data";
+import { localizeDigits, namesAt, resolveLocale, skeletonIndex, type ResolvedLocale } from "./locale-data";
 
 export type DateTimeFormatOptions = {
   weekday?: "short";
@@ -32,7 +32,7 @@ type Defaults = "date" | "time" | "all";
 
 type Fields = { year: number; month: number; day: number; weekday: number; hour: number; minute: number; second: number };
 
-const SHAPE_FIELDS = ["weekday", "year", "month", "day", "hour", "minute", "second", "dateStyle", "timeStyle", "hour12"] as const;
+const SKELETON_FIELDS = ["weekday", "year", "month", "day", "hour", "minute", "second", "dateStyle", "timeStyle", "hour12"] as const;
 const DATE_FIELDS = ["weekday", "year", "month", "day"] as const;
 const TIME_FIELDS = ["hour", "minute", "second"] as const;
 
@@ -141,22 +141,22 @@ export class DateTimeFormat {
 
   constructor(locales?: string | readonly string[], options: DateTimeFormatOptions = {}, defaults: Defaults = "date", required: Defaults = "all") {
     this.#locale = resolveLocale(locales);
-    const shape: DateTimeFormatOptions = { ...options };
-    if (shape.hour12 === undefined && shape.hourCycle !== undefined) shape.hour12 = shape.hourCycle === "h11" || shape.hourCycle === "h12";
-    const hasStyle = shape.dateStyle !== undefined || shape.timeStyle !== undefined;
-    const hasDate = DATE_FIELDS.some((field) => shape[field] !== undefined);
-    const hasTime = TIME_FIELDS.some((field) => shape[field] !== undefined);
+    const skeleton: DateTimeFormatOptions = { ...options };
+    if (skeleton.hour12 === undefined && skeleton.hourCycle !== undefined) skeleton.hour12 = skeleton.hourCycle === "h11" || skeleton.hourCycle === "h12";
+    const hasStyle = skeleton.dateStyle !== undefined || skeleton.timeStyle !== undefined;
+    const hasDate = DATE_FIELDS.some((field) => skeleton[field] !== undefined);
+    const hasTime = TIME_FIELDS.some((field) => skeleton[field] !== undefined);
     if (!hasStyle) {
       const needDefaults = required === "date" ? !hasDate : required === "time" ? !hasTime : !hasDate && !hasTime;
-      if (needDefaults && (defaults === "date" || defaults === "all")) Object.assign(shape, { year: "numeric", month: "numeric", day: "numeric" });
-      if (needDefaults && (defaults === "time" || defaults === "all")) Object.assign(shape, { hour: "numeric", minute: "numeric", second: "numeric" });
+      if (needDefaults && (defaults === "date" || defaults === "all")) Object.assign(skeleton, { year: "numeric", month: "numeric", day: "numeric" });
+      if (needDefaults && (defaults === "time" || defaults === "all")) Object.assign(skeleton, { hour: "numeric", minute: "numeric", second: "numeric" });
     }
-    if (shape.hour === undefined && shape.timeStyle === undefined) delete shape.hour12;
-    const key = SHAPE_FIELDS.filter((field) => shape[field] !== undefined).map((field) => `${field}=${String(shape[field])}`).join(",");
-    const index = shapeIndex(key);
-    if (index < 0) throw new RangeError(`no date pattern for {${key}} in the NSH app: add the shape to DATE_SHAPES in tools/i18n/intl.mjs`);
+    if (skeleton.hour === undefined && skeleton.timeStyle === undefined) delete skeleton.hour12;
+    const key = SKELETON_FIELDS.filter((field) => skeleton[field] !== undefined).map((field) => `${field}=${String(skeleton[field])}`).join(",");
+    const index = skeletonIndex(key);
+    if (index < 0) throw new RangeError(`no date pattern for {${key}} in the NSH app: add the skeleton to DATE_SKELETONS in tools/i18n/intl.mjs`);
     this.#pattern = this.#locale.table.dates[index];
-    this.#options = shape;
+    this.#options = skeleton;
     if (options.timeZone !== undefined && zoneOffsetMinutes(options.timeZone) === null && options.timeZone !== localeSettings().timeZone) {
       new globalThis.Intl.DateTimeFormat("en-US", { timeZone: options.timeZone });
     }
@@ -164,7 +164,7 @@ export class DateTimeFormat {
   }
 
   formatToParts(date: Date | number = Date.now()): DateTimeFormatPart[] {
-    const time = typeof date === "number" ? date : date.getTime();
+    const time = date instanceof Date ? date.getTime() : date;
     if (!Number.isFinite(time)) throw new RangeError("Invalid time value");
     const fields = fieldsOf(time, this.#timeZone);
     return this.#pattern.slice(1).map((token) => render(token, fields, this.#locale.table.digits));
@@ -193,7 +193,7 @@ export class DateTimeFormat {
 }
 
 function toLocale(date: Date | number, kind: Defaults, locales?: string | readonly string[], options?: DateTimeFormatOptions): string {
-  const time = typeof date === "number" ? date : date.getTime();
+  const time = date instanceof Date ? date.getTime() : date;
   if (!Number.isFinite(time)) return "Invalid Date";
   return new DateTimeFormat(locales, options, kind, kind).format(time);
 }

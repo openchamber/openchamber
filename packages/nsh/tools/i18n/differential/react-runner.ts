@@ -1,9 +1,5 @@
-// Runs the differential cases through the React app's own code, under
-// Electron's Node (ELECTRON_RUN_AS_NODE), whose ICU is the renderer's, and
-// prints the fixture the NSH test compares against. differential.mjs
-// bundles it with Bun and starts it.
 import { useI18nStore, formatMessage } from '../../../../ui/src/lib/i18n/store';
-import type { I18nKey, Locale } from '../../../../ui/src/lib/i18n';
+import type { I18nKey } from '../../../../ui/src/lib/i18n';
 import { getIntlLocale } from '../../../../ui/src/lib/i18n/intl';
 import { formatCompactNumber } from '../../../../ui/src/lib/numberFormat';
 import { formatMoney } from '../../../../ui/src/lib/money';
@@ -31,53 +27,47 @@ import { buildCases, type Case } from './cases';
 
 const DICTIONARIES = { en, de, fr, nl, 'zh-CN': zhCN, 'zh-TW': zhTW, uk, es, 'pt-BR': ptBR, ko, pl, ja, tr, ar, he, it, gl } as const;
 
-type Kind = 'format' | 'date' | 'time' | 'all';
-
 function run(entry: Case): string {
-  const locale = entry.locale as Locale;
+  const { locale } = entry;
   const dictionary = DICTIONARIES[locale];
   useI18nStore.setState({ locale, dictionary });
   const intl = getIntlLocale(locale);
-  const args = entry.args as never[];
   switch (entry.fn) {
     case 'number': {
-      const [options, value] = args as [Intl.NumberFormatOptions | undefined, number];
-      return options === undefined ? value.toLocaleString(intl) : new Intl.NumberFormat(intl, options).format(value);
+      const [options, value] = entry.args;
+      return options === null ? value.toLocaleString(intl) : new Intl.NumberFormat(intl, options).format(value);
     }
     case 'date': {
-      const [options, kind, time] = args as [Intl.DateTimeFormatOptions | undefined, Kind, number];
+      const [options, call, time] = entry.args;
       const date = new Date(time);
-      if (kind === 'format') return new Intl.DateTimeFormat(intl, options).format(date);
-      if (kind === 'date') return date.toLocaleDateString(intl, options);
-      if (kind === 'time') return date.toLocaleTimeString(intl, options);
-      return date.toLocaleString(intl, options);
+      const dateOptions = options ?? undefined;
+      if (call === 'format') return new Intl.DateTimeFormat(intl, dateOptions).format(date);
+      if (call === 'date') return date.toLocaleDateString(intl, dateOptions);
+      if (call === 'time') return date.toLocaleTimeString(intl, dateOptions);
+      return date.toLocaleString(intl, dateOptions);
     }
     case 'formatMoney':
-      return formatMoney(args[0]);
+      return formatMoney(entry.args[0]);
     case 'formatCompactNumber':
-      return formatCompactNumber(args[0]);
+      return formatCompactNumber(entry.args[0]);
     case 'formatRetryCountdown':
-      return formatRetryCountdown(args[0], locale);
+      return formatRetryCountdown(entry.args[0], locale);
     case 'formatTimeForPreference':
-      return formatTimeForPreference(args[0], args[1], args[2]);
+      return formatTimeForPreference(...entry.args);
     case 'formatDateTimeForPreference':
-      return formatDateTimeForPreference(args[0], args[1], args[2]);
-    case 'relative': {
-      const [options, value, unit] = args as [Intl.RelativeTimeFormatOptions, number, Intl.RelativeTimeFormatUnit];
-      return new Intl.RelativeTimeFormat(intl, options).format(value, unit);
-    }
+      return formatDateTimeForPreference(...entry.args);
+    case 'relative':
+      return new Intl.RelativeTimeFormat(intl, entry.args[0]).format(entry.args[1], entry.args[2]);
     case 'applyPlural':
-      return applyPlural(dictionary[args[0] as I18nKey], args[1], locale);
+      // SAFETY: cases.ts takes its plural keys from the React catalog.
+      return applyPlural(dictionary[entry.args[0] as I18nKey], entry.args[1], locale);
     case 'plural':
-      return new Intl.PluralRules(locale).select(args[0]);
-    case 'list': {
-      const [options, items] = args as [Intl.ListFormatOptions, string[]];
-      return new Intl.ListFormat(intl, options).format(items);
-    }
+      return new Intl.PluralRules(locale).select(entry.args[0]);
+    case 'list':
+      return new Intl.ListFormat(intl, entry.args[0]).format(entry.args[1]);
     case 't':
-      return formatMessage(dictionary, args[0] as I18nKey, args[1]);
-    default:
-      throw new Error(`unknown case ${entry.fn}`);
+      // SAFETY: cases.ts takes its translation keys from the React catalog.
+      return formatMessage(dictionary, entry.args[0] as I18nKey, entry.args[1] ?? undefined);
   }
 }
 

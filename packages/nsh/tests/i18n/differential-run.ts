@@ -1,4 +1,4 @@
-import { applyLocale, applyPlural, t, template, type I18nKey, type Locale } from "../../src/lib/i18n";
+import { applyLocale, applyPlural, t, template, type I18nKey, type I18nParams } from "../../src/lib/i18n";
 import { getIntlLocale } from "../../src/lib/i18n/runtime";
 import {
   DateTimeFormat,
@@ -10,18 +10,14 @@ import {
   NumberFormat,
   PluralRules,
   RelativeTimeFormat,
-  type DateTimeFormatOptions,
-  type ListFormatOptions,
-  type NumberFormatOptions,
-  type RelativeTimeFormatOptions,
-  type RelativeTimeUnit,
 } from "../../src/lib/i18n/intl";
 import { formatMoney } from "../../src/lib/money";
 import { formatCompactNumber } from "../../src/lib/numberFormat";
 import { formatRetryCountdown } from "../../src/lib/retryCountdown";
-import { formatDateTimeForPreference, formatTimeForPreference, type TimeFormatPreference } from "../../src/lib/timeFormat";
+import { formatDateTimeForPreference, formatTimeForPreference } from "../../src/lib/timeFormat";
+import type { Case } from "../../tools/i18n/differential/cases";
 
-export type DifferentialCase = { id: string; group: string; locale: string; fn: string; args: unknown[]; expected: string; zoned?: boolean };
+export type DifferentialCase = Case<I18nKey> & { expected: string; zoned?: boolean };
 
 export type Fixture = {
   source: { electron: string; icu: string; timeZone: string; offsets: number[] };
@@ -29,53 +25,46 @@ export type Fixture = {
   sweep?: DifferentialCase[];
 };
 
-type Kind = "format" | "date" | "time" | "all";
+// SAFETY: a case pairs each key with the parameters cases.ts gives it, which t's per-key parameter types cannot follow through the fixture.
+const translate = t as (key: I18nKey, params?: I18nParams) => string;
 
 export function runCase(entry: DifferentialCase): string {
-  const locale = entry.locale as Locale;
+  const { locale } = entry;
   applyLocale(locale);
   const intl = getIntlLocale(locale);
-  const args = entry.args.map((value) => (value === null ? undefined : value));
   switch (entry.fn) {
     case "number": {
-      const [options, value] = args as [NumberFormatOptions | undefined, number];
-      return options === undefined ? formatNumberToLocaleString(value, intl) : new NumberFormat(intl, options).format(value);
+      const [options, value] = entry.args;
+      return options === null ? formatNumberToLocaleString(value, intl) : new NumberFormat(intl, options).format(value);
     }
     case "date": {
-      const [options, kind, time] = args as [DateTimeFormatOptions | undefined, Kind, number];
-      if (kind === "format") return new DateTimeFormat(intl, options).format(time);
-      if (kind === "date") return dateToLocaleDateString(time, intl, options);
-      if (kind === "time") return dateToLocaleTimeString(time, intl, options);
-      return dateToLocaleString(time, intl, options);
+      const [options, call, time] = entry.args;
+      const dateOptions = options ?? undefined;
+      if (call === "format") return new DateTimeFormat(intl, dateOptions).format(time);
+      if (call === "date") return dateToLocaleDateString(time, intl, dateOptions);
+      if (call === "time") return dateToLocaleTimeString(time, intl, dateOptions);
+      return dateToLocaleString(time, intl, dateOptions);
     }
     case "formatMoney":
-      return formatMoney(args[0] as number);
+      return formatMoney(entry.args[0]);
     case "formatCompactNumber":
-      return formatCompactNumber(args[0] as number);
+      return formatCompactNumber(entry.args[0]);
     case "formatRetryCountdown":
-      return formatRetryCountdown(args[0] as number, locale);
+      return formatRetryCountdown(entry.args[0], locale);
     case "formatTimeForPreference":
-      return formatTimeForPreference(args[0] as number, args[1] as TimeFormatPreference, args[2] as { precision?: "minute" | "second"; hour?: "numeric" | "2-digit" });
+      return formatTimeForPreference(...entry.args);
     case "formatDateTimeForPreference":
-      return formatDateTimeForPreference(args[0] as number, args[1] as TimeFormatPreference, args[2] as DateTimeFormatOptions);
-    case "relative": {
-      const [options, value, unit] = args as [RelativeTimeFormatOptions, number, RelativeTimeUnit];
-      return new RelativeTimeFormat(intl, options).format(value, unit);
-    }
+      return formatDateTimeForPreference(...entry.args);
+    case "relative":
+      return new RelativeTimeFormat(intl, entry.args[0]).format(entry.args[1], entry.args[2]);
     case "applyPlural":
-      return applyPlural(template(args[0] as I18nKey), args[1] as number, locale);
+      return applyPlural(template(entry.args[0]), entry.args[1], locale);
     case "plural":
-      return new PluralRules(locale).select(args[0] as number);
-    case "list": {
-      const [options, items] = args as [ListFormatOptions, string[]];
-      return new ListFormat(intl, options).format(items);
-    }
-    case "t": {
-      const translate = t as unknown as (key: string, params?: Record<string, unknown>) => string;
-      return translate(args[0] as string, args[1] as Record<string, unknown> | undefined);
-    }
-    default:
-      throw new Error(`unknown case ${entry.fn}`);
+      return new PluralRules(locale).select(entry.args[0]);
+    case "list":
+      return new ListFormat(intl, entry.args[0]).format(entry.args[1]);
+    case "t":
+      return translate(entry.args[0], entry.args[1] ?? undefined);
   }
 }
 

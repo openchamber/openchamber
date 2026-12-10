@@ -37,7 +37,7 @@ describe("intl edge cases, as Electron's ICU writes them", () => {
     expect(new RelativeTimeFormat("uk-UA").format(1.5, "hour")).toBe("через 1,5 години");
   });
 
-  test("a date shape without a table names the list to extend", () => {
-    expect(() => new DateTimeFormat("en-US", { year: "numeric", second: "2-digit" } as never)).toThrow();
+  test("a date skeleton without a table names the list to extend", () => {
+    expect(() => new DateTimeFormat("en-US", { year: "numeric", second: "2-digit" })).toThrow();
   });
 });

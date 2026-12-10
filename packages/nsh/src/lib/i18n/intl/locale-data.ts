@@ -25,7 +25,7 @@ function lookup(tag: string): string | undefined {
 }
 
 export function resolveLocale(locales: string | readonly string[] | undefined): ResolvedLocale {
-  const requested = locales === undefined ? [] : typeof locales === "string" ? [locales] : [...locales];
+  const requested = locales === undefined ? [] : [locales].flat();
   const tag = requested.map(lookup).find((known) => known !== undefined) ?? lookup(defaultTag()) ?? "en-US";
   let entry = resolved.get(tag);
   if (!entry) {
@@ -40,8 +40,8 @@ export function namesAt(index: number): string[] {
   return INTL_DATA.pool[index];
 }
 
-export function shapeIndex(key: string): number {
-  return INTL_DATA.shapes.indexOf(key);
+export function skeletonIndex(key: string): number {
+  return INTL_DATA.skeletons.indexOf(key);
 }
 
 export function localizeDigits(text: string, digits: string | null): string {

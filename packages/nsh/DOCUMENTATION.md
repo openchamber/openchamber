@@ -156,7 +156,7 @@ Without the committed lock (above) the same new worktree took 24 s for its first
 
 ### Text
 
-The React app's catalogs (`packages/ui/src/lib/i18n/messages`) are the only source of UI text. `tools/i18n/codegen.mjs` imports each locale's assembled dictionary, as the React app loads it, and writes `locales/en.json` (rust-i18n's format: NSH bundles it, and its `t`, `setLocale` and `translations.d.ts` read it), `src/lib/i18n/catalogs/<locale>.json` for the other 16 languages, and `src/lib/i18n/catalog.generated.ts` (the locales, their catalogs' asset URLs, every key's parameters). None is committed: `scripts/nsh` regenerates them before every command when a catalog is newer (9 ms when nothing changed, 0.4 s when something did), so the port's text cannot drift from React by hand. The first command in a checkout needs `bun`.
+The React app's catalogs (`packages/ui/src/lib/i18n/messages`) are the only source of UI text. `tools/i18n/codegen.mjs` imports each locale's assembled dictionary, as the React app loads it, and writes `locales/en.json` (rust-i18n's format: NSH bundles it, and its `t`, `setLocale` and `translations.d.ts` read it), `src/lib/i18n/catalogs/<locale>.json` for the other 16 languages, and `src/lib/i18n/catalog.generated.ts` (the locales, their catalogs' asset URLs, every key's parameters). None is committed: `scripts/nsh` regenerates them before every command when a catalog is newer (`codegen.mjs --if-stale`: the newest of packages/ui's messages, its `runtime.ts` and `tools/i18n` against the stamp `locales/.generated`; 9 ms when nothing changed, 0.4 s when something did), so the port's text cannot drift from React by hand. The first command in a checkout needs `bun`.
 
 Only English is in the bundle, as in the React app, which imports a dictionary when the user picks its language. Another language's catalog (about 1 MB) is an asset the app fetches and hands to NSH's `addTranslations` on the first switch to it. With all 17 bundled the app's bundle was 18.3 MB and every `nsh test` file spent 0.3 s bundling it; with English alone it is 1.3 MB, and opening the app in a test went from 0.8 s to 0.07 s.
 
@@ -197,22 +197,31 @@ Never call the global `Intl` or `toLocaleString`: QuickJS has none of its own, a
 
 They format from tables read out of the ICU of the Electron the React app ships with (`src/lib/i18n/intl/data.generated.ts`, 145 KB, 18 KB gzipped, 17 locales), not from CLDR: Electron's trimmed ICU has no Galician, so the React app writes Galician dates and numbers in English, and so does the port. ICU4X in our crate was the other option and lost on both counts: 1.06 MB more in a stripped release binary for a subset of these formatters, and different output (real Galician, U+2011 in Hebrew lists).
 
-The tables cover what the React app formats: decimal, percent, USD and compact numbers, units (byte to gigabyte, millisecond to week; short and narrow), relative times, lists, plurals, and the date shapes in `DATE_SHAPES` in `tools/i18n/intl.mjs`. Anything else throws a `RangeError` that names the list to extend. A new date shape, unit or currency goes into that list, then:
+The tables cover what the React app formats: decimal, percent, USD and compact numbers, units (byte to gigabyte, millisecond to week; short and narrow), relative times, lists, plurals, and the date skeletons (the option sets that choose a date pattern) in `DATE_SKELETONS` in `tools/i18n/intl.mjs`; a skeleton with an hour comes in three, the locale's clock, `hour12: true` and `hour12: false`. Anything else throws a `RangeError` that names the list to extend. A new date skeleton, unit or currency goes into that list, then:
 
 ```sh
 bun tools/i18n/intl.mjs               # rewrite the tables; needs `bun install` at the repository root for Electron
 bun tools/i18n/intl.mjs --check       # exit 1 when the tables differ from what Electron writes now
 ```
 
+`intl.mjs` runs `intl-extract.cjs` under Electron's own Node (`ELECTRON_RUN_AS_NODE`), from `packages/electron/node_modules` or `$OPENCHAMBER_ELECTRON`. Every table is read from what that `Intl` writes (`formatToParts`), never from CLDR's files, which is how Galician comes out as English. How the tables are encoded:
+
+- A number pattern is the formatted text with its run of digits and separators replaced by `{n}`. Patterns by plural category collapse to `*` (`-*` for negative numbers) when every category writes the same.
+- Compact notation has, per power of ten, how many digits it shows and a pattern per plural category of the shown number (`1,5 million`, `2 millions`): ICU does not apply CLDR's exponent operand there. A form without digits (French `mille`) is the one for exactly 1 (`=1`).
+- A date pattern is the hour cycle, then one token per part, read from probe dates in UTC: `'text` is a literal, a field letter repeated to its width (`y`, `MM`, `d`, `h`/`H`/`K`/`k` by hour cycle, `mm`, `ss`) a number, and `M#n`, `E#n`, `a#n` month, weekday and day-period names at index `n` of the shared `pool`.
+- A skeleton's key (`year=numeric,month=short`) lists its fields in one fixed order, `SKELETON_FIELDS` in both `intl-extract.cjs` and `date-time-format.ts`; the two lists must stay equal, or the formatter finds no pattern.
+- Locale tags whose tables are equal share one table.
+
 Time zones: the local one, `UTC` and offsets (`+08:00`) always; a named zone (scheduled tasks pick one) goes through NSH's `Intl`, which knows only the zones `nsh.json` `timeZones` lists. `Intl.Collator` (numeric table sorting), `Segmenter` and non-Gregorian calendars (the easter eggs' Chinese, Hebrew and Islamic dates) are not ported.
 
 ### The differential run
 
 ```sh
-bun tools/i18n/differential.mjs       # 17204 cases through the React code under Electron and the ports under nsh test
+bun tools/i18n/differential.mjs           # 17204 cases through the React code under Electron and the ports under nsh test
+bun tools/i18n/differential.mjs --write   # write the fixtures only
 ```
 
-It bundles `tools/i18n/differential/react-runner.ts`, which calls the React app's own `formatMoney`, `formatCompactNumber`, `formatTimeForPreference`, `formatDateTimeForPreference`, `formatRetryCountdown`, `applyPlural`, `formatMessage` and the exact `Intl` calls its components make, for all 17 locales, under Electron's Node; then `nsh test` runs the same cases through the ports and fails on any difference. 200 of the cases are committed (`tests/i18n/differential.fixture.json`) and run with every `nsh test`; the full sweep is written beside them, not committed. Local times compare only on a machine in the zone the fixture was written in (the test skips them elsewhere).
+It bundles `tools/i18n/differential/react-runner.ts`, which calls the React app's own `formatMoney`, `formatCompactNumber`, `formatTimeForPreference`, `formatDateTimeForPreference`, `formatRetryCountdown`, `applyPlural`, `formatMessage` and the exact `Intl` calls its components make, for all 17 locales, under Electron's Node; then `nsh test` runs the same cases through the ports and fails on any difference. 200 of the cases are committed (`tests/i18n/differential.fixture.json`) and run with every `nsh test`; the full sweep (`differential.sweep.json`) and the test that reads it (`differential-sweep.test.tsx`) are written beside them, not committed. `differential/cases.ts` types a case by the function it calls, so both runners read its arguments without casts; options a call leaves out are `null`, as the JSON fixture carries them. Local times compare only on a machine in the zone the fixture was written in (the test skips them elsewhere).
 
 ## Units
 
