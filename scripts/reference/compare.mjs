@@ -299,10 +299,11 @@ export const compareTrees = (referenceTree, nshTree, { absolute = false, widthPx
   const texts = pair(left.texts, right.texts)
   const hints = []
   const at = (item) => item.bounds
-  for (const [a, b] of controls.pairs) for (const hint of compareControl(a, b, unreported)) hints.push({ kind: "control", at: at(a), label: a.label, hint })
-  for (const [a, b] of texts.pairs) for (const hint of compareText(a, b)) hints.push({ kind: "text", at: at(a), label: a.label, hint })
-  for (const item of [...controls.missing, ...texts.missing]) hints.push({ kind: "missing", at: at(item), label: item.label, hint: `missing in NSH (reference at ${at(item).slice(0, 2).join(",")}, ${at(item)[2]}×${at(item)[3]})` })
-  for (const item of [...controls.extra, ...texts.extra]) hints.push({ kind: "extra", at: at(item), label: item.label, hint: `not in the reference (NSH at ${at(item).slice(0, 2).join(",")})` })
+  // `reference` and `nsh` are the two boxes a hint compares (a text's extent for a text), for triage.mjs.
+  for (const [a, b] of controls.pairs) for (const hint of compareControl(a, b, unreported)) hints.push({ kind: "control", at: at(a), label: a.label, hint, reference: a.bounds, nsh: b.bounds })
+  for (const [a, b] of texts.pairs) for (const hint of compareText(a, b)) hints.push({ kind: "text", at: at(a), label: a.label, hint, reference: a.bounds, nsh: b.bounds })
+  for (const item of [...controls.missing, ...texts.missing]) hints.push({ kind: "missing", at: at(item), label: item.label, hint: `missing in NSH (reference at ${at(item).slice(0, 2).join(",")}, ${at(item)[2]}×${at(item)[3]})`, reference: item.bounds, nsh: null })
+  for (const item of [...controls.extra, ...texts.extra]) hints.push({ kind: "extra", at: at(item), label: item.label, hint: `not in the reference (NSH at ${at(item).slice(0, 2).join(",")})`, reference: null, nsh: item.bounds })
   hints.sort((a, b) => a.at[1] - b.at[1] || a.at[0] - b.at[0])
   return {
     matched: { controls: controls.pairs.length, texts: texts.pairs.length },
