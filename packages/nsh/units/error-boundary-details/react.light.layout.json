@@ -32,13 +32,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "Something went wrongThe application encountered an unexpected error. This has been logged for debugging.Error detailsError: Cannot read properties of undefined (reading 'id')\n  while rendering the session list\n  for ~/projects/openchamber\n  with 3 sessions loaded\n  after the event stream reconnected\n  and the sidebar was resized\n  in the compact layout\n  with the archive open\n  and a draft pending\n  on the second window\n  with dark appearance\n  during a sync\n\nComponent stack:\n    at Thrower (http://127.0.0.1:5173/fixtures/error-boundary.tsx:8:9)\n    at InnerErrorBoundary (http://127.0.0.1:5173/@fs/Users/btriapitsyn/.openchamber-nsh/worktrees/primitives-b-dialog/packages/ui/src/components/ui/ErrorBoundary.tsx:11:5)\n    at ErrorBoundary (http://127.0.0.1:5173/@fs/Users/btriapitsyn/.openchamber-nsh/worktrees/primitives-b-dialog/packages/ui/src/components/ui/ErrorBoundary.tsx:134:33)\n    at DirectionProvider2 (http://127.0.0.1:5173/@fs/Users/btriapitsyn/.openchamber-nsh/worktrees/primitives-b-dialog/node_modules/.vite/deps/@base-ui_react_direction-provider.js?v=2c4b3bca:27:5)\n    at I18nProvider (http://127.0.0.1:5173/@fs/Users/btriapitsyn/.openchamber-nsh/worktrees/primitives-b-dialog/packages/ui/src/lib/i18n/context.tsx:9:32)\n    at div (<anonymous>)\n    at ErrorFrame (http://127.0.0.1:5173/fixtures/error-boundary.tsx:29:23)\n    at ErrorBoundaryDetailsFixture (<anonymous>)Try againCopy",
-      "textBounds": {
-        "x": 97,
-        "y": 203,
-        "width": 1444.8125,
-        "height": 493
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -86,13 +81,8 @@
         "left": 24,
         "right": 24
       },
-      "text": "Something went wrong",
-      "textBounds": {
-        "x": 121,
-        "y": 203,
-        "width": 398,
-        "height": 20
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -134,13 +124,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "Something went wrong",
-      "textBounds": {
-        "x": 218.53125,
-        "y": 203,
-        "width": 202.9375,
-        "height": 20
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 600,
@@ -182,13 +167,8 @@
         "left": 24,
         "right": 24
       },
-      "text": "The application encountered an unexpected error. This has been logged for debugging.Error detailsError: Cannot read properties of undefined (reading 'id')\n  while rendering the session list\n  for ~/projects/openchamber\n  with 3 sessions loaded\n  after the event stream reconnected\n  and the sidebar was resized\n  in the compact layout\n  with the archive open\n  and a draft pending\n  on the second window\n  with dark appearance\n  during a sync\n\nComponent stack:\n    at Thrower (http://127.0.0.1:5173/fixtures/error-boundary.tsx:8:9)\n    at InnerErrorBoundary (http://127.0.0.1:5173/@fs/Users/btriapitsyn/.openchamber-nsh/worktrees/primitives-b-dialog/packages/ui/src/components/ui/ErrorBoundary.tsx:11:5)\n    at ErrorBoundary (http://127.0.0.1:5173/@fs/Users/btriapitsyn/.openchamber-nsh/worktrees/primitives-b-dialog/packages/ui/src/components/ui/ErrorBoundary.tsx:134:33)\n    at DirectionProvider2 (http://127.0.0.1:5173/@fs/Users/btriapitsyn/.openchamber-nsh/worktrees/primitives-b-dialog/node_modules/.vite/deps/@base-ui_react_direction-provider.js?v=2c4b3bca:27:5)\n    at I18nProvider (http://127.0.0.1:5173/@fs/Users/btriapitsyn/.openchamber-nsh/worktrees/primitives-b-dialog/packages/ui/src/lib/i18n/context.tsx:9:32)\n    at div (<anonymous>)\n    at ErrorFrame (http://127.0.0.1:5173/fixtures/error-boundary.tsx:29:23)\n    at ErrorBoundaryDetailsFixture (<anonymous>)Try againCopy",
-      "textBounds": {
-        "x": 121,
-        "y": 253,
-        "width": 1420.8125,
-        "height": 443
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -278,13 +258,8 @@
         "left": 12,
         "right": 12
       },
-      "text": "Error detailsError: Cannot read properties of undefined (reading 'id')\n  while rendering the session list\n  for ~/projects/openchamber\n  with 3 sessions loaded\n  after the event stream reconnected\n  and the sidebar was resized\n  in the compact layout\n  with the archive open\n  and a draft pending\n  on the second window\n  with dark appearance\n  during a sync\n\nComponent stack:\n    at Thrower (http://127.0.0.1:5173/fixtures/error-boundary.tsx:8:9)\n    at InnerErrorBoundary (http://127.0.0.1:5173/@fs/Users/btriapitsyn/.openchamber-nsh/worktrees/primitives-b-dialog/packages/ui/src/components/ui/ErrorBoundary.tsx:11:5)\n    at ErrorBoundary (http://127.0.0.1:5173/@fs/Users/btriapitsyn/.openchamber-nsh/worktrees/primitives-b-dialog/packages/ui/src/components/ui/ErrorBoundary.tsx:134:33)\n    at DirectionProvider2 (http://127.0.0.1:5173/@fs/Users/btriapitsyn/.openchamber-nsh/worktrees/primitives-b-dialog/node_modules/.vite/deps/@base-ui_react_direction-provider.js?v=2c4b3bca:27:5)\n    at I18nProvider (http://127.0.0.1:5173/@fs/Users/btriapitsyn/.openchamber-nsh/worktrees/primitives-b-dialog/packages/ui/src/lib/i18n/context.tsx:9:32)\n    at div (<anonymous>)\n    at ErrorFrame (http://127.0.0.1:5173/fixtures/error-boundary.tsx:29:23)\n    at ErrorBoundaryDetailsFixture (<anonymous>)",
-      "textBounds": {
-        "x": 133,
-        "y": 321,
-        "width": 1408.8125,
-        "height": 375
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 12,
         "weight": 400,
@@ -374,11 +349,11 @@
         "left": 0,
         "right": 0
       },
-      "text": "Error: Cannot read properties of undefined (reading 'id')\n  while rendering the session list\n  for ~/projects/openchamber\n  with 3 sessions loaded\n  after the event stream reconnected\n  and the sidebar was resized\n  in the compact layout\n  with the archive open\n  and a draft pending\n  on the second window\n  with dark appearance\n  during a sync\n\nComponent stack:\n    at Thrower (http://127.0.0.1:5173/fixtures/error-boundary.tsx:8:9)\n    at InnerErrorBoundary (http://127.0.0.1:5173/@fs/Users/btriapitsyn/.openchamber-nsh/worktrees/primitives-b-dialog/packages/ui/src/components/ui/ErrorBoundary.tsx:11:5)\n    at ErrorBoundary (http://127.0.0.1:5173/@fs/Users/btriapitsyn/.openchamber-nsh/worktrees/primitives-b-dialog/packages/ui/src/components/ui/ErrorBoundary.tsx:134:33)\n    at DirectionProvider2 (http://127.0.0.1:5173/@fs/Users/btriapitsyn/.openchamber-nsh/worktrees/primitives-b-dialog/node_modules/.vite/deps/@base-ui_react_direction-provider.js?v=2c4b3bca:27:5)\n    at I18nProvider (http://127.0.0.1:5173/@fs/Users/btriapitsyn/.openchamber-nsh/worktrees/primitives-b-dialog/packages/ui/src/lib/i18n/context.tsx:9:32)\n    at div (<anonymous>)\n    at ErrorFrame (http://127.0.0.1:5173/fixtures/error-boundary.tsx:29:23)\n    at ErrorBoundaryDetailsFixture (<anonymous>)",
+      "text": "Error: Cannot read properties of undefined (reading 'id')\n  while rendering the session list\n  for ~/projects/openchamber\n  with 3 sessions loaded\n  after the event stream reconnected\n  and the sidebar was resized\n  in the compact layout\n  with the archive open\n  and a draft pending\n  on the second window\n  with dark appearance\n  during a sync\n\nComponent stack:\n    at Thrower (http://127.0.0.1:5174/fixtures/error-boundary.tsx:8:9)\n    at InnerErrorBoundary (http://127.0.0.1:5174/@fs/Users/btriapitsyn/.openchamber-nsh/worktrees/primitives-b/packages/ui/src/components/ui/ErrorBoundary.tsx:11:5)\n    at ErrorBoundary (http://127.0.0.1:5174/@fs/Users/btriapitsyn/.openchamber-nsh/worktrees/primitives-b/packages/ui/src/components/ui/ErrorBoundary.tsx:134:33)\n    at DirectionProvider2 (http://127.0.0.1:5174/@fs/Users/btriapitsyn/.openchamber-nsh/worktrees/primitives-b/node_modules/.vite/deps/chunk-3A77QLWV.js?v=eb4a3b5c:19:5)\n    at I18nProvider (http://127.0.0.1:5174/@fs/Users/btriapitsyn/.openchamber-nsh/worktrees/primitives-b/packages/ui/src/lib/i18n/context.tsx:9:32)\n    at div (<anonymous>)\n    at ErrorFrame (http://127.0.0.1:5174/fixtures/error-boundary.tsx:29:23)\n    at ErrorBoundaryDetailsFixture (<anonymous>)",
       "textBounds": {
         "x": 133,
         "y": 346,
-        "width": 1408.8125,
+        "width": 1220.96875,
         "height": 350
       },
       "font": {
@@ -422,13 +397,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "Try againCopy",
-      "textBounds": {
-        "x": 121,
-        "y": 565,
-        "width": 398,
-        "height": 32
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -470,13 +440,8 @@
         "left": 10,
         "right": 10
       },
-      "text": "Try again",
-      "textBounds": {
-        "x": 172.140625,
-        "y": 573,
-        "width": 90.71875,
-        "height": 16
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 13.5,
         "weight": 500,

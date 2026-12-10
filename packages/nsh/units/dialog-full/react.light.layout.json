@@ -120,13 +120,8 @@
         "left": 20,
         "right": 20
       },
-      "text": "Session historyEvery change made in this session.CancelDone",
-      "textBounds": {
-        "x": 84,
-        "y": 170,
-        "width": 472,
-        "height": 138
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -168,13 +163,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "Session historyEvery change made in this session.",
-      "textBounds": {
-        "x": 84,
-        "y": 170,
-        "width": 472,
-        "height": 42
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -355,13 +345,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "CancelDone",
-      "textBounds": {
-        "x": 420.578125,
-        "y": 276,
-        "width": 135.421875,
-        "height": 32
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,

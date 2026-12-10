@@ -29,13 +29,8 @@
         "left": 20,
         "right": 20
       },
-      "text": "Diagnostic timelineLocal events in time order. Private log text and remote sources are excluded.CopyDownload logNo data.For memory reports. The file can hold API keys, prompts and file contents, so share it privately.Save OpenCode memory snapshotClose",
-      "textBounds": {
-        "x": 84,
-        "y": 211,
-        "width": 668.40625,
-        "height": 208
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -77,13 +72,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "CopyDownload log",
-      "textBounds": {
-        "x": 538.015625,
-        "y": 277,
-        "width": 177.984375,
-        "height": 32
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -230,13 +220,8 @@
         "left": 0,
         "right": 6
       },
-      "text": "No data.",
-      "textBounds": {
-        "x": 84,
-        "y": 325,
-        "width": 632,
-        "height": 50
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -326,13 +311,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "For memory reports. The file can hold API keys, prompts and file contents, so share it privately.Save OpenCode memory snapshot",
-      "textBounds": {
-        "x": 84,
-        "y": 391,
-        "width": 632,
-        "height": 28
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,

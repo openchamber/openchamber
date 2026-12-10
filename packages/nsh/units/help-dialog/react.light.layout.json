@@ -29,13 +29,8 @@
         "left": 20,
         "right": 20
       },
-      "text": "Keyboard shortcutsUse these keyboard shortcuts to navigate OpenChamber efficientlyNavigation & commandsOpen command palette⌘ + PShow keyboard shortcuts (this dialog)⌘ + K, HToggle session sidebar⌘ + BAdd selection to chat⌘ + LCycle agent (chat input)TabSearch prompt history (chat input)⌘ + ↑Open model selector⌘ + ⇧ + MNavigate models (in picker)↑↓Adjust thinking mode (in picker, when supported)←→Cycle thinking variant (global shortcut)⌘ + ⇧ + TInterfaceCycle theme (Light → Dark → System)⌘ + K, CToggle services menu⌘ + K, IShow or hide the issues and PRs board⌘ + K, BRun or stop a project action⌘ + ⌥ + ROpen settings⌘ + ,Session managementCreate new session⌘ + NCreate new worktree draft⌘ + ⇧ + NCreate a new lead, or switch the open draft between session and lead⌘ + ⇧ + ⌥ + LOpen draft project picker⌘ + K, POpen draft worktree picker⌘ + K, GOpen recent sessions⌘ + K, LAdd Project⌘ + K, OFocus chat input⌘ + IToggle prompt navigator⌘ + K, NAbort active run (double press)EscMove running work to background⌘ + ⇧ + BPanelsToggle terminal dock⌘ + JExpand or collapse panel⌘ + ⇧ + FSwitch context panel surface (number key)⌘ + ⌥ + 1...0Switch session tab⌘ + 1...9• Use the command palette (⌘ + P) to quickly access all actions• The 5 most recent sessions appear in the command palette• Two-step shortcuts: press the first combo, then the second key — Esc cancelsClose",
-      "textBounds": {
-        "x": 84,
-        "y": 26,
-        "width": 1148.40625,
-        "height": 744
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -77,13 +72,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "Keyboard shortcuts",
-      "textBounds": {
-        "x": 84,
-        "y": 36,
-        "width": 160.75,
-        "height": 20
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 14,
         "weight": 600,
@@ -173,13 +163,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "Navigation & commandsOpen command palette⌘ + PShow keyboard shortcuts (this dialog)⌘ + K, HToggle session sidebar⌘ + BAdd selection to chat⌘ + LCycle agent (chat input)TabSearch prompt history (chat input)⌘ + ↑Open model selector⌘ + ⇧ + MNavigate models (in picker)↑↓Adjust thinking mode (in picker, when supported)←→Cycle thinking variant (global shortcut)⌘ + ⇧ + TInterfaceCycle theme (Light → Dark → System)⌘ + K, CToggle services menu⌘ + K, IShow or hide the issues and PRs board⌘ + K, BRun or stop a project action⌘ + ⌥ + ROpen settings⌘ + ,",
-      "textBounds": {
-        "x": 84,
-        "y": 110,
-        "width": 527,
-        "height": 574
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -221,13 +206,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "Navigation & commandsOpen command palette⌘ + PShow keyboard shortcuts (this dialog)⌘ + K, HToggle session sidebar⌘ + BAdd selection to chat⌘ + LCycle agent (chat input)TabSearch prompt history (chat input)⌘ + ↑Open model selector⌘ + ⇧ + MNavigate models (in picker)↑↓Adjust thinking mode (in picker, when supported)←→Cycle thinking variant (global shortcut)⌘ + ⇧ + T",
-      "textBounds": {
-        "x": 84,
-        "y": 110,
-        "width": 527,
-        "height": 364
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -317,13 +297,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Open command palette⌘ + P",
-      "textBounds": {
-        "x": 92,
-        "y": 142,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -461,13 +436,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Show keyboard shortcuts (this dialog)⌘ + K, H",
-      "textBounds": {
-        "x": 92,
-        "y": 176,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -605,13 +575,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Toggle session sidebar⌘ + B",
-      "textBounds": {
-        "x": 92,
-        "y": 210,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -749,13 +714,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Add selection to chat⌘ + L",
-      "textBounds": {
-        "x": 92,
-        "y": 244,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -893,13 +853,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Cycle agent (chat input)Tab",
-      "textBounds": {
-        "x": 92,
-        "y": 278,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -1037,13 +992,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Search prompt history (chat input)⌘ + ↑",
-      "textBounds": {
-        "x": 92,
-        "y": 312,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -1181,13 +1131,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Open model selector⌘ + ⇧ + M",
-      "textBounds": {
-        "x": 92,
-        "y": 346,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -1325,13 +1270,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Navigate models (in picker)↑↓",
-      "textBounds": {
-        "x": 92,
-        "y": 380,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -1469,13 +1409,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Adjust thinking mode (in picker, when supported)←→",
-      "textBounds": {
-        "x": 92,
-        "y": 414,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -1613,13 +1548,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Cycle thinking variant (global shortcut)⌘ + ⇧ + T",
-      "textBounds": {
-        "x": 92,
-        "y": 448,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -1757,13 +1687,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "InterfaceCycle theme (Light → Dark → System)⌘ + K, CToggle services menu⌘ + K, IShow or hide the issues and PRs board⌘ + K, BRun or stop a project action⌘ + ⌥ + ROpen settings⌘ + ,",
-      "textBounds": {
-        "x": 84,
-        "y": 490,
-        "width": 527,
-        "height": 194
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -1853,13 +1778,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Cycle theme (Light → Dark → System)⌘ + K, C",
-      "textBounds": {
-        "x": 92,
-        "y": 522,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -1997,13 +1917,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Toggle services menu⌘ + K, I",
-      "textBounds": {
-        "x": 92,
-        "y": 556,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -2141,13 +2056,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Show or hide the issues and PRs board⌘ + K, B",
-      "textBounds": {
-        "x": 92,
-        "y": 590,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -2285,13 +2195,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Run or stop a project action⌘ + ⌥ + R",
-      "textBounds": {
-        "x": 92,
-        "y": 624,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -2429,13 +2334,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Open settings⌘ + ,",
-      "textBounds": {
-        "x": 92,
-        "y": 658,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -2573,13 +2473,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "Session managementCreate new session⌘ + NCreate new worktree draft⌘ + ⇧ + NCreate a new lead, or switch the open draft between session and lead⌘ + ⇧ + ⌥ + LOpen draft project picker⌘ + K, POpen draft worktree picker⌘ + K, GOpen recent sessions⌘ + K, LAdd Project⌘ + K, OFocus chat input⌘ + IToggle prompt navigator⌘ + K, NAbort active run (double press)EscMove running work to background⌘ + ⇧ + BPanelsToggle terminal dock⌘ + JExpand or collapse panel⌘ + ⇧ + FSwitch context panel surface (number key)⌘ + ⌥ + 1...0Switch session tab⌘ + 1...9• Use the command palette (⌘ + P) to quickly access all actions• The 5 most recent sessions appear in the command palette• Two-step shortcuts: press the first combo, then the second key — Esc cancels",
-      "textBounds": {
-        "x": 659,
-        "y": 110,
-        "width": 527,
-        "height": 662
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -2621,13 +2516,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "Session managementCreate new session⌘ + NCreate new worktree draft⌘ + ⇧ + NCreate a new lead, or switch the open draft between session and lead⌘ + ⇧ + ⌥ + LOpen draft project picker⌘ + K, POpen draft worktree picker⌘ + K, GOpen recent sessions⌘ + K, LAdd Project⌘ + K, OFocus chat input⌘ + IToggle prompt navigator⌘ + K, NAbort active run (double press)EscMove running work to background⌘ + ⇧ + B",
-      "textBounds": {
-        "x": 659,
-        "y": 110,
-        "width": 527,
-        "height": 412
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -2717,13 +2607,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Create new session⌘ + N",
-      "textBounds": {
-        "x": 667,
-        "y": 142,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -2861,13 +2746,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Create new worktree draft⌘ + ⇧ + N",
-      "textBounds": {
-        "x": 667,
-        "y": 176,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -3005,13 +2885,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Create a new lead, or switch the open draft between session and lead⌘ + ⇧ + ⌥ + L",
-      "textBounds": {
-        "x": 667,
-        "y": 210,
-        "width": 511,
-        "height": 36
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -3149,13 +3024,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Open draft project picker⌘ + K, P",
-      "textBounds": {
-        "x": 667,
-        "y": 258,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -3293,13 +3163,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Open draft worktree picker⌘ + K, G",
-      "textBounds": {
-        "x": 667,
-        "y": 292,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -3437,13 +3302,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Open recent sessions⌘ + K, L",
-      "textBounds": {
-        "x": 667,
-        "y": 326,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -3581,13 +3441,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Add Project⌘ + K, O",
-      "textBounds": {
-        "x": 667,
-        "y": 360,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -3725,13 +3580,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Focus chat input⌘ + I",
-      "textBounds": {
-        "x": 667,
-        "y": 394,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -3869,13 +3719,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Toggle prompt navigator⌘ + K, N",
-      "textBounds": {
-        "x": 667,
-        "y": 428,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -4013,13 +3858,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Abort active run (double press)Esc",
-      "textBounds": {
-        "x": 667,
-        "y": 462,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -4157,13 +3997,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Move running work to background⌘ + ⇧ + B",
-      "textBounds": {
-        "x": 667,
-        "y": 496,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -4301,13 +4136,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "PanelsToggle terminal dock⌘ + JExpand or collapse panel⌘ + ⇧ + FSwitch context panel surface (number key)⌘ + ⌥ + 1...0Switch session tab⌘ + 1...9",
-      "textBounds": {
-        "x": 659,
-        "y": 538,
-        "width": 527,
-        "height": 160
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -4397,13 +4227,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Toggle terminal dock⌘ + J",
-      "textBounds": {
-        "x": 667,
-        "y": 570,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -4541,13 +4366,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Expand or collapse panel⌘ + ⇧ + F",
-      "textBounds": {
-        "x": 667,
-        "y": 604,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -4685,13 +4505,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Switch context panel surface (number key)⌘ + ⌥ + 1...0",
-      "textBounds": {
-        "x": 667,
-        "y": 638,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -4829,13 +4644,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Switch session tab⌘ + 1...9",
-      "textBounds": {
-        "x": 667,
-        "y": 672,
-        "width": 511,
-        "height": 22
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -4973,13 +4783,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "• Use the command palette (⌘ + P) to quickly access all actions• The 5 most recent sessions appear in the command palette• Two-step shortcuts: press the first combo, then the second key — Esc cancels",
-      "textBounds": {
-        "x": 667,
-        "y": 714,
-        "width": 511,
-        "height": 58
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 12.5,
         "weight": 400,

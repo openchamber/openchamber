@@ -29,13 +29,8 @@
         "left": 20,
         "right": 20
       },
-      "text": "Diagnostic timelineLocal events in time order. Private log text and remote sources are excluded.CopyDownload log09:41:02.118 server  started OpenCode 1.4.2 on 127.0.0.1:4096\n09:41:02.301 sync    connected to the event stream\n09:41:05.774 session ses_7f2c opened in ~/projects/openchamber\n09:41:06.020 model   anthropic/claude-sonnet answered in 1.8 s\n09:41:07.512 sync    reconnected after 312 msFor memory reports. The file can hold API keys, prompts and file contents, so share it privately.Save OpenCode memory snapshotClose",
-      "textBounds": {
-        "x": 84,
-        "y": 175,
-        "width": 668.40625,
-        "height": 280
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -77,13 +72,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "CopyDownload log",
-      "textBounds": {
-        "x": 538.015625,
-        "y": 241,
-        "width": 177.984375,
-        "height": 32
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -230,13 +220,8 @@
         "left": 0,
         "right": 6
       },
-      "text": "09:41:02.118 server  started OpenCode 1.4.2 on 127.0.0.1:4096\n09:41:02.301 sync    connected to the event stream\n09:41:05.774 session ses_7f2c opened in ~/projects/openchamber\n09:41:06.020 model   anthropic/claude-sonnet answered in 1.8 s\n09:41:07.512 sync    reconnected after 312 ms",
-      "textBounds": {
-        "x": 84,
-        "y": 289,
-        "width": 632,
-        "height": 122
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -326,13 +311,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "For memory reports. The file can hold API keys, prompts and file contents, so share it privately.Save OpenCode memory snapshot",
-      "textBounds": {
-        "x": 84,
-        "y": 427,
-        "width": 632,
-        "height": 28
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,

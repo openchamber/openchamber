@@ -120,13 +120,8 @@
         "left": 20,
         "right": 20
       },
-      "text": "Rename sessionGive this session a name you will find later.CancelSaveClose",
-      "textBounds": {
-        "x": 84,
-        "y": 162,
-        "width": 508.40625,
-        "height": 146
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -168,13 +163,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "Rename sessionGive this session a name you will find later.",
-      "textBounds": {
-        "x": 84,
-        "y": 170,
-        "width": 472,
-        "height": 42
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -355,13 +345,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "CancelSave",
-      "textBounds": {
-        "x": 423.3125,
-        "y": 276,
-        "width": 132.6875,
-        "height": 32
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
