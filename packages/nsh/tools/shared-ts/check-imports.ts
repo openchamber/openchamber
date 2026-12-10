@@ -31,6 +31,18 @@ export const parseHotAllowances = (json: string): HotAllowance[] => HotAllowance
 export const PROOF_CALL = "assertHotModulesIdle";
 const SKIP = new Set(["tools", "reference", "node_modules", ".nsh", "units", "bench"]);
 const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']([^"']+)["']/g;
+const TYPE_ONLY = /\b(?:import|export)\s+type\s+[\w$\s{},*]*?[\w$}*]\s*\bfrom\s*["']([^"']+)["']/g;
+
+export interface ImportEdge {
+  specifier: string;
+  typeOnly: boolean;
+}
+
+export const importsOf = (text: string): ImportEdge[] => {
+  const erased = new Set<number>();
+  for (const match of text.matchAll(TYPE_ONLY)) erased.add(match.index + match[0].length);
+  return [...text.matchAll(SPECIFIER)].map((match) => ({ specifier: match[1], typeOnly: erased.has(match.index + match[0].length) }));
+};
 
 const hostProofImports = new Map<string, readonly string[]>([
   ["src/state/safe-storage.ts", ["@ui/stores/utils/safeStorage"]],
@@ -101,7 +113,8 @@ export function checkImports({ packageDir, uiSource, registry, allowances }: Che
     const known = edgesOf.get(module);
     if (known) return known;
     const next: string[] = [];
-    for (const [, specifier] of readFileSync(module, "utf8").matchAll(SPECIFIER)) {
+    for (const { specifier, typeOnly } of importsOf(readFileSync(module, "utf8"))) {
+      if (typeOnly) continue;
       const base = specifier.startsWith("@/")
         ? path.join(uiSource, specifier.slice(2))
         : specifier.startsWith(".") ? path.resolve(path.dirname(module), specifier) : null;
@@ -147,7 +160,7 @@ export function checkImports({ packageDir, uiSource, registry, allowances }: Che
     const text = readFileSync(file, "utf8");
     const where = path.relative(packageDir, file).split(path.sep).join("/");
     const roots: string[] = [];
-    for (const [, specifier] of text.matchAll(SPECIFIER)) {
+    for (const { specifier, typeOnly } of importsOf(text)) {
       let target: string | null = null;
       if (specifier.startsWith("@/")) target = path.join(uiSource, specifier.slice(2));
       else if (specifier.startsWith("@ui/")) {
@@ -172,7 +185,7 @@ export function checkImports({ packageDir, uiSource, registry, allowances }: Che
         && !hostProofImports.get(where)?.includes(specifier) && !isGeneratedHostTest(where, specifier, key, text)) {
         problems.push(`${where}: ${key} is not in shared-modules.json; prove it with tools/shared-ts/sweep.ts first (tools/shared-ts/README.md)`);
       }
-      if (!roots.includes(module)) roots.push(module);
+      if (!typeOnly && !roots.includes(module)) roots.push(module);
     }
     directImports.set(where, roots.map(keyOf));
     if (!shipped(where) || roots.length === 0) continue;
