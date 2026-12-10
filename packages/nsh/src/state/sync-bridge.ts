@@ -9,7 +9,6 @@ import { SyncContext, SyncRuntimeContext, type SyncRuntime, type SyncSystem } fr
 import { provide, provideToEveryHook } from "./hooks/use-hook";
 import { getRuntimeKey } from "./runtime-switch";
 
-/** What the app's native data layer gives the bridge: the session lists it keeps per directory, how to ask it for one, and the directory the app shows. */
 export type SyncSource = {
   sessions: Accessor<SessionsByDirectory>;
   load: (directory: string) => Promise<void>;
@@ -21,7 +20,6 @@ const BUSY: SessionStatus = { type: "busy" };
 
 type Mirrored = { row: SessionRow; session: Session };
 
-// Busy is not part of a session record (it is its status), so a session that only went busy keeps its object.
 const sameRow = (left: SessionRow, right: SessionRow) =>
   left.id === right.id
   && left.title === right.title
@@ -36,30 +34,27 @@ const sameRow = (left: SessionRow, right: SessionRow) =>
   && left.agent === right.agent
   && left.cost === right.cost;
 
-// The native row carries what opencode-kit parses of a session. Token counts are not among them: packages/ui reads all-zero tokens as no usage known (computeSessionTokenTotals).
 function toSession(row: SessionRow, directory: string): Session {
-  return {
+  const time: Session["time"] = { created: row.created, updated: row.updated };
+  if (row.idle != null) time.idle = row.idle;
+  if (row.viewed != null) time.viewed = row.viewed;
+  if (row.archived != null) time.archived = row.archived;
+  const session: Session = {
     id: row.id,
-    ...(row.parentId ? { parentID: row.parentId } : {}),
     projectID: row.projectId,
     directory: row.directory || directory,
     title: row.title,
-    ...(row.agent ? { agent: row.agent } : {}),
     cost: row.cost,
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-    time: {
-      created: row.created,
-      updated: row.updated,
-      ...(row.idle == null ? {} : { idle: row.idle }),
-      ...(row.viewed == null ? {} : { viewed: row.viewed }),
-      ...(row.archived == null ? {} : { archived: row.archived }),
-    },
+    time,
   };
+  if (row.parentId) session.parentID = row.parentId;
+  if (row.agent) session.agent = row.agent;
+  return session;
 }
 
 type MirroredDirectory = { rows: Map<string, Mirrored>; session: Session[]; status: Record<string, SessionStatus> };
 
-// Writes only what changed, so a hook selecting the list does not rerun when a session only went busy, and a status selector does not rerun when only a title changed.
 function mirror(childStores: ChildStoreManager, entry: DirectorySessions, known: MirroredDirectory): void {
   let listChanged = known.session.length !== entry.items.length;
   let statusChanged = Object.keys(known.status).length !== entry.items.length;
@@ -91,9 +86,6 @@ function mirror(childStores: ChildStoreManager, entry: DirectorySessions, known:
   });
 }
 
-/**
- * Gives packages/ui's sync hooks (useSessions, useSession, useSessionStatus, useDirectorySync, ...) the runtime React's SyncProvider gives them, filled from the native data layer instead of a second event stream: each directory's session list is mirrored into packages/ui's own child store, a session object kept while its row is unchanged so a selector over it does not rerun, and a directory a hook asks for is loaded by the native layer. Message pages load through packages/ui's SessionMessageLoader, whose requests the route bridge carries.
- */
 export function bridgeSync(source: SyncSource): SyncRuntime {
   const childStores = new ChildStoreManager();
   childStores.configure({ onBootstrap: ({ directory }) => source.load(directory) });

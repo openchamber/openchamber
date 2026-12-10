@@ -583,18 +583,33 @@ React itself loads in QuickJS, but its only renderer here, react-dom, reads the 
 
 ### Which modules the layer carries
 
-`bun tools/state/classify.ts <ledger.tsv> <out.tsv> --layer` sorts the class c modules again with the layer in place: covered when their own React is hooks the layer runs and they read no `window`, `document` or DOM element, and every hook they call or re-export is covered too.
+`bun tools/state/classify.ts <ledger.tsv> <out.tsv> --layer [--window-map <map.tsv>]` sorts the class c modules again with the layer in place: covered when their own React is hooks the layer runs, they read no DOM element, every app-level context they read is one NSH provides (*App-level state*), and every hook they call or re-export is covered too. A hook imported through an index is followed to the module that defines it, so a barrel's other exports do not count. Without `--window-map`, any read of `window` or `document` makes a module author judgement. The map is the host adapters' per-reference classification (`~/.openchamber-nsh/evidence/host-adapters-window-147.tsv`): a read inside a `typeof` guard takes Bun's branch and counts as covered, a DOM read is hand work, and the rest wait for a named host seam.
 
-On the ledger of `d1726db391` (`~/Documents/openchamber-nsh-hooks-classes.tsv` has the list, with the reason per module), by the binding's earlier verdict:
+On the ledger of `d1726db391`, with the map and the bridges below (`~/Documents/openchamber-nsh-gates-classes.tsv` has the reason per module): 837 covered, 148 author judgement, 200 hand work, of 1185.
 
-| Binding verdict | Modules | Covered with the layer | Judgement | Hand work |
-|---|---:|---:|---:|---:|
-| Hand work | 616 | 221 | 237 | 158 |
-| Author judgement | 202 | 77 | 109 | 16 |
-| Covered | 367 | 318 | 33 | 16 |
-| Total | 1185 | 616 | 379 | 190 |
+- Judgement: 81 read `window` or `document` through a seam NSH does not have yet (45 window and document events such as `visibilitychange` and the app's own `openchamber:*` events, 21 timers called as `window.setTimeout`, 8 navigation, 7 other window properties), 1 reads `ThemeSystemContext`, and 66 call a hook of one of those.
+- Hand work: 182 read DOM elements (a ref's node, an observer, an element type), 10 are DOM-bound through `document` or `window` (`createElement`, `matchMedia`, `innerWidth`), 8 need `lazy`, `Suspense`, `use(promise)`, a portal or `flushSync`.
 
-Judgement is now a dependency: 147 modules read `window` or `document` and need a host adapter, 232 call or re-export a hook that is not covered yet. The second group waits on a few modules: `lib/i18n/context.tsx` (91 callers), `sync/sync-context.tsx` (49), `stores/useProjectsStore.ts` (30), `stores/useGitStore.ts` (10), each of which reads browser globals. Hand work is 182 modules that read DOM elements (a ref's node, an observer, an element type) and 8 that need `lazy`, `Suspense`, `use(promise)`, a portal or `flushSync`. 49 modules the binding counted as covered read `window` or DOM elements of their own, which the binding's count left out.
+## App-level state
+
+React's App gives packages/ui's hooks a few providers at its root. `bridgePackagesUi()` (`src/state/app-bridges.ts`) gives NSH's hooks the same, from the native data layer the app already runs; call it once in the root component, after `src/host/install` and before a packages/ui hook runs.
+
+| packages/ui reads | NSH gives | Source |
+|---|---|---|
+| `useI18n` (`I18nContext`), `useI18nStore` | NSH's locale and catalog, formatted by packages/ui's `formatMessage` | `src/state/i18n-bridge.ts` |
+| `useSyncRuntime`, `useSyncSystem`, every hook over them (`useSessions`, `useSession`, `useSessionStatus`, `useDirectorySync`) | packages/ui's own `ChildStoreManager`, filled from `Workspace.sessions()` per directory; a directory a hook asks for is loaded by `Workspace.loadSessions` | `src/state/sync-bridge.ts` |
+| `useProjectsStore` after a settings read | packages/ui's own settings read (`loadDesktopSettings`) handed to `synchronizeFromSettings`, at start and when the native settings or project signals change | `src/state/settings-bridge.ts` |
+| `useRuntimeAPIs` (`RuntimeAPIContext`, `runtimeAPIRegistry`) | packages/web's `createWebAPIs()`, with NSH's notifications and no clipboard or theme-file picker | `src/state/runtime-apis-bridge.ts` |
+
+Every request these make is a relative fetch, which the route bridge sends through the native connection; JS names no host. A session's record comes from opencode-kit's parsed session (`SessionRow`), which has no token counts: they are zero, and packages/ui reads all-zero tokens as no usage known. A session object is kept while its row is unchanged and its busy state lives only in `session_status`, so a session that went busy reruns only its status readers.
+
+`tests/gates/bridges.test.tsx` hosts real packages/ui hooks behind each gate (`useI18n`, `useAgentStatusLabel`, `useSessions`, `useSessionStatus`, `useSession`, `useZoneProjectNames`, `useComposerGitStatus` with `useGitStore`, `useIsVSCodeRuntime`) and counts what reruns: a language switch reruns only the i18n readers, a session going busy only its status reader, a renamed session the list and that session's readers, the same rows nothing, a settings change only the projects reader. `tests/gates/*.test.tsx` run packages/ui's own tests of the modules behind the gates unchanged; those that replace modules (`mock.module`) or import a JSX component stay on Bun.
+
+`packages/web/src/api` is checked against declarations `scripts/nsh` writes into `.nsh/web-api` (`tools/web-api/tsconfig.json`), as packages/ui's are.
+
+### Why the storage mirror's wait is in the host install
+
+packages/ui's modules import each other in cycles (`lib/persistence` and `lib/settings/registry` through `lib/directoryShowHidden`, among others), and QuickJS never finishes evaluating a cycle that contains a module waiting on a top-level await: the import stays pending with no error. `src/state/storage.ts`, which every module reaches through `safeStorage`, therefore awaits nothing; it exports `storageReady`, and `src/host/storage.ts`, which only an app's entry imports (through `src/host/install`), awaits it. Static imports after the install still run after the wait, so a persisted store hydrates before its first read.
 
 ## What to expect from NSH
 

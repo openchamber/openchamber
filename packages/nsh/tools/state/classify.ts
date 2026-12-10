@@ -149,7 +149,6 @@ function facts(path: string): Facts {
   return result;
 }
 
-// A barrel's named re-export is followed to the module that defines the name, so a hook imported through an index depends on its own module and not on every sibling the index also re-exports.
 const reexportMemo = new Map<string, Map<string, { from: string; name: string }>>();
 
 function reexportsOf(path: string): Map<string, { from: string; name: string }> {
@@ -173,7 +172,6 @@ function definingModule(path: string, name: string, seen = new Set<string>()): s
 
 const DOM_TYPES = /\b(HTML\w*Element|SVG\w*Element|Element|Node|DOMRect|ResizeObserver|IntersectionObserver|MutationObserver)\b(?!\s*[:(])/;
 const DOM_CALLS = /\.current\??\.(scroll\w*|getBoundingClientRect|getClientRects|focus|blur|select|addEventListener|removeEventListener|querySelector\w*|style|offset\w+|client\w+|contains|closest|setPointerCapture|releasePointerCapture|parentElement|firstElementChild|children|dataset|classList|setAttribute|getAttribute|animate|matches)\b/;
-// Contexts packages/ui provides once, at the app's root (App.tsx, main.tsx, apps/*), with no usable default: a hook that reads one throws or reads nothing unless NSH provides it to every hook (useHook's provideToEveryHook). The bridge named is the NSH module that does.
 const APP_CONTEXTS = new Map<string, string | null>([
   ["I18nContext", "src/state/i18n-bridge.ts"],
   ["SyncContext", "src/state/sync-bridge.ts"],
@@ -187,7 +185,6 @@ type Verdict = "covered" | "judgement" | "hand";
 
 type Judged = { verdict: Verdict; why: string };
 
-// The host adapters session's per-reference map of the modules that read window or document: guarded or typeof-only reads run as in Bun (covered), DOM reads are hand work, and the rest wait for a named host seam.
 const windowMap = new Map<string, Judged>();
 if (windowMapPath) {
   const [mapHeader, ...mapRows] = readFileSync(windowMapPath, "utf8").trim().split("\n").map((line) => line.split("\t"));
