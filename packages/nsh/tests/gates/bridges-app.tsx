@@ -5,10 +5,14 @@ import type { SessionRow, SessionsByDirectory } from "openchamber-native";
 
 import { useAgentStatusLabel } from "@/hooks/useAgentStatusLabel";
 import { useI18n } from "@/lib/i18n";
+import { useComposerGitStatus } from "@/components/chat/composer/input/useComposerGitStatus";
+import { useIsVSCodeRuntime, useRuntimeAPIs } from "@/hooks/useRuntimeAPIs";
+import { useGitStore } from "@/stores/useGitStore";
 import { useZoneProjectNames } from "@/components/session/sidebar/sessions/useZoneProjectNames";
 import { useSession, useSessions, useSessionStatus } from "@/sync/sync-context";
 import { useHook } from "../../src/state/hooks/use-hook";
 import { bridgeI18n } from "../../src/state/i18n-bridge";
+import { bridgeRuntimeAPIs } from "../../src/state/runtime-apis-bridge";
 import { bridgeSettings } from "../../src/state/settings-bridge";
 import { bridgeSync } from "../../src/state/sync-bridge";
 import { setLocale, t as nativeT } from "../../src/lib/i18n";
@@ -55,6 +59,12 @@ globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => 
   if (!url.includes("/api/")) return nativeFetch(input, init);
   requests.push(url.replace(/^https?:\/\/[^/]+/, ""));
   ran("request");
+  if (url.includes("/api/git/status")) {
+    return new Response(JSON.stringify({ current: "main", tracking: null, ahead: 0, behind: 0, files: [], isClean: true }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }
   if (url.includes("/api/config/settings")) {
     return new Response(JSON.stringify({ projects: Array.from({ length: projectCount }, (_, index) => project(index + 1)), activeProjectId: "p1" }), {
       status: 200,
@@ -67,6 +77,7 @@ globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => 
 const loads = signal<string[]>([]);
 
 bridgeI18n();
+bridgeRuntimeAPIs();
 bridgeSync({ sessions, directory, load: async (target) => void loads.update((list) => [...list, target]) });
 bridgeSettings(settingsRevision);
 
@@ -107,8 +118,19 @@ function Hosts() {
     ran("projects");
     return useZoneProjectNames();
   });
+  const branch = useHook(() => {
+    ran("git");
+    useComposerGitStatus(DIRECTORY, useRuntimeAPIs().git);
+    return useGitStore((state) => state.directories.get(DIRECTORY)?.status?.current ?? "none");
+  });
+  const vscode = useHook(() => {
+    ran("runtime");
+    return useIsVSCodeRuntime();
+  });
   return (
     <View>
+      <Show id="branch" read={branch} />
+      <Show id="vscode" read={() => String(vscode())} />
       <Show id="title" read={title} />
       <Show id="status" read={status} />
       <Show id="count" read={() => String(count())} />
