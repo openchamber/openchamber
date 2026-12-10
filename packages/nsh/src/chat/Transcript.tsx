@@ -53,7 +53,7 @@ export function Transcript(props: { store: TranscriptStore; topInset?: number; t
   return (
     <List
       ref={(node: ListRef) => (list = node)}
-      each={store.rows()}
+      each={store.list()}
       keyExtractor={(row: Row) => row.key}
       stickyHeaderIndices={store.sticky()}
       estimatedItemSize={96}

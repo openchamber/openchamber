@@ -1,4 +1,5 @@
 import { batch, signal } from "nsh";
+import type { ReadonlyListSource } from "nsh";
 import type { MessageShell, SessionShell, TranscriptChange } from "openchamber-native";
 
 import { reuseRows, splitTurns, turnRows, type Row, type Turn } from "../chat/rows";
@@ -6,11 +7,27 @@ import type { TranscriptMessage, TranscriptSource } from "../sources/transcript-
 
 export type TranscriptStore = ReturnType<typeof createTranscriptStore>;
 
+type Span = readonly [at: number, removed: number, inserted: number];
+
+export type RowSnapshot = ReadonlyListSource<Row> & { readonly rows: readonly Row[] };
+
+function snapshotOf(rows: readonly Row[], previous: RowSnapshot | null, span: Span | null): RowSnapshot {
+  return {
+    rows,
+    length: rows.length,
+    at: (index) => rows[index],
+    spliceFrom: (prior) => (span !== null && prior === previous ? span : undefined),
+  };
+}
+
+const sameNumbers = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((value, at) => value === b[at]);
+
 export function createTranscriptStore(source: TranscriptSource) {
   const session = signal<SessionShell | null>(null);
   const busy = signal(false);
   const open = signal<ReadonlySet<string>>(new Set());
   const rows = signal<Row[]>([]);
+  const list = signal<RowSnapshot>(snapshotOf([], null, null));
   const sticky = signal<number[]>([]);
   const sentPrompt = signal<string | null>(null);
   const selection = signal("");
@@ -19,6 +36,9 @@ export function createTranscriptStore(source: TranscriptSource) {
   let messages: MessageShell[] = [];
   let index = new Map<string, number>();
   let turns: Turn[] = [];
+  let turnAt = new Map<string, number>();
+  let turnOf = new Map<string, string>();
+  let starts: number[] = [];
   const cache = new Map<string, Row[]>();
   let awaitingPrompt = false;
 
@@ -26,61 +46,115 @@ export function createTranscriptStore(source: TranscriptSource) {
     index = new Map(messages.map((message, at) => [message.id, at]));
   };
 
-  const flatten = () => {
-    const flat: Row[] = [];
-    const heads: number[] = [];
-    const last = turns.at(-1)?.id;
+  const indexTurns = () => {
+    turns = splitTurns(messages);
+    turnAt = new Map(turns.map((turn, at) => [turn.id, at]));
+    turnOf = new Map();
     for (const turn of turns) {
-      let turnRowsNow = cache.get(turn.id);
-      if (!turnRowsNow) {
-        turnRowsNow = reuseRows([], turnRows(turn, { open: open() }, busy() && turn.id === last));
-        cache.set(turn.id, turnRowsNow);
-      }
-      for (const row of turnRowsNow) {
-        if (row.kind === "user") heads.push(flat.length);
-        flat.push(row);
-      }
+      if (turn.user) turnOf.set(turn.user.id, turn.id);
+      for (const message of turn.assistant) turnOf.set(message.id, turn.id);
     }
+  };
+
+  const rowsOf = (turn: Turn, dirty: boolean, last: string | undefined) => {
+    const cached = cache.get(turn.id);
+    if (cached && !dirty) return cached;
+    const fresh = reuseRows(cached ?? [], turnRows(turn, { open: open() }, busy() && turn.id === last));
+    cache.set(turn.id, fresh);
+    return fresh;
+  };
+
+  const publish = (next: Row[], span: Span | null) => {
+    const heads: number[] = [];
+    for (let at = 0; at < turns.length; at += 1) if (turns[at].user) heads.push(starts[at]);
     batch(() => {
-      rows.set(flat);
-      sticky.set(heads);
+      list.set(snapshotOf(next, list(), span));
+      rows.set(next);
+      if (!sameNumbers(heads, sticky())) sticky.set(heads);
     });
   };
 
-  const rebuild = (dirtyMessages: ReadonlySet<string>, dirtyTurns: ReadonlySet<string> = new Set()) => {
-    turns = splitTurns(messages);
+  const rebuildAll = () => {
+    indexTurns();
     const last = turns.at(-1)?.id;
-    const dirty = new Set(dirtyTurns);
+    const next: Row[] = [];
+    starts = [];
     for (const turn of turns) {
-      if (turn.user && dirtyMessages.has(turn.user.id)) dirty.add(turn.id);
-      if (turn.assistant.some((message) => dirtyMessages.has(message.id))) dirty.add(turn.id);
+      starts.push(next.length);
+      for (const row of rowsOf(turn, false, last)) next.push(row);
     }
-    for (const turn of turns) {
-      if (!dirty.has(turn.id) && cache.has(turn.id)) continue;
-      const previous = cache.get(turn.id) ?? [];
-      cache.set(turn.id, reuseRows(previous, turnRows(turn, { open: open() }, busy() && turn.id === last)));
-    }
-    flatten();
+    publish(next, null);
   };
 
-  const upsertMessage = (message: MessageShell) => {
-    const at = index.get(message.id);
-    if (at === undefined) {
-      messages = [...messages, message];
-      index.set(message.id, messages.length - 1);
-    } else {
-      messages = messages.map((existing, i) => (i === at ? message : existing));
+  const refresh = (dirty: ReadonlySet<string>) => {
+    let from = Infinity;
+    for (const id of dirty) {
+      const at = turnAt.get(id);
+      if (at !== undefined && at < from) from = at;
     }
+    if (from === Infinity) return;
+    const old = rows();
+    const last = turns.at(-1)?.id;
+    const head = from < starts.length ? starts[from] : old.length;
+    const next = old.slice(0, head);
+    starts.length = Math.min(starts.length, from);
+    for (let at = from; at < turns.length; at += 1) {
+      const turn = turns[at];
+      starts.push(next.length);
+      for (const row of rowsOf(turn, dirty.has(turn.id), last)) next.push(row);
+    }
+    let same = head;
+    const shorter = Math.min(old.length, next.length);
+    while (same < shorter && old[same] === next[same]) same += 1;
+    if (same === old.length && same === next.length) return;
+    let tail = 0;
+    while (tail < shorter - same && old[old.length - 1 - tail] === next[next.length - 1 - tail]) tail += 1;
+    publish(next, [same, old.length - same - tail, next.length - same - tail]);
+  };
+
+  const placeMessage = (message: MessageShell): string | undefined => {
+    const at = index.get(message.id);
+    if (at !== undefined) {
+      messages[at] = message;
+      const turnId = turnOf.get(message.id);
+      const turn = turnId === undefined ? undefined : turns[turnAt.get(turnId) ?? -1];
+      if (!turn) return undefined;
+      if (turn.user?.id === message.id) turn.user = message;
+      else turn.assistant = turn.assistant.map((existing) => (existing.id === message.id ? message : existing));
+      return turn.id;
+    }
+    index.set(message.id, messages.length);
+    messages.push(message);
+    if (message.role === "user") {
+      const turn: Turn = { id: message.id, user: message, assistant: [] };
+      turnAt.set(turn.id, turns.length);
+      turns.push(turn);
+      turnOf.set(message.id, turn.id);
+      return turn.id;
+    }
+    if (message.role !== "assistant") return undefined;
+    let turn = turns.at(-1);
+    if (!turn) {
+      turn = { id: `head:${message.id}`, user: null, assistant: [] };
+      turnAt.set(turn.id, turns.length);
+      turns.push(turn);
+    }
+    turn.assistant.push(message);
+    turnOf.set(message.id, turn.id);
+    return turn.id;
   };
 
   const apply = (changes: TranscriptChange[]) => {
-    const dirtyMessages = new Set<string>();
-    const dirtyTurns = new Set<string>();
+    const dirty = new Set<string>();
+    let whole = false;
     let sent: string | null = null;
+    const touch = (turnId: string | undefined) => {
+      if (turnId !== undefined) dirty.add(turnId);
+    };
     for (const change of changes) {
       if (change.kind === "replace" && change.messages) {
         const previous = new Set(messages.map((message) => message.id));
-        messages = change.messages;
+        messages = [...change.messages];
         reindex();
         cache.clear();
         if (awaitingPrompt) {
@@ -90,17 +164,16 @@ export function createTranscriptStore(source: TranscriptSource) {
             sent = prompt.id;
           }
         }
-        dirtyMessages.clear();
-        dirtyTurns.clear();
-        rebuild(new Set());
+        dirty.clear();
+        whole = false;
+        rebuildAll();
       } else if (change.kind === "message" && change.message) {
         const fresh = !index.has(change.message.id);
-        upsertMessage(change.message);
+        touch(placeMessage(change.message));
         if (fresh && change.message.role === "user" && awaitingPrompt) {
           awaitingPrompt = false;
           sent = change.message.id;
         }
-        dirtyMessages.add(change.message.id);
       } else if (change.kind === "part" && change.part) {
         const part = change.part;
         const at = index.get(part.messageId);
@@ -109,24 +182,24 @@ export function createTranscriptStore(source: TranscriptSource) {
         const parts = message.parts.some((existing) => existing.id === part.id)
           ? message.parts.map((existing) => (existing.id === part.id ? part : existing))
           : [...message.parts, part];
-        upsertMessage({ ...message, parts });
-        dirtyMessages.add(part.messageId);
+        touch(placeMessage({ ...message, parts }));
       } else if (change.kind === "removed" && change.message) {
         const removed = change.message.id;
-        const turn = turns.find((entry) => entry.user?.id === removed || entry.assistant.some((message) => message.id === removed));
-        if (turn) {
-          dirtyTurns.add(turn.id);
-          cache.delete(turn.id);
-        }
+        const turnId = turnOf.get(removed);
+        if (turnId !== undefined) cache.delete(turnId);
+        if (!index.has(removed)) continue;
         messages = messages.filter((message) => message.id !== removed);
         reindex();
+        whole = true;
       } else if (change.kind === "busy") {
         busy.set(change.busy === true);
-        const last = turns.at(-1);
-        if (last) dirtyTurns.add(last.id);
+        touch(turns.at(-1)?.id);
       }
     }
-    if (dirtyMessages.size > 0 || dirtyTurns.size > 0) rebuild(dirtyMessages, dirtyTurns);
+    if (whole) {
+      for (const turnId of dirty) cache.delete(turnId);
+      rebuildAll();
+    } else if (dirty.size > 0) refresh(dirty);
     if (sent) sentPrompt.set(sent);
   };
 
@@ -134,12 +207,12 @@ export function createTranscriptStore(source: TranscriptSource) {
 
   const openSnapshot = (initiallyOpen: Iterable<string> = []) => {
     session.set(source.open());
-    messages = source.messages();
+    messages = [...source.messages()];
     reindex();
     cache.clear();
     busy.set(false);
     open.set(new Set(initiallyOpen));
-    rebuild(new Set());
+    rebuildAll();
   };
 
   const followChanges = () => {
@@ -151,6 +224,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     session,
     busy,
     rows,
+    list,
     sticky,
     sentPrompt,
     selection,
@@ -170,11 +244,11 @@ export function createTranscriptStore(source: TranscriptSource) {
       if (next.has(row.key)) next.delete(row.key);
       else next.add(row.key);
       open.set(next);
-      rebuild(new Set(), new Set([row.turnId]));
+      refresh(new Set([row.turnId]));
     },
     openTurn(turnId: string) {
       const next = new Set(open());
-      const turn = turns.find((entry) => entry.id === turnId);
+      const turn = turns[turnAt.get(turnId) ?? -1];
       if (!turn) return;
       next.add(`fold:${turnId}`);
       for (const row of turnRows(turn, { open: next }, false)) {
@@ -184,7 +258,7 @@ export function createTranscriptStore(source: TranscriptSource) {
         if (row.kind === "reasoning" || (row.kind === "tool" && row.expandable)) next.add(row.key);
       }
       open.set(next);
-      rebuild(new Set(), new Set([turnId]));
+      refresh(new Set([turnId]));
     },
     turnIds: () => turns.map((turn) => turn.id),
     send(session: string, message: TranscriptMessage) {

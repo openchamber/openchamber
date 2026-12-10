@@ -72,8 +72,33 @@ const isGeneratedHostTest = (where: string, specifier: string, key: string, text
   && /\.(?:test|spec)\.tsx?$/.test(key)
   && text === `import "../../../src/host/install";\nimport "${specifier}";\n`;
 
+const keyOf = (module: string) => path.relative(uiSource, module).split(path.sep).join("/");
+
+const hotReached = new Map<string, string | null>();
+// The first hot module `module` reaches through its own imports, or null.
+const reachesHot = (module: string, trail: Set<string> = new Set()): string | null => {
+  const key = keyOf(module);
+  if (key in registry.hot) return key;
+  if (hotReached.has(key)) return hotReached.get(key) ?? null;
+  if (trail.has(key)) return null;
+  trail.add(key);
+  let found: string | null = null;
+  for (const [, specifier] of readFileSync(module, "utf8").matchAll(SPECIFIER)) {
+    const base = specifier.startsWith("@/")
+      ? path.join(uiSource, specifier.slice(2))
+      : specifier.startsWith(".") ? path.resolve(path.dirname(module), specifier) : null;
+    const next = base && base.startsWith(uiSource + path.sep) ? resolveFile(base) : null;
+    if (!next) continue;
+    found = reachesHot(next, trail);
+    if (found) break;
+  }
+  hotReached.set(key, found);
+  return found;
+};
+
+const shipped = (file: string) => file === path.join(packageDir, "App.tsx") || file.startsWith(path.join(packageDir, "src") + path.sep);
+
 const problems: string[] = [];
-const warnings: string[] = [];
 for (const file of walk(packageDir)) {
   const text = readFileSync(file, "utf8");
   const where = path.relative(packageDir, file).split(path.sep).join("/");
@@ -102,11 +127,14 @@ for (const file of walk(packageDir)) {
       && !hostProofImports.get(where)?.includes(specifier) && !isGeneratedHostTest(where, specifier, key, text)) {
       problems.push(`${where}: ${key} is not in shared-modules.json; prove it with tools/shared-ts/sweep.ts first (tools/shared-ts/README.md)`);
     }
-    if (key in registry.hot && file.startsWith(path.join(packageDir, "src"))) warnings.push(`${where}: ${key} runs on a hot path in React (${registry.hot[key]}); keep it off NSH's per-delta and per-frame paths`);
+    const hot = shipped(file) ? reachesHot(module) : null;
+    if (hot) {
+      const through = hot === key ? "" : ` through ${key}`;
+      problems.push(`${where}: imports ${hot}${through}, which runs on a hot path in React (${registry.hot[hot]}); the app uses the Rust or NSH counterpart instead`);
+    }
   }
 }
 
-if (warnings.length > 0) console.warn(warnings.join("\n"));
 if (problems.length > 0) {
   console.error(problems.join("\n"));
   process.exit(1);

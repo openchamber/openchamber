@@ -8,7 +8,7 @@ import type { TranscriptMessage, TranscriptSource } from "../../src/sources/tran
 const session: SessionShell = { id: "s", title: "t", directory: "/p", messages: 0, parts: 0 };
 
 function part(id: string, messageId: string, kind = "text", tool?: string): PartShell {
-  return { id, messageId, kind, tool, additions: 0, deletions: 0, hasDiff: false, chars: 0, size: 0, live: false };
+  return { id, messageId, kind, tool, additions: 0, deletions: 0, hasDiff: false, size: 0, live: false };
 }
 
 function user(id: string): MessageShell {

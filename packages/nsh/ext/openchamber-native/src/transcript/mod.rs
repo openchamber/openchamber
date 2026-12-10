@@ -5,6 +5,7 @@
 pub mod model;
 pub mod source;
 pub mod store;
+pub mod stream_commit;
 pub mod view;
 
 use std::path::PathBuf;

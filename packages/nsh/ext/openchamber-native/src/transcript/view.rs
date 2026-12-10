@@ -9,6 +9,7 @@ use nsh_base::{
 use nsh_core::prelude::*;
 
 use super::store::{PartSignals, part, part_signals};
+use super::stream_commit::committed_len;
 
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const MAX_PREVIEW_BYTES: usize = 4 * 1024 * 1024;
@@ -87,8 +88,9 @@ pub enum PartTextEvent {
     SelectionChange(SharedString),
 }
 
-/// A text or reasoning part's Markdown, live while it streams: each delta
-/// re-reads only the block being written.
+/// A text or reasoning part's Markdown, live while it streams. An answer
+/// shows whole blocks only while it streams, as React's
+/// `commitStreamedText` does; the view re-reads only the block that grew.
 #[component]
 pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElement {
     provide_context(chat_parts());
@@ -96,8 +98,19 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
     let variant = move || props.variant.get();
     let foreground = token("foreground");
     let muted = token("tools-description");
+    let shown = computed(move || {
+        let signals = signals.get()?;
+        let text = signals.text.get();
+        if signals.live.get() && variant().as_ref() == "assistant" {
+            let committed = committed_len(&text);
+            if committed < text.len() {
+                return Some(SharedString::from(&text[..committed]));
+            }
+        }
+        Some(text)
+    });
     text_view()
-        .markdown(move || signals.get().map(|s| s.text.get()))
+        .markdown(move || shown.get())
         .options(move || MarkdownOptions { streaming: signals.get().is_some_and(|s| s.live.get()), ..Default::default() })
         .selectable(true)
         .on_selection_change(move |event: &TextViewSelectionEvent| {
