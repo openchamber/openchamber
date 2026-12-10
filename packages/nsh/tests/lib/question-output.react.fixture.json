@@ -1,0 +1,715 @@
+{
+  "questions": [
+    {
+      "expected": []
+    },
+    {
+      "input": null,
+      "expected": []
+    },
+    {
+      "input": {},
+      "expected": []
+    },
+    {
+      "input": {
+        "questions": []
+      },
+      "expected": []
+    },
+    {
+      "input": {
+        "questions": [
+          {
+            "question": "What should the site actually do?"
+          },
+          {
+            "question": "Who is it for?"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "question": "What should the site actually do?",
+          "options": []
+        },
+        {
+          "question": "Who is it for?",
+          "options": []
+        }
+      ]
+    },
+    {
+      "input": {
+        "questions": "[{\"question\":\"What should the site actually do?\"},{\"question\":\"Who is it for?\"}]"
+      },
+      "expected": [
+        {
+          "question": "What should the site actually do?",
+          "options": []
+        },
+        {
+          "question": "Who is it for?",
+          "options": []
+        }
+      ]
+    },
+    {
+      "input": {
+        "questions": {
+          "question": "What should the site actually do?"
+        }
+      },
+      "expected": [
+        {
+          "question": "What should the site actually do?",
+          "options": []
+        }
+      ]
+    },
+    {
+      "input": {
+        "questions": "{\"question\":\"What should the site actually do?\"}"
+      },
+      "expected": [
+        {
+          "question": "What should the site actually do?",
+          "options": []
+        }
+      ]
+    },
+    {
+      "input": {
+        "questions": "{broken"
+      },
+      "expected": []
+    },
+    {
+      "input": {
+        "questions": "null"
+      },
+      "expected": []
+    },
+    {
+      "input": {
+        "questions": "1"
+      },
+      "expected": []
+    },
+    {
+      "input": {
+        "questions": [
+          null,
+          4,
+          [],
+          {
+            "question": 1,
+            "header": false
+          },
+          {
+            "header": "Head",
+            "options": [
+              null,
+              {
+                "label": ""
+              },
+              {
+                "label": "Yes",
+                "value": "ignored"
+              },
+              {
+                "label": 3
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "question": "",
+          "options": []
+        },
+        {
+          "question": "",
+          "header": "Head",
+          "options": [
+            {
+              "label": ""
+            },
+            {
+              "label": "Yes"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "input": {
+        "questions": [
+          {
+            "question": "",
+            "header": "",
+            "options": {}
+          },
+          {
+            "question": "  ",
+            "options": [
+              {
+                "label": " "
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "question": "",
+          "header": "",
+          "options": []
+        },
+        {
+          "question": "  ",
+          "options": [
+            {
+              "label": " "
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "questionLists": [
+    {
+      "result": {
+        "success": false
+      }
+    },
+    {
+      "result": {
+        "success": false
+      }
+    },
+    {
+      "result": {
+        "success": false
+      }
+    },
+    {
+      "value": [],
+      "result": {
+        "success": true,
+        "data": []
+      }
+    },
+    {
+      "value": [
+        {
+          "question": "What should the site actually do?"
+        },
+        {
+          "question": "Who is it for?"
+        }
+      ],
+      "result": {
+        "success": true,
+        "data": [
+          {
+            "question": "What should the site actually do?"
+          },
+          {
+            "question": "Who is it for?"
+          }
+        ]
+      }
+    },
+    {
+      "value": "[{\"question\":\"What should the site actually do?\"},{\"question\":\"Who is it for?\"}]",
+      "result": {
+        "success": true,
+        "data": [
+          {
+            "question": "What should the site actually do?"
+          },
+          {
+            "question": "Who is it for?"
+          }
+        ]
+      }
+    },
+    {
+      "value": {
+        "question": "What should the site actually do?"
+      },
+      "result": {
+        "success": true,
+        "data": [
+          {
+            "question": "What should the site actually do?"
+          }
+        ]
+      }
+    },
+    {
+      "value": "{\"question\":\"What should the site actually do?\"}",
+      "result": {
+        "success": true,
+        "data": [
+          {
+            "question": "What should the site actually do?"
+          }
+        ]
+      }
+    },
+    {
+      "value": "{broken",
+      "result": {
+        "success": false
+      }
+    },
+    {
+      "value": "null",
+      "result": {
+        "success": false
+      }
+    },
+    {
+      "value": "1",
+      "result": {
+        "success": false
+      }
+    },
+    {
+      "value": [
+        null,
+        4,
+        [],
+        {
+          "question": 1,
+          "header": false
+        },
+        {
+          "header": "Head",
+          "options": [
+            null,
+            {
+              "label": ""
+            },
+            {
+              "label": "Yes",
+              "value": "ignored"
+            },
+            {
+              "label": 3
+            }
+          ]
+        }
+      ],
+      "result": {
+        "success": true,
+        "data": [
+          null,
+          4,
+          [],
+          {
+            "question": 1,
+            "header": false
+          },
+          {
+            "header": "Head",
+            "options": [
+              null,
+              {
+                "label": ""
+              },
+              {
+                "label": "Yes",
+                "value": "ignored"
+              },
+              {
+                "label": 3
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "value": [
+        {
+          "question": "",
+          "header": "",
+          "options": {}
+        },
+        {
+          "question": "  ",
+          "options": [
+            {
+              "label": " "
+            }
+          ]
+        }
+      ],
+      "result": {
+        "success": true,
+        "data": [
+          {
+            "question": "",
+            "header": "",
+            "options": {}
+          },
+          {
+            "question": "  ",
+            "options": [
+              {
+                "label": " "
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "calls": [
+    {
+      "metadata": {
+        "answers": [
+          [
+            "im NOT doing any 'personal tasting'"
+          ],
+          [
+            "its \"for\" me, not sharing it"
+          ]
+        ]
+      },
+      "input": {
+        "questions": [
+          {
+            "question": "What should the site actually do?"
+          },
+          {
+            "question": "Who is it for?"
+          }
+        ]
+      },
+      "output": "User has answered your questions: \"What should the site actually do?\"=\"other\", \"Who is it for?\"=\"text\". You can now continue with the user's answers in mind.",
+      "label": "Unanswered",
+      "expected": [
+        {
+          "question": "What should the site actually do?",
+          "answer": "im NOT doing any 'personal tasting'"
+        },
+        {
+          "question": "Who is it for?",
+          "answer": "its \"for\" me, not sharing it"
+        }
+      ]
+    },
+    {
+      "metadata": {
+        "answers": [
+          [
+            "im NOT doing any 'personal tasting'"
+          ],
+          [
+            "its \"for\" me, not sharing it"
+          ]
+        ]
+      },
+      "input": {
+        "questions": "[{\"question\":\"What should the site actually do?\"},{\"question\":\"Who is it for?\"}]"
+      },
+      "output": "User has answered your questions: \"What should the site actually do?\"=\"other\", \"Who is it for?\"=\"text\". You can now continue with the user's answers in mind.",
+      "label": "Unanswered",
+      "expected": [
+        {
+          "question": "What should the site actually do?",
+          "answer": "im NOT doing any 'personal tasting'"
+        },
+        {
+          "question": "Who is it for?",
+          "answer": "its \"for\" me, not sharing it"
+        }
+      ]
+    },
+    {
+      "metadata": {
+        "answers": [
+          [
+            "Yes",
+            "Later"
+          ]
+        ]
+      },
+      "input": {
+        "questions": [
+          {
+            "question": "Which ones?"
+          }
+        ]
+      },
+      "output": "",
+      "label": "Unanswered",
+      "expected": [
+        {
+          "question": "Which ones?",
+          "answer": "Yes, Later"
+        }
+      ]
+    },
+    {
+      "metadata": {
+        "answers": [
+          [
+            "Yes"
+          ],
+          []
+        ]
+      },
+      "input": {
+        "questions": [
+          {
+            "question": "Ship it?"
+          },
+          {
+            "question": "Tag it?"
+          }
+        ]
+      },
+      "output": "User has answered your questions: \"Ship it?\"=\"Yes\", \"Tag it?\"=\"No\". You can now continue with the user's answers in mind.",
+      "label": "Unanswered",
+      "expected": [
+        {
+          "question": "Ship it?",
+          "answer": "Yes"
+        },
+        {
+          "question": "Tag it?",
+          "answer": "Unanswered"
+        }
+      ]
+    },
+    {
+      "metadata": {
+        "answers": [
+          [
+            "",
+            ""
+          ]
+        ]
+      },
+      "input": {
+        "questions": [
+          {
+            "question": ""
+          }
+        ]
+      },
+      "output": "",
+      "label": "Niet beantwoord",
+      "expected": [
+        {
+          "question": "",
+          "answer": "Niet beantwoord"
+        }
+      ]
+    },
+    {
+      "metadata": {
+        "answers": [
+          [
+            " "
+          ]
+        ]
+      },
+      "input": {
+        "questions": [
+          {
+            "header": "fallback"
+          }
+        ]
+      },
+      "output": "",
+      "label": "Unanswered",
+      "expected": [
+        {
+          "question": "",
+          "answer": " "
+        }
+      ]
+    },
+    {
+      "input": {
+        "questions": [
+          {
+            "question": "Ship it?"
+          }
+        ]
+      },
+      "output": "User has answered your questions: \"Ship it?\"=\"Yes\", \"Tag it?\"=\"No\". You can now continue with the user's answers in mind.",
+      "label": "Unanswered",
+      "expected": [
+        {
+          "question": "Ship it?",
+          "answer": "Yes"
+        },
+        {
+          "question": "Tag it?",
+          "answer": "No"
+        }
+      ]
+    },
+    {
+      "metadata": {
+        "answers": [
+          [
+            "Yes"
+          ]
+        ]
+      },
+      "input": {
+        "questions": [
+          {
+            "question": "Ship it?"
+          },
+          {
+            "question": "Tag it?"
+          }
+        ]
+      },
+      "output": "User has answered your questions: \"Ship it?\"=\"Yes\", \"Tag it?\"=\"No\". You can now continue with the user's answers in mind.",
+      "label": "Unanswered",
+      "expected": [
+        {
+          "question": "Ship it?",
+          "answer": "Yes"
+        },
+        {
+          "question": "Tag it?",
+          "answer": "No"
+        }
+      ]
+    },
+    {
+      "metadata": {
+        "answers": [
+          [
+            0
+          ]
+        ]
+      },
+      "input": {
+        "questions": [
+          {
+            "question": "Ship it?"
+          }
+        ]
+      },
+      "output": "User has answered your questions: \"Ship it?\"=\"Yes\", \"Tag it?\"=\"No\". You can now continue with the user's answers in mind.",
+      "label": "Unanswered",
+      "expected": [
+        {
+          "question": "Ship it?",
+          "answer": "Yes"
+        },
+        {
+          "question": "Tag it?",
+          "answer": "No"
+        }
+      ]
+    },
+    {
+      "metadata": {
+        "answers": [
+          []
+        ]
+      },
+      "input": {
+        "questions": "{broken"
+      },
+      "output": "User has answered your questions: \"Ship it?\"=\"Yes\", \"Tag it?\"=\"No\". You can now continue with the user's answers in mind.",
+      "label": "Unanswered",
+      "expected": [
+        {
+          "question": "Ship it?",
+          "answer": "Yes"
+        },
+        {
+          "question": "Tag it?",
+          "answer": "No"
+        }
+      ]
+    },
+    {
+      "metadata": {
+        "answers": "[]"
+      },
+      "input": {
+        "questions": [
+          {
+            "question": "Ship it?"
+          }
+        ]
+      },
+      "output": "not an answer",
+      "label": "Unanswered",
+      "expected": null
+    }
+  ],
+  "parsed": [
+    {
+      "output": "User has answered your questions: \"Ship it?\"=\"Yes\", \"Tag it?\"=\"No\". You can now continue with the user's answers in mind.",
+      "expected": [
+        {
+          "question": "Ship it?",
+          "answer": "Yes"
+        },
+        {
+          "question": "Tag it?",
+          "answer": "No"
+        }
+      ]
+    },
+    {
+      "output": "User has answered your questions: \"Which folder?\"=\"C:\\temp\\\", \"Ship it?\"=\"Yes\". You can now continue with the user's answers in mind.",
+      "expected": [
+        {
+          "question": "Which folder?",
+          "answer": "C:\\temp\\"
+        },
+        {
+          "question": "Ship it?",
+          "answer": "Yes"
+        }
+      ]
+    },
+    {
+      "output": "User has answered your questions: \"Escapes?\"=\"a\\\"b\", \"Empty?\"=\"\". You can now continue with the user's answers in mind.",
+      "expected": [
+        {
+          "question": "Escapes?",
+          "answer": "a\\"
+        },
+        {
+          "question": "Empty?",
+          "answer": ""
+        }
+      ]
+    },
+    {
+      "output": "User has answered your questions: \"\"=\"blank question\". You can now continue with the user's answers in mind.",
+      "expected": null
+    },
+    {
+      "output": "User dismissed your questions.",
+      "expected": null
+    },
+    {
+      "output": "",
+      "expected": null
+    },
+    {
+      "output": "User has answered your questions: malformed. You can now",
+      "expected": null
+    }
+  ]
+}
