@@ -1,0 +1,453 @@
+{
+  "source": "react",
+  "unit": "overlay-scrollbar",
+  "scheme": "light",
+  "scale": 2,
+  "root": {
+    "width": 940,
+    "height": 312,
+    "background": "#fdfcfaff",
+    "color": "#262521ff"
+  },
+  "nodes": [
+    {
+      "testID": "scroll-long",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 16,
+        "width": 200,
+        "height": 200
+      },
+      "background": "#f3f2f0ff",
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#f3f2f0ff",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#f3f2f0ff",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "scroll-long-thumb",
+      "effectiveOpacity": 0.8,
+      "kind": "view",
+      "bounds": {
+        "x": 206,
+        "y": 24,
+        "width": 10,
+        "height": 38.328125
+      },
+      "background": "#432c272e",
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 0.8,
+      "radius": 9999,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#402f245c",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#402f245c",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "scroll-short",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 232,
+        "y": 16,
+        "width": 200,
+        "height": 200
+      },
+      "background": "#f3f2f0ff",
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#f3f2f0ff",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#f3f2f0ff",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "scroll-short-thumb",
+      "effectiveOpacity": 0.8,
+      "kind": "view",
+      "bounds": {
+        "x": 422,
+        "y": 24,
+        "width": 10,
+        "height": 170.359375
+      },
+      "background": "#432c272e",
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 0.8,
+      "radius": 9999,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#402f245c",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#402f245c",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "scroll-reserved",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 448,
+        "y": 16,
+        "width": 200,
+        "height": 200
+      },
+      "background": "#f3f2f0ff",
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#f3f2f0ff",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#f3f2f0ff",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "scroll-reserved-thumb",
+      "effectiveOpacity": 0.8,
+      "kind": "view",
+      "bounds": {
+        "x": 638,
+        "y": 56,
+        "width": 10,
+        "height": 32
+      },
+      "background": "#432c272e",
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 0.8,
+      "radius": 9999,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#402f245c",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#402f245c",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "scroll-fits",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 664,
+        "y": 16,
+        "width": 200,
+        "height": 200
+      },
+      "background": "#f3f2f0ff",
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#f3f2f0ff",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#f3f2f0ff",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "scroll-fits-thumb",
+      "effectiveOpacity": 0.8,
+      "kind": "view",
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 0,
+        "height": 0
+      },
+      "background": "#432c272e",
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 0.8,
+      "radius": 9999,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#402f245c",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#402f245c",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "scroll-wide",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 232,
+        "width": 420,
+        "height": 64
+      },
+      "background": "#f3f2f0ff",
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#f3f2f0ff",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#f3f2f0ff",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "scroll-wide-thumb",
+      "effectiveOpacity": 0.8,
+      "kind": "view",
+      "bounds": {
+        "x": 24,
+        "y": 286,
+        "width": 117.828125,
+        "height": 10
+      },
+      "background": "#432c272e",
+      "color": "#262521ff",
+      "border": {
+        "width": 3,
+        "color": "#00000000"
+      },
+      "opacity": 0.8,
+      "radius": 9999,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#402f245c",
+          "color": "#262521ff",
+          "border": {
+            "width": 2,
+            "color": "#00000000"
+          },
+          "opacity": 1
+        },
+        "active": {
+          "background": "#402f245c",
+          "color": "#262521ff",
+          "border": {
+            "width": 2,
+            "color": "#00000000"
+          },
+          "opacity": 1
+        }
+      }
+    }
+  ]
+}

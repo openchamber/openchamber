@@ -170,7 +170,7 @@ fn describe(screen: &Screen, node: &LayoutNode) -> Value {
         "effectiveOpacity": style.map_or(1.0, |s| s.effective_opacity),
     });
     if let Some(text) = &node.text {
-        let first = text.text.spans.first().map(|span| span.style);
+        let first = text.text.paragraph_strut.or_else(|| text.text.spans.first().map(|span| span.style));
         out["text"] = json!({
             "text": text.text.text,
             "color": first.map(|s| hex(s.color.0)),

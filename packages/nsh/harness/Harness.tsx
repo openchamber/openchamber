@@ -9,6 +9,23 @@ import { ColumnResizeHandleFixture } from "./fixtures/column-resize-handle";
 import { CommandFixture } from "./fixtures/command";
 import { ContentStateFixture } from "./fixtures/content-state";
 import { ContextMenuFixture } from "./fixtures/context-menu";
+import { DateTimeClockFixture, DateTimeFixture, DateTimeOpenFixture } from "./fixtures/date-time";
+import { DialogFixture, DialogFullFixture, DialogRtlFixture, DialogSheetFixture } from "./fixtures/dialog";
+import { DiffCountFixture } from "./fixtures/diff-count";
+import { DropdownMenuFixture, DropdownMenuLongFixture } from "./fixtures/dropdown-menu";
+import { DropdownTriggerFixture } from "./fixtures/dropdown-trigger";
+import { ErrorBoundaryDetailsFixture, ErrorBoundaryFixture } from "./fixtures/error-boundary";
+import { HelpDialogFixture } from "./fixtures/help-dialog";
+import { InputFixture } from "./fixtures/input";
+import { KeepAliveFixture } from "./fixtures/keep-alive";
+import { MatchHighlightFixture } from "./fixtures/match-highlight";
+import { MobileHeaderFixture } from "./fixtures/mobile-header";
+import { MobileOverlayPanelFixture } from "./fixtures/mobile-overlay-panel";
+import { MobileSheetListFixture } from "./fixtures/mobile-sheet-list";
+import { NumberInputBehaviorFixture, NumberInputFixture, NumberInputMobileFixture } from "./fixtures/number-input";
+import { OpenChamberLogoFixture } from "./fixtures/openchamber-logo";
+import { HeapSnapshotFixture, HeapSnapshotLocalFixture, StatusDialogEmptyFixture, StatusDialogFixture } from "./fixtures/opencode-status";
+import { OverlayScrollbarFixture, OverlayScrollbarLiveFixture } from "./fixtures/overlay-scrollbar";
 import { PauseClockFixture } from "./fixtures/pause-clock";
 import { ProviderLogoFixture } from "./fixtures/provider-logo";
 import { RadioFixture } from "./fixtures/radio";
@@ -33,6 +50,34 @@ const fixtures = new Map([
   ["command", CommandFixture],
   ["content-state", ContentStateFixture],
   ["context-menu", ContextMenuFixture],
+  ["date-time", DateTimeFixture],
+  ["date-time-clock", DateTimeClockFixture],
+  ["date-time-open", DateTimeOpenFixture],
+  ["dialog", DialogFixture],
+  ["dialog-full", DialogFullFixture],
+  ["dialog-rtl", DialogRtlFixture],
+  ["dialog-sheet", DialogSheetFixture],
+  ["diff-count", DiffCountFixture],
+  ["dropdown-menu", DropdownMenuFixture],
+  ["dropdown-menu-long", DropdownMenuLongFixture],
+  ["dropdown-trigger", DropdownTriggerFixture],
+  ["error-boundary", ErrorBoundaryFixture],
+  ["error-boundary-details", ErrorBoundaryDetailsFixture],
+  ["heap-snapshot", HeapSnapshotFixture],
+  ["heap-snapshot-local", HeapSnapshotLocalFixture],
+  ["help-dialog", HelpDialogFixture],
+  ["input", InputFixture],
+  ["keep-alive", KeepAliveFixture],
+  ["match-highlight", MatchHighlightFixture],
+  ["mobile-header", MobileHeaderFixture],
+  ["mobile-overlay-panel", MobileOverlayPanelFixture],
+  ["mobile-sheet-list", MobileSheetListFixture],
+  ["number-input", NumberInputFixture],
+  ["number-input-behavior", NumberInputBehaviorFixture],
+  ["number-input-mobile", NumberInputMobileFixture],
+  ["openchamber-logo", OpenChamberLogoFixture],
+  ["overlay-scrollbar", OverlayScrollbarFixture],
+  ["overlay-scrollbar-live", OverlayScrollbarLiveFixture],
   ["pause-clock", PauseClockFixture],
   ["provider-logo", ProviderLogoFixture],
   ["radio", RadioFixture],
@@ -43,6 +88,8 @@ const fixtures = new Map([
   ["settings", SettingsFixture],
   ["skeleton", SkeletonFixture],
   ["spinner", SpinnerFixture],
+  ["status-dialog", StatusDialogFixture],
+  ["status-dialog-empty", StatusDialogEmptyFixture],
   ["switch", SwitchFixture],
   ["tooltip", TooltipFixture],
 ]);
