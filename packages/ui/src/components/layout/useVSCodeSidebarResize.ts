@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState, type PointerEvent } from 'react';
-import { isRightToLeft } from '@/lib/i18n';
+import { isRightToLeft } from '@/lib/i18n/runtime';
 import { useUIStore } from '@/stores/useUIStore';
 
 const SESSIONS_SIDEBAR_MIN_WIDTH = 196;

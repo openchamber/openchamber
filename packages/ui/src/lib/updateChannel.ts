@@ -1,8 +1,4 @@
-export type UpdateChannel = 'stable' | 'canary';
-
-export const isUpdateChannel = (value: string | null | undefined): value is UpdateChannel => (
-  value === 'stable' || value === 'canary'
-);
+export { isUpdateChannel, type UpdateChannel } from './updateChannelKind';
 
 type CanaryVersion = {
   release: string;

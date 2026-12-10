@@ -1,5 +1,5 @@
 import React from 'react';
-import { isRightToLeft } from '@/lib/i18n';
+import { isRightToLeft } from '@/lib/i18n/runtime';
 
 export const IPAD_LEFT_SIDEBAR_WIDTH = 320;
 export const IPAD_RIGHT_SIDEBAR_WIDTH = 380;

@@ -1,5 +1,5 @@
 import React from 'react';
-import { isRightToLeft } from '@/lib/i18n';
+import { isRightToLeft } from '@/lib/i18n/runtime';
 
 export function useChatTableOverflow(
   wrapper: React.RefObject<HTMLDivElement | null>,

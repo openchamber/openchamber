@@ -1,4 +1,4 @@
-import { useI18n } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n/useI18n';
 import { nodeIdOfLocation, spaceIdOfLocation } from '@/lib/locations/location';
 import { useNodeMark } from '@/lib/locations/nodes-store';
 

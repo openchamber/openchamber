@@ -1,0 +1,16 @@
+{
+  "zod": "schemas and parsing, plain JavaScript",
+  "@openchamber/sdk": "the guest contract, aliased to packages/sdk/src as the React app's Vite config does",
+  "@openchamber/sdk/schemas": "the guest contract's schemas, aliased to packages/sdk/src",
+  "@openchamber/account-core": "account contract types and zod schemas",
+  "fuse.js": "fuzzy search, plain JavaScript",
+  "fflate": "zip and deflate, plain JavaScript",
+  "gemoji": "the emoji table, data",
+  "tailwind-merge": "class name merging, plain JavaScript",
+  "clsx": "class name joining, plain JavaScript",
+  "class-variance-authority": "class name variants over clsx",
+  "unified": "the markdown pipeline core, plain JavaScript",
+  "remark-parse": "markdown to mdast, plain JavaScript",
+  "mdast-util-from-markdown": "markdown to mdast, plain JavaScript; decode-named-character-reference is aliased off its DOM build",
+  "@openuidev/lang-core": "the UI block language parser, plain JavaScript"
+}

@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { isRightToLeft } from '@/lib/i18n';
+import { isRightToLeft } from '@/lib/i18n/runtime';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { prefersReducedMotion } from '@/lib/layoutAnimation';
 

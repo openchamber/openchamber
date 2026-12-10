@@ -1,5 +1,6 @@
 import type { ContentSearchStatus } from '@/hooks/useConversationSearch';
-import { useI18n, type I18nKey } from '@/lib/i18n';
+import type { I18nKey } from '@/lib/i18n/store';
+import { useI18n } from '@/lib/i18n/useI18n';
 
 const failureKey = (status: ContentSearchStatus, messagesOnly: boolean): I18nKey | null => {
   if (status.kind === 'failed') return messagesOnly ? 'search.omni.status.failedMessagesOnly' : 'search.omni.status.failed';

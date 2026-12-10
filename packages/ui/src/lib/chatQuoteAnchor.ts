@@ -1,27 +1,12 @@
 
-import { z } from 'zod';
 import { unified, type Plugin } from 'unified';
 import remarkParse from 'remark-parse';
 import { defaultRemarkPlugins } from 'streamdown';
 import type { Root, RootContent } from 'mdast';
 
-export type ChatQuoteAnchor = {
-    text: string;
-    prefix: string;
-    suffix: string;
-    start: number;
-    page?: { partId: string; kind?: 'ui' };
-};
+import { CHAT_QUOTE_CONTEXT_LENGTH, type ChatQuoteAnchor } from './chatQuoteAnchorContract';
 
-export const chatQuoteAnchorSchema = z.object({
-    text: z.string(),
-    prefix: z.string(),
-    suffix: z.string(),
-    start: z.number(),
-    page: z.object({ partId: z.string(), kind: z.literal('ui').optional() }).optional(),
-});
-
-export const CHAT_QUOTE_CONTEXT_LENGTH = 32;
+export { CHAT_QUOTE_CONTEXT_LENGTH, chatQuoteAnchorSchema, type ChatQuoteAnchor } from './chatQuoteAnchorContract';
 const MAX_OCCURRENCES = 200;
 
 const CHAT_QUOTE_ROOT_SELECTOR = '[data-chat-quote-root]';

@@ -1,4 +1,4 @@
-import { CHAT_QUOTE_CONTEXT_LENGTH, type ChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
+import { CHAT_QUOTE_CONTEXT_LENGTH, type ChatQuoteAnchor } from '@/lib/chatQuoteAnchorContract';
 import { proseTextDirection, type TextDirection } from '@/lib/i18n/textDirection';
 
 export const quoteDisplayText = (markdown: string): string =>

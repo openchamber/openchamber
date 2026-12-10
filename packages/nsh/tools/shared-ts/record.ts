@@ -11,12 +11,19 @@ if (!target || !outFile) {
 }
 const graphOnly = mode === "--graph";
 
-const DIVERGENT_APIS: Array<[string, RegExp]> = [
-  ["Intl", /\bIntl\s*\./],
-  ["localeCompare", /\.localeCompare\s*\(/],
-  ["toLocaleString", /\.toLocale(?:Date|Time)?String\s*\(/],
-  ["structuredClone", /\bstructuredClone\s*\(/],
-];
+const hostInstalled = Boolean(process.env.SHARED_TS_HOST_INSTALL);
+const DIVERGENT_APIS: Array<[string, RegExp]> = hostInstalled
+  ? [
+      ["Intl beyond the host's constructors", /\bIntl\s*\.(?!(?:DateTimeFormat|NumberFormat|RelativeTimeFormat|ListFormat|PluralRules)\b)|(?<!\bnew\s+)\bIntl\s*\.\w+\s*\(/],
+      ["localeCompare", /\.localeCompare\s*\(/],
+      ["toLocaleString", /\.toLocale(?:Date|Time)?String\s*\(/],
+    ]
+  : [
+      ["Intl", /\bIntl\s*\./],
+      ["localeCompare", /\.localeCompare\s*\(/],
+      ["toLocaleString", /\.toLocale(?:Date|Time)?String\s*\(/],
+      ["structuredClone", /\bstructuredClone\s*\(/],
+    ];
 const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["']([^"']+)["']/g;
 const TEST_FILE = /\.(?:test|cases)\.[cm]?[jt]sx?$/;
 
@@ -25,6 +32,17 @@ const facade = path.join(here, "bun-test.ts");
 const runner = path.join(here, "runner.ts");
 const uiSource = path.resolve(here, "../../../ui/src");
 const absoluteTarget = path.resolve(target);
+const packageDir = path.resolve(here, "../..");
+interface AppConfig {
+  resolve: { alias: Record<string, string> };
+}
+// SAFETY: nsh.json is the app's config; its resolve.alias maps specifiers to paths.
+const appAliases = Object.keys((JSON.parse(await Bun.file(path.join(packageDir, "nsh.json")).text()) as AppConfig).resolve.alias);
+const hostedPackages = new Set(appAliases.map((key) => key.replace(/\$$/, "")).filter((key) => !key.startsWith("@") && !key.startsWith("bun:")));
+const hosted = new Set<string>();
+// SAFETY: packages.json maps each package the sweep may bundle to why it runs without a DOM.
+const sharedPackages = new Set(Object.keys(JSON.parse(await Bun.file(path.join(here, "packages.json")).text()) as Record<string, string>));
+const bundled = new Set<string>();
 type Loader = "ts" | "tsx" | "js" | "jsx";
 const loaders = new Map<string, Loader>([[".ts", "ts"], [".mts", "ts"], [".tsx", "tsx"], [".js", "js"], [".mjs", "js"], [".cjs", "js"], [".jsx", "jsx"]]);
 
@@ -33,6 +51,10 @@ const transpilers = Object.fromEntries((["ts", "tsx", "js", "jsx"] as const).map
 const files = new Set<string>();
 const packages = new Set<string>();
 const apis: Record<string, string[]> = {};
+const reactShim = await Bun.file(path.join(packageDir, "src/state/react.ts")).text();
+const lifecycleHooks = [...reactShim.matchAll(/needsLifecycle\("(\w+)"\)/g)].map(([, name]) => name);
+const LIFECYCLE_CALL = new RegExp(`\\b(${lifecycleHooks.join("|")})\\s*\\(`);
+const IMPORTS_REACT = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["']react["']/;
 let aliased = false;
 
 const work = mkdtempSync(path.join(tmpdir(), "shared-ts-"));
@@ -44,14 +66,14 @@ interface Outcome {
 }
 
 const finish = (result: Outcome): never => {
-  const graph = [...files].filter((file) => (graphOnly || file !== absoluteTarget) && !file.startsWith(here) && !file.startsWith(work)).map(relative).sort();
-  writeFileSync(outFile, `${JSON.stringify({ file: relative(absoluteTarget), graph, packages: [...packages].sort(), apis, aliased, ...result }, null, 1)}\n`);
+  const graph = [...files].filter((file) => (graphOnly || file !== absoluteTarget) && !file.startsWith(here) && !file.startsWith(work) && !file.includes(`${path.sep}node_modules${path.sep}`)).map(relative).sort();
+  writeFileSync(outFile, `${JSON.stringify({ file: relative(absoluteTarget), graph, packages: [...packages].sort(), hosted: [...hosted].sort(), bundled: [...bundled].sort(), apis, aliased, ...result }, null, 1)}\n`);
   rmSync(work, { recursive: true, force: true });
   process.exit(0);
 };
 
 const resolveAlias = (specifier: string): string | null => {
-  const base = path.join(uiSource, specifier.slice(2));
+  const base = path.join(uiSource, specifier.replace(/^@(?:ui)?\//, ""));
   for (const candidate of [base, ...[".ts", ".tsx", ".js", ".json"].map((ext) => base + ext), ...["index.ts", "index.tsx", "index.js"].map((name) => path.join(base, name))]) {
     if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
   }
@@ -80,17 +102,31 @@ try {
         name: "shared-ts",
         setup(builder) {
           builder.onResolve({ filter: /^bun:test$/ }, () => ({ path: facade }));
-          builder.onResolve({ filter: /^@\// }, (args) => {
+          builder.onResolve({ filter: /^@(?:ui)?\// }, (args) => {
             const file = resolveAlias(args.path);
             if (!file) throw new Error(`cannot resolve ${args.path}`);
             return { path: file };
           });
-          builder.onResolve({ filter: /^(?![./]|@\/)/ }, (args) => {
+          builder.onResolve({ filter: /^(?![./]|@(?:ui)?\/)/ }, (args) => {
+            if (args.importer.includes(`${path.sep}node_modules${path.sep}`)) return undefined;
+            if (hostedPackages.has(args.path)) {
+              hosted.add(args.path);
+              return undefined;
+            }
+            if (args.path === "@openchamber/sdk" || args.path === "@openchamber/sdk/schemas") {
+              bundled.add(args.path);
+              return { path: path.resolve(packageDir, `../sdk/src/${args.path === "@openchamber/sdk" ? "index" : "schemas"}.ts`) };
+            }
+            if (sharedPackages.has(args.path)) {
+              bundled.add(args.path);
+              return undefined;
+            }
             packages.add(args.path);
             return { path: args.path, external: true };
           });
           builder.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async (args) => {
             files.add(args.path);
+            if (args.path.includes(`${path.sep}node_modules${path.sep}`)) return undefined;
             const contents = (await Bun.file(args.path).text()).replace(/(["'])bun:test\1/g, JSON.stringify(facade));
             for (const [, specifier] of contents.matchAll(SPECIFIER)) {
               if (specifier.startsWith("node:") || specifier.startsWith("bun:") || builtinModules.includes(specifier)) packages.add(specifier);
@@ -98,8 +134,10 @@ try {
             if (args.path.startsWith(uiSource) && !TEST_FILE.test(args.path)) {
               const code = transpilers[loaders.get(path.extname(args.path)) ?? "ts"].transformSync(contents);
               const found = DIVERGENT_APIS.filter(([, pattern]) => pattern.test(code)).map(([name]) => name);
+              const lifecycle = IMPORTS_REACT.test(code) ? LIFECYCLE_CALL.exec(code) : null;
+              if (lifecycle) found.push(`React's ${lifecycle[1]}`);
               if (found.length > 0) apis[relative(args.path)] = found;
-              if (/(?:\bfrom\s*|\bimport\s*)["']@\//.test(code)) aliased = true;
+              if (/(?:\bfrom\s*|\bimport\s*)["']@(?:ui)?\//.test(code)) aliased = true;
             }
             return { contents, loader: loaders.get(path.extname(args.path)) ?? "ts" };
           });
@@ -115,7 +153,7 @@ try {
 if (graphOnly) finish({ status: "graph-only" });
 if (!build!.success) finish({ status: "graph", reason: `bundle failed: ${build!.logs.map((log) => log.message).join("; ").slice(0, 300)}` });
 if (packages.size > 0) finish({ status: "graph", reason: `imports ${[...packages].sort().join(", ")}` });
-const jsx = [...files].find((file) => /\.[jt]sx$/.test(file));
+const jsx = [...files].find((file) => /\.[jt]sx$/.test(file) && !file.includes(`${path.sep}node_modules${path.sep}`));
 if (jsx) finish({ status: "graph", reason: `imports JSX ${relative(jsx)}` });
 
 const bundle = build!.outputs.find((output) => output.kind === "entry-point")!.path;

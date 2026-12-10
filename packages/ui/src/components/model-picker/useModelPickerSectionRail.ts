@@ -1,5 +1,5 @@
 import React from 'react';
-import { isRightToLeft } from '@/lib/i18n';
+import { isRightToLeft } from '@/lib/i18n/runtime';
 
 const ROW_TOOLTIP_OFFSET = 20;
 const RAIL_TOOLTIP_EXTRA = 44;

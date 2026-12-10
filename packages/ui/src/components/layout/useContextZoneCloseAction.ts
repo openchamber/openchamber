@@ -1,5 +1,5 @@
 import React from 'react';
-import { useI18n } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n/useI18n';
 import { resolveContextZoneReturnTarget, useUIStore, type ContextPanelMode } from '@/stores/useUIStore';
 import type { ContextPanelDirectoryState } from '@/stores/ui/types';
 import type { ContextZone, ContextZonePlacement } from '@/lib/workspace/zones';

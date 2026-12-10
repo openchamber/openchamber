@@ -11,10 +11,11 @@ export const getRegisteredRuntimeAPIs = (): RuntimeAPIs | null => {
     return registeredRuntimeAPIs;
   }
 
-  if (typeof window === 'undefined') {
+  // SAFETY: a runtime that publishes its APIs on the page sets window.__OPENCHAMBER_RUNTIME_APIS__; any other global window lacks it.
+  const runtimeWindow = (globalThis as { window?: { __OPENCHAMBER_RUNTIME_APIS__?: RuntimeAPIs } }).window;
+  if (runtimeWindow === undefined) {
     return null;
   }
 
-  return (window as typeof window & { __OPENCHAMBER_RUNTIME_APIS__?: RuntimeAPIs })
-    .__OPENCHAMBER_RUNTIME_APIS__ ?? null;
+  return runtimeWindow.__OPENCHAMBER_RUNTIME_APIS__ ?? null;
 };

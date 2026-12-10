@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { type CaseRecord, type Comparison, UNSTABLE } from "./runner";
@@ -15,6 +15,10 @@ const casesDir = path.join(here, "cases");
 const nshHome = process.env.OPENCHAMBER_NSH_HOME ?? path.join(homedir(), ".openchamber-nsh");
 const out = path.resolve(option("out", path.join(nshHome, "shared-ts"))!);
 const jobs = Number(option("jobs", "3"));
+const hostInstall = option("install");
+const installPath = hostInstall ? path.resolve(hostInstall) : null;
+const recordEnv = { ...process.env };
+if (installPath) recordEnv.SHARED_TS_HOST_INSTALL = installPath;
 const modulesFile = option("modules");
 if (!modulesFile) {
   console.error("usage: bun tools/shared-ts/sweep.ts --modules <tsv> [--out <dir>] [--jobs 3] [--write-registry]");
@@ -37,6 +41,12 @@ interface Exclusion {
   reason: string;
 }
 type Exclusions = Record<string, Record<string, Exclusion>>;
+interface AppConfig {
+  resolve: { alias: Record<string, string> };
+}
+// SAFETY: nsh.json is the app's config; its resolve.alias maps specifiers to paths relative to it.
+const appConfig = JSON.parse(readFileSync(path.join(packageDir, "nsh.json"), "utf8")) as AppConfig;
+const appAliases = Object.fromEntries(Object.entries(appConfig.resolve.alias).map(([key, value]) => [key, path.resolve(packageDir, value)]));
 // SAFETY: excluded-cases.json maps a test file to its excluded cases, each with the module it blames and why.
 const exclusions = JSON.parse(readFileSync(path.join(here, "excluded-cases.json"), "utf8")) as Exclusions;
 
@@ -64,7 +74,7 @@ mkdirSync(path.join(out, "app/t"), { recursive: true });
 
 async function record(file: string, run: string, graph = false): Promise<Recorded> {
   const target = path.join(out, "bun", `${slug(file)}.${run}.json`);
-  const child = Bun.spawn(["bun", path.join(here, "record.ts"), path.join(uiSource, file), target, ...(graph ? ["--graph"] : [])], { cwd: path.join(uiSource, ".."), stdout: "ignore", stderr: "pipe" });
+  const child = Bun.spawn(["bun", path.join(here, "record.ts"), path.join(uiSource, file), target, ...(graph ? ["--graph"] : [])], { cwd: path.join(uiSource, ".."), stdout: "ignore", stderr: "pipe", env: recordEnv });
   const timer = setTimeout(() => child.kill(), 60_000);
   await child.exited;
   clearTimeout(timer);
@@ -108,7 +118,7 @@ const bunSeconds = (Date.now() - started) / 1000;
 
 writeFileSync(
   path.join(out, "app/nsh.json"),
-  `${JSON.stringify({ name: "SharedTs", id: "dev.openchamber.sharedts", version: "0.0.0", build: 1, nsh: "=0.9.0", resolve: { alias: { "bun:test": path.join(here, "bun-test.ts"), "@": uiSource } } }, null, 2)}\n`,
+  `${JSON.stringify({ name: "SharedTs", id: "dev.openchamber.sharedts", version: "0.0.0", build: 1, nsh: "=0.9.0", resolve: { alias: { ...appAliases, "bun:test": path.join(here, "bun-test.ts") } } }, null, 2)}\n`,
 );
 writeFileSync(path.join(out, "app/App.tsx"), 'import { View } from "nsh";\nexport default function App() {\n  return <View />;\n}\n');
 const runnable = [...results.values()].filter((r) => r.status === "ran" && (r.cases ?? []).some((c) => c.status === "pass"));
@@ -121,6 +131,7 @@ for (const result of runnable) {
       'import { test } from "nsh/test";',
       `import { compareRecords, run, type CaseRecord } from ${JSON.stringify(path.join(here, "runner.ts"))};`,
       `import expected from "./${name}.expected.json";`,
+      ...(installPath ? [`import ${JSON.stringify(installPath)};`] : []),
       `import ${JSON.stringify(path.join(uiSource, result.file))};`,
       "",
       `test(${JSON.stringify(result.file)}, async () => {`,
@@ -180,6 +191,19 @@ const blamed = new Map<string, string>();
 for (const [file, cases] of Object.entries(exclusions)) {
   for (const [name, { module, reason }] of Object.entries(cases)) if (module) blamed.set(module, `${file} › ${name}: ${reason}`);
 }
+const MISSING_FEATURES: Array<[RegExp, RegExp]> = [
+  [/ReferenceError: (\w+) is not defined/, /./],
+  [/"base64url" encoding/, /base64url/],
+  [/Invalid URL/, /\bURL\b|fetch\s*\(/],
+  [/Function constructor is disabled/, /\bnew\s+Function\b|\bFunction\s*\(/],
+];
+const usesMissingFeature = (module: string, reason: string): boolean => {
+  const feature = MISSING_FEATURES.find(([failure]) => failure.test(reason));
+  if (!feature) return true;
+  const source = existsSync(path.join(uiSource, module)) ? readFileSync(path.join(uiSource, module), "utf8") : "";
+  const name = /ReferenceError: (\w+) is not defined/.exec(reason)?.[1];
+  return name ? new RegExp(`\\b${name}\\b`).test(source) : feature[1].test(source);
+};
 const verdicts: Verdict[] = candidates.map(({ module, linked, written: own }) => {
   const graph = moduleGraphs.get(module)!;
   const base: Omit<Verdict, "verdict" | "reason"> = { module, tests: [], cases: 0, excluded: 0, aliased: graph.aliased, written: Boolean(own) };
@@ -188,14 +212,17 @@ const verdicts: Verdict[] = candidates.map(({ module, linked, written: own }) =>
   const divergent = Object.entries(graph.apis);
   if (divergent.length > 0) {
     const [file, names] = divergent[0];
-    return { ...base, verdict: "reclassified", reason: `b: ${file === module ? "it" : file} calls ${names.join(", ")}, which QuickJS answers differently${blamed.has(module) ? ` (${blamed.get(module)})` : ""}` };
+    return { ...base, verdict: "reclassified", reason: `b: ${file === module ? "it" : file} calls ${names.join(", ")}, which QuickJS answers differently or NSH's React shim does not run${blamed.has(module) ? ` (${blamed.get(module)})` : ""}` };
   }
   if (blamed.has(module)) return { ...base, verdict: "failed", reason: blamed.get(module)! };
   if (linked.length === 0) return { ...base, verdict: "reclassified", reason: "no test: needs cases from the source" };
   const covering = linked.filter((t) => t === own || (results.get(t)?.graph ?? []).includes(module));
   const evaluated = covering.map((t) => ({ t, ...fileOutcome(t) }));
-  const quickjsFail = evaluated.find((e) => !e.ok && e.quickjs);
-  if (quickjsFail) return { ...base, tests: covering, verdict: "failed", reason: `${quickjsFail.t}: ${quickjsFail.reason}` };
+  const ownTest = (t: string) => t === own || t.replace(/\.test\.[jt]sx?$/, "") === module.replace(/\.tsx?$/, "");
+  const ownPasses = evaluated.some((e) => e.ok && ownTest(e.t));
+  const quickjsFails = evaluated.filter((e) => !e.ok && e.quickjs);
+  const blaming = quickjsFails.find((e) => ownTest(e.t) || !ownPasses || usesMissingFeature(module, e.reason));
+  if (blaming) return { ...base, tests: covering, verdict: "failed", reason: `${blaming.t}: ${blaming.reason}` };
   const passing = evaluated.filter((e) => e.ok);
   if (passing.length > 0) {
     return { ...base, verdict: "passed", reason: "", tests: passing.map((e) => e.t), cases: passing.reduce((n, e) => n + (e.matched ?? 0), 0), excluded: passing.reduce((n, e) => n + (e.excluded ?? 0), 0) };
@@ -212,6 +239,31 @@ const nshTypeDir = path.join(packageDir, ".nsh/types");
 const tsc = path.resolve(packageDir, "../../node_modules/.bin/tsc");
 const passed = verdicts.filter((v) => v.verdict === "passed");
 const typeErrors = new Map<string, string>();
+const runtimeText = new Map<string, string>();
+const stripTypes = new Map([
+  ["ts", new Bun.Transpiler({ loader: "ts", trimUnusedImports: true })],
+  ["tsx", new Bun.Transpiler({ loader: "tsx", trimUnusedImports: true })],
+]);
+const javascriptOf = (file: string): string => {
+  const known = runtimeText.get(file);
+  if (known !== undefined) return known;
+  const source = existsSync(path.join(uiSource, file)) ? readFileSync(path.join(uiSource, file), "utf8") : "";
+  let text = source;
+  try {
+    text = stripTypes.get(file.endsWith(".tsx") ? "tsx" : "ts")!.transformSync(source);
+  } catch {
+    text = source;
+  }
+  runtimeText.set(file, text);
+  return text;
+};
+const RUNTIME_ERRORS = new Set(["TS2305", "TS2693", "TS2812", "TS7017"]);
+const usedAtRuntime = (file: string, error: string): boolean => {
+  const code = error.slice(0, error.indexOf(":"));
+  if (RUNTIME_ERRORS.has(code)) return true;
+  const missing = /^TS(?:2304|2552|2584): Cannot find name '([\w$]+)'/.exec(error);
+  return missing !== null && new RegExp(`(?<![.\\w$])${missing[1]}(?![\\w$])`).test(javascriptOf(file));
+};
 if (!existsSync(nshConfig) || !existsSync(tsc)) {
   console.error("the type phase needs .nsh/tsconfig.json (run ./scripts/nsh check once) and the repository's node_modules (bun install)");
   process.exit(1);
@@ -223,10 +275,13 @@ const nshTypes = ["globals", "assets", "tokens", "translations"].map((name) => p
 const probeConfig = JSON.stringify({
   extends: nshConfig,
   compilerOptions: {
+    allowImportingTsExtensions: true,
     paths: {
       "nsh": [path.join(nshTypeDir, "nsh/index.d.ts")],
       "nsh/*": [path.join(nshTypeDir, "nsh/*.d.ts")],
+      ...Object.fromEntries(Object.entries(appAliases).filter(([key]) => key.startsWith("@/")).map(([key, target]) => [key, [target]])),
       "@/*": [path.join(uiSource, "*")],
+      "@ui/*": [path.join(uiSource, "*")],
       "*": [path.join(nshTypeDir, "*.d.ts")],
     },
   },
@@ -239,53 +294,18 @@ for (const line of typeCheck.stdout.toString().split("\n")) {
   const error = /^(.+?)\(\d+,\d+\): error (TS\d+: .*)$/.exec(line);
   if (!error) continue;
   const file = path.relative(uiSource, path.resolve(packageDir, error[1]));
-  if (!typeErrors.has(file)) typeErrors.set(file, error[2].slice(0, 160));
+  if (!typeErrors.has(file) && usedAtRuntime(file, error[2])) typeErrors.set(file, error[2].slice(0, 160));
 }
 rmSync(probeDir, { recursive: true, force: true });
-const importsOf = new Map<string, string[]>();
-const typeGraphImports = (file: string): string[] => {
-  const known = importsOf.get(file);
-  if (known) return known;
-  const source = readFileSync(path.join(uiSource, file), "utf8");
-  const found = new Set<string>();
-  for (const [, specifier] of source.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)["']([^"']+)["']/g)) {
-    const base = specifier.startsWith("@/") ? path.join(uiSource, specifier.slice(2)) : specifier.startsWith(".") ? path.resolve(path.dirname(path.join(uiSource, file)), specifier) : null;
-    if (!base) continue;
-    const target = [base, `${base}.ts`, `${base}.tsx`, `${base}.d.ts`, path.join(base, "index.ts"), path.join(base, "index.tsx")].find((c) => existsSync(c) && statSync(c).isFile());
-    if (target) found.add(path.relative(uiSource, target));
-  }
-  importsOf.set(file, [...found]);
-  return [...found];
-};
-const typeBlock = (module: string): string | null => {
-  const seen = new Set<string>([module]);
-  const queue = [module];
-  while (queue.length > 0) {
-    const file = queue.shift()!;
-    if (typeErrors.has(file)) return file === module ? `its types fail without the DOM library: ${typeErrors.get(file)}` : `its type graph reaches ${file}, whose types fail without the DOM library: ${typeErrors.get(file)}`;
-    for (const next of typeGraphImports(file)) if (!seen.has(next)) { seen.add(next); queue.push(next); }
-  }
-  return null;
-};
+const hostReplaced = new Set(Object.keys(appConfig.resolve.alias).filter((key) => key.startsWith("@/")).map((key) => key.slice(2)));
+const replacedByHost = (file: string) => hostReplaced.has(file.replace(/\.tsx?$/, ""));
 for (const v of passed) {
-  const blocked = typeBlock(v.module);
-  if (blocked) Object.assign(v, { verdict: "reclassified", reason: `runs the same in QuickJS (${v.cases} cases), but ${blocked}` });
+  const runtimeFiles = [v.module, ...moduleGraphs.get(v.module)!.graph].filter((file) => !replacedByHost(file));
+  const blocking = runtimeFiles.find((file) => typeErrors.has(file));
+  if (!blocking) continue;
+  const where = blocking === v.module ? "it uses" : `its runtime graph reaches ${blocking}, which uses`;
+  Object.assign(v, { verdict: "reclassified", reason: `runs the same in QuickJS (${v.cases} cases), but ${where} what only a browser has (no-DOM type check: ${typeErrors.get(blocking)})` });
 }
-const alone = passed.filter((v) => v.verdict === "passed");
-await pool(alone, async (v) => {
-  const dir = path.join(probeDir, slug(v.module));
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(path.join(dir, "probe.ts"), `export * as probe from ${JSON.stringify(`@/${v.module.replace(/\.tsx?$/, "")}`)};\n`);
-  writeFileSync(path.join(dir, "tsconfig.json"), probeConfig);
-  const child = Bun.spawn([tsc, "-p", path.join(dir, "tsconfig.json")], { cwd: packageDir, stdout: "pipe", stderr: "pipe" });
-  const output = await new Response(child.stdout).text();
-  await child.exited;
-  const error = /^(.+?)\(\d+,\d+\): error (TS\d+: .*)$/m.exec(output);
-  if (!error) return;
-  const file = path.relative(uiSource, path.resolve(packageDir, error[1]));
-  const where = file === v.module ? "its types fail" : `its type graph reaches ${file}, whose types fail`;
-  Object.assign(v, { verdict: "reclassified", reason: `runs the same in QuickJS (${v.cases} cases), but ${where} without the DOM library: ${error[2].slice(0, 160)}` });
-});
 rmSync(probeDir, { recursive: true, force: true });
 const typesSeconds = (Date.now() - typesStarted) / 1000;
 

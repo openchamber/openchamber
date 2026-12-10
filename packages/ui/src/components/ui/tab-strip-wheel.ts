@@ -1,5 +1,5 @@
 import type { WheelEvent as ReactWheelEvent } from 'react';
-import { isRightToLeft } from '@/lib/i18n';
+import { isRightToLeft } from '@/lib/i18n/runtime';
 
 // external: https://developer.mozilla.org/en-US/docs/Web/API/WheelEvent/deltaMode Firefox wheel deltas can use line units.
 const WHEEL_LINE_PIXELS = 16;

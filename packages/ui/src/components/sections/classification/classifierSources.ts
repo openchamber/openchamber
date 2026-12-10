@@ -1,4 +1,4 @@
-import { useI18n } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n/useI18n';
 import type { ClassifierSource } from '@/lib/routing/routingApi';
 import { useUIStore } from '@/stores/useUIStore';
 

@@ -7,7 +7,7 @@ import {
   setDesktopQuakeModeShortcut,
   type QuakeModeStatus,
 } from '@/lib/desktop';
-import { useI18n } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n/useI18n';
 import { UNASSIGNED_SHORTCUT } from '@/lib/shortcuts';
 
 export const useDesktopQuakeMode = (isLocalDesktop: boolean, setError: (message: string | null) => void) => {

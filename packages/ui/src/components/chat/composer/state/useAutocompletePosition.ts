@@ -2,7 +2,7 @@
 import React from 'react';
 
 import { placeCaretPopup, samePlacement, viewportLimits } from '@/components/inline-picker/placement';
-import { isRightToLeft } from '@/lib/i18n';
+import { isRightToLeft } from '@/lib/i18n/runtime';
 import type { ComposerEditorHandle } from '../editor/ComposerEditor';
 import type { AutocompleteKind } from '../language/triggers';
 import type { AutocompleteOverlayPosition } from '../ui/ComposerAutocompletePopups';

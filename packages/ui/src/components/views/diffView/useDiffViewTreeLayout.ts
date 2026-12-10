@@ -1,6 +1,6 @@
 import React from 'react';
 import { useUIStore } from '@/stores/useUIStore';
-import { isRightToLeft } from '@/lib/i18n';
+import { isRightToLeft } from '@/lib/i18n/runtime';
 
 const FILE_TREE_MIN_WIDTH = 160;
 const FILE_TREE_MAX_FRACTION = 0.5;

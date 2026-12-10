@@ -5,7 +5,7 @@ import { getRuntimeBearerTokenSync } from '@/lib/runtime-auth';
 import { getRuntimeApiBaseUrl, getRuntimeKey, isSshForwardedRuntime } from '@/lib/runtime-switch';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { isVSCodeBootstrapPresent } from '@/lib/vscodeBootstrap';
-import { isUpdateChannel, type UpdateChannel } from '@/lib/updateChannel';
+import { isUpdateChannel, type UpdateChannel } from '@/lib/updateChannelKind';
 import { getElectronRuntime, isElectronShell } from '@/lib/desktopRuntime';
 
 export { isElectronShell } from '@/lib/desktopRuntime';

@@ -55,6 +55,12 @@
       ],
       "cases": 2
     },
+    "apps/mobileDirtySwitch.ts": {
+      "tests": [
+        "apps/mobileDirtySwitch.test.ts"
+      ],
+      "cases": 1
+    },
     "apps/mobileFileRequest.ts": {
       "tests": [
         "apps/mobileFileRequest.test.ts"
@@ -67,17 +73,47 @@
       ],
       "cases": 4
     },
+    "apps/mobileHubMachine.ts": {
+      "tests": [
+        "apps/mobileHubMachine.test.ts"
+      ],
+      "cases": 3
+    },
     "apps/mobilePaths.ts": {
       "tests": [
         "lib/pathNormalization.test.ts"
       ],
       "cases": 23
     },
+    "apps/mobileRelayFetch.ts": {
+      "tests": [
+        "apps/mobileRelayFetch.test.ts"
+      ],
+      "cases": 5
+    },
+    "apps/mobileSessionTitle.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/apps/mobileSessionTitle.cases.js"
+      ],
+      "cases": 8
+    },
+    "apps/mobileSidebar/mobileCurrentRow.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/apps/mobileSidebar/mobileCurrentRow.cases.js"
+      ],
+      "cases": 14
+    },
     "apps/mobileSidebar/mobileSidebarGeometry.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/apps/mobileSidebar/mobileSidebarGeometry.cases.js"
       ],
       "cases": 8
+    },
+    "apps/vscodeTrustReview.ts": {
+      "tests": [
+        "apps/vscodeTrustReview.test.ts"
+      ],
+      "cases": 2
     },
     "components/auth/sessionAuthGateState.ts": {
       "tests": [
@@ -86,11 +122,44 @@
       ],
       "cases": 4
     },
+    "components/chat/chatPromptReadOnly.ts": {
+      "tests": [
+        "components/chat/chatPromptReadOnly.test.ts"
+      ],
+      "cases": 6
+    },
     "components/chat/column/chatScrollStyle.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/components/chat/column/chatScrollStyle.cases.js"
       ],
       "cases": 1
+    },
+    "components/chat/composer/attachments/dataTransfer.ts": {
+      "tests": [
+        "components/chat/composer/attachments/__tests__/dataTransfer.test.ts"
+      ],
+      "cases": 18
+    },
+    "components/chat/composer/attachments/filePaths.ts": {
+      "tests": [
+        "components/chat/composer/attachments/__tests__/filePaths.test.ts"
+      ],
+      "cases": 34
+    },
+    "components/chat/composer/attachments/inlineMentionAttachments.ts": {
+      "tests": [
+        "components/chat/composer/attachments/__tests__/inlineMentionAttachments.test.ts"
+      ],
+      "cases": 20
+    },
+    "components/chat/composer/composerReferences.ts": {
+      "tests": [
+        "components/chat/composer/composerReferences.test.ts",
+        "components/chat/composer/linkedReferenceDrafts.test.ts",
+        "components/chat/composer/referenceLinks.test.ts",
+        "lib/linkedIssues.test.ts"
+      ],
+      "cases": 68
     },
     "components/chat/composer/editor/documentEdits.ts": {
       "tests": [
@@ -104,11 +173,23 @@
       ],
       "cases": 9
     },
+    "components/chat/composer/editor/viewStore.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/chat/composer/editor/viewStore.cases.js"
+      ],
+      "cases": 2
+    },
     "components/chat/composer/input/composerInputLimits.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/components/chat/composer/input/composerInputLimits.cases.js"
       ],
       "cases": 1
+    },
+    "components/chat/composer/input/createComposerSubmitErrorMessage.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/chat/composer/input/createComposerSubmitErrorMessage.cases.js"
+      ],
+      "cases": 9
     },
     "components/chat/composer/keyboardPolicy.ts": {
       "tests": [
@@ -140,11 +221,54 @@
       ],
       "cases": 6
     },
+    "components/chat/composer/pendingComposerReferences.ts": {
+      "tests": [
+        "components/chat/composer/pendingComposerReferences.test.ts"
+      ],
+      "cases": 11
+    },
+    "components/chat/composer/referenceLinks.ts": {
+      "tests": [
+        "components/chat/composer/referenceLinks.test.ts",
+        "components/references/resolveComposerReferences.test.ts"
+      ],
+      "cases": 24
+    },
+    "components/chat/composer/state/composerTailInset.ts": {
+      "tests": [
+        "components/chat/composer/state/composerTailInset.test.ts"
+      ],
+      "cases": 6
+    },
     "components/chat/composer/state/mentionCompletion.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/components/chat/composer/state/mentionCompletion.cases.js"
       ],
       "cases": 10
+    },
+    "components/chat/composer/state/promptHistorySearch.ts": {
+      "tests": [
+        "components/chat/composer/state/__tests__/promptHistorySearch.test.ts"
+      ],
+      "cases": 5
+    },
+    "components/chat/composer/submit/forkCommand.ts": {
+      "tests": [
+        "components/chat/composer/submit/__tests__/forkCommand.test.ts"
+      ],
+      "cases": 5
+    },
+    "components/chat/composer/submit/guestCommands.ts": {
+      "tests": [
+        "components/chat/composer/submit/__tests__/guestCommands.test.ts"
+      ],
+      "cases": 3
+    },
+    "components/chat/composer/submit/slashCommands.ts": {
+      "tests": [
+        "components/chat/composer/submit/__tests__/slashCommands.test.ts"
+      ],
+      "cases": 25
     },
     "components/chat/composer/text.ts": {
       "tests": [
@@ -183,11 +307,29 @@
       ],
       "cases": 6
     },
+    "components/chat/engine/transcriptWindow.ts": {
+      "tests": [
+        "components/chat/engine/transcriptWindow.test.ts"
+      ],
+      "cases": 3
+    },
     "components/chat/fileMentionAutocompleteState.ts": {
       "tests": [
         "components/chat/__tests__/fileMentionAutocompleteState.test.ts"
       ],
       "cases": 5
+    },
+    "components/chat/fileMentionResults.ts": {
+      "tests": [
+        "components/chat/fileMentionResults.test.ts"
+      ],
+      "cases": 11
+    },
+    "components/chat/fileReferenceParser.ts": {
+      "tests": [
+        "components/chat/fileReferenceParser.test.ts"
+      ],
+      "cases": 16
     },
     "components/chat/formCardState.ts": {
       "tests": [
@@ -232,17 +374,37 @@
       ],
       "cases": 12
     },
+    "components/chat/lib/timelineRoles.ts": {
+      "tests": [
+        "lib/opencode/dispatched-session.test.ts",
+        "lib/workflows/model.test.ts"
+      ],
+      "cases": 14
+    },
     "components/chat/lib/turns/activityRows.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/components/chat/lib/turns/activityRows.cases.js"
       ],
       "cases": 10
     },
+    "components/chat/lib/turns/applyRetryOverlay.ts": {
+      "tests": [
+        "components/chat/lib/turns/applyRetryOverlay.test.ts",
+        "../../nsh/tools/shared-ts/cases/components/chat/lib/turns/applyRetryOverlay.cases.js"
+      ],
+      "cases": 26
+    },
     "components/chat/lib/turns/earlierAssistantText.ts": {
       "tests": [
         "components/chat/lib/turns/earlierAssistantText.test.ts"
       ],
       "cases": 3
+    },
+    "components/chat/lib/turns/liveActivitySummary.ts": {
+      "tests": [
+        "components/chat/lib/turns/liveActivity.test.ts"
+      ],
+      "cases": 26
     },
     "components/chat/lib/turns/projectTurnActivity.ts": {
       "tests": [
@@ -256,11 +418,29 @@
       ],
       "cases": 6
     },
+    "components/chat/lib/turns/projectTurnSummary.ts": {
+      "tests": [
+        "components/chat/lib/turns/projectTurnSummary.test.ts"
+      ],
+      "cases": 6
+    },
     "components/chat/lib/turns/waitingTurns.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/components/chat/lib/turns/waitingTurns.cases.js"
       ],
       "cases": 13
+    },
+    "components/chat/lib/turns/windowTurns.ts": {
+      "tests": [
+        "components/chat/lib/turns/windowTurns.test.ts"
+      ],
+      "cases": 8
+    },
+    "components/chat/machinePlaceLabel.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/chat/machinePlaceLabel.cases.js"
+      ],
+      "cases": 7
     },
     "components/chat/markdown/codeBlockHtml.ts": {
       "tests": [
@@ -268,17 +448,36 @@
       ],
       "cases": 16
     },
+    "components/chat/markdown/fileDownloadLink.ts": {
+      "tests": [
+        "components/chat/markdown/fileDownloadLink.test.ts"
+      ],
+      "cases": 2
+    },
     "components/chat/markdown/highlightResultCache.ts": {
       "tests": [
         "components/chat/markdown/highlightResultCache.test.ts"
       ],
       "cases": 4
     },
+    "components/chat/markdown/markdownAlertPresentation.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/chat/markdown/markdownAlertPresentation.cases.js"
+      ],
+      "cases": 2
+    },
+    "components/chat/markdown/markdownSuggestion.ts": {
+      "tests": [
+        "components/chat/markdown/markdownSuggestion.test.ts"
+      ],
+      "cases": 3
+    },
     "components/chat/markdown/markdownSyntaxVars.ts": {
       "tests": [
+        "lib/theme/definition.test.ts",
         "../../nsh/tools/shared-ts/cases/components/chat/markdown/markdownSyntaxVars.cases.js"
       ],
-      "cases": 5
+      "cases": 24
     },
     "components/chat/markdown/markdownVideo.ts": {
       "tests": [
@@ -292,11 +491,23 @@
       ],
       "cases": 18
     },
+    "components/chat/markdown/remarkAlerts.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/chat/markdown/remarkAlerts.cases.js"
+      ],
+      "cases": 28
+    },
     "components/chat/markdown/remarkDisclosures.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/components/chat/markdown/remarkDisclosures.cases.js"
       ],
       "cases": 17
+    },
+    "components/chat/markdown/remarkMathCompatibility.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/chat/markdown/remarkMathCompatibility.cases.js"
+      ],
+      "cases": 20
     },
     "components/chat/message/body/changedFileChip.ts": {
       "tests": [
@@ -334,6 +545,24 @@
       ],
       "cases": 12
     },
+    "components/chat/message/pageQuoteBridge.ts": {
+      "tests": [
+        "components/chat/message/pageQuoteBridge.test.ts"
+      ],
+      "cases": 5
+    },
+    "components/chat/message/parts/assistantTextVisibility.ts": {
+      "tests": [
+        "components/chat/message/parts/assistantTextVisibility.test.ts"
+      ],
+      "cases": 4
+    },
+    "components/chat/message/parts/backgroundShellPart.ts": {
+      "tests": [
+        "components/chat/message/parts/backgroundShellPart.test.ts"
+      ],
+      "cases": 6
+    },
     "components/chat/message/parts/backgroundSubagentPart.ts": {
       "tests": [
         "components/chat/message/parts/backgroundSubagentPart.test.ts"
@@ -352,6 +581,20 @@
       ],
       "cases": 3
     },
+    "components/chat/message/parts/openChamberToolEnvelope.ts": {
+      "tests": [
+        "components/chat/message/parts/openChamberToolEnvelope.test.ts",
+        "lib/i18n/messages/openchamber-tool-output.i18n.test.ts"
+      ],
+      "cases": 22
+    },
+    "components/chat/message/parts/opencodeToolResult.ts": {
+      "tests": [
+        "components/chat/message/parts/opencodeToolResult.test.ts",
+        "lib/i18n/messages/opencode-tool-output.i18n.test.ts"
+      ],
+      "cases": 6
+    },
     "components/chat/message/parts/reasoningPresentation.ts": {
       "tests": [
         "components/chat/message/parts/reasoningPresentation.test.ts"
@@ -363,6 +606,12 @@
         "../../nsh/tools/shared-ts/cases/components/chat/message/parts/taskSessionIdParser.cases.js"
       ],
       "cases": 15
+    },
+    "components/chat/message/parts/toolRenderUtils.ts": {
+      "tests": [
+        "components/chat/message/parts/toolRenderUtils.test.ts"
+      ],
+      "cases": 4
     },
     "components/chat/message/parts/toolRow/shellCommandPreview.ts": {
       "tests": [
@@ -394,11 +643,41 @@
       ],
       "cases": 10
     },
+    "components/chat/message/steerOutlinePath.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/chat/message/steerOutlinePath.cases.js"
+      ],
+      "cases": 11
+    },
+    "components/chat/message/toolOutputDialogMermaid.ts": {
+      "tests": [
+        "components/chat/message/ToolOutputDialog.test.ts"
+      ],
+      "cases": 2
+    },
     "components/chat/mobileControlsUtils.ts": {
       "tests": [
         "components/chat/mobileControlsUtils.test.ts"
       ],
       "cases": 7
+    },
+    "components/chat/permissionAutoAccept.ts": {
+      "tests": [
+        "components/chat/permissionAutoAccept.test.ts"
+      ],
+      "cases": 4
+    },
+    "components/chat/quoteNavigation.ts": {
+      "tests": [
+        "components/chat/quoteNavigation.test.ts"
+      ],
+      "cases": 2
+    },
+    "components/chat/revertedMessageDockState.ts": {
+      "tests": [
+        "components/chat/revertedMessageDockState.test.ts"
+      ],
+      "cases": 4
     },
     "components/chat/sessionErrorNoticeState.ts": {
       "tests": [
@@ -406,11 +685,42 @@
       ],
       "cases": 11
     },
+    "components/chat/sharePages/questions.ts": {
+      "tests": [
+        "components/chat/sharePages/questions.test.ts",
+        "components/chat/sharePages/received/answerReview.test.ts"
+      ],
+      "cases": 11
+    },
+    "components/chat/sharePages/received/answerReview.ts": {
+      "tests": [
+        "components/chat/sharePages/received/answerReview.test.ts"
+      ],
+      "cases": 9
+    },
+    "components/chat/sharePages/received/status.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/chat/sharePages/received/status.cases.js"
+      ],
+      "cases": 11
+    },
+    "components/chat/subagents/subagentTask.ts": {
+      "tests": [
+        "components/chat/subagents/subagentTask.test.ts"
+      ],
+      "cases": 3
+    },
     "components/chat/timeline/emptyCollections.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/components/chat/timeline/emptyCollections.cases.js"
       ],
       "cases": 1
+    },
+    "components/chat/timeline/liveTailStore.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/chat/timeline/liveTailStore.cases.js"
+      ],
+      "cases": 4
     },
     "components/chat/timeline/messageRole.ts": {
       "tests": [
@@ -430,17 +740,49 @@
       ],
       "cases": 4
     },
+    "components/chat/uiBlocks/answer.ts": {
+      "tests": [
+        "components/chat/uiBlocks/answer.test.ts"
+      ],
+      "cases": 15
+    },
     "components/chat/uiBlocks/axisTicks.ts": {
       "tests": [
         "components/chat/uiBlocks/axisTicks.test.ts"
       ],
       "cases": 5
     },
+    "components/chat/uiBlocks/catalog.ts": {
+      "tests": [
+        "components/chat/uiBlocks/catalog.test.ts"
+      ],
+      "cases": 74
+    },
     "components/chat/uiBlocks/danglingCall.ts": {
       "tests": [
+        "components/chat/uiBlocks/catalog.test.ts",
         "../../nsh/tools/shared-ts/cases/components/chat/uiBlocks/danglingCall.cases.js"
       ],
-      "cases": 37
+      "cases": 111
+    },
+    "components/chat/uiBlocks/strayQuote.ts": {
+      "tests": [
+        "components/chat/uiBlocks/catalog.test.ts",
+        "../../nsh/tools/shared-ts/cases/components/chat/uiBlocks/strayQuote.cases.js"
+      ],
+      "cases": 101
+    },
+    "components/chat/uiBlocks/taggedBlocks.ts": {
+      "tests": [
+        "components/chat/uiBlocks/taggedBlocks.test.ts"
+      ],
+      "cases": 20
+    },
+    "components/chat/waitPresentation.ts": {
+      "tests": [
+        "components/chat/waitPresentation.test.ts"
+      ],
+      "cases": 4
     },
     "components/chat/work-status/contextUsage.ts": {
       "tests": [
@@ -448,11 +790,42 @@
       ],
       "cases": 16
     },
-    "components/chat/work-status/prRowTarget.ts": {
+    "components/chat/work-status/draftKnowledge.ts": {
       "tests": [
-        "../../nsh/tools/shared-ts/cases/components/chat/work-status/prRowTarget.cases.js"
+        "components/chat/work-status/draftKnowledge.test.ts"
+      ],
+      "cases": 2
+    },
+    "components/chat/work-status/limitResetPlacement.ts": {
+      "tests": [
+        "components/chat/work-status/limitResetPlacement.test.ts"
+      ],
+      "cases": 2
+    },
+    "components/chat/work-status/loadedSkills.ts": {
+      "tests": [
+        "components/chat/work-status/loadedSkills.test.ts"
+      ],
+      "cases": 6
+    },
+    "components/chat/work-status/prChecks.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/chat/work-status/prChecks.cases.js"
       ],
       "cases": 10
+    },
+    "components/chat/work-status/prRowTarget.ts": {
+      "tests": [
+        "components/chat/work-status/prRowTarget.test.ts",
+        "../../nsh/tools/shared-ts/cases/components/chat/work-status/prRowTarget.cases.js"
+      ],
+      "cases": 13
+    },
+    "components/chat/work-status/sections.ts": {
+      "tests": [
+        "components/chat/work-status/sections.test.ts"
+      ],
+      "cases": 25
     },
     "components/chat/work-status/sessionCostLevel.ts": {
       "tests": [
@@ -466,6 +839,12 @@
       ],
       "cases": 6
     },
+    "components/chat/work-status/usageHeadline.ts": {
+      "tests": [
+        "components/chat/work-status/usageHeadline.test.ts"
+      ],
+      "cases": 23
+    },
     "components/chat/work-status/usageValueTone.ts": {
       "tests": [
         "components/chat/work-status/usageValueTone.test.ts"
@@ -477,6 +856,24 @@
         "components/code/carryHighlightedLines.test.ts"
       ],
       "cases": 3
+    },
+    "components/comments/PierreDiffCommentUtils.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/comments/PierreDiffCommentUtils.cases.js"
+      ],
+      "cases": 16
+    },
+    "components/comments/wholeFileComment.ts": {
+      "tests": [
+        "components/comments/__tests__/wholeFileComment.test.ts"
+      ],
+      "cases": 3
+    },
+    "components/desktop/desktopSshPhase.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/desktop/desktopSshPhase.cases.js"
+      ],
+      "cases": 32
     },
     "components/icon/directionalIcons.ts": {
       "tests": [
@@ -538,6 +935,19 @@
       ],
       "cases": 5
     },
+    "components/onboarding/desktopRecoveryRouting.ts": {
+      "tests": [
+        "components/onboarding/desktopRecoveryRouting.test.ts"
+      ],
+      "cases": 12
+    },
+    "components/references/acrossRepositories.ts": {
+      "tests": [
+        "components/references/acrossRepositories.test.ts",
+        "../../nsh/tools/shared-ts/cases/components/references/acrossRepositories.cases.js"
+      ],
+      "cases": 49
+    },
     "components/references/referenceBaseChange.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/components/references/referenceBaseChange.cases.js"
@@ -550,17 +960,129 @@
       ],
       "cases": 8
     },
+    "components/references/referenceControls.ts": {
+      "tests": [
+        "components/references/referenceControls.test.ts"
+      ],
+      "cases": 4
+    },
+    "components/references/referencePickerItems.ts": {
+      "tests": [
+        "components/references/listBackedReferences.test.ts",
+        "components/references/referencePickerItems.state.test.ts",
+        "components/references/referencePickerItems.test.ts",
+        "components/references/trackerFilterMemory.test.ts"
+      ],
+      "cases": 28
+    },
+    "components/references/referenceTimeline.ts": {
+      "tests": [
+        "components/references/referenceTimeline.test.ts"
+      ],
+      "cases": 6
+    },
+    "components/references/resolveComposerReferences.ts": {
+      "tests": [
+        "components/references/resolveComposerReferences.test.ts",
+        "../../nsh/tools/shared-ts/cases/components/references/resolveComposerReferences.cases.js"
+      ],
+      "cases": 30
+    },
+    "components/references/reviewDismissal.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/references/reviewDismissal.cases.js"
+      ],
+      "cases": 7
+    },
+    "components/references/reviewerEntries.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/references/reviewerEntries.cases.js"
+      ],
+      "cases": 10
+    },
     "components/references/trackerCollapsibles.ts": {
       "tests": [
         "components/references/trackerCollapsibles.test.ts"
       ],
       "cases": 5
     },
+    "components/references/trackerFilterMemory.ts": {
+      "tests": [
+        "components/references/trackerFilterMemory.test.ts"
+      ],
+      "cases": 4
+    },
+    "components/sections/account/accountFailure.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/sections/account/accountFailure.cases.js"
+      ],
+      "cases": 7
+    },
+    "components/sections/account/machineConnectProblem.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/sections/account/machineConnectProblem.cases.js"
+      ],
+      "cases": 8
+    },
+    "components/sections/account/storage/keysProblem.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/sections/account/storage/keysProblem.cases.js"
+      ],
+      "cases": 9
+    },
+    "components/sections/agents/agentFormBaseline.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/sections/agents/agentFormBaseline.cases.js"
+      ],
+      "cases": 13
+    },
+    "components/sections/agents/agentPermissionModel.ts": {
+      "tests": [
+        "components/sections/agents/AgentPermissionsEditor.test.ts"
+      ],
+      "cases": 22
+    },
     "components/sections/behavior/behaviorPrompt.ts": {
       "tests": [
         "components/sections/behavior/behaviorPrompt.test.ts"
       ],
       "cases": 5
+    },
+    "components/sections/extensions/extensionToasts.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/sections/extensions/extensionToasts.cases.js"
+      ],
+      "cases": 30
+    },
+    "components/sections/integrations/catalogExtensions.ts": {
+      "tests": [
+        "components/sections/integrations/catalogExtensions.test.ts"
+      ],
+      "cases": 3
+    },
+    "components/sections/integrations/trackerSettingsCopy.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/sections/integrations/trackerSettingsCopy.cases.js"
+      ],
+      "cases": 6
+    },
+    "components/sections/machines/machine-rows.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/sections/machines/machine-rows.cases.js"
+      ],
+      "cases": 6
+    },
+    "components/sections/machines/satellite-readiness.ts": {
+      "tests": [
+        "components/sections/machines/satellite-readiness.test.ts"
+      ],
+      "cases": 2
+    },
+    "components/sections/mcp/mcpDraft.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/sections/mcp/mcpDraft.cases.js"
+      ],
+      "cases": 20
     },
     "components/sections/mcp/mcpOAuthIntegration.ts": {
       "tests": [
@@ -580,11 +1102,35 @@
       ],
       "cases": 3
     },
+    "components/sections/openchamber/spacePlacesDisk.ts": {
+      "tests": [
+        "components/sections/openchamber/spacePlacesDisk.test.ts"
+      ],
+      "cases": 3
+    },
     "components/sections/plugins/pluginDisplayName.ts": {
       "tests": [
         "components/sections/plugins/pluginDisplayName.test.ts"
       ],
       "cases": 4
+    },
+    "components/sections/plugins/pluginLoadState.ts": {
+      "tests": [
+        "components/sections/plugins/pluginLoadState.test.ts"
+      ],
+      "cases": 10
+    },
+    "components/sections/projects/projectSetupModel.ts": {
+      "tests": [
+        "components/sections/projects/projectSetupModel.test.ts"
+      ],
+      "cases": 13
+    },
+    "components/sections/providers/custom-provider-form.ts": {
+      "tests": [
+        "components/sections/providers/custom-provider-form.test.ts"
+      ],
+      "cases": 59
     },
     "components/sections/providers/custom-provider-package.ts": {
       "tests": [
@@ -598,6 +1144,36 @@
       ],
       "cases": 11
     },
+    "components/sections/providers/model-numbers.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/sections/providers/model-numbers.cases.js"
+      ],
+      "cases": 35
+    },
+    "components/sections/remote-instances/pairingTransport.ts": {
+      "tests": [
+        "components/sections/remote-instances/pairingTransport.test.ts"
+      ],
+      "cases": 1
+    },
+    "components/sections/skills/catalog/skillCatalogUrl.ts": {
+      "tests": [
+        "components/sections/skills/catalog/skillCatalogUrl.test.ts"
+      ],
+      "cases": 4
+    },
+    "components/sections/skills/skillLocations.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/sections/skills/skillLocations.cases.js"
+      ],
+      "cases": 24
+    },
+    "components/sections/usage/claudeConnection.ts": {
+      "tests": [
+        "components/sections/usage/claudeConnection.test.ts"
+      ],
+      "cases": 1
+    },
     "components/session/branchValidationRequests.ts": {
       "tests": [
         "components/session/branchValidationRequests.test.ts"
@@ -610,11 +1186,23 @@
       ],
       "cases": 18
     },
+    "components/session/prWorktreeConfig.ts": {
+      "tests": [
+        "components/session/prWorktreeConfig.test.ts"
+      ],
+      "cases": 3
+    },
     "components/session/project-context/openPlanViews.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/components/session/project-context/openPlanViews.cases.js"
       ],
       "cases": 7
+    },
+    "components/session/project-context/todoList.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/session/project-context/todoList.cases.js"
+      ],
+      "cases": 16
     },
     "components/session/scheduledTasksRequests.ts": {
       "tests": [
@@ -622,9 +1210,28 @@
       ],
       "cases": 6
     },
+    "components/session/sessionActivityDurationFormat.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/session/sessionActivityDurationFormat.cases.js"
+      ],
+      "cases": 14
+    },
+    "components/session/sessionRenameKeyboard.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/session/sessionRenameKeyboard.cases.js"
+      ],
+      "cases": 7
+    },
     "components/session/sidebar/list/registeredContextDirectories.ts": {
       "tests": [
+        "components/session/sidebar/list/registeredContextDirectories.test.ts",
         "../../nsh/tools/shared-ts/cases/components/session/sidebar/list/registeredContextDirectories.cases.js"
+      ],
+      "cases": 10
+    },
+    "components/session/sidebar/list/sidebarStructureKey.ts": {
+      "tests": [
+        "components/session/sidebar/list/sidebarStructureKey.test.ts"
       ],
       "cases": 6
     },
@@ -634,17 +1241,84 @@
       ],
       "cases": 5
     },
+    "components/session/sidebar/prStatusLabel.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/session/sidebar/prStatusLabel.cases.js"
+      ],
+      "cases": 43
+    },
+    "components/session/sidebar/projects/archiveAllSessions.ts": {
+      "tests": [
+        "components/session/sidebar/projects/archiveAllSessions.test.ts"
+      ],
+      "cases": 5
+    },
+    "components/session/sidebar/projects/sectionDrag.ts": {
+      "tests": [
+        "components/session/sidebar/projects/sectionDrag.test.ts"
+      ],
+      "cases": 3
+    },
     "components/session/sidebar/projects/sessionProjectActionContext.ts": {
       "tests": [
         "components/session/sidebar/projects/sessionProjectActionContext.test.ts"
       ],
       "cases": 3
     },
+    "components/session/sidebar/projects/sessionProjectRender.ts": {
+      "tests": [
+        "components/session/sidebar/projects/SessionProjectScroller.test.ts",
+        "../../nsh/tools/shared-ts/cases/components/session/sidebar/projects/sessionProjectRender.cases.js"
+      ],
+      "cases": 21
+    },
+    "components/session/sidebar/recent/activitySections.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/session/sidebar/recent/activitySections.cases.js"
+      ],
+      "cases": 2
+    },
+    "components/session/sidebar/sections/sectionMembership.ts": {
+      "tests": [
+        "components/session/sidebar/sections/sectionMembership.test.ts"
+      ],
+      "cases": 20
+    },
+    "components/session/sidebar/sessionSidebarActivityLabels.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/session/sidebar/sessionSidebarActivityLabels.cases.js"
+      ],
+      "cases": 6
+    },
+    "components/session/sidebar/sessionSidebarDisclosure.ts": {
+      "tests": [
+        "components/session/sidebar/sessionSidebarDisclosure.test.ts"
+      ],
+      "cases": 10
+    },
+    "components/session/sidebar/sessionSidebarEntries.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/session/sidebar/sessionSidebarEntries.cases.js"
+      ],
+      "cases": 24
+    },
     "components/session/sidebar/sessionSidebarZoneRuns.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/components/session/sidebar/sessionSidebarZoneRuns.cases.js"
       ],
       "cases": 8
+    },
+    "components/session/sidebar/sessions/rowPlace.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/session/sidebar/sessions/rowPlace.cases.js"
+      ],
+      "cases": 6
+    },
+    "components/session/sidebar/sessions/sessionPrSummaries.ts": {
+      "tests": [
+        "components/session/sidebar/sessions/sessionPrSummaries.test.ts"
+      ],
+      "cases": 15
     },
     "components/session/sidebar/sessions/sessionRowActionEvents.ts": {
       "tests": [
@@ -658,17 +1332,71 @@
       ],
       "cases": 5
     },
+    "components/session/sidebar/test-utils/testDom.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/session/sidebar/test-utils/testDom.cases.js"
+      ],
+      "cases": 4
+    },
+    "components/session/sidebar/worktreeDiscoveryForce.ts": {
+      "tests": [
+        "components/session/sidebar/worktreeDiscoveryForce.test.ts"
+      ],
+      "cases": 7
+    },
+    "components/session/sidebar/worktreeIndex.ts": {
+      "tests": [
+        "components/session/sidebar/worktreeIndex.test.ts"
+      ],
+      "cases": 6
+    },
+    "components/session/spaces/spaceActionText.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/session/spaces/spaceActionText.cases.js"
+      ],
+      "cases": 1
+    },
+    "components/session/worktreeCreateKeyboard.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/session/worktreeCreateKeyboard.cases.js"
+      ],
+      "cases": 9
+    },
     "components/sourceBoard/branchAction.ts": {
       "tests": [
         "components/sourceBoard/branchAction.test.ts"
       ],
       "cases": 5
     },
+    "components/sourceBoard/mergeChoice.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/sourceBoard/mergeChoice.cases.js"
+      ],
+      "cases": 22
+    },
+    "components/sourceBoard/updateItemComment.ts": {
+      "tests": [
+        "components/sourceBoard/updateItemComment.test.ts"
+      ],
+      "cases": 4
+    },
+    "components/sourceBoard/updateItemText.ts": {
+      "tests": [
+        "components/sourceBoard/updateItemText.test.ts"
+      ],
+      "cases": 3
+    },
     "components/sourceControl/providerIconSprite.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/components/sourceControl/providerIconSprite.cases.js"
       ],
       "cases": 14
+    },
+    "components/terminal/terminalChunkReplay.ts": {
+      "tests": [
+        "components/terminal/terminalChunkReplay.test.ts"
+      ],
+      "cases": 6
     },
     "components/ui/busyDotPhase.ts": {
       "tests": [
@@ -700,6 +1428,12 @@
       ],
       "cases": 5
     },
+    "components/ui/dropdown-navigation.ts": {
+      "tests": [
+        "components/ui/dropdown-navigation.test.ts"
+      ],
+      "cases": 3
+    },
     "components/ui/openChamberLogoArt.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/components/ui/openChamberLogoArt.cases.js"
@@ -723,6 +1457,12 @@
         "components/usage/usageModelSelection.test.ts"
       ],
       "cases": 9
+    },
+    "components/views/diffFind/findDiffBatch.ts": {
+      "tests": [
+        "components/views/diffFind/findDiffBatch.test.ts"
+      ],
+      "cases": 4
     },
     "components/views/diffPatchUtils.ts": {
       "tests": [
@@ -760,6 +1500,12 @@
       ],
       "cases": 9
     },
+    "components/views/files/createWorkspaceFile.ts": {
+      "tests": [
+        "components/views/files/createWorkspaceFile.test.ts"
+      ],
+      "cases": 2
+    },
     "components/views/files/directoryRequests.ts": {
       "tests": [
         "components/views/files/directoryRequests.test.ts"
@@ -784,11 +1530,23 @@
       ],
       "cases": 9
     },
+    "components/views/files/fileTreeStatus.ts": {
+      "tests": [
+        "components/views/files/fileTreeStatus.test.ts"
+      ],
+      "cases": 2
+    },
     "components/views/files/gitBaselineTarget.ts": {
       "tests": [
         "components/views/files/gitBaselineTarget.test.ts"
       ],
       "cases": 8
+    },
+    "components/views/files/imageNeighbors.ts": {
+      "tests": [
+        "components/views/files/imageNeighbors.test.ts"
+      ],
+      "cases": 3
     },
     "components/views/files/previews/artifactMeta.ts": {
       "tests": [
@@ -840,9 +1598,23 @@
     },
     "components/views/files/previews/workbook/model.ts": {
       "tests": [
+        "components/views/files/previews/workbook/workbookDiff.test.ts",
         "../../nsh/tools/shared-ts/cases/components/views/files/previews/workbook/model.cases.js"
       ],
-      "cases": 16
+      "cases": 19
+    },
+    "components/views/files/previews/workbook/workbookDiff.ts": {
+      "tests": [
+        "components/views/files/previews/workbook/workbookDiff.test.ts"
+      ],
+      "cases": 3
+    },
+    "components/views/files/uploadFailure.ts": {
+      "tests": [
+        "components/views/files/uploadFailure.test.ts",
+        "../../nsh/tools/shared-ts/cases/components/views/files/uploadFailure.cases.js"
+      ],
+      "cases": 14
     },
     "components/views/git/baseBranch.ts": {
       "tests": [
@@ -856,11 +1628,29 @@
       ],
       "cases": 16
     },
+    "components/views/git/changeStatus.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/views/git/changeStatus.cases.js"
+      ],
+      "cases": 14
+    },
+    "components/views/git/detectedUpstreamRepo.ts": {
+      "tests": [
+        "components/views/git/detectedUpstreamRepo.test.ts"
+      ],
+      "cases": 3
+    },
     "components/views/git/dirtySwitchPushTarget.ts": {
       "tests": [
         "components/views/git/dirtySwitchPushTarget.test.ts"
       ],
       "cases": 4
+    },
+    "components/views/git/gitAuthors.ts": {
+      "tests": [
+        "components/views/git/gitAuthors.test.ts"
+      ],
+      "cases": 6
     },
     "components/views/git/gitIndexMutationQueue.ts": {
       "tests": [
@@ -880,11 +1670,35 @@
       ],
       "cases": 1
     },
+    "components/views/git/gitRequestErrorMessage.ts": {
+      "tests": [
+        "components/views/git/gitRequestErrorMessage.test.ts"
+      ],
+      "cases": 2
+    },
+    "components/views/git/pullRequestSelection.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/views/git/pullRequestSelection.cases.js"
+      ],
+      "cases": 7
+    },
     "components/views/git/sourceControlMutationOutcome.ts": {
       "tests": [
         "components/views/git/sourceControlMutationOutcome.test.ts"
       ],
       "cases": 4
+    },
+    "components/views/git/workingChangeGroups.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/views/git/workingChangeGroups.cases.js"
+      ],
+      "cases": 11
+    },
+    "components/views/git/workingCommentOrigins.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/views/git/workingCommentOrigins.cases.js"
+      ],
+      "cases": 1
     },
     "components/views/git/workingEntry.ts": {
       "tests": [
@@ -928,11 +1742,23 @@
       ],
       "cases": 3
     },
+    "components/views/usage/usageHistoryModel.ts": {
+      "tests": [
+        "components/views/usage/usageHistoryModel.test.ts"
+      ],
+      "cases": 6
+    },
     "components/views/usage/usageStatsFormat.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/components/views/usage/usageStatsFormat.cases.js"
       ],
       "cases": 8
+    },
+    "components/views/usage/usageStatsModel.ts": {
+      "tests": [
+        "components/views/usage/usageStatsModel.test.ts"
+      ],
+      "cases": 20
     },
     "components/views/walkthrough/stopElementId.ts": {
       "tests": [
@@ -946,9 +1772,34 @@
       ],
       "cases": 1
     },
+    "contexts/customThemeCache.ts": {
+      "tests": [
+        "contexts/customThemeCache.test.ts"
+      ],
+      "cases": 4
+    },
+    "contexts/runtimeAPIRegistry.ts": {
+      "tests": [
+        "components/chat/work-status/prRowTarget.test.ts",
+        "lib/messages/attachmentPreview.test.ts"
+      ],
+      "cases": 20
+    },
     "lib/account/backend.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/account/backend.cases.js"
+      ],
+      "cases": 3
+    },
+    "lib/account/machineConnectFlow.ts": {
+      "tests": [
+        "lib/account/machineConnectFlow.test.ts"
+      ],
+      "cases": 8
+    },
+    "lib/account/machines.ts": {
+      "tests": [
+        "apps/mobileHubMachine.test.ts"
       ],
       "cases": 3
     },
@@ -958,17 +1809,58 @@
       ],
       "cases": 6
     },
+    "lib/account/phonePush.ts": {
+      "tests": [
+        "lib/account/phonePush.test.ts"
+      ],
+      "cases": 4
+    },
+    "lib/account/planMerge.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/account/planMerge.cases.js"
+      ],
+      "cases": 11
+    },
     "lib/account/safetyLink.ts": {
       "tests": [
         "lib/account/safetyLink.test.ts"
       ],
       "cases": 2
     },
-    "lib/agentColors.ts": {
+    "lib/account/syncKinds.ts": {
       "tests": [
-        "../../nsh/tools/shared-ts/cases/lib/agentColors.cases.js"
+        "../../nsh/tools/shared-ts/cases/lib/account/syncKinds.cases.js"
       ],
-      "cases": 13
+      "cases": 5
+    },
+    "lib/agentMemoryBadges.ts": {
+      "tests": [
+        "lib/agentMemoryBadges.test.ts"
+      ],
+      "cases": 11
+    },
+    "lib/api/files-api.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/api/files-api.cases.js"
+      ],
+      "cases": 4
+    },
+    "lib/api/files-errors.ts": {
+      "tests": [
+        "components/chat/composer/attachments/__tests__/inlineMentionAttachments.test.ts",
+        "components/views/files/createWorkspaceFile.test.ts",
+        "components/views/files/moveWorkspacePath.test.ts",
+        "components/views/files/uploadFailure.test.ts",
+        "lib/api/files-errors.test.ts"
+      ],
+      "cases": 36
+    },
+    "lib/api/git-identity.ts": {
+      "tests": [
+        "lib/api/git-identity.test.ts",
+        "lib/source-control/identity.test.ts"
+      ],
+      "cases": 54
     },
     "lib/api/source-control-errors.ts": {
       "tests": [
@@ -1000,11 +1892,30 @@
       ],
       "cases": 9
     },
+    "lib/browser/controlEvents.ts": {
+      "tests": [
+        "lib/browser/controlEvents.test.ts"
+      ],
+      "cases": 4
+    },
     "lib/browser/crashRecovery.ts": {
       "tests": [
         "lib/browser/crashRecovery.test.ts"
       ],
       "cases": 5
+    },
+    "lib/browser/devServerWait.ts": {
+      "tests": [
+        "lib/browser/devServerWait.test.ts",
+        "stores/useUIStore.contextPanel.test.ts"
+      ],
+      "cases": 122
+    },
+    "lib/browser/history.ts": {
+      "tests": [
+        "lib/browser/history.test.ts"
+      ],
+      "cases": 14
     },
     "lib/browser/liveTabs.ts": {
       "tests": [
@@ -1072,6 +1983,30 @@
       ],
       "cases": 9
     },
+    "lib/contextWindow/ownerComposer.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/contextWindow/ownerComposer.cases.js"
+      ],
+      "cases": 5
+    },
+    "lib/contextWindow/routing.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/contextWindow/routing.cases.js"
+      ],
+      "cases": 8
+    },
+    "lib/diagnostics/timeline.ts": {
+      "tests": [
+        "lib/diagnostics/timeline.test.ts"
+      ],
+      "cases": 8
+    },
+    "lib/dictation/dictation-stream-sender.ts": {
+      "tests": [
+        "lib/dictation/dictation-stream-sender.test.ts"
+      ],
+      "cases": 8
+    },
     "lib/diff/diffFind.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/diff/diffFind.cases.js"
@@ -1089,6 +2024,18 @@
         "../../nsh/tools/shared-ts/cases/lib/diff/hideWhitespaceChanges.cases.js"
       ],
       "cases": 14
+    },
+    "lib/diff/pullRequestSnapshotCache.ts": {
+      "tests": [
+        "lib/diff/pullRequestSnapshotCache.test.ts"
+      ],
+      "cases": 4
+    },
+    "lib/draftStarters.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/draftStarters.cases.js"
+      ],
+      "cases": 26
     },
     "lib/easter-eggs/copy/ar.ts": {
       "tests": [
@@ -1217,11 +2164,29 @@
       ],
       "cases": 3
     },
+    "lib/fileTreeChanges.ts": {
+      "tests": [
+        "lib/fileTreeChanges.test.ts"
+      ],
+      "cases": 11
+    },
     "lib/fileTypeIconIds.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/fileTypeIconIds.cases.js"
       ],
       "cases": 4
+    },
+    "lib/fontOptions.ts": {
+      "tests": [
+        "lib/fontOptions.test.ts"
+      ],
+      "cases": 4
+    },
+    "lib/ghostty/boxDrawing.ts": {
+      "tests": [
+        "lib/ghostty/boxDrawing.test.ts"
+      ],
+      "cases": 12
     },
     "lib/ghostty/terminalLinks.ts": {
       "tests": [
@@ -1237,9 +2202,10 @@
     },
     "lib/gitPushEvents.ts": {
       "tests": [
+        "lib/boundGitNetworkOperation.test.ts",
         "../../nsh/tools/shared-ts/cases/lib/gitPushEvents.cases.js"
       ],
-      "cases": 12
+      "cases": 90
     },
     "lib/gitRepositoryUnreadable.ts": {
       "tests": [
@@ -1259,17 +2225,146 @@
       ],
       "cases": 3
     },
+    "lib/guests/badge-store.ts": {
+      "tests": [
+        "lib/guests/badge-store.test.ts"
+      ],
+      "cases": 1
+    },
+    "lib/guests/browser-providers.ts": {
+      "tests": [
+        "lib/guests/parse.test.ts"
+      ],
+      "cases": 31
+    },
+    "lib/guests/commands.ts": {
+      "tests": [
+        "lib/guests/commands.test.ts"
+      ],
+      "cases": 2
+    },
+    "lib/guests/device-storage-records.ts": {
+      "tests": [
+        "lib/guests/device-storage-records.test.ts"
+      ],
+      "cases": 5
+    },
+    "lib/guests/file-editor-channel.ts": {
+      "tests": [
+        "lib/guests/file-editor-channel.test.ts"
+      ],
+      "cases": 4
+    },
+    "lib/guests/folders.ts": {
+      "tests": [
+        "lib/guests/folders.test.ts"
+      ],
+      "cases": 14
+    },
+    "lib/guests/generate-results.ts": {
+      "tests": [
+        "lib/guests/generate-results.test.ts"
+      ],
+      "cases": 12
+    },
+    "lib/guests/host-bridge.ts": {
+      "tests": [
+        "lib/guests/host-bridge.test.ts"
+      ],
+      "cases": 42
+    },
+    "lib/guests/icon.ts": {
+      "tests": [
+        "lib/guests/icon.test.ts"
+      ],
+      "cases": 9
+    },
+    "lib/guests/install-link.ts": {
+      "tests": [
+        "lib/guests/install-link.test.ts"
+      ],
+      "cases": 2
+    },
+    "lib/guests/links.ts": {
+      "tests": [
+        "lib/guests/links.test.ts"
+      ],
+      "cases": 11
+    },
+    "lib/guests/parse.ts": {
+      "tests": [
+        "lib/guests/parse.test.ts"
+      ],
+      "cases": 31
+    },
+    "lib/guests/request-failure.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/guests/request-failure.cases.js"
+      ],
+      "cases": 4
+    },
+    "lib/guests/session-event-labels.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/guests/session-event-labels.cases.js"
+      ],
+      "cases": 2
+    },
+    "lib/guests/session-usage.ts": {
+      "tests": [
+        "lib/guests/session-usage.test.ts"
+      ],
+      "cases": 3
+    },
+    "lib/guests/source-url.ts": {
+      "tests": [
+        "lib/guests/source-url.test.ts"
+      ],
+      "cases": 3
+    },
+    "lib/guests/status-controls.ts": {
+      "tests": [
+        "lib/guests/status-controls.test.ts"
+      ],
+      "cases": 4
+    },
+    "lib/guests/store.ts": {
+      "tests": [
+        "lib/guests/provider-logos.test.ts",
+        "lib/guests/store.test.ts",
+        "lib/guests/tool-presentation.test.ts"
+      ],
+      "cases": 39
+    },
     "lib/guests/surface-viewers.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/guests/surface-viewers.cases.js"
       ],
       "cases": 7
     },
+    "lib/guests/surfaces.ts": {
+      "tests": [
+        "lib/guests/parse.test.ts"
+      ],
+      "cases": 31
+    },
+    "lib/guests/tool-presentation.ts": {
+      "tests": [
+        "lib/guests/tool-presentation.test.ts"
+      ],
+      "cases": 29
+    },
+    "lib/guests/tracker-connection.ts": {
+      "tests": [
+        "lib/guests/tracker-connection.test.ts"
+      ],
+      "cases": 2
+    },
     "lib/guests/tracker-reads.ts": {
       "tests": [
+        "lib/guests/tracker-reads.test.ts",
         "../../nsh/tools/shared-ts/cases/lib/guests/tracker-reads.cases.js"
       ],
-      "cases": 15
+      "cases": 22
     },
     "lib/guests/update-notice.ts": {
       "tests": [
@@ -1285,9 +2380,16 @@
     },
     "lib/i18n/textDirection.ts": {
       "tests": [
+        "lib/i18n/textDirection.test.ts",
         "../../nsh/tools/shared-ts/cases/lib/i18n/textDirection.cases.js"
       ],
-      "cases": 43
+      "cases": 53
+    },
+    "lib/ime.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/ime.cases.js"
+      ],
+      "cases": 5
     },
     "lib/inputHistoryScope.ts": {
       "tests": [
@@ -1300,6 +2402,12 @@
         "../../nsh/tools/shared-ts/cases/lib/integrations-catalog/brand-icons.cases.js"
       ],
       "cases": 4
+    },
+    "lib/integrations-catalog/registry.ts": {
+      "tests": [
+        "lib/integrations-catalog/registry.test.ts"
+      ],
+      "cases": 9
     },
     "lib/invisibleText.ts": {
       "tests": [
@@ -1315,9 +2423,23 @@
     },
     "lib/leadAvatar.ts": {
       "tests": [
-        "lib/leadAvatar.test.ts"
+        "lib/leadAvatar.test.ts",
+        "lib/sessionLead.test.ts"
       ],
-      "cases": 6
+      "cases": 19
+    },
+    "lib/leadReturn.ts": {
+      "tests": [
+        "lib/leadReturn.test.ts"
+      ],
+      "cases": 7
+    },
+    "lib/linkedIssues.ts": {
+      "tests": [
+        "lib/linkedIssues.test.ts",
+        "lib/source-control/projectPath.test.ts"
+      ],
+      "cases": 48
     },
     "lib/locations/localProjectRoots.ts": {
       "tests": [
@@ -1342,6 +2464,13 @@
         "../../nsh/tools/shared-ts/cases/lib/messages/agentMentions.cases.js"
       ],
       "cases": 18
+    },
+    "lib/messages/assistantError.ts": {
+      "tests": [
+        "components/chat/lib/turns/applyRetryOverlay.test.ts",
+        "lib/messages/assistantError.test.ts"
+      ],
+      "cases": 19
     },
     "lib/messages/executionMeta.ts": {
       "tests": [
@@ -1374,6 +2503,24 @@
       ],
       "cases": 8
     },
+    "lib/messages/queuedMessagePreview.ts": {
+      "tests": [
+        "lib/messages/queuedMessagePreview.test.ts"
+      ],
+      "cases": 4
+    },
+    "lib/messages/quoteDisplayText.ts": {
+      "tests": [
+        "lib/messages/quoteDisplayText.test.ts"
+      ],
+      "cases": 11
+    },
+    "lib/messages/referenceLinkChip.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/messages/referenceLinkChip.cases.js"
+      ],
+      "cases": 13
+    },
     "lib/messages/sessionMentionChip.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/messages/sessionMentionChip.cases.js"
@@ -1395,15 +2542,17 @@
     },
     "lib/metadataParse.ts": {
       "tests": [
+        "lib/metadataParse.test.ts",
         "../../nsh/tools/shared-ts/cases/lib/metadataParse.cases.js"
       ],
-      "cases": 9
+      "cases": 13
     },
     "lib/miniChatWindow.ts": {
       "tests": [
+        "lib/guests/open-url.test.ts",
         "../../nsh/tools/shared-ts/cases/lib/miniChatWindow.cases.js"
       ],
-      "cases": 1
+      "cases": 12
     },
     "lib/mobileWorkspaceTabs.ts": {
       "tests": [
@@ -1429,11 +2578,23 @@
       ],
       "cases": 9
     },
+    "lib/modelRefs.ts": {
+      "tests": [
+        "lib/modelRefs.test.ts"
+      ],
+      "cases": 4
+    },
     "lib/modelVariants.ts": {
       "tests": [
         "lib/modelVariants.test.ts"
       ],
       "cases": 5
+    },
+    "lib/motion/rowDisclosure.ts": {
+      "tests": [
+        "lib/motion/rowDisclosure.test.ts"
+      ],
+      "cases": 4
     },
     "lib/motion/springs.ts": {
       "tests": [
@@ -1441,11 +2602,31 @@
       ],
       "cases": 14
     },
+    "lib/multirun/identity.ts": {
+      "tests": [
+        "lib/multirun/identity.test.ts",
+        "lib/multirun/runs.test.ts"
+      ],
+      "cases": 12
+    },
+    "lib/multirun/laneStatus.ts": {
+      "tests": [
+        "lib/multirun/laneStatus.test.ts"
+      ],
+      "cases": 6
+    },
+    "lib/multirun/memberLocation.ts": {
+      "tests": [
+        "lib/multirun/memberLocation.test.ts"
+      ],
+      "cases": 5
+    },
     "lib/multirun/title.ts": {
       "tests": [
+        "lib/multirun/identity.test.ts",
         "lib/multirun/title.test.ts"
       ],
-      "cases": 4
+      "cases": 11
     },
     "lib/nestedRepositories.ts": {
       "tests": [
@@ -1453,17 +2634,61 @@
       ],
       "cases": 11
     },
+    "lib/opencode/background-image.ts": {
+      "tests": [
+        "lib/opencode/background-image.test.ts"
+      ],
+      "cases": 3
+    },
     "lib/opencode/background-result.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/opencode/background-result.cases.js"
       ],
       "cases": 17
     },
+    "lib/opencode/background-shell.ts": {
+      "tests": [
+        "components/chat/message/parts/backgroundShellPart.test.ts",
+        "lib/opencode/background-shell.test.ts",
+        "lib/opencode/session-notices.test.ts"
+      ],
+      "cases": 47
+    },
+    "lib/opencode/cancelTool.ts": {
+      "tests": [
+        "lib/opencode/cancelTool.test.ts"
+      ],
+      "cases": 2
+    },
+    "lib/opencode/configError.ts": {
+      "tests": [
+        "lib/opencode/configError.test.ts"
+      ],
+      "cases": 4
+    },
     "lib/opencode/directory-headers.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/opencode/directory-headers.cases.js"
       ],
       "cases": 12
+    },
+    "lib/opencode/dispatched-session.ts": {
+      "tests": [
+        "lib/opencode/dispatched-session.test.ts"
+      ],
+      "cases": 7
+    },
+    "lib/opencode/ids.ts": {
+      "tests": [
+        "lib/opencode/ids.test.ts"
+      ],
+      "cases": 5
+    },
+    "lib/opencode/json.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/opencode/json.cases.js"
+      ],
+      "cases": 8
     },
     "lib/opencode/location-errors.ts": {
       "tests": [
@@ -1479,18 +2704,33 @@
     },
     "lib/opencode/model.ts": {
       "tests": [
+        "components/chat/lib/turns/liveActivity.test.ts",
         "components/chat/message/renderCompare.test.ts",
+        "components/chat/work-status/subagentActivity.test.ts",
+        "lib/fileTreeChanges.test.ts",
+        "lib/opencode/events.test.ts",
         "lib/opencode/model.test.ts",
+        "lib/opencode/projection.test.ts",
+        "lib/opencode/toolContentShells.test.ts",
         "sync/__tests__/eviction.test.ts",
+        "sync/__tests__/materialization.test.ts",
+        "sync/event-reducer.test.ts",
+        "sync/reconnect-recovery.test.ts",
         "sync/session-cache.test.ts"
       ],
-      "cases": 30
+      "cases": 272
     },
     "lib/opencode/opencode-namespace-tools.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/opencode/opencode-namespace-tools.cases.js"
       ],
       "cases": 9
+    },
+    "lib/opencode/prompt-origin.ts": {
+      "tests": [
+        "lib/opencode/prompt-origin.test.ts"
+      ],
+      "cases": 3
     },
     "lib/opencode/provider-catalog.ts": {
       "tests": [
@@ -1504,11 +2744,30 @@
       ],
       "cases": 5
     },
+    "lib/opencode/reply-command.ts": {
+      "tests": [
+        "lib/opencode/reply-command.test.ts"
+      ],
+      "cases": 9
+    },
     "lib/opencode/skill-mentions.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/opencode/skill-mentions.cases.js"
       ],
       "cases": 9
+    },
+    "lib/opencode/subagent-run.ts": {
+      "tests": [
+        "lib/opencode/session-notices.test.ts",
+        "lib/opencode/subagent-run.test.ts"
+      ],
+      "cases": 40
+    },
+    "lib/opencode/temp-files.ts": {
+      "tests": [
+        "lib/opencode/temp-files.test.ts"
+      ],
+      "cases": 1
     },
     "lib/opencode/tool-name.ts": {
       "tests": [
@@ -1516,11 +2775,31 @@
       ],
       "cases": 6
     },
+    "lib/opencode/toolContentShells.ts": {
+      "tests": [
+        "lib/opencode/toolContentShells.test.ts",
+        "sync/event-reducer.test.ts"
+      ],
+      "cases": 65
+    },
     "lib/opencode/toolRowPreview.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/opencode/toolRowPreview.cases.js"
       ],
       "cases": 15
+    },
+    "lib/opencode/tools.ts": {
+      "tests": [
+        "lib/fileTreeChanges.test.ts",
+        "lib/opencode/tools.test.ts"
+      ],
+      "cases": 73
+    },
+    "lib/pairingResponse.ts": {
+      "tests": [
+        "lib/pairingResponse.test.ts"
+      ],
+      "cases": 6
     },
     "lib/path-utils.ts": {
       "tests": [
@@ -1546,6 +2825,37 @@
       ],
       "cases": 7
     },
+    "lib/projectActionOpenUrl.ts": {
+      "tests": [
+        "lib/projectActionOpenUrl.test.ts"
+      ],
+      "cases": 6
+    },
+    "lib/projectActions.ts": {
+      "tests": [
+        "lib/projectActions.test.ts"
+      ],
+      "cases": 3
+    },
+    "lib/projectId.ts": {
+      "tests": [
+        "components/chat/composer/state/machineTargetOptions.test.ts",
+        "lib/projectId.test.ts"
+      ],
+      "cases": 12
+    },
+    "lib/projectRepositories.ts": {
+      "tests": [
+        "lib/projectRepositories.test.ts"
+      ],
+      "cases": 22
+    },
+    "lib/quota/model-families.ts": {
+      "tests": [
+        "lib/quota/model-families.test.ts"
+      ],
+      "cases": 15
+    },
     "lib/quota/providers/index.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/quota/providers/index.cases.js"
@@ -1570,17 +2880,12 @@
       ],
       "cases": 9
     },
-    "lib/relay/transport-error.ts": {
-      "tests": [
-        "../../nsh/tools/shared-ts/cases/lib/relay/transport-error.cases.js"
-      ],
-      "cases": 9
-    },
     "lib/reviewedFiles.ts": {
       "tests": [
+        "stores/useReviewedFilesStore.test.ts",
         "../../nsh/tools/shared-ts/cases/lib/reviewedFiles.cases.js"
       ],
-      "cases": 28
+      "cases": 34
     },
     "lib/router/types.ts": {
       "tests": [
@@ -1599,6 +2904,18 @@
         "lib/routing/contextWindowLimits.test.ts"
       ],
       "cases": 11
+    },
+    "lib/search/conversationSearch.ts": {
+      "tests": [
+        "lib/search/conversationSearch.test.ts"
+      ],
+      "cases": 8
+    },
+    "lib/search/fuzzySearch.ts": {
+      "tests": [
+        "lib/search/fuzzySearch.test.ts"
+      ],
+      "cases": 12
     },
     "lib/search/matchSegments.ts": {
       "tests": [
@@ -1630,11 +2947,35 @@
       ],
       "cases": 9
     },
+    "lib/sessionFolders/folderChanges.ts": {
+      "tests": [
+        "lib/sessionFolders/folderChanges.test.ts"
+      ],
+      "cases": 8
+    },
+    "lib/sessionFolders/folderScopes.ts": {
+      "tests": [
+        "lib/sessionFolders/folderScopes.test.ts"
+      ],
+      "cases": 4
+    },
+    "lib/sessionForkInheritance.ts": {
+      "tests": [
+        "lib/sessionForkInheritance.test.ts"
+      ],
+      "cases": 19
+    },
     "lib/sessionGoalMetadata.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/sessionGoalMetadata.cases.js"
       ],
       "cases": 15
+    },
+    "lib/sessionGoalPresentation.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/sessionGoalPresentation.cases.js"
+      ],
+      "cases": 3
     },
     "lib/sessionGoalTurnLimit.ts": {
       "tests": [
@@ -1642,11 +2983,110 @@
       ],
       "cases": 1
     },
+    "lib/sessionLead.ts": {
+      "tests": [
+        "lib/sessionLead.test.ts"
+      ],
+      "cases": 13
+    },
+    "lib/sessionOperatorChild.ts": {
+      "tests": [
+        "components/chat/chatPromptReadOnly.test.ts",
+        "lib/sessionOperatorChild.test.ts"
+      ],
+      "cases": 10
+    },
     "lib/sessionReviewMetadata.ts": {
       "tests": [
+        "components/chat/chatPromptReadOnly.test.ts",
+        "lib/linkedIssues.test.ts",
         "../../nsh/tools/shared-ts/cases/lib/sessionReviewMetadata.cases.js"
       ],
-      "cases": 14
+      "cases": 63
+    },
+    "lib/sessionTurnMetadata.ts": {
+      "tests": [
+        "lib/sessionTurnMetadata.test.ts"
+      ],
+      "cases": 3
+    },
+    "lib/sessionWorkMetadata.ts": {
+      "tests": [
+        "lib/sessionWorkMetadata.test.ts"
+      ],
+      "cases": 6
+    },
+    "lib/settings/pageTitle.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/settings/pageTitle.cases.js"
+      ],
+      "cases": 2
+    },
+    "lib/settings/search-chat-activity.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/settings/search-chat-activity.cases.js"
+      ],
+      "cases": 2
+    },
+    "lib/settings/search-chat-sending.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/settings/search-chat-sending.cases.js"
+      ],
+      "cases": 2
+    },
+    "lib/settings/search-classification.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/settings/search-classification.cases.js"
+      ],
+      "cases": 2
+    },
+    "lib/settings/search-general-environment.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/settings/search-general-environment.cases.js"
+      ],
+      "cases": 2
+    },
+    "lib/settings/search-panel-sides.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/settings/search-panel-sides.cases.js"
+      ],
+      "cases": 2
+    },
+    "lib/settings/search-project-data.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/settings/search-project-data.cases.js"
+      ],
+      "cases": 2
+    },
+    "lib/settings/search-remote-machines.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/settings/search-remote-machines.cases.js"
+      ],
+      "cases": 2
+    },
+    "lib/settings/search-session-limits.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/settings/search-session-limits.cases.js"
+      ],
+      "cases": 4
+    },
+    "lib/settings/search-sidebar-sessions.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/settings/search-sidebar-sessions.cases.js"
+      ],
+      "cases": 2
+    },
+    "lib/settings/search-skills.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/settings/search-skills.cases.js"
+      ],
+      "cases": 2
+    },
+    "lib/settings/settingValue.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/settings/settingValue.cases.js"
+      ],
+      "cases": 6
     },
     "lib/shiki/languageRelatives.ts": {
       "tests": [
@@ -1662,15 +3102,29 @@
     },
     "lib/shiki/textMateThemeFromAppTheme.ts": {
       "tests": [
+        "lib/theme/definition.test.ts",
         "../../nsh/tools/shared-ts/cases/lib/shiki/textMateThemeFromAppTheme.cases.js"
       ],
-      "cases": 6
+      "cases": 25
     },
     "lib/sidebarRetainedSessions.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/sidebarRetainedSessions.cases.js"
       ],
       "cases": 5
+    },
+    "lib/sidebarSections.ts": {
+      "tests": [
+        "components/session/sidebar/sections/sectionMembership.test.ts",
+        "lib/sidebarSections.test.ts"
+      ],
+      "cases": 37
+    },
+    "lib/sidebarSessionRows.ts": {
+      "tests": [
+        "lib/sidebarSessionRows.test.ts"
+      ],
+      "cases": 3
     },
     "lib/skillMentionInstruction.ts": {
       "tests": [
@@ -1684,6 +3138,33 @@
       ],
       "cases": 4
     },
+    "lib/source-control/changeRequestCopy.ts": {
+      "tests": [
+        "lib/source-control/changeRequestCopy.test.ts",
+        "lib/source-control/providers/terminology.test.ts"
+      ],
+      "cases": 7
+    },
+    "lib/source-control/changeRequestReference.ts": {
+      "tests": [
+        "lib/source-control/changeRequestReference.test.ts"
+      ],
+      "cases": 2
+    },
+    "lib/source-control/identity.ts": {
+      "tests": [
+        "components/sections/openchamber/GitHubComAccountSection.auth.test.ts",
+        "lib/source-control/identity.test.ts",
+        "lib/source-control/repositoryUrl.test.ts"
+      ],
+      "cases": 64
+    },
+    "lib/source-control/issueReference.ts": {
+      "tests": [
+        "lib/source-control/issueReference.test.ts"
+      ],
+      "cases": 4
+    },
     "lib/source-control/prVisualState.ts": {
       "tests": [
         "lib/source-control/prVisualState.test.ts"
@@ -1692,15 +3173,45 @@
     },
     "lib/source-control/projectPath.ts": {
       "tests": [
+        "lib/source-control/projectPath.test.ts",
         "../../nsh/tools/shared-ts/cases/lib/source-control/projectPath.cases.js"
       ],
-      "cases": 8
+      "cases": 13
+    },
+    "lib/source-control/providers/descriptor.ts": {
+      "tests": [
+        "components/chat/lib/messagePreview.test.ts",
+        "components/chat/message/normalizeUserDisplayParts.test.ts",
+        "lib/source-control/projectPath.test.ts",
+        "lib/source-control/providers/descriptor.test.ts"
+      ],
+      "cases": 29
     },
     "lib/source-control/providers/terminology.ts": {
       "tests": [
         "lib/source-control/providers/terminology.test.ts"
       ],
       "cases": 2
+    },
+    "lib/source-control/providers/urlMatchers.ts": {
+      "tests": [
+        "lib/source-control/projectPath.test.ts",
+        "lib/source-control/providers/urlMatchers.test.ts"
+      ],
+      "cases": 14
+    },
+    "lib/source-control/repositoryLinks.ts": {
+      "tests": [
+        "lib/source-control/repositoryLinks.test.ts"
+      ],
+      "cases": 3
+    },
+    "lib/source-control/repositoryUrl.ts": {
+      "tests": [
+        "lib/source-control/projectPath.test.ts",
+        "lib/source-control/repositoryUrl.test.ts"
+      ],
+      "cases": 16
     },
     "lib/source-control/reviewDismissal.ts": {
       "tests": [
@@ -1738,11 +3249,24 @@
       ],
       "cases": 3
     },
+    "lib/spaces/space-creation-requests.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/spaces/space-creation-requests.cases.js"
+      ],
+      "cases": 6
+    },
     "lib/surfaces/modes.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/surfaces/modes.cases.js"
       ],
       "cases": 7
+    },
+    "lib/surfaces/registry.ts": {
+      "tests": [
+        "lib/surfaces/registry.test.ts",
+        "stores/useUIStore.contextPanel.test.ts"
+      ],
+      "cases": 113
     },
     "lib/systemReminder.ts": {
       "tests": [
@@ -1756,11 +3280,26 @@
       ],
       "cases": 1
     },
+    "lib/terminalShell.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/terminalShell.cases.js"
+      ],
+      "cases": 3
+    },
+    "lib/terminalTheme.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/terminalTheme.cases.js"
+      ],
+      "cases": 6
+    },
     "lib/theme/color.ts": {
       "tests": [
+        "lib/theme/definition.test.ts",
+        "lib/theme/readableColors.test.ts",
+        "lib/theme/vscode/adapter.test.ts",
         "../../nsh/tools/shared-ts/cases/lib/theme/color.cases.js"
       ],
-      "cases": 24
+      "cases": 51
     },
     "lib/theme/daypart.ts": {
       "tests": [
@@ -1768,11 +3307,20 @@
       ],
       "cases": 3
     },
+    "lib/theme/definition.ts": {
+      "tests": [
+        "contexts/customThemeCache.test.ts",
+        "lib/theme/definition.test.ts",
+        "lib/theme/themeLook.test.ts"
+      ],
+      "cases": 29
+    },
     "lib/theme/readableColors.ts": {
       "tests": [
+        "lib/theme/readableColors.test.ts",
         "../../nsh/tools/shared-ts/cases/lib/theme/readableColors.cases.js"
       ],
-      "cases": 4
+      "cases": 5
     },
     "lib/theme/syntax.ts": {
       "tests": [
@@ -1792,17 +3340,57 @@
       ],
       "cases": 9
     },
+    "lib/theme/vscode/adapt.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/theme/vscode/adapt.cases.js"
+      ],
+      "cases": 8
+    },
     "lib/timezones.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/timezones.cases.js"
       ],
       "cases": 3
     },
+    "lib/toolHelpers.ts": {
+      "tests": [
+        "lib/opencode/cancelTool.test.ts",
+        "lib/toolHelpers.binary.test.ts"
+      ],
+      "cases": 7
+    },
+    "lib/trackedItems/fromLinks.ts": {
+      "tests": [
+        "lib/linkedIssues.test.ts"
+      ],
+      "cases": 43
+    },
+    "lib/trackedItems/model.ts": {
+      "tests": [
+        "lib/linkedIssues.test.ts",
+        "lib/source-control/projectPath.test.ts",
+        "lib/trackedItems/model.test.ts",
+        "stores/useTrackedItemsStore.test.ts"
+      ],
+      "cases": 58
+    },
+    "lib/trackerItemRequests.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/trackerItemRequests.cases.js"
+      ],
+      "cases": 5
+    },
     "lib/trackers/containerTree.ts": {
       "tests": [
         "lib/trackers/containerTree.test.ts"
       ],
       "cases": 5
+    },
+    "lib/trackers/descriptor.ts": {
+      "tests": [
+        "lib/trackers/descriptor.test.ts"
+      ],
+      "cases": 1
     },
     "lib/trackers/extension.ts": {
       "tests": [
@@ -1822,11 +3410,23 @@
       ],
       "cases": 11
     },
+    "lib/trackers/presentation.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/trackers/presentation.cases.js"
+      ],
+      "cases": 10
+    },
     "lib/trackers/projectMapping.ts": {
       "tests": [
         "lib/trackers/projectMapping.test.ts"
       ],
       "cases": 8
+    },
+    "lib/trackers/stateLook.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/trackers/stateLook.cases.js"
+      ],
+      "cases": 10
     },
     "lib/typography.ts": {
       "tests": [
@@ -1839,6 +3439,18 @@
         "../../nsh/tools/shared-ts/cases/lib/userSendAnimation.cases.js"
       ],
       "cases": 5
+    },
+    "lib/uuid.ts": {
+      "tests": [
+        "lib/uuid.test.ts"
+      ],
+      "cases": 2
+    },
+    "lib/voice/activeReading.ts": {
+      "tests": [
+        "lib/voice/activeReading.test.ts"
+      ],
+      "cases": 8
     },
     "lib/voice/summarize.ts": {
       "tests": [
@@ -1858,17 +3470,43 @@
       ],
       "cases": 7
     },
+    "lib/workflows/args.ts": {
+      "tests": [
+        "lib/workflows/panelModels.test.ts"
+      ],
+      "cases": 6
+    },
     "lib/workflows/availability.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/workflows/availability.cases.js"
       ],
       "cases": 3
     },
+    "lib/workflows/model.ts": {
+      "tests": [
+        "lib/workflows/model.test.ts",
+        "lib/workflows/panelModels.test.ts"
+      ],
+      "cases": 13
+    },
+    "lib/workflows/navigation.ts": {
+      "tests": [
+        "lib/workflows/panelModels.test.ts"
+      ],
+      "cases": 6
+    },
+    "lib/workflows/report.ts": {
+      "tests": [
+        "lib/workflows/model.test.ts"
+      ],
+      "cases": 7
+    },
     "lib/workflows/resultModel.ts": {
       "tests": [
+        "lib/workflows/panelModels.test.ts",
         "lib/workflows/resultModel.test.ts"
       ],
-      "cases": 4
+      "cases": 10
     },
     "lib/workspace/zoneDropTargets.ts": {
       "tests": [
@@ -1882,17 +3520,55 @@
       ],
       "cases": 5
     },
+    "lib/workspace/zones.ts": {
+      "tests": [
+        "components/layout/zoneFitWatch.test.ts",
+        "lib/contextWindow/layoutState.test.ts",
+        "lib/workspace/zones.test.ts"
+      ],
+      "cases": 20
+    },
+    "lib/worktrees/branchSearch.ts": {
+      "tests": [
+        "lib/worktrees/branchSearch.test.ts"
+      ],
+      "cases": 10
+    },
+    "lib/worktrees/mergedWorktreeCleanup.ts": {
+      "tests": [
+        "lib/worktrees/mergedWorktreeCleanup.test.ts"
+      ],
+      "cases": 9
+    },
     "lib/worktrees/pendingDraftWorktree.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/worktrees/pendingDraftWorktree.cases.js"
       ],
       "cases": 12
     },
+    "lib/worktrees/worktreePaths.ts": {
+      "tests": [
+        "lib/worktrees/worktreePaths.test.ts"
+      ],
+      "cases": 9
+    },
+    "lib/worktrees/worktreeRemovalFlow.ts": {
+      "tests": [
+        "lib/worktrees/worktreeRemovalFlow.test.ts"
+      ],
+      "cases": 21
+    },
     "lib/worktrees/worktreeSourceBranchPreference.ts": {
       "tests": [
         "lib/worktrees/worktreeSourceBranchPreference.test.ts"
       ],
       "cases": 6
+    },
+    "share-document/protocol.ts": {
+      "tests": [
+        "share-document/protocol.test.ts"
+      ],
+      "cases": 3
     },
     "share-document/shims/desktop.ts": {
       "tests": [
@@ -1912,17 +3588,42 @@
       ],
       "cases": 2
     },
+    "stores/appLinkTrustStore.ts": {
+      "tests": [
+        "components/chat/appLinkConfirmation.test.ts",
+        "stores/appLinkTrustStore.test.ts"
+      ],
+      "cases": 9
+    },
+    "stores/config/directorySnapshots.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/stores/config/directorySnapshots.cases.js"
+      ],
+      "cases": 10
+    },
     "stores/gitDiffReads.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/stores/gitDiffReads.cases.js"
       ],
       "cases": 7
     },
+    "stores/gitStatusMerge.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/stores/gitStatusMerge.cases.js"
+      ],
+      "cases": 13
+    },
     "stores/globalSessionStructure.ts": {
       "tests": [
         "stores/globalSessionStructure.test.ts"
       ],
       "cases": 2
+    },
+    "stores/nestedRepoDiscovery.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/stores/nestedRepoDiscovery.cases.js"
+      ],
+      "cases": 4
     },
     "stores/sessionListProjection.ts": {
       "tests": [
@@ -1942,11 +3643,70 @@
       ],
       "cases": 4
     },
+    "stores/ui/agentActions.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/stores/ui/agentActions.cases.js"
+      ],
+      "cases": 10
+    },
+    "stores/ui/modelActions.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/stores/ui/modelActions.cases.js"
+      ],
+      "cases": 27
+    },
+    "stores/ui/notificationActions.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/stores/ui/notificationActions.cases.js"
+      ],
+      "cases": 5
+    },
+    "stores/useBtwStore.ts": {
+      "tests": [
+        "stores/useBtwStore.test.ts"
+      ],
+      "cases": 16
+    },
+    "stores/usePullRequestSelectionStore.ts": {
+      "tests": [
+        "stores/usePullRequestSelectionStore.test.ts"
+      ],
+      "cases": 2
+    },
+    "stores/useSessionMultiSelectStore.ts": {
+      "tests": [
+        "stores/useSessionMultiSelectStore.test.ts"
+      ],
+      "cases": 6
+    },
+    "stores/useSessionTabsStore.ts": {
+      "tests": [
+        "stores/useSessionTabsStore.test.ts"
+      ],
+      "cases": 19
+    },
     "stores/utils/notificationTemplates.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/stores/utils/notificationTemplates.cases.js"
       ],
       "cases": 10
+    },
+    "stores/utils/permissionAutoAccept.ts": {
+      "tests": [
+        "stores/utils/permissionAutoAccept.test.ts"
+      ],
+      "cases": 9
+    },
+    "stores/utils/safeStorage.ts": {
+      "tests": [
+        "components/chat/composer/sharedPageChipDrafts.test.ts",
+        "contexts/customThemeCache.test.ts",
+        "lib/chatDraftPersistence.test.ts",
+        "lib/desktopSafeStart.test.ts",
+        "lib/projectActionSelection.test.ts",
+        "stores/useSessionDraftsStore.test.ts"
+      ],
+      "cases": 23
     },
     "stores/utils/tokenUtils.ts": {
       "tests": [
@@ -1966,11 +3726,67 @@
       ],
       "cases": 7
     },
+    "sync/directory-recovery-snapshots.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/sync/directory-recovery-snapshots.cases.js"
+      ],
+      "cases": 16
+    },
+    "sync/document-attachments.ts": {
+      "tests": [
+        "sync/document-attachments.test.ts"
+      ],
+      "cases": 13
+    },
+    "sync/event-coalescing.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/sync/event-coalescing.cases.js"
+      ],
+      "cases": 22
+    },
+    "sync/eviction.ts": {
+      "tests": [
+        "sync/__tests__/eviction.test.ts",
+        "sync/eviction-thrash.test.ts"
+      ],
+      "cases": 15
+    },
+    "sync/extension-waits.ts": {
+      "tests": [
+        "sync/extension-waits.test.ts"
+      ],
+      "cases": 2
+    },
+    "sync/first-server-connect.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/sync/first-server-connect.cases.js"
+      ],
+      "cases": 5
+    },
     "sync/forked-session.ts": {
       "tests": [
         "sync/forked-session.test.ts"
       ],
       "cases": 5
+    },
+    "sync/form-recovery.ts": {
+      "tests": [
+        "sync/form-recovery.test.ts"
+      ],
+      "cases": 5
+    },
+    "sync/interrupted-turn-recovery.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/sync/interrupted-turn-recovery.cases.js"
+      ],
+      "cases": 25
+    },
+    "sync/last-session-cache.ts": {
+      "tests": [
+        "sync/last-session-cache.test.ts",
+        "sync/last-session-cache.unowned.test.ts"
+      ],
+      "cases": 6
     },
     "sync/location-scoped-forms.ts": {
       "tests": [
@@ -1986,15 +3802,22 @@
     },
     "sync/optimistic.ts": {
       "tests": [
+        "sync/event-reducer.test.ts",
         "sync/message-ordering.test.ts"
       ],
-      "cases": 7
+      "cases": 68
     },
     "sync/permission-toast.ts": {
       "tests": [
         "sync/permission-toast.test.ts"
       ],
       "cases": 2
+    },
+    "sync/pr-watch.ts": {
+      "tests": [
+        "sync/pr-watch.test.ts"
+      ],
+      "cases": 5
     },
     "sync/prompts-in-flight.ts": {
       "tests": [
@@ -2087,6 +3910,12 @@
       ],
       "cases": 3
     },
+    "sync/session-live-work.ts": {
+      "tests": [
+        "sync/session-live-work.test.ts"
+      ],
+      "cases": 11
+    },
     "sync/session-move-confirmation.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/sync/session-move-confirmation.cases.js"
@@ -2105,11 +3934,41 @@
       ],
       "cases": 3
     },
+    "sync/session-opening-inbox.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/sync/session-opening-inbox.cases.js"
+      ],
+      "cases": 10
+    },
+    "sync/session-record-intern.ts": {
+      "tests": [
+        "sync/session-record-intern.test.ts"
+      ],
+      "cases": 5
+    },
+    "sync/session-records.ts": {
+      "tests": [
+        "sync/session-records.test.ts"
+      ],
+      "cases": 10
+    },
     "sync/session-restore-rule.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/sync/session-restore-rule.cases.js"
       ],
       "cases": 8
+    },
+    "sync/session-worktree-contract.ts": {
+      "tests": [
+        "sync/session-worktree-contract.test.js"
+      ],
+      "cases": 39
+    },
+    "sync/session-worktree-store.ts": {
+      "tests": [
+        "sync/session-worktree-store.test.js"
+      ],
+      "cases": 3
     },
     "sync/stream-gap.ts": {
       "tests": [
@@ -2126,6 +3985,18 @@
     "sync/unanswered-prompt.ts": {
       "tests": [
         "sync/unanswered-prompt.test.ts"
+      ],
+      "cases": 3
+    },
+    "sync/user-message-history.ts": {
+      "tests": [
+        "sync/user-message-history.test.ts"
+      ],
+      "cases": 8
+    },
+    "sync/worktree-topology-cache.ts": {
+      "tests": [
+        "sync/worktree-topology-cache.test.ts"
       ],
       "cases": 3
     }

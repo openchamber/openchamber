@@ -1,4 +1,5 @@
-import { useI18n, type I18nKey } from '@/lib/i18n';
+import type { I18nKey } from '@/lib/i18n/store';
+import { useI18n } from '@/lib/i18n/useI18n';
 import { nodeIdOfLocation } from '@/lib/locations/location';
 import { useNodeMark, type NodeReach } from '@/lib/locations/nodes-store';
 

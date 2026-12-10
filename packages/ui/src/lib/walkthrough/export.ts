@@ -1,4 +1,5 @@
-import { type I18nKey, type I18nParams, type Locale, LOCALES, getLocaleDirection } from '@/lib/i18n';
+import { LOCALES, getLocaleDirection } from '@/lib/i18n/runtime';
+import type { I18nKey, I18nParams, Locale } from '@/lib/i18n/store';
 import { buildWalkthroughView, mergeRunPatch } from './model';
 import type { WalkthroughHunk, WalkthroughObservationKind, WalkthroughResult } from './types';
 

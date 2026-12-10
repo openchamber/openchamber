@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
-import { useI18n, useI18nStore, type Locale } from '@/lib/i18n';
+import { useI18nStore, type Locale } from '@/lib/i18n/store';
+import { useI18n } from '@/lib/i18n/useI18n';
 
 import { copy as enCopy } from './copy/en';
 import type { EasterEggCopy } from './copy/types';

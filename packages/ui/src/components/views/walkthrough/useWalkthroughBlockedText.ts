@@ -1,4 +1,4 @@
-import { useI18n } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n/useI18n';
 import type { WalkthroughBlockedState, WalkthroughModel } from '@/lib/walkthrough/types';
 
 const modelLabel = (model?: WalkthroughModel) =>
