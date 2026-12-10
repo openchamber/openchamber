@@ -4,6 +4,8 @@ import icon_ai_agent from "./ai-agent.svg";
 import icon_apps_2_add from "./apps-2-add.svg";
 import icon_archive from "./archive.svg";
 import icon_arrow_down_s from "./arrow-down-s.svg";
+import icon_arrow_left_s from "./arrow-left-s.svg";
+import icon_arrow_right_s from "./arrow-right-s.svg";
 import icon_arrow_up from "./arrow-up.svg";
 import icon_bar_chart from "./bar-chart.svg";
 import icon_bar_chart_2 from "./bar-chart-2.svg";
@@ -11,6 +13,7 @@ import icon_bar_chart_box from "./bar-chart-box.svg";
 import icon_book_marked from "./book-marked.svg";
 import icon_brain from "./brain.svg";
 import icon_brain_ai_3 from "./brain-ai-3.svg";
+import icon_calendar from "./calendar.svg";
 import icon_calendar_schedule from "./calendar-schedule.svg";
 import icon_chat_4 from "./chat-4.svg";
 import icon_chat_ai_3 from "./chat-ai-3.svg";
@@ -54,6 +57,7 @@ import icon_shield_keyhole from "./shield-keyhole.svg";
 import icon_shield_user from "./shield-user.svg";
 import icon_signpost from "./signpost.svg";
 import icon_stack from "./stack.svg";
+import icon_subtract from "./subtract.svg";
 import icon_target from "./target.svg";
 import icon_terminal_box from "./terminal-box.svg";
 
@@ -64,6 +68,8 @@ export const icons = {
   "apps-2-add": icon_apps_2_add,
   "archive": icon_archive,
   "arrow-down-s": icon_arrow_down_s,
+  "arrow-left-s": icon_arrow_left_s,
+  "arrow-right-s": icon_arrow_right_s,
   "arrow-up": icon_arrow_up,
   "bar-chart": icon_bar_chart,
   "bar-chart-2": icon_bar_chart_2,
@@ -71,6 +77,7 @@ export const icons = {
   "book-marked": icon_book_marked,
   "brain": icon_brain,
   "brain-ai-3": icon_brain_ai_3,
+  "calendar": icon_calendar,
   "calendar-schedule": icon_calendar_schedule,
   "chat-4": icon_chat_4,
   "chat-ai-3": icon_chat_ai_3,
@@ -114,6 +121,7 @@ export const icons = {
   "shield-user": icon_shield_user,
   "signpost": icon_signpost,
   "stack": icon_stack,
+  "subtract": icon_subtract,
   "target": icon_target,
   "terminal-box": icon_terminal_box,
 };
