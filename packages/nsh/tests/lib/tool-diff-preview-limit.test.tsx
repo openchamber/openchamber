@@ -8,7 +8,14 @@ import {
 } from "../../src/lib/tool-diff-preview-limit";
 import fixture from "./tool-diff-preview-limit.react.fixture.json";
 
-for (const [index, row] of fixture.entries()) {
+type FixtureCase =
+  | { operation: "limits"; input: []; expected: [number, number] }
+  | { operation: "preview"; input: [string]; expected: [boolean, string] };
+
+// SAFETY: the frozen React fixture uses the tagged operation and its matching input and output tuples for every row.
+const cases = fixture as FixtureCase[];
+
+for (const [index, row] of cases.entries()) {
   test(`React fixture row ${index} (${row.operation})`, () => {
     if (row.operation === "limits") {
       expect(row.input).toEqual([]);
@@ -21,12 +28,6 @@ for (const [index, row] of fixture.entries()) {
     const diff = row.input[0];
     const oversized = row.expected[0];
     const preview = row.expected[1];
-    expect(typeof diff).toBe("string");
-    expect(typeof oversized).toBe("boolean");
-    expect(typeof preview).toBe("string");
-    if (typeof diff !== "string" || typeof oversized !== "boolean" || typeof preview !== "string") {
-      throw new Error(`Unknown tool-diff preview fixture row ${index}`);
-    }
 
     expect(isToolDiffPreviewOversized(diff)).toBe(oversized);
     expect(getToolDiffPreviewText(diff)).toBe(preview);

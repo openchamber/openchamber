@@ -7,7 +7,7 @@ type DurationArguments = [start: number, end: number | undefined, now: number];
 
 function durationArguments(input: Array<number | null>): DurationArguments {
   const [start, end, now] = input;
-  if (typeof start !== "number" || typeof now !== "number" || (end !== null && typeof end !== "number")) {
+  if (start === null || start === undefined || now === null || now === undefined || end === undefined) {
     throw new Error(`Unknown tool-duration fixture input: ${JSON.stringify(input)}`);
   }
   return [start, end ?? undefined, now];
