@@ -1,0 +1,1192 @@
+{
+  "source": "react",
+  "unit": "error-response-details",
+  "scheme": "dark",
+  "scale": 2,
+  "root": {
+    "width": 768,
+    "height": 678,
+    "background": "#120f0eff",
+    "color": "#ebe7dcff"
+  },
+  "nodes": [
+    {
+      "testID": "response-closed",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 16,
+        "width": 360,
+        "height": 25.5
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-closed-trigger",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 8,
+        "y": 17.5,
+        "width": 141.65625,
+        "height": 24
+      },
+      "background": null,
+      "color": "#e2996fff",
+      "border": null,
+      "opacity": 1,
+      "radius": 5,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": "Show response details",
+      "textBounds": {
+        "x": 16,
+        "y": 21,
+        "width": 125.65625,
+        "height": 17
+      },
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-json",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 16,
+        "width": 360,
+        "height": 163.5
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-json-trigger",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 384,
+        "y": 17.5,
+        "width": 137.34375,
+        "height": 24
+      },
+      "background": null,
+      "color": "#e2996fff",
+      "border": null,
+      "opacity": 1,
+      "radius": 5,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": "Hide response details",
+      "textBounds": {
+        "x": 392,
+        "y": 21,
+        "width": 121.34375,
+        "height": 17
+      },
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-json-frame",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 45.5,
+        "width": 360,
+        "height": 134
+      },
+      "background": "#0d0d0a4d",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 0,
+        "right": 6
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#0d0d0a4d",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#0d0d0a4d",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-json-body",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 45.5,
+        "width": 354,
+        "height": 134
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": "{\n  \"error\": {\n    \"code\": 429,\n    \"message\": \"Rate limit reached\"\n  },\n  \"retryAfter\": 30\n}",
+      "textBounds": {
+        "x": 400,
+        "y": 50.5,
+        "width": 263.40625,
+        "height": 123
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-reclosed",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 195.5,
+        "width": 360,
+        "height": 25.5
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-reclosed-trigger",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 8,
+        "y": 197,
+        "width": 141.65625,
+        "height": 24
+      },
+      "background": null,
+      "color": "#e2996fff",
+      "border": null,
+      "opacity": 1,
+      "radius": 5,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": "Show response details",
+      "textBounds": {
+        "x": 16,
+        "y": 200.5,
+        "width": 125.65625,
+        "height": 17
+      },
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-raw",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 195.5,
+        "width": 360,
+        "height": 91.5
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-raw-trigger",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 384,
+        "y": 197,
+        "width": 137.34375,
+        "height": 24
+      },
+      "background": null,
+      "color": "#e2996fff",
+      "border": null,
+      "opacity": 1,
+      "radius": 5,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": "Hide response details",
+      "textBounds": {
+        "x": 392,
+        "y": 200.5,
+        "width": 121.34375,
+        "height": 17
+      },
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-raw-frame",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 225,
+        "width": 360,
+        "height": 62
+      },
+      "background": "#0d0d0a4d",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 0,
+        "right": 6
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#0d0d0a4d",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#0d0d0a4d",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-raw-body",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 225,
+        "width": 354,
+        "height": 62
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": "503 Service Unavailable\n\nRetry-After:  30 seconds",
+      "textBounds": {
+        "x": 400,
+        "y": 230,
+        "width": 180.625,
+        "height": 51
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-long-top",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 303,
+        "width": 360,
+        "height": 269.5
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-long-top-trigger",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 8,
+        "y": 304.5,
+        "width": 137.34375,
+        "height": 24
+      },
+      "background": null,
+      "color": "#e2996fff",
+      "border": null,
+      "opacity": 1,
+      "radius": 5,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": "Hide response details",
+      "textBounds": {
+        "x": 16,
+        "y": 308,
+        "width": 121.34375,
+        "height": 17
+      },
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-long-top-frame",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 332.5,
+        "width": 360,
+        "height": 240
+      },
+      "background": "#0d0d0a4d",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 0,
+        "right": 6
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#0d0d0a4d",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#0d0d0a4d",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-long-top-body",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 332.5,
+        "width": 354,
+        "height": 240
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": "502 Bad Gateway\nResponse ID: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nAttempt 01: upstream did not respond\nAttempt 02: upstream did not respond\nAttempt 03: upstream did not respond\nAttempt 04: upstream did not respond\nAttempt 05: upstream did not respond\nAttempt 06: upstream did not respond\nAttempt 07: upstream did not respond\nAttempt 08: upstream did not respond\nAttempt 09: upstream did not respond\nAttempt 10: upstream did not respond\nAttempt 11: upstream did not respond\nAttempt 12: upstream did not respond\nAttempt 13: upstream did not respond\nAttempt 14: upstream did not respond\nAttempt 15: upstream did not respond\nAttempt 16: upstream did not respond\nAttempt 17: upstream did not respond\nAttempt 18: upstream did not respond\nAttempt 19: upstream did not respond\nAttempt 20: upstream did not respond\nAttempt 21: upstream did not respond\nAttempt 22: upstream did not respond\nAttempt 23: upstream did not respond\nAttempt 24: upstream did not respond\nAttempt 25: upstream did not respond\nAttempt 26: upstream did not respond\nAttempt 27: upstream did not respond\nAttempt 28: upstream did not respond\nEnd of response",
+      "textBounds": {
+        "x": 24,
+        "y": 337.5,
+        "width": 331.140625,
+        "height": 609
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-long-top-thumb",
+      "effectiveOpacity": 0.8,
+      "kind": "view",
+      "bounds": {
+        "x": 366,
+        "y": 340.5,
+        "width": 10,
+        "height": 86.703125
+      },
+      "background": "#8580742e",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 0.8,
+      "radius": 9999,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#8880725c",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#8880725c",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-long-scrolled",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 303,
+        "width": 360,
+        "height": 269.5
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-long-scrolled-trigger",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 384,
+        "y": 304.5,
+        "width": 137.34375,
+        "height": 24
+      },
+      "background": null,
+      "color": "#e2996fff",
+      "border": null,
+      "opacity": 1,
+      "radius": 5,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": "Hide response details",
+      "textBounds": {
+        "x": 392,
+        "y": 308,
+        "width": 121.34375,
+        "height": 17
+      },
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-long-scrolled-frame",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 332.5,
+        "width": 360,
+        "height": 240
+      },
+      "background": "#0d0d0a4d",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 0,
+        "right": 6
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#0d0d0a4d",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#0d0d0a4d",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-long-scrolled-body",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 332.5,
+        "width": 354,
+        "height": 240
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": "502 Bad Gateway\nResponse ID: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nAttempt 01: upstream did not respond\nAttempt 02: upstream did not respond\nAttempt 03: upstream did not respond\nAttempt 04: upstream did not respond\nAttempt 05: upstream did not respond\nAttempt 06: upstream did not respond\nAttempt 07: upstream did not respond\nAttempt 08: upstream did not respond\nAttempt 09: upstream did not respond\nAttempt 10: upstream did not respond\nAttempt 11: upstream did not respond\nAttempt 12: upstream did not respond\nAttempt 13: upstream did not respond\nAttempt 14: upstream did not respond\nAttempt 15: upstream did not respond\nAttempt 16: upstream did not respond\nAttempt 17: upstream did not respond\nAttempt 18: upstream did not respond\nAttempt 19: upstream did not respond\nAttempt 20: upstream did not respond\nAttempt 21: upstream did not respond\nAttempt 22: upstream did not respond\nAttempt 23: upstream did not respond\nAttempt 24: upstream did not respond\nAttempt 25: upstream did not respond\nAttempt 26: upstream did not respond\nAttempt 27: upstream did not respond\nAttempt 28: upstream did not respond\nEnd of response",
+      "textBounds": {
+        "x": 400,
+        "y": 241.5,
+        "width": 331.140625,
+        "height": 609
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-long-scrolled-thumb",
+      "effectiveOpacity": 0.8,
+      "kind": "view",
+      "bounds": {
+        "x": 742,
+        "y": 375,
+        "width": 10,
+        "height": 86.703125
+      },
+      "background": "#8580742e",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 0.8,
+      "radius": 9999,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#8880725c",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#8880725c",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-updated",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 588.5,
+        "width": 360,
+        "height": 73.5
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-updated-trigger",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 8,
+        "y": 590,
+        "width": 137.34375,
+        "height": 24
+      },
+      "background": null,
+      "color": "#e2996fff",
+      "border": null,
+      "opacity": 1,
+      "radius": 5,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": "Hide response details",
+      "textBounds": {
+        "x": 16,
+        "y": 593.5,
+        "width": 121.34375,
+        "height": 17
+      },
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-updated-frame",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 618,
+        "width": 360,
+        "height": 44
+      },
+      "background": "#0d0d0a4d",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 0,
+        "right": 6
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#0d0d0a4d",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#0d0d0a4d",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "response-updated-body",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 618,
+        "width": 354,
+        "height": 44
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": "504 Gateway Timeout\nThe upstream request expired.",
+      "textBounds": {
+        "x": 24,
+        "y": 623,
+        "width": 218.25,
+        "height": 33
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    }
+  ]
+}
