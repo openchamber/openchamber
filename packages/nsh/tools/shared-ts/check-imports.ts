@@ -111,6 +111,8 @@ const hostProofImports = new Map<string, readonly string[]>([
   ["tests/window/own/stores-useQuotaStore-machines.test.tsx", ["@/stores/useQuotaStore.machines.test"]],
   ["tests/window/own/stores-useQuotaStore-refresh.test.tsx", ["@/stores/useQuotaStore.refresh.test"]],
   ["tests/window/own/stores-useQuotaStore-same-origin.test.tsx", ["@/stores/useQuotaStore.same-origin.test"]],
+  ["tests/window/own/lib-desktop.test.tsx", ["@/lib/desktop.test"]],
+  ["tests/window/own/lib-locations-location.test.tsx", ["@/lib/locations/location.test"]],
   ["tests/window/seam-app.tsx", [
     "@/hooks/useDebouncedValue",
     "@/hooks/worktreeTopologyRevalidation",
