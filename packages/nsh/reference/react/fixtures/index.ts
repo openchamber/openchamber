@@ -5,6 +5,7 @@ import { CheckboxFixture } from "./checkbox";
 import { CollapsibleFixture } from "./collapsible";
 import { ColumnResizeHandleFixture } from "./column-resize-handle";
 import { CommandFixture } from "./command";
+import { ConfirmDialogFixture } from "./confirm-dialog";
 import { ContentStateFixture } from "./content-state";
 import { ContextMenuFixture } from "./context-menu";
 import { DateTimeFixture, DateTimeOpenFixture } from "./date-time";
@@ -42,6 +43,7 @@ export const fixtures = new Map([
   ["collapsible", CollapsibleFixture],
   ["column-resize-handle", ColumnResizeHandleFixture],
   ["command", CommandFixture],
+  ["confirm-dialog", ConfirmDialogFixture],
   ["content-state", ContentStateFixture],
   ["context-menu", ContextMenuFixture],
   ["date-time", DateTimeFixture],

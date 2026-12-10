@@ -1,0 +1,4 @@
+dialog "Delete this session?": not in the reference (NSH at 0,0)
+button "Close": not in the reference (NSH at 506,139)
+text "Close": missing in NSH (reference at 519.5,155.5, 40.90625×18)
+3 hints; matched 7 of 7 controls and 4 of 5 texts
