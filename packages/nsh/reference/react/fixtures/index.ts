@@ -1,4 +1,5 @@
 import { ButtonFixture } from "./button";
+import { ProviderLogoFixture } from "./provider-logo";
 import { RadioFixture } from "./radio";
 import { ResizableSidebarColumnFixture } from "./resizable-sidebar-column";
 import { RowTooltipFixture } from "./row-tooltip";
@@ -11,6 +12,7 @@ import { TooltipFixture } from "./tooltip";
 
 export const fixtures = new Map([
   ["button", ButtonFixture],
+  ["provider-logo", ProviderLogoFixture],
   ["radio", RadioFixture],
   ["resizable-sidebar-column", ResizableSidebarColumnFixture],
   ["row-tooltip", RowTooltipFixture],

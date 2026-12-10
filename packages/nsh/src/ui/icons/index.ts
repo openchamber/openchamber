@@ -18,6 +18,7 @@ import icon_chat_history from "./chat-history.svg";
 import icon_check from "./check.svg";
 import icon_close from "./close.svg";
 import icon_cloud from "./cloud.svg";
+import icon_code_box from "./code-box.svg";
 import icon_command from "./command.svg";
 import icon_database_2 from "./database-2.svg";
 import icon_donut_chart from "./donut-chart.svg";
@@ -80,6 +81,7 @@ export const icons = {
   "check": icon_check,
   "close": icon_close,
   "cloud": icon_cloud,
+  "code-box": icon_code_box,
   "command": icon_command,
   "database-2": icon_database_2,
   "donut-chart": icon_donut_chart,

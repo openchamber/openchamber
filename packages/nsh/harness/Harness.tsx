@@ -2,6 +2,7 @@ import { host, mount, Text, View } from "nsh";
 
 import { ButtonFixture } from "./fixtures/button";
 import { PauseClockFixture } from "./fixtures/pause-clock";
+import { ProviderLogoFixture } from "./fixtures/provider-logo";
 import { RadioFixture } from "./fixtures/radio";
 import { ResizableSidebarColumnFixture } from "./fixtures/resizable-sidebar-column";
 import { RowTooltipFixture } from "./fixtures/row-tooltip";
@@ -18,6 +19,7 @@ const fixtures = new Map([
   ["chat", ChatFixture],
   ["settings", SettingsFixture],
   ["pause-clock", PauseClockFixture],
+  ["provider-logo", ProviderLogoFixture],
   ["radio", RadioFixture],
   ["resizable-sidebar-column", ResizableSidebarColumnFixture],
   ["row-tooltip", RowTooltipFixture],
