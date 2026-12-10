@@ -10,6 +10,7 @@
     "sync/session-message-loader.ts": "packages/ui's message page loader, part of the sync runtime src/state/sync-bridge.ts provides",
     "sync/sync-runtime-context.ts": "packages/ui's SyncContext and SyncRuntimeContext, which src/state/sync-bridge.ts provides to every hook",
     "lib/persistence.ts": "packages/ui's settings read (loadDesktopSettings), which src/state/settings-bridge.ts runs where the browser's settings-synced event would",
+    "stores/useUIStore.ts": "runs through the state binding (zustand aliased to src/state/zustand.ts); reaches no sync hot module; its globalThis and window reads are answered by the window seam (src/host/window.ts) where installed",
     "stores/useConfigStore.ts": "runs through the state binding (zustand aliased to src/state/zustand.ts); its reach of the sync hot modules is allowed through hot-allowances.json and proven idle by tools/hot-idle/proofs/live.prove.ts",
     "sync/session-ui-store.ts": "runs through the state binding (zustand aliased to src/state/zustand.ts); its reach of the sync hot modules is allowed through hot-allowances.json and proven idle by tools/hot-idle/proofs/live.prove.ts",
     "stores/useGlobalSessionsStore.ts": "runs through the state binding (zustand aliased to src/state/zustand.ts); its reach of the sync hot modules is allowed through hot-allowances.json and proven idle by tools/hot-idle/proofs/live.prove.ts",

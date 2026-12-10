@@ -293,23 +293,6 @@
       "proof": "tools/hot-idle/proofs/live.prove.ts"
     },
     {
-      "from": "src/state/settings-bridge.ts",
-      "hot": "sync/optimistic.ts",
-      "chain": [
-        "lib/persistence.ts",
-        "lib/settings/registry.ts",
-        "stores/messageQueueStore.ts",
-        "stores/messageQueueServer.ts",
-        "lib/messages/contextParts.ts",
-        "lib/leadReturn.ts",
-        "components/chat/lib/runningStep.ts",
-        "components/chat/lib/timelineRoles.ts",
-        "sync/optimistic.ts"
-      ],
-      "reason": "reads settings on start and when the native settings or project signals change (control stream ready frames), through packages/ui's persistence; never per event",
-      "proof": "tools/hot-idle/proofs/live.prove.ts"
-    },
-    {
       "via": "stores/useConfigStore.ts",
       "hot": "sync/optimistic.ts",
       "chain": [
@@ -355,6 +338,23 @@
         "sync/optimistic.ts"
       ],
       "reason": "projects store: written from settings reads (src/state/settings-bridge.ts) and user project actions, never per streamed event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "via": "lib/persistence.ts",
+      "hot": "sync/optimistic.ts",
+      "chain": [
+        "lib/persistence.ts",
+        "lib/settings/registry.ts",
+        "stores/messageQueueStore.ts",
+        "stores/messageQueueServer.ts",
+        "lib/messages/contextParts.ts",
+        "lib/leadReturn.ts",
+        "components/chat/lib/runningStep.ts",
+        "components/chat/lib/timelineRoles.ts",
+        "sync/optimistic.ts"
+      ],
+      "reason": "packages/ui's settings read and write: runs on start, on settings changes and on user edits, never per streamed event; its chain to sync/optimistic.ts goes through the settings registry's message-queue defaults",
       "proof": "tools/hot-idle/proofs/live.prove.ts"
     }
   ]
