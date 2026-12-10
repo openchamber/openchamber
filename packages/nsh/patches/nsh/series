@@ -1,3 +1,4 @@
 0001-input-decorations.patch
 0002-paired-websocket.patch
 macos-oversized-text-rgba8.patch
+0003-load-error-fails-file.patch

@@ -1,0 +1,44 @@
+diff --git a/crates/nsh-testing/src/run.rs b/crates/nsh-testing/src/run.rs
+index ea2dc7b..0cd3708 100644
+--- a/crates/nsh-testing/src/run.rs
++++ b/crates/nsh-testing/src/run.rs
+@@ -357,8 +357,14 @@ fn drive(
+     .map_err(|e| format!("the test file's engine did not start: {e}"))?;
+     images.lock().unwrap().start(vm.control());
+     let mut out = Vec::new();
++    // Until the suite starts, the file is still loading: an exception then
++    // (its module graph evaluates asynchronously when any module awaits at
++    // its top level, so a throw arrives as `Uncaught`, not `Load`) means
++    // `run()` is never called and `Done` never comes.
++    let mut started = false;
+     loop {
+         match results.recv() {
++            Ok(Event::Started) => started = true,
+             Ok(Event::Result(mut result)) => {
+                 if let (Some(failure), Some(map)) = (&mut result.failure, source_map) {
+                     failure.stack = failure
+@@ -372,6 +378,7 @@ fn drive(
+             Ok(Event::Done) => return Ok(out),
+             Ok(Event::Error(error)) => match error.kind {
+                 AppErrorKind::Load | AppErrorKind::Stopped => return Err(error.to_string()),
++                AppErrorKind::Uncaught if !started => return Err(error.to_string()),
+                 _ => log::error!(target: "js", "{error}"),
+             },
+             Err(_) => return Err("the test file's engine stopped".into()),
+@@ -621,6 +628,8 @@ fn set_files(sets: &[Registry]) -> Vec<(String, PathBuf)> {
+ 
+ /// What the test file's VM reports.
+ enum Event {
++    /// The test file loaded and its suite began to run.
++    Started,
+     /// A test ended.
+     Result(TestResult),
+     /// Every test ended.
+@@ -1219,6 +1228,7 @@ pub(crate) async fn run_tests() {
+     let Ok(session) = Session::current() else {
+         return;
+     };
++    let _ = session.events.send(Event::Started);
+     let suite = crate::module::take_suite();
+     let run = Run {
+         only: suite.has_only(),
