@@ -1,0 +1,406 @@
+{
+  "source": "react",
+  "unit": "decline-page-button",
+  "scheme": "dark",
+  "scale": 2,
+  "root": {
+    "width": 352,
+    "height": 196,
+    "background": "#120f0eff",
+    "color": "#ebe7dcff"
+  },
+  "nodes": [
+    {
+      "testID": "decline-page-button-base-frame",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 16,
+        "width": 320,
+        "height": 32
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "decline-page-button-base",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 16,
+        "width": 70.875,
+        "height": 32
+      },
+      "background": "#0e0c0bff",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": "Decline",
+      "textBounds": {
+        "x": 28,
+        "y": 23,
+        "width": 46.875,
+        "height": 18
+      },
+      "font": {
+        "size": 13.5,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 7
+        }
+      ],
+      "states": {
+        "hover": {
+          "background": "#1c1a19ff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#272524ff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "decline-page-button-disabled-frame",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 60,
+        "width": 320,
+        "height": 32
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "decline-page-button-disabled",
+      "effectiveOpacity": 0.5,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 60,
+        "width": 70.875,
+        "height": 32
+      },
+      "background": "#0e0c0bff",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 0.5,
+      "radius": 7,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": "Decline",
+      "textBounds": {
+        "x": 28,
+        "y": 67,
+        "width": 46.875,
+        "height": 18
+      },
+      "font": {
+        "size": 13.5,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 7
+        }
+      ],
+      "states": {
+        "hover": {
+          "background": "#1c1a19ff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 0.5
+        },
+        "active": {
+          "background": "#272524ff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 0.5
+        }
+      }
+    },
+    {
+      "testID": "decline-page-button-narrow-frame",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 104,
+        "width": 160,
+        "height": 32
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "decline-page-button-narrow",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 104,
+        "width": 70.875,
+        "height": 32
+      },
+      "background": "#0e0c0bff",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": "Decline",
+      "textBounds": {
+        "x": 28,
+        "y": 111,
+        "width": 46.875,
+        "height": 18
+      },
+      "font": {
+        "size": 13.5,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 7
+        }
+      ],
+      "states": {
+        "hover": {
+          "background": "#1c1a19ff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#272524ff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "decline-page-button-rtl-frame",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 148,
+        "width": 320,
+        "height": 32
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "decline-page-button-rtl",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 265.125,
+        "y": 148,
+        "width": 70.875,
+        "height": 32
+      },
+      "background": "#0e0c0bff",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": "Decline",
+      "textBounds": {
+        "x": 277.125,
+        "y": 155,
+        "width": 46.875,
+        "height": 18
+      },
+      "font": {
+        "size": 13.5,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 7
+        }
+      ],
+      "states": {
+        "hover": {
+          "background": "#1c1a19ff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#272524ff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    }
+  ]
+}
