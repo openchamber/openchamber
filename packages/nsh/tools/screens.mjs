@@ -43,8 +43,21 @@ const collect = (screen, scheme) => {
 
 const escape = (text) => text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
-const crop = (screen, scheme, side, [x, y, width, height], zoom) =>
-  `<div class="crop" style="width:${width * zoom}px;height:${height * zoom}px;background-image:url('${screen}/${side}.${scheme}.png');background-size:${WINDOW.width * zoom}px ${WINDOW.height * zoom}px;background-position:-${x * zoom}px -${y * zoom}px"></div>`;
+const crop = (screen, scheme, side, [x, y, width, height], zoom, size = WINDOW) =>
+  `<div class="crop" style="width:${width * zoom}px;height:${height * zoom}px;background-image:url('${screen}/${side}.${scheme}.png');background-size:${size.width * zoom}px ${size.height * zoom}px;background-position:-${x * zoom}px -${y * zoom}px"></div>`;
+
+const unitSizes = (unit, scheme) => {
+  const react = JSON.parse(readFileSync(path.join(root, "units", unit, `react.${scheme}.layout.json`), "utf8")).root;
+  const gtk = JSON.parse(readFileSync(path.join(root, "units", unit, `gtk.${scheme}.layout.json`), "utf8")).viewport;
+  return { react, gtk };
+};
+
+const cropPair = (c) => {
+  const zoom = c.zoom ?? 2;
+  if (!c.unit) return `<div class="crop-pair"><span>${c.screen}, ${c.scheme}</span>${crop(c.screen, c.scheme, "react", c.rect, zoom)}${crop(c.screen, c.scheme, "macos", c.rect, zoom)}</div>`;
+  const sizes = unitSizes(c.unit, c.scheme);
+  return `<div class="crop-pair"><span>${c.unit}, ${c.scheme} (React, NSH on GTK)</span>${crop(c.unit, c.scheme, "react", c.rect, zoom, sizes.react)}${crop(c.unit, c.scheme, "linux", c.rect, zoom, sizes.gtk)}</div>`;
+};
 
 const page = () => {
   const differences = JSON.parse(readFileSync(path.join(root, "units", "screens.differences.json"), "utf8"));
@@ -67,11 +80,7 @@ const page = () => {
   <p>${escape(item.what)}</p>
   <p class="cause"><b>Cause:</b> ${escape(item.cause)}</p>
   ${item.remove ? `<p class="cause"><b>What removes it:</b> ${escape(item.remove)}</p>` : ""}
-  <div class="crops">${item.crops
-    .map(
-      (c) => `<div class="crop-pair"><span>${c.screen}, ${c.scheme}</span>${crop(c.screen, c.scheme, "react", c.rect, c.zoom ?? 2)}${crop(c.screen, c.scheme, "macos", c.rect, c.zoom ?? 2)}</div>`,
-    )
-    .join("")}</div>
+  <div class="crops">${item.crops.map(cropPair).join("")}</div>
 </article>`,
   );
   const html = `<!doctype html>

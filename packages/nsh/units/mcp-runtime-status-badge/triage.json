@@ -1,0 +1,8 @@
+[
+  {
+    "match": ": (w|x) [+-][\\d.]+ px$",
+    "class": "C",
+    "reason": "The bullet U+25CF is not in Noto Sans, the primary font on both sides. Pango draws it in DejaVu Sans (10.47 px advance at 12 px, gtk.*.layout.json textLines); Chromium takes another fallback, so every badge is about 3.2 px wider in NSH and the rows and pills after it move or widen by as much. The unit renders the same text with the same font stack as React; the Linux-only font family that used to hide this was removed.",
+    "evidence": "units/screens.html, MCP status bullet crops"
+  }
+]

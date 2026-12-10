@@ -457,6 +457,13 @@ text &quot;Let agents ask you for an API key, toke…&quot; [ToolRow OpenChamber
   <p class="cause"><b>What removes it:</b> Nothing; it is outside the app's content.</p>
   <div class="crops"><div class="crop-pair"><span>chat, dark</span><div class="crop" style="width:240px;height:160px;background-image:url('chat/react.dark.png');background-size:5760px 3600px;background-position:-0px -3440px"></div><div class="crop" style="width:240px;height:160px;background-image:url('chat/macos.dark.png');background-size:5760px 3600px;background-position:-0px -3440px"></div></div></div>
 </article>
+<article class="difference">
+  <h3>MCP status bullet: a wider fallback glyph on Linux</h3>
+  <p>The status dot of each MCP badge is about 3.2 pt wider in NSH on Linux, so each badge, compact or pill, is that much wider than React's. Its color and its place before the label match.</p>
+  <p class="cause"><b>Cause:</b> U+25CF is not in Noto Sans, the primary font of both sides on the Linux comparison machine. Pango draws it from DejaVu Sans (10.47 pt advance at 12 pt); Chromium takes another fallback. The unit used to pick Liberation Sans on Linux only to pass the comparison; that per-platform font is gone (lint openchamber/nsh-platform-font).</p>
+  <p class="cause"><b>What removes it:</b> Nothing in the unit: which fallback font a platform picks is the platform's. A bullet drawn as a shape (a 6 pt circle view) instead of a glyph would look the same everywhere, which would be a product choice for React and NSH together.</p>
+  <div class="crops"><div class="crop-pair"><span>mcp-runtime-status-badge, light (React, NSH on GTK)</span><div class="crop" style="width:280px;height:360px;background-image:url('mcp-runtime-status-badge/react.light.png');background-size:310.125px 856px;background-position:-16px -16px"></div><div class="crop" style="width:280px;height:360px;background-image:url('mcp-runtime-status-badge/linux.light.png');background-size:2560px 1600px;background-position:-16px -16px"></div></div><div class="crop-pair"><span>mcp-runtime-status-badge, dark (React, NSH on GTK)</span><div class="crop" style="width:280px;height:360px;background-image:url('mcp-runtime-status-badge/react.dark.png');background-size:310.125px 856px;background-position:-16px -424px"></div><div class="crop" style="width:280px;height:360px;background-image:url('mcp-runtime-status-badge/linux.dark.png');background-size:2560px 1600px;background-position:-16px -424px"></div></div></div>
+</article>
 <script>
   for (const button of document.querySelectorAll("[data-set]")) {
     button.addEventListener("click", () => {

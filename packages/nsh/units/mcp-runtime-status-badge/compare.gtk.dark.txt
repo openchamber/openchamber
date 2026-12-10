@@ -1,1 +1,29 @@
-0 hints; matched 24 of 24 controls and 10 of 10 texts
+#compact-connected-row: w +3.94 px
+#compact-connected: w +3.94 px
+text "● Connected": w +3.21 px
+#compact-failed-row: w +3.31 px
+#compact-failed: w +3.31 px
+text "● Failed": w +3.2 px
+#compact-needs-auth-row: w +3.81 px
+#compact-needs-auth: w +3.81 px
+text "● Needs auth": w +3.2 px
+#compact-blocked-row: w +3.94 px
+#compact-blocked: w +3.94 px
+#compact-unknown-row: w +4.09 px
+#compact-unknown: w +4.09 px
+text "● unknown": w +3.21 px
+#pill-connected-row: w +3.94 px
+#pill-connected: w +3.94 px
+text "● Connected": w +3.21 px
+#pill-failed-row: w +3.31 px
+#pill-failed: w +3.31 px
+text "● Failed": w +3.2 px
+#pill-needs-auth-row: w +3.81 px
+#pill-needs-auth: w +3.81 px
+text "● Needs auth": w +3.2 px
+#pill-blocked-row: w +3.94 px
+#pill-blocked: w +3.94 px
+#pill-unknown-row: w +4.09 px
+#pill-unknown: w +4.09 px
+text "● unknown": w +3.21 px
+28 hints; matched 24 of 24 controls and 10 of 10 texts

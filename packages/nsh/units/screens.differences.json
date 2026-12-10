@@ -68,6 +68,16 @@
       "crops": [
         { "screen": "chat", "scheme": "dark", "rect": [0, 860, 60, 40], "zoom": 4 }
       ]
+    },
+    {
+      "title": "MCP status bullet: a wider fallback glyph on Linux",
+      "what": "The status dot of each MCP badge is about 3.2 pt wider in NSH on Linux, so each badge, compact or pill, is that much wider than React's. Its color and its place before the label match.",
+      "cause": "U+25CF is not in Noto Sans, the primary font of both sides on the Linux comparison machine. Pango draws it from DejaVu Sans (10.47 pt advance at 12 pt); Chromium takes another fallback. The unit used to pick Liberation Sans on Linux only to pass the comparison; that per-platform font is gone (lint openchamber/nsh-platform-font).",
+      "remove": "Nothing in the unit: which fallback font a platform picks is the platform's. A bullet drawn as a shape (a 6 pt circle view) instead of a glyph would look the same everywhere, which would be a product choice for React and NSH together.",
+      "crops": [
+        { "unit": "mcp-runtime-status-badge", "scheme": "light", "rect": [8, 8, 140, 180], "zoom": 2 },
+        { "unit": "mcp-runtime-status-badge", "scheme": "dark", "rect": [8, 212, 140, 180], "zoom": 2 }
+      ]
     }
   ]
 }

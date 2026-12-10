@@ -119,7 +119,7 @@ A UI unit can land when its behavior tests pass, its NSH tree matches React stru
 
 - **A — Defect.** Wrong element, side, token or state, or shifted or clipped content: fix before landing and rerun the affected proof.
 - **B — Sub-visible engine difference.** At most 1 px of geometry, glyph advance or baseline rounding, a few alpha levels per channel, or a font fallback with matching metrics: accept and record the measured delta.
-- **C — Visible engine difference.** Text rendering, scrollbar appearance or another visible difference that is not a defect of the unit: accept and add React and NSH crops to `units/screens.html` for bulk review.
+- **C — Visible engine difference.** Text rendering, scrollbar appearance or another visible difference that is not a defect of the unit: accept and add React and NSH crops to `units/screens.html` for bulk review. A unit's item in `units/screens.differences.json` names `unit` instead of `screen` in its crops, with the rectangle in fixture points; `node tools/screens.mjs --page` crops `units/<unit>/react.<scheme>.png` beside the GTK window shot `linux.<scheme>.png`.
 
 Keep the comparer and its thresholds unchanged. Once behavior and structure pass, only a remaining class A hint blocks landing. During seam review, check that the evidence accounts for every hint and each class C item appears on the pairs page.
 
