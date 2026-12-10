@@ -5,6 +5,7 @@ import { ButtonFixture } from "./fixtures/button";
 import { CardFixture } from "./fixtures/card";
 import { CheckboxFixture } from "./fixtures/checkbox";
 import { CollapsibleFixture } from "./fixtures/collapsible";
+import { ColumnResizeHandleFixture } from "./fixtures/column-resize-handle";
 import { CommandFixture } from "./fixtures/command";
 import { ContentStateFixture } from "./fixtures/content-state";
 import { ContextMenuFixture } from "./fixtures/context-menu";
@@ -28,6 +29,7 @@ const fixtures = new Map([
   ["chat", ChatFixture],
   ["checkbox", CheckboxFixture],
   ["collapsible", CollapsibleFixture],
+  ["column-resize-handle", ColumnResizeHandleFixture],
   ["command", CommandFixture],
   ["content-state", ContentStateFixture],
   ["context-menu", ContextMenuFixture],

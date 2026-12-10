@@ -3,6 +3,7 @@ import { ButtonFixture } from "./button";
 import { CardFixture } from "./card";
 import { CheckboxFixture } from "./checkbox";
 import { CollapsibleFixture } from "./collapsible";
+import { ColumnResizeHandleFixture } from "./column-resize-handle";
 import { CommandFixture } from "./command";
 import { ContentStateFixture } from "./content-state";
 import { ContextMenuFixture } from "./context-menu";
@@ -23,6 +24,7 @@ export const fixtures = new Map([
   ["card", CardFixture],
   ["checkbox", CheckboxFixture],
   ["collapsible", CollapsibleFixture],
+  ["column-resize-handle", ColumnResizeHandleFixture],
   ["command", CommandFixture],
   ["content-state", ContentStateFixture],
   ["context-menu", ContextMenuFixture],
