@@ -4,6 +4,7 @@ import { ButtonFixture } from "./fixtures/button";
 import { PauseClockFixture } from "./fixtures/pause-clock";
 import { RadioFixture } from "./fixtures/radio";
 import { RowTooltipFixture } from "./fixtures/row-tooltip";
+import { SelectFixture } from "./fixtures/select";
 import { SkeletonFixture } from "./fixtures/skeleton";
 import { SpinnerFixture } from "./fixtures/spinner";
 import { SwitchFixture } from "./fixtures/switch";
@@ -17,6 +18,7 @@ const fixtures = new Map([
   ["pause-clock", PauseClockFixture],
   ["radio", RadioFixture],
   ["row-tooltip", RowTooltipFixture],
+  ["select", SelectFixture],
   ["skeleton", SkeletonFixture],
   ["spinner", SpinnerFixture],
   ["switch", SwitchFixture],

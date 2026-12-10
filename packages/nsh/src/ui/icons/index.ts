@@ -15,6 +15,7 @@ import icon_calendar_schedule from "./calendar-schedule.svg";
 import icon_chat_4 from "./chat-4.svg";
 import icon_chat_ai_3 from "./chat-ai-3.svg";
 import icon_chat_history from "./chat-history.svg";
+import icon_check from "./check.svg";
 import icon_close from "./close.svg";
 import icon_cloud from "./cloud.svg";
 import icon_command from "./command.svg";
@@ -45,6 +46,7 @@ import icon_pie_chart from "./pie-chart.svg";
 import icon_play from "./play.svg";
 import icon_plug from "./plug.svg";
 import icon_puzzle from "./puzzle.svg";
+import icon_refresh from "./refresh.svg";
 import icon_route from "./route.svg";
 import icon_scan_2 from "./scan-2.svg";
 import icon_search from "./search.svg";
@@ -75,6 +77,7 @@ export const icons = {
   "chat-4": icon_chat_4,
   "chat-ai-3": icon_chat_ai_3,
   "chat-history": icon_chat_history,
+  "check": icon_check,
   "close": icon_close,
   "cloud": icon_cloud,
   "command": icon_command,
@@ -105,6 +108,7 @@ export const icons = {
   "play": icon_play,
   "plug": icon_plug,
   "puzzle": icon_puzzle,
+  "refresh": icon_refresh,
   "route": icon_route,
   "scan-2": icon_scan_2,
   "search": icon_search,
