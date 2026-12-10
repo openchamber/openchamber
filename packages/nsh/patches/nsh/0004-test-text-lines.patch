@@ -1,0 +1,179 @@
+diff --git a/crates/nsh-dev/src/protocol.rs b/crates/nsh-dev/src/protocol.rs
+index 919a9a1..838f2a7 100644
+--- a/crates/nsh-dev/src/protocol.rs
++++ b/crates/nsh-dev/src/protocol.rs
+@@ -979,6 +979,15 @@ pub enum SceneQuery {
+         /// After the last character.
+         end: u32,
+     },
++    /// The lines of text view `id` as the platform laid them out, in the
++    /// window's content as [`SceneQuery::Bounds`]: each line's box, its
++    /// baseline and its characters, and the runs on it, each with the font
++    /// that draws it and that font's ascent and descent. `null` where the
++    /// platform cannot say.
++    TextLines {
++        /// The text view.
++        id: u32,
++    },
+     /// The viewport's size in points.
+     Viewport,
+     /// The text view showing span `id` (a nested text that takes presses)
+diff --git a/crates/nsh-platform-linux/src/agent.rs b/crates/nsh-platform-linux/src/agent.rs
+index 42f35ca..2e1e437 100644
+--- a/crates/nsh-platform-linux/src/agent.rs
++++ b/crates/nsh-platform-linux/src/agent.rs
+@@ -189,6 +189,18 @@ impl Native for LinuxNative {
+         .flatten()
+     }
+ 
++    fn text_lines(&self, text: NodeId) -> Option<Vec<nsh_testing::agent::NativeTextLine>> {
++        self.on_main(move |surface| {
++            let view = surface.mounter.borrow().views.get(&text)?.clone();
++            if !view.is_drawable() {
++                return None;
++            }
++            let r = view.compute_bounds(&crate::window::root_of(surface, &view))?;
++            crate::text::lines(&view.state(), r.x(), r.y())
++        })
++        .flatten()
++    }
++
+     fn viewport(&self) -> Size<Points> {
+         // The target window's content.
+         let target = self.target.load(Ordering::Relaxed);
+diff --git a/crates/nsh-platform-linux/src/text.rs b/crates/nsh-platform-linux/src/text.rs
+index 81efead..3902bbd 100644
+--- a/crates/nsh-platform-linux/src/text.rs
++++ b/crates/nsh-platform-linux/src/text.rs
+@@ -2611,6 +2611,46 @@ pub(crate) fn range_rect(state: &ViewState, start: u32, end: u32) -> Option<(f32
+     })
+ }
+ 
++/// The lines of a text view's layout for `nsh_testing`'s layout queries,
++/// moved by the view's origin `(ox, oy)` in its window.
++#[cfg(feature = "dev")]
++pub(crate) fn lines(state: &ViewState, ox: f32, oy: f32) -> Option<Vec<nsh_testing::agent::NativeTextLine>> {
++    let drawn = state.text.as_ref()?;
++    let layout = drawn.layout.downcast::<LinuxLayout>()?;
++    let (cx, cy) = (ox + drawn.content.origin.x.0, oy + drawn.content.origin.y.0);
++    Some(
++        layout
++            .lines
++            .iter()
++            .map(|line| nsh_testing::agent::NativeTextLine {
++                start: line.info.start,
++                end: line.info.end,
++                x: cx + line.info.x.0,
++                y: cy + line.info.y.0,
++                width: line.info.width.0,
++                height: line.info.height.0,
++                baseline: cy + line.baseline,
++                runs: layout
++                    .runs
++                    .get(line.runs.clone())
++                    .unwrap_or_default()
++                    .iter()
++                    .map(|run| nsh_testing::agent::NativeTextRun {
++                        x: cx + run.x,
++                        end: cx + run.end,
++                        baseline: cy + run.baseline,
++                        font: run.font.desc.to_string(),
++                        ascent: run.font.extents.0,
++                        descent: run.font.extents.1,
++                        rtl: run.rtl,
++                        ellipsis: run.ellipsis,
++                    })
++                    .collect(),
++            })
++            .collect(),
++    )
++}
++
+ /// The UTF-16 offset of the character at `(x, y)` (view coordinates), for
+ /// presses on nested text links.
+ pub(crate) fn char_at(state: &ViewState, x: f32, y: f32) -> Option<u32> {
+diff --git a/crates/nsh-testing/src/agent.rs b/crates/nsh-testing/src/agent.rs
+index ed27db4..0f431af 100644
+--- a/crates/nsh-testing/src/agent.rs
++++ b/crates/nsh-testing/src/agent.rs
+@@ -1235,6 +1235,7 @@ pub fn answer(model: &Model, step: &TestStep) -> Option<Result<serde_json::Value
+             SceneQuery::OpenedUrls => Ok(Value::from(model.opened_urls())),
+             SceneQuery::Bounds { .. }
+             | SceneQuery::TextBounds { .. }
++            | SceneQuery::TextLines { .. }
+             | SceneQuery::Viewport
+             | SceneQuery::InputText { .. }
+             | SceneQuery::Animating
+@@ -1244,6 +1245,49 @@ pub fn answer(model: &Model, step: &TestStep) -> Option<Result<serde_json::Value
+     })
+ }
+ 
++/// One laid-out line of a text view ([`Native::text_lines`]), in points.
++#[derive(Debug, Clone, PartialEq, serde::Serialize)]
++pub struct NativeTextLine {
++    /// Its first character (UTF-16 units).
++    pub start: u32,
++    /// After its last character.
++    pub end: u32,
++    /// Its box: left, top, width (typographic) and height.
++    pub x: f32,
++    /// Top edge.
++    pub y: f32,
++    /// Typographic width.
++    pub width: f32,
++    /// Height (with the line height's leading).
++    pub height: f32,
++    /// Where its glyphs sit.
++    pub baseline: f32,
++    /// Its glyph runs, left to right.
++    pub runs: Vec<NativeTextRun>,
++}
++
++/// A glyph run of a [`NativeTextLine`], in one font.
++#[derive(Debug, Clone, PartialEq, serde::Serialize)]
++pub struct NativeTextRun {
++    /// Its left and right pen positions.
++    pub x: f32,
++    /// After its last glyph.
++    pub end: f32,
++    /// Its baseline.
++    pub baseline: f32,
++    /// The font that draws it, as the platform describes it (family,
++    /// style, size; the file where the platform knows it).
++    pub font: String,
++    /// The font's ascent above the baseline.
++    pub ascent: f32,
++    /// The font's descent below it.
++    pub descent: f32,
++    /// Set right to left.
++    pub rtl: bool,
++    /// An ellipsis standing for cut-off text.
++    pub ellipsis: bool,
++}
++
+ /// A host's model asked about through the host ([`SceneQuery`]): the web's
+ /// agent, which runs in `nsh`, sees the page's app so.
+ pub struct RemoteScene {
+@@ -1545,6 +1589,14 @@ pub trait Native: Send + Sync {
+         let _ = (text, start, end);
+         None
+     }
++    /// The lines of text view `text` as laid out, in the window's content
++    /// as [`Native::bounds`] (`None`: not on screen, or the platform cannot
++    /// say): what a layout dump needs to place a text as a browser reports
++    /// it, from its baseline and its font's ascent and descent.
++    fn text_lines(&self, text: NodeId) -> Option<Vec<NativeTextLine>> {
++        let _ = text;
++        None
++    }
+     /// The size of the window's content, in points.
+     fn viewport(&self) -> Size<Points>;
+     /// A press (a click, a tap) at `at`.
+@@ -2390,6 +2442,7 @@ impl Agent {
+                     [b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0]
+                 })))
+             }
++            SceneQuery::TextLines { id } => json(to_value(self.native.text_lines(id))),
+             SceneQuery::Viewport => {
+                 let v = self.native.viewport();
+                 json(to_value([v.width.0, v.height.0]))

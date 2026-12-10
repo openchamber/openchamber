@@ -51,10 +51,12 @@ export const normalizeTree = (tree) => {
     const painted = style(node)
     if (Object.keys(painted).length) converted.style = painted
     // The React unit dump keeps a node's text and its extent on the node; the NSH one in a text view.
-    if (node.textBounds && node.text) {
+    if (node.textBounds && node.text && node.text.text === undefined) {
       converted.text = { content: node.text, box: box(node.textBounds ?? node.bounds), color: node.color, font: { ...node.font, family: firstFamily(node.font?.family) } }
     } else if (node.text?.text) {
+      // A dump that measures the glyphs (the GTK dump) gives their extent beside the text view's box.
       converted.text = { content: node.text.text, color: node.text.color, font: { size: node.text.fontSize, weight: node.text.fontWeight, lineHeight: node.text.lineHeight } }
+      if (node.textBounds) converted.text.box = box(node.textBounds)
     }
     return converted
   }
@@ -81,6 +83,16 @@ const facets = (tree, absolute, widthPx, skip) => {
   const root = rootOf(tree)
   const [ox, oy] = absolute ? [0, 0] : (tree.crop?.bounds ?? root?.bounds ?? [0, 0])
   const owners = new Map((tree.owners ?? []).map((owner) => [owner.id, owner]))
+  const byId = new Map(tree.nodes.map((node) => [node.id, node]))
+  // The nearest node with a test id that holds a text (itself in the React unit dump): the text's identity
+  // beside its content, so a text repeated in several places pairs with the one in the same place.
+  const holder = (node) => {
+    for (let at = node, depth = 0; at && depth < 1000; at = byId.get(at.parent), depth += 1) {
+      if (at === root || at.testID === "fixture") return null
+      if (at.testID) return at.testID
+    }
+    return null
+  }
   const shift = ([x, y, width, height]) => [round(x - ox), round(y - oy), width, height]
   const controls = []
   const texts = []
@@ -99,21 +111,46 @@ const facets = (tree, absolute, widthPx, skip) => {
       controls.push({ node, widthPx, key, bounds: shift(node.bounds), label: `${node.testID ? `#${node.testID}` : `${role} "${short(node.name)}"`}${where}` })
     }
     const content = node.text?.content?.replace(/\s+/g, " ").trim()
-    if (content) texts.push({ node, key: `text:${content}`, bounds: shift(node.text.box ?? node.bounds), label: `text "${short(content)}"${where}` })
+    if (content) texts.push({ node, key: `text:${content}`, holder: holder(node), bounds: shift(node.text.box ?? node.bounds), label: `text "${short(content)}"${where}` })
   }
   return { controls, texts }
 }
 
-/** Pairs facets with equal keys in tree order; the rest stay unmatched. */
+/**
+ * Pairs facets with equal keys in tree order; the rest stay unmatched. Items
+ * with a holder (texts) pair first with the item of the same key under the
+ * same holder, then by key alone: two trees create repeated texts ("Line 1"
+ * in every scroll section) in different orders, and only where they are
+ * tells which is which.
+ */
 const pair = (left, right) => {
+  const pairs = []
+  const taken = new Set()
+  const matched = new Set()
+  const byHolder = new Map()
+  for (const item of right) {
+    if (!item.holder) continue
+    const key = `${item.holder}\u0000${item.key}`
+    if (!byHolder.has(key)) byHolder.set(key, [])
+    byHolder.get(key).push(item)
+  }
+  for (const item of left) {
+    if (!item.holder) continue
+    const match = byHolder.get(`${item.holder}\u0000${item.key}`)?.shift()
+    if (!match) continue
+    pairs.push([item, match])
+    matched.add(item)
+    taken.add(match)
+  }
   const queues = new Map()
   for (const item of right) {
+    if (taken.has(item)) continue
     if (!queues.has(item.key)) queues.set(item.key, [])
     queues.get(item.key).push(item)
   }
-  const pairs = []
   const missing = []
   for (const item of left) {
+    if (matched.has(item)) continue
     const match = queues.get(item.key)?.shift()
     if (match) pairs.push([item, match])
     else missing.push(item)
@@ -131,6 +168,25 @@ const tokenNames = (tokens) => {
 }
 
 /**
+ * A color as the reference reads it: painted on a canvas, which keeps it
+ * premultiplied in 8 bits, and read back. A translucent color loses
+ * precision on the way (`#f7f6f44d` reads `#f8f5f54d`), so a value is
+ * compared as the canvas would store it; an opaque one is unchanged.
+ */
+export const asCanvasStores = (hex) => {
+  const match = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(hex ?? "")
+  if (!match) return hex?.toLowerCase() ?? null
+  const alpha = match[2] === undefined ? 255 : Number.parseInt(match[2], 16)
+  if (alpha === 255) return `#${match[1].toLowerCase()}ff`
+  if (alpha === 0) return "#00000000"
+  const channel = (index) => {
+    const premultiplied = Math.round((Number.parseInt(match[1].slice(index * 2, index * 2 + 2), 16) * alpha) / 255)
+    return Math.min(255, Math.round((premultiplied * 255) / alpha)).toString(16).padStart(2, "0")
+  }
+  return `#${channel(0)}${channel(1)}${channel(2)}${alpha.toString(16).padStart(2, "0")}`
+}
+
+/**
  * A color hint, or null when the NSH color is right: by token when the NSH
  * side names its token, else by value against the reference's.
  */
@@ -144,7 +200,7 @@ const colorHint = (what, reference, referenceTokens, nsh, nshTokens) => {
   }
   if (!nsh) return `no ${what}; reference has ${reference}${expected.length ? ` (${tokenNames(expected)})` : ""}`
   if (!reference) return `${what} ${nsh}; reference has none`
-  if (nsh.toLowerCase() === reference.toLowerCase()) return null
+  if (asCanvasStores(nsh) === asCanvasStores(reference)) return null
   return expected.length ? `${what} ${nsh} not from token ${tokenNames(expected)}, ${reference}` : `${what} ${nsh} instead of ${reference}`
 }
 
@@ -243,10 +299,11 @@ export const compareTrees = (referenceTree, nshTree, { absolute = false, widthPx
   const texts = pair(left.texts, right.texts)
   const hints = []
   const at = (item) => item.bounds
-  for (const [a, b] of controls.pairs) for (const hint of compareControl(a, b, unreported)) hints.push({ kind: "control", at: at(a), label: a.label, hint })
-  for (const [a, b] of texts.pairs) for (const hint of compareText(a, b)) hints.push({ kind: "text", at: at(a), label: a.label, hint })
-  for (const item of [...controls.missing, ...texts.missing]) hints.push({ kind: "missing", at: at(item), label: item.label, hint: `missing in NSH (reference at ${at(item).slice(0, 2).join(",")}, ${at(item)[2]}×${at(item)[3]})` })
-  for (const item of [...controls.extra, ...texts.extra]) hints.push({ kind: "extra", at: at(item), label: item.label, hint: `not in the reference (NSH at ${at(item).slice(0, 2).join(",")})` })
+  // `reference` and `nsh` are the two boxes a hint compares (a text's extent for a text), for triage.mjs.
+  for (const [a, b] of controls.pairs) for (const hint of compareControl(a, b, unreported)) hints.push({ kind: "control", at: at(a), label: a.label, hint, reference: a.bounds, nsh: b.bounds })
+  for (const [a, b] of texts.pairs) for (const hint of compareText(a, b)) hints.push({ kind: "text", at: at(a), label: a.label, hint, reference: a.bounds, nsh: b.bounds })
+  for (const item of [...controls.missing, ...texts.missing]) hints.push({ kind: "missing", at: at(item), label: item.label, hint: `missing in NSH (reference at ${at(item).slice(0, 2).join(",")}, ${at(item)[2]}×${at(item)[3]})`, reference: item.bounds, nsh: null })
+  for (const item of [...controls.extra, ...texts.extra]) hints.push({ kind: "extra", at: at(item), label: item.label, hint: `not in the reference (NSH at ${at(item).slice(0, 2).join(",")})`, reference: null, nsh: item.bounds })
   hints.sort((a, b) => a.at[1] - b.at[1] || a.at[0] - b.at[0])
   return {
     matched: { controls: controls.pairs.length, texts: texts.pairs.length },

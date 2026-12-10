@@ -59,6 +59,12 @@ export default defineConfig({
     "openchamber/no-wire-client-imports": "error",
   },
   overrides: [{
+    files: ["packages/nsh/src/**/*.tsx", "packages/nsh/src/**/*.ts"],
+    rules: {
+      "openchamber/nsh-platform-font": "error",
+      "openchamber/nsh-scrollbar-thumb-id": "error",
+    },
+  }, {
     files: ["packages/web/server/**/*.ts", "packages/web/bin/**/*.ts"],
     rules: {
       "anti-slop/no-runtime-typeof": ["error", { allowInTypeGuards: true, allowInParsers: ["(?:^|/)packages/web/server/lib/shared/[^/]+\\.ts$"] }],

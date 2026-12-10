@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const RULES = ['gatekeeper-standard-library', 'host-seam-imports', 'no-app-imports-in-opencode', 'no-module-mocks-in-tests', 'no-real-waits-in-tests', 'no-source-text-in-tests', 'no-comments', 'no-cross-runtime-imports', 'no-effects-in-components', 'no-raw-fetch', 'no-timers', 'no-wire-client-imports', 'no-valueof-type-escape', 'origin-check-awaited'];
+const RULES = ['gatekeeper-standard-library', 'host-seam-imports', 'nsh-platform-font', 'nsh-scrollbar-thumb-id', 'no-app-imports-in-opencode', 'no-module-mocks-in-tests', 'no-real-waits-in-tests', 'no-source-text-in-tests', 'no-comments', 'no-cross-runtime-imports', 'no-effects-in-components', 'no-raw-fetch', 'no-timers', 'no-wire-client-imports', 'no-valueof-type-escape', 'origin-check-awaited'];
 
 const FILES = {
   'packages/web/server/lib/type-escape.ts': [
@@ -207,6 +207,15 @@ const FILES = {
   ],
   'packages/web/server/lib/opencode/feature.test.js': ["import { expandSnippets } from '../snippets/snippets.js';", 'export const used = expandSnippets;'],
   'packages/web/server/lib/settings/frame.js': ["import { registerSettingsUtilityRoutes } from '../server-frame/core-routes.js';", 'export const used = registerSettingsUtilityRoutes;'],
+  'packages/nsh/src/ui/badge.tsx': [
+    'import { platform, Text } from "nsh";',
+    'import { Scrollbar } from "nsh/base";',
+    'export const a = <Text style={platform.os === "linux" ? { fontFamily: "Liberation Sans" } : undefined}>x</Text>;',
+    'export const b = <Text style={{ fontFamily: "monospace" }}>x</Text>;',
+    'export const c = <Scrollbar testID="bar" thumbTestID="thumb" />;',
+    'export const d = <Scrollbar thumbTestID="thumb" />;',
+    'export const e = platform.os === "macos" && { fontFamily: "Menlo" };',
+  ],
   'scripts/tool.mjs': ['// a script comment', 'setTimeout(() => {}, 0);'],
   'packages/ui/src/lib/i18n/messages/panel.i18n.ts': ['// Shown under the panel title.', "export const panel = { title: 'Panel' };"],
 };
@@ -252,6 +261,11 @@ test('a product component takes no effect, timer, bare fetch, wire type or runti
   assert.deepEqual(linesOf(panel, 'no-effects-in-components'), [13, 14]);
   assert.deepEqual(linesOf(panel, 'no-timers'), [15, 16]);
   assert.deepEqual(linesOf(panel, 'no-raw-fetch'), [17]);
+});
+
+test('the native port picks no font family by platform and names the scrollbar thumb, not its track', () => {
+  assert.deepEqual(linesOf('packages/nsh/src/ui/badge.tsx', 'nsh-platform-font'), [3, 7]);
+  assert.deepEqual(linesOf('packages/nsh/src/ui/badge.tsx', 'nsh-scrollbar-thumb-id'), [5]);
 });
 
 test('the host seams are imported through the alias the native shell replaces', () => {

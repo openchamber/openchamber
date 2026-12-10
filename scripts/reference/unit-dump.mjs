@@ -58,18 +58,36 @@ const HELPERS = String.raw`(() => {
     const root = document.getElementById("fixture");
     const origin = root.getBoundingClientRect();
     const box = (r) => ({ x: r.left - origin.left, y: r.top - origin.top, width: r.width, height: r.height });
+    // Text the page does not paint: under display: none, visibility: hidden, or content-visibility:
+    // hidden (a closed <details>, whose content keeps its boxes and its place below the summary).
+    const painted = (node) => node.parentElement?.getClientRects().length > 0 &&
+      node.parentElement.checkVisibility({ visibilityProperty: true });
     const ownText = (el) => {
       const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
       let text = "";
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (node.parentElement?.closest("[data-testid]") === el && node.parentElement.getClientRects().length) text += node.textContent;
+        if (node.parentElement?.closest("[data-testid]") === el && painted(node)) text += node.textContent;
       }
       return text;
+    };
+    // A box that ends a line with an ellipsis paints its text up to its content edge; a range
+    // still reports the glyphs past it, which nobody sees.
+    const ellipsisClips = (node) => {
+      const clips = [];
+      for (let at = node.parentElement; at && at !== root; at = at.parentElement) {
+        const s = getComputedStyle(at);
+        if (s.textOverflow !== "ellipsis" || s.overflowX === "visible") continue;
+        const r = at.getBoundingClientRect();
+        const left = r.left + parseFloat(s.borderLeftWidth) + parseFloat(s.paddingLeft);
+        const right = r.right - parseFloat(s.borderRightWidth) - parseFloat(s.paddingRight);
+        clips.push([left, right]);
+      }
+      return clips;
     };
     const textHost = (el) => {
       const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (node.textContent.trim() && node.parentElement?.closest("[data-testid]") === el) return node.parentElement;
+        if (node.textContent.trim() && node.parentElement?.closest("[data-testid]") === el && painted(node)) return node.parentElement;
       }
       return el;
     };
@@ -77,14 +95,18 @@ const HELPERS = String.raw`(() => {
       const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
       let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (!node.textContent.trim() || node.parentElement?.closest("[data-testid]") !== el) continue;
+        if (!node.textContent.trim() || node.parentElement?.closest("[data-testid]") !== el || !painted(node)) continue;
+        const clips = ellipsisClips(node);
         const range = document.createRange();
         range.selectNodeContents(node);
         for (const rect of range.getClientRects()) {
           if (rect.width === 0 && rect.height === 0) continue;
-          left = Math.min(left, rect.left);
+          let [from, to] = [rect.left, rect.right];
+          for (const [clipLeft, clipRight] of clips) [from, to] = [Math.max(from, clipLeft), Math.min(to, clipRight)];
+          if (to <= from) continue;
+          left = Math.min(left, from);
           top = Math.min(top, rect.top);
-          right = Math.max(right, rect.right);
+          right = Math.max(right, to);
           bottom = Math.max(bottom, rect.bottom);
         }
       }
@@ -128,6 +150,12 @@ export const dumpUnit = async (page) => {
   const { root } = await client.send("DOM.getDocument", { depth: 0 })
   for (const node of dump.nodes) {
     const { nodeId } = await client.send("DOM.querySelector", { nodeId: root.nodeId, selector: `[data-testid=${JSON.stringify(node.testID)}]` })
+    // The fonts Chromium drew the element's text with, fallbacks included: which font a glyph came from
+    // explains a width or baseline the NSH side gets from another one.
+    if (node.text) {
+      const { fonts } = await client.send("CSS.getPlatformFontsForNode", { nodeId })
+      node.fonts = fonts.map((font) => ({ family: font.familyName, postScriptName: font.postScriptName, glyphs: font.glyphCount }))
+    }
     node.states = {}
     for (const pseudo of ["hover", "active"]) {
       await client.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: pseudo === "active" ? ["hover", "active"] : ["hover"] })

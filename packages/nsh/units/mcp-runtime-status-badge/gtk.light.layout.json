@@ -1,5 +1,5 @@
 {
-  "source": "nsh",
+  "source": "nsh-gtk",
   "unit": "mcp-runtime-status-badge",
   "scheme": "light",
   "viewport": {
@@ -9,15 +9,25 @@
   "nodes": [
     {
       "id": 2,
+      "kind": "Modal",
       "parent": 1,
       "testID": null,
       "radius": 0,
-      "kind": "Modal",
       "bounds": {
         "x": 0,
         "y": 0,
         "width": 1280,
-        "height": 800
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
       },
       "hidden": false,
       "background": null,
@@ -26,15 +36,25 @@
     },
     {
       "id": 4,
+      "kind": "View",
       "parent": 2,
       "testID": null,
-      "radius": 0.0,
-      "kind": "View",
+      "radius": 0,
       "bounds": {
         "x": 0,
         "y": 0,
         "width": 1280,
-        "height": 800
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
       },
       "hidden": false,
       "background": "#fdfcfaff",
@@ -43,15 +63,25 @@
     },
     {
       "id": 6,
+      "kind": "View",
       "parent": 4,
       "testID": "fixture",
-      "radius": 0.0,
-      "kind": "View",
+      "radius": 0,
       "bounds": {
         "x": 0,
         "y": 0,
-        "width": 156,
-        "height": 428
+        "width": 159,
+        "height": 428,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 0,
+        "y": 0,
+        "width": 159,
+        "height": 428,
+        "hidden": false,
+        "clipped": false
       },
       "hidden": false,
       "background": "#fdfcfaff",
@@ -60,15 +90,25 @@
     },
     {
       "id": 8,
+      "kind": "View",
       "parent": 6,
       "testID": "compact-connected-row",
       "radius": 0,
-      "kind": "View",
       "bounds": {
         "x": 16,
         "y": 16,
-        "width": 72,
-        "height": 24
+        "width": 75,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 16,
+        "width": 75,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
       },
       "hidden": false,
       "background": null,
@@ -77,15 +117,25 @@
     },
     {
       "id": 10,
+      "kind": "View",
       "parent": 8,
       "testID": "compact-connected",
       "radius": 0,
-      "kind": "View",
       "bounds": {
         "x": 16,
         "y": 21,
-        "width": 72,
-        "height": 17
+        "width": 75,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 21,
+        "width": 75,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
       },
       "hidden": false,
       "background": null,
@@ -94,39 +144,98 @@
     },
     {
       "id": 12,
+      "kind": "Text",
       "parent": 10,
       "testID": null,
       "radius": 0,
-      "kind": "Text",
       "bounds": {
         "x": 16,
         "y": 21,
-        "width": 72,
-        "height": 17
+        "width": 75,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 21,
+        "width": 75,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
       },
       "hidden": false,
       "background": null,
       "opacity": 1,
       "effectiveOpacity": 1,
       "text": {
-        "text": "\u25cf Connected",
+        "text": "● Connected",
         "color": "#517734ff",
         "fontSize": 12,
         "fontWeight": 500,
         "lineHeight": 17
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 11,
+          "x": 16,
+          "y": 21,
+          "width": 74.2734375,
+          "height": 17,
+          "baseline": 34.15625,
+          "runs": [
+            {
+              "x": 16,
+              "end": 26.470703125,
+              "baseline": 34.15625,
+              "font": "DejaVu Sans 12px\n/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+              "ascent": 11.138671875,
+              "descent": 2.830078125,
+              "rtl": false,
+              "ellipsis": false
+            },
+            {
+              "x": 26.470703125,
+              "end": 90.2734375,
+              "baseline": 34.15625,
+              "font": "Noto Sans 12px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 12.828125,
+              "descent": 3.515625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 16,
+        "y": 21,
+        "width": 74.2734375,
+        "height": 17
       }
     },
     {
-      "id": 20,
+      "id": 16,
+      "kind": "View",
       "parent": 6,
       "testID": "compact-failed-row",
       "radius": 0,
-      "kind": "View",
       "bounds": {
         "x": 16,
         "y": 52,
-        "width": 44,
-        "height": 24
+        "width": 47,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 52,
+        "width": 47,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
       },
       "hidden": false,
       "background": null,
@@ -134,16 +243,26 @@
       "effectiveOpacity": 1
     },
     {
-      "id": 22,
-      "parent": 20,
+      "id": 18,
+      "kind": "View",
+      "parent": 16,
       "testID": "compact-failed",
       "radius": 0,
-      "kind": "View",
       "bounds": {
         "x": 16,
         "y": 57,
-        "width": 44,
-        "height": 17
+        "width": 47,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 57,
+        "width": 47,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
       },
       "hidden": false,
       "background": null,
@@ -151,40 +270,226 @@
       "effectiveOpacity": 1
     },
     {
-      "id": 24,
-      "parent": 22,
+      "id": 20,
+      "kind": "Text",
+      "parent": 18,
       "testID": null,
       "radius": 0,
-      "kind": "Text",
       "bounds": {
         "x": 16,
         "y": 57,
-        "width": 44,
-        "height": 17
+        "width": 47,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 57,
+        "width": 47,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
       },
       "hidden": false,
       "background": null,
       "opacity": 1,
       "effectiveOpacity": 1,
       "text": {
-        "text": "\u25cf Failed",
+        "text": "● Failed",
         "color": "#b7493fff",
         "fontSize": 12,
         "fontWeight": 500,
         "lineHeight": 17
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 8,
+          "x": 16,
+          "y": 57,
+          "width": 46.8896484375,
+          "height": 17,
+          "baseline": 70.15625,
+          "runs": [
+            {
+              "x": 16,
+              "end": 26.470703125,
+              "baseline": 70.15625,
+              "font": "DejaVu Sans 12px\n/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+              "ascent": 11.138671875,
+              "descent": 2.830078125,
+              "rtl": false,
+              "ellipsis": false
+            },
+            {
+              "x": 26.470703125,
+              "end": 62.8896484375,
+              "baseline": 70.15625,
+              "font": "Noto Sans 12px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 12.828125,
+              "descent": 3.515625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 16,
+        "y": 57,
+        "width": 46.8896484375,
+        "height": 17
+      }
+    },
+    {
+      "id": 24,
+      "kind": "View",
+      "parent": 6,
+      "testID": "compact-needs-auth-row",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 88,
+        "width": 79,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 88,
+        "width": 79,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 26,
+      "kind": "View",
+      "parent": 24,
+      "testID": "compact-needs-auth",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 93,
+        "width": 79,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 93,
+        "width": 79,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 28,
+      "kind": "Text",
+      "parent": 26,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 93,
+        "width": 79,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 93,
+        "width": 79,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "● Needs auth",
+        "color": "#886914ff",
+        "fontSize": 12,
+        "fontWeight": 500,
+        "lineHeight": 17
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 12,
+          "x": 16,
+          "y": 93,
+          "width": 78.390625,
+          "height": 17,
+          "baseline": 106.15625,
+          "runs": [
+            {
+              "x": 16,
+              "end": 26.470703125,
+              "baseline": 106.15625,
+              "font": "DejaVu Sans 12px\n/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+              "ascent": 11.138671875,
+              "descent": 2.830078125,
+              "rtl": false,
+              "ellipsis": false
+            },
+            {
+              "x": 26.470703125,
+              "end": 94.390625,
+              "baseline": 106.15625,
+              "font": "Noto Sans 12px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 12.828125,
+              "descent": 3.515625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 16,
+        "y": 93,
+        "width": 78.390625,
+        "height": 17
       }
     },
     {
       "id": 32,
-      "parent": 6,
-      "testID": "compact-needs-auth-row",
-      "radius": 0,
       "kind": "View",
+      "parent": 6,
+      "testID": "compact-blocked-row",
+      "radius": 0,
       "bounds": {
         "x": 16,
-        "y": 88,
-        "width": 76,
-        "height": 24
+        "y": 124,
+        "width": 111,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 124,
+        "width": 111,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
       },
       "hidden": false,
       "background": null,
@@ -193,15 +498,25 @@
     },
     {
       "id": 34,
-      "parent": 32,
-      "testID": "compact-needs-auth",
-      "radius": 0,
       "kind": "View",
+      "parent": 32,
+      "testID": "compact-blocked",
+      "radius": 0,
       "bounds": {
         "x": 16,
-        "y": 93,
-        "width": 76,
-        "height": 17
+        "y": 129,
+        "width": 111,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 129,
+        "width": 111,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
       },
       "hidden": false,
       "background": null,
@@ -210,97 +525,98 @@
     },
     {
       "id": 36,
+      "kind": "Text",
       "parent": 34,
       "testID": null,
       "radius": 0,
-      "kind": "Text",
       "bounds": {
         "x": 16,
-        "y": 93,
-        "width": 76,
-        "height": 17
+        "y": 129,
+        "width": 111,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 129,
+        "width": 111,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
       },
       "hidden": false,
       "background": null,
       "opacity": 1,
       "effectiveOpacity": 1,
       "text": {
-        "text": "\u25cf Needs auth",
+        "text": "● Blocked by policy",
         "color": "#886914ff",
         "fontSize": 12,
         "fontWeight": 500,
         "lineHeight": 17
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 19,
+          "x": 16,
+          "y": 129,
+          "width": 110.2724609375,
+          "height": 17,
+          "baseline": 142.15625,
+          "runs": [
+            {
+              "x": 16,
+              "end": 26.470703125,
+              "baseline": 142.15625,
+              "font": "DejaVu Sans 12px\n/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+              "ascent": 11.138671875,
+              "descent": 2.830078125,
+              "rtl": false,
+              "ellipsis": false
+            },
+            {
+              "x": 26.470703125,
+              "end": 126.2724609375,
+              "baseline": 142.15625,
+              "font": "Noto Sans 12px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 12.828125,
+              "descent": 3.515625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 16,
+        "y": 129,
+        "width": 110.2724609375,
+        "height": 17
       }
     },
     {
-      "id": 44,
-      "parent": 6,
-      "testID": "compact-blocked-row",
-      "radius": 0,
+      "id": 40,
       "kind": "View",
-      "bounds": {
-        "x": 16,
-        "y": 124,
-        "width": 108,
-        "height": 24
-      },
-      "hidden": false,
-      "background": null,
-      "opacity": 1,
-      "effectiveOpacity": 1
-    },
-    {
-      "id": 46,
-      "parent": 44,
-      "testID": "compact-blocked",
-      "radius": 0,
-      "kind": "View",
-      "bounds": {
-        "x": 16,
-        "y": 129,
-        "width": 108,
-        "height": 17
-      },
-      "hidden": false,
-      "background": null,
-      "opacity": 1,
-      "effectiveOpacity": 1
-    },
-    {
-      "id": 48,
-      "parent": 46,
-      "testID": null,
-      "radius": 0,
-      "kind": "Text",
-      "bounds": {
-        "x": 16,
-        "y": 129,
-        "width": 108,
-        "height": 17
-      },
-      "hidden": false,
-      "background": null,
-      "opacity": 1,
-      "effectiveOpacity": 1,
-      "text": {
-        "text": "\u25cf Blocked by policy",
-        "color": "#886914ff",
-        "fontSize": 12,
-        "fontWeight": 500,
-        "lineHeight": 17
-      }
-    },
-    {
-      "id": 56,
       "parent": 6,
       "testID": "compact-unknown-row",
       "radius": 0,
-      "kind": "View",
       "bounds": {
         "x": 16,
         "y": 160,
-        "width": 63,
-        "height": 24
+        "width": 67,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 160,
+        "width": 67,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
       },
       "hidden": false,
       "background": null,
@@ -308,16 +624,26 @@
       "effectiveOpacity": 1
     },
     {
-      "id": 58,
-      "parent": 56,
+      "id": 42,
+      "kind": "View",
+      "parent": 40,
       "testID": "compact-unknown",
       "radius": 0,
-      "kind": "View",
       "bounds": {
         "x": 16,
         "y": 165,
-        "width": 63,
-        "height": 17
+        "width": 67,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 165,
+        "width": 67,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
       },
       "hidden": false,
       "background": null,
@@ -325,40 +651,407 @@
       "effectiveOpacity": 1
     },
     {
-      "id": 60,
-      "parent": 58,
+      "id": 44,
+      "kind": "Text",
+      "parent": 42,
       "testID": null,
       "radius": 0,
-      "kind": "Text",
       "bounds": {
         "x": 16,
         "y": 165,
-        "width": 63,
-        "height": 17
+        "width": 67,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 165,
+        "width": 67,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
       },
       "hidden": false,
       "background": null,
       "opacity": 1,
       "effectiveOpacity": 1,
       "text": {
-        "text": "\u25cf unknown",
+        "text": "● unknown",
         "color": "#696960ff",
         "fontSize": 12,
         "fontWeight": 500,
         "lineHeight": 17
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 9,
+          "x": 16,
+          "y": 165,
+          "width": 66.1142578125,
+          "height": 17,
+          "baseline": 178.15625,
+          "runs": [
+            {
+              "x": 16,
+              "end": 26.470703125,
+              "baseline": 178.15625,
+              "font": "DejaVu Sans 12px\n/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+              "ascent": 11.138671875,
+              "descent": 2.830078125,
+              "rtl": false,
+              "ellipsis": false
+            },
+            {
+              "x": 26.470703125,
+              "end": 82.1142578125,
+              "baseline": 178.15625,
+              "font": "Noto Sans 12px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 12.828125,
+              "descent": 3.515625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 16,
+        "y": 165,
+        "width": 66.1142578125,
+        "height": 17
+      }
+    },
+    {
+      "id": 48,
+      "kind": "View",
+      "parent": 6,
+      "testID": "compact-disabled-row",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 196,
+        "width": 0,
+        "height": 0,
+        "hidden": false,
+        "clipped": false,
+        "empty": true
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 196,
+        "width": 0,
+        "height": 0,
+        "hidden": false,
+        "clipped": false,
+        "empty": true
+      },
+      "hidden": false,
+      "background": null
+    },
+    {
+      "id": 50,
+      "kind": "View",
+      "parent": 6,
+      "testID": "compact-no-status-row",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 208,
+        "width": 0,
+        "height": 0,
+        "hidden": false,
+        "clipped": false,
+        "empty": true
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 208,
+        "width": 0,
+        "height": 0,
+        "hidden": false,
+        "clipped": false,
+        "empty": true
+      },
+      "hidden": false,
+      "background": null
+    },
+    {
+      "id": 52,
+      "kind": "View",
+      "parent": 6,
+      "testID": "pill-connected-row",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 220,
+        "width": 91,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 220,
+        "width": 91,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 54,
+      "kind": "View",
+      "parent": 52,
+      "testID": "pill-connected",
+      "radius": 9999,
+      "bounds": {
+        "x": 16,
+        "y": 223,
+        "width": 91,
+        "height": 21,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 223,
+        "width": 91,
+        "height": 21,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#4e76311a",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 56,
+      "kind": "Text",
+      "parent": 54,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 24,
+        "y": 225,
+        "width": 75,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 24,
+        "y": 225,
+        "width": 75,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "● Connected",
+        "color": "#517734ff",
+        "fontSize": 12,
+        "fontWeight": 500,
+        "lineHeight": 17
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 11,
+          "x": 24,
+          "y": 225,
+          "width": 74.2734375,
+          "height": 17,
+          "baseline": 238.15625,
+          "runs": [
+            {
+              "x": 24,
+              "end": 34.470703125,
+              "baseline": 238.15625,
+              "font": "DejaVu Sans 12px\n/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+              "ascent": 11.138671875,
+              "descent": 2.830078125,
+              "rtl": false,
+              "ellipsis": false
+            },
+            {
+              "x": 34.470703125,
+              "end": 98.2734375,
+              "baseline": 238.15625,
+              "font": "Noto Sans 12px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 12.828125,
+              "descent": 3.515625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 24,
+        "y": 225,
+        "width": 74.2734375,
+        "height": 17
+      }
+    },
+    {
+      "id": 60,
+      "kind": "View",
+      "parent": 6,
+      "testID": "pill-failed-row",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 256,
+        "width": 63,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 256,
+        "width": 63,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 62,
+      "kind": "View",
+      "parent": 60,
+      "testID": "pill-failed",
+      "radius": 9999,
+      "bounds": {
+        "x": 16,
+        "y": 259,
+        "width": 63,
+        "height": 21,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 259,
+        "width": 63,
+        "height": 21,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#ba453b1a",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 64,
+      "kind": "Text",
+      "parent": 62,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 24,
+        "y": 261,
+        "width": 47,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 24,
+        "y": 261,
+        "width": 47,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "● Failed",
+        "color": "#b7493fff",
+        "fontSize": 12,
+        "fontWeight": 500,
+        "lineHeight": 17
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 8,
+          "x": 24,
+          "y": 261,
+          "width": 46.8896484375,
+          "height": 17,
+          "baseline": 274.15625,
+          "runs": [
+            {
+              "x": 24,
+              "end": 34.470703125,
+              "baseline": 274.15625,
+              "font": "DejaVu Sans 12px\n/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+              "ascent": 11.138671875,
+              "descent": 2.830078125,
+              "rtl": false,
+              "ellipsis": false
+            },
+            {
+              "x": 34.470703125,
+              "end": 70.8896484375,
+              "baseline": 274.15625,
+              "font": "Noto Sans 12px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 12.828125,
+              "descent": 3.515625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 24,
+        "y": 261,
+        "width": 46.8896484375,
+        "height": 17
       }
     },
     {
       "id": 68,
-      "parent": 6,
-      "testID": "compact-disabled-row",
-      "radius": 0,
       "kind": "View",
+      "parent": 6,
+      "testID": "pill-needs-auth-row",
+      "radius": 0,
       "bounds": {
-        "x": 16.0,
-        "y": 196.0,
-        "width": 0.0,
-        "height": 0.0
+        "x": 16,
+        "y": 292,
+        "width": 95,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 292,
+        "width": 95,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
       },
       "hidden": false,
       "background": null,
@@ -367,90 +1060,252 @@
     },
     {
       "id": 70,
-      "parent": 6,
-      "testID": "compact-no-status-row",
-      "radius": 0,
       "kind": "View",
+      "parent": 68,
+      "testID": "pill-needs-auth",
+      "radius": 9999,
       "bounds": {
-        "x": 16.0,
-        "y": 208.0,
-        "width": 0.0,
-        "height": 0.0
+        "x": 16,
+        "y": 295,
+        "width": 95,
+        "height": 21,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 295,
+        "width": 95,
+        "height": 21,
+        "hidden": false,
+        "clipped": false
       },
       "hidden": false,
-      "background": null,
+      "background": "#896c141a",
       "opacity": 1,
       "effectiveOpacity": 1
     },
     {
       "id": 72,
-      "parent": 6,
-      "testID": "pill-connected-row",
-      "radius": 0,
-      "kind": "View",
-      "bounds": {
-        "x": 16,
-        "y": 220,
-        "width": 88,
-        "height": 24
-      },
-      "hidden": false,
-      "background": null,
-      "opacity": 1,
-      "effectiveOpacity": 1
-    },
-    {
-      "id": 74,
-      "parent": 72,
-      "testID": "pill-connected",
-      "radius": 9999.0,
-      "kind": "View",
-      "bounds": {
-        "x": 16,
-        "y": 223,
-        "width": 88,
-        "height": 21
-      },
-      "hidden": false,
-      "background": "#4e76311a",
-      "opacity": 1,
-      "effectiveOpacity": 1
-    },
-    {
-      "id": 76,
-      "parent": 74,
+      "kind": "Text",
+      "parent": 70,
       "testID": null,
       "radius": 0,
-      "kind": "Text",
       "bounds": {
         "x": 24,
-        "y": 225,
-        "width": 72,
-        "height": 17
+        "y": 297,
+        "width": 79,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 24,
+        "y": 297,
+        "width": 79,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
       },
       "hidden": false,
       "background": null,
       "opacity": 1,
       "effectiveOpacity": 1,
       "text": {
-        "text": "\u25cf Connected",
-        "color": "#517734ff",
+        "text": "● Needs auth",
+        "color": "#886914ff",
         "fontSize": 12,
         "fontWeight": 500,
         "lineHeight": 17
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 12,
+          "x": 24,
+          "y": 297,
+          "width": 78.390625,
+          "height": 17,
+          "baseline": 310.15625,
+          "runs": [
+            {
+              "x": 24,
+              "end": 34.470703125,
+              "baseline": 310.15625,
+              "font": "DejaVu Sans 12px\n/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+              "ascent": 11.138671875,
+              "descent": 2.830078125,
+              "rtl": false,
+              "ellipsis": false
+            },
+            {
+              "x": 34.470703125,
+              "end": 102.390625,
+              "baseline": 310.15625,
+              "font": "Noto Sans 12px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 12.828125,
+              "descent": 3.515625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 24,
+        "y": 297,
+        "width": 78.390625,
+        "height": 17
+      }
+    },
+    {
+      "id": 76,
+      "kind": "View",
+      "parent": 6,
+      "testID": "pill-blocked-row",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 328,
+        "width": 127,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 328,
+        "width": 127,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 78,
+      "kind": "View",
+      "parent": 76,
+      "testID": "pill-blocked",
+      "radius": 9999,
+      "bounds": {
+        "x": 16,
+        "y": 331,
+        "width": 127,
+        "height": 21,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 331,
+        "width": 127,
+        "height": 21,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#896c141a",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 80,
+      "kind": "Text",
+      "parent": 78,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 24,
+        "y": 333,
+        "width": 111,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 24,
+        "y": 333,
+        "width": 111,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "● Blocked by policy",
+        "color": "#886914ff",
+        "fontSize": 12,
+        "fontWeight": 500,
+        "lineHeight": 17
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 19,
+          "x": 24,
+          "y": 333,
+          "width": 110.2724609375,
+          "height": 17,
+          "baseline": 346.15625,
+          "runs": [
+            {
+              "x": 24,
+              "end": 34.470703125,
+              "baseline": 346.15625,
+              "font": "DejaVu Sans 12px\n/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+              "ascent": 11.138671875,
+              "descent": 2.830078125,
+              "rtl": false,
+              "ellipsis": false
+            },
+            {
+              "x": 34.470703125,
+              "end": 134.2724609375,
+              "baseline": 346.15625,
+              "font": "Noto Sans 12px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 12.828125,
+              "descent": 3.515625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 24,
+        "y": 333,
+        "width": 110.2724609375,
+        "height": 17
       }
     },
     {
       "id": 84,
-      "parent": 6,
-      "testID": "pill-failed-row",
-      "radius": 0,
       "kind": "View",
+      "parent": 6,
+      "testID": "pill-unknown-row",
+      "radius": 0,
       "bounds": {
         "x": 16,
-        "y": 256,
-        "width": 60,
-        "height": 24
+        "y": 364,
+        "width": 83,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 364,
+        "width": 83,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
       },
       "hidden": false,
       "background": null,
@@ -459,252 +1314,157 @@
     },
     {
       "id": 86,
-      "parent": 84,
-      "testID": "pill-failed",
-      "radius": 9999.0,
       "kind": "View",
+      "parent": 84,
+      "testID": "pill-unknown",
+      "radius": 9999,
       "bounds": {
         "x": 16,
-        "y": 259,
-        "width": 60,
-        "height": 21
+        "y": 367,
+        "width": 83,
+        "height": 21,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 367,
+        "width": 83,
+        "height": 21,
+        "hidden": false,
+        "clipped": false
       },
       "hidden": false,
-      "background": "#ba453b1a",
+      "background": null,
       "opacity": 1,
       "effectiveOpacity": 1
     },
     {
       "id": 88,
+      "kind": "Text",
       "parent": 86,
       "testID": null,
       "radius": 0,
-      "kind": "Text",
-      "bounds": {
-        "x": 24,
-        "y": 261,
-        "width": 44,
-        "height": 17
-      },
-      "hidden": false,
-      "background": null,
-      "opacity": 1,
-      "effectiveOpacity": 1,
-      "text": {
-        "text": "\u25cf Failed",
-        "color": "#b7493fff",
-        "fontSize": 12,
-        "fontWeight": 500,
-        "lineHeight": 17
-      }
-    },
-    {
-      "id": 96,
-      "parent": 6,
-      "testID": "pill-needs-auth-row",
-      "radius": 0,
-      "kind": "View",
-      "bounds": {
-        "x": 16,
-        "y": 292,
-        "width": 92,
-        "height": 24
-      },
-      "hidden": false,
-      "background": null,
-      "opacity": 1,
-      "effectiveOpacity": 1
-    },
-    {
-      "id": 98,
-      "parent": 96,
-      "testID": "pill-needs-auth",
-      "radius": 9999.0,
-      "kind": "View",
-      "bounds": {
-        "x": 16,
-        "y": 295,
-        "width": 92,
-        "height": 21
-      },
-      "hidden": false,
-      "background": "#896c141a",
-      "opacity": 1,
-      "effectiveOpacity": 1
-    },
-    {
-      "id": 100,
-      "parent": 98,
-      "testID": null,
-      "radius": 0,
-      "kind": "Text",
-      "bounds": {
-        "x": 24,
-        "y": 297,
-        "width": 76,
-        "height": 17
-      },
-      "hidden": false,
-      "background": null,
-      "opacity": 1,
-      "effectiveOpacity": 1,
-      "text": {
-        "text": "\u25cf Needs auth",
-        "color": "#886914ff",
-        "fontSize": 12,
-        "fontWeight": 500,
-        "lineHeight": 17
-      }
-    },
-    {
-      "id": 108,
-      "parent": 6,
-      "testID": "pill-blocked-row",
-      "radius": 0,
-      "kind": "View",
-      "bounds": {
-        "x": 16,
-        "y": 328,
-        "width": 124,
-        "height": 24
-      },
-      "hidden": false,
-      "background": null,
-      "opacity": 1,
-      "effectiveOpacity": 1
-    },
-    {
-      "id": 110,
-      "parent": 108,
-      "testID": "pill-blocked",
-      "radius": 9999.0,
-      "kind": "View",
-      "bounds": {
-        "x": 16,
-        "y": 331,
-        "width": 124,
-        "height": 21
-      },
-      "hidden": false,
-      "background": "#896c141a",
-      "opacity": 1,
-      "effectiveOpacity": 1
-    },
-    {
-      "id": 112,
-      "parent": 110,
-      "testID": null,
-      "radius": 0,
-      "kind": "Text",
-      "bounds": {
-        "x": 24,
-        "y": 333,
-        "width": 108,
-        "height": 17
-      },
-      "hidden": false,
-      "background": null,
-      "opacity": 1,
-      "effectiveOpacity": 1,
-      "text": {
-        "text": "\u25cf Blocked by policy",
-        "color": "#886914ff",
-        "fontSize": 12,
-        "fontWeight": 500,
-        "lineHeight": 17
-      }
-    },
-    {
-      "id": 120,
-      "parent": 6,
-      "testID": "pill-unknown-row",
-      "radius": 0,
-      "kind": "View",
-      "bounds": {
-        "x": 16,
-        "y": 364,
-        "width": 79,
-        "height": 24
-      },
-      "hidden": false,
-      "background": null,
-      "opacity": 1,
-      "effectiveOpacity": 1
-    },
-    {
-      "id": 122,
-      "parent": 120,
-      "testID": "pill-unknown",
-      "radius": 9999.0,
-      "kind": "View",
-      "bounds": {
-        "x": 16,
-        "y": 367,
-        "width": 79,
-        "height": 21
-      },
-      "hidden": false,
-      "background": null,
-      "opacity": 1,
-      "effectiveOpacity": 1
-    },
-    {
-      "id": 124,
-      "parent": 122,
-      "testID": null,
-      "radius": 0,
-      "kind": "Text",
       "bounds": {
         "x": 24,
         "y": 369,
-        "width": 63,
-        "height": 17
+        "width": 67,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 24,
+        "y": 369,
+        "width": 67,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
       },
       "hidden": false,
       "background": null,
       "opacity": 1,
       "effectiveOpacity": 1,
       "text": {
-        "text": "\u25cf unknown",
+        "text": "● unknown",
         "color": "#696960ff",
         "fontSize": 12,
         "fontWeight": 500,
         "lineHeight": 17
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 9,
+          "x": 24,
+          "y": 369,
+          "width": 66.1142578125,
+          "height": 17,
+          "baseline": 382.15625,
+          "runs": [
+            {
+              "x": 24,
+              "end": 34.470703125,
+              "baseline": 382.15625,
+              "font": "DejaVu Sans 12px\n/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+              "ascent": 11.138671875,
+              "descent": 2.830078125,
+              "rtl": false,
+              "ellipsis": false
+            },
+            {
+              "x": 34.470703125,
+              "end": 90.1142578125,
+              "baseline": 382.15625,
+              "font": "Noto Sans 12px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 12.828125,
+              "descent": 3.515625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 24,
+        "y": 369,
+        "width": 66.1142578125,
+        "height": 17
       }
     },
     {
-      "id": 132,
+      "id": 92,
+      "kind": "View",
       "parent": 6,
       "testID": "pill-disabled-row",
       "radius": 0,
-      "kind": "View",
       "bounds": {
-        "x": 16.0,
-        "y": 400.0,
-        "width": 0.0,
-        "height": 0.0
+        "x": 16,
+        "y": 400,
+        "width": 0,
+        "height": 0,
+        "hidden": false,
+        "clipped": false,
+        "empty": true
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 400,
+        "width": 0,
+        "height": 0,
+        "hidden": false,
+        "clipped": false,
+        "empty": true
       },
       "hidden": false,
-      "background": null,
-      "opacity": 1,
-      "effectiveOpacity": 1
+      "background": null
     },
     {
-      "id": 134,
+      "id": 94,
+      "kind": "View",
       "parent": 6,
       "testID": "pill-no-status-row",
       "radius": 0,
-      "kind": "View",
       "bounds": {
-        "x": 16.0,
-        "y": 412.0,
-        "width": 0.0,
-        "height": 0.0
+        "x": 16,
+        "y": 412,
+        "width": 0,
+        "height": 0,
+        "hidden": false,
+        "clipped": false,
+        "empty": true
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 412,
+        "width": 0,
+        "height": 0,
+        "hidden": false,
+        "clipped": false,
+        "empty": true
       },
       "hidden": false,
-      "background": null,
-      "opacity": 1,
-      "effectiveOpacity": 1
+      "background": null
     }
   ]
 }

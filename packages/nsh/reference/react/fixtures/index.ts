@@ -24,6 +24,7 @@ import { ErrorBoundaryDetailsFixture, ErrorBoundaryFixture } from "./error-bound
 import { FileSearchBusyFixture, FileSearchFixture, FileSearchResultsFixture } from "./file-content-search";
 import { fireworksFixtures } from "./fireworks";
 import { HelpDialogFixture } from "./help-dialog";
+import { HydrationSkeletonFixture } from "./hydration-skeleton";
 import { InputFixture } from "./input";
 import { JsonTreeFixture } from "./json-tree";
 import { LevitatingLogoFixture } from "./levitating-logo";
@@ -92,6 +93,7 @@ export const fixtures = new Map([
   ["file-search-results", FileSearchResultsFixture],
   ["heap-snapshot", HeapSnapshotFixture],
   ["help-dialog", HelpDialogFixture],
+  ["hydration-skeleton", HydrationSkeletonFixture],
   ["input", InputFixture],
   ["json-tree", JsonTreeFixture],
   ["levitating-logo", LevitatingLogoFixture],

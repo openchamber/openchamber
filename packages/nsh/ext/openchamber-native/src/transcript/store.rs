@@ -87,8 +87,6 @@ pub struct PartShell {
     pub deletions: u32,
     /// The tool changed a file and has a diff to show.
     pub has_diff: bool,
-    /// The part's text length in characters (its output, for a tool).
-    pub chars: u32,
     /// The start of a reasoning or user text part, on one line, for a
     /// collapsed row (at most 160 characters).
     pub preview: Option<SharedString>,
@@ -197,7 +195,6 @@ fn shell_of_part(part: &Part, user: bool) -> PartShell {
         additions,
         deletions,
         has_diff: tool.is_some_and(|tool| tool.patch().is_some()),
-        chars: part.text.chars().count() as u32,
         preview: (part.kind == PartKind::Reasoning || user).then(|| preview(&part.text)),
         live: part.live,
         started: part.started,
@@ -722,6 +719,33 @@ mod tests {
         store.apply(vec![Event::MessageUpdated(user), Event::MessageUpdated(assistant("msg_8"))]);
         let ids: Vec<String> = store.messages().iter().map(|m| m.id.to_string()).collect();
         assert_eq!(&ids[2..], ["msg_7", "msg_8"]);
+    }
+
+    fn running_shell(output: &str) -> Part {
+        crate::transcript::model::part_from_json(&json!({
+            "id": "prt_9", "messageID": "msg_2", "type": "tool", "tool": "bash",
+            "state": { "status": "running", "input": { "command": "make" }, "output": output, "time": { "start": 4 } }
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_running_tool_output_changes_no_structure() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let mut store = Store::default();
+        store.open(&history()).unwrap();
+        assert!(store.insert_part(running_shell("a")));
+        let owner = store.owner();
+        let entry = store.parts.get_mut("prt_9").unwrap();
+        entry.signals = Some(owner.run(|| PartSignals { text: signal(SharedString::from("a")), live: signal(false), revision: signal(0_u32) }));
+        let signals = entry.signals.unwrap();
+        assert!(!store.insert_part(running_shell("a\nb\nc")));
+        for write in store.take_writes() {
+            write();
+        }
+        assert_eq!(signals.text.get_untracked().as_ref(), "a\nb\nc");
+        assert_eq!(signals.revision.get_untracked(), 0);
     }
 
     #[test]

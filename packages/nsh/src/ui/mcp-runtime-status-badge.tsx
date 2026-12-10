@@ -1,4 +1,4 @@
-import { platform, Text, View } from "nsh";
+import { Text, View } from "nsh";
 
 type McpRuntimeStatusBadgeProps = {
   status: string | undefined;
@@ -29,8 +29,7 @@ export function McpRuntimeStatusBadge(props: McpRuntimeStatusBadgeProps) {
     return (
       <View testID={props.testID} class={`${pillFrame} ${fill}`}>
         <Text class={`text-[12px] leading-[17px] font-medium ${textColor}`}>
-          <Text style={platform.os === "linux" ? { fontFamily: "system-ui, Liberation Sans" } : undefined}>●</Text>
-          {` ${props.getStatusLabel(status)}`}
+          {`● ${props.getStatusLabel(status)}`}
         </Text>
       </View>
     );

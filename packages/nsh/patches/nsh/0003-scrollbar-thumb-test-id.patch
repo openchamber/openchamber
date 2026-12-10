@@ -1,0 +1,33 @@
+diff --git a/crates/nsh-base/src/scrollbar.rs b/crates/nsh-base/src/scrollbar.rs
+index 676d500..92b7f09 100644
+--- a/crates/nsh-base/src/scrollbar.rs
++++ b/crates/nsh-base/src/scrollbar.rs
+@@ -181,6 +181,10 @@ pub struct ScrollbarProps {
+     /// The style of the thumb, over `thumbClass`.
+     #[prop(default)]
+     pub thumb_style: Prop<Style>,
++    /// The id UI tests and layout dumps find the thumb by (TS
++    /// `thumbTestID`, as `testID` names the bar's track).
++    #[prop(rename = "thumbTestID")]
++    pub thumb_test_id: Prop<Option<SharedString>>,
+     /// What screen readers say of the bar.
+     pub accessibility_label: Prop<Option<SharedString>>,
+ }
+@@ -628,7 +632,8 @@ pub fn Scrollbar(props: ScrollbarProps, _cx: Scope<NoEvent>) -> impl IntoElement
+         .on_responder_release(move |_: &ResponderEvent| ctl.release())
+         .on_responder_terminate(move |_: &ResponderEvent| ctl.release())
+         .app_class(props.thumb_class)
+-        .inline_style(props.thumb_style);
++        .inline_style(props.thumb_style)
++        .when_some(props.thumb_test_id.get_untracked(), |v, id| v.test_id(&id));
+     // The thumb's place and length, on a view of the bar's own around it:
+     // the app's transitions on the thumb (a `transition-all` for a thumb
+     // that widens) would make it trail the content.
+@@ -870,6 +875,7 @@ fn ViewScrollbar(props: ViewScrollbarProps) -> impl IntoElement {
+         min_thumb_length: Prop::from(theme.min_thumb_length),
+         thumb_class: Prop::from(look.thumb_class),
+         thumb_style: Prop::from(look.thumb_style),
++        thumb_test_id: Prop::from(None::<SharedString>),
+         accessibility_label: Prop::from(look.accessibility_label),
+     })
+     .app_class(look.class)
