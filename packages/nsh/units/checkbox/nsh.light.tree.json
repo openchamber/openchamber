@@ -1,0 +1,730 @@
+{
+  "format": "oc-layout/1",
+  "nodes": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "id": 1,
+      "kind": "Root",
+      "parent": null
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "id": 2,
+      "kind": "Modal",
+      "parent": 1
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "id": 4,
+      "kind": "View",
+      "parent": 2,
+      "style": {
+        "background": "#fdfcfaff"
+      }
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        166.0,
+        212.0
+      ],
+      "id": 6,
+      "kind": "View",
+      "parent": 4,
+      "style": {
+        "background": "#fdfcfaff"
+      },
+      "testID": "fixture"
+    },
+    {
+      "bounds": [
+        16.0,
+        16.0,
+        93.0,
+        20.0
+      ],
+      "id": 22,
+      "kind": "View",
+      "parent": 6
+    },
+    {
+      "bounds": [
+        16.0,
+        19.0,
+        14.0,
+        14.0
+      ],
+      "corners": [
+        4.0,
+        4.0,
+        4.0,
+        4.0
+      ],
+      "id": 28,
+      "kind": "View",
+      "name": "Unchecked",
+      "parent": 22,
+      "role": "checkbox",
+      "states": [
+        "checked=false"
+      ],
+      "testID": "unchecked"
+    },
+    {
+      "bounds": [
+        16.0,
+        19.0,
+        0.0,
+        0.0
+      ],
+      "hidden": true,
+      "id": 13,
+      "kind": "View",
+      "parent": 28
+    },
+    {
+      "bounds": [
+        16.0,
+        19.0,
+        0.0,
+        0.0
+      ],
+      "hidden": true,
+      "id": 30,
+      "kind": "View",
+      "parent": 13
+    },
+    {
+      "bounds": [
+        16.0,
+        19.0,
+        0.0,
+        0.0
+      ],
+      "hidden": true,
+      "id": 32,
+      "kind": "View",
+      "parent": 30
+    },
+    {
+      "bounds": [
+        16.0,
+        19.0,
+        0.0,
+        0.0
+      ],
+      "hidden": true,
+      "id": 34,
+      "kind": "Image",
+      "parent": 32
+    },
+    {
+      "bounds": [
+        38.0,
+        16.0,
+        71.0,
+        20.0
+      ],
+      "id": 24,
+      "kind": "Text",
+      "parent": 22,
+      "testID": "unchecked-label",
+      "text": {
+        "box": [
+          38.0,
+          18.0,
+          70.591552734375,
+          16.0
+        ],
+        "color": "#262521ff",
+        "content": "Unchecked",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        16.0,
+        48.0,
+        78.0,
+        20.0
+      ],
+      "id": 36,
+      "kind": "View",
+      "parent": 6
+    },
+    {
+      "bounds": [
+        16.0,
+        51.0,
+        14.0,
+        14.0
+      ],
+      "corners": [
+        4.0,
+        4.0,
+        4.0,
+        4.0
+      ],
+      "id": 42,
+      "kind": "View",
+      "name": "Checked",
+      "parent": 36,
+      "role": "checkbox",
+      "states": [
+        "checked=true"
+      ],
+      "testID": "checked"
+    },
+    {
+      "bounds": [
+        18.0,
+        53.0,
+        10.0,
+        10.0
+      ],
+      "id": 11,
+      "kind": "View",
+      "parent": 42
+    },
+    {
+      "bounds": [
+        18.0,
+        53.0,
+        10.0,
+        10.0
+      ],
+      "id": 44,
+      "kind": "View",
+      "parent": 11
+    },
+    {
+      "bounds": [
+        18.0,
+        53.0,
+        10.0,
+        10.0
+      ],
+      "id": 46,
+      "kind": "View",
+      "parent": 44,
+      "testID": "checked-mark"
+    },
+    {
+      "bounds": [
+        18.0,
+        53.0,
+        10.0,
+        10.0
+      ],
+      "id": 48,
+      "kind": "Image",
+      "parent": 46
+    },
+    {
+      "bounds": [
+        38.0,
+        48.0,
+        56.0,
+        20.0
+      ],
+      "id": 38,
+      "kind": "Text",
+      "parent": 36,
+      "testID": "checked-label",
+      "text": {
+        "box": [
+          38.0,
+          50.0,
+          55.09423828125,
+          16.0
+        ],
+        "color": "#262521ff",
+        "content": "Checked",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        16.0,
+        80.0,
+        109.0,
+        20.0
+      ],
+      "id": 50,
+      "kind": "View",
+      "parent": 6
+    },
+    {
+      "bounds": [
+        16.0,
+        83.0,
+        14.0,
+        14.0
+      ],
+      "corners": [
+        4.0,
+        4.0,
+        4.0,
+        4.0
+      ],
+      "id": 56,
+      "kind": "View",
+      "name": "Indeterminate",
+      "parent": 50,
+      "role": "checkbox",
+      "states": [
+        "checked=mixed"
+      ],
+      "testID": "indeterminate"
+    },
+    {
+      "bounds": [
+        18.0,
+        85.0,
+        10.0,
+        10.0
+      ],
+      "id": 9,
+      "kind": "View",
+      "parent": 56
+    },
+    {
+      "bounds": [
+        18.0,
+        85.0,
+        10.0,
+        10.0
+      ],
+      "id": 58,
+      "kind": "View",
+      "parent": 9
+    },
+    {
+      "bounds": [
+        18.0,
+        85.0,
+        10.0,
+        10.0
+      ],
+      "id": 60,
+      "kind": "View",
+      "parent": 58,
+      "testID": "indeterminate-mark"
+    },
+    {
+      "bounds": [
+        18.0,
+        85.0,
+        10.0,
+        10.0
+      ],
+      "id": 62,
+      "kind": "Image",
+      "parent": 60
+    },
+    {
+      "bounds": [
+        38.0,
+        80.0,
+        87.0,
+        20.0
+      ],
+      "id": 52,
+      "kind": "Text",
+      "parent": 50,
+      "testID": "indeterminate-label",
+      "text": {
+        "box": [
+          38.0,
+          82.0,
+          86.754638671875,
+          16.0
+        ],
+        "color": "#262521ff",
+        "content": "Indeterminate",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        16.0,
+        112.0,
+        77.0,
+        20.0
+      ],
+      "id": 64,
+      "kind": "View",
+      "parent": 6
+    },
+    {
+      "bounds": [
+        16.0,
+        115.0,
+        14.0,
+        14.0
+      ],
+      "corners": [
+        4.0,
+        4.0,
+        4.0,
+        4.0
+      ],
+      "id": 70,
+      "kind": "View",
+      "name": "Disabled",
+      "parent": 64,
+      "role": "checkbox",
+      "states": [
+        "disabled",
+        "checked=false"
+      ],
+      "testID": "disabled-unchecked"
+    },
+    {
+      "bounds": [
+        16.0,
+        115.0,
+        0.0,
+        0.0
+      ],
+      "hidden": true,
+      "id": 7,
+      "kind": "View",
+      "parent": 70
+    },
+    {
+      "bounds": [
+        16.0,
+        115.0,
+        0.0,
+        0.0
+      ],
+      "hidden": true,
+      "id": 72,
+      "kind": "View",
+      "parent": 7
+    },
+    {
+      "bounds": [
+        16.0,
+        115.0,
+        0.0,
+        0.0
+      ],
+      "hidden": true,
+      "id": 74,
+      "kind": "View",
+      "parent": 72
+    },
+    {
+      "bounds": [
+        16.0,
+        115.0,
+        0.0,
+        0.0
+      ],
+      "hidden": true,
+      "id": 76,
+      "kind": "Image",
+      "parent": 74
+    },
+    {
+      "bounds": [
+        38.0,
+        112.0,
+        55.0,
+        20.0
+      ],
+      "id": 66,
+      "kind": "Text",
+      "parent": 64,
+      "testID": "disabled-unchecked-label",
+      "text": {
+        "box": [
+          38.0,
+          114.0,
+          54.474609375,
+          16.0
+        ],
+        "color": "#262521ff",
+        "content": "Disabled",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        16.0,
+        144.0,
+        134.0,
+        20.0
+      ],
+      "id": 78,
+      "kind": "View",
+      "parent": 6
+    },
+    {
+      "bounds": [
+        16.0,
+        147.0,
+        14.0,
+        14.0
+      ],
+      "corners": [
+        4.0,
+        4.0,
+        4.0,
+        4.0
+      ],
+      "id": 84,
+      "kind": "View",
+      "name": "Disabled checked",
+      "parent": 78,
+      "role": "checkbox",
+      "states": [
+        "disabled",
+        "checked=true"
+      ],
+      "testID": "disabled-checked"
+    },
+    {
+      "bounds": [
+        18.0,
+        149.0,
+        10.0,
+        10.0
+      ],
+      "id": 5,
+      "kind": "View",
+      "parent": 84
+    },
+    {
+      "bounds": [
+        18.0,
+        149.0,
+        10.0,
+        10.0
+      ],
+      "id": 86,
+      "kind": "View",
+      "parent": 5
+    },
+    {
+      "bounds": [
+        18.0,
+        149.0,
+        10.0,
+        10.0
+      ],
+      "id": 88,
+      "kind": "View",
+      "parent": 86,
+      "testID": "disabled-checked-mark"
+    },
+    {
+      "bounds": [
+        18.0,
+        149.0,
+        10.0,
+        10.0
+      ],
+      "id": 90,
+      "kind": "Image",
+      "parent": 88
+    },
+    {
+      "bounds": [
+        38.0,
+        144.0,
+        112.0,
+        20.0
+      ],
+      "id": 80,
+      "kind": "Text",
+      "parent": 78,
+      "testID": "disabled-checked-label",
+      "text": {
+        "box": [
+          38.0,
+          146.0,
+          111.144287109375,
+          16.0
+        ],
+        "color": "#262521ff",
+        "content": "Disabled checked",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        16.0,
+        176.0,
+        54.0,
+        20.0
+      ],
+      "id": 8,
+      "kind": "View",
+      "name": "Draft",
+      "parent": 6,
+      "role": "button",
+      "testID": "parent"
+    },
+    {
+      "bounds": [
+        16.0,
+        179.0,
+        14.0,
+        14.0
+      ],
+      "corners": [
+        4.0,
+        4.0,
+        4.0,
+        4.0
+      ],
+      "id": 14,
+      "kind": "View",
+      "name": "Draft",
+      "parent": 8,
+      "role": "checkbox",
+      "states": [
+        "checked=false"
+      ],
+      "testID": "nested"
+    },
+    {
+      "bounds": [
+        16.0,
+        179.0,
+        0.0,
+        0.0
+      ],
+      "hidden": true,
+      "id": 15,
+      "kind": "View",
+      "parent": 14
+    },
+    {
+      "bounds": [
+        16.0,
+        179.0,
+        0.0,
+        0.0
+      ],
+      "hidden": true,
+      "id": 16,
+      "kind": "View",
+      "parent": 15
+    },
+    {
+      "bounds": [
+        16.0,
+        179.0,
+        0.0,
+        0.0
+      ],
+      "hidden": true,
+      "id": 18,
+      "kind": "View",
+      "parent": 16
+    },
+    {
+      "bounds": [
+        16.0,
+        179.0,
+        0.0,
+        0.0
+      ],
+      "hidden": true,
+      "id": 20,
+      "kind": "Image",
+      "parent": 18
+    },
+    {
+      "bounds": [
+        38.0,
+        176.0,
+        32.0,
+        20.0
+      ],
+      "id": 10,
+      "kind": "Text",
+      "parent": 8,
+      "testID": "nested-label",
+      "text": {
+        "box": [
+          38.0,
+          178.0,
+          31.62744140625,
+          16.0
+        ],
+        "color": "#262521ff",
+        "content": "Draft",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    }
+  ],
+  "scheme": "light",
+  "source": "nsh",
+  "unit": "checkbox",
+  "unreported": [
+    "border",
+    "padding"
+  ],
+  "viewport": {
+    "dpr": 2,
+    "height": 800.0,
+    "width": 1280.0
+  }
+}

@@ -1,0 +1,253 @@
+{
+  "nodes": [
+    {
+      "background": null,
+      "bounds": {
+        "height": 800.0,
+        "width": 1280.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 2,
+      "kind": "Modal",
+      "opacity": 1.0,
+      "parent": 1,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#fdfcfaff",
+      "bounds": {
+        "height": 800.0,
+        "width": 1280.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 4,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 2,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#fdfcfaff",
+      "bounds": {
+        "height": 266.0,
+        "width": 360.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 6,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 4,
+      "radius": 0.0,
+      "testID": "fixture"
+    },
+    {
+      "background": "#f3f2f0ff",
+      "bounds": {
+        "height": 144.0,
+        "width": 328.0,
+        "x": 16.0,
+        "y": 16.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 8,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 12.0,
+      "testID": "card"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 22.0,
+        "width": 326.0,
+        "x": 17.0,
+        "y": 41.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 10,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 8,
+      "radius": 0.0,
+      "testID": "card-header"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 16.0,
+        "width": 278.0,
+        "x": 41.0,
+        "y": 41.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 14,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 10,
+      "radius": 0.0,
+      "testID": "card-title"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 16.0,
+        "width": 278.0,
+        "x": 41.0,
+        "y": 41.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 16,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 14,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 16.0,
+        "fontWeight": 600,
+        "lineHeight": 16.0,
+        "text": "Project settings"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 0.0,
+        "width": 0.0,
+        "x": 41.0,
+        "y": 63.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 12,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 10,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 48.0,
+        "width": 326.0,
+        "x": 17.0,
+        "y": 87.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 20,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 8,
+      "radius": 0.0,
+      "testID": "card-content"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 48.0,
+        "width": 278.0,
+        "x": 41.0,
+        "y": 87.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 22,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 20,
+      "radius": 0.0,
+      "testID": "card-body",
+      "text": {
+        "color": "#696960ff",
+        "fontSize": 16.0,
+        "fontWeight": 400,
+        "lineHeight": 24.0,
+        "text": "Cards group related settings on an elevated surface."
+      }
+    },
+    {
+      "background": "#f3f2f0ff",
+      "bounds": {
+        "height": 74.0,
+        "width": 328.0,
+        "x": 16.0,
+        "y": 176.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 26,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 12.0,
+      "testID": "card-bare"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 24.0,
+        "width": 326.0,
+        "x": 17.0,
+        "y": 201.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 28,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 26,
+      "radius": 0.0,
+      "testID": "card-bare-content"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 24.0,
+        "width": 278.0,
+        "x": 41.0,
+        "y": 201.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 30,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 28,
+      "radius": 0.0,
+      "testID": "card-bare-body",
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 16.0,
+        "fontWeight": 400,
+        "lineHeight": 24.0,
+        "text": "A card without a header"
+      }
+    }
+  ],
+  "scheme": "light",
+  "source": "nsh",
+  "unit": "card",
+  "viewport": {
+    "height": 800.0,
+    "width": 1280.0
+  }
+}

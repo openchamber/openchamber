@@ -1,4 +1,9 @@
+import { BusyDotsFixture } from "./busy-dots";
 import { ButtonFixture } from "./button";
+import { CardFixture } from "./card";
+import { CheckboxFixture } from "./checkbox";
+import { CollapsibleFixture } from "./collapsible";
+import { ContentStateFixture } from "./content-state";
 import { ProviderLogoFixture } from "./provider-logo";
 import { RadioFixture } from "./radio";
 import { ResizableSidebarColumnFixture } from "./resizable-sidebar-column";
@@ -11,7 +16,12 @@ import { SwitchFixture } from "./switch";
 import { TooltipFixture } from "./tooltip";
 
 export const fixtures = new Map([
+  ["busy-dots", BusyDotsFixture],
   ["button", ButtonFixture],
+  ["card", CardFixture],
+  ["checkbox", CheckboxFixture],
+  ["collapsible", CollapsibleFixture],
+  ["content-state", ContentStateFixture],
   ["provider-logo", ProviderLogoFixture],
   ["radio", RadioFixture],
   ["resizable-sidebar-column", ResizableSidebarColumnFixture],

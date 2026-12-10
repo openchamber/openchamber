@@ -1,23 +1,32 @@
 import { host, mount, Text, View } from "nsh";
 
+import { BusyDotsFixture } from "./fixtures/busy-dots";
 import { ButtonFixture } from "./fixtures/button";
+import { CardFixture } from "./fixtures/card";
+import { CheckboxFixture } from "./fixtures/checkbox";
+import { CollapsibleFixture } from "./fixtures/collapsible";
+import { ContentStateFixture } from "./fixtures/content-state";
 import { PauseClockFixture } from "./fixtures/pause-clock";
 import { ProviderLogoFixture } from "./fixtures/provider-logo";
 import { RadioFixture } from "./fixtures/radio";
 import { ResizableSidebarColumnFixture } from "./fixtures/resizable-sidebar-column";
 import { RowTooltipFixture } from "./fixtures/row-tooltip";
+import { ChatFixture, SettingsFixture } from "./fixtures/screens";
 import { ScrollableOverlayFixture } from "./fixtures/scrollable-overlay";
 import { SelectFixture } from "./fixtures/select";
 import { SkeletonFixture } from "./fixtures/skeleton";
 import { SpinnerFixture } from "./fixtures/spinner";
 import { SwitchFixture } from "./fixtures/switch";
 import { TooltipFixture } from "./fixtures/tooltip";
-import { ChatFixture, SettingsFixture } from "./fixtures/screens";
 
 const fixtures = new Map([
+  ["busy-dots", BusyDotsFixture],
   ["button", ButtonFixture],
+  ["card", CardFixture],
   ["chat", ChatFixture],
-  ["settings", SettingsFixture],
+  ["checkbox", CheckboxFixture],
+  ["collapsible", CollapsibleFixture],
+  ["content-state", ContentStateFixture],
   ["pause-clock", PauseClockFixture],
   ["provider-logo", ProviderLogoFixture],
   ["radio", RadioFixture],
@@ -25,6 +34,7 @@ const fixtures = new Map([
   ["row-tooltip", RowTooltipFixture],
   ["scrollable-overlay", ScrollableOverlayFixture],
   ["select", SelectFixture],
+  ["settings", SettingsFixture],
   ["skeleton", SkeletonFixture],
   ["spinner", SpinnerFixture],
   ["switch", SwitchFixture],

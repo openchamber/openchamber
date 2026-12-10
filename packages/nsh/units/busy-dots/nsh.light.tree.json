@@ -1,0 +1,97 @@
+{
+  "format": "oc-layout/1",
+  "nodes": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "id": 1,
+      "kind": "Root",
+      "parent": null
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "id": 2,
+      "kind": "Modal",
+      "parent": 1
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "id": 4,
+      "kind": "View",
+      "parent": 2,
+      "style": {
+        "background": "#fdfcfaff"
+      }
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        99.0,
+        52.0
+      ],
+      "id": 6,
+      "kind": "View",
+      "parent": 4,
+      "style": {
+        "background": "#fdfcfaff"
+      },
+      "testID": "fixture"
+    },
+    {
+      "bounds": [
+        16.0,
+        16.0,
+        67.0,
+        20.0
+      ],
+      "id": 8,
+      "kind": "Text",
+      "parent": 6,
+      "testID": "line",
+      "text": {
+        "box": [
+          16.0,
+          18.0,
+          66.88037109375,
+          16.0
+        ],
+        "color": "#696960ff",
+        "content": "Working ...",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    }
+  ],
+  "scheme": "light",
+  "source": "nsh",
+  "unit": "busy-dots",
+  "unreported": [
+    "border",
+    "padding"
+  ],
+  "viewport": {
+    "dpr": 2,
+    "height": 800.0,
+    "width": 1280.0
+  }
+}

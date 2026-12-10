@@ -1,0 +1,255 @@
+{
+  "format": "oc-layout/1",
+  "nodes": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "id": 1,
+      "kind": "Root",
+      "parent": null
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "id": 2,
+      "kind": "Modal",
+      "parent": 1
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "id": 4,
+      "kind": "View",
+      "parent": 2,
+      "style": {
+        "background": "#fdfcfaff"
+      }
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        360.0,
+        266.0
+      ],
+      "id": 6,
+      "kind": "View",
+      "parent": 4,
+      "style": {
+        "background": "#fdfcfaff"
+      },
+      "testID": "fixture"
+    },
+    {
+      "bounds": [
+        16.0,
+        16.0,
+        328.0,
+        144.0
+      ],
+      "corners": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "id": 8,
+      "kind": "View",
+      "parent": 6,
+      "style": {
+        "background": "#f3f2f0ff"
+      },
+      "testID": "card"
+    },
+    {
+      "bounds": [
+        17.0,
+        41.0,
+        326.0,
+        22.0
+      ],
+      "id": 10,
+      "kind": "View",
+      "parent": 8,
+      "testID": "card-header"
+    },
+    {
+      "bounds": [
+        41.0,
+        41.0,
+        278.0,
+        16.0
+      ],
+      "id": 14,
+      "kind": "View",
+      "parent": 10,
+      "testID": "card-title"
+    },
+    {
+      "bounds": [
+        41.0,
+        41.0,
+        278.0,
+        16.0
+      ],
+      "id": 16,
+      "kind": "Text",
+      "parent": 14,
+      "text": {
+        "box": [
+          41.0,
+          40.0,
+          119.73660278320312,
+          18.0
+        ],
+        "color": "#262521ff",
+        "content": "Project settings",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 16.0,
+          "size": 16.0,
+          "weight": 600
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        41.0,
+        63.0,
+        0.0,
+        0.0
+      ],
+      "id": 12,
+      "kind": "View",
+      "parent": 10
+    },
+    {
+      "bounds": [
+        17.0,
+        87.0,
+        326.0,
+        48.0
+      ],
+      "id": 20,
+      "kind": "View",
+      "parent": 8,
+      "testID": "card-content"
+    },
+    {
+      "bounds": [
+        41.0,
+        87.0,
+        278.0,
+        48.0
+      ],
+      "id": 22,
+      "kind": "Text",
+      "parent": 20,
+      "testID": "card-body",
+      "text": {
+        "box": [
+          41.0,
+          90.0,
+          254.6171875,
+          42.0
+        ],
+        "color": "#696960ff",
+        "content": "Cards group related settings on an elevated surface.",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 24.0,
+          "size": 16.0,
+          "weight": 400
+        },
+        "lines": 2
+      }
+    },
+    {
+      "bounds": [
+        16.0,
+        176.0,
+        328.0,
+        74.0
+      ],
+      "corners": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "id": 26,
+      "kind": "View",
+      "parent": 6,
+      "style": {
+        "background": "#f3f2f0ff"
+      },
+      "testID": "card-bare"
+    },
+    {
+      "bounds": [
+        17.0,
+        201.0,
+        326.0,
+        24.0
+      ],
+      "id": 28,
+      "kind": "View",
+      "parent": 26,
+      "testID": "card-bare-content"
+    },
+    {
+      "bounds": [
+        41.0,
+        201.0,
+        278.0,
+        24.0
+      ],
+      "id": 30,
+      "kind": "Text",
+      "parent": 28,
+      "testID": "card-bare-body",
+      "text": {
+        "box": [
+          41.0,
+          204.0,
+          172.5078125,
+          18.0
+        ],
+        "color": "#262521ff",
+        "content": "A card without a header",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 24.0,
+          "size": 16.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    }
+  ],
+  "scheme": "light",
+  "source": "nsh",
+  "unit": "card",
+  "unreported": [
+    "border",
+    "padding"
+  ],
+  "viewport": {
+    "dpr": 2,
+    "height": 800.0,
+    "width": 1280.0
+  }
+}
