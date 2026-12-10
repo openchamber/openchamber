@@ -633,6 +633,40 @@ Owed, with what a user of the NSH app sees until it lands:
 
 packages/ui's modules import each other in cycles (`lib/persistence` and `lib/settings/registry` through `lib/directoryShowHidden`, among others), and QuickJS never finishes evaluating a cycle that contains a module waiting on a top-level await: the import stays pending with no error. `src/state/storage.ts`, which every module reaches through `safeStorage`, therefore awaits nothing; it exports `storageReady`, and `src/host/storage.ts`, which only an app's entry imports (through `src/host/install`), awaits it. Static imports after the install still run after the wait, so a persisted store hydrates before its first read.
 
+## Window seam
+
+packages/ui decides layout, lifecycle and platform from `window`, `document` and `window.Capacitor`, and NSH has none of them. `src/host/window.ts`, installed by `src/host/install` before any packages/ui module, makes `window` the global object (as in a browser, so `window.setTimeout`, `window.localStorage` and `window.fetch` are the globals NSH already has) and answers from NSH's own state. It installs nothing where a real `window` exists (NSH's web target).
+
+| packages/ui reads | NSH answers from | Events it fires |
+|---|---|---|
+| `innerWidth`, `innerHeight`, `outerWidth`, `outerHeight`, `screen`, `visualViewport` | `windowSize()`; on a phone the visual viewport's height leaves out `keyboardFrame()` | `resize`, `orientationchange`, `visualViewport` `resize` |
+| `devicePixelRatio` | `pixelRatio()` | |
+| `matchMedia` | `prefers-color-scheme` from `colorScheme()`, `prefers-reduced-motion` from `reduceMotion()`, `pointer`/`hover` from the device idiom (coarse on phones and tablets), `orientation` and `min-`/`max-width`/`height` from `windowSize()`, `display-mode: standalone` true; any other feature does not match | `change` on each list whose answer changed |
+| `document.visibilityState`, `document.hidden`, `document.hasFocus()` | `lifecycle()`: `background` is hidden, `active` is focused | `visibilitychange`, `freeze`, `resume`; `focus`, `blur`; `pagehide`, `pageshow` |
+| `navigator.onLine` (host adapters) | `network()` | `online`, `offline` |
+| the system waking | `wakeCount()` | `openchamber:system-resume`, as Electron sends it |
+| `location`, `history` | an in-app history starting at `/`, on the server's origin (`getRuntimeApiBaseUrl()`); `assign`/`replace` of the app's own origin move it, another origin opens outside through `openUrl`; `reload` restarts the desktop app (`Application.restart()`) | `popstate`, `hashchange` |
+| `window.open`, `focus`, `close` | `openUrl`; the desktop window's `focus`/`close` | |
+| `requestIdleCallback` | a timer of at most 50 ms | |
+| `document.documentElement`, `document.body` | element stand-ins that keep attributes, classes, `lang`, `dir` and style properties; NSH does not draw from them | |
+| `window.Capacitor` (phones only), `@capacitor/core`, `app`, `keyboard`, `status-bar`, `push-notifications` | `src/host/capacitor/*`, aliased in `nsh.json`: the native-platform identity, `App` state from `lifecycle()`, launch and opened links from `UrlScheme`, the Android back button from `BackHandler`, `Keyboard` show/hide from `keyboardFrame()`, `ClipboardText` from `Clipboard`, `WindowLayout` edge-to-edge; every other plugin method rejects with `UNIMPLEMENTED`, as Capacitor does for a plugin the native app lacks | `appStateChange`, `resume`, `pause`, `appUrlOpen`, `backButton`, `keyboardWillShow`/`DidShow`/`WillHide`/`DidHide` |
+
+The desktop shell's own globals (`__OPENCHAMBER_DESKTOP__`, `__OPENCHAMBER_ELECTRON__`, `__OPENCHAMBER_PLATFORM__`) come from `installDesktopShell(bridge, identity)`, and its native events reach packages/ui's `window` listeners through `emitToPackagesUi(event, detail)`, as Electron's preload dispatches them; the bridge itself is `src/desktop` (`createDesktopBridge`).
+
+What the seam does not answer, and what a user of the NSH app sees until something does:
+
+- **DOM**: `document.createElement` and the other node builders, `document.body.appendChild`, `getComputedStyle`, `document.fonts` throw a plain error naming the call; queries (`querySelector`, `getElementById`, `getSelection`) find nothing. Paths that build DOM (download links, measuring text) stay hand work.
+- **Focus**: `document.activeElement` is always `null`, so packages/ui code that asks which input is focused (whether the soft keyboard is up for a tablet relayout, whether to swallow a shortcut while typing) sees none.
+- **Input events on `window` and `document`**: `keydown`, `keyup`, pointer, mouse, `click`, `scroll`, `wheel`, `selectionchange`, `focusin`/`focusout`, `paste` never fire: NSH delivers input to its views, not to a global target. packages/ui's window-level keyboard shortcuts (27 listeners) and outside-click dismissal do not run.
+- **`beforeunload`** never fires; NSH's `quitRequest` is the desktop counterpart, not wired.
+- **Audio**: `AudioContext` is absent, so packages/ui's text-to-speech playback reports itself unavailable.
+- **Phone**: `location.reload()` throws (no app restart on phones); push registration, keep-awake, status bar, share, camera captures, shared files, widgets and the other plugins of OpenChamber's Capacitor app reject `UNIMPLEMENTED`.
+- Events that never fire because NSH has no such source, which is the true answer: `storage` (one app, no other tabs), `message`, `appinstalled`, `beforeinstallprompt`, `securitypolicyviolation`.
+
+`tests/window/seam.test.tsx` hosts packages/ui's `useDeviceInfo`, `useTabletLayout`, `useDebouncedValue`, `onSurfaceAttentionChange` and `subscribeWorktreeTopologyRevalidation` and checks what reruns on a resize, a lifecycle change, a network change and navigation, on a desktop and on a phone. `tests/window/load-graph.test.tsx` loads the 629 packages/ui modules NSH runs (class c, not hand work, no JSX in their graph; regenerate `load-graph.modules.ts` when the classification changes) with and without the seam and fails on any module that loads without it and not with it. `tests/window/own/` runs packages/ui's own tests of the modules behind the seam.
+
+`bun tools/state/classify.ts <ledger.tsv> <out.tsv> --layer --window-map <map.tsv> --window-seam` judges each window or document read and event from the host adapters' map against what the seam answers.
+
 ## What to expect from NSH
 
 The [D to O gallery](units/primitives-b.html) pairs each React fixture with the
