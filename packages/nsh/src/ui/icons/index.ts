@@ -22,6 +22,7 @@ import icon_cloud from "./cloud.svg";
 import icon_code_box from "./code-box.svg";
 import icon_command from "./command.svg";
 import icon_database_2 from "./database-2.svg";
+import icon_delete_bin from "./delete-bin.svg";
 import icon_discord_fill from "./discord-fill.svg";
 import icon_donut_chart from "./donut-chart.svg";
 import icon_edit_box from "./edit-box.svg";
@@ -90,6 +91,7 @@ export const icons = {
   "code-box": icon_code_box,
   "command": icon_command,
   "database-2": icon_database_2,
+  "delete-bin": icon_delete_bin,
   "discord-fill": icon_discord_fill,
   "donut-chart": icon_donut_chart,
   "edit-box": icon_edit_box,

@@ -10,6 +10,11 @@
 //! `--oc` writes the reference stand's tree format instead (src/oc.rs), for
 //! `node scripts/reference/ref.mjs compare`.
 //!
+//! Steps bring the fixture to a state before the dump, in the order given:
+//! `--press`, `--right-click` and `--hover` take a selector as `nsh test`
+//! does, `--keys` space-separated keystrokes (`"shift+f10 down"`); then
+//! `--wait <ms>` lets the app's timers run.
+//!
 //! `<bytecode>` is the harness as `nsh build harness/Harness.tsx` compiles it;
 //! scripts/layout-dump.sh builds both and runs this. The JSON goes to stdout.
 
@@ -29,6 +34,7 @@ struct Args {
     height: f32,
     oc: bool,
     wait: f64,
+    steps: Vec<(String, String)>,
 }
 
 fn main() -> ExitCode {
@@ -50,6 +56,7 @@ fn parse() -> Result<Args, String> {
     let (mut width, mut height) = (1280.0, 800.0);
     let mut oc = false;
     let mut wait = 0.0;
+    let mut steps = Vec::new();
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or_else(|| format!("{name} needs a value"));
@@ -59,15 +66,16 @@ fn parse() -> Result<Args, String> {
             "--height" => height = value("--height")?.parse().map_err(|_| "--height takes a number")?,
             "--oc" => oc = true,
             "--wait" => wait = value("--wait")?.parse().map_err(|_| "--wait takes milliseconds")?,
+            "--press" | "--right-click" | "--hover" | "--keys" => steps.push((arg.clone(), value(&arg)?)),
             _ => positional.push(arg),
         }
     }
     let [bytecode, unit] = <[String; 2]>::try_from(positional)
-        .map_err(|_| "usage: layout-dump <bytecode> <unit> [--scheme light|dark] [--width N] [--height N] [--wait MS]")?;
+        .map_err(|_| "usage: layout-dump <bytecode> <unit> [--scheme light|dark] [--width N] [--height N] [--wait MS] [--press|--right-click|--hover SELECTOR] [--keys KEYS]")?;
     if scheme != "light" && scheme != "dark" {
         return Err(format!("--scheme is light or dark, not {scheme}"));
     }
-    Ok(Args { bytecode: bytecode.into(), unit, dark: scheme == "dark", width, height, oc, wait })
+    Ok(Args { bytecode: bytecode.into(), unit, dark: scheme == "dark", width, height, oc, wait, steps })
 }
 
 fn run() -> Result<String, String> {
@@ -92,6 +100,15 @@ fn run() -> Result<String, String> {
 
     let mut app = start(config).map_err(|e| format!("the engine did not start: {e}"))?;
     app.settle();
+    for (step, target) in &args.steps {
+        match step.as_str() {
+            "--press" => app.press(target)?,
+            "--right-click" => app.right_click(target)?,
+            "--hover" => app.hover(target)?,
+            _ => app.press_keys(&target.split(' ').collect::<Vec<_>>())?,
+        }
+        app.settle();
+    }
     if args.wait > 0.0 {
         app.wait(std::time::Duration::from_secs_f64(args.wait / 1000.0))?;
     }

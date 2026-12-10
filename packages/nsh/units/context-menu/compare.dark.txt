@@ -1,0 +1,18 @@
+#popup: x -2 px
+#item-rename: x -2 px
+#item-rename-label: x -2 px
+text "Rename": x -2 px
+#item-archive: x -2 px
+#item-archive-label: x -2 px
+text "Archive": x -2 px
+#item-move: x -2 px
+#item-move-label: x -2 px
+text "Move to folder": x -2 px
+#item-share: x -2 px
+#item-share-label: x -2 px
+text "Share": x -2 px
+#separator: x -2 px
+#item-delete: x -2 px
+#item-delete-label: x -2 px
+text "Delete": x -2 px
+17 hints; matched 13 of 13 controls and 6 of 6 texts

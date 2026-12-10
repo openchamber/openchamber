@@ -7,6 +7,7 @@ import { CheckboxFixture } from "./fixtures/checkbox";
 import { CollapsibleFixture } from "./fixtures/collapsible";
 import { CommandFixture } from "./fixtures/command";
 import { ContentStateFixture } from "./fixtures/content-state";
+import { ContextMenuFixture } from "./fixtures/context-menu";
 import { PauseClockFixture } from "./fixtures/pause-clock";
 import { ProviderLogoFixture } from "./fixtures/provider-logo";
 import { RadioFixture } from "./fixtures/radio";
@@ -29,6 +30,7 @@ const fixtures = new Map([
   ["collapsible", CollapsibleFixture],
   ["command", CommandFixture],
   ["content-state", ContentStateFixture],
+  ["context-menu", ContextMenuFixture],
   ["pause-clock", PauseClockFixture],
   ["provider-logo", ProviderLogoFixture],
   ["radio", RadioFixture],

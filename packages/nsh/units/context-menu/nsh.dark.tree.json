@@ -1,0 +1,601 @@
+{
+  "format": "oc-layout/1",
+  "nodes": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "id": 1,
+      "kind": "Root",
+      "parent": null
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "id": 2,
+      "kind": "Modal",
+      "parent": 1
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "id": 4,
+      "kind": "View",
+      "parent": 2,
+      "style": {
+        "background": "#120f0eff"
+      }
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        480.0,
+        300.0
+      ],
+      "id": 6,
+      "kind": "View",
+      "parent": 4,
+      "style": {
+        "background": "#120f0eff"
+      },
+      "testID": "fixture"
+    },
+    {
+      "bounds": [
+        16.0,
+        16.0,
+        240.0,
+        80.0
+      ],
+      "id": 8,
+      "kind": "View",
+      "parent": 6
+    },
+    {
+      "bounds": [
+        16.0,
+        16.0,
+        240.0,
+        80.0
+      ],
+      "id": 10,
+      "kind": "View",
+      "parent": 8
+    },
+    {
+      "bounds": [
+        16.0,
+        16.0,
+        240.0,
+        80.0
+      ],
+      "corners": [
+        9.0,
+        9.0,
+        9.0,
+        9.0
+      ],
+      "id": 12,
+      "kind": "View",
+      "parent": 10,
+      "testID": "trigger"
+    },
+    {
+      "bounds": [
+        71.0,
+        46.0,
+        130.0,
+        20.0
+      ],
+      "id": 14,
+      "kind": "Text",
+      "parent": 12,
+      "text": {
+        "box": [
+          71.0,
+          48.0,
+          129.179443359375,
+          16.0
+        ],
+        "color": "#9a978dff",
+        "content": "Right-click a session",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        136.0,
+        51.0,
+        128.0,
+        153.0
+      ],
+      "corners": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "id": 5,
+      "kind": "View",
+      "parent": 2,
+      "role": "menu"
+    },
+    {
+      "bounds": [
+        136.0,
+        51.0,
+        128.0,
+        153.0
+      ],
+      "id": 7,
+      "kind": "Scroll",
+      "parent": 5
+    },
+    {
+      "bounds": [
+        136.0,
+        51.0,
+        128.0,
+        153.0
+      ],
+      "corners": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "id": 18,
+      "kind": "View",
+      "parent": 7,
+      "style": {
+        "background": "#1b191985"
+      },
+      "testID": "popup"
+    },
+    {
+      "bounds": [
+        148.0,
+        51.0,
+        104.0,
+        1.0
+      ],
+      "id": 20,
+      "kind": "View",
+      "parent": 7,
+      "style": {
+        "background": "#ffffff0a"
+      }
+    },
+    {
+      "bounds": [
+        136.0,
+        51.0,
+        129.0,
+        154.0
+      ],
+      "corners": [
+        12.5,
+        12.5,
+        12.5,
+        12.5
+      ],
+      "id": 22,
+      "kind": "View",
+      "parent": 7
+    },
+    {
+      "bounds": [
+        136.0,
+        51.0,
+        128.0,
+        153.0
+      ],
+      "id": 24,
+      "kind": "View",
+      "parent": 7
+    },
+    {
+      "bounds": [
+        136.0,
+        51.0,
+        128.0,
+        153.0
+      ],
+      "corners": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "id": 26,
+      "kind": "View",
+      "parent": 24
+    },
+    {
+      "bounds": [
+        136.0,
+        51.0,
+        128.0,
+        4.0
+      ],
+      "id": 28,
+      "kind": "View",
+      "parent": 7
+    },
+    {
+      "bounds": [
+        140.0,
+        55.0,
+        120.0,
+        28.0
+      ],
+      "corners": [
+        9.0,
+        9.0,
+        9.0,
+        9.0
+      ],
+      "id": 54,
+      "kind": "View",
+      "name": "Rename",
+      "parent": 7,
+      "role": "menuitem",
+      "testID": "item-rename"
+    },
+    {
+      "bounds": [
+        148.0,
+        62.0,
+        14.0,
+        14.0
+      ],
+      "id": 60,
+      "kind": "Image",
+      "parent": 54
+    },
+    {
+      "bounds": [
+        170.0,
+        59.0,
+        51.0,
+        20.0
+      ],
+      "id": 56,
+      "kind": "Text",
+      "parent": 54,
+      "testID": "item-rename-label",
+      "text": {
+        "box": [
+          170.0,
+          61.0,
+          50.447021484375,
+          16.0
+        ],
+        "color": "#ebe7dcff",
+        "content": "Rename",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        140.0,
+        83.0,
+        120.0,
+        28.0
+      ],
+      "corners": [
+        9.0,
+        9.0,
+        9.0,
+        9.0
+      ],
+      "id": 62,
+      "kind": "View",
+      "name": "Archive",
+      "parent": 7,
+      "role": "menuitem",
+      "testID": "item-archive"
+    },
+    {
+      "bounds": [
+        148.0,
+        90.0,
+        14.0,
+        14.0
+      ],
+      "id": 68,
+      "kind": "Image",
+      "parent": 62
+    },
+    {
+      "bounds": [
+        170.0,
+        87.0,
+        47.0,
+        20.0
+      ],
+      "id": 64,
+      "kind": "Text",
+      "parent": 62,
+      "testID": "item-archive-label",
+      "text": {
+        "box": [
+          170.0,
+          89.0,
+          46.8544921875,
+          16.0
+        ],
+        "color": "#ebe7dcff",
+        "content": "Archive",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        140.0,
+        111.0,
+        120.0,
+        28.0
+      ],
+      "corners": [
+        9.0,
+        9.0,
+        9.0,
+        9.0
+      ],
+      "effectiveOpacity": 0.5,
+      "id": 70,
+      "kind": "View",
+      "name": "Move to folder",
+      "parent": 7,
+      "role": "menuitem",
+      "states": [
+        "disabled"
+      ],
+      "style": {
+        "opacity": 0.5
+      },
+      "testID": "item-move"
+    },
+    {
+      "bounds": [
+        148.0,
+        115.0,
+        91.0,
+        20.0
+      ],
+      "effectiveOpacity": 0.5,
+      "id": 72,
+      "kind": "Text",
+      "parent": 70,
+      "testID": "item-move-label",
+      "text": {
+        "box": [
+          148.0,
+          117.0,
+          90.208740234375,
+          16.0
+        ],
+        "color": "#ebe7dcff",
+        "content": "Move to folder",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        140.0,
+        139.0,
+        120.0,
+        28.0
+      ],
+      "id": 32,
+      "kind": "View",
+      "parent": 7
+    },
+    {
+      "bounds": [
+        140.0,
+        139.0,
+        120.0,
+        28.0
+      ],
+      "id": 34,
+      "kind": "View",
+      "parent": 32
+    },
+    {
+      "bounds": [
+        140.0,
+        139.0,
+        120.0,
+        28.0
+      ],
+      "corners": [
+        9.0,
+        9.0,
+        9.0,
+        9.0
+      ],
+      "id": 36,
+      "kind": "View",
+      "name": "Share",
+      "parent": 34,
+      "role": "menuitem",
+      "testID": "item-share"
+    },
+    {
+      "bounds": [
+        148.0,
+        143.0,
+        37.0,
+        20.0
+      ],
+      "id": 38,
+      "kind": "Text",
+      "parent": 36,
+      "testID": "item-share-label",
+      "text": {
+        "box": [
+          148.0,
+          145.0,
+          36.090087890625,
+          16.0
+        ],
+        "color": "#ebe7dcff",
+        "content": "Share",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        238.0,
+        146.0,
+        14.0,
+        14.0
+      ],
+      "id": 42,
+      "kind": "Image",
+      "parent": 36
+    },
+    {
+      "bounds": [
+        136.0,
+        169.0,
+        128.0,
+        1.0
+      ],
+      "id": 44,
+      "kind": "View",
+      "parent": 7,
+      "style": {
+        "background": "#242323bf"
+      },
+      "testID": "separator"
+    },
+    {
+      "bounds": [
+        140.0,
+        172.0,
+        120.0,
+        28.0
+      ],
+      "corners": [
+        9.0,
+        9.0,
+        9.0,
+        9.0
+      ],
+      "id": 46,
+      "kind": "View",
+      "name": "Delete",
+      "parent": 7,
+      "role": "menuitem",
+      "testID": "item-delete"
+    },
+    {
+      "bounds": [
+        148.0,
+        179.0,
+        14.0,
+        14.0
+      ],
+      "id": 52,
+      "kind": "Image",
+      "parent": 46
+    },
+    {
+      "bounds": [
+        170.0,
+        176.0,
+        41.0,
+        20.0
+      ],
+      "id": 48,
+      "kind": "Text",
+      "parent": 46,
+      "testID": "item-delete-label",
+      "text": {
+        "box": [
+          170.0,
+          178.0,
+          40.493408203125,
+          16.0
+        ],
+        "color": "#da5b4aff",
+        "content": "Delete",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        136.0,
+        200.0,
+        128.0,
+        4.0
+      ],
+      "id": 30,
+      "kind": "View",
+      "parent": 7
+    }
+  ],
+  "scheme": "dark",
+  "source": "nsh",
+  "unit": "context-menu",
+  "unreported": [
+    "border",
+    "padding"
+  ],
+  "viewport": {
+    "dpr": 2,
+    "height": 800.0,
+    "width": 1280.0
+  }
+}
