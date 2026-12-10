@@ -107,6 +107,19 @@ A unit is proven by its behavior test and its layout tree, headless, in seconds;
 7. **Window.** `scripts/snapshot.sh <unit>` takes `units/<unit>/macos.{light,dark}.png` in a real AppKit window sized to the fixture, converted to sRGB.
 8. **Green.** `./scripts/nsh check` and `./scripts/nsh test`, then commit on the worktree's branch.
 
+### Accepting UI differences
+
+A UI unit can land when its behavior tests pass, its NSH tree matches React structurally, and every hint from the strict comparer is classified in the unit's evidence. Keep the unmodified comparer output and exit status for each state and theme. Use this table to account for the hints, grouping only when the row references every hint in that group:
+
+| State and theme | Comparer hint or output line | React → NSH measurement | Class and reason | Evidence or crop |
+|---|---|---|---|---|
+
+- **A — Defect.** Wrong element, side, token or state, or shifted or clipped content: fix before landing and rerun the affected proof.
+- **B — Sub-visible engine difference.** At most 1 px of geometry, glyph advance or baseline rounding, a few alpha levels per channel, or a font fallback with matching metrics: accept and record the measured delta.
+- **C — Visible engine difference.** Text rendering, scrollbar appearance or another visible difference that is not a defect of the unit: accept and add React and NSH crops to `units/screens.html` for bulk review.
+
+Keep the comparer and its thresholds unchanged. Once behavior and structure pass, only a remaining class A hint blocks landing. During seam review, check that the evidence accounts for every hint and each class C item appears on the pairs page.
+
 ## Proving a screen
 
 A screen is checked against the React app itself, through the reference stand (`scripts/reference`, its `DOCUMENTATION.md`): `ref.mjs get screen:<name>` reads the React app's state as a screenshot and a tree, and `ref.mjs compare` holds an NSH tree to it, matching controls by role and name and texts by content.
@@ -400,7 +413,7 @@ Checked from source under NSH's library, every shared module that mentions a bro
 
 ### Why runtime-switch is ported and safeStorage is not
 
-packages/ui's `runtime-switch` announces changes as `window` events and, on a switch, reconfigures the URL resolver, the auth endpoint and the relay tunnel, 19 modules of the browser transport that the native data layer owns here. The port keeps the module's keys, generations and listener order without them. `safeStorage` depends on the browser only for where its base storage comes from, so it reads the host's storage when one is set and stays shared.
+packages/ui's `runtime-switch` announces changes as `window` events and, on a switch, reconfigures the URL resolver, the auth endpoint and the relay tunnel, 19 modules of the browser transport that the native data layer owns here. The port keeps the module's keys, generations and listener order without those transport modules. It uses the same endpoint and events when a host supplies a window, as the Git recovery tests do; the native app uses the local listeners. `safeStorage` depends on the browser only for where its base storage comes from, so it reads the host's storage when one is set and stays shared.
 
 ## Host adapters
 
@@ -470,7 +483,7 @@ packages/ui's custom hooks run unchanged in NSH under `useHook(() => useSomethin
 
 `bun tools/hooks/differential.ts <classes.tsv> <out.tsv>` (from `packages/nsh`) runs every test file of the class c modules the binding left as judgement or hand work, each in its own `bun test` process, once on React and once with `tools/hooks/bun-preload.ts` swapping `react` and `react-dom` for the layer. On `d1726db391`, 230 files pass on React and 227 of them pass on the layer, unchanged. The three that do not: `nativeMarkdown.parity` compares `useId` strings in the rendered markup, `useScrollDismissedTooltip` opens a Base UI tooltip through React's synthetic `mouseenter`, `chunkLoadRecovery` loads a part through `lazy`. They run under Bun because NSH cannot compile them: NSH's JSX transform rejects lowercase tags (`<span>`) in any bundled file and calls a component as soon as its element is written, and happy-dom imports Node's `vm`, `http` and `child_process`.
 
-In NSH (`tests/hooks`), the hook tests without JSX or happy-dom run unchanged: `useProviderLogo`, `useExistingRepositorySummary`, `branchDiffScope`, and `useGitOperationRecovery`, whose two tests that switch the runtime by dispatching `window` events fail here, as the runtime-switch port has no `window`. `tests/hooks/use-hook.test.tsx` hosts real packages/ui hooks in an app with 20 hosts of `useExistingRepositorySummary` (a timer, an async read, cancellation on a changed argument and on a runtime switch), `useSessionRowMenuState` and `useShownLeadAvatar`, and counts what runs:
+In NSH (`tests/hooks`), the hook tests without JSX or happy-dom run unchanged: `useProviderLogo`, `useExistingRepositorySummary`, `branchDiffScope`, and `useGitOperationRecovery`, including the cases that switch runtime through a test-provided `window`. `tests/hooks/use-hook.test.tsx` hosts real packages/ui hooks in an app with 20 hosts of `useExistingRepositorySummary` (a timer, an async read, cancellation on a changed argument and on a runtime switch), `useSessionRowMenuState` and `useShownLeadAvatar`, and counts what runs:
 
 | Change | Hook renders | View bindings |
 |---|---|---|
