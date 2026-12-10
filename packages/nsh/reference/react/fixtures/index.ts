@@ -57,6 +57,7 @@ import { StatusImageFixture } from "./status-image";
 import { SwitchFixture } from "./switch";
 import { TextFixture } from "./text";
 import { TextareaFixture } from "./textarea";
+import { ToolScrollableSectionFixture } from "./tool-scrollable-section";
 import { TooltipFixture } from "./tooltip";
 import { UpdateDialogFixture } from "./update-dialog";
 
@@ -130,6 +131,7 @@ export const fixtures = new Map([
   ["switch", SwitchFixture],
   ["text", TextFixture],
   ["textarea", TextareaFixture],
+  ["tool-scrollable-section", ToolScrollableSectionFixture],
   ["tooltip", TooltipFixture],
   ["update-dialog", UpdateDialogFixture],
 ]);
