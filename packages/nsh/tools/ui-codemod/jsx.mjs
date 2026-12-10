@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { children, kind, source, start, SyntaxKind } from "./parse.mjs";
+import { children, kind, source, start, SyntaxKind, walk } from "./parse.mjs";
 import { literalValues } from "./units.mjs";
 const VIEW_TAGS = new Set(["div", "section", "article", "header", "footer", "nav", "main", "aside", "form", "fieldset", "ul", "ol", "li", "figure", "dl", "dt", "dd"]);
 const TEXT_TAGS = new Set(["span", "p", "h1", "h2", "h3", "h4", "h5", "h6", "label", "strong", "em", "b", "i", "small", "code", "bdi", "mark", "abbr", "time", "sub", "sup", "kbd", "q", "s", "u", "del", "ins", "pre", "blockquote", "legend"]);
@@ -264,6 +264,76 @@ function attributeValue(attribute, context) {
     return initializer.expression ?? null;
   return initializer;
 }
+const MODIFIER_KEYS = new Map([["shiftKey", "modifiers.shift"], ["metaKey", "modifiers.platform"], ["ctrlKey", "modifiers.control"], ["altKey", "modifiers.alt"]]);
+const EVENT_MEMBERS = {
+  onClick: new Map([...MODIFIER_KEYS, ["detail", "clickCount"], ["stopPropagation", null], ["preventDefault", null]]),
+  onKeyDown: new Map([...MODIFIER_KEYS, ["key", "key"], ["code", "code"], ["repeat", "repeat"], ["preventDefault", null]]),
+};
+
+function eventUses(fn, parameter) {
+  const uses = [];
+  let other = false;
+  walk(fn.body, (node) => {
+    if (node.kind !== SyntaxKind.Identifier || node.text !== parameter) return undefined;
+    const parent = node.parent;
+    if (parent?.kind === SyntaxKind.PropertyAccessExpression && parent.expression === node) uses.push(parent);
+    else other = true;
+    return undefined;
+  });
+  return { uses, other };
+}
+
+function rewriteHandler(name, expression, context, nshKind) {
+  const allowed = EVENT_MEMBERS[name] ?? new Map();
+  const fn = expression.kind === SyntaxKind.ArrowFunction || expression.kind === SyntaxKind.FunctionExpression ? expression : null;
+  if (!fn) {
+    if (expression.kind === SyntaxKind.Identifier) {
+      const declared = context.handlers?.get(expression.text);
+      if (declared) {
+        const { uses, other } = eventUses(declared.fn, declared.parameter);
+        const bad = uses.map((use) => use.name.text).filter((member) => !allowed.has(member) || allowed.get(member) === null || allowed.get(member) !== member);
+        if (other || bad.length > 0) context.issues.push({ level: "error", what: `${name}={${expression.text}}: the handler reads the DOM event (${[...new Set(bad)].join(", ") || "passes it on"}); NSH events differ` });
+      }
+    }
+    return null;
+  }
+  const parameter = fn.parameters[0];
+  if (!parameter) return null;
+  if (parameter.name.kind !== SyntaxKind.Identifier) {
+    context.issues.push({ level: "error", what: `${name} handler destructures the DOM event; NSH events differ` });
+    return null;
+  }
+  const { uses, other } = eventUses(fn, parameter.name.text);
+  const bad = [...new Set(uses.map((use) => use.name.text).filter((member) => !allowed.has(member)))];
+  if (other || bad.length > 0) {
+    context.issues.push({ level: "error", what: `${name} handler reads the DOM event (${bad.join(", ") || "passes it on"}); NSH events differ` });
+    return null;
+  }
+  if (nshKind === "input" && name === "onKeyDown") {
+    context.issues.push({ level: "error", what: "onKeyDown on an input: a focused NSH input reports no key events; use onSubmit or keymap.bind" });
+    return null;
+  }
+  const replace = (child) => {
+    if (child.kind === SyntaxKind.ExpressionStatement && droppedCall(child.expression, parameter.name.text, allowed)) return "";
+    if (droppedCall(child, parameter.name.text, allowed)) return "undefined";
+    if (child.kind === SyntaxKind.PropertyAccessExpression && child.expression.kind === SyntaxKind.Identifier && child.expression.text === parameter.name.text) {
+      const mapped = allowed.get(child.name.text);
+      return mapped ? `${parameter.name.text}.${mapped}` : null;
+    }
+    if (isJsx(child)) return convertJsx(child, context, false);
+    return null;
+  };
+  if (fn.kind === SyntaxKind.FunctionExpression) return `{${rewrite(fn, context, replace)}}`;
+  const body = droppedCall(fn.body, parameter.name.text, allowed) ? "undefined" : rewrite(fn.body, context, replace);
+  const stillUsed = uses.some((use) => allowed.get(use.name.text) !== null);
+  const isAsync = (fn.modifiers ?? []).some((modifier) => modifier.kind === SyntaxKind.AsyncKeyword) ? "async " : "";
+  return `{${isAsync}(${stillUsed ? parameter.name.text : ""}) => ${body}}`;
+}
+
+function droppedCall(node, parameter, allowed) {
+  return node.kind === SyntaxKind.CallExpression && node.expression.kind === SyntaxKind.PropertyAccessExpression && node.expression.expression.kind === SyntaxKind.Identifier && node.expression.expression.text === parameter && allowed.has(node.expression.name.text) && allowed.get(node.expression.name.text) === null;
+}
+
 function convertAttributes(node, context, nshKind) {
   const out = [];
   const state = [];
@@ -362,11 +432,8 @@ function convertAttributes(node, context, nshKind) {
     }
     const event = EVENTS.get(name);
     if (event) {
-      if (/\.(preventDefault|stopPropagation|currentTarget|target|nativeEvent)\b/.test(raw))
-        context.issues.push({ level: "error", what: `${name} handler reads the DOM event (${raw.slice(0, 80)}); NSH events differ` });
-      if (name === "onKeyDown")
-        context.issues.push({ level: "error", what: "onKeyDown: NSH key events name keys differently; check the handler" });
-      out.push(`${event}=${code}`);
+      const handler = expression ? rewriteHandler(name, expression, context, nshKind) : null;
+      out.push(`${event}=${handler ?? code}`);
       continue;
     }
     const dropped = DROPPED.get(name);
@@ -375,6 +442,11 @@ function convertAttributes(node, context, nshKind) {
       continue;
     }
     if (name === "ref") {
+      if (expression?.kind === SyntaxKind.Identifier && context.refUses?.get(expression.text) === true) {
+        context.nativeRefs.add(expression.text);
+        out.push(`ref={(node) => { ${expression.text}.current = node; }}`);
+        continue;
+      }
       context.issues.push({ level: "error", what: `ref={${raw}}: a DOM ref (measurement, focus) has no NSH counterpart here` });
       continue;
     }
@@ -436,6 +508,67 @@ function textValue(node, context) {
   return /[{}<>]/.test(joined) ? `{\`${joined.replace(/`/g, "\\`")}\`}` : JSON.stringify(joined.trim());
 }
 
+const MAPPED_DROPPED = new Map([
+  ["id", "element ids have no NSH counterpart"],
+  ["tabIndex", "NSH orders focus by the tree"],
+  ["htmlFor", "labels are linked by accessibilityLabel in NSH"],
+  ["autoComplete", "NSH inputs take no browser autofill hint"],
+  ["spellCheck", "the NSH input keeps the platform's spell checking"],
+  ["autoCorrect", "the NSH input keeps the platform's autocorrection"],
+  ["autoCapitalize", "the NSH input keeps the platform's capitalization"],
+  ["name", "there are no forms in NSH"],
+]);
+
+function adaptHandler(kind, name, expression, context) {
+  const fn = expression.kind === SyntaxKind.ArrowFunction || expression.kind === SyntaxKind.FunctionExpression ? expression : null;
+  const parameter = fn?.parameters[0]?.name;
+  if (!fn || !parameter || parameter.kind !== SyntaxKind.Identifier) {
+    context.issues.push({ level: "error", what: `${name}={${source(context.text, expression).slice(0, 60)}}: adapt the handler to NSH's ${kind === "value" ? "onChange(value)" : "onSubmit"} by hand` });
+    return null;
+  }
+  const event = parameter.text;
+  const reads = [];
+  let loose = false;
+  walk(fn.body, (node) => {
+    if (node.kind !== SyntaxKind.Identifier || node.text !== event) return undefined;
+    const chain = [];
+    let at = node;
+    while (at.parent?.kind === SyntaxKind.PropertyAccessExpression && at.parent.expression === at) {
+      chain.push(at.parent.name.text);
+      at = at.parent;
+    }
+    if (chain.length === 0) loose = true;
+    reads.push({ chain: chain.join("."), node: at });
+    return undefined;
+  });
+  if (kind === "value") {
+    if (loose || reads.some((read) => read.chain !== "target.value" && read.chain !== "currentTarget.value")) {
+      context.issues.push({ level: "error", what: `${name} handler reads more of the DOM event than its value; NSH's onChange gives the value only` });
+      return null;
+    }
+    const body = rewrite(fn.body, context, (child) => (reads.some((read) => read.node === child) ? "value" : isJsx(child) ? convertJsx(child, context, false) : null));
+    return `{(value) => ${fn.body.kind === SyntaxKind.Block ? body : body}}`;
+  }
+  const allowed = new Set(["key", "preventDefault", "shiftKey", "nativeEvent.isComposing"]);
+  const keys = [];
+  walk(fn.body, (node) => {
+    if (node.kind === SyntaxKind.StringLiteral && node.parent?.kind === SyntaxKind.BinaryExpression) keys.push(node.text);
+    return undefined;
+  });
+  if (loose || reads.some((read) => !allowed.has(read.chain)) || keys.some((key) => key !== "Enter") || !keys.includes("Enter")) {
+    context.issues.push({ level: "error", what: `${name} handler handles keys other than Enter (${[...new Set(keys)].join(", ") || "none"}); a focused NSH input reports Enter only, as onSubmit` });
+    return null;
+  }
+  const body = rewrite(fn.body, context, (child) => {
+    if (child.kind === SyntaxKind.ExpressionStatement && child.expression.kind === SyntaxKind.CallExpression && reads.some((read) => read.node === child.expression.expression && read.chain === "preventDefault")) return "";
+    const read = reads.find((candidate) => candidate.node === child);
+    if (read?.chain === "key") return '"Enter"';
+    if (read?.chain === "shiftKey" || read?.chain === "nativeEvent.isComposing") return "false";
+    return isJsx(child) ? convertJsx(child, context, false) : null;
+  });
+  return `{() => ${body}}`;
+}
+
 const MAPPED_RENAMES = [["className", "class"], ["data-testid", "testID"], ["onClick", "onPress"], ["aria-label", "accessibilityLabel"], ["aria-pressed", "pressed"], ["delayDuration", "delay"]];
 
 function mappedAttributes(attributes, tag, target, context) {
@@ -454,6 +587,20 @@ function mappedAttributes(attributes, tag, target, context) {
     }
     if (name === "type" && expression?.kind === SyntaxKind.StringLiteral && (expression.text === "button" || expression.text === "submit")) continue;
     const special = target.rename?.[name];
+    if (special?.adapt && expression) {
+      const adapted = adaptHandler(special.adapt, name, expression, context);
+      if (adapted !== null) out.push(`${special.to}=${adapted}`);
+      continue;
+    }
+    if (special?.classes && expression) {
+      const classes = translateClassExpression(expression, context);
+      out.push(/^"[^"\\]*"$/.test(classes) ? `${special.to}=${classes}` : `${special.to}={${classes}}`);
+      continue;
+    }
+    if (special && !special.text && expression) {
+      out.push(`${special.to}=${expression.kind === SyntaxKind.StringLiteral ? source(context.text, expression) : `{${convertExpression(expression, context)}}`}`);
+      continue;
+    }
     if (special && expression) {
       context.needs.elements.add("Text");
       const value = expression.kind === SyntaxKind.StringLiteral ? source(context.text, expression) : `{${convertExpression(expression, context)}}`;
@@ -462,6 +609,10 @@ function mappedAttributes(attributes, tag, target, context) {
     }
     const renamed = MAPPED_RENAMES.find(([from, to]) => from === name && props.has(to))?.[1] ?? name;
     const member = props.get(renamed);
+    if (!member && MAPPED_DROPPED.has(name)) {
+      context.issues.push({ level: "note", what: `<${tag} ${name}> dropped: ${MAPPED_DROPPED.get(name)}` });
+      continue;
+    }
     if (!member) {
       context.issues.push({ level: "error", what: `<${tag} ${name}=…>: ${target.name} in ${target.module} has no prop ${renamed}` });
       continue;
@@ -497,7 +648,9 @@ function convertTooltip(node, tag, target, context) {
   if (textOnly(content, context)) context.needs.elements.add("Text");
   const contentCode = body.length === 1 ? body[0] : layout("", [], body).replace(/<\/>$/, "</>");
   const inner = joinChildren(convertChildren(trigger, context, false), true, context);
-  return layout(target.name, [...attributes, `content={${contentCode}}`], inner);
+  const rootAttributes = context.rootAt === context.jsxDepth && target.props.has("triggerTestID") ? ["triggerTestID={props.testID}"] : [];
+  if (rootAttributes.length > 0) context.rootAt = null;
+  return layout(target.name, [...rootAttributes, ...attributes, `content={${contentCode}}`], inner);
 }
 
 function convertMapped(node, tag, target, context) {
@@ -518,9 +671,10 @@ function convertMapped(node, tag, target, context) {
     else if (target.props.has("children")) children = joinChildren(convertChildren(node, context, false), true, context);
     else context.issues.push({ level: "error", what: `<${tag}> has children, and ${target.name} takes none` });
   }
-  if (context.rootAt === context.jsxDepth && target.props.has("testID") && !attributes.some((attribute) => attribute.startsWith("testID="))) {
+  const rootID = target.props.has("triggerTestID") ? "triggerTestID" : "testID";
+  if (context.rootAt === context.jsxDepth && target.props.has(rootID) && !attributes.some((attribute) => attribute.startsWith(`${rootID}=`))) {
     context.rootAt = null;
-    attributes.unshift("testID={props.testID}");
+    attributes.unshift(`${rootID}={props.testID}`);
   }
   return layout(target.name, attributes, children);
 }

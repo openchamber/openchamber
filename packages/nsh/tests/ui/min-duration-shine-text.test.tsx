@@ -5,12 +5,14 @@ import reactDark from "../../units/min-duration-shine-text/react.dark.layout.jso
 import reactLight from "../../units/min-duration-shine-text/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
 
+const states = [...minDurationShineTextStates];
+
 describe("MinDurationShineText", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("min-duration-shine-text", { colorScheme: scheme });
-      for (const { id } of minDurationShineTextStates) {
-        const expected = react.nodes.find((node) => node.testID === id);
+      for (const { id } of states) {
+        const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;

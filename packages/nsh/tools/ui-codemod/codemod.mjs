@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,8 +27,30 @@ const unitOf = (module) => path.basename(module).replace(/\.tsx?$/, "").replace(
 const registryFile = JSON.parse(readFileSync(path.join(packageDir, "shared-modules.json"), "utf8"));
 const iconNamesFile = path.join(packageDir, "src/ui/icons/names.json");
 const iconNames = new Set(JSON.parse(readFileSync(iconNamesFile, "utf8")));
+const hotReached = new Map();
+const TYPE_ONLY = /^\s*(?:import|export)\s+type\b[^;]*?\bfrom\s*["'][^"']+["'];?/gm;
+const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']([^"']+)["']/g;
+function firstHot(key, trail = new Set()) {
+  if (key in registryFile.hot) return key;
+  if (hotReached.has(key)) return hotReached.get(key);
+  if (trail.has(key)) return null;
+  trail.add(key);
+  let found = null;
+  const file = path.join(uiSource, key);
+  const text = existsSync(file) ? readFileSync(file, "utf8").replace(TYPE_ONLY, "") : "";
+  for (const [, specifier] of text.matchAll(SPECIFIER)) {
+    const base = specifier.startsWith("@/") ? path.join(uiSource, specifier.slice(2)) : specifier.startsWith(".") ? path.resolve(path.dirname(file), specifier) : null;
+    const next = base ? [`${base}.ts`, `${base}.tsx`, path.join(base, "index.ts")].find((candidate) => existsSync(candidate)) : null;
+    if (!next) continue;
+    found = firstHot(path.relative(uiSource, next), trail);
+    if (found) break;
+  }
+  if (found || trail.size === 1) hotReached.set(key, found);
+  return found;
+}
 const { units, files: unitFiles } = loadUnits();
 const options = {
+  hot: (key) => firstHot(key),
   units,
   unitFiles,
   uiSource,
@@ -117,7 +140,10 @@ for (const module of modules) {
 }
 
 if (write) writeRegistry(deriveRegistry());
-if (write) writeFileSync(iconNamesFile, `${JSON.stringify([...iconNames].sort(), null, 2)}\n`);
+if (write) {
+  writeFileSync(iconNamesFile, `${JSON.stringify([...iconNames].sort(), null, 2)}\n`);
+  execFileSync(process.execPath, [path.join(packageDir, "tools/icons.mjs")], { cwd: packageDir, stdio: "ignore" });
+}
 if (reportFile) writeFileSync(reportFile, `${JSON.stringify(results, null, 1)}\n`);
 for (const result of results) {
   const errors = result.issues.filter((issue) => issue.level === "error");

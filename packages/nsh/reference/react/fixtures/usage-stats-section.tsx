@@ -11,7 +11,7 @@ export function SectionFixture() {
         {usageStatsSectionStates.map(({ id, width, direction, props }) => (
           <div key={id} dir={direction} data-testid={`${id}-frame`} style={{ width }}>
             <Tag id={id}>
-              <Section {...props} />
+              <Section {...props} children={<div>{props.children}</div>} />
             </Tag>
           </div>
         ))}

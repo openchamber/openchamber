@@ -192,7 +192,7 @@ export function loadUnits() {
     const exports = new Map();
     for (const [reactName, target] of Object.entries(value.exports)) {
       if (target === null) exports.set(reactName, { name: null, props: new Map(), reason: value.reason ?? "NSH draws nothing for it" });
-      else if (typeof target === "object") exports.set(reactName, { name: target.name, props: componentProps(entry, target.name, files), rename: target.rename ?? {} });
+      else if (target instanceof Object) exports.set(reactName, { name: target.name, props: componentProps(entry, target.name, files), rename: target.rename ?? {} });
       else exports.set(reactName, { name: target, props: componentProps(entry, target, files) });
     }
     units.set(reactModule, { module: value.module, exports, values: new Map(Object.entries(value.values ?? {})) });

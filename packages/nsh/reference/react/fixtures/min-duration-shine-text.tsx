@@ -11,7 +11,7 @@ export function MinDurationShineTextFixture() {
         {minDurationShineTextStates.map(({ id, width, direction, props }) => (
           <div key={id} dir={direction} data-testid={`${id}-frame`} style={{ width }}>
             <Tag id={id}>
-              <MinDurationShineText {...props} />
+              <MinDurationShineText {...props} children={<div>{props.children}</div>} />
             </Tag>
           </div>
         ))}

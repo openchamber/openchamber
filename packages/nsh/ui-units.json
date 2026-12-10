@@ -325,8 +325,27 @@
     "components/ui/input.tsx": {
       "module": "src/ui/input/input.tsx",
       "exports": {
-        "Input": "Input"
-      }
+        "Input": {
+          "name": "Input",
+          "rename": {
+            "inputSize": {
+              "to": "size"
+            },
+            "aria-label": {
+              "to": "label"
+            },
+            "onChange": {
+              "to": "onChange",
+              "adapt": "value"
+            },
+            "onKeyDown": {
+              "to": "onSubmit",
+              "adapt": "enter"
+            }
+          }
+        }
+      },
+      "hand": true
     },
     "components/ui/JsonTreeView.tsx": {
       "module": "src/ui/json-tree/json-tree-view.tsx",
@@ -515,8 +534,24 @@
     "components/ui/textarea.tsx": {
       "module": "src/ui/textarea.tsx",
       "exports": {
-        "Textarea": "Textarea"
-      }
+        "Textarea": {
+          "name": "Textarea",
+          "rename": {
+            "onChange": {
+              "to": "onChange",
+              "adapt": "value"
+            },
+            "aria-label": {
+              "to": "accessibilityLabel"
+            },
+            "className": {
+              "to": "outerClass",
+              "classes": true
+            }
+          }
+        }
+      },
+      "hand": true
     },
     "components/ui/toast.ts": {
       "module": "src/ui/toast.ts",

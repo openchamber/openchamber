@@ -5,12 +5,14 @@ import reactDark from "../../units/usage-stats-section/react.dark.layout.json";
 import reactLight from "../../units/usage-stats-section/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
 
+const states = [...usageStatsSectionStates];
+
 describe("Section", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("usage-stats-section", { colorScheme: scheme });
-      for (const { id } of usageStatsSectionStates) {
-        const expected = react.nodes.find((node) => node.testID === id);
+      for (const { id } of states) {
+        const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;

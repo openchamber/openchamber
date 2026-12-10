@@ -47,6 +47,7 @@ import icon_file_copy from "./file-copy.svg";
 import icon_file_edit from "./file-edit.svg";
 import icon_file_forbid from "./file-forbid.svg";
 import icon_file_text from "./file-text.svg";
+import icon_filter_3 from "./filter-3.svg";
 import icon_flashlight from "./flashlight.svg";
 import icon_flow_chart from "./flow-chart.svg";
 import icon_folder from "./folder.svg";
@@ -61,6 +62,7 @@ import icon_history from "./history.svg";
 import icon_home_office from "./home-office.svg";
 import icon_image from "./image.svg";
 import icon_information from "./information.svg";
+import icon_layout_column from "./layout-column.svg";
 import icon_layout_left from "./layout-left.svg";
 import icon_layout_right from "./layout-right.svg";
 import icon_lead from "./lead.svg";
@@ -155,6 +157,7 @@ export const icons = {
   "file-edit": icon_file_edit,
   "file-forbid": icon_file_forbid,
   "file-text": icon_file_text,
+  "filter-3": icon_filter_3,
   "flashlight": icon_flashlight,
   "flow-chart": icon_flow_chart,
   "folder": icon_folder,
@@ -169,6 +172,7 @@ export const icons = {
   "home-office": icon_home_office,
   "image": icon_image,
   "information": icon_information,
+  "layout-column": icon_layout_column,
   "layout-left": icon_layout_left,
   "layout-right": icon_layout_right,
   "lead": icon_lead,

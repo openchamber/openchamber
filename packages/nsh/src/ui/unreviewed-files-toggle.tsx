@@ -30,7 +30,7 @@ export function UnreviewedFilesToggle(props: UnreviewedFilesToggleProps) {
     );
     return (
       compact ? (
-        <Tooltip side="bottom" content={<Text>{label}</Text>}>{button}</Tooltip>
+        <Tooltip triggerTestID={props.testID} side="bottom" content={<Text>{label}</Text>}>{button}</Tooltip>
       ) : button
     );
   };

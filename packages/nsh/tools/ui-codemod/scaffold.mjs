@@ -61,6 +61,13 @@ export function planStates(members, issues, aliases = new Map()) {
       if (nullable) variants.push([`${member.name}-null`, { [member.name]: null }]);
       continue;
     }
+    if (/^(?:readonly\s+string\[\]|string\[\]|(?:Readonly)?Array<string>|ReadonlyArray<string>)$/.test(type)) {
+      dataTypes.push(`${member.name}${member.optional ? "?" : ""}: readonly string[];`);
+      base[member.name] = ["src/lib/example.ts", "42 lines", "UTF-8"];
+      variants.push([`${member.name}-empty`, { [member.name]: [] }]);
+      variants.push([`${member.name}-one`, { [member.name]: ["src/lib/example.ts"] }]);
+      continue;
+    }
     if (LITERALS.test(type)) {
       const values = type.split("|").map((part) => part.trim()).filter((part) => part !== "null" && part !== "undefined").map((part) => part.slice(1, -1));
       dataTypes.push(`${member.name}${member.optional ? "?" : ""}: ${type};`);
@@ -148,7 +155,7 @@ ${blocks.join("\n")}
 
 export function referenceFixture(unit, parts, modulePath, fragmentRoot = false) {
   const blocks = parts.map((part) => {
-    const handlers = part.plan.handlers.map((handler) => ` ${handler}={() => undefined}`).join("");
+    const handlers = part.plan.handlers.map((handler) => ` ${handler}={() => undefined}`).join("") + (part.plan.nodeProps ?? []).map((name) => ` ${name}={<div>{props.${name}}</div>}`).join("");
     return `        {${part.statesName}.map(({ id, width, direction, props }) => (
           <div key={id} dir={direction} data-testid={\`\${id}-frame\`} style={{ width }}>
             ${fragmentRoot ? `<div data-testid={id}${fragmentRoot === "row" ? ' style={{ display: "flex", alignItems: "center", gap: 0 }}' : ""}>
