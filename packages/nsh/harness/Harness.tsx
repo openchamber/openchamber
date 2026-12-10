@@ -3,9 +3,11 @@ import { host, mount, Text, View } from "nsh";
 import { ButtonFixture } from "./fixtures/button";
 import { PauseClockFixture } from "./fixtures/pause-clock";
 import { RadioFixture } from "./fixtures/radio";
+import { RowTooltipFixture } from "./fixtures/row-tooltip";
 import { SkeletonFixture } from "./fixtures/skeleton";
 import { SpinnerFixture } from "./fixtures/spinner";
 import { SwitchFixture } from "./fixtures/switch";
+import { TooltipFixture } from "./fixtures/tooltip";
 import { ChatFixture, SettingsFixture } from "./fixtures/screens";
 
 const fixtures = new Map([
@@ -14,9 +16,11 @@ const fixtures = new Map([
   ["settings", SettingsFixture],
   ["pause-clock", PauseClockFixture],
   ["radio", RadioFixture],
+  ["row-tooltip", RowTooltipFixture],
   ["skeleton", SkeletonFixture],
   ["spinner", SpinnerFixture],
   ["switch", SwitchFixture],
+  ["tooltip", TooltipFixture],
 ]);
 
 function Harness() {

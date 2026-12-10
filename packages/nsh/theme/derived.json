@@ -6,6 +6,8 @@
     "or { \"light\": ..., \"dark\": ... } when the React rule differs by appearance (`dark:` classes, `.dark` rules)."
   ],
   "tokens": {
+    "oc-glass-tooltip": "color-mix(in srgb, var(--surface-elevated) var(--oc-glass-tooltip-opacity), transparent)",
+    "oc-glass-popover": "color-mix(in srgb, var(--surface-elevated) var(--oc-glass-popover-opacity), transparent)",
     "radio-edge": "color-mix(in srgb, var(--foreground) 40%, var(--interactive-border))",
     "radio-edge-checked": "color-mix(in srgb, var(--foreground) 60%, var(--interactive-border))",
     "btn-default-bg": {

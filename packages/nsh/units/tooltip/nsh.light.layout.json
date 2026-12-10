@@ -1,0 +1,618 @@
+{
+  "nodes": [
+    {
+      "background": null,
+      "bounds": {
+        "height": 800.0,
+        "width": 1280.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 2,
+      "kind": "Modal",
+      "opacity": 1.0,
+      "parent": 1,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#fdfcfaff",
+      "bounds": {
+        "height": 800.0,
+        "width": 1280.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 4,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 2,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#fdfcfaff",
+      "bounds": {
+        "height": 232.0,
+        "width": 760.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 6,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 4,
+      "radius": 0.0,
+      "testID": "fixture"
+    },
+    {
+      "background": "#0000000a",
+      "bounds": {
+        "height": 28.0,
+        "width": 96.0,
+        "x": 64.0,
+        "y": 56.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 8,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 7.0,
+      "testID": "tooltip-top-trigger"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 28.0,
+        "width": 96.0,
+        "x": 64.0,
+        "y": 56.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 16,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 8,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 23.0,
+        "x": 101.0,
+        "y": 60.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 18,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 16,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.0,
+        "fontWeight": 400,
+        "lineHeight": 19.5,
+        "text": "Top"
+      }
+    },
+    {
+      "background": "#0000000a",
+      "bounds": {
+        "height": 28.0,
+        "width": 96.0,
+        "x": 224.0,
+        "y": 56.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 22,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 7.0,
+      "testID": "tooltip-bottom-trigger"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 28.0,
+        "width": 96.0,
+        "x": 224.0,
+        "y": 56.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 30,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 22,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 45.0,
+        "x": 250.0,
+        "y": 60.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 32,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 30,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.0,
+        "fontWeight": 400,
+        "lineHeight": 19.5,
+        "text": "Bottom"
+      }
+    },
+    {
+      "background": "#0000000a",
+      "bounds": {
+        "height": 28.0,
+        "width": 96.0,
+        "x": 384.0,
+        "y": 56.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 36,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 7.0,
+      "testID": "tooltip-card-trigger"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 28.0,
+        "width": 96.0,
+        "x": 384.0,
+        "y": 56.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 52,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 36,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 29.0,
+        "x": 418.0,
+        "y": 60.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 54,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 52,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.0,
+        "fontWeight": 400,
+        "lineHeight": 19.5,
+        "text": "Card"
+      }
+    },
+    {
+      "background": "#0000000a",
+      "bounds": {
+        "height": 28.0,
+        "width": 96.0,
+        "x": 544.0,
+        "y": 56.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 58,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 7.0,
+      "testID": "tooltip-arrow-trigger"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 28.0,
+        "width": 96.0,
+        "x": 544.0,
+        "y": 56.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 70,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 58,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 36.0,
+        "x": 574.0,
+        "y": 60.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 72,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 70,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.0,
+        "fontWeight": 400,
+        "lineHeight": 19.5,
+        "text": "Arrow"
+      }
+    },
+    {
+      "background": "#0000000a",
+      "bounds": {
+        "height": 28.0,
+        "width": 96.0,
+        "x": 64.0,
+        "y": 148.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 76,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 7.0,
+      "testID": "tooltip-closed-trigger"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 28.0,
+        "width": 96.0,
+        "x": 64.0,
+        "y": 148.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 84,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 76,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 43.0,
+        "x": 91.0,
+        "y": 152.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 86,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 84,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.0,
+        "fontWeight": 400,
+        "lineHeight": 19.5,
+        "text": "Closed"
+      }
+    },
+    {
+      "background": "#f4f2f09e",
+      "bounds": {
+        "height": 32.0,
+        "width": 108.0,
+        "x": 538.0,
+        "y": 84.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 60,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 2,
+      "radius": 12.0,
+      "testID": "tooltip-arrow-content"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 18.0,
+        "width": 82.0,
+        "x": 551.0,
+        "y": 91.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 62,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 60,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0,
+        "text": "With an arrow"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 6.0,
+        "width": 12.0,
+        "x": 586.0,
+        "y": 79.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 66,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 60,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#f3f2f0ff",
+      "bounds": {
+        "height": 8.0,
+        "width": 8.0,
+        "x": 588.0,
+        "y": 81.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 68,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 66,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#f3f1ef80",
+      "bounds": {
+        "height": 30.0,
+        "width": 232.0,
+        "x": 316.0,
+        "y": 26.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 38,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 2,
+      "radius": 12.0,
+      "testID": "tooltip-card-content"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 18.0,
+        "width": 208.0,
+        "x": 328.0,
+        "y": 32.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 40,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 38,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0,
+        "text": "Opens the session in a new window"
+      }
+    },
+    {
+      "background": "#ffffffb3",
+      "bounds": {
+        "height": 1.0,
+        "width": 208.0,
+        "x": 328.0,
+        "y": 26.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 44,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 38,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 31.0,
+        "width": 233.0,
+        "x": 316.0,
+        "y": 26.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 46,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 38,
+      "radius": 12.5,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 0.0,
+        "width": 0.0,
+        "x": 316.0,
+        "y": 26.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": true,
+      "id": 48,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 38,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 0.0,
+        "width": 0.0,
+        "x": 316.0,
+        "y": 26.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": true,
+      "id": 50,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 48,
+      "radius": 12.0,
+      "testID": null
+    },
+    {
+      "background": "#f4f2f09e",
+      "bounds": {
+        "height": 32.0,
+        "width": 82.0,
+        "x": 231.0,
+        "y": 84.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 24,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 2,
+      "radius": 12.0,
+      "testID": "tooltip-bottom-content"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 18.0,
+        "width": 56.0,
+        "x": 244.0,
+        "y": 91.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 26,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 24,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0,
+        "text": "Close tab"
+      }
+    },
+    {
+      "background": "#f4f2f09e",
+      "bounds": {
+        "height": 32.0,
+        "width": 113.0,
+        "x": 56.0,
+        "y": 24.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 10,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 2,
+      "radius": 12.0,
+      "testID": "tooltip-top-content"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 18.0,
+        "width": 87.0,
+        "x": 69.0,
+        "y": 31.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 12,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 10,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0,
+        "text": "Copy message"
+      }
+    }
+  ],
+  "scheme": "light",
+  "source": "nsh",
+  "unit": "tooltip",
+  "viewport": {
+    "height": 800.0,
+    "width": 1280.0
+  }
+}

@@ -32,7 +32,7 @@ describe("Spinner", () => {
   test("steps one bar every 250 ms on the shared clock, four times a second", async () => {
     const app = await openRunning();
     const start = opacities(app, "spinner-default");
-    await app.clock.runFor(250);
+    await app.clock?.runFor(250);
     const next = opacities(app, "spinner-default");
     expect(next).not.toEqual(start);
     expect(next.indexOf(1)).toBe((start.indexOf(1) + 1) % 8);
@@ -46,7 +46,7 @@ describe("Spinner", () => {
       host: { params: { unit: "spinner" } },
     });
     const start = opacities(app, "spinner-default");
-    await app.clock.runFor(1000);
+    await app.clock?.runFor(1000);
     expect(opacities(app, "spinner-default")).toEqual(start);
   });
 
