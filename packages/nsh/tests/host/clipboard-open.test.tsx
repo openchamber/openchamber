@@ -40,10 +40,11 @@ test("navigator.clipboard.write puts an image or rich text on NSH's clipboard, a
     { text: "bold", html: "<b>bold</b>" },
   ]);
 
-  expect(JSON.parse(results.open)).toEqual([null, null, null, null, null, null, null, null, null]);
+  expect(JSON.parse(results.open)).toEqual([null, null, null, null, null, null, null, null, null, null]);
   expect(opened).toEqual(["https://example.test/docs?q=1", "mailto:team@example.test?subject=Hi"]);
   const warnings = (): string[] => JSON.parse(app.storage().warnings ?? "[]");
-  await app.waitUntil(() => warnings().some((line) => line.startsWith("openExternal: could not open http://denied.test/")));
-  expect(warnings().filter((line) => line.startsWith("openExternal: refused"))).toHaveLength(6);
-  expect(warnings().find((line) => line.startsWith("openExternal: could not open"))).toContain("ERR_ACCESS_DENIED");
+  await app.waitUntil(() => warnings().some((line) => line.startsWith("openExternal: the platform refused")));
+  expect(warnings().filter((line) => line.startsWith("openExternal: refused"))).toHaveLength(7);
+  expect(warnings().find((line) => line.startsWith("openExternal: the platform refused"))).toBe("openExternal: the platform refused to open an address (ERR_ACCESS_DENIED)");
+  expect(warnings().join("\n")).not.toMatch(/denied\.test|secret|password/);
 });

@@ -53,7 +53,10 @@ export async function writeClipboardItems(items: readonly HostClipboardItem[]): 
   const read = async (type: string) => (item.types.includes(type) ? (await item.getType(type)).text() : null);
   const html = await read("text/html");
   const text = (await read("text/plain")) ?? "";
-  if ((await Clipboard.write({ text, html })) === "failed") throw notAllowed("The clipboard refused the item.");
+  const written = await Clipboard.write({ text, html }).catch((error: Error) => {
+    throw notAllowed(`The clipboard refused the item: ${error.message}`);
+  });
+  if (written === "failed") throw notAllowed("The clipboard refused the item.");
 }
 
 if (!("ClipboardItem" in globalThis)) Object.defineProperty(globalThis, "ClipboardItem", { value: HostClipboardItem, writable: true, configurable: true });

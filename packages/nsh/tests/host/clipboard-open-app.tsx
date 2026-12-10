@@ -46,6 +46,7 @@ async function exercise() {
       openExternal("mailto:a@example.test?x-evil=1"),
       openExternal("not a url"),
       openExternal(""),
+      openExternal("openchamber://connect?s=secret"),
     ];
     return JSON.stringify(results);
   });
