@@ -73,7 +73,8 @@ function DisclosureMarker(props: { open: boolean }) {
   );
 }
 
-function DetailsCase({ state }: { state: Extract<ToolBlockLineState, { kind: "details" }> }) {
+function DetailsCase(props: { state: Extract<ToolBlockLineState, { kind: "details" }> }) {
+  const { state } = props;
   const open = signal(state.initiallyOpen);
   const toggle = () => {
     const next = !open();

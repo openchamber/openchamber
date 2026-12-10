@@ -52,7 +52,7 @@ describe("Tool block line", () => {
     expect(app.layout("id:line-default-strip")).toMatchObject({ y: 16, height: 24 });
     expect(app.viewStyle("id:body-ltr-stroke")?.effectiveOpacity).toBe(1);
 
-    await app.send("tool-block-line:update");
+    await app.host.send("tool-block-line:update");
 
     expect(app.layout("id:line-default-strip")).toMatchObject({ y: 19, height: 16 });
     expect(app.layout("id:line-default-stroke")).toMatchObject({ y: 19, height: 16 });
