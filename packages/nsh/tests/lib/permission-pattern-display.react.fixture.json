@@ -1,0 +1,105 @@
+[
+  {
+    "operation": "getVisiblePermissionPatterns",
+    "input": [
+      [
+        "alpha",
+        "alpha*",
+        "hook:alpha"
+      ],
+      "alpha"
+    ],
+    "expected": [
+      "alpha*",
+      "hook:alpha"
+    ]
+  },
+  {
+    "operation": "getVisiblePermissionPatterns",
+    "input": [
+      [
+        "first",
+        "second",
+        "third",
+        "all"
+      ],
+      "first\n  second | third"
+    ],
+    "expected": [
+      "all"
+    ]
+  },
+  {
+    "operation": "getVisiblePermissionPatterns",
+    "input": [
+      [
+        "one",
+        "two",
+        "three",
+        "four"
+      ],
+      "one && two || three |& four"
+    ],
+    "expected": []
+  },
+  {
+    "operation": "getVisiblePermissionPatterns",
+    "input": [
+      [
+        "",
+        "alpha",
+        "hook:alpha"
+      ],
+      ""
+    ],
+    "expected": [
+      "",
+      "alpha",
+      "hook:alpha"
+    ]
+  },
+  {
+    "operation": "getVisiblePermissionPatterns",
+    "input": [
+      [
+        "alpha",
+        "alpha",
+        "beta"
+      ],
+      "alpha"
+    ],
+    "expected": [
+      "beta"
+    ]
+  },
+  {
+    "operation": "getVisiblePermissionPatterns",
+    "input": [
+      [
+        "a",
+        "b",
+        "say 'a|b; c'",
+        "tail"
+      ],
+      "say 'a|b; c' ; tail"
+    ],
+    "expected": [
+      "a",
+      "b"
+    ]
+  },
+  {
+    "operation": "getVisiblePermissionPatterns",
+    "input": [
+      [
+        "say \"a\\\";b\"",
+        "next",
+        "b"
+      ],
+      "say \"a\\\";b\" | next"
+    ],
+    "expected": [
+      "b"
+    ]
+  }
+]
