@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { children, kind, source, start, SyntaxKind } from "./parse.mjs";
+import { literalValues } from "./units.mjs";
 const VIEW_TAGS = new Set(["div", "section", "article", "header", "footer", "nav", "main", "aside", "form", "fieldset", "ul", "ol", "li", "figure", "dl", "dt", "dd"]);
 const TEXT_TAGS = new Set(["span", "p", "h1", "h2", "h3", "h4", "h5", "h6", "label", "strong", "em", "b", "i", "small", "code", "bdi", "mark", "abbr", "time", "sub", "sup", "kbd", "q", "s", "u", "del", "ins", "pre", "blockquote", "legend"]);
 const LAYOUT_CLASS = /(^|\s)(?:[\w-]+:)*(flex|inline-flex|grid|inline-grid)(\s|$)/;
@@ -98,7 +99,7 @@ function classOf(node, context) {
     const name = source(context.text, attribute.name);
     if (name !== "className")
       continue;
-    return source(context.text, attribute);
+    return [...source(context.text, attribute).matchAll(/(["'`])((?:(?!\1)[^\\]|\\.)*)\1/g)].map((match) => match[2]).join(" ");
   }
   return "";
 }
@@ -119,10 +120,24 @@ function isTextish(node, context) {
     const expression = node.expression;
     if (!expression)
       return true;
-    if (containsJsx(expression))
-      return false;
+    if (containsJsx(expression)) {
+      const found = [];
+      const collect = (node) => {
+        if (node.kind === SyntaxKind.JsxElement || node.kind === SyntaxKind.JsxSelfClosingElement || node.kind === SyntaxKind.JsxFragment) {
+          found.push(node);
+          return;
+        }
+        if (node.kind === SyntaxKind.ArrowFunction || node.kind === SyntaxKind.FunctionExpression || node.kind === SyntaxKind.CallExpression) {
+          found.push(null);
+          return;
+        }
+        node.forEachChild(collect);
+      };
+      collect(expression);
+      return found.every((jsx) => jsx !== null && jsx.kind !== SyntaxKind.JsxFragment && isTextish(jsx, context));
+    }
     const name = source(context.text, expression);
-    return !context.nodeProps.has(name);
+    return !context.nodeProps.has(name) && !context.nodeProps.has(name.split(/[.?(]/)[0]);
   }
   if (elementKind(node, context) !== "text")
     return false;
@@ -144,7 +159,8 @@ function convertChildren(node, context, inText) {
       if (!expression)
         continue;
       const textish = isTextish(child, context);
-      out.push({ kind: textish ? "text" : "node", code: `{${convertExpression(expression, context)}}` });
+      const guarded = expression.kind === SyntaxKind.BinaryExpression && expression.operatorToken.kind === SyntaxKind.AmpersandAmpersandToken && !containsJsx(expression);
+      out.push({ kind: textish ? "text" : "node", code: `{${convertExpression(expression, context)}}`, guard: guarded ? [convertExpression(expression.left, context), convertExpression(expression.right, context)] : null });
       continue;
     }
     const textish = isTextish(child, context);
@@ -157,16 +173,23 @@ function joinChildren(children, wrapText, context) {
     return children.length > 0 && children.every((child) => child.kind === "text") ? [children.map((child) => child.code).join("")] : children.map((child) => child.code);
   const out = [];
   let run = [];
+  let guard = null;
   const flush = () => {
     if (run.length > 0) {
       context.needs.elements.add("Text");
-      out.push(`<Text>${run.join("")}</Text>`);
+      out.push(run.length === 1 && guard ? `{${guard[0]} ? <Text>{${guard[1]}}</Text> : null}` : `<Text>${run.join("")}</Text>`);
     }
     run = [];
+    guard = null;
   };
   for (const child of children) {
-    if (child.kind === "text")
+    if (child.kind === "text" && context.flexParent && child.code.startsWith("<")) {
+      flush();
+      out.push(child.code);
+    } else if (child.kind === "text") {
+      guard = run.length === 0 ? child.guard ?? null : null;
       run.push(child.code);
+    }
     else {
       flush();
       out.push(child.code);
@@ -286,6 +309,12 @@ function convertAttributes(node, context, nshKind) {
       out.push(`accessibilityLabel=${code}`);
       continue;
     }
+    if (name === "data-row-tooltip") {
+      context.needs.tooltip = true;
+      context.needs.elements.add("Text");
+      out.push(`tooltip={${raw} ? <TooltipContent><Text>{${raw}}</Text></TooltipContent> : undefined}`);
+      continue;
+    }
     if (name === "aria-hidden") {
       out.push(raw === "true" || raw === '"true"' ? "accessibilityElementsHidden" : `accessibilityElementsHidden={${raw} === true || ${raw} === "true"}`);
       continue;
@@ -395,6 +424,107 @@ function convertIcon(node, context) {
   const classes = expression === null ? `class="tint-current"` : expression.startsWith('"') ? `class=${JSON.stringify(`tint-current ${JSON.parse(expression)}`)}` : `class={["tint-current", ${expression}].join(" ")}`;
   return element("Image", [`src={icons[${JSON.stringify(name)}]}`, ...rest, classes], [], context);
 }
+function textOnly(node, context) {
+  const kids = jsxChildren(node);
+  return kids.length > 0 && kids.every((child) => child.kind === SyntaxKind.JsxText || (child.kind === SyntaxKind.JsxExpression && (!child.expression || (!containsJsx(child.expression) && !context.nodeProps.has(source(context.text, child.expression))))));
+}
+
+function textValue(node, context) {
+  const parts = convertChildren(node, context, true).map((child) => child.code);
+  if (parts.length === 1 && /^\{[\s\S]*\}$/.test(parts[0])) return parts[0];
+  const joined = parts.join("");
+  return /[{}<>]/.test(joined) ? `{\`${joined.replace(/`/g, "\\`")}\`}` : JSON.stringify(joined.trim());
+}
+
+const MAPPED_RENAMES = [["className", "class"], ["data-testid", "testID"], ["onClick", "onPress"], ["aria-label", "accessibilityLabel"], ["aria-pressed", "pressed"], ["delayDuration", "delay"]];
+
+function mappedAttributes(attributes, tag, target, context) {
+  const out = [];
+  const props = target.props;
+  for (const attribute of attributes) {
+    if (attribute.kind === SyntaxKind.JsxSpreadAttribute) {
+      context.issues.push({ level: "error", what: `<${tag} ${source(context.text, attribute)}>: spread props on a mapped component` });
+      continue;
+    }
+    const name = source(context.text, attribute.name);
+    const expression = attributeValue(attribute, context);
+    if (name === "key") {
+      out.push(`key=${expression ? (expression.kind === SyntaxKind.StringLiteral ? source(context.text, expression) : `{${convertExpression(expression, context)}}`) : "{true}"}`);
+      continue;
+    }
+    if (name === "type" && expression?.kind === SyntaxKind.StringLiteral && (expression.text === "button" || expression.text === "submit")) continue;
+    const special = target.rename?.[name];
+    if (special && expression) {
+      context.needs.elements.add("Text");
+      const value = expression.kind === SyntaxKind.StringLiteral ? source(context.text, expression) : `{${convertExpression(expression, context)}}`;
+      out.push(special.text ? `${special.to}={<Text>${value}</Text>}` : `${special.to}=${value}`);
+      continue;
+    }
+    const renamed = MAPPED_RENAMES.find(([from, to]) => from === name && props.has(to))?.[1] ?? name;
+    const member = props.get(renamed);
+    if (!member) {
+      context.issues.push({ level: "error", what: `<${tag} ${name}=…>: ${target.name} in ${target.module} has no prop ${renamed}` });
+      continue;
+    }
+    if (name === "className") {
+      const classes = translateClassExpression(expression, context);
+      out.push(/^"[^"\\]*"$/.test(classes) ? `class=${classes}` : `class={${classes}}`);
+      continue;
+    }
+    if (expression?.kind === SyntaxKind.StringLiteral) {
+      const allowed = literalValues(member, target.files);
+      if (allowed && !allowed.has(expression.text)) context.issues.push({ level: "error", what: `<${tag} ${name}="${expression.text}">: ${target.name}'s ${renamed} takes ${[...allowed].join(" | ")}` });
+      out.push(`${renamed}=${source(context.text, expression)}`);
+      continue;
+    }
+    out.push(expression ? `${renamed}={${convertExpression(expression, context)}}` : renamed);
+  }
+  return out;
+}
+
+function convertTooltip(node, tag, target, context) {
+  const parts = jsxChildren(node).filter((child) => child.kind !== SyntaxKind.JsxText || source(context.text, child).trim());
+  const trigger = parts.find((child) => (child.kind === SyntaxKind.JsxElement || child.kind === SyntaxKind.JsxSelfClosingElement) && tagOf(child, context) === "TooltipTrigger");
+  const content = parts.find((child) => (child.kind === SyntaxKind.JsxElement || child.kind === SyntaxKind.JsxSelfClosingElement) && context.mapped?.get(tagOf(child, context))?.name === "TooltipContent");
+  if (!trigger || !content || parts.length !== 2) {
+    context.issues.push({ level: "error", what: `<${tag}> is not a TooltipTrigger with one TooltipContent` });
+    return "";
+  }
+  const triggerAttributes = attributesOf(trigger).filter((attribute) => !(attribute.kind === SyntaxKind.JsxAttribute && source(context.text, attribute.name) === "asChild"));
+  if (triggerAttributes.length > 0) context.issues.push({ level: "error", what: `<TooltipTrigger> props other than asChild (${triggerAttributes.map((attribute) => source(context.text, attribute)).join(" ")})` });
+  const attributes = [...mappedAttributes(attributesOf(node), tag, target, context), ...mappedAttributes(attributesOf(content), "TooltipContent", target, context)];
+  const body = textOnly(content, context) ? [`<Text>${convertChildren(content, context, true).map((child) => child.code).join("")}</Text>`] : joinChildren(convertChildren(content, context, false), true, context);
+  if (textOnly(content, context)) context.needs.elements.add("Text");
+  const contentCode = body.length === 1 ? body[0] : layout("", [], body).replace(/<\/>$/, "</>");
+  const inner = joinChildren(convertChildren(trigger, context, false), true, context);
+  return layout(target.name, [...attributes, `content={${contentCode}}`], inner);
+}
+
+function convertMapped(node, tag, target, context) {
+  if (target.name === null) {
+    context.issues.push({ level: "note", what: `<${tag}> dropped: ${target.reason}` });
+    return context.jsxDepth > 1 ? "{null}" : "null";
+  }
+  if (!target.props) {
+    context.issues.push({ level: "error", what: `<${tag}>: the codemod cannot read the props of ${target.name} in ${target.module}` });
+    return "";
+  }
+  if (target.name === "Tooltip" && target.module === "src/ui/tooltip.tsx") return convertTooltip(node, tag, target, context);
+  const attributes = mappedAttributes(attributesOf(node), tag, target, context);
+  const kids = jsxChildren(node).filter((child) => child.kind !== SyntaxKind.JsxText || source(context.text, child).trim());
+  let children = [];
+  if (kids.length > 0) {
+    if (textOnly(node, context) && target.props.has("label") && !attributes.some((attribute) => attribute.startsWith("label="))) attributes.push(`label=${textValue(node, context)}`);
+    else if (target.props.has("children")) children = joinChildren(convertChildren(node, context, false), true, context);
+    else context.issues.push({ level: "error", what: `<${tag}> has children, and ${target.name} takes none` });
+  }
+  if (context.rootAt === context.jsxDepth && target.props.has("testID") && !attributes.some((attribute) => attribute.startsWith("testID="))) {
+    context.rootAt = null;
+    attributes.unshift("testID={props.testID}");
+  }
+  return layout(target.name, attributes, children);
+}
+
 export function convertJsx(node, context, inText) {
   const root = context.rootTestID === true && !(context.jsxDepth > 0);
   context.jsxDepth = (context.jsxDepth ?? 0) + 1;
@@ -418,8 +548,14 @@ function convertJsxInner(node, context, inText) {
     const atRoot = context.rootAt === context.jsxDepth;
     if (atRoot) context.rootAt = null;
     const children = joinChildren(convertChildren(node, context, inText), !inText, context);
-    if (atRoot && children.length === 1 && /^<\w/.test(children[0])) return children[0].replace(/^<(\w+)/, "<$1 testID={props.testID}");
-    if (atRoot) context.issues.push({ level: "error", what: "the component returns a fragment of several parts; give the unit one root to carry its testID" });
+    if (atRoot && children.length === 1 && /^<\w/.test(children[0])) {
+      context.fragmentRoot = true;
+      return children[0].replace(/^<(\w+)/, "<$1 testID={props.testID}");
+    }
+    if (atRoot) {
+      context.fragmentRoot = "row";
+      context.issues.push({ level: "note", what: "the component returns a fragment of several parts: its fixtures wrap it in a row that carries the state's test id" });
+    }
     return layout("", [], children).replace(/^< ?\/>$/, "<></>").replace(/<\/>$/, "</>");
   }
   const tag = tagOf(node, context);
@@ -437,6 +573,8 @@ function convertJsxInner(node, context, inText) {
       });
       return layout(tag, attributes, joinChildren(convertChildren(node, context, inText), false, context));
     }
+    const target = context.mapped?.get(tag);
+    if (target) return convertMapped(node, tag, target, context);
     context.issues.push({ level: "error", what: `component <${tag}> has no NSH mapping yet` });
     return "";
   }
@@ -458,7 +596,14 @@ function convertJsxInner(node, context, inText) {
   if (inText || textish || allText && !LAYOUT_CLASS.test(classOf(node, context))) {
     return element("Text", convertAttributes(node, context, "text"), joinChildren(convertChildren(node, context, true), false, context), context);
   }
-  return element("View", convertAttributes(node, context, "view"), joinChildren(convertChildren(node, context, false), true, context), context);
+  const attributes = convertAttributes(node, context, "view");
+  const outer = context.flexParent;
+  context.flexParent = LAYOUT_CLASS.test(classOf(node, context));
+  try {
+    return element("View", attributes, joinChildren(convertChildren(node, context, false), true, context), context);
+  } finally {
+    context.flexParent = outer;
+  }
 }
 export function readExportedConstants(file) {
   const constants = new Map;

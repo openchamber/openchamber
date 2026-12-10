@@ -4,8 +4,9 @@ import { fileURLToPath } from "node:url";
 import { ClassTranslator } from "./classes.mjs";
 import { convertModule, findComponents } from "./component.mjs";
 import { convertIconComponent } from "./svg.mjs";
+import { deriveRegistry, loadUnits, writeRegistry } from "./units.mjs";
 import { parseFiles, SyntaxKind } from "./parse.mjs";
-import { behaviorTest, harnessFixture, planStates, referenceFixture, register, snapshotTest, statesFile } from "./scaffold.mjs";
+import { behaviorTest, harnessFixture, planStates, referenceFixture, register, snapshotTest, stateParts, statesFile } from "./scaffold.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const packageDir = path.resolve(here, "../..");
@@ -25,7 +26,10 @@ const unitOf = (module) => path.basename(module).replace(/\.tsx?$/, "").replace(
 const registryFile = JSON.parse(readFileSync(path.join(packageDir, "shared-modules.json"), "utf8"));
 const iconNamesFile = path.join(packageDir, "src/ui/icons/names.json");
 const iconNames = new Set(JSON.parse(readFileSync(iconNamesFile, "utf8")));
+const { units, files: unitFiles } = loadUnits();
 const options = {
+  units,
+  unitFiles,
   uiSource,
   classes: new ClassTranslator(packageDir),
   registry: new Set(Object.keys(registryFile.modules)),
@@ -43,6 +47,11 @@ for (const module of modules) {
     results.push({ module, unit, status: "cannot", issues: [{ level: "error", what: "the file did not parse" }] });
     continue;
   }
+  const registered = options.units.get(module);
+  if (registered && registered.exports.size > 0 && registered.module !== `src/ui/${unit}.tsx`) {
+    results.push({ module, unit, status: "exists", issues: [{ level: "note", what: `ported as ${registered.module} (ui-units.json)` }] });
+    continue;
+  }
   if (!args.includes("--force") && existsSync(path.join(packageDir, "src/ui", `${unit}.tsx`))) {
     results.push({ module, unit, status: "exists", issues: [{ level: "note", what: `src/ui/${unit}.tsx exists already` }] });
     continue;
@@ -53,14 +62,14 @@ for (const module of modules) {
     const status = icon.issues.some((issue) => issue.level === "error") ? "partial" : "translated";
     results.push({ module, unit, component: found[0].name, kind: "icon", status, issues: icon.issues });
     if (!write) continue;
-    const plan = { base: {}, variants: [], handlers: [], dataTypes: [] };
+    const parts = stateParts(unit, [{ name: found[0].name, plan: { base: {}, variants: [], handlers: [], dataTypes: [] } }]);
     const files = new Map([
       [`src/ui/${unit}.tsx`, icon.code],
       [`src/ui/svg/${unit}.svg`, icon.asset],
-      [`src/ui/${unit}.states.ts`, statesFile(unit, found[0].name, plan)],
-      [`harness/fixtures/${unit}.tsx`, harnessFixture(unit, found[0].name, plan)],
-      [`reference/react/fixtures/${unit}.tsx`, referenceFixture(unit, found[0].name, module.replace(/\.tsx?$/, ""), plan)],
-      [`tests/ui/${unit}.test.tsx`, behaviorTest(unit, found[0].name, plan)],
+      [`src/ui/${unit}.states.ts`, statesFile(parts)],
+      [`harness/fixtures/${unit}.tsx`, harnessFixture(unit, parts)],
+      [`reference/react/fixtures/${unit}.tsx`, referenceFixture(unit, parts, module.replace(/\.tsx?$/, ""))],
+      [`tests/ui/${unit}.test.tsx`, behaviorTest(unit, parts)],
       [`snapshots/ui/${unit}.snapshot.test.tsx`, snapshotTest(unit)],
     ]);
     for (const [relative, content] of files) {
@@ -84,7 +93,7 @@ for (const module of modules) {
     const value = entry.text.slice(statement.type.pos, statement.type.end).trim();
     if (/^('[^']*'|"[^"]*")(\s*\|\s*('[^']*'|"[^"]*"))*$/.test(value)) aliases.set(statement.name.text, value);
   }
-  const plan = planStates(component.members ?? [], issues, aliases);
+  const parts = stateParts(unit, converted.exportedComponents.map((exported) => ({ name: exported.name, plan: planStates(exported.members ?? [], issues, aliases) })));
   const errors = issues.filter((issue) => issue.level === "error");
   const status = errors.length === 0 ? "translated" : "partial";
   results.push({ module, unit, component: component.name, hookMode: component.hookMode, status, issues });
@@ -92,10 +101,10 @@ for (const module of modules) {
   const modulePath = module.replace(/\.tsx?$/, "");
   const files = new Map([
     [`src/ui/${unit}.tsx`, converted.code],
-    [`src/ui/${unit}.states.ts`, statesFile(unit, component.name, plan)],
-    [`harness/fixtures/${unit}.tsx`, harnessFixture(unit, component.name, plan)],
-    [`reference/react/fixtures/${unit}.tsx`, referenceFixture(unit, component.name, modulePath, plan)],
-    [`tests/ui/${unit}.test.tsx`, behaviorTest(unit, component.name, plan)],
+    [`src/ui/${unit}.states.ts`, statesFile(parts)],
+    [`harness/fixtures/${unit}.tsx`, harnessFixture(unit, parts, converted.fragmentRoot)],
+    [`reference/react/fixtures/${unit}.tsx`, referenceFixture(unit, parts, modulePath, converted.fragmentRoot)],
+    [`tests/ui/${unit}.test.tsx`, behaviorTest(unit, parts)],
     [`snapshots/ui/${unit}.snapshot.test.tsx`, snapshotTest(unit)],
   ]);
   for (const [relative, content] of files) {
@@ -107,6 +116,7 @@ for (const module of modules) {
   for (const name of converted.needs.icons) iconNames.add(name);
 }
 
+if (write) writeRegistry(deriveRegistry());
 if (write) writeFileSync(iconNamesFile, `${JSON.stringify([...iconNames].sort(), null, 2)}\n`);
 if (reportFile) writeFileSync(reportFile, `${JSON.stringify(results, null, 1)}\n`);
 for (const result of results) {

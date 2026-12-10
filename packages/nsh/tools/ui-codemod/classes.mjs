@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 const COLOR_PREFIXES = ["bg", "text", "border", "border-t", "border-r", "border-b", "border-l", "border-x", "border-y", "border-s", "border-e", "ring", "ring-offset", "outline", "fill", "stroke", "from", "via", "to", "decoration", "placeholder", "caret", "accent", "shadow", "inset-shadow", "inset-ring"];
+const TAILWIND_LIKE = /^(typography-|dark$|group$|active$|before$|after$|flex|grid|block$|hidden$|truncate$|overflow-|h-|w-|min-|max-|bg-|text-|font-|leading-|whitespace-|animate-|p[xytrbl]?-|m[xytrbl]?-|gap-|rounded|border|shadow|opacity-|items-|justify-|self-|inset|top-|left-|right-|bottom-|z-|size-)/;
 const UNKNOWN = [
   [/^peer-/, "peer-* variants have no NSH counterpart"],
   [/^(before|after):/, "pseudo-elements have no NSH counterpart"],
@@ -64,6 +65,17 @@ export class ClassTranslator {
     }
     const resolve = (value) => value.replace(/var\((--[\w-]+)(?:,\s*([^)]+))?\)/g, (_, name, fallback) => variables.get(name) ?? fallback ?? `var(${name})`);
     const sheets = readdirSync(styles).filter((name) => name.endsWith(".css")).map((name) => readFileSync(path.join(styles, name), "utf8"));
+    this.stylesheetClasses = new Set();
+    for (const sheet of [...sheets, readFileSync(path.join(packageDir, "../ui/src/index.css"), "utf8")]) {
+      for (const [selector] of cssRules(sheet)) {
+        for (const part of selector.split(",")) {
+          const subject = /^\s*\.(-?[a-zA-Z_][\w-]*)/.exec(part);
+          if (subject && !TAILWIND_LIKE.test(subject[1])) this.stylesheetClasses.add(subject[1]);
+          for (const match of part.matchAll(/\.(oc-[\w-]+)/g)) this.stylesheetClasses.add(match[1]);
+        }
+      }
+      for (const match of sheet.matchAll(/@utility\s+([\w-]+)/g)) this.stylesheetClasses.add(match[1]);
+    }
     for (const [selector, declarations] of sheets.flatMap((sheet) => cssRules(sheet))) {
       const size = declarations.get("font-size");
       if (!size)
@@ -135,6 +147,10 @@ export class ClassTranslator {
         return [];
       }
     }
+    if (this.stylesheetClasses.has(utility)) {
+      issues.push({ level: "error", what: `class '${token}' is a rule of packages/ui's stylesheets; port what it draws` });
+      return [];
+    }
     const typography = this.typography.get(utility);
     if (typography) {
       return [`text-[${typography.fontSize}px]`, typography.lineHeight, typography.weight, typography.tracking, typography.color].filter((part) => Boolean(part)).map((part) => `${variants}${part}`);
@@ -153,6 +169,12 @@ export class ClassTranslator {
         return [`${variants}${negative}${prefix}-${variable[1]}${modifier}`];
       issues.push({ level: "error", what: `class '${token}': --${variable[1]} is ${this.tokens.has(variable[1]) ? "a color token used for a length" : "not a token of the NSH theme"}` });
       return [];
+    }
+    const fade = /^color-mix\(in_(?:srgb|oklab|oklch),(?:var\(--([\w-]+)\)_([\d.]+)%,transparent|transparent(?:_([\d.]+)%)?,var\(--([\w-]+)\)(?:_([\d.]+)%)?)\)$/.exec(value);
+    if (fade && COLOR_PREFIXES.includes(prefix) && !modifier) {
+      const name = fade[1] ?? fade[4];
+      const percent = fade[2] ?? fade[5] ?? (fade[3] !== undefined ? String(100 - Number(fade[3])) : null);
+      if (name && percent !== null && this.tokens.has(name)) return [`${variants}${negative}${prefix}-${name}/${percent}`];
     }
     if (/color-mix|gradient\(/.test(value)) {
       issues.push({ level: "error", what: `class '${token}': a mixed color needs a token in theme/derived.json (${value.replace(/_/g, " ")})` });

@@ -81,69 +81,94 @@ export function planStates(members, issues, aliases = new Map()) {
 
 export const camel = (unit) => unit.replace(/-(\w)/g, (_, ch) => ch.toUpperCase());
 
-export function statesFile(unit, component, plan) {
-  const name = `${camel(unit)}States`;
-  const type = `${component}State`;
-  const states = [{ id: `${unit}-base`, width: 320, direction: "ltr", props: plan.base }];
-  for (const [suffix, change] of plan.variants) states.push({ id: `${unit}-${suffix}`, width: 320, direction: "ltr", props: { ...plan.base, ...change } });
-  states.push({ id: `${unit}-narrow`, width: 160, direction: "ltr", props: plan.base });
-  states.push({ id: `${unit}-rtl`, width: 320, direction: "rtl", props: plan.base });
+const kebab = (name) => name.replace(/([a-z0-9])([A-Z])/g, "$1-$2").replace(/([A-Z])([A-Z][a-z])/g, "$1-$2").toLowerCase();
+
+export function stateParts(unit, components) {
+  return components.map(({ name, plan }, index) => ({
+    component: name,
+    plan,
+    statesName: index === 0 ? `${camel(unit)}States` : `${camel(unit)}${name}States`,
+    typeName: `${name}State`,
+    prefix: index === 0 ? unit : `${unit}-${kebab(name)}`,
+  }));
+}
+
+function statesBlock(part) {
+  const { plan, prefix } = part;
+  const states = [{ id: `${prefix}-base`, width: 320, direction: "ltr", props: plan.base }];
+  for (const [suffix, change] of plan.variants) states.push({ id: `${prefix}-${suffix}`, width: 320, direction: "ltr", props: { ...plan.base, ...change } });
+  states.push({ id: `${prefix}-narrow`, width: 160, direction: "ltr", props: plan.base });
+  states.push({ id: `${prefix}-rtl`, width: 320, direction: "rtl", props: plan.base });
   const lines = states.map((state) => `  { id: ${JSON.stringify(state.id)}, width: ${state.width}, direction: ${JSON.stringify(state.direction)}, props: ${JSON.stringify(state.props)} },`);
-  return `export type ${type} = {
+  return `export type ${part.typeName} = {
   id: string;
   width: number;
   direction: "ltr" | "rtl";
   props: {${plan.dataTypes.length > 0 ? `\n    ${plan.dataTypes.join("\n    ")}\n  ` : ""}};
 };
 
-export const ${name}: readonly ${type}[] = [
+export const ${part.statesName}: readonly ${part.typeName}[] = [
 ${lines.join("\n")}
 ];
 `;
 }
 
-export function harnessFixture(unit, component, plan) {
-  const name = `${camel(unit)}States`;
-  const handlers = plan.handlers.map((handler) => ` ${handler}={probe(\`\${id}:${handler}\`)}`).join("") + (plan.nodeProps ?? []).map((name) => ` ${name}={<Text>{props.${name}}</Text>}`).join("");
-  return `import { ${(plan.nodeProps ?? []).length > 0 ? "Text, View" : "View"} } from "nsh";
+export function statesFile(parts) {
+  return parts.map(statesBlock).join("\n");
+}
 
-import { ${component} } from "../../src/ui/${unit}";
-import { ${name} } from "../../src/ui/${unit}.states";
-${plan.handlers.length > 0 ? `import { probe } from "../probe";\n` : ""}
-export function ${component}Fixture() {
+export function harnessFixture(unit, parts, fragmentRoot = false) {
+  const needsText = parts.some((part) => (part.plan.nodeProps ?? []).length > 0);
+  const needsProbe = parts.some((part) => part.plan.handlers.length > 0);
+  const blocks = parts.map((part) => {
+    const handlers = part.plan.handlers.map((handler) => ` ${handler}={probe(\`\${id}:${handler}\`)}`).join("") + (part.plan.nodeProps ?? []).map((name) => ` ${name}={<Text>{props.${name}}</Text>}`).join("");
+    return `      {${part.statesName}.map(({ id, width, direction, props }) => (
+        <View testID={\`\${id}-frame\`} style={{ width, direction }}>
+          ${fragmentRoot === "row" ? `<View testID={id} class="flex-row items-center">
+            <${part.component} {...props}${handlers} />
+          </View>` : `<${part.component} testID={id} {...props}${handlers} />`}
+        </View>
+      ))}`;
+  });
+  const main = parts[0].component;
+  return `import { ${needsText ? "Text, View" : "View"} } from "nsh";
+
+import { ${parts.map((part) => part.component).join(", ")} } from "../../src/ui/${unit}";
+import { ${parts.map((part) => part.statesName).join(", ")} } from "../../src/ui/${unit}.states";
+${needsProbe ? `import { probe } from "../probe";\n` : ""}
+export function ${main}Fixture() {
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
-      {${name}.map(({ id, width, direction, props }) => (
-        <View testID={\`\${id}-frame\`} style={{ width, direction }}>
-          <${component} testID={id} {...props}${handlers} />
-        </View>
-      ))}
+${blocks.join("\n")}
     </View>
   );
 }
 `;
 }
 
-export function referenceFixture(unit, component, modulePath, plan) {
-  const name = `${camel(unit)}States`;
-  const handlers = plan.handlers.map((handler) => ` ${handler}={() => undefined}`).join("");
-  return `import { ${component} } from "@/${modulePath}";
+export function referenceFixture(unit, parts, modulePath, fragmentRoot = false) {
+  const blocks = parts.map((part) => {
+    const handlers = part.plan.handlers.map((handler) => ` ${handler}={() => undefined}`).join("");
+    return `        {${part.statesName}.map(({ id, width, direction, props }) => (
+          <div key={id} dir={direction} data-testid={\`\${id}-frame\`} style={{ width }}>
+            ${fragmentRoot ? `<div data-testid={id}${fragmentRoot === "row" ? ' style={{ display: "flex", alignItems: "center", gap: 0 }}' : ""}>
+              <${part.component} {...props}${handlers} />
+            </div>` : `<Tag id={id}>
+              <${part.component} {...props}${handlers} />
+            </Tag>`}
+          </div>
+        ))}`;
+  });
+  return `import { ${parts.map((part) => part.component).join(", ")} } from "@/${modulePath}";
 import { I18nProvider } from "@/lib/i18n";
 
-import { ${name} } from "../../../src/ui/${unit}.states";
-import { Tag } from "./tag";
+import { ${parts.map((part) => part.statesName).join(", ")} } from "../../../src/ui/${unit}.states";${fragmentRoot ? "" : '\nimport { Tag } from "./tag";'}
 
-export function ${component}Fixture() {
+export function ${parts[0].component}Fixture() {
   return (
     <I18nProvider>
       <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 12, padding: 16 }}>
-        {${name}.map(({ id, width, direction, props }) => (
-          <div key={id} dir={direction} data-testid={\`\${id}-frame\`} style={{ width }}>
-            <Tag id={id}>
-              <${component} {...props}${handlers} />
-            </Tag>
-          </div>
-        ))}
+${blocks.join("\n")}
       </div>
     </I18nProvider>
   );
@@ -151,21 +176,23 @@ export function ${component}Fixture() {
 `;
 }
 
-export function behaviorTest(unit, component, plan) {
-  const name = `${camel(unit)}States`;
+export function behaviorTest(unit, parts) {
+  const lists = parts.map((part) => part.statesName);
   return `import { describe, expect, test } from "nsh/test";
 
-import { ${name} } from "../../src/ui/${unit}.states";
+import { ${lists.join(", ")} } from "../../src/ui/${unit}.states";
 import reactDark from "../../units/${unit}/react.dark.layout.json";
 import reactLight from "../../units/${unit}/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
 
-describe("${component}", () => {
+const states = [${lists.map((list) => `...${list}`).join(", ")}];
+
+describe("${parts[0].component}", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(\`every state is drawn where React draws one, with React's height and fill, \${scheme}\`, async () => {
       const app = await openUnit("${unit}", { colorScheme: scheme });
-      for (const { id } of ${name}) {
-        const expected = react.nodes.find((node) => node.testID === id);
+      for (const { id } of states) {
+        const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) {
           expect({ id, shown: app.count(\`id:\${id}\`) }).toEqual({ id, shown: 0 });
           continue;

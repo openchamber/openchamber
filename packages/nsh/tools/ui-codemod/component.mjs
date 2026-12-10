@@ -5,6 +5,10 @@ import { source, start, SyntaxKind, walk } from "./parse.mjs";
 const NODE_TYPES = /\b(ReactNode|ReactElement|JSX\.Element|React\.ReactNode|React\.ReactElement)\b/;
 const HOOK_CALL = /^(React\.)?use[A-Z]\w*$/;
 
+const DOM_GLOBALS = new Set(["document", "window", "navigator", "getComputedStyle", "ResizeObserver", "IntersectionObserver", "MutationObserver", "HTMLElement", "HTMLDivElement", "HTMLInputElement", "HTMLTextAreaElement", "HTMLButtonElement", "Element", "Node", "localStorage", "sessionStorage", "matchMedia"]);
+const PATTERN_ONLY = new Set(["TooltipTrigger", "TooltipProvider", "useI18n"]);
+const NSH_ELEMENTS = new Set(["View", "Text", "Image", "ScrollView", "TextInput", "Pressable"]);
+
 const isComponentName = (name) => /^[A-Z]/.test(name);
 
 function unwrapFunction(node) {
@@ -69,7 +73,7 @@ export function propMembers(typeLiteral) {
   let current = "";
   for (const ch of body) {
     if ("<({[".includes(ch)) depth += 1;
-    if (">)}]".includes(ch)) depth -= 1;
+    if (")}]".includes(ch) || (ch === ">" && !current.endsWith("="))) depth -= 1;
     if ((ch === ";" || ch === "\n" || ch === ",") && depth === 0) {
       if (current.trim()) members.push(current.trim());
       current = "";
@@ -86,7 +90,7 @@ export function propMembers(typeLiteral) {
 
 function bindingPrologue(parameter, text) {
   if (!parameter) return "";
-  if (parameter.name.kind === SyntaxKind.Identifier) return `const ${parameter.name.text} = props;`;
+  if (parameter.name.kind === SyntaxKind.Identifier) return parameter.name.text === "props" ? "" : `const ${parameter.name.text} = props;`;
   const pattern = rewrite(parameter.name, { text }, (child) => {
     if (child.kind === SyntaxKind.BindingElement && !child.propertyName && child.name.kind === SyntaxKind.Identifier && child.name.text === "className") {
       return `class: className${child.initializer ? ` = ${source(text, child.initializer)}` : ""}`;
@@ -97,12 +101,12 @@ function bindingPrologue(parameter, text) {
   return `const ${flat} = props;`;
 }
 
-function usesHooks(body, text) {
+function usesHooks(body, text, setupCalls = new Map()) {
   let found = false;
   walk(body, (node) => {
     if (found) return false;
     if (node !== body && (node.kind === SyntaxKind.ArrowFunction || node.kind === SyntaxKind.FunctionExpression || node.kind === SyntaxKind.FunctionDeclaration)) return false;
-    if (node.kind === SyntaxKind.CallExpression && HOOK_CALL.test(source(text, node.expression)) && source(text, node.expression) !== "useI18n") found = true;
+    if (node.kind === SyntaxKind.CallExpression && HOOK_CALL.test(source(text, node.expression)) && source(text, node.expression) !== "useI18n" && !setupCalls.has(source(text, node.expression))) found = true;
     return undefined;
   });
   return found;
@@ -127,6 +131,13 @@ function convertBody(component, context, hookMode) {
   const statements = [];
   for (const statement of body.statements) {
     const code = source(text, statement);
+    const setupCall = /^const\s+([\s\S]+?)\s*=\s*(\w+)\([^]*\);?$/.exec(code);
+    if (setupCall && context.setupCalls.has(setupCall[2])) {
+      const replacement = context.setupCalls.get(setupCall[2]);
+      if (/\bt\(/.test(replacement)) context.needsT = true;
+      context.setup.push(`const ${setupCall[1].replace(/\s+/g, " ")} = ${replacement};`);
+      continue;
+    }
     if (/^const\s*\{\s*t\s*\}\s*=\s*useI18n\(\);?$/.test(code)) {
       context.needsT = true;
       continue;
@@ -142,6 +153,8 @@ function convertBody(component, context, hookMode) {
       continue;
     }
     const converted = rewrite(statement, context, (child) => {
+      const classDeclaration = translateClassDeclaration(child, context);
+      if (classDeclaration !== null) return classDeclaration;
       if (child.kind === SyntaxKind.ReturnStatement && enclosedBy(child, statement, fn)) {
         const inner = child.expression ? unwrapParens(child.expression) : null;
         const raw = inner ? returned(inner) : "null";
@@ -155,6 +168,50 @@ function convertBody(component, context, hookMode) {
     statements.push(dedent(converted, indentOf(text, statement)));
   }
   return statements.join("\n");
+}
+
+const isJsxNode = (node) => node.kind === SyntaxKind.JsxElement || node.kind === SyntaxKind.JsxSelfClosingElement || node.kind === SyntaxKind.JsxFragment;
+
+function classRoots(sourceFile, text) {
+  const roots = new Set();
+  walk(sourceFile, (node) => {
+    if (node.kind !== SyntaxKind.JsxAttribute || source(text, node.name) !== "className" || !node.initializer || node.initializer.kind !== SyntaxKind.JsxExpression || !node.initializer.expression) return undefined;
+    walk(node.initializer.expression, (child) => {
+      if (child.kind === SyntaxKind.Identifier && !(child.parent?.kind === SyntaxKind.PropertyAccessExpression && child.parent.name === child)) roots.add(child.text);
+      return undefined;
+    });
+    return false;
+  });
+  for (const name of ["cn", "clsx", "className"]) roots.delete(name);
+  return roots;
+}
+
+function translateClassDeclaration(node, context) {
+  if (node.kind !== SyntaxKind.VariableDeclaration || node.name.kind !== SyntaxKind.Identifier || !node.initializer || !context.classRoots.has(node.name.text)) return null;
+  if (containsJsxNode(node.initializer)) return null;
+  const translated = rewrite(node.initializer, context, (child) => {
+    if (child.kind === SyntaxKind.StringLiteral || child.kind === SyntaxKind.NoSubstitutionTemplateLiteral) {
+      if (child.parent?.kind === SyntaxKind.PropertyAssignment && child.parent.name === child) return null;
+      return JSON.stringify(context.classes.translate(child.text, context.issues));
+    }
+    if (child.kind === SyntaxKind.TemplateExpression) {
+      context.issues.push({ level: "error", what: `classes built from a template in ${node.name.text} are not translated` });
+      return null;
+    }
+    return null;
+  });
+  const head = source(context.text, node).slice(0, start(context.text, node.initializer) - start(context.text, node));
+  return `${head}${translated}`;
+}
+
+function containsJsxNode(node) {
+  let found = false;
+  walk(node, (child) => {
+    if (found) return false;
+    if (child.kind === SyntaxKind.JsxElement || child.kind === SyntaxKind.JsxSelfClosingElement || child.kind === SyntaxKind.JsxFragment) found = true;
+    return undefined;
+  });
+  return found;
 }
 
 function unwrapParens(node) {
@@ -178,6 +235,8 @@ export function convertModule(parsed, options) {
   const exportedComponents = components.filter((component) => component.exported || new RegExp(`export\\s*\\{[^}]*\\b${component.name}\\b`).test(text));
   if (components.length === 0) issues.push({ level: "error", what: "no function component found in the module" });
   const importedConstants = new Map();
+  const mapped = new Map();
+  const setupCalls = new Map();
   const imports = [];
   let needsReact = false;
   for (const statement of sourceFile.statements) {
@@ -189,13 +248,51 @@ export function convertModule(parsed, options) {
       continue;
     }
     if (specifier === "@/lib/utils" && /\bcn\b/.test(code) && !/,/.test(code.replace(/\{[^}]*\bcn\b[^}]*\}/, (m) => m.replace(/,/g, "")))) continue;
-    if (specifier === "@/lib/i18n" && /\buseI18n\b/.test(code)) continue;
     if (specifier === "@/components/icon/Icon") continue;
     const resolved = resolveModule(parsed.file, specifier, options.uiSource);
     let rewritten = code;
     if (resolved && specifier.startsWith(".")) {
       const key = path.relative(options.uiSource, resolved).replace(/\.(tsx?|jsx?)$/, "").replace(/\/index$/, "");
       rewritten = code.replace(/(['"])[^'"]+\1\s*;?$/, `"@/${key}";`);
+    }
+    const unitKey = resolved ? path.relative(options.uiSource, resolved) : null;
+    const unit = unitKey ? options.units.get(unitKey) : null;
+    if (unit) {
+      const statementTypeOnly = /^import\s+type\b/.test(code);
+      const elements = statement.importClause?.namedBindings?.elements ?? [];
+      if (statement.importClause?.name || !elements.length) issues.push({ level: "error", what: `imports ${specifier} without named imports; the codemod maps named components only` });
+      const names = [];
+      for (const element of elements) {
+        const reactName = (element.propertyName ?? element.name).text;
+        const localName = element.name.text;
+        if (PATTERN_ONLY.has(reactName)) continue;
+        const value = unit.values.get(reactName);
+        if (value && typeof value === "object") {
+          setupCalls.set(localName, value.setup);
+          names.push(value.name === localName ? value.name : `${value.name} as ${localName}`);
+          continue;
+        }
+        if (value) {
+          const typePrefix = element.isTypeOnly && !statementTypeOnly ? "type " : "";
+          names.push(`${typePrefix}${value === localName ? value : `${value} as ${localName}`}`);
+          continue;
+        }
+        const target = statementTypeOnly || element.isTypeOnly ? null : unit.exports.get(reactName);
+        if (!target) {
+          issues.push({ level: "error", what: `imports ${reactName} from ${specifier}, which its NSH unit ${unit.module} does not export` });
+          continue;
+        }
+        if (target.name === null) {
+          mapped.set(localName, { name: null, reason: target.reason });
+          continue;
+        }
+        const alias = NSH_ELEMENTS.has(localName) ? `Ui${localName}` : localName;
+        names.push(target.name === alias ? alias : `${target.name} as ${alias}`);
+        mapped.set(localName, { name: alias, props: target.props, module: unit.module, files: options.unitFiles, rename: target.rename ?? {} });
+      }
+      const target = unit.module ? path.relative("src/ui", unit.module).replace(/\.tsx?$/, "").replace(/\/index$/, "") : "";
+      if (names.length > 0) imports.push({ specifier, code: `import ${statementTypeOnly ? "type " : ""}{ ${names.join(", ")} } from "${target.startsWith(".") ? target : `./${target}`}";`, react: false });
+      continue;
     }
     if (resolved) {
       const key = path.relative(options.uiSource, resolved);
@@ -211,9 +308,19 @@ export function convertModule(parsed, options) {
     }
     imports.push({ specifier, code: rewritten, react: false });
   }
+  const domGlobals = new Set();
+  walk(sourceFile, (node) => {
+    if (node.kind !== SyntaxKind.Identifier || !DOM_GLOBALS.has(node.text)) return undefined;
+    const parent = node.parent;
+    if (parent?.kind === SyntaxKind.PropertyAccessExpression && parent.name === node) return undefined;
+    if (parent?.kind === SyntaxKind.TypeReference || parent?.kind === SyntaxKind.PropertyAssignment || parent?.kind === SyntaxKind.PropertySignature) return undefined;
+    domGlobals.add(node.text);
+    return undefined;
+  });
+  for (const name of domGlobals) issues.push({ level: "error", what: `uses the DOM global ${name}, which NSH does not have` });
   const localComponents = new Set(components.map((component) => component.name));
   const iconNames = options.iconNames;
-  const context = { text, file: parsed.file, issues, classes: options.classes, needs, nodeProps: new Set(), localComponents, importedConstants, iconNames, needsT: false };
+  const context = { text, file: parsed.file, issues, classes: options.classes, needs, nodeProps: new Set(), localComponents, importedConstants, iconNames, needsT: false, mapped, classRoots: classRoots(sourceFile, text), setupCalls, setup: [] };
   const pieces = [];
   const typeDeclarations = [];
   for (const statement of sourceFile.statements) {
@@ -223,7 +330,7 @@ export function convertModule(parsed, options) {
     if (!component) {
       const isPropsType = (statement.kind === SyntaxKind.InterfaceDeclaration || statement.kind === SyntaxKind.TypeAliasDeclaration) && components.some((candidate) => propsTypeText(candidate, text, sourceFile) === statement.name.text);
       if (isPropsType) continue;
-      pieces.push(convertExpression(statement, context));
+      pieces.push(rewrite(statement, context, (child) => translateClassDeclaration(child, context) ?? (isJsxNode(child) || child.kind === SyntaxKind.ArrowFunction || child.kind === SyntaxKind.FunctionExpression ? convertExpression(child, context) : null)));
       continue;
     }
     const typeText = propsTypeText(component, text, sourceFile);
@@ -235,7 +342,12 @@ export function convertModule(parsed, options) {
     const nshMembers = members.map((member) => (member.name === "className" ? "class?: string;" : `${member.name}${member.optional ? "?" : ""}: ${nshType(member.type)};`));
     if (!members.some((member) => member.name === "testID")) nshMembers.push("testID?: string;");
     typeDeclarations.push(`${component === exportedComponents[0] || component.exported ? "export " : ""}type ${propsName} = {\n  ${nshMembers.join("\n  ")}\n};`);
-    const hookMode = component.fn.body ? usesHooks(component.fn.body, text) : false;
+    if (component.fn.body) walk(component.fn.body, (node) => {
+      if (node.kind === SyntaxKind.VariableDeclaration && node.name.kind === SyntaxKind.Identifier && node.initializer && containsJsxNode(node.initializer)) context.nodeProps.add(node.name.text);
+      return undefined;
+    });
+    const hookMode = component.fn.body ? usesHooks(component.fn.body, text, setupCalls) : false;
+    context.setup = [];
     if (hookMode) {
       needsReact = true;
       context.hookMode = true;
@@ -243,9 +355,10 @@ export function convertModule(parsed, options) {
     const prologue = bindingPrologue(component.fn.parameters[0], text);
     const body = convertBody(component, context, hookMode);
     const exportWord = component.exported || exportedComponents.includes(component) ? "export " : "";
-    const inner = hookMode
+    const setupLines = context.setup.map((line) => `  ${line}\n`).join("");
+    const inner = setupLines + (hookMode
       ? `  const view = useHook(() => {\n    ${prologue}\n    ${body.split("\n").join("\n    ")}\n  });\n  return () => view()();`
-      : `  return () => {\n${prologue ? `    ${prologue}\n` : ""}    ${body.split("\n").join("\n    ")}\n  };`;
+      : `  return () => {\n${prologue ? `    ${prologue}\n` : ""}    ${body.split("\n").join("\n    ")}\n  };`);
     pieces.push(`${exportWord}function ${component.name}(props: ${propsName}) {\n${inner}\n}`);
     component.members = members;
     component.hookMode = hookMode;
@@ -278,5 +391,5 @@ export function convertModule(parsed, options) {
     seen.add(key);
     return true;
   });
-  return { code, issues: unique, components, exportedComponents, needs };
+  return { code, issues: unique, components, exportedComponents, needs, fragmentRoot: context.fragmentRoot ?? false };
 }

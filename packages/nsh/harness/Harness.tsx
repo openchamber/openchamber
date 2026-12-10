@@ -78,18 +78,32 @@ import { SectionFixture } from "./fixtures/usage-stats-section";
 import { AccountWindowNoticeFixture } from "./fixtures/account-window-notice";
 import { ChatQuoteBodyFixture } from "./fixtures/chat-quote-body";
 import { WorkflowAgentPlaceFixture } from "./fixtures/workflow-agent-place";
+import { AutocompleteLoadingRowFixture } from "./fixtures/autocomplete-row-parts";
+import { SessionMenuItemHintFixture } from "./fixtures/session-menu-item-hint";
+import { ArtifactMetaBarFixture } from "./fixtures/artifact-meta-bar";
+import { DeclinePageButtonFixture } from "./fixtures/decline-page-button";
+import { SpacePreparingFixture } from "./fixtures/space-preparing";
+import { DiffViewIconFixture } from "./fixtures/diff-icon";
+import { UnreviewedFilesToggleFixture } from "./fixtures/unreviewed-files-toggle";
 
 const fixtures = new Map([
   ["account-badges", OpenChamberBadgeFixture],
   ["account-window-notice", AccountWindowNoticeFixture],
   ["arrows-merge", ArrowsMergeFixture],
+  ["artifact-meta-bar", ArtifactMetaBarFixture],
+  ["autocomplete-row-parts", AutocompleteLoadingRowFixture],
   ["chat-quote-body", ChatQuoteBodyFixture],
+  ["decline-page-button", DeclinePageButtonFixture],
+  ["diff-icon", DiffViewIconFixture],
   ["fusion-icon", FusionIconFixture],
   ["mcp-icon", McpIconFixture],
   ["min-duration-shine-text", MinDurationShineTextFixture],
+  ["session-menu-item-hint", SessionMenuItemHintFixture],
   ["sessions-tab-title", SessionsTabTitleFixture],
   ["sidebar-search-empty-state", SidebarSearchEmptyStateFixture],
+  ["space-preparing", SpacePreparingFixture],
   ["stop-icon", StopIconFixture],
+  ["unreviewed-files-toggle", UnreviewedFilesToggleFixture],
   ["usage-stats-section", SectionFixture],
   ["waiting-received-pages-badge", WaitingReceivedPagesBadgeFixture],
   ["workflow-agent-place", WorkflowAgentPlaceFixture],
