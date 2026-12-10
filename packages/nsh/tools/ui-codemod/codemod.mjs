@@ -30,8 +30,11 @@ const iconNames = new Set(JSON.parse(readFileSync(iconNamesFile, "utf8")));
 const hotReached = new Map();
 const TYPE_ONLY = /^\s*(?:import|export)\s+type\s+(?:\{[^}]*\}|\*(?:\s+as\s+[\w$]+)?|[\w$]+)\s*from\s*["'][^"']+["'];?/gm;
 const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']([^"']+)["']/g;
+const hotAllowancesFile = path.join(packageDir, "hot-allowances.json");
+const viaStores = new Set(existsSync(hotAllowancesFile) ? JSON.parse(readFileSync(hotAllowancesFile, "utf8")).allowances.filter((allowance) => allowance.via).map((allowance) => allowance.via) : []);
 function firstHot(key, trail = new Set()) {
   if (key in registryFile.hot) return key;
+  if (viaStores.has(key)) return null;
   if (hotReached.has(key)) return hotReached.get(key);
   if (trail.has(key)) return null;
   trail.add(key);
