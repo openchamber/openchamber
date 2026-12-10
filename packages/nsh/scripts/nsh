@@ -51,6 +51,8 @@ fi
 repo="$(cd "$package/../.." && pwd)"
 if [ -x "$repo/node_modules/.bin/tsc" ]; then
   "$repo/node_modules/.bin/tsc" -b "$repo/packages/ui/tsconfig.build.json" >&2 || echo "packages/ui declarations failed to build; nsh check reads the last ones" >&2
+  # packages/web's runtime APIs (src/state/runtime-apis-bridge.ts) are checked against their declarations too, written over packages/ui's.
+  "$repo/node_modules/.bin/tsc" -p "$package/tools/web-api/tsconfig.json" >&2 || echo "packages/web API declarations failed to build; nsh check reads the last ones" >&2
 elif [ ! -d "$repo/packages/ui/.tsbuild/ui" ]; then
   echo "run bun install at the repository root once: nsh check reads packages/ui's declarations (packages/ui/.tsbuild)" >&2
   exit 1

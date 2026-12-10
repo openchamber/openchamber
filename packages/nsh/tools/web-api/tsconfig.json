@@ -1,0 +1,21 @@
+{
+  "extends": "../../../web/tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "incremental": true,
+    "rootDir": "../../..",
+    "outDir": "../../.nsh/web-api",
+    "tsBuildInfoFile": "../../.nsh/web-api/build.tsbuildinfo",
+    "paths": {
+      "@openchamber/sdk": ["../../../ui/.tsbuild/sdk/src/index.d.ts"],
+      "@openchamber/sdk/schemas": ["../../../ui/.tsbuild/sdk/src/schemas.d.ts"],
+      "@openchamber/ui/*": ["../../../ui/.tsbuild/ui/src/*"],
+      "@/*": ["../../../ui/.tsbuild/ui/src/*"]
+    }
+  },
+  "include": [],
+  "files": ["../../../web/src/api/index.ts"],
+  "references": []
+}
