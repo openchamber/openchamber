@@ -1,8 +1,8 @@
 import { View } from "nsh";
 
 import { Button } from "../../src/ui/button";
-import { ContentState } from "../../src/ui/content-state";
-import { contentStateBare, contentStateFull } from "../../src/ui/content-state.states";
+import { ContentLoadingState, ContentState } from "../../src/ui/content-state";
+import { contentLoadingLabel, contentStateBare, contentStateFull } from "../../src/ui/content-state.states";
 import { Icon } from "../../src/ui/icon";
 import { probe } from "../probe";
 
@@ -25,6 +25,9 @@ export function ContentStateFixture() {
       </View>
       <View class="h-[120px] flex-row">
         <ContentState testID="bare" title={contentStateBare.title} />
+      </View>
+      <View class="h-[120px] flex-row">
+        <ContentLoadingState testID="loading" label={contentLoadingLabel} />
       </View>
     </View>
   );

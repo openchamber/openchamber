@@ -16,6 +16,7 @@ function headless(app: App): boolean {
 for (const scheme of ["light", "dark"] as const) {
   test(`content-state fixture, ${scheme}`, async () => {
     const app = await openUnit("content-state", { colorScheme: scheme });
+    await app.wait(300);
     const fixture = app.layout("id:fixture");
     expect(fixture).not.toBe(null);
     if (!fixture) return;

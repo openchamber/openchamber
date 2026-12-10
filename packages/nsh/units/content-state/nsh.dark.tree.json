@@ -42,7 +42,7 @@
         0.0,
         0.0,
         420.0,
-        428.0
+        564.0
       ],
       "id": 6,
       "kind": "View",
@@ -326,6 +326,190 @@
           "letterSpacing": 0.0,
           "lineHeight": 20.0,
           "size": 14.0,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        16.0,
+        428.0,
+        388.0,
+        120.0
+      ],
+      "id": 60,
+      "kind": "View",
+      "parent": 6
+    },
+    {
+      "bounds": [
+        16.0,
+        428.0,
+        388.0,
+        120.0
+      ],
+      "id": 62,
+      "kind": "View",
+      "parent": 60,
+      "testID": "loading"
+    },
+    {
+      "bounds": [
+        200.0,
+        462.0,
+        20.0,
+        20.0
+      ],
+      "id": 64,
+      "kind": "View",
+      "parent": 62,
+      "testID": "loading-spinner"
+    },
+    {
+      "bounds": [
+        200.0,
+        462.0,
+        20.0,
+        20.0
+      ],
+      "id": 66,
+      "kind": "View",
+      "parent": 64
+    },
+    {
+      "bounds": [
+        200.0,
+        462.0,
+        20.0,
+        20.0
+      ],
+      "id": 68,
+      "kind": "Image",
+      "parent": 66
+    },
+    {
+      "bounds": [
+        200.0,
+        462.0,
+        20.0,
+        20.0
+      ],
+      "id": 70,
+      "kind": "Image",
+      "parent": 66,
+      "style": {
+        "opacity": 0.2199999988079071
+      }
+    },
+    {
+      "bounds": [
+        200.0,
+        462.0,
+        20.0,
+        20.0
+      ],
+      "id": 72,
+      "kind": "Image",
+      "parent": 66,
+      "style": {
+        "opacity": 0.25999999046325684
+      }
+    },
+    {
+      "bounds": [
+        200.0,
+        462.0,
+        20.0,
+        20.0
+      ],
+      "id": 74,
+      "kind": "Image",
+      "parent": 66,
+      "style": {
+        "opacity": 0.3199999928474426
+      }
+    },
+    {
+      "bounds": [
+        200.0,
+        462.0,
+        20.0,
+        20.0
+      ],
+      "id": 76,
+      "kind": "Image",
+      "parent": 66,
+      "style": {
+        "opacity": 0.4000000059604645
+      }
+    },
+    {
+      "bounds": [
+        200.0,
+        462.0,
+        20.0,
+        20.0
+      ],
+      "id": 78,
+      "kind": "Image",
+      "parent": 66,
+      "style": {
+        "opacity": 0.5199999809265137
+      }
+    },
+    {
+      "bounds": [
+        200.0,
+        462.0,
+        20.0,
+        20.0
+      ],
+      "id": 80,
+      "kind": "Image",
+      "parent": 66,
+      "style": {
+        "opacity": 0.6600000262260437
+      }
+    },
+    {
+      "bounds": [
+        200.0,
+        462.0,
+        20.0,
+        20.0
+      ],
+      "id": 82,
+      "kind": "Image",
+      "parent": 66,
+      "style": {
+        "opacity": 0.8199999928474426
+      }
+    },
+    {
+      "bounds": [
+        158.0,
+        490.0,
+        105.0,
+        24.0
+      ],
+      "id": 84,
+      "kind": "Text",
+      "parent": 62,
+      "testID": "loading-label",
+      "text": {
+        "box": [
+          158.0,
+          493.0,
+          104.1484375,
+          18.0
+        ],
+        "color": "#9a978dff",
+        "content": "Loading files…",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 24.0,
+          "size": 16.0,
           "weight": 400
         },
         "lines": 1

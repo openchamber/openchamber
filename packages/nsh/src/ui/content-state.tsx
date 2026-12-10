@@ -1,6 +1,8 @@
 import { cleanup, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
+import { Spinner } from "./spinner";
+
 export type ContentStateProps = {
   icon?: JSX.Element;
   title: string;
@@ -44,7 +46,6 @@ export const LOADING_STATE_DELAY_MS = 200;
 
 export type ContentLoadingStateProps = {
   label: string;
-  spinner?: JSX.Element;
   class?: string;
   testID?: string;
 };
@@ -61,8 +62,10 @@ export function ContentLoadingState(props: ContentLoadingStateProps) {
       class={`h-full min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-muted-foreground ${props.class ?? ""}`}
     >
       <If when={shown()}>
-        {props.spinner}
-        <Text testID={props.testID ? `${props.testID}-label` : undefined} class="text-[14px] leading-[20px]">
+        <View testID={props.testID ? `${props.testID}-spinner` : undefined}>
+          <Spinner class="size-5" />
+        </View>
+        <Text testID={props.testID ? `${props.testID}-label` : undefined} class="text-[16px] leading-[24px]">
           {props.label}
         </Text>
       </If>

@@ -10,7 +10,8 @@ const reference = { light: reactLight, dark: reactDark };
 describe("ContentState", () => {
   for (const scheme of ["light", "dark"] as const) {
     test(`every part has the React height and fill (${scheme})`, async () => {
-      const app = await openUnit("content-state", { colorScheme: scheme });
+      const app = await openUnit("content-state", { colorScheme: scheme, clock: {} });
+      await app.wait(300);
       const wrapped = ["full-description"];
       const ids = reference[scheme].nodes.map((node) => node.testID).filter((id) => !wrapped.includes(id));
       expectHeightsAndFills(app, reference[scheme], ids);
@@ -35,5 +36,21 @@ describe("ContentState", () => {
     const app = await openUnit("content-state");
     expect(app.shows("id:bare-title")).toBe(true);
     expect(app.count("id:bare-description")).toBe(0);
+  });
+
+  test("the loading state shows nothing for 200 ms, then its spinner and label", async () => {
+    const app = await openUnit("content-state", { clock: {} });
+    expect(app.shows("id:loading-label")).toBe(false);
+    expect(app.shows("id:loading-spinner")).toBe(false);
+    await app.wait(199);
+    expect(app.shows("id:loading-label")).toBe(false);
+    await app.wait(1);
+    expect(app.shows("id:loading-label")).toBe(true);
+    expect(app.shows("id:loading-spinner")).toBe(true);
+  });
+
+  test("the loading state is named by its label from the start, for screen readers", async () => {
+    const app = await openUnit("content-state", { clock: {} });
+    expect(app.accessibility("id:loading")?.label).toBe("Loading files…");
   });
 });

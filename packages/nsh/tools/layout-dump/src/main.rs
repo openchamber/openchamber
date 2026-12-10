@@ -28,6 +28,7 @@ struct Args {
     width: f32,
     height: f32,
     oc: bool,
+    wait: f64,
 }
 
 fn main() -> ExitCode {
@@ -48,6 +49,7 @@ fn parse() -> Result<Args, String> {
     let mut scheme = "light".to_owned();
     let (mut width, mut height) = (1280.0, 800.0);
     let mut oc = false;
+    let mut wait = 0.0;
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or_else(|| format!("{name} needs a value"));
@@ -56,15 +58,16 @@ fn parse() -> Result<Args, String> {
             "--width" => width = value("--width")?.parse().map_err(|_| "--width takes a number")?,
             "--height" => height = value("--height")?.parse().map_err(|_| "--height takes a number")?,
             "--oc" => oc = true,
+            "--wait" => wait = value("--wait")?.parse().map_err(|_| "--wait takes milliseconds")?,
             _ => positional.push(arg),
         }
     }
     let [bytecode, unit] = <[String; 2]>::try_from(positional)
-        .map_err(|_| "usage: layout-dump <bytecode> <unit> [--scheme light|dark] [--width N] [--height N]")?;
+        .map_err(|_| "usage: layout-dump <bytecode> <unit> [--scheme light|dark] [--width N] [--height N] [--wait MS]")?;
     if scheme != "light" && scheme != "dark" {
         return Err(format!("--scheme is light or dark, not {scheme}"));
     }
-    Ok(Args { bytecode: bytecode.into(), unit, dark: scheme == "dark", width, height, oc })
+    Ok(Args { bytecode: bytecode.into(), unit, dark: scheme == "dark", width, height, oc, wait })
 }
 
 fn run() -> Result<String, String> {
@@ -89,6 +92,9 @@ fn run() -> Result<String, String> {
 
     let mut app = start(config).map_err(|e| format!("the engine did not start: {e}"))?;
     app.settle();
+    if args.wait > 0.0 {
+        app.wait(std::time::Duration::from_secs_f64(args.wait / 1000.0))?;
+    }
     let screen = app.screen();
     if args.oc {
         let mut tree = oc::tree(screen, &engine(), args.width, args.height);
