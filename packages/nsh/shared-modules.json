@@ -534,6 +534,12 @@
       ],
       "cases": 17
     },
+    "components/chat/markdown/remarkGuestLinks.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/chat/markdown/remarkGuestLinks.cases.js"
+      ],
+      "cases": 4
+    },
     "components/chat/markdown/remarkMathCompatibility.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/components/chat/markdown/remarkMathCompatibility.cases.js"
@@ -923,6 +929,12 @@
         "components/layout/contextBreakdown.test.ts"
       ],
       "cases": 5
+    },
+    "components/layout/contextPanelHeaderSlotContext.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/layout/contextPanelHeaderSlotContext.cases.js"
+      ],
+      "cases": 1
     },
     "components/layout/contextPanelPaths.ts": {
       "tests": [
@@ -1828,6 +1840,12 @@
       ],
       "cases": 4
     },
+    "contexts/runtimeAPIContext.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/contexts/runtimeAPIContext.cases.js"
+      ],
+      "cases": 1
+    },
     "contexts/runtimeAPIRegistry.ts": {
       "tests": [
         "components/chat/work-status/prRowTarget.test.ts",
@@ -1883,6 +1901,12 @@
         "../../nsh/tools/shared-ts/cases/lib/account/syncKinds.cases.js"
       ],
       "cases": 5
+    },
+    "lib/agentLabel.ts": {
+      "tests": [
+        "lib/agentLabel.test.ts"
+      ],
+      "cases": 3
     },
     "lib/agentMemoryBadges.ts": {
       "tests": [
@@ -2889,6 +2913,12 @@
         "lib/path-utils.test.ts"
       ],
       "cases": 16
+    },
+    "lib/pathNormalization.ts": {
+      "tests": [
+        "lib/pathNormalization.test.ts"
+      ],
+      "cases": 23
     },
     "lib/permissionSafetyHold.ts": {
       "tests": [
