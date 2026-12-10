@@ -25,6 +25,7 @@ export interface HotIdleOptions {
   maxStreamJsMs?: number;
   maxStreamJsRatio?: number;
   maxCommitJsMs?: number;
+  timing?: boolean;
   out?: string;
 }
 
@@ -35,17 +36,31 @@ export interface HotModuleRun {
   functionsRunDuringStreamAndScroll: string[];
 }
 
-export interface HotIdleReport {
-  fixtures: string;
-  out: string;
-  modules: HotModuleRun[];
-  activeAtMount: string[];
-  activeDuringStream: HotModuleRun[];
+export interface ProofMachine {
+  cpu: string;
+  model: string;
+  reference: boolean;
+}
+
+export interface TimingReport {
+  machine: ProofMachine;
+  absoluteBoundsEnforced: boolean;
+  absoluteOverBudget: string[];
   streamJsInCommitsMs: number;
   baselineStreamJsInCommitsMs: number;
   streamJsPerCommitMaxMs: number;
   baselineStreamJsPerCommitMaxMs: number;
   scrollJsInCommitsMs: number;
+}
+
+export interface HotIdleReport {
+  scope: "source attribution and timing" | "source attribution only";
+  fixtures: string;
+  out: string;
+  modules: HotModuleRun[];
+  activeAtMount: string[];
+  activeDuringStream: HotModuleRun[];
+  timing: TimingReport | null;
 }
 
 interface FileCounts {
@@ -85,6 +100,18 @@ const defaultFixtures = () => {
   const recorded = path.join(nshHome, "fixtures/transcript");
   return existsSync(path.join(recorded, "session.json")) ? recorded : path.join(packageDir, "tests/fixtures/transcript-small");
 };
+
+const sysctl = (name: string) => spawnSync("sysctl", ["-n", name], { encoding: "utf8" }).stdout?.trim() ?? "";
+
+export const REFERENCE_MACHINE = { cpu: "Apple M5", model: "Mac17,3" };
+
+export function proofMachine(): ProofMachine {
+  const cpu = process.platform === "darwin" ? sysctl("machdep.cpu.brand_string") : process.platform;
+  const model = process.platform === "darwin" ? sysctl("hw.model") : "";
+  const forced = process.env.OPENCHAMBER_NSH_REFERENCE_MACHINE;
+  const reference = forced === "1" ? true : forced === "0" ? false : cpu === REFERENCE_MACHINE.cpu && model === REFERENCE_MACHINE.model;
+  return { cpu, model, reference };
+}
 
 const keptEnv = () => {
   const keep = ["HOME", "PATH", "USER", "TMPDIR", "OPENCHAMBER_NSH_HOME", "CARGO_HOME", "RUSTUP_HOME", "LANG"];
@@ -177,11 +204,6 @@ export async function assertHotModulesIdle(options: HotIdleOptions): Promise<Hot
     };
     const opened = coverage("opened");
     const full = coverage("full");
-    const trace = runReplay(options.entry, settings, "full", "--trace");
-    writeFileSync(path.join(out, "full.trace.txt"), trace);
-    const baselineTrace = options.entry === "App.tsx" ? trace : runReplay("App.tsx", settings, "full", "--trace");
-    writeFileSync(path.join(out, "baseline.trace.txt"), baselineTrace);
-
     const failures: string[] = [];
     const runOf = (module: string): HotModuleRun | null => {
       const before = countsOf(opened, module);
@@ -220,26 +242,41 @@ export async function assertHotModulesIdle(options: HotIdleOptions): Promise<Hot
       return ran;
     });
 
-    const phases = parse(trace);
-    const baseline = parse(baselineTrace);
-    if (!phases.stream || !baseline.stream) throw new Error(`a trace has no stream phase; see ${out}`);
-    const scrollMs = (phases["scroll-up"]?.jsInCommitMs ?? 0) + (phases["scroll-down"]?.jsInCommitMs ?? 0);
+    const timing = options.timing === false ? null : (() => {
+      const trace = runReplay(options.entry, settings, "full", "--trace");
+      writeFileSync(path.join(out, "full.trace.txt"), trace);
+      const baselineTrace = options.entry === "App.tsx" ? trace : runReplay("App.tsx", settings, "full", "--trace");
+      writeFileSync(path.join(out, "baseline.trace.txt"), baselineTrace);
+      const phases = parse(trace);
+      const baseline = parse(baselineTrace);
+      if (!phases.stream || !baseline.stream) throw new Error(`a trace has no stream phase; see ${out}`);
+      const machine = proofMachine();
+      const measured: TimingReport = {
+        machine,
+        absoluteBoundsEnforced: machine.reference,
+        absoluteOverBudget: [],
+        streamJsInCommitsMs: phases.stream.jsInCommitMs,
+        baselineStreamJsInCommitsMs: baseline.stream.jsInCommitMs,
+        streamJsPerCommitMaxMs: phases.stream.jsPerCommitMaxUs / 1000,
+        baselineStreamJsPerCommitMaxMs: baseline.stream.jsPerCommitMaxUs / 1000,
+        scrollJsInCommitsMs: +((phases["scroll-up"]?.jsInCommitMs ?? 0) + (phases["scroll-down"]?.jsInCommitMs ?? 0)).toFixed(1),
+      };
+      if (measured.streamJsInCommitsMs > maxStreamJsMs) measured.absoluteOverBudget.push(`stream JS in commits ${measured.streamJsInCommitsMs} ms per reply, over ${maxStreamJsMs} ms`);
+      if (measured.streamJsPerCommitMaxMs > maxCommitJsMs) measured.absoluteOverBudget.push(`stream JS in one commit up to ${measured.streamJsPerCommitMaxMs} ms, over ${maxCommitJsMs} ms`);
+      if (measured.absoluteBoundsEnforced) failures.push(...measured.absoluteOverBudget);
+      const streamBound = +(measured.baselineStreamJsInCommitsMs * maxStreamJsRatio).toFixed(1);
+      if (measured.streamJsInCommitsMs > streamBound) failures.push(`stream JS in commits ${measured.streamJsInCommitsMs} ms per reply, over ${streamBound} ms (${maxStreamJsRatio} x the plain App.tsx replay's ${measured.baselineStreamJsInCommitsMs} ms in this job)`);
+      return measured;
+    })();
     const report: HotIdleReport = {
+      scope: timing ? "source attribution and timing" : "source attribution only",
       fixtures: settings.fixtures,
       out,
       modules,
       activeAtMount,
       activeDuringStream,
-      streamJsInCommitsMs: phases.stream.jsInCommitMs,
-      baselineStreamJsInCommitsMs: baseline.stream.jsInCommitMs,
-      streamJsPerCommitMaxMs: phases.stream.jsPerCommitMaxUs / 1000,
-      baselineStreamJsPerCommitMaxMs: baseline.stream.jsPerCommitMaxUs / 1000,
-      scrollJsInCommitsMs: +scrollMs.toFixed(1),
+      timing,
     };
-    const streamBound = +(report.baselineStreamJsInCommitsMs * maxStreamJsRatio).toFixed(1);
-    if (report.streamJsInCommitsMs > streamBound) failures.push(`stream JS in commits ${report.streamJsInCommitsMs} ms per reply, over ${streamBound} ms (${maxStreamJsRatio} x the plain App.tsx replay's ${report.baselineStreamJsInCommitsMs} ms on this machine)`);
-    if (report.streamJsInCommitsMs > maxStreamJsMs) failures.push(`stream JS in commits ${report.streamJsInCommitsMs} ms per reply, over ${maxStreamJsMs} ms`);
-    if (report.streamJsPerCommitMaxMs > maxCommitJsMs) failures.push(`stream JS in one commit up to ${report.streamJsPerCommitMaxMs} ms, over ${maxCommitJsMs} ms`);
     writeFileSync(path.join(out, "report.json"), `${JSON.stringify({ ...report, failures }, null, 2)}\n`);
     if (failures.length > 0) throw new Error(`hot modules are not idle (${path.join(out, "report.json")}):\n${failures.join("\n")}`);
     return report;
