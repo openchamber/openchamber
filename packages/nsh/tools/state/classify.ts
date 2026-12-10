@@ -178,7 +178,7 @@ const APP_CONTEXTS = new Map<string, string | null>([
   ["SyncContext", "src/state/sync-bridge.ts"],
   ["SyncRuntimeContext", "src/state/sync-bridge.ts"],
   ["RuntimeAPIContext", "src/state/runtime-apis-bridge.ts"],
-  ["ThemeSystemContext", null],
+  ["ThemeSystemContext", "src/state/theme-bridge.ts"],
 ]);
 const LAYER_UNSUPPORTED = new Set(["lazy", "Suspense", "use", "createPortal", "flushSync", "useOptimistic", "useActionState"]);
 
