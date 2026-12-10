@@ -1,0 +1,67 @@
+[
+  {
+    "number": "undefined",
+    "input": "undefined",
+    "expected": ""
+  },
+  {
+    "number": "zero",
+    "input": 0,
+    "expected": ""
+  },
+  {
+    "number": "negative",
+    "input": -1,
+    "expected": ""
+  },
+  {
+    "number": "nan",
+    "input": "NaN",
+    "expected": ""
+  },
+  {
+    "number": "positive-infinity",
+    "input": "Infinity",
+    "expected": ""
+  },
+  {
+    "number": "negative-infinity",
+    "input": "-Infinity",
+    "expected": ""
+  },
+  {
+    "number": "one-byte",
+    "input": 1,
+    "expected": "1 B"
+  },
+  {
+    "number": "before-kib",
+    "input": 1023,
+    "expected": "1023 B"
+  },
+  {
+    "number": "one-kib",
+    "input": 1024,
+    "expected": "1.0 KB"
+  },
+  {
+    "number": "one-and-half-kib",
+    "input": 1536,
+    "expected": "1.5 KB"
+  },
+  {
+    "number": "before-mib",
+    "input": 1048575,
+    "expected": "1024.0 KB"
+  },
+  {
+    "number": "one-mib",
+    "input": 1048576,
+    "expected": "1.0 MB"
+  },
+  {
+    "number": "two-and-half-mib",
+    "input": 2621440,
+    "expected": "2.5 MB"
+  }
+]

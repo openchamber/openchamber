@@ -1,0 +1,153 @@
+{
+  "agent": [
+    {
+      "locale": "uk",
+      "agent": {
+        "name": "code-reviewer",
+        "displayName": "Code Reviewer"
+      },
+      "expected": "Code Reviewer"
+    },
+    {
+      "locale": "uk",
+      "agent": {
+        "name": "build",
+        "displayName": "My Builder"
+      },
+      "expected": "My Builder"
+    },
+    {
+      "locale": "en",
+      "agent": {
+        "name": "reviewer",
+        "displayName": "  "
+      },
+      "expected": "Reviewer"
+    },
+    {
+      "locale": "en",
+      "agent": {
+        "name": "build",
+        "displayName": "Build"
+      },
+      "expected": "Build"
+    },
+    {
+      "locale": "uk",
+      "agent": {
+        "name": "build",
+        "displayName": "Build"
+      },
+      "expected": "Розробка"
+    },
+    {
+      "locale": "uk",
+      "agent": {
+        "name": "plan",
+        "displayName": "plan"
+      },
+      "expected": "Планування"
+    },
+    {
+      "locale": "en",
+      "agent": {
+        "name": "general"
+      },
+      "expected": "General"
+    },
+    {
+      "locale": "uk",
+      "agent": {
+        "name": "general",
+        "displayName": "GENERAL"
+      },
+      "expected": "Універсальний"
+    },
+    {
+      "locale": "en",
+      "agent": {
+        "name": "explore"
+      },
+      "expected": "Explore"
+    },
+    {
+      "locale": "uk",
+      "agent": {
+        "name": "explore",
+        "displayName": "  ExPlOrE  "
+      },
+      "expected": "Дослідження"
+    },
+    {
+      "locale": "uk",
+      "agent": {
+        "name": "build",
+        "displayName": "  Friendly Builder  "
+      },
+      "expected": "Friendly Builder"
+    },
+    {
+      "locale": "en",
+      "agent": {
+        "name": "unknown-agent"
+      },
+      "expected": "Unknown-agent"
+    },
+    {
+      "locale": "en",
+      "agent": {
+        "name": ""
+      },
+      "expected": ""
+    },
+    {
+      "locale": "en",
+      "agent": {
+        "name": "mIxEd",
+        "displayName": "MIXED"
+      },
+      "expected": "MIXED"
+    }
+  ],
+  "builtin": [
+    {
+      "locale": "en",
+      "name": "build",
+      "expected": "Build"
+    },
+    {
+      "locale": "uk",
+      "name": "plan",
+      "expected": "Планування"
+    },
+    {
+      "locale": "uk",
+      "name": "general",
+      "expected": "Універсальний"
+    },
+    {
+      "locale": "en",
+      "name": "explore",
+      "expected": "Explore"
+    },
+    {
+      "locale": "uk",
+      "name": "not-a-builtin",
+      "expected": null
+    }
+  ],
+  "translations": {
+    "en": {
+      "agents.builtin.build": "Build",
+      "agents.builtin.plan": "Plan",
+      "agents.builtin.general": "General",
+      "agents.builtin.explore": "Explore"
+    },
+    "uk": {
+      "agents.builtin.build": "Розробка",
+      "agents.builtin.plan": "Планування",
+      "agents.builtin.general": "Універсальний",
+      "agents.builtin.explore": "Дослідження"
+    }
+  }
+}
