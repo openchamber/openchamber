@@ -49,6 +49,15 @@ describe("MobileSheetList", () => {
     expect(app.value("label:Search projects")).toBe("nsh");
   });
 
+  test("right to left, a row puts its icon at the start (right) and its meta at the end (left)", async () => {
+    const app = await open("../../harness/Harness.tsx", { platform: "macos", width: 1280, height: 800, host: { params: { unit: "mobile-sheet-list", rtl: "1" } } });
+    const label = app.layout("text:port/nsh");
+    const meta = app.layout("text:2 days ago");
+    const row = app.layout("id:row-meta");
+    expect((meta?.x ?? 0) < (label?.x ?? 0)).toBe(true);
+    expect((row?.x ?? 0) + (row?.width ?? 0) - ((label?.x ?? 0) + (label?.width ?? 0))).toBeGreaterThan(20);
+  });
+
   test("on a touch screen a row is 44 points tall", async () => {
     const app = await open("../../harness/Harness.tsx", { platform: "ios", host: { params: { unit: "mobile-sheet-list" } } });
     expect(app.layout("id:row-plain-row")?.height).toBe(44);

@@ -1,4 +1,4 @@
-import { signal, View } from "nsh";
+import { host, signal, View } from "nsh";
 
 import { Icon } from "../../src/ui/icon";
 import { MobileSheetRow, MobileSheetSearch, MobileSheetSection } from "../../src/ui/mobile-sheet-list/mobile-sheet-list";
@@ -22,7 +22,11 @@ function IconAction(props: { testID: string; label: string; icon: "add" | "more-
 export function MobileSheetListFixture() {
   const query = signal("");
   return (
-    <View testID="fixture" class="self-start w-[360px] p-4 bg-surface-elevated text-surface-elevated-foreground antialiased">
+    <View
+      testID="fixture"
+      class="self-start w-[360px] p-4 bg-surface-elevated text-surface-elevated-foreground antialiased"
+      style={{ direction: host.params.rtl === "1" ? "rtl" : "inherit" }}
+    >
       <MobileSheetSearch
         testID="sheet-search"
         value={query()}
