@@ -1,7 +1,7 @@
 import { Text, View } from "nsh";
 import { PartImage, PartText, ToolDiff, ToolOutput } from "openchamber-native";
 
-import { formatFileSize } from "../lib/file-size";
+import { formatFileSize } from "@/lib/fileSize";
 import type { PartShell } from "openchamber-native";
 import type { Row } from "./rows";
 import { summaryText } from "./rows";
