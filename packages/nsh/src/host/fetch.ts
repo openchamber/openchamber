@@ -29,7 +29,8 @@ async function bridged(path: string, init: RequestInit | undefined): Promise<Res
   const responseHeaders = new Headers();
   for (const header of answer.headers) responseHeaders.append(header.name, header.value);
   const empty = method === "HEAD" || NO_BODY_STATUS.has(answer.status);
-  return new Response(empty ? null : answer.body, { status: answer.status, headers: responseHeaders });
+  const body = Array.isArray(answer.body) ? Uint8Array.from(answer.body) : answer.body;
+  return new Response(empty ? null : body, { status: answer.status, headers: responseHeaders });
 }
 
 export function bridgeFetch(input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> {
