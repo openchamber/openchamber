@@ -1,0 +1,979 @@
+{
+  "nodes": [
+    {
+      "background": null,
+      "bounds": {
+        "height": 800.0,
+        "width": 1280.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 2,
+      "kind": "Modal",
+      "opacity": 1.0,
+      "parent": 1,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#120f0eff",
+      "bounds": {
+        "height": 800.0,
+        "width": 1280.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 4,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 2,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#120f0eff",
+      "bounds": {
+        "height": 800.0,
+        "width": 1280.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 6,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 4,
+      "radius": 0.0,
+      "testID": "fixture"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 160.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 8,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 0.0,
+      "testID": "reopen"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 800.0,
+        "width": 1280.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 10,
+      "kind": "Modal",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 800.0,
+        "width": 1280.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 12,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 10,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 800.0,
+        "width": 1280.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 18,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 12,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#00000099",
+      "bounds": {
+        "height": 800.0,
+        "width": 1280.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 20,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 18,
+      "radius": 0.0,
+      "testID": "panel-overlay"
+    },
+    {
+      "background": "#1b1918ff",
+      "bounds": {
+        "height": 311.0,
+        "width": 512.0,
+        "x": 384.0,
+        "y": 489.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 22,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 18,
+      "radius": 12.0,
+      "testID": "panel-sheet"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 49.0,
+        "width": 510.0,
+        "x": 385.0,
+        "y": 490.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 24,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 22,
+      "radius": 0.0,
+      "testID": "panel-header"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 105.0,
+        "x": 401.0,
+        "y": 504.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 26,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 24,
+      "radius": 0.0,
+      "testID": "panel-title",
+      "text": {
+        "color": "#ebe7dcff",
+        "fontSize": 13.5,
+        "fontWeight": 600,
+        "lineHeight": 20.0,
+        "text": "Choose a model"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 32.0,
+        "x": 851.0,
+        "y": 498.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 14,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 24,
+      "radius": 10.0,
+      "testID": "panel-close"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 16.0,
+        "width": 16.0,
+        "x": 859.0,
+        "y": 506.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 16,
+      "kind": "Image",
+      "opacity": 1.0,
+      "parent": 14,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 45.0,
+        "width": 510.0,
+        "x": 385.0,
+        "y": 539.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 40,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 22,
+      "radius": 0.0,
+      "testID": "panel-subheader"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 37.0,
+        "width": 494.0,
+        "x": 393.0,
+        "y": 547.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 42,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 40,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 28.0,
+        "width": 478.0,
+        "x": 401.0,
+        "y": 551.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 44,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 42,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 14.0,
+        "width": 14.0,
+        "x": 411.0,
+        "y": 558.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 46,
+      "kind": "Image",
+      "opacity": 1.0,
+      "parent": 44,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 28.0,
+        "width": 478.0,
+        "x": 401.0,
+        "y": 551.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 48,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 44,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 21.0,
+        "width": 446.0,
+        "x": 433.0,
+        "y": 555.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 50,
+      "kind": "Input",
+      "opacity": 1.0,
+      "parent": 48,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 171.0,
+        "width": 510.0,
+        "x": 385.0,
+        "y": 584.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 52,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 22,
+      "radius": 0.0,
+      "testID": "panel-content"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 171.0,
+        "width": 510.0,
+        "x": 385.0,
+        "y": 584.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 54,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 52,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 171.0,
+        "width": 510.0,
+        "x": 385.0,
+        "y": 584.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 56,
+      "kind": "Scroll",
+      "opacity": 1.0,
+      "parent": 54,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 171.0,
+        "width": 510.0,
+        "x": 385.0,
+        "y": 584.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 64,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 56,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#cac4c42b",
+      "bounds": {
+        "height": 31.0,
+        "width": 488.0,
+        "x": 393.0,
+        "y": 592.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 66,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 64,
+      "radius": 7.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 31.0,
+        "width": 488.0,
+        "x": 393.0,
+        "y": 592.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 68,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 66,
+      "radius": 7.0,
+      "testID": "model-1"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 18.0,
+        "width": 379.0,
+        "x": 401.0,
+        "y": 599.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 70,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 68,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#ebe7dcff",
+        "fontSize": 12.5,
+        "fontWeight": 500,
+        "lineHeight": 18.0,
+        "text": "Claude Opus 5.5"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 18.0,
+        "width": 57.0,
+        "x": 790.0,
+        "y": 599.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 74,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 68,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#9a978dff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0,
+        "text": "Anthropic"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 16.0,
+        "width": 16.0,
+        "x": 857.0,
+        "y": 600.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 78,
+      "kind": "Image",
+      "opacity": 1.0,
+      "parent": 68,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 31.0,
+        "width": 488.0,
+        "x": 393.0,
+        "y": 623.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 80,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 64,
+      "radius": 7.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 31.0,
+        "width": 488.0,
+        "x": 393.0,
+        "y": 623.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 82,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 80,
+      "radius": 7.0,
+      "testID": "model-2"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 18.0,
+        "width": 418.0,
+        "x": 401.0,
+        "y": 630.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 84,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 82,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#ebe7dcff",
+        "fontSize": 12.5,
+        "fontWeight": 500,
+        "lineHeight": 18.0,
+        "text": "GPT 6.2"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 18.0,
+        "width": 44.0,
+        "x": 829.0,
+        "y": 630.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 88,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 82,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#9a978dff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0,
+        "text": "OpenAI"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 31.0,
+        "width": 488.0,
+        "x": 393.0,
+        "y": 654.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 92,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 64,
+      "radius": 7.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 31.0,
+        "width": 488.0,
+        "x": 393.0,
+        "y": 654.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 94,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 92,
+      "radius": 7.0,
+      "testID": "model-3"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 18.0,
+        "width": 379.0,
+        "x": 401.0,
+        "y": 661.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 96,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 94,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#ebe7dcff",
+        "fontSize": 12.5,
+        "fontWeight": 500,
+        "lineHeight": 18.0,
+        "text": "DeepSeek V4.1 Flash"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 18.0,
+        "width": 83.0,
+        "x": 790.0,
+        "y": 661.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 100,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 94,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#9a978dff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0,
+        "text": "OpenCode Go"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 31.0,
+        "width": 488.0,
+        "x": 393.0,
+        "y": 685.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 104,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 64,
+      "radius": 7.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 31.0,
+        "width": 488.0,
+        "x": 393.0,
+        "y": 685.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 106,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 104,
+      "radius": 7.0,
+      "testID": "model-4"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 18.0,
+        "width": 440.0,
+        "x": 401.0,
+        "y": 692.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 108,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 106,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#ebe7dcff",
+        "fontSize": 12.5,
+        "fontWeight": 500,
+        "lineHeight": 18.0,
+        "text": "GLM 5.3 Flash"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 18.0,
+        "width": 22.0,
+        "x": 851.0,
+        "y": 692.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 112,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 106,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#9a978dff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0,
+        "text": "Z.ai"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 31.0,
+        "width": 488.0,
+        "x": 393.0,
+        "y": 716.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 116,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 64,
+      "radius": 7.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 31.0,
+        "width": 488.0,
+        "x": 393.0,
+        "y": 716.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 118,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 116,
+      "radius": 7.0,
+      "testID": "model-5"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 18.0,
+        "width": 379.0,
+        "x": 401.0,
+        "y": 723.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 120,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 118,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#ebe7dcff",
+        "fontSize": 12.5,
+        "fontWeight": 500,
+        "lineHeight": 18.0,
+        "text": "Muse Spark 1.3"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 18.0,
+        "width": 83.0,
+        "x": 790.0,
+        "y": 723.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 124,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 118,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#9a978dff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0,
+        "text": "OpenCode Go"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 155.0,
+        "width": 10.0,
+        "x": 885.0,
+        "y": 592.0
+      },
+      "effectiveOpacity": 0.0,
+      "hidden": false,
+      "id": 128,
+      "kind": "View",
+      "opacity": 0.0,
+      "parent": 54,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 155.0,
+        "width": 10.0,
+        "x": 885.0,
+        "y": 592.0
+      },
+      "effectiveOpacity": 0.0,
+      "hidden": false,
+      "id": 130,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 128,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 155.0,
+        "width": 4.0,
+        "x": 888.0,
+        "y": 592.0
+      },
+      "effectiveOpacity": 0.0,
+      "hidden": false,
+      "id": 5,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 130,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 155.0,
+        "width": 4.0,
+        "x": 888.0,
+        "y": 592.0
+      },
+      "effectiveOpacity": 0.0,
+      "hidden": false,
+      "id": 7,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 5,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#8580742e",
+      "bounds": {
+        "height": 155.0,
+        "width": 4.0,
+        "x": 888.0,
+        "y": 592.0
+      },
+      "effectiveOpacity": 0.0,
+      "hidden": false,
+      "id": 9,
+      "kind": "View",
+      "opacity": 0.800000011920929,
+      "parent": 7,
+      "radius": 9999.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 45.0,
+        "width": 510.0,
+        "x": 385.0,
+        "y": 755.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 138,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 22,
+      "radius": 0.0,
+      "testID": "panel-footer"
+    },
+    {
+      "background": "#1e1c1bff",
+      "bounds": {
+        "height": 28.0,
+        "width": 486.0,
+        "x": 397.0,
+        "y": 764.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 140,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 138,
+      "radius": 7.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 115.0,
+        "x": 583.0,
+        "y": 768.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 142,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 140,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#ebe7dcff",
+        "fontSize": 13.5,
+        "fontWeight": 500,
+        "lineHeight": 20.0,
+        "text": "Manage providers"
+      }
+    }
+  ],
+  "scheme": "dark",
+  "source": "nsh",
+  "unit": "mobile-overlay-panel",
+  "viewport": {
+    "height": 800.0,
+    "width": 1280.0
+  }
+}

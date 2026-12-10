@@ -10,6 +10,8 @@ import { ErrorBoundaryDetailsFixture, ErrorBoundaryFixture } from "./fixtures/er
 import { HelpDialogFixture } from "./fixtures/help-dialog";
 import { InputFixture } from "./fixtures/input";
 import { MatchHighlightFixture } from "./fixtures/match-highlight";
+import { MobileHeaderFixture } from "./fixtures/mobile-header";
+import { MobileOverlayPanelFixture } from "./fixtures/mobile-overlay-panel";
 import { MobileSheetListFixture } from "./fixtures/mobile-sheet-list";
 import { NumberInputBehaviorFixture, NumberInputFixture, NumberInputMobileFixture } from "./fixtures/number-input";
 import { OpenChamberLogoFixture } from "./fixtures/openchamber-logo";
@@ -27,6 +29,8 @@ const fixtures = new Map([
   ["match-highlight", MatchHighlightFixture],
   ["openchamber-logo", OpenChamberLogoFixture],
   ["mobile-sheet-list", MobileSheetListFixture],
+  ["mobile-overlay-panel", MobileOverlayPanelFixture],
+  ["mobile-header", MobileHeaderFixture],
   ["overlay-scrollbar", OverlayScrollbarFixture],
   ["overlay-scrollbar-live", OverlayScrollbarLiveFixture],
   ["date-time", DateTimeFixture],

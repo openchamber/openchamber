@@ -11,6 +11,7 @@ export const alwaysShowScrollbars = signal(false);
 
 export type OverlayScrollProps = {
   axis?: "vertical" | "horizontal";
+  fitContent?: boolean;
   minThumbSize?: number;
   hideDelayMs?: number;
   suppressVisibility?: boolean;
@@ -140,7 +141,7 @@ export function OverlayScroll(props: OverlayScrollProps) {
         }}
         horizontal={!vertical()}
         scrollbar={false}
-        class={`flex-1 ${props.scrollClass ?? ""}`}
+        class={`${props.fitContent ? "min-h-0 shrink" : "flex-1"} ${props.scrollClass ?? ""}`}
         contentClass={props.contentClass}
         onScroll={(event: { offset: { x: number; y: number } }) => onScroll(event.offset)}
         onWheel={markIntent}
