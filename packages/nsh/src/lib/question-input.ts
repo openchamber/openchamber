@@ -1,3 +1,6 @@
+export type JsonValue = null | string | number | boolean | JsonValue[] | JsonObject;
+export type JsonObject = { [key: string]: JsonValue };
+
 export type AskedOption = { label: string };
 
 export type AskedQuestion = {
@@ -6,96 +9,106 @@ export type AskedQuestion = {
   options: AskedOption[];
 };
 
-export type QuestionListResult = { success: true; data: unknown[] } | { success: false };
+export type QuestionListResult = { success: true; data: JsonValue[] } | { success: false };
 
-type JsonObject = { [key: string]: unknown };
+type DecodedJson = { ok: true; value: JsonValue } | { ok: false };
 
-function isObject(value: unknown): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+export function isJsonString(value: JsonValue | undefined): value is string {
+  return String(value) === value;
 }
 
-function isPlainObject(value: unknown): value is JsonObject {
-  if (!isObject(value)) return false;
-  const constructor: unknown = value.constructor;
-  if (typeof constructor !== "function") return true;
-  const prototype: unknown = constructor.prototype;
-  return isObject(prototype) && Object.prototype.hasOwnProperty.call(prototype, "isPrototypeOf");
+export function isJsonObject(value: JsonValue | undefined): value is JsonObject {
+  return value !== undefined && value !== null && !Array.isArray(value)
+    && Object(value) === value && !(value instanceof Function);
+}
+
+function isPlainObject(value: JsonObject): boolean {
+  const constructor = value.constructor;
+  if (!(constructor instanceof Function)) return true;
+  const prototype = constructor.prototype;
+  return isJsonObject(prototype) && Object.prototype.hasOwnProperty.call(prototype, "isPrototypeOf");
 }
 
 function recordCopy(value: JsonObject): JsonObject | null {
+  if (!isPlainObject(value)) return null;
+  if (Object.getOwnPropertySymbols(value).some((key) => Object.prototype.propertyIsEnumerable.call(value, key))) return null;
   const copy: JsonObject = {};
-  for (const key of Reflect.ownKeys(value)) {
-    if (key === "__proto__" || !Object.prototype.propertyIsEnumerable.call(value, key)) continue;
-    if (typeof key !== "string") return null;
-    copy[key] = value[key];
+  for (const [key, item] of Object.entries(value)) {
+    if (key !== "__proto__") copy[key] = item;
   }
   return copy;
 }
 
-const notJson = Symbol("not JSON");
-
-function jsonValue(value: unknown): unknown {
-  if (typeof value === "string" || typeof value === "boolean" || value === null) return value;
-  if (typeof value === "number") return Number.isFinite(value) ? value : notJson;
+function finiteJson(value: JsonValue): DecodedJson {
   if (Array.isArray(value)) {
-    const items: unknown[] = [];
+    const items: JsonValue[] = [];
     for (const item of value) {
-      const parsed = jsonValue(item);
-      if (parsed === notJson) return notJson;
-      items.push(parsed);
+      const decoded = finiteJson(item);
+      if (!decoded.ok) return decoded;
+      items.push(decoded.value);
     }
-    return items;
+    return { ok: true, value: items };
   }
-  if (!isPlainObject(value)) return notJson;
-  const record = recordCopy(value);
-  if (!record) return notJson;
-  for (const key of Object.keys(record)) {
-    const parsed = jsonValue(record[key]);
-    if (parsed === notJson) return notJson;
-    record[key] = parsed;
+  if (isJsonObject(value)) {
+    const record = recordCopy(value);
+    if (!record) return { ok: false };
+    for (const [key, item] of Object.entries(record)) {
+      const decoded = finiteJson(item);
+      if (!decoded.ok) return decoded;
+      record[key] = decoded.value;
+    }
+    return { ok: true, value: record };
   }
-  return record;
+  if (value === null || value === true || value === false || isJsonString(value)) return { ok: true, value };
+  return Number.isFinite(value) ? { ok: true, value } : { ok: false };
 }
 
-function decodeJsonText(value: unknown): unknown {
-  if (typeof value !== "string") return value;
+function decodeJsonText(text: string): JsonValue {
   try {
-    const parsed = jsonValue(JSON.parse(value));
-    return parsed === notJson ? value : parsed;
+    const parsed: JsonValue = JSON.parse(text);
+    const decoded = finiteJson(parsed);
+    return decoded.ok ? decoded.value : text;
   } catch {
-    return value;
+    return text;
   }
 }
 
-export function parseQuestionList(value: unknown): QuestionListResult {
-  const decoded = decodeJsonText(value);
-  if (Array.isArray(decoded)) return { success: true, data: [...decoded] };
-  if (!isPlainObject(decoded)) return { success: false };
-  const record = recordCopy(decoded);
+export function parseQuestionList(value: JsonValue | undefined): QuestionListResult {
+  const list = isJsonString(value) ? decodeJsonText(value) : value;
+  if (Array.isArray(list)) return { success: true, data: [...list] };
+  const record = isJsonObject(list) ? recordCopy(list) : null;
   return record ? { success: true, data: [record] } : { success: false };
 }
 
-function askedOptions(value: unknown): AskedOption[] {
+function askedOptions(value: JsonValue | undefined): AskedOption[] {
   if (!Array.isArray(value)) return [];
-  return value.flatMap((option) => (
-    isObject(option) && typeof option.label === "string" ? [{ label: option.label }] : []
-  ));
+  const options: AskedOption[] = [];
+  for (const option of value) {
+    if (!isJsonObject(option)) continue;
+    const label = option.label;
+    if (isJsonString(label)) options.push({ label });
+  }
+  return options;
 }
 
-function askedQuestion(item: unknown): AskedQuestion | null {
-  if (!isObject(item)) return null;
-  const question = typeof item.question === "string" ? item.question : "";
+function askedQuestion(item: JsonValue | undefined): AskedQuestion | null {
+  if (!isJsonObject(item)) return null;
+  const text = item.question;
+  const question = isJsonString(text) ? text : "";
   const options = askedOptions(item.options);
   if (!("header" in item)) return { question, options };
-  return { question, header: typeof item.header === "string" ? item.header : undefined, options };
+  const header = item.header;
+  return { question, header: isJsonString(header) ? header : undefined, options };
 }
 
-export function askedQuestions(input: unknown): AskedQuestion[] {
-  if (!isObject(input)) return [];
+export function askedQuestions(input: JsonValue | undefined): AskedQuestion[] {
+  if (!isJsonObject(input)) return [];
   const list = parseQuestionList(input.questions);
   if (!list.success) return [];
-  return list.data.flatMap((item) => {
+  const questions: AskedQuestion[] = [];
+  for (const item of list.data) {
     const question = askedQuestion(item);
-    return question ? [question] : [];
-  });
+    if (question) questions.push(question);
+  }
+  return questions;
 }

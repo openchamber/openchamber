@@ -1,4 +1,4 @@
-import { askedQuestions } from "./question-input";
+import { askedQuestions, isJsonObject, isJsonString, type JsonValue } from "./question-input";
 
 export type QuestionAnswer = { question: string; answer: string };
 
@@ -16,19 +16,19 @@ export function parseQuestionOutput(output: string): QuestionAnswer[] | null {
   return pairs.length > 0 ? pairs : null;
 }
 
-function stringList(value: unknown): string[] | null {
+function stringList(value: JsonValue | undefined): string[] | null {
   if (!Array.isArray(value)) return null;
   const list: string[] = [];
   for (const item of value) {
-    if (typeof item !== "string") return null;
+    if (!isJsonString(item)) return null;
     list.push(item);
   }
   return list;
 }
 
-function recordedAnswers(metadata: unknown): string[][] | null {
-  if (typeof metadata !== "object" || metadata === null || Array.isArray(metadata)) return null;
-  const answers = "answers" in metadata ? metadata.answers : undefined;
+function recordedAnswers(metadata: JsonValue | undefined): string[][] | null {
+  if (!isJsonObject(metadata)) return null;
+  const answers = metadata.answers;
   if (!Array.isArray(answers)) return null;
   const recorded: string[][] = [];
   for (const answer of answers) {
@@ -45,8 +45,8 @@ function answerText(answer: readonly string[], unansweredLabel: string): string 
 }
 
 export function questionAnswersForCall(
-  metadata: unknown,
-  input: unknown,
+  metadata: JsonValue | undefined,
+  input: JsonValue | undefined,
   output: string,
   unansweredLabel: string,
 ): QuestionAnswer[] | null {
