@@ -691,6 +691,12 @@
       ],
       "cases": 4
     },
+    "components/chat/permissionSummary.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/chat/permissionSummary.cases.js"
+      ],
+      "cases": 2
+    },
     "components/chat/quoteNavigation.ts": {
       "tests": [
         "components/chat/quoteNavigation.test.ts"
