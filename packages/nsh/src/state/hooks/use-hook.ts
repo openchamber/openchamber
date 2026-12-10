@@ -3,6 +3,7 @@ import type { Context as ReactContext } from "react";
 
 import { memo } from "../bind";
 import { commit, Fiber, flushPassive, renderComponent, unmount, type Context, type Pass } from "./fiber";
+import { inFlushSync } from "./roots";
 
 export type ProvidedContext = { push(): void; pop(): void };
 
@@ -33,6 +34,10 @@ export function useHook<T>(call: () => T, contexts: readonly ProvidedContext[] =
   const version = signal(0);
   let queued = false;
   root.request = () => {
+    if (inFlushSync()) {
+      version.update((count) => count + 1);
+      return;
+    }
     if (queued) return;
     queued = true;
     queueMicrotask(() => {

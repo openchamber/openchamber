@@ -577,6 +577,20 @@ In NSH (`tests/hooks`), the hook tests without JSX or happy-dom run unchanged: `
 | A Zustand change outside the hook's selector | none | none |
 | 1000 streamed updates of signals and a store no hook reads, in one press | none | the stream's text |
 
+### react-dom in NSH
+
+packages/ui takes four things from `react-dom` (38 files outside tests). What each becomes in NSH:
+
+| packages/ui | Files | NSH |
+|---|---:|---|
+| `createPortal(children, document.body or the overlay container)`: menus, popovers, selection toolbars, mobile sheets and drawers (`ui/overlay-portal`, `MobileOverlayPanel`, `SelectionCommentPopup`, `ChatQuoteMarkPopover`, `TextSelectionMenu`, `GuestPopover`, `ModelPickerList`, `useInlinePicker`, `ModelMultiSelect`, `ZoneDropOverlay`, `ServerUnavailableScreen`, `MobileWorkspaceDrawer`, `MobileQrScannerOverlay`, `MobileSessionsSheet`, `MobileFullscreenSurface`) | 15 | `<Overlay>` from `nsh` (placed, flipped and shrunk within the window's safe area): the ported unit renders its content in an `Overlay` instead of portalling it |
+| `createPortal(children, slotNode)` into a node another component owns (`contextPanelHeaderSlot`, `SidebarHeader`'s list controls, `CrossfadeZoneHeaders`, `SidebarRefLinks`, `ChatContainer`'s work status host, `MovablePane`, `ToolExpandedContent`'s header actions) | 7 | a slot signal: the owner renders `{() => slot()}` where the node was, the filler sets the slot to its content while it lives and clears it in `cleanup` |
+| `createPortal(children, node)` into nodes a DOM renderer made (CodeMirror widgets in `CodeMirrorEditor` and `ComposerEditor`, Pierre diff in `PierreDiffViewer` and `PierreDiffCommentOverlays`, `MarkdownMermaid`, the native engine's `IslandHost`, `markdownIslands`, `toolRowIslands`) | 8 | no portal: the native view hosts its own children (a Rust component's slots, a text view's inline views); each is hand work with its view |
+| `flushSync(fn)` | 10 | in hooks run by `useHook`, the layer's `flushSync` renders the hosts the update touched before it returns (`tests/hooks/flush-sync.test.tsx`). In a ported unit, NSH signals apply a write at once, so `flushSync(fn)` is `fn()`; where it exists to measure the DOM right after (`usePdfZoom`, `useMobileComposerShell`'s morph), the measuring step is hand work |
+| `createRoot`, `renderToStaticMarkup` | entries and export | app entries (`main.tsx`, `apps/render*`, `share-document/entry`) are NSH's `mount`; `renderMarkdownForExport` renders HTML for export, which NSH has no counterpart for yet |
+
+`findDOMNode` and `unstable_batchedUpdates` are not used.
+
 ### Why our own runtime and not React's
 
 React itself loads in QuickJS, but its only renderer here, react-dom, reads the global `window` on every update (`window.event`), and giving NSH a `window` would send every packages/ui module that checks `typeof window` down its browser path. A renderer without a DOM, `react-reconciler`, is not a dependency of the repository. The layer's semantics are pinned by packages/ui's own hook tests, run against React and against the layer in the same process setup.

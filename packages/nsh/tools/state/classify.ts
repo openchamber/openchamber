@@ -180,7 +180,7 @@ const APP_CONTEXTS = new Map<string, string | null>([
   ["RuntimeAPIContext", "src/state/runtime-apis-bridge.ts"],
   ["ThemeSystemContext", "src/state/theme-bridge.ts"],
 ]);
-const LAYER_UNSUPPORTED = new Set(["lazy", "Suspense", "use", "createPortal", "flushSync", "useOptimistic", "useActionState"]);
+const LAYER_UNSUPPORTED = new Set(["lazy", "Suspense", "use", "createPortal", "useOptimistic", "useActionState"]);
 
 type Verdict = "covered" | "judgement" | "hand";
 
