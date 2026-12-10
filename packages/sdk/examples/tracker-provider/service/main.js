@@ -115,6 +115,7 @@ var HOST_PUSH_TYPES = new Set([
   "workspace",
   "shells",
   "knowledge",
+  "workflow-runs",
   "ready",
   "directory",
   "session",

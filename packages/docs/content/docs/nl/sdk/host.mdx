@@ -213,13 +213,17 @@ OpenCode bewaart de uitvoer van beëindigde opdrachten voor de laatste 25 beëin
 
 ## Workflowuitvoeringen
 
-Declareer `workflows` in `contributes.capabilities`. Na goedkeuring haalt `listWorkflowRuns(sessionId)` de uitvoeringen uit die sessie opnieuw op. Uitvoeringen uit onderliggende sessies vraag je afzonderlijk op. `onWorkflowRuns(sessionId, listener)` geeft de eerste stand en wijzigingen door en retourneert een functie om het abonnement op te zeggen.
+Declareer `workflows` in `contributes.capabilities` en vraag de gebruiker om goedkeuring. Gebruik de ID van een sessie die de host kent, zoals `ready.session.id`.
 
-Een momentopname telt maximaal 100 uitvoeringen, met elk maximaal 100 fasen en 100 agents. De agent schrijft namen, beschrijvingen en fasetitels. De limieten zijn respectievelijk 64, 500 en 120 tekens, ook voor de huidige fase en de fase van elke agent. Per agent krijg je `index` (vanaf 0), `phase`, `state`, `sessionId`, `startedAt` en `endedAt`. Sleutels en labels van agents, scripts, prompts, logboeken, resultaten en antwoorden blijven privé.
+| Methode | Resultaat |
+| --- | --- |
+| `listWorkflowRuns(sessionId, options?)` | Leest een verse pagina met uitvoeringen uit die sessie, standaard de nieuwste 100. Geef `runsOffset: 100` mee voor de volgende pagina. Uitvoeringen uit onderliggende sessies vraag je afzonderlijk op. |
+| `onWorkflowRuns(sessionId, listener)` | Geeft de eerste pagina en wijzigingen daarin door. Wacht met `await` op de aanroep voor de afmeldfunctie. |
+| `openWorkflowRun(sessionId, runId)` | Opent een uitvoering uit de lijst van het zichtbare project zonder van chat te wisselen. Op de telefoon opent dit het tabblad Workflows. In Mini Chat van Electron krijg je `UNSUPPORTED` terug. |
 
-Verdwijnt de sessie, dan eindigt het abonnement met een lege stand (`unavailable`). `openWorkflowRun(sessionId, runId)` selecteert een uitvoering die al in het workflowpaneel van het zichtbare project staat.
+`runsTotal` telt de uitvoeringen vóór de verdeling in pagina's. `complete` is alleen `true` als de momentopname klaar is en alle bewaarde uitvoeringen met al hun fasen en agents bevat, zonder ingekorte fasetitels. Elke uitvoering bevat maximaal 100 fasen en 100 agents. Vergelijk `agentsTotal` met `agents.length` om te zien of er agents ontbreken. Agents schrijven de namen, beschrijvingen en fasetitels. De limieten zijn respectievelijk 64, 500 en 120 tekens, ook voor de huidige fase en de fase van elke agent. Per agent krijg je `index` (vanaf 0), `phase`, `state`, `sessionId`, `startedAt` en `endedAt`. Sleutels en labels van agents, scripts, prompts, logboeken, resultaten en antwoorden blijven privé.
 
-`listWorkflowRuns(sessionId, { runsOffset: 100 })` slaat de nieuwste 100 uitvoeringen over. `runsTotal` telt alle bewaarde uitvoeringen van de sessie en `agentsTotal` alle agents van een uitvoering. `complete` is alleen `true` als de momentopname klaar is en alle uitvoeringen, fasen en agents bevat. In Mini Chat kun je de uitvoeringen lezen, maar `openWorkflowRun` geeft `UNSUPPORTED` terug.
+Een momentopname heeft de status `loading`, `ready`, `error` of `unavailable`. Bij `error` blijven eerdere uitvoeringen behouden. Een momentopname met `unavailable` is leeg. Verdwijnt de sessie, dan stuurt het abonnement nog één momentopname met `unavailable` en eindigt het. Zie de [referentie voor workflowuitvoeringen](https://github.com/openchamber/openchamber/blob/main/packages/sdk/WORKFLOW_RUNS.md) voor statussen, velden en foutcodes.
 
 ## Projectkennis
 

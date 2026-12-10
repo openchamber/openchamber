@@ -213,13 +213,17 @@ O OpenCode guarda a saída de um comando encerrado para os 25 últimos comandos 
 
 ## Execuções de fluxos de trabalho
 
-Declare `workflows` em `contributes.capabilities`. Com a aprovação do usuário, `listWorkflowRuns(sessionId)` consulta as execuções iniciadas naquela sessão. As execuções das sessões filhas são consultadas separadamente. `onWorkflowRuns(sessionId, listener)` envia o estado inicial e as mudanças e retorna uma função para cancelar a assinatura.
+Declare `workflows` em `contributes.capabilities` e obtenha a aprovação do usuário. Use o ID de uma sessão que o host conhece, como `ready.session.id`.
 
-A consulta inclui até 100 execuções, com até 100 etapas e 100 agentes por execução. O agente escreve os nomes, as descrições e os títulos das etapas. Os limites são de 64, 500 e 120 caracteres, respectivamente, inclusive para a etapa atual e a de cada agente. Cada agente inclui `index` (a partir de 0), `phase`, `state`, `sessionId`, `startedAt` e `endedAt`. Chaves e rótulos dos agentes, scripts, prompts, logs, resultados e respostas continuam privados.
+| Método | Resultado |
+| --- | --- |
+| `listWorkflowRuns(sessionId, options?)` | Lê uma página atualizada das execuções dessa sessão, por padrão as 100 mais recentes. Passe `runsOffset: 100` para ler a página seguinte. As execuções das sessões filhas são consultadas separadamente. |
+| `onWorkflowRuns(sessionId, listener)` | Envia a primeira página e as mudanças nela. Aguarde a chamada para obter a função de cancelamento. |
+| `openWorkflowRun(sessionId, runId)` | Abre uma execução listada no projeto visível sem trocar de chat. No celular, abre a aba de fluxos de trabalho. No Mini Chat do Electron, retorna `UNSUPPORTED`. |
 
-Se a sessão desaparecer, a assinatura termina com um último estado vazio (`unavailable`). `openWorkflowRun(sessionId, runId)` seleciona uma execução que já aparece no painel de fluxos de trabalho do projeto visível.
+`runsTotal` conta as execuções antes da paginação. `complete` só é `true` quando o snapshot está pronto e inclui todas as execuções mantidas, com todas as etapas e agentes, sem títulos de etapa encurtados. Cada execução inclui até 100 etapas e 100 agentes. Compare `agentsTotal` com `agents.length` para saber se faltam agentes. Os agentes escrevem os nomes, as descrições e os títulos das etapas. Os limites são de 64, 500 e 120 caracteres, respectivamente, inclusive para a etapa atual e a de cada agente. Cada agente inclui `index` (a partir de 0), `phase`, `state`, `sessionId`, `startedAt` e `endedAt`. Chaves e rótulos dos agentes, scripts, prompts, logs, resultados e respostas continuam privados.
 
-`listWorkflowRuns(sessionId, { runsOffset: 100 })` pula as 100 execuções mais recentes. `runsTotal` conta todas as execuções mantidas na sessão e `agentsTotal` conta todos os agentes de uma execução. `complete` só é `true` quando o estado está pronto e inclui todas as execuções, etapas e agentes. O Mini Chat permite a leitura, mas `openWorkflowRun` retorna `UNSUPPORTED`.
+Um snapshot pode estar em `loading`, `ready`, `error` ou `unavailable`. Um erro mantém as execuções anteriores. Um snapshot `unavailable` é vazio. Se a sessão desaparecer, a assinatura envia um último snapshot `unavailable` e termina. Consulte a [referência das execuções](https://github.com/openchamber/openchamber/blob/main/packages/sdk/WORKFLOW_RUNS.md) para ver os estados, os campos e os códigos de erro.
 
 ## Conhecimento do projeto
 

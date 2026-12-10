@@ -213,13 +213,17 @@ OpenCode przechowuje wyjście zakończonego polecenia dla 25 ostatnio zakończon
 
 ## Wykonania przepływów pracy
 
-Zadeklaruj `workflows` w `contributes.capabilities`. Po zatwierdzeniu `listWorkflowRuns(sessionId)` pobiera aktualną listę wykonań zainicjowanych w tej sesji. Wykonania z sesji podrzędnych odczytuje się osobno. `onWorkflowRuns(sessionId, listener)` przekazuje stan początkowy i zmiany oraz zwraca funkcję anulującą subskrypcję.
+Zadeklaruj `workflows` w `contributes.capabilities` i uzyskaj zgodę użytkownika. Użyj ID sesji znanej hostowi, na przykład `ready.session.id`.
 
-Lista zawiera do 100 wykonań, każde z maksymalnie 100 etapami i 100 agentami. Nazwy, opisy i tytuły etapów tworzy agent. Limity wynoszą odpowiednio 64, 500 i 120 znaków, także dla bieżącego etapu i etapu każdego agenta. Dane agenta zawierają `index` (od 0), `phase`, `state`, `sessionId`, `startedAt` i `endedAt`. Klucze i etykiety agentów, skrypty, polecenia, dzienniki, wyniki i odpowiedzi pozostają prywatne.
+| Metoda | Wynik |
+| --- | --- |
+| `listWorkflowRuns(sessionId, options?)` | Odczytuje aktualną stronę wykonań z tej sesji, domyślnie 100 najnowszych. Przekaż `runsOffset: 100`, żeby odczytać następną stronę. Wykonania z sesji podrzędnych odczytuje się osobno. |
+| `onWorkflowRuns(sessionId, listener)` | Przekazuje pierwszą stronę i jej zmiany. Poczekaj na wywołanie, żeby dostać funkcję anulowania subskrypcji. |
+| `openWorkflowRun(sessionId, runId)` | Otwiera wykonanie z listy widocznego projektu bez zmiany czatu. Na telefonie otwiera kartę przepływów pracy. W Mini Chat w Electronie zwraca `UNSUPPORTED`. |
 
-Gdy sesja znika, subskrypcja kończy się ostatnim pustym stanem (`unavailable`). `openWorkflowRun(sessionId, runId)` wybiera wykonanie dostępne na liście w panelu przepływów pracy widocznego projektu.
+`runsTotal` to liczba wykonań przed podziałem na strony. `complete` ma wartość `true` tylko wtedy, gdy migawka jest gotowa i zawiera wszystkie zachowane wykonania ze wszystkimi etapami i agentami, bez skróconych tytułów etapów. Każde wykonanie zawiera do 100 etapów i 100 agentów. Porównaj `agentsTotal` z `agents.length`, żeby sprawdzić, czy brakuje agentów. Nazwy, opisy i tytuły etapów tworzą agenci. Limity wynoszą odpowiednio 64, 500 i 120 znaków, także dla bieżącego etapu i etapu każdego agenta. Dane agenta zawierają `index` (od 0), `phase`, `state`, `sessionId`, `startedAt` i `endedAt`. Klucze i etykiety agentów, skrypty, polecenia, dzienniki, wyniki i odpowiedzi pozostają prywatne.
 
-`listWorkflowRuns(sessionId, { runsOffset: 100 })` pomija 100 najnowszych wykonań. `runsTotal` liczy wszystkie zachowane wykonania sesji, a `agentsTotal` wszystkich agentów danego wykonania. `complete` ma wartość `true` tylko po wczytaniu wszystkich wykonań, etapów i agentów. W Mini Chat można odczytywać wykonania, ale `openWorkflowRun` zwraca `UNSUPPORTED`.
+Migawka może mieć stan `loading`, `ready`, `error` lub `unavailable`. Przy `error` zachowane są wcześniejsze wykonania. Migawka `unavailable` jest pusta. Gdy sesja znika, subskrypcja wysyła ostatnią migawkę `unavailable` i się kończy. Stany, pola i kody błędów opisuje [dokumentacja wykonań](https://github.com/openchamber/openchamber/blob/main/packages/sdk/WORKFLOW_RUNS.md).
 
 ## Wiedza projektu
 

@@ -213,13 +213,17 @@ OpenCode は、ディレクトリごとに直近 25 件の終了したコマン�
 
 ## ワークフローの実行
 
-`contributes.capabilities` に `workflows` を宣言します。承認後、`listWorkflowRuns(sessionId)` は指定したセッションで開始された実行の最新情報を取得します。子セッションで開始された実行は別に取得します。`onWorkflowRuns(sessionId, listener)` は初期状態と変更を通知し、購読解除用の関数を返します。
+`contributes.capabilities` に `workflows` を宣言し、ユーザーの承認を得ます。`ready.session.id` など、ホストが認識しているセッションの ID を使います。
 
-スナップショットには最大 100 件の実行が含まれ、実行ごとに最大 100 フェーズと 100 エージェントを取得できます。名前、説明、フェーズのタイトルはエージェントが記述し、上限はそれぞれ 64、500、120 文字です。現在のフェーズと各エージェントのフェーズにも同じ上限が適用されます。各エージェントには `index`（0 始まり）、`phase`、`state`、`sessionId`、`startedAt`、`endedAt` が含まれます。エージェントのキーやラベル、スクリプト、プロンプト、ログ、結果、回答は公開されません。
+| メソッド | 結果 |
+| --- | --- |
+| `listWorkflowRuns(sessionId, options?)` | そのセッションの実行を最新の状態で 1 ページ分読み取ります。既定では新しいものから 100 件です。次のページを読むには `runsOffset: 100` を渡します。子セッションの実行は別に取得します。 |
+| `onWorkflowRuns(sessionId, listener)` | 最初のページとその変更を通知します。購読解除用の関数を受け取るには await します。 |
+| `openWorkflowRun(sessionId, runId)` | 表示中のプロジェクトの一覧にある実行を、チャットを切り替えずに開きます。スマートフォンではワークフロータブを開きます。Electron の Mini Chat では `UNSUPPORTED` を返します。 |
 
-セッションがなくなると、空の `unavailable` を最後に通知して購読が終了します。`openWorkflowRun(sessionId, runId)` は表示中のプロジェクトのワークフローパネルに載っている実行を選択します。
+`runsTotal` はページ分割前の実行の総数です。`complete` が `true` になるのは、スナップショットの準備が完了し、保持されているすべての実行とそのフェーズ、エージェントが含まれ、短縮されたフェーズのタイトルがない場合だけです。実行ごとに最大 100 フェーズと 100 エージェントが含まれます。省かれたエージェントがあるかどうかは、`agentsTotal` と `agents.length` を比べて確認します。名前、説明、フェーズのタイトルはエージェントが記述し、上限はそれぞれ 64、500、120 文字です。現在のフェーズと各エージェントのフェーズにも同じ上限が適用されます。各エージェントには `index`（0 始まり）、`phase`、`state`、`sessionId`、`startedAt`、`endedAt` が含まれます。エージェントのキーやラベル、スクリプト、プロンプト、ログ、結果、回答は公開されません。
 
-`listWorkflowRuns(sessionId, { runsOffset: 100 })` は最新の 100 件を飛ばして取得します。`runsTotal` はセッションに保持されている実行の総数、`agentsTotal` は実行ごとのエージェントの総数です。`complete` が `true` になるのは、読み込みが完了し、すべての実行、フェーズ、エージェントが含まれる場合だけです。Mini Chat では読み取りができますが、`openWorkflowRun` は `UNSUPPORTED` を返します。
+スナップショットの状態は `loading`、`ready`、`error`、`unavailable` のいずれかです。`error` では以前の実行が残ります。`unavailable` のスナップショットは空です。セッションがなくなると、最後に `unavailable` のスナップショットを通知して購読が終了します。状態、フィールド、エラーコードは[ワークフローの実行のリファレンス](https://github.com/openchamber/openchamber/blob/main/packages/sdk/WORKFLOW_RUNS.md)を参照してください。
 
 ## プロジェクトナレッジ
 

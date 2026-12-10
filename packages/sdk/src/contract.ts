@@ -653,7 +653,7 @@ export const isGenerateResult = (
 ): value is GenerateResult => Boolean(value && 'text' in value && String(value.text) === value.text && !('status' in value));
 
 const HOST_PUSH_TYPES: ReadonlySet<string> = new Set([
-  'workspace', 'shells', 'knowledge',
+  'workspace', 'shells', 'knowledge', 'workflow-runs',
   'ready', 'directory', 'session', 'connection', 'settings', 'session-lifecycle', 'item', 'resolve', 'action', 'service-event',
   'status-control-event', 'popover-closed',
   'file-open', 'file-snapshot', 'file-saved',
@@ -716,7 +716,7 @@ export const readHostMessage = (data: MessageEvent['data']): HostMessage | null 
   const wire = asWireRecord(data);
   if (!wire || wire.channel !== OPENCHAMBER_SDK_CHANNEL || wire.v !== OPENCHAMBER_SDK_API_VERSION) return null;
   if (wire.type === 'result') return readResultMessage(wire);
-  if ((wire.type !== 'workflow-runs' && !HOST_PUSH_TYPES.has(String(wire.type))) || Object(wire.payload) !== wire.payload) return null;
+  if (!HOST_PUSH_TYPES.has(String(wire.type)) || Object(wire.payload) !== wire.payload) return null;
   // SAFETY: envelope and discriminant verified above and the sender is the
   // trusted parent frame; protocol.ts asserts these push shapes against the
   // host's own schema at compile time.
