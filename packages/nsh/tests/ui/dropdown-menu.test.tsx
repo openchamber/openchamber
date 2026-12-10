@@ -95,6 +95,25 @@ describe("DropdownMenu", () => {
     expect(fill(app, "menu-checkbox")).toBe(highlight("light"));
   });
 
+  test("Ctrl+N reaches a submenu's item, walks inside the open submenu, and goes on past disabled items after it", async () => {
+    const app = await openUnit("dropdown-menu");
+    const on = highlight("light");
+    for (let step = 0; step < 7; step++) await app.keyboard.press("ctrl+n");
+    expect(fill(app, "menu-sub-trigger")).toBe(on);
+    await app.keyboard.press("right");
+    expect(fill(app, "menu-sub-item")).toBe(on);
+    await app.keyboard.press("ctrl+n");
+    expect(fill(app, "menu-sub-item-2")).toBe(on);
+    await app.keyboard.press("ctrl+n");
+    expect(fill(app, "menu-sub-item")).toBe(on);
+    await app.keyboard.press("left");
+    expect(fill(app, "menu-sub-trigger")).toBe(on);
+    await app.keyboard.press("ctrl+n");
+    expect(fill(app, "menu-item-destructive")).toBe(reference.light.nodes.find((node) => node.testID === "menu-item-destructive")?.states.hover.background);
+    await app.keyboard.press("ctrl+p");
+    expect(fill(app, "menu-sub-trigger")).toBe(on);
+  });
+
   test("a chord with another modifier moves nothing", async () => {
     const app = await openUnit("dropdown-menu");
     await app.keyboard.press("ctrl+shift+n");

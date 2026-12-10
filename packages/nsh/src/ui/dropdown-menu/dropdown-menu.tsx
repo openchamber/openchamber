@@ -291,15 +291,20 @@ export function DropdownMenuSub(props: DropdownMenuSubProps) {
   const tracked = useEntry(disabled);
   const level = registry?.nextLevel() ?? 0;
   return (
-    <View ref={tracked.rowRef} onFocusIn={tracked.onFocusIn} onFocusOut={tracked.onFocusOut}>
+    <View ref={tracked.rowRef}>
       <Submenu
-        ref={tracked.ref}
         open={props.open}
         offset={-4}
         disabled={disabled()}
         onOpenChange={({ open }) => props.onOpenChange?.(open)}
         trigger={
-          <View testID={props.testID} class={DROPDOWN_MENU_SUB_TRIGGER_CLASS}>
+          <View
+            ref={tracked.ref}
+            testID={props.testID}
+            onFocus={tracked.onFocusIn}
+            onBlur={tracked.onFocusOut}
+            class={DROPDOWN_MENU_SUB_TRIGGER_CLASS}
+          >
             <Text>{props.label}</Text>
             <Icon name="arrow-right-s" class="ms-auto size-3.5 text-muted-foreground rtl:-scale-x-100" />
           </View>
