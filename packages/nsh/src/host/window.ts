@@ -320,8 +320,8 @@ const document = Object.assign(Object.defineProperties(documentEvents, {
 });
 
 const windowProperties = {
-  window: { get: () => globalThis },
-  self: { get: () => globalThis },
+  window: { value: globalThis, writable: true },
+  self: { value: globalThis, writable: true },
   document: { value: document, writable: true },
   location: { get: () => location, set: (url: string) => location.assign(url) },
   history: { value: historyApi, writable: true },
