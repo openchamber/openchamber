@@ -12,8 +12,8 @@ const lcovPath = path.join(packageDir, ".nsh/coverage/lcov.info");
 export interface HotIdleOptions {
   entry: string;
   hot: readonly string[];
-  active?: readonly string[];
-  mounted?: readonly string[];
+  activeAtMount?: readonly string[];
+  activeDuringStream?: readonly string[];
   fixtures?: string;
   scrolls?: number;
   step?: number;
@@ -33,8 +33,8 @@ export interface HotIdleReport {
   fixtures: string;
   out: string;
   modules: HotModuleRun[];
-  active: HotModuleRun[];
-  mounted: string[];
+  activeAtMount: string[];
+  activeDuringStream: HotModuleRun[];
   streamJsInCommitsMs: number;
   streamJsPerCommitMaxMs: number;
   scrollJsInCommitsMs: number;
@@ -88,7 +88,7 @@ const minimalEnv = () => {
   return Object.fromEntries(keep.flatMap((name) => (process.env[name] ? [[name, process.env[name]]] : [])));
 };
 
-function runReplay(options: Required<Omit<HotIdleOptions, "out" | "hot" | "active" | "mounted" | "maxStreamJsMs" | "maxCommitJsMs">>, mode: "opened" | "full", flag: "--coverage" | "--trace") {
+function runReplay(options: Required<Omit<HotIdleOptions, "out" | "hot" | "activeAtMount" | "activeDuringStream" | "maxStreamJsMs" | "maxCommitJsMs">>, mode: "opened" | "full", flag: "--coverage" | "--trace") {
   const entry = path.relative(path.dirname(testFile), path.join(packageDir, options.entry)).split(path.sep).join("/");
   const steps = readFileSync(path.join(import.meta.dir, "replay.steps.tsx"), "utf8")
     .replace("__ENTRY__", entry)
@@ -152,7 +152,7 @@ export async function assertHotModulesIdle(options: HotIdleOptions): Promise<Hot
     }
     return run;
   });
-  const active = (options.active ?? []).map((module) => {
+  const activeDuringStream = (options.activeDuringStream ?? []).map((module) => {
     const run = runOf(module);
     if (!run) {
       failures.push(`${module}: no coverage record in the full run, so it never ran`);
@@ -161,7 +161,7 @@ export async function assertHotModulesIdle(options: HotIdleOptions): Promise<Hot
     if (run.linesRunDuringStreamAndScroll.length === 0) failures.push(`${module}: did not run while the reply streamed or the transcript scrolled`);
     return run;
   });
-  const mounted = (options.mounted ?? []).filter((module) => {
+  const activeAtMount = (options.activeAtMount ?? []).filter((module) => {
     const counts = countsOf(opened, module);
     const ran = counts !== undefined && [...counts.lines.values()].some((count) => count > 0);
     if (!ran) failures.push(`${module}: did not run by the time the transcript was open`);
@@ -176,8 +176,8 @@ export async function assertHotModulesIdle(options: HotIdleOptions): Promise<Hot
     fixtures: settings.fixtures,
     out,
     modules,
-    active,
-    mounted,
+    activeAtMount,
+    activeDuringStream,
     streamJsInCommitsMs: stream.jsInCommitMs,
     streamJsPerCommitMaxMs: stream.jsPerCommitMaxUs / 1000,
     scrollJsInCommitsMs: +scrollMs.toFixed(1),
