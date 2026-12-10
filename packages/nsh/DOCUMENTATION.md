@@ -336,6 +336,17 @@ The live composer keeps React's 20 MiB send limit and 10 MiB inline limit; a lar
 
 **What runs in QuickJS.** `node tools/perf-transcript/js-trace.mjs [--fixtures <dir>] [--scrolls 60] [--step 400]` opens the replay chat headless under `nsh test --trace` with a minimal environment, sends the recorded prompt, waits for the reply to end, then scrolls up and back down, and sums per phase what the trace reports: commits, commits that carried JS ops, ops, the JS time inside commits (list binds, events, Rust-to-JS callbacks) and the timers and tasks. `--parse <trace>` summarizes a saved trace. NSH 0.9.0 has no JS profiler, so this is the per-commit split, not a per-function one.
 
+On the 910-record fixture (M5, headless, 60 scrolls of 400 pt each way), before and after the incremental store and the block-wise stream commit:
+
+| Phase | Commits | With JS ops | JS in commits | JS per commit p95 / max | Timers and tasks |
+|---|---|---|---|---|---|
+| Stream, before | 372 | 127 | 103.5 ms | 1.39 / 3.95 ms | 79.0 ms |
+| Stream, after | 172 | 126 | 50.2 ms | 1.02 / 1.17 ms | 29.6 ms |
+| Scroll up and down, before | 250 | 85 | 8.9 ms | 0.10–0.19 / 0.63 ms | 1.8 ms |
+| Scroll up and down, after | 251 | 85 | 10.4 ms | 0.12–0.22 / 0.70 ms | 2.2 ms |
+
+The stream's JS left is its structural changes (a tool call starting or ending, the composer's 31 typed keys), about 0.2 ms each at the median; scrolling binds recycled cells for about 0.1 ms of JS per screen.
+
 ## App state
 
 packages/ui keeps its app state in Zustand stores and reads it through React hooks. NSH runs those store modules unchanged: `nsh.json` `resolve.alias` points `zustand` at `src/state/zustand.ts`, whose `create` builds the store with Zustand's own `createStore` (`zustand/vanilla`, from `node_modules`) and binds its hook to NSH's signals. A store module, its actions, its middleware (`persist` included) and its selector hooks are the React app's code; only the binding and the host modules below are NSH's.
