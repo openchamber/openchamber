@@ -18,6 +18,7 @@ import icon_calendar_schedule from "./calendar-schedule.svg";
 import icon_chat_4 from "./chat-4.svg";
 import icon_chat_ai_3 from "./chat-ai-3.svg";
 import icon_chat_history from "./chat-history.svg";
+import icon_check from "./check.svg";
 import icon_close from "./close.svg";
 import icon_cloud from "./cloud.svg";
 import icon_command from "./command.svg";
@@ -82,6 +83,7 @@ export const icons = {
   "chat-4": icon_chat_4,
   "chat-ai-3": icon_chat_ai_3,
   "chat-history": icon_chat_history,
+  "check": icon_check,
   "close": icon_close,
   "cloud": icon_cloud,
   "command": icon_command,

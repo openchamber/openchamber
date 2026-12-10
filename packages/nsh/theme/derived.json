@@ -203,6 +203,32 @@
       "light": "var(--surface-background)",
       "dark": "var(--surface-elevated)"
     },
+    "date-trigger-bg": {
+      "light": "var(--surface-background)",
+      "dark": {
+        "over": [
+          "color-mix(in srgb, var(--surface-elevated-foreground) 1%, transparent)",
+          "var(--surface-elevated)"
+        ]
+      }
+    },
+    "date-trigger-bg-hover": {
+      "light": { "over": ["var(--interactive-hover)", "var(--surface-background)"] },
+      "dark": { "over": ["var(--interactive-hover)", "var(--surface-elevated)"] }
+    },
+    "date-trigger-bg-open": {
+      "light": { "over": ["var(--interactive-active)", "var(--surface-background)"] },
+      "dark": { "over": ["var(--interactive-active)", "var(--surface-elevated)"] }
+    },
+    "popover-glass": {
+      "light": "color-mix(in srgb, var(--surface-elevated) 50%, transparent)",
+      "dark": "color-mix(in srgb, var(--surface-elevated) 52%, transparent)"
+    },
+    "muted-foreground-40": "color-mix(in oklab, var(--muted-foreground) 40%, transparent)",
+    "time-period-bg-hover": {
+      "light": { "over": ["var(--interactive-hover)", "var(--interactive-hover)"] },
+      "dark": "var(--interactive-hover)"
+    },
     "composer-placeholder": "color-mix(in srgb, var(--surface-muted-foreground) 60%, transparent)",
     "field-bg": {
       "light": "var(--surface-elevated)",
