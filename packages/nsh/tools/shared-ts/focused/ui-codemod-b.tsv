@@ -1,0 +1,13 @@
+packages/ui/src/lib/desktop.ts	packages/ui/src/lib/desktop.test.ts
+packages/ui/src/lib/device.ts	packages/ui/src/lib/device.test.ts
+packages/ui/src/lib/locations/location.ts	packages/ui/src/lib/locations/location.test.ts
+packages/ui/src/contexts/useThemeSystem.ts	none linked
+packages/ui/src/hooks/useRuntimeAPIs.ts	none linked
+packages/ui/src/hooks/useSettingsDirectory.ts	packages/ui/src/hooks/useSettingsDirectory.test.ts
+packages/ui/src/lib/url.ts	packages/ui/src/lib/url.test.ts
+packages/ui/src/lib/vscodeBootstrap.ts	packages/ui/src/lib/vscodeBootstrap.test.ts
+packages/ui/src/lib/clipboard.ts	packages/ui/src/lib/clipboard.test.ts
+packages/ui/src/lib/shortcuts/index.ts	none linked
+packages/ui/src/lib/platform.ts	none linked
+packages/ui/src/lib/runtimeSurface.ts	packages/ui/src/lib/runtimeSurface.test.ts
+packages/ui/src/components/references/useReferenceImagePreview.tsx	packages/ui/src/components/references/useReferenceImagePreview.test.ts
