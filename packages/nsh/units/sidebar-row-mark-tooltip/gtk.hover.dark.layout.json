@@ -1,0 +1,196 @@
+{
+  "source": "nsh",
+  "unit": "sidebar-row-mark-tooltip",
+  "scheme": "dark",
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "nodes": [
+    {
+      "id": 2,
+      "kind": "Modal",
+      "parent": 1,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 4,
+      "kind": "View",
+      "parent": 2,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#120f0eff",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 6,
+      "kind": "View",
+      "parent": 4,
+      "testID": "fixture",
+      "radius": 0,
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 467,
+        "height": 168,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#120f0eff",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 14,
+      "kind": "View",
+      "parent": 6,
+      "testID": "sidebar-row-mark-trigger",
+      "radius": 4,
+      "bounds": {
+        "x": 192,
+        "y": 78,
+        "width": 12,
+        "height": 12,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 16,
+      "kind": "Image",
+      "parent": 14,
+      "testID": "sidebar-row-mark-icon",
+      "radius": 0,
+      "bounds": {
+        "x": 192,
+        "y": 78,
+        "width": 12,
+        "height": 12,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 18,
+      "kind": "View",
+      "parent": 6,
+      "testID": "sidebar-row-mark-next-focus",
+      "radius": 5,
+      "bounds": {
+        "x": 228,
+        "y": 72,
+        "width": 47,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 24,
+      "kind": "Text",
+      "parent": 18,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 236,
+        "y": 76,
+        "width": 31,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "Done",
+        "color": "#ebe7dcff",
+        "fontSize": 12,
+        "fontWeight": 500,
+        "lineHeight": 17
+      }
+    },
+    {
+      "id": 8,
+      "kind": "View",
+      "parent": 2,
+      "testID": "sidebar-row-mark-popup",
+      "radius": 12,
+      "bounds": {
+        "x": 41,
+        "y": 40,
+        "width": 315,
+        "height": 32,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#1b1917a3",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 10,
+      "kind": "Text",
+      "parent": 8,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 54,
+        "y": 47,
+        "width": 289,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "Permission required. Opens the session that asks",
+        "color": "#ebe7dcff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      }
+    }
+  ]
+}
