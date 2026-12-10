@@ -1,0 +1,202 @@
+import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, relative, resolve } from "node:path";
+
+const repo = resolve(import.meta.dir, "../../../..");
+const ui = resolve(repo, "packages/ui/src");
+const ledgerPath = process.argv[2];
+const outPath = process.argv[3];
+if (!ledgerPath || !outPath) throw new Error("usage: bun tools/state/classify.ts <ledger.tsv> <out.tsv>");
+
+const REACTIVE_FUNCTION_HOOKS = new Set(["useMemo", "useCallback", "useDebugValue"]);
+const EXTERNAL_STORE_HOOKS = new Set(["useSyncExternalStore"]);
+const LIFECYCLE_HOOKS = new Set([
+  "useEffect",
+  "useLayoutEffect",
+  "useInsertionEffect",
+  "useState",
+  "useReducer",
+  "useRef",
+  "useImperativeHandle",
+  "useTransition",
+  "useDeferredValue",
+  "useId",
+  "useOptimistic",
+  "useActionState",
+  "use",
+  "useEffectEvent",
+]);
+const CONTEXT_APIS = new Set(["createContext", "useContext"]);
+const RENDER_APIS = new Set(["createElement", "cloneElement", "forwardRef", "memo", "lazy", "Suspense", "Fragment", "Children", "isValidElement", "createPortal", "flushSync", "startTransition", "Component", "PureComponent", "StrictMode", "Activity"]);
+const ZUSTAND = /^zustand(\/(vanilla|middleware|shallow|react\/shallow|vanilla\/shallow))?$/;
+
+type Facts = {
+  path: string;
+  jsx: boolean;
+  reactHooks: Set<string>;
+  reactOther: Set<string>;
+  zustand: Set<string>;
+  windowUse: boolean;
+  localDeps: string[];
+  calledHooks: Set<string>;
+};
+
+const isFile = (p: string) => {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+};
+
+function resolveLocal(from: string, spec: string): string | null {
+  let base: string;
+  if (spec.startsWith("@/")) base = resolve(ui, spec.slice(2));
+  else if (spec.startsWith(".")) base = resolve(dirname(from), spec);
+  else return null;
+  for (const candidate of [base + ".ts", base + ".tsx", base, base + "/index.ts", base + "/index.tsx"]) {
+    if (/\.(ts|tsx)$/.test(candidate) && isFile(candidate)) return candidate;
+  }
+  return null;
+}
+
+const transpilers = {
+  ts: new Bun.Transpiler({ loader: "ts", trimUnusedImports: true }),
+  tsx: new Bun.Transpiler({ loader: "tsx", trimUnusedImports: true }),
+};
+
+const IMPORT = /import\s+(?:([A-Za-z_$][\w$]*)\s*,?\s*)?(?:\*\s+as\s+([A-Za-z_$][\w$]*)|\{([^}]*)\})?\s*from\s*["']([^"']+)["']/g;
+
+function namedBindings(list: string | undefined): Array<{ imported: string; local: string }> {
+  if (!list) return [];
+  return list
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const [imported, local] = part.split(/\s+as\s+/);
+      return { imported: imported.trim(), local: (local ?? imported).trim() };
+    });
+}
+
+function facts(path: string): Facts {
+  const text = readFileSync(path, "utf8");
+  const js = transpilers[path.endsWith("x") ? "tsx" : "ts"].transformSync(text);
+  const result: Facts = { path, jsx: false, reactHooks: new Set(), reactOther: new Set(), zustand: new Set(), windowUse: false, localDeps: [], calledHooks: new Set() };
+  const reactNames = new Map<string, string>();
+  const reactNamespaces = new Set<string>();
+  const localHookImports = new Map<string, string>();
+  for (const match of js.matchAll(IMPORT)) {
+    const [, defaultName, namespace, named, spec] = match;
+    const bindings = namedBindings(named);
+    if (spec === "react" || spec === "react-dom") {
+      if (defaultName) reactNamespaces.add(defaultName);
+      if (namespace) reactNamespaces.add(namespace);
+      for (const binding of bindings) reactNames.set(binding.local, binding.imported);
+      continue;
+    }
+    if (/jsx-dev-runtime|jsx-runtime/.test(spec)) continue;
+    if (ZUSTAND.test(spec)) {
+      for (const binding of bindings) result.zustand.add(binding.imported);
+      if (defaultName || namespace) result.zustand.add("*");
+      continue;
+    }
+    const local = resolveLocal(path, spec);
+    if (!local) continue;
+    result.localDeps.push(local);
+    for (const binding of bindings) if (/^use[A-Z]/.test(binding.local)) localHookImports.set(binding.local, local);
+  }
+  for (const match of js.matchAll(/export\s+(?:\*|\{[^}]*\})\s+from\s*["']([^"']+)["']/g)) {
+    const local = resolveLocal(path, match[1]);
+    if (!local) continue;
+    result.localDeps.push(local);
+    result.calledHooks.add(local);
+  }
+  result.jsx = /\bjsxDEV\(|\bjsx\(|\bjsxs\(|\b_jsx\w*\(/.test(js);
+  result.windowUse = /(?<![.\w$])(window|document)\b/.test(js.replace(/typeof\s+(window|document)/g, ""));
+  const classifyReact = (api: string) => {
+    if (REACTIVE_FUNCTION_HOOKS.has(api) || EXTERNAL_STORE_HOOKS.has(api) || LIFECYCLE_HOOKS.has(api) || CONTEXT_APIS.has(api)) result.reactHooks.add(api);
+    else if (RENDER_APIS.has(api)) result.reactOther.add(api);
+  };
+  for (const [local, api] of reactNames) {
+    if (new RegExp(`(?<![.\\w$])${local.replace(/\$/g, "\\$")}\\b`).test(js.replace(IMPORT, ""))) classifyReact(api);
+  }
+  for (const namespace of reactNamespaces) {
+    for (const match of js.matchAll(new RegExp(`(?<![.\\w$])${namespace}\\.([A-Za-z_$][\\w$]*)`, "g"))) classifyReact(match[1]);
+  }
+  for (const [local, dep] of localHookImports) {
+    if (new RegExp(`(?<![.\\w$])${local.replace(/\$/g, "\\$")}\\s*\\(`).test(js)) result.calledHooks.add(dep);
+  }
+  return result;
+}
+
+type Verdict = "covered" | "judgement" | "hand";
+
+type Judged = { verdict: Verdict; why: string };
+
+const ledger = readFileSync(ledgerPath, "utf8").trim().split("\n");
+const header = ledger[0].split("\t");
+const pathColumn = header.indexOf("source_path");
+const classColumn = header.indexOf("port_class");
+const rows = ledger.slice(1).map((line) => line.split("\t"));
+const classOf = new Map(rows.map((row) => [resolve(repo, row[pathColumn]), row[classColumn]]));
+const cPaths = rows.filter((row) => row[classColumn] === "c").map((row) => resolve(repo, row[pathColumn]));
+
+const memo = new Map<string, Facts>();
+const factsOf = (path: string) => {
+  let known = memo.get(path);
+  if (!known) {
+    known = facts(path);
+    memo.set(path, known);
+  }
+  return known;
+};
+
+function ownVerdict(f: Facts): Judged {
+  const hooks = [...f.reactHooks];
+  const lifecycle = hooks.filter((hook) => LIFECYCLE_HOOKS.has(hook));
+  const context = hooks.filter((hook) => CONTEXT_APIS.has(hook));
+  const external = hooks.filter((hook) => EXTERNAL_STORE_HOOKS.has(hook));
+  const memoHooks = hooks.filter((hook) => REACTIVE_FUNCTION_HOOKS.has(hook));
+  if (f.jsx || f.reactOther.size > 0) return { verdict: "hand", why: `renders: ${[...(f.jsx ? ["JSX"] : []), ...f.reactOther].join(" ")}` };
+  if (lifecycle.length > 0) return { verdict: "hand", why: `lifecycle: ${lifecycle.join(" ")}` };
+  if (context.length > 0) return { verdict: "judgement", why: `context: ${context.join(" ")}` };
+  if (external.length > 0) return { verdict: "judgement", why: `external store: ${external.join(" ")}` };
+  const parts = [...(f.zustand.size > 0 ? [`zustand ${[...f.zustand].join(" ")}`] : []), ...(memoHooks.length > 0 ? [`memo hooks ${memoHooks.join(" ")}`] : [])];
+  return { verdict: "covered", why: parts.length > 0 ? parts.join("; ") : "no React or store binding of its own" };
+}
+
+const settled = new Map<string, Judged>();
+
+function verdictOf(path: string, stack = new Set<string>()): Judged {
+  const done = settled.get(path);
+  if (done) return done;
+  const f = factsOf(path);
+  const own = ownVerdict(f);
+  if (stack.has(path)) return own;
+  stack.add(path);
+  let worst = own;
+  for (const dep of f.localDeps) {
+    if (classOf.get(dep) !== "c" || dep === path || !f.calledHooks.has(dep)) continue;
+    const depVerdict = verdictOf(dep, stack);
+    if (depVerdict.verdict === "covered") continue;
+    if (worst.verdict === "covered") {
+      worst = { verdict: "judgement", why: `calls or re-exports a hook of ${relative(ui, dep)}, which is ${depVerdict.verdict === "hand" ? "hand work" : "judgement"}` };
+    }
+  }
+  stack.delete(path);
+  settled.set(path, worst);
+  return worst;
+}
+
+const lines = ["source_path\tbinding_verdict\twhy\tzustand_imports\treact_hooks\twindow_or_document"];
+const counts = { covered: 0, judgement: 0, hand: 0 };
+let zustandDirect = 0;
+for (const path of cPaths) {
+  const f = factsOf(path);
+  const { verdict, why } = verdictOf(path);
+  counts[verdict] += 1;
+  if (f.zustand.size > 0) zustandDirect += 1;
+  lines.push([relative(repo, path), verdict, why, [...f.zustand].join(" "), [...f.reactHooks].join(" "), f.windowUse ? "yes" : ""].join("\t"));
+}
+writeFileSync(outPath, lines.join("\n") + "\n");
+console.log(JSON.stringify({ total: cPaths.length, ...counts, zustandDirect }));

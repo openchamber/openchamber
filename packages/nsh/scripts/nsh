@@ -37,6 +37,17 @@ elif [ ! -f "$package/locales/.generated" ]; then
   exit 1
 fi
 
+# TypeScript checks the packages/ui modules the app shares against their
+# declarations (packages/ui/.tsbuild), which packages/ui's own build writes
+# with the DOM types; incremental, about half a second when nothing changed.
+repo="$(cd "$package/../.." && pwd)"
+if [ -x "$repo/node_modules/.bin/tsc" ]; then
+  "$repo/node_modules/.bin/tsc" -b "$repo/packages/ui/tsconfig.build.json" >&2 || echo "packages/ui declarations failed to build; nsh check reads the last ones" >&2
+elif [ ! -d "$repo/packages/ui/.tsbuild/ui" ]; then
+  echo "run bun install at the repository root once: nsh check reads packages/ui's declarations (packages/ui/.tsbuild)" >&2
+  exit 1
+fi
+
 # NSH's own home (installed nshm, shared nshm builds, the TypeScript it
 # downloads) stays apart from a global ~/.nsh another project may use.
 export NSH_HOME="$home/home"

@@ -17,6 +17,21 @@
       "path": "ext/openchamber-native"
     }
   },
+  "resolve": {
+    "alias": {
+      "@/lib/runtime-switch": "./src/state/runtime-switch.ts",
+      "@/stores/utils/safeStorage": "./src/state/safe-storage.ts",
+      "@": "../ui/src",
+      "@ui": "../ui/src",
+      "zustand/react/shallow": "./src/state/zustand-shallow.ts",
+      "zustand/shallow": "./src/state/zustand-shallow.ts",
+      "zustand$": "./src/state/zustand.ts",
+      "zustand/middleware$": "./src/state/zustand-middleware.ts",
+      "zustand-vendor/middleware$": "../../node_modules/zustand/esm/middleware.mjs",
+      "react$": "./src/state/react.ts",
+      "bun:test": "./tests/support/bun-test.ts"
+    }
+  },
   "capabilities": {
     "network": {
       "http": [

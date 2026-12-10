@@ -34,6 +34,8 @@ It is not a Bun workspace and has no `package.json`, on purpose: `nsh` bundles, 
 | `scripts/` | `nsh` (the pinned CLI), `setup.sh`, `worktree.sh`, `snapshot.sh`, `layout-dump.sh`; `data-stand.mjs` and `data-proof.sh` for live data ([DATA.md](DATA.md)) |
 | `patches/nsh/` | Ordered NSH patches and the base Cargo resolver configuration; the wrapper restores `.cargo/config.toml` from them |
 | `src/chat`, `src/layout`, `src/stores`, `src/sources` | The chat window: the transcript, sidebar and composer, the screen's stores, and where the transcript's data comes from (*The transcript*, below) |
+| `src/state` | The binding of packages/ui's Zustand stores and hooks to NSH signals, and the host modules the shared stores run on (*App state*, below) |
+| `tests/state`, `tools/state` | The binding's behavior and reactivity tests, the packages/ui store tests run unchanged (`tests/state/pilot`), and the host-seam codemod and the class c classifier |
 | `tools/record-transcript`, `tools/perf-transcript` | The transcript fixtures' recorder and the transcript's perf series (*The transcript*, below) |
 | `tests/fixtures/transcript-small` | The last three turns of the recorded session and the first four seconds of its stream, for the behavior tests |
 
@@ -286,6 +288,97 @@ An authoritative page can move a message that already streamed, such as an answe
 **Fixtures.** `bun packages/nsh/tools/record-transcript/record.ts [--out <dir>]` (from the repository root, `bun install` done) rebuilds the long session every desktop measurement since 29.11 used, on an isolated `opencode serve` (the `opencode` on `PATH`) with the deterministic fixture provider: 100 turns cycling `perf/agent-20tools-20000cps`, `stream-`, `code-` and `unicode-20000cps`, as `scripts/perf/seed-long-session.mjs --turns 100` did, then the two scripted work turns of the design shots (reasoning, read, grep, two edits, a shell call). It projects the history with the React app's own projection and writes `session.json` (OpenChamber's domain shapes), then records one turn of `perf/agent-20tools-300cps` as the React app's `SyncEvent`s with their times (`stream.jsonl`). Default output: `~/.openchamber-nsh/fixtures/transcript`, about 1.8 MB, which the app reads unless `host.params.fixtures` or `$OPENCHAMBER_NSH_FIXTURES` names another directory. On OpenCode 2.4.5 it gives 910 messages and 1214 parts, and a stream of 225 text deltas (6973 characters) over 25 s: OpenCode 2.x passes deltas on about 31 characters at a time. `$OPENCHAMBER_NSH_DELTA_CHARS=4` replays them cut into 4-character pieces at 300 characters a second instead.
 
 **Perf series.** `tools/perf-transcript/run.mjs` runs one round on the packaged app (`nsh package --target macos`) by the protocol of the 03.12 series (`~/Documents/openchamber-rune-knowledge.md`, section 7): a fresh launch, the AX client `~/.local/bin/openchamber-perf-native-ax` reading the window's tree, 45 s to settle, idle 10 s, the recorded stream, a 20 s warm scroll and the timed 15 s one (pixel wheel events of 200 px every 16 ms posted to the app at 62 % across and halfway down its window, flipping every 12 000 px), each phase's CPU time of the app and WindowServer in % of one core, and `footprint`. The app helps through environment switches (`ext/openchamber-native/src/perf.rs`): `OPENCHAMBER_NSH_SCROLL_LOG=1` logs the distance scrolled every 250 ms of scrolling (the series counts the samples between the timed pass's ends, so either end is off by at most a quarter second of scrolling), `OPENCHAMBER_NSH_MARKS=1` the mount and busy/idle marks, and `OPENCHAMBER_NSH_COMMAND=<file>` takes commands written to that file (`send`, `end`, `row <index>`, `tall`). `--probe tall` records the footprint with a tall answer row parked in view against the end of the list; `--probe selection` drags a selection inside the last answer, scrolls its row out and back, and compares what Copy takes before and after. `tools/perf-transcript/winctl.swift` (build it with `swiftc -O`) waits for the window, raises it, posts the wheel, mouse and key events, and reads the user's idle time.
+
+## App state
+
+packages/ui keeps its app state in Zustand stores and reads it through React hooks. NSH runs those store modules unchanged: `nsh.json` `resolve.alias` points `zustand` at `src/state/zustand.ts`, whose `create` builds the store with Zustand's own `createStore` (`zustand/vanilla`, from `node_modules`) and binds its hook to NSH's signals. A store module, its actions, its middleware (`persist` included) and its selector hooks are the React app's code; only the binding and the host modules below are NSH's.
+
+### The contract
+
+| Part | What it is |
+|---|---|
+| Subscribe | `track(store)` reads `store.getState()` and makes the reading scope depend on the store: a computed, an effect or a JSX expression runs again after any `setState` of that store. Each store gets one version signal (`src/state/bind.ts`), made on the first read and subscribed once with `store.subscribe`; it lives as long as the store. |
+| Selector | `select(store, selector, equals = Object.is)` is an `Accessor` of the selected value. Every change of the store runs the selector again, as Zustand's React binding does; while `equals` says the value is the same, the accessor keeps its previous value and nothing that reads it runs. `useShallow(selector)` and `shallow` (`zustand/shallow`) work as in React: pass `shallow` as `equals`, or a `useShallow` selector made once. |
+| Hooks | A store's bound hook (`useStore(selector)`), `useStore(api, selector)` and every packages/ui hook built only on them are reactive functions in NSH: they return the current value and track the store, so they are called inside a reactive scope, `memo(() => useShownLeadAvatar(id, stored))`, `computed` or a JSX expression. Called in a component's body, which runs once, they return a value that never updates. `react` is aliased to `src/state/react.ts`: `useMemo` and `useCallback` run their function (memoizing is the computed's job), `createContext` keeps its default; a lifecycle hook (`useState`, `useEffect`, `useRef`, `useContext`, `useSyncExternalStore`, ...) throws an error that names the hook, because it needs a native port. |
+| Snapshot | `snapshot(store)` (or `store.getState()`) reads without tracking: event handlers, actions and code that decides once. Selectors never run in a handler. |
+| Lifecycle | `select`, `selectIn` and `memo` belong to the component or effect that creates them and go with it. The store's subscription belongs to the store, so a store nobody references any more is collected with its listener. A store created per directory or session is owned by its registry, never by a binding. |
+| Cancellation | A binding only reads, so it has nothing to cancel. An async store action guards its own completion as it does in React (`captureRuntimeInstance`, generation tokens, its own `AbortController`). Async work a component starts goes through NSH's `resource`, whose `AbortSignal` ends with the owner or the next load. |
+| Scope per directory | `scoped(key, owner)` is an `Accessor` of the store for the current key: `owner.ensure(key)` returns it (the registry creates it when missing), `owner.pin(key)` runs once the key is shown and `owner.unpin(key)` when it changes or the owner goes. `selectIn(scopedStore, selector, fallback)` follows whichever store is current; a change in a store the key left reruns nothing. `ensure` runs during render and `pin` after it, so a registry keeps what `ensure` returned alive until the pin lands, as packages/ui's child stores do (`sync/DOCUMENTATION.md`, *Why eviction waits for render pins*). |
+| Scope per runtime | `@/lib/runtime-switch` is `src/state/runtime-switch.ts` here: the same exports and keys, and `switchRuntimeEndpoint` raises the instance generation and calls the will-change and changed listeners in order. The endpoint is a signal, so `getRuntimeKey()` and `getRuntimeApiBaseUrl()` read inside a reactive scope make it run again on a switch: a hook that keys its selection by runtime follows the switch without a store update. A store keyed or reset by runtime works unchanged. Whoever owns the connection (the native data layer) calls `switchRuntimeEndpoint` when the server changes. |
+
+### Host modules
+
+| packages/ui module | In NSH |
+|---|---|
+| `zustand`, `zustand/shallow`, `zustand/react/shallow` | `src/state/zustand.ts`, `zustand-shallow.ts` over Zustand's vanilla store |
+| `zustand/middleware` | `src/state/zustand-middleware.ts`: Zustand's middleware; `persist` without a `storage` of its own uses the host `localStorage`, where Zustand's default reads `window.localStorage` |
+| `react` | `src/state/react.ts`: the reactive-function subset above |
+| `@/lib/runtime-switch` | `src/state/runtime-switch.ts` |
+| `@/stores/utils/safeStorage` | `src/state/safe-storage.ts`: packages/ui's own module over `src/state/storage.ts` |
+| `bun:test` | `tests/support/bun-test.ts`: `nsh/test` under Bun's names, so a packages/ui test file runs unchanged |
+
+`src/state/storage.ts` gives the shared code a synchronous `localStorage` over NSH's asynchronous `Storage`. It reads every key once, with a top-level `await`, before any module that imports it runs, so a persisted store hydrates from what was saved and never from an empty start. A write changes the copy at once and goes to `Storage` in call order. When the first read fails, the copy holds what was read, `localStorageState.durable` is `false`, and writes stay in memory: a failed read is never taken for empty storage and written over. `sessionStorage` is memory for one launch. packages/ui's `safeStorage` uses the copy through `globalThis.__OPENCHAMBER_HOST_STORAGE__`, which `src/state/safe-storage.ts` sets before re-exporting it; its deferred writes and fallbacks stay packages/ui's code.
+
+`nsh check` reads packages/ui through its declarations: `tsconfig.json` maps `@/*` (and `@ui/*`, the specifier `src/state` uses to reach a module it wraps) to `packages/ui/.tsbuild`, which `scripts/nsh` keeps current with `tsc -b packages/ui/tsconfig.build.json` before every command (27 s the first time, 0.5 s when nothing changed, on the M5). packages/ui's own type check covers its code with the DOM types; NSH's checker has no DOM, and over packages/ui's sources it reported 946 errors about `window`, `localStorage` and `HTMLElement`. A packages/ui test file a pilot imports has no declaration; `tests/state/pilot/ui-tests.d.ts` declares `*.test` modules.
+
+An alias matches the import specifier, so a relative import (`../lib/runtime-switch`) would load the browser module. packages/ui imports both seams through `@/` only; the lint rule `openchamber/host-seam-imports` holds that, and `bun tools/state/host-seams.ts` rewrites relative imports (`--check` exits 1 when one is left).
+
+### Pilot stores
+
+`tests/state/pilot/<store>.test.tsx` imports a packages/ui store's own test file and runs it under `nsh test`, store and test unchanged: `usePullRequestSelectionStore` and `useCommitSelectionStore` (plain state, keyed by runtime), `useSessionMultiSelectStore` (ranges derived from row order), `appLinkTrustStore` (`persist` over `safeStorage`), `sync/session-live-work` and `sync/pr-watch` (state driven by sync events and server snapshots, `zod`), `sync/session-ordering` (ranks derived from sessions, pins, baselines raised by snapshots), `sync/lead-avatar-picks` (an optimistic pick shown at once, dropped and reported on a failed save, scoped to the runtime instance). 46 tests, all passing. `tests/state/persist.test.tsx` covers hydration from the app's storage and writing back, for `safeStorage` and for `persist` without a storage.
+
+A packages/ui test that needs `happy-dom`, `mock` or `jest` from `bun:test` does not run here as it is: the shim has only what `nsh/test` has.
+
+### Measured
+
+`tests/state/binding.test.tsx` mounts 50 rows bound to one item each with `select`, 5 rows that read the whole store with `track`, a count derived by a selector, a label from a hook, the scoped title and the runtime key, and counts which bindings run again after each change.
+
+| Change | Bindings that ran again | Native work (commits / mount items / text measures) |
+|---|---|---|
+| Rename item 7 | `row-7`; the 5 rows reading the whole store; the id list selected without `shallow` | 1 / 1 / 1 |
+| Mark item 3 done | the count, the hook's label, the id list with and without `shallow`; the 5 whole-store rows; no item row | 1 / 4 / 3 |
+| `setState({})` (new state, same values) | the 5 whole-store rows and the id list without `shallow`, whose array is new each time; none of them changed text | 0 / 0 / 0 |
+| Move the scoped key to another directory | the title | 1 / 1 / 1 |
+| Change the store the key left | none | 0 / 0 / 0 |
+| A lead-avatar pick for another session (`useShownLeadAvatar`, unchanged packages/ui hook) | none | 0 / 0 / 0 |
+| `switchRuntimeEndpoint` | the binding that reads `getRuntimeKey()` | 1 / 1 / 0 |
+
+The 50 bound rows stay put through every change but their own; a binding that reads the whole store runs on every change, which is why bindings select. A selector that builds a new array or object needs `shallow` (or another equality), as in React.
+
+### Which class c modules the binding carries
+
+`bun tools/state/classify.ts <ledger.tsv> <out.tsv>` (from `packages/nsh`, with `bun install` done at the root) sorts the ledger's 1185 class c modules by what their own code uses: covered as is (Zustand, the memo hooks, or no React of their own, and calling only hooks that are covered), author judgement (`createContext`/`useContext`, `useSyncExternalStore`, or a call to a hook that is not covered), hand work (a lifecycle hook or rendering). It reads the code, not the run: a covered module may still need a host adapter for what else it uses (`window`, `fetch`; the out file's last column flags `window` and `document`).
+
+On the ledger of `d1726db391` (`~/Documents/openchamber-nsh-state-classes.tsv` has the list, with the reason per module):
+
+| | Modules | Of them with a direct Zustand import |
+|---|---:|---:|
+| Covered as is | 367 | 145 |
+| Author judgement | 202 | 13 |
+| Hand work | 616 | 25 |
+| Total | 1185 | 183 |
+
+Covered: 145 with their own Zustand store or hook, 36 whose React is `useMemo`/`useCallback` only, 186 with no binding of their own (class c through an import). Judgement: 133 call or re-export a hook that is not covered, 47 use a React context, 22 `useSyncExternalStore`. Hand work: 599 keep state or run effects (`useState`, `useRef`, `useEffect`, ...), 17 render. 29 covered modules also read `window` or `document`.
+
+### Why the store modules are shared and not rebuilt on signals
+
+Zustand's vanilla store is 25 lines of plain JavaScript, and it runs in QuickJS as it is: the pilot stores' own tests pass against it. Rebuilding each store on NSH signals would copy every action, middleware and reducer of 183 store modules and drift from the React app with each change. Sharing leaves one binding to write and test; the store's logic, its persistence and its tests stay packages/ui's.
+
+### Why a hook returns a value and not an accessor
+
+The bound hook keeps React's signature (`useStore(selector)` returns the value) and tracks the store in the scope that calls it. The other way, a hook returning an `Accessor`, gives the same reactivity, but every hook in packages/ui that combines a store value with other values would need rewriting to read through accessors, and its type would no longer match the React app's. Returning the value lets those hooks run unchanged inside a computed; the cost is that a hook called outside a reactive scope reads once, which the rule *call it in a reactive scope* covers.
+
+### Why `useMemo` and `useCallback` run their function and the other hooks throw
+
+Inside a reactive function the enclosing computed already decides when the work runs again, so `useMemo(fn)` is `fn()` and `useCallback(fn)` is `fn`, the same values React returns on a first render. `useState`, `useRef` and the effect hooks keep state or run work across renders, which a reactive function does not have; giving them a stand-in would compile and then behave differently, so they throw with the hook's name, and the classifier counts their modules as hand work.
+
+### Why NSH checks packages/ui against declarations and not its sources
+
+Checked from source under NSH's library, every shared module that mentions a browser global is an error, though the same code is correct where it runs in the browser and guarded where it runs here. Giving NSH's checker the DOM types instead would let NSH's own code use `window` and `document`, which do not exist at run time. The declarations packages/ui's build already writes carry exactly what NSH consumes, its exported types, and `skipLibCheck` leaves their DOM references to packages/ui's checker.
+
+### Why runtime-switch is ported and safeStorage is not
+
+packages/ui's `runtime-switch` announces changes as `window` events and, on a switch, reconfigures the URL resolver, the auth endpoint and the relay tunnel, 19 modules of the browser transport that the native data layer owns here. The port keeps the module's keys, generations and listener order without them. `safeStorage` depends on the browser only for where its base storage comes from, so it reads the host's storage when one is set and stays shared.
 
 ## What to expect from NSH
 
