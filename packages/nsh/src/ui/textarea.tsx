@@ -1,0 +1,128 @@
+import { Image, PanResponder, signal, View } from "nsh";
+import type { JSX } from "nsh";
+import { Input } from "nsh/base";
+
+import { Edge, TopLight } from "./edge";
+import { ScrollableOverlay } from "./scrollable-overlay";
+import resizeGlyph from "./textarea-resize.svg";
+
+const TEXTAREA_MIN_HEIGHT = 82;
+
+export type TextareaProps = {
+  value?: string;
+  defaultValue?: string;
+  onChange?: (value: string) => void;
+  placeholder?: string;
+  accessibilityLabel?: string;
+  disabled?: boolean;
+  hasError?: boolean;
+  simple?: boolean;
+  resizedHeight?: number | null;
+  onResizeHeightChange?: (height: number) => void;
+  resizeLabel?: string;
+  endSlot?: JSX.Element;
+  class?: string;
+  outerClass?: string;
+  testID?: string;
+};
+
+export function Textarea(props: TextareaProps) {
+  const own = signal(props.defaultValue ?? "");
+  const value = () => props.value ?? own();
+  const change = (next: string) => {
+    own.set(next);
+    props.onChange?.(next);
+  };
+  const ownHeight = signal<number | null>(null);
+  const stored = () => (props.resizedHeight !== undefined ? props.resizedHeight : ownHeight());
+  const frame = signal({ wrapper: 0, field: 0 });
+  const minHeight = () => TEXTAREA_MIN_HEIGHT + Math.max(0, frame().wrapper - frame().field);
+  const height = () => {
+    const h = stored();
+    return h === null ? undefined : Math.max(h, minHeight());
+  };
+  let start = 0;
+
+  if (props.simple) {
+    return (
+      <ScrollableOverlay fillContainer={false} outerClass={props.outerClass}>
+        <Input
+          testID={props.testID ? `${props.testID}-field` : undefined}
+          multiline
+          value={value()}
+          onChange={({ value: next }) => change(next)}
+          placeholder={props.placeholder}
+          accessibilityLabel={props.accessibilityLabel}
+          readonly={props.disabled}
+          autoCorrect={false}
+          autoCapitalize="none"
+          class={`w-full bg-transparent px-3 py-2 text-[14px] leading-[21px] text-foreground placeholder:text-muted-foreground ${props.disabled ? "opacity-50" : ""} ${props.class ?? ""}`}
+        />
+      </ScrollableOverlay>
+    );
+  }
+
+  const pan = PanResponder.create({
+    onStartShouldSetPanResponder: () => !props.disabled,
+    onPanResponderGrant: () => {
+      start = frame().wrapper;
+    },
+    onPanResponderMove: (_event, gesture) => {
+      const next = Math.max(minHeight(), start + gesture.dy);
+      if (props.onResizeHeightChange) props.onResizeHeightChange(next);
+      else ownHeight.set(next);
+    },
+  });
+
+  return (
+    <View
+      testID={props.testID}
+      onLayout={({ bounds }) => frame.set({ ...frame(), wrapper: bounds.size.height })}
+      disabled={props.disabled}
+      accessibilityElementsHidden={false}
+      class={`group relative w-full flex-col rounded-xl bg-field-bg pb-2.5 hover:bg-field-bg-hover focus-within:bg-field-bg dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)] disabled:opacity-50 ${props.outerClass ?? ""}`}
+      style={height() === undefined ? undefined : { height: height() }}
+    >
+      <View class="min-h-0 flex-1 flex-col gap-2">
+        <Input
+          testID={props.testID ? `${props.testID}-field` : undefined}
+          multiline
+          value={value()}
+          onChange={({ value: next }) => change(next)}
+          placeholder={props.placeholder}
+          accessibilityLabel={props.accessibilityLabel}
+          readonly={props.disabled}
+          autoCorrect={false}
+          autoCapitalize="none"
+          onLayout={({ bounds }) => frame.set({ ...frame(), field: bounds.size.height })}
+          class={`min-h-[82px] w-full flex-1 bg-transparent ps-3 pe-2.5 pt-2.5 text-[14px] leading-[21px] ${
+            props.disabled
+              ? "text-field-text-disabled placeholder:text-field-text-disabled"
+              : "text-foreground placeholder:text-muted-foreground group-hover:placeholder:text-foreground/80 focus:placeholder:text-foreground/80"
+          } ${props.class ?? ""}`}
+        />
+        <View class="flex-row items-center justify-end gap-1.5 ps-3 pe-2.5">
+          {props.endSlot}
+          <View
+            testID={props.testID ? `${props.testID}-resize` : undefined}
+            role="adjustable"
+            accessibilityLabel={props.resizeLabel ?? "Resize textarea"}
+            {...pan.panHandlers}
+            class="-m-2 size-7 items-end justify-end p-2"
+          >
+            <Image src={resizeGlyph} class="size-3 tint-current text-muted-foreground" />
+          </View>
+        </View>
+      </View>
+      <TopLight radius={12} class="hidden dark:flex h-[0.5px] bg-foreground/8" />
+      <Edge
+        radius={12}
+        class={
+          props.hasError
+            ? "border-[1px] border-status-error"
+            : "border-foreground/16 dark:border-foreground/14 group-focus-within:border-[1px] group-focus-within:border-foreground/26"
+        }
+      />
+    </View>
+  );
+}

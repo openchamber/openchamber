@@ -54,16 +54,46 @@ const HELPERS = String.raw`(() => {
       opacity: parseFloat(s.opacity),
     };
   };
-  const isTextLeaf = (el) => [...el.children].every((child) => getComputedStyle(child).display === "inline" && isTextLeaf(child));
   const dump = () => {
     const root = document.getElementById("fixture");
     const origin = root.getBoundingClientRect();
     const box = (r) => ({ x: r.left - origin.left, y: r.top - origin.top, width: r.width, height: r.height });
+    const ownText = (el) => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let text = "";
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.parentElement?.closest("[data-testid]") === el) text += node.textContent;
+      }
+      return text;
+    };
+    const textHost = (el) => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.textContent.trim() && node.parentElement?.closest("[data-testid]") === el) return node.parentElement;
+      }
+      return el;
+    };
+    const textExtent = (el) => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.textContent.trim() || node.parentElement?.closest("[data-testid]") !== el) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        for (const rect of range.getClientRects()) {
+          if (rect.width === 0 && rect.height === 0) continue;
+          left = Math.min(left, rect.left);
+          top = Math.min(top, rect.top);
+          right = Math.max(right, rect.right);
+          bottom = Math.max(bottom, rect.bottom);
+        }
+      }
+      return left === Infinity ? null : box({ left, top, width: right - left, height: bottom - top });
+    };
     const nodes = [...root.querySelectorAll("[data-testid]")].map((el) => {
       const s = getComputedStyle(el);
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      const text = isTextLeaf(el) ? el.innerText : "";
+      const t = getComputedStyle(textHost(el));
+      const text = ownText(el);
       let effectiveOpacity = 1;
       for (let at = el; at; at = at === root ? null : at.parentElement) effectiveOpacity *= parseFloat(getComputedStyle(at).opacity);
       return {
@@ -72,11 +102,12 @@ const HELPERS = String.raw`(() => {
         kind: "view",
         bounds: box(el.getBoundingClientRect()),
         ...colors(el),
+        ...(text ? { color: colors(textHost(el)).color } : {}),
         radius: parseFloat(s.borderTopLeftRadius),
         padding: { left: parseFloat(s.paddingLeft), right: parseFloat(s.paddingRight) },
         text: text || null,
-        textBounds: text ? box(range.getBoundingClientRect()) : null,
-        font: { size: parseFloat(s.fontSize), weight: Number(s.fontWeight), lineHeight: parseFloat(s.lineHeight) || null, family: s.fontFamily },
+        textBounds: text ? textExtent(el) : null,
+        font: { size: parseFloat(t.fontSize), weight: Number(t.fontWeight), lineHeight: parseFloat(t.lineHeight) || null, family: t.fontFamily },
         shadow: s.boxShadow === "none" ? null : s.boxShadow,
       };
     });

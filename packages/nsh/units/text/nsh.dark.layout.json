@@ -1,0 +1,192 @@
+{
+  "nodes": [
+    {
+      "background": null,
+      "bounds": {
+        "height": 800.0,
+        "width": 1280.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 2,
+      "kind": "Modal",
+      "opacity": 1.0,
+      "parent": 1,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#120f0eff",
+      "bounds": {
+        "height": 800.0,
+        "width": 1280.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 4,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 2,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#120f0eff",
+      "bounds": {
+        "height": 148.0,
+        "width": 198.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 6,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 4,
+      "radius": 0.0,
+      "testID": "fixture"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 166.0,
+        "x": 16.0,
+        "y": 16.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 8,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 0.0,
+      "testID": "text-static",
+      "text": {
+        "color": "#ebe7dcff",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "src/components/ui/text.tsx"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 130.0,
+        "x": 16.0,
+        "y": 48.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 12,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 0.0,
+      "testID": "text-generate"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 130.0,
+        "x": 16.0,
+        "y": 48.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 14,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 12,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#ebe7dcff",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "Reading packages/ui"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 39.0,
+        "x": 16.0,
+        "y": 80.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 18,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 0.0,
+      "testID": "text-shake",
+      "text": {
+        "color": "#ebe7dcff",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "Shake"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 127.0,
+        "x": 16.0,
+        "y": 112.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 22,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 0.0,
+      "testID": "text-decoration"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 127.0,
+        "x": 16.0,
+        "y": 112.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 24,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 22,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#ebe7dcff",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "Underlined on hover"
+      }
+    }
+  ],
+  "scheme": "dark",
+  "source": "nsh",
+  "unit": "text",
+  "viewport": {
+    "height": 800.0,
+    "width": 1280.0
+  }
+}

@@ -1,0 +1,308 @@
+{
+  "nodes": [
+    {
+      "background": null,
+      "bounds": {
+        "height": 800.0,
+        "width": 1280.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 2,
+      "kind": "Modal",
+      "opacity": 1.0,
+      "parent": 1,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#fdfcfaff",
+      "bounds": {
+        "height": 800.0,
+        "width": 1280.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 4,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 2,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#fdfcfaff",
+      "bounds": {
+        "height": 124.0,
+        "width": 232.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 6,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 4,
+      "radius": 0.0,
+      "testID": "fixture"
+    },
+    {
+      "background": "#0000000a",
+      "bounds": {
+        "height": 28.0,
+        "width": 28.0,
+        "x": 48.0,
+        "y": 48.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 8,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 7.0,
+      "testID": "row-pin"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 9.0,
+        "x": 58.0,
+        "y": 52.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 16,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 8,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.0,
+        "fontWeight": 400,
+        "lineHeight": 19.5,
+        "text": "P"
+      }
+    },
+    {
+      "background": "#0000000a",
+      "bounds": {
+        "height": 28.0,
+        "width": 28.0,
+        "x": 84.0,
+        "y": 48.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 20,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 7.0,
+      "testID": "row-send"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 9.0,
+        "x": 94.0,
+        "y": 52.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 28,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 20,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.0,
+        "fontWeight": 400,
+        "lineHeight": 19.5,
+        "text": "S"
+      }
+    },
+    {
+      "background": "#0000000a",
+      "bounds": {
+        "height": 28.0,
+        "width": 28.0,
+        "x": 120.0,
+        "y": 48.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 32,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 7.0,
+      "testID": "row-copy"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 10.0,
+        "x": 129.0,
+        "y": 52.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 40,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 32,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.0,
+        "fontWeight": 400,
+        "lineHeight": 19.5,
+        "text": "C"
+      }
+    },
+    {
+      "background": "#0000000a",
+      "bounds": {
+        "height": 28.0,
+        "width": 28.0,
+        "x": 156.0,
+        "y": 48.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 44,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 7.0,
+      "testID": "row-plain"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 7.0,
+        "x": 167.0,
+        "y": 52.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 46,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 44,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.0,
+        "fontWeight": 400,
+        "lineHeight": 19.5,
+        "text": "-"
+      }
+    },
+    {
+      "background": "#f4f2f09e",
+      "bounds": {
+        "height": 32.0,
+        "width": 89.0,
+        "x": 90.0,
+        "y": 82.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 34,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 2,
+      "radius": 12.0,
+      "testID": "row-copy-tooltip"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 18.0,
+        "width": 63.0,
+        "x": 103.0,
+        "y": 89.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 36,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 34,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0,
+        "text": "Copy code"
+      }
+    },
+    {
+      "background": "#f4f2f09e",
+      "bounds": {
+        "height": 32.0,
+        "width": 56.0,
+        "x": 34.0,
+        "y": 10.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 10,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 2,
+      "radius": 12.0,
+      "testID": "row-pin-tooltip"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 18.0,
+        "width": 30.0,
+        "x": 47.0,
+        "y": 17.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 12,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 10,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18.0,
+        "text": "Pin it"
+      }
+    }
+  ],
+  "scheme": "light",
+  "source": "nsh",
+  "unit": "row-tooltip",
+  "viewport": {
+    "height": 800.0,
+    "width": 1280.0
+  }
+}

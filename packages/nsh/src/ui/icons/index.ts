@@ -27,6 +27,7 @@ import icon_checkbox_multiple from "./checkbox-multiple.svg";
 import icon_close from "./close.svg";
 import icon_close_circle from "./close-circle.svg";
 import icon_cloud from "./cloud.svg";
+import icon_code_box from "./code-box.svg";
 import icon_command from "./command.svg";
 import icon_compass_3 from "./compass-3.svg";
 import icon_contract_up_down from "./contract-up-down.svg";
@@ -125,6 +126,7 @@ export const icons = {
   "close": icon_close,
   "close-circle": icon_close_circle,
   "cloud": icon_cloud,
+  "code-box": icon_code_box,
   "command": icon_command,
   "compass-3": icon_compass_3,
   "contract-up-down": icon_contract_up_down,

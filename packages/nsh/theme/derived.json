@@ -6,6 +6,29 @@
     "or { \"light\": ..., \"dark\": ... } when the React rule differs by appearance (`dark:` classes, `.dark` rules)."
   ],
   "tokens": {
+    "field-bg": {
+      "light": "var(--surface-elevated)",
+      "dark": { "over": ["color-mix(in srgb, var(--surface-background) 50%, transparent)", "var(--surface-elevated)"] }
+    },
+    "field-bg-hover": { "over": ["var(--interactive-hover)", "var(--surface-elevated)"] },
+    "field-text-disabled": "color-mix(in srgb, var(--muted-foreground) 60%, transparent)",
+    "resize-grip-hover": "color-mix(in srgb, var(--interactive-border) 80%, transparent)",
+    "dropdown-trigger-bg": {
+      "light": "var(--surface-background)",
+      "dark": { "over": ["color-mix(in srgb, var(--foreground) 1%, transparent)", "var(--surface-elevated)"] }
+    },
+    "dropdown-trigger-bg-hover": {
+      "light": { "over": ["var(--interactive-hover)", "var(--surface-background)"] },
+      "dark": { "over": ["var(--interactive-hover)", "var(--surface-elevated)"] }
+    },
+    "dropdown-trigger-bg-open": {
+      "light": { "over": ["var(--interactive-active)", "var(--surface-background)"] },
+      "dark": { "over": ["var(--interactive-active)", "var(--surface-elevated)"] }
+    },
+    "oc-glass-tooltip": "color-mix(in srgb, var(--surface-elevated) var(--oc-glass-tooltip-opacity), transparent)",
+    "oc-glass-popover": "color-mix(in srgb, var(--surface-elevated) var(--oc-glass-popover-opacity), transparent)",
+    "radio-edge": "color-mix(in srgb, var(--foreground) 40%, var(--interactive-border))",
+    "radio-edge-checked": "color-mix(in srgb, var(--foreground) 60%, var(--interactive-border))",
     "btn-default-bg": {
       "light": "color-mix(in srgb, var(--primary-base) 10%, var(--background))",
       "dark": {

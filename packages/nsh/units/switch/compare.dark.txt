@@ -1,0 +1,11 @@
+#switch-default-on-thumb: x -16 px
+#switch-default-on-disabled-thumb: x -16 px
+#switch-default-loading-thumb: x -16 px
+#switch-default-loading-spinner: x -16 px
+#switch-sm-on-thumb: x -12 px
+#switch-sm-on-disabled-thumb: x -12 px
+#switch-sm-loading-thumb: x -12 px
+#switch-sm-loading-spinner: x -12 px
+#switch-rtl-on-thumb: x +16 px
+#switch-rtl-sm-on-thumb: x +12 px
+10 hints; matched 28 of 28 controls and 0 of 0 texts
