@@ -51,7 +51,8 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
         const line = node.text.replace(/\n$/, "");
         const preview = node.testID.replace(/-line-\d+$/, "");
         expect({ line, inPreview: texts.some((text) => text.split("\n").includes(line)) }).toEqual({ line, inPreview: true });
-        expect(app.spanStyle(`id:${preview}`)).toMatchObject({
+        const pattern = line.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+        expect(app.spanStyle(`id:${preview} >> text:/${pattern}/`)).toMatchObject({
           color: node.color,
           fontSize: node.font.size,
           fontWeight: node.font.weight,
