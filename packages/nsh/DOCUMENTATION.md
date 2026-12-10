@@ -495,7 +495,7 @@ packages/ui's logic that is not UI but reads a platform API (the ledger's class 
 | Navigator | none | `src/host/navigator.ts`: `platform` and `userAgent` from `nsh`'s `platform` in the browser's forms (`MacIntel`, `Win32`, `iPhone`), `language`/`languages` from `locale()`, `onLine` from `network()`, `maxTouchPoints`, `clipboard.writeText`/`readText` over `Clipboard` |
 | Encoding | `atob`, `btoa`, a `Buffer` without `base64url` | `src/host/buffer.ts` teaches `Buffer.from` and `toString` `base64url` (`lib/connectionPayload.ts` prefers `Buffer` when one exists) |
 | Build environment | `import.meta.env` is undefined | packages/ui reads it through the seam `@/lib/buildEnv`, which `nsh.json` aliases to `src/host/build-env.ts` (production values) |
-| Packages | the bundler resolves the `browser` export condition | `decode-named-character-reference` (micromark) is aliased to its plain entry; its browser one reads `document` at load |
+| Packages | the bundler resolves the `browser` export condition, and a workspace package through its `exports`, which name a `dist` nobody builds here | `decode-named-character-reference` (micromark) is aliased to its plain entry; its browser one reads `document` at load. `@openchamber/sdk` and `@openchamber/account-core` are aliased to their sources |
 
 `window`, `document`, `location` and the DOM observers are not provided: Bun has none of them either, so a module guarded by `typeof window` takes the same branch here as in its tests. Installing a `window` would switch every such guard to its browser branch, which then reaches `document`, `addEventListener` and the rest of the DOM.
 

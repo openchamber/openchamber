@@ -26,6 +26,7 @@
       "@ui": "../ui/src",
       "@openchamber/sdk/schemas$": "../sdk/src/schemas.ts",
       "@openchamber/sdk$": "../sdk/src/index.ts",
+      "@openchamber/account-core$": "../account-core/src/index.ts",
       "decode-named-character-reference$": "../../node_modules/.bun/decode-named-character-reference@1.3.0/node_modules/decode-named-character-reference/index.js",
       "zustand/react/shallow": "./src/state/zustand-shallow.ts",
       "zustand/shallow": "./src/state/zustand-shallow.ts",
