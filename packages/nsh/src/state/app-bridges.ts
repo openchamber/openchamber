@@ -1,6 +1,6 @@
 import { Workspace } from "openchamber-native";
 
-import { status } from "../sources/desktop-data";
+import { sessions as liveSessions, status } from "../sources/desktop-data";
 import { bridgeI18n } from "./i18n-bridge";
 import { bridgeRuntimeAPIs } from "./runtime-apis-bridge";
 import { bridgeSettings } from "./settings-bridge";
@@ -13,6 +13,6 @@ const settings = await Workspace.settings();
 export function bridgePackagesUi(): void {
   bridgeI18n();
   bridgeRuntimeAPIs();
-  bridgeSync({ sessions, directory: () => status().project, load: (directory) => Workspace.loadSessions(directory) });
+  bridgeSync({ sessions, live: liveSessions, directory: () => status().project, load: (directory) => Workspace.loadSessions(directory) });
   bridgeSettings(() => [projects(), settings()]);
 }
