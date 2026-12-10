@@ -15,11 +15,13 @@
     figcaption { margin-bottom: 4px; color: #696960; }
     img { display: block; max-width: 100%; border: 1px solid #e6e2de; }
     .missing { padding: 12px; background: #f3f2f0; }
+    details { margin-bottom: 12px; }
   </style>
 </head>
 <body>
   <h1>A–C primitives</h1>
   <p><a href="screens.html">OpenChamber screen comparisons</a></p>
+  <p>These are the fixtures captured in a real macOS window. Interactive states that are not pictured are covered separately by the behavior tests.</p>
   <nav aria-label="Primitives"></nav>
   <main></main>
   <script>
@@ -35,6 +37,11 @@
       ["context-menu", "Context menu"],
       ["startup-overlays", "Startup overlay"],
     ];
+    const differences = {
+      "busy-dots": "AppKit rounds the capture's bottom corners. The black pixels outside the window are part of the capture, not the dots.",
+      "confirm-dialog": "The native dialog's corners curve further into the sides, and its edge and button shadows are softer.",
+      "context-menu": "The native window highlights Rename after the right click. The React capture opens with no row highlighted. The native menu's outer shadow is clipped close to the popup.",
+    };
 
     for (const [id, title] of units) {
       const link = document.createElement("a");
@@ -73,6 +80,19 @@
         compare.textContent = "Tree comparison";
         evidence.append(compare);
         section.append(heading, pair, evidence);
+        if (differences[id]) {
+          const detail = document.createElement("details");
+          const summary = document.createElement("summary");
+          summary.textContent = "Visible difference";
+          const explanation = document.createElement("p");
+          explanation.textContent = differences[id];
+          const crop = document.createElement("img");
+          crop.src = `${id}/difference.${scheme}.png`;
+          crop.alt = `${title} detail, ${scheme}: React on the left, NSH on the right`;
+          crop.loading = "lazy";
+          detail.append(summary, explanation, crop);
+          section.append(detail);
+        }
       }
       document.querySelector("main").append(section);
     }
