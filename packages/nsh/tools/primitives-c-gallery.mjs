@@ -11,8 +11,10 @@ const escape = (text) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").r
 const details = {
   select: "The NSH menu edge and shadow are lighter, and its group divider is inset.",
   sonner: "The cancel button is 1.11 pt farther left in NSH.",
+  "sortable-tabs-strip": "The native active pill has a lighter edge, and folder prefixes use the label color.",
   spinner: "The two captures show different animation frames.",
   "status-image": "The loaded image and the two fallbacks appear in AppKit; the Retry border is softer in NSH.",
+  "update-dialog": "The centered panels differ in release-note typography and primary button width.",
 };
 
 function compare(fixture, scheme) {

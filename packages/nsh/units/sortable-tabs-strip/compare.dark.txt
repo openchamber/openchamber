@@ -1,0 +1,42 @@
+text "OverviewRelease notesapp/Settings": missing in NSH (reference at 16,16, 416×30)
+text "OverviewRelease notesapp/Settings": missing in NSH (reference at 16,16, 320.96875×31)
+#default-third: x +1.75 px
+#default-second-close: x +1.25 px
+text "Overview": middle y +1 px
+text "Release notes": middle y +1 px
+text "app/Settings": x +23.75 px
+text "app/Settings": w -21.72 px
+#default-third-close: x +1.75 px
+#pill-list: background #ebe7dc0a instead of #e6e6e60a
+text "OverviewRelease notesapp/Settings": missing in NSH (reference at 16,58, 416×28)
+text "OverviewRelease notesapp/Settings": missing in NSH (reference at 18,60, 412×24)
+#pill-second-close: y +4.56 px
+#pill-second-close: h -9.11 px
+text "app/Settings": x +22.05 px
+text "app/Settings": w -21.09 px
+#pill-third-close: x -2.95 px
+#form-list: background #ebe7dc0a instead of #e6e6e60a
+text "OverviewRelease notesapp/Settings": missing in NSH (reference at 16,98, 416×32)
+text "OverviewRelease notesapp/Settings": missing in NSH (reference at 18,100, 350.265625×28)
+#form-second-close: y +6.31 px
+#form-second-close: h -12.62 px
+text "app/Settings": x +22.83 px
+text "app/Settings": w -21.09 px
+#animated-list: background #ebe7dc0a instead of #e6e6e60a
+text "OverviewRelease notesapp/Settings": missing in NSH (reference at 16,142, 416×32)
+text "OverviewRelease notesapp/Settings": missing in NSH (reference at 18,144, 412×28)
+#animated-second-close: y +6.31 px
+#animated-second-close: h -12.62 px
+text "app/Settings": w -21.09 px
+#animated-third-close: x +2.95 px
+#overflow-list: w +103 px
+text "OverviewRelease notesapp/Settings": missing in NSH (reference at 16,186, 308.96875×30)
+text "OverviewRelease notesapp/Settings": missing in NSH (reference at 16,186, 320.96875×31)
+#overflow-third: x +1.75 px
+#overflow-second-close: x +1.25 px
+text "Overview": middle y +1 px
+text "Release notes": middle y +1 px
+text "app/Settings": x +23.75 px
+text "app/Settings": w -21.72 px
+#overflow-third-close: x +1.75 px
+41 hints; matched 35 of 35 controls and 15 of 25 texts

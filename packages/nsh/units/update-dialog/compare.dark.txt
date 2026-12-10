@@ -1,0 +1,28 @@
+#update-modal: not in the reference (NSH at 0,0)
+#update-backdrop: not in the reference (NSH at 0,0)
+#update-dialog: y +3.2 px
+#update-dialog: h -6.39 px
+text "Update Available1.8.0→1.9.0What's new O…": missing in NSH (reference at 212,276.8, 892.40625×236.390625)
+#update-close: y +3.2 px
+text "Close": missing in NSH (reference at 1056,282.8, 48.40625×28.5)
+text "Update Available": not in the reference (NSH at 242,290)
+text "1.8.0": not in the reference (NSH at 398,294)
+text "1.9.0": not in the reference (NSH at 471,294)
+text "→": not in the reference (NSH at 450,296)
+text "What's new": not in the reference (NSH at 229,351)
+text "•": not in the reference (NSH at 205,385)
+text "Open projects faster.": not in the reference (NSH at 250,385)
+text "•": not in the reference (NSH at 205,415)
+text "Keep your current tab when switching th…": not in the reference (NSH at 250,415)
+#update-download: x +25.53 px
+#update-download: y -3.19 px
+#update-download: w -25.53 px
+#update-github: y -3.19 px
+text "GitHub": x +22 px
+text "GitHub": middle y -2.69 px
+text "GitHub": w -21.27 px
+text "Download Update": x +26.53 px
+text "Download Update": middle y -2.69 px
+text "Download Update": w -27.53 px
+text "Download Update": font 13.5 instead of 14
+27 hints; matched 4 of 4 controls and 2 of 4 texts

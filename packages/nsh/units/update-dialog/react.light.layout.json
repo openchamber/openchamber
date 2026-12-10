@@ -1,0 +1,206 @@
+{
+  "source": "react",
+  "unit": "update-dialog",
+  "scheme": "light",
+  "scale": 2,
+  "root": {
+    "width": 1280,
+    "height": 800,
+    "background": "#fdfcfaff",
+    "color": "#262521ff"
+  },
+  "nodes": [
+    {
+      "testID": "update-dialog",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 192,
+        "y": 266.796875,
+        "width": 896,
+        "height": 266.390625
+      },
+      "background": "#fdfcfaff",
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 20,
+      "padding": {
+        "left": 20,
+        "right": 20
+      },
+      "text": "Update Available1.8.0→1.9.0What's new\n\nOpen projects faster.\nKeep your current tab when switching themes.\nGitHubDownload UpdateClose",
+      "textBounds": {
+        "x": 212,
+        "y": 276.796875,
+        "width": 892.40625,
+        "height": 236.390625
+      },
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "rgba(0, 0, 0, 0.14) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.055) 0px 2px 6px -1px, rgba(0, 0, 0, 0.106) 0px 12px 28px -6px, rgba(0, 0, 0, 0.16) 0px 32px 72px -12px",
+      "states": {
+        "hover": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "update-github",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 212,
+        "y": 485.1875,
+        "width": 67.265625,
+        "height": 20
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "GitHub",
+      "textBounds": {
+        "x": 212,
+        "y": 486.1875,
+        "width": 67.265625,
+        "height": 17
+      },
+      "font": {
+        "size": 14,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "update-download",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 886.46875,
+        "y": 477.1875,
+        "width": 181.53125,
+        "height": 36
+      },
+      "background": "#b35017ff",
+      "color": "#ffffffff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 20,
+        "right": 20
+      },
+      "text": "Download Update",
+      "textBounds": {
+        "x": 906.46875,
+        "y": 486.1875,
+        "width": 141.53125,
+        "height": 17
+      },
+      "font": {
+        "size": 14,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#b35017ff",
+          "color": "#ffffffff",
+          "border": null,
+          "opacity": 0.9
+        },
+        "active": {
+          "background": "#b35017ff",
+          "color": "#ffffffff",
+          "border": null,
+          "opacity": 0.9
+        }
+      }
+    },
+    {
+      "testID": "update-close",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 1050,
+        "y": 276.796875,
+        "width": 28,
+        "height": 28
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Close",
+      "textBounds": {
+        "x": 1056,
+        "y": 282.796875,
+        "width": 48.40625,
+        "height": 28.5
+      },
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,1644 @@
+{
+  "source": "react",
+  "unit": "sortable-tabs-strip",
+  "scheme": "light",
+  "scale": 2,
+  "root": {
+    "width": 448,
+    "height": 232,
+    "background": "#fdfcfaff",
+    "color": "#262521ff"
+  },
+  "nodes": [
+    {
+      "testID": "default",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 16,
+        "width": 416,
+        "height": 30
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "OverviewRelease notesapp/Settings",
+      "textBounds": {
+        "x": 16,
+        "y": 16,
+        "width": 416,
+        "height": 30
+      },
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "default-list",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 16,
+        "width": 416,
+        "height": 30
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "OverviewRelease notesapp/Settings",
+      "textBounds": {
+        "x": 16,
+        "y": 16,
+        "width": 320.96875,
+        "height": 31
+      },
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "default-first",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 16,
+        "width": 76.640625,
+        "height": 30
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": "Overview",
+      "textBounds": {
+        "x": 28,
+        "y": 22.796875,
+        "width": 52.640625,
+        "height": 15.390625
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 17,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "default-second",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 92.640625,
+        "y": 16,
+        "width": 103.109375,
+        "height": 30
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": "Release notes",
+      "textBounds": {
+        "x": 104.640625,
+        "y": 22.796875,
+        "width": 79.109375,
+        "height": 15.390625
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 17,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "default-second-close",
+      "effectiveOpacity": 0,
+      "kind": "view",
+      "bounds": {
+        "x": 195.75,
+        "y": 21.25,
+        "width": 19.5,
+        "height": 19.5
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 0,
+      "radius": 4,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#00000008",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 0
+        },
+        "active": {
+          "background": "#00000008",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 0
+        }
+      }
+    },
+    {
+      "testID": "default-third",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 219.25,
+        "y": 16,
+        "width": 117.71875,
+        "height": 30
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": "app/Settings",
+      "textBounds": {
+        "x": 231.25,
+        "y": 22.796875,
+        "width": 93.71875,
+        "height": 16.203125
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 17,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "default-third-close",
+      "effectiveOpacity": 0,
+      "kind": "view",
+      "bounds": {
+        "x": 231.25,
+        "y": 23,
+        "width": 16,
+        "height": 16
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 0,
+      "radius": 4,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 17,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 0
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 0
+        }
+      }
+    },
+    {
+      "testID": "pill",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 58,
+        "width": 416,
+        "height": 28
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "OverviewRelease notesapp/Settings",
+      "textBounds": {
+        "x": 16,
+        "y": 58,
+        "width": 416,
+        "height": 28
+      },
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "pill-list",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 58,
+        "width": 416,
+        "height": 28
+      },
+      "background": "#1a1a1a0a",
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 9,
+      "padding": {
+        "left": 2,
+        "right": 2
+      },
+      "text": "OverviewRelease notesapp/Settings",
+      "textBounds": {
+        "x": 18,
+        "y": 60,
+        "width": 412,
+        "height": 24
+      },
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px inset",
+      "states": {
+        "hover": {
+          "background": "#1a1a1a0a",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#1a1a1a0a",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "pill-first",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 18,
+        "y": 60,
+        "width": 136,
+        "height": 24
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": "Overview",
+      "textBounds": {
+        "x": 55.15625,
+        "y": 62,
+        "width": 61.671875,
+        "height": 20
+      },
+      "font": {
+        "size": 14,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "pill-second",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 156,
+        "y": 60,
+        "width": 122,
+        "height": 24
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": "Release notes",
+      "textBounds": {
+        "x": 170.75,
+        "y": 62,
+        "width": 92.5,
+        "height": 20
+      },
+      "font": {
+        "size": 14,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "pill-second-close",
+      "effectiveOpacity": 0,
+      "kind": "view",
+      "bounds": {
+        "x": 268,
+        "y": 61.4375,
+        "width": 20,
+        "height": 21.109375
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 0,
+      "radius": 7,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 0
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 0
+        }
+      }
+    },
+    {
+      "testID": "pill-third",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 294,
+        "y": 60,
+        "width": 136,
+        "height": 24
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": "app/Settings",
+      "textBounds": {
+        "x": 308.953125,
+        "y": 62,
+        "width": 106.09375,
+        "height": 20
+      },
+      "font": {
+        "size": 14,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "pill-third-close",
+      "effectiveOpacity": 0,
+      "kind": "view",
+      "bounds": {
+        "x": 308.953125,
+        "y": 64,
+        "width": 16,
+        "height": 16
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 0,
+      "radius": 4,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 14,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 0
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 0
+        }
+      }
+    },
+    {
+      "testID": "form",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 98,
+        "width": 416,
+        "height": 32
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "OverviewRelease notesapp/Settings",
+      "textBounds": {
+        "x": 16,
+        "y": 98,
+        "width": 416,
+        "height": 32
+      },
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "form-list",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 98,
+        "width": 416,
+        "height": 32
+      },
+      "background": "#1a1a1a0a",
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 9,
+      "padding": {
+        "left": 2,
+        "right": 2
+      },
+      "text": "OverviewRelease notesapp/Settings",
+      "textBounds": {
+        "x": 18,
+        "y": 100,
+        "width": 350.265625,
+        "height": 28
+      },
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px inset",
+      "states": {
+        "hover": {
+          "background": "#1a1a1a0a",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#1a1a1a0a",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "form-first",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 18,
+        "y": 100,
+        "width": 85.671875,
+        "height": 28
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": "Overview",
+      "textBounds": {
+        "x": 30,
+        "y": 104,
+        "width": 61.671875,
+        "height": 20
+      },
+      "font": {
+        "size": 14,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "form-second",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 105.671875,
+        "y": 100,
+        "width": 116.5,
+        "height": 28
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": "Release notes",
+      "textBounds": {
+        "x": 117.671875,
+        "y": 104,
+        "width": 92.5,
+        "height": 20
+      },
+      "font": {
+        "size": 14,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "form-second-close",
+      "effectiveOpacity": 0,
+      "kind": "view",
+      "bounds": {
+        "x": 212.171875,
+        "y": 101.6875,
+        "width": 20,
+        "height": 24.625
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 0,
+      "radius": 7,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 0
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 0
+        }
+      }
+    },
+    {
+      "testID": "form-third",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 238.171875,
+        "y": 100,
+        "width": 130.09375,
+        "height": 28
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": "app/Settings",
+      "textBounds": {
+        "x": 250.171875,
+        "y": 104,
+        "width": 106.09375,
+        "height": 20
+      },
+      "font": {
+        "size": 14,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "form-third-close",
+      "effectiveOpacity": 0,
+      "kind": "view",
+      "bounds": {
+        "x": 250.171875,
+        "y": 106,
+        "width": 16,
+        "height": 16
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 0,
+      "radius": 4,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 14,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 0
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 0
+        }
+      }
+    },
+    {
+      "testID": "animated",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 142,
+        "width": 416,
+        "height": 32
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "OverviewRelease notesapp/Settings",
+      "textBounds": {
+        "x": 16,
+        "y": 142,
+        "width": 416,
+        "height": 32
+      },
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "animated-list",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 142,
+        "width": 416,
+        "height": 32
+      },
+      "background": "#1a1a1a0a",
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 9,
+      "padding": {
+        "left": 2,
+        "right": 2
+      },
+      "text": "OverviewRelease notesapp/Settings",
+      "textBounds": {
+        "x": 18,
+        "y": 144,
+        "width": 412,
+        "height": 28
+      },
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "rgba(0, 0, 0, 0.05) 0px 1px 2px 0px inset",
+      "states": {
+        "hover": {
+          "background": "#1a1a1a0a",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#1a1a1a0a",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "animated-first",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 294,
+        "y": 144,
+        "width": 136,
+        "height": 28
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": "Overview",
+      "textBounds": {
+        "x": 331.171875,
+        "y": 148,
+        "width": 61.671875,
+        "height": 20
+      },
+      "font": {
+        "size": 14,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "animated-second",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 170,
+        "y": 144,
+        "width": 122,
+        "height": 28
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": "Release notes",
+      "textBounds": {
+        "x": 184.75,
+        "y": 148,
+        "width": 92.5,
+        "height": 20
+      },
+      "font": {
+        "size": 14,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "animated-second-close",
+      "effectiveOpacity": 0,
+      "kind": "view",
+      "bounds": {
+        "x": 160,
+        "y": 145.6875,
+        "width": 20,
+        "height": 24.625
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 0,
+      "radius": 7,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 0
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 0
+        }
+      }
+    },
+    {
+      "testID": "animated-third",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 18,
+        "y": 144,
+        "width": 136,
+        "height": 28
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": "app/Settings",
+      "textBounds": {
+        "x": 32.953125,
+        "y": 148,
+        "width": 106.09375,
+        "height": 20
+      },
+      "font": {
+        "size": 14,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "animated-third-close",
+      "effectiveOpacity": 0,
+      "kind": "view",
+      "bounds": {
+        "x": 123.046875,
+        "y": 150,
+        "width": 16,
+        "height": 16
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 0,
+      "radius": 4,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 14,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 0
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 0
+        }
+      }
+    },
+    {
+      "testID": "overflow",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 186,
+        "width": 220,
+        "height": 30
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "OverviewRelease notesapp/Settings",
+      "textBounds": {
+        "x": 16,
+        "y": 186,
+        "width": 308.96875,
+        "height": 30
+      },
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "overflow-list",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 186,
+        "width": 220,
+        "height": 30
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "OverviewRelease notesapp/Settings",
+      "textBounds": {
+        "x": 16,
+        "y": 186,
+        "width": 320.96875,
+        "height": 31
+      },
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "overflow-first",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 186,
+        "width": 76.640625,
+        "height": 30
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": "Overview",
+      "textBounds": {
+        "x": 28,
+        "y": 192.796875,
+        "width": 52.640625,
+        "height": 15.390625
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 17,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "overflow-second",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 92.640625,
+        "y": 186,
+        "width": 103.109375,
+        "height": 30
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": "Release notes",
+      "textBounds": {
+        "x": 104.640625,
+        "y": 192.796875,
+        "width": 79.109375,
+        "height": 15.390625
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 17,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "overflow-second-close",
+      "effectiveOpacity": 0,
+      "kind": "view",
+      "bounds": {
+        "x": 195.75,
+        "y": 191.25,
+        "width": 19.5,
+        "height": 19.5
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 0,
+      "radius": 4,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#00000008",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 0
+        },
+        "active": {
+          "background": "#00000008",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 0
+        }
+      }
+    },
+    {
+      "testID": "overflow-third",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 219.25,
+        "y": 186,
+        "width": 117.71875,
+        "height": 30
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": "app/Settings",
+      "textBounds": {
+        "x": 231.25,
+        "y": 192.796875,
+        "width": 93.71875,
+        "height": 16.203125
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 17,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "overflow-third-close",
+      "effectiveOpacity": 0,
+      "kind": "view",
+      "bounds": {
+        "x": 231.25,
+        "y": 193,
+        "width": 16,
+        "height": 16
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 0,
+      "radius": 4,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 17,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 0
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 0
+        }
+      }
+    }
+  ]
+}

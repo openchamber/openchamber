@@ -33,8 +33,26 @@ headless tests.
   OpenCode version blocking, the mobile download URL, stable release-note
   expansion and same-night Canary builds.
 
+## Layout comparisons
+
+Eleven fixtures have no layout hints in either theme. The others have the same
+hint count in both themes: ProviderLogo (1), Toaster (2), StatusImage (7),
+Switch (10), SortableTabsStrip (41) and UpdateDialog (27). The layouts match all
+35 tagged tab-strip controls and all four tagged dialog controls. The unit dump
+also collects concatenated React text on tagged wrappers, while NSH reports
+its separately laid-out text nodes. The gallery has the comparison logs and
+paired detail crops.
+
 ## Verification gaps
 
+- The AppKit gallery uses a per-worktree host binary in `.nsh/target`. The
+  capture validated both live process paths for each fixture and their SHA-256
+  against the finished binary, and checked that the depfile names the worktree's
+  generated macOS host and app crate. The original shared-target captures were
+  superseded. The batch used executable SHA-256
+  `13d914e88b21729a8b0f7112e02575650fffbf172920617c9b371b2d252cb798`;
+  the targeted recapture of PauseClock, SortableTabsStrip and UpdateDialog used
+  `5e39701dfd7420dca4d53679442caa083de7497e095a174a1aae48612cbcdb8a`.
 - The headless dump does not apply thumb transforms to bounds, so Switch
   reports offsets at 12 or 16 points even when the transform is configured.
 - The provider logo uses a tinted image. The native tree has no comparable
@@ -48,12 +66,16 @@ headless tests.
   per-letter hover animations have separate headless cases and lack paired
   captures.
 - Textarea uses NSH's multiline input. Inline emoji selection is not ported.
-- PauseClock has native behavior tests. The shared reference stand refused its
-  new capture because the stand's code changed after startup.
+- PauseClock's paired snapshots pin the first spinner frame. Its headless
+  test advances the clock separately and checks that nested pauses stay paused.
 - SortableTabsStrip uses a native spring for indicator travel. React's
   press nudge, moving sibling previews, drag edge autoscroll and distinct
   non-composited indicator are not ported. Touch drag and physical wheel,
   middle button and double-click behavior are not proven on a device.
+- The tab strip's native selected pill has a softer edge and its folder
+  prefix shares the label's color. UpdateDialog uses a cloud icon for its
+  heading and omits the download glyph from the primary action; its native
+  rich text uses different heading, bullet and spacing styles.
 - UpdateDialog uses native rich text for release notes. The fixture does not
   connect to a packaged updater, install a server package or reload it.
 - Full variant, interaction, accessibility and RTL parity is unverified across
