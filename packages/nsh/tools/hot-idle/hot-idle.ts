@@ -161,6 +161,7 @@ export function prepareHotIdleApp() {
     cpSync(path.join(packageDir, part), path.join(appDir, part), { recursive: true });
   }
   cpSync(path.join(packagesDir, "ui/src"), path.join(appDir, "ui/src"), { recursive: true });
+  copyFileSync(path.join(packagesDir, "ui/package.json"), path.join(appDir, "ui/package.json"));
   symlinkSync(path.join(packagesDir, "ui/node_modules"), path.join(appDir, "ui/node_modules"));
   const config = NshJson.parse(JSON.parse(readFileSync(path.join(packageDir, "nsh.json"), "utf8")));
   for (const [name, dependency] of Object.entries(config.dependencies)) {
