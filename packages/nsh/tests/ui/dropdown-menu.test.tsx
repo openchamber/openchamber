@@ -103,24 +103,24 @@ describe("DropdownMenu", () => {
   });
 
   for (const unit of ["dropdown-menu-keyboard", "dropdown-menu"]) {
-  test(`Ctrl+N walks the submenu, then skips disabled items (${unit})`, async () => {
-    const app = await openUnit(unit);
-    const on = highlight("light");
-    for (let step = 0; step < 7; step++) await app.keyboard.press("ctrl+n");
-    expect(await lit(app, "menu-sub-trigger", on)).toBe(on);
-    await app.keyboard.press("right");
-    expect(await lit(app, "menu-sub-item", on)).toBe(on);
-    await app.keyboard.press("ctrl+n");
-    expect(await lit(app, "menu-sub-item-2", on)).toBe(on);
-    await app.keyboard.press("ctrl+n");
-    expect(await lit(app, "menu-sub-item", on)).toBe(on);
-    await app.keyboard.press("left");
-    expect(await lit(app, "menu-sub-trigger", on)).toBe(on);
-    await app.keyboard.press("ctrl+n");
-    expect(await lit(app, "menu-item-destructive", reference.light.nodes.find((node) => node.testID === "menu-item-destructive")?.states.hover.background)).toBe(reference.light.nodes.find((node) => node.testID === "menu-item-destructive")?.states.hover.background);
-    await app.keyboard.press("ctrl+p");
-    expect(await lit(app, "menu-sub-trigger", on)).toBe(on);
-  });
+    test(`Ctrl+N walks the submenu, then skips disabled items (${unit})`, async () => {
+      const app = await openUnit(unit);
+      const on = highlight("light");
+      for (let step = 0; step < 7; step++) await app.keyboard.press("ctrl+n");
+      expect(await lit(app, "menu-sub-trigger", on)).toBe(on);
+      await app.keyboard.press("right");
+      expect(await lit(app, "menu-sub-item", on)).toBe(on);
+      await app.keyboard.press("ctrl+n");
+      expect(await lit(app, "menu-sub-item-2", on)).toBe(on);
+      await app.keyboard.press("ctrl+n");
+      expect(await lit(app, "menu-sub-item", on)).toBe(on);
+      await app.keyboard.press("left");
+      expect(await lit(app, "menu-sub-trigger", on)).toBe(on);
+      await app.keyboard.press("ctrl+n");
+      expect(await lit(app, "menu-item-destructive", reference.light.nodes.find((node) => node.testID === "menu-item-destructive")?.states.hover.background)).toBe(reference.light.nodes.find((node) => node.testID === "menu-item-destructive")?.states.hover.background);
+      await app.keyboard.press("ctrl+p");
+      expect(await lit(app, "menu-sub-trigger", on)).toBe(on);
+    });
   }
 
   test("a chord with another modifier moves nothing", async () => {

@@ -284,6 +284,13 @@
     "json-key-2": "color-mix(in oklch, var(--syntax-key) 70%, var(--syntax-number))",
     "json-key-3": "color-mix(in oklch, var(--syntax-key) 55%, var(--syntax-function))",
     "json-key-4": "color-mix(in oklch, var(--syntax-key) 40%, var(--syntax-type))",
-    "json-key-5": "color-mix(in oklch, var(--syntax-key) 30%, var(--syntax-keyword))"
+    "json-key-5": "color-mix(in oklch, var(--syntax-key) 30%, var(--syntax-keyword))",
+    "debug-panel-bg": "color-mix(in srgb, var(--surface-background) 94%, transparent)",
+    "debug-card-bg": "color-mix(in srgb, var(--surface-muted) 55%, transparent)",
+    "debug-empty-bg": "color-mix(in srgb, var(--surface-muted) 45%, transparent)",
+    "debug-session-bg": "color-mix(in srgb, var(--surface-muted) 35%, transparent)",
+    "debug-session-current-bg": "color-mix(in srgb, var(--interactive-selection) 22%, transparent)",
+    "debug-entry-bg": "color-mix(in srgb, var(--surface-elevated) 88%, transparent)",
+    "debug-chart-fill": "color-mix(in srgb, var(--status-info) 18%, transparent)"
   }
 }

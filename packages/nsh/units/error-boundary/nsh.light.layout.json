@@ -263,18 +263,28 @@
       "effectiveOpacity": 1.0,
       "hidden": false,
       "id": 36,
-      "kind": "Text",
+      "kind": "View",
       "opacity": 1.0,
       "parent": 34,
       "radius": 0.0,
-      "testID": null,
-      "text": {
-        "color": "#262521ff",
-        "fontSize": 12.0,
-        "fontWeight": 400,
-        "lineHeight": 16.0,
-        "text": "▶"
-      }
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 133.0,
+        "y": 423.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 38,
+      "kind": "Image",
+      "opacity": 1.0,
+      "parent": 36,
+      "radius": 0.0,
+      "testID": null
     },
     {
       "background": null,

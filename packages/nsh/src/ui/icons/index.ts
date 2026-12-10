@@ -38,8 +38,11 @@ import icon_error_warning from "./error-warning.svg";
 import icon_expand_up_down from "./expand-up-down.svg";
 import icon_external_link from "./external-link.svg";
 import icon_eye from "./eye.svg";
+import icon_eye_off from "./eye-off.svg";
 import icon_file_copy from "./file-copy.svg";
 import icon_file_edit from "./file-edit.svg";
+import icon_file_forbid from "./file-forbid.svg";
+import icon_file_text from "./file-text.svg";
 import icon_flow_chart from "./flow-chart.svg";
 import icon_folder from "./folder.svg";
 import icon_folder_add from "./folder-add.svg";
@@ -57,6 +60,7 @@ import icon_layout_right from "./layout-right.svg";
 import icon_lead from "./lead.svg";
 import icon_list_settings from "./list-settings.svg";
 import icon_list_unordered from "./list-unordered.svg";
+import icon_loader_4 from "./loader-4.svg";
 import icon_mic from "./mic.svg";
 import icon_more from "./more.svg";
 import icon_more_2 from "./more-2.svg";
@@ -131,8 +135,11 @@ export const icons = {
   "expand-up-down": icon_expand_up_down,
   "external-link": icon_external_link,
   "eye": icon_eye,
+  "eye-off": icon_eye_off,
   "file-copy": icon_file_copy,
   "file-edit": icon_file_edit,
+  "file-forbid": icon_file_forbid,
+  "file-text": icon_file_text,
   "flow-chart": icon_flow_chart,
   "folder": icon_folder,
   "folder-add": icon_folder_add,
@@ -150,6 +157,7 @@ export const icons = {
   "lead": icon_lead,
   "list-settings": icon_list_settings,
   "list-unordered": icon_list_unordered,
+  "loader-4": icon_loader_4,
   "mic": icon_mic,
   "more": icon_more,
   "more-2": icon_more_2,

@@ -65,7 +65,9 @@ function Details(props: { error: unknown; defaultOpen?: boolean; testIDs?: Error
         onPress={() => open.set(!open())}
         class="flex-row hover:bg-error-summary-hover"
       >
-        <Text class="w-[12.7px]">{open() ? "▼" : "▶"}</Text>
+        <View class="w-[12.7px] h-4 justify-center">
+          <Icon name="play" class={open() ? "size-3 rotate-90" : "size-3 rtl:-scale-x-100"} />
+        </View>
         <Text>{errorBoundaryStrings.detailsSummary}</Text>
       </View>
       {open() ? (

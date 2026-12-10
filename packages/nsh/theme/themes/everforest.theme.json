@@ -260,7 +260,14 @@
       "json-key-2": "#7aa645ff",
       "json-key-3": "#5aa758ff",
       "json-key-4": "#a1aa31ff",
-      "json-key-5": "#9485f2ff"
+      "json-key-5": "#9485f2ff",
+      "debug-panel-bg": "#fdf8e8f0",
+      "debug-card-bg": "#f8f2e48c",
+      "debug-empty-bg": "#f6f4e473",
+      "debug-session-bg": "#f6f4e559",
+      "debug-session-current-bg": "#e8e8d638",
+      "debug-entry-bg": "#f5f2e3e0",
+      "debug-chart-fill": "#376fac2e"
     },
     "dark": {
       "accent": "#222a30ff",
@@ -522,7 +529,14 @@
       "json-key-2": "#a7b871ff",
       "json-key-3": "#93c089ff",
       "json-key-4": "#bcbf7cff",
-      "json-key-5": "#de9c88ff"
+      "json-key-5": "#de9c88ff",
+      "debug-panel-bg": "#1c252af0",
+      "debug-card-bg": "#1a21268c",
+      "debug-empty-bg": "#1b212873",
+      "debug-session-bg": "#1a222859",
+      "debug-session-current-bg": "#3b53532b",
+      "debug-entry-bg": "#222c32e0",
+      "debug-chart-fill": "#85b1de2e"
     }
   }
 }
