@@ -90,7 +90,7 @@ cd ~/.openchamber-nsh/worktrees/<name>/packages/nsh
 ./scripts/nsh test
 ```
 
-It adds the worktree on branch `port/unit/<name>` and runs `nsh check` once there. An edit to TSX rebuilds no Rust at all; an edit to `ext/` rebuilds our crate and relinks. The worktree needs no `bun install` unless it reads a React reference of its own fixtures (the reference stand serves the worktree's fixture page with the Vite of the worktree's `node_modules`): then run `bun install --frozen-lockfile` in it once. Never symlink `node_modules` from another checkout (root `AGENTS.md`). Remove it with `git worktree remove <dir>` and `git branch -D port/unit/<name>`.
+It adds the worktree on branch `port/unit/<name>`, installs the locked workspace dependencies for the shared UI declarations, and runs `nsh check` once there. An edit to TSX rebuilds no Rust at all; an edit to `ext/` rebuilds our crate and relinks. The reference stand also uses the worktree's own Vite to serve its React fixtures. Never symlink `node_modules` from another checkout (root `AGENTS.md`). Remove it with `git worktree remove <dir>` and `git branch -D port/unit/<name>`.
 
 ## Proving a unit
 
