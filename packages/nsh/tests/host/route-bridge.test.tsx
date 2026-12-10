@@ -1,13 +1,14 @@
 import { expect, open, test } from "nsh/test";
 
 type Header = { name: string; value: string };
-type Call = { method: string; path: string; headers: Header[]; body: Uint8Array | null };
+// Module stand-ins receive JSON: a Uint8Array arrives as an object with numeric keys.
+type Call = { method: string; path: string; headers: Header[]; body: Record<string, number> | null };
 
 const json = (text: string) => [...new TextEncoder().encode(text)];
 
 test("packages/ui's fetch of a server path goes to the route bridge, anything else to the network", async () => {
   const calls: Call[] = [];
-  const request = (method: string, path: string, headers: Header[], body: Uint8Array | null) => {
+  const request = (method: string, path: string, headers: Header[], body: Call["body"]) => {
     calls.push({ method, path, headers, body });
     if (path.startsWith("/api/config/settings")) return { status: 200, headers: [{ name: "content-type", value: "application/json" }], body: json('{"theme":"dark"}') };
     if (path === "/api/session/abc") return { status: 200, headers: [], body: json('{"ok":true}') };
@@ -29,6 +30,6 @@ test("packages/ui's fetch of a server path goes to the route bridge, anything el
 
   expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual(["GET /api/config/settings?directory=%2Frepo", "PATCH /api/session/abc", "GET /api/binary", "GET /api/missing"]);
   expect(calls[0].headers).toContainEqual({ name: "x-opencode-directory", value: "/repo" });
-  expect(new TextDecoder().decode(new Uint8Array(calls[1].body ?? []))).toBe('{"title":"Renamed"}');
+  expect(Object.values(calls[1].body ?? {})).toEqual(json('{"title":"Renamed"}'));
   expect(app.requests().map((request) => request.url)).toEqual(["https://example.test/health"]);
 });
