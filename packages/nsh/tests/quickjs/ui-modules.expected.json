@@ -1,0 +1,39 @@
+{
+  "normalize": [
+    "/a/b/./c/../d",
+    "C:/Users/x/file.txt"
+  ],
+  "absolute": "/repo/lib/a.ts",
+  "within": [
+    true,
+    false
+  ],
+  "relative": "src/lib/a.ts",
+  "folders": [
+    [
+      "/a/x/index.ts",
+      "a/x"
+    ],
+    [
+      "/b/x/index.ts",
+      "b/x"
+    ]
+  ],
+  "contrast": 15.797619425332647,
+  "readable": "#707070",
+  "hex": [
+    "#ff8000",
+    "#aabbcc",
+    null
+  ],
+  "mix": "#4000bf",
+  "opacity": "#33669980",
+  "plain": "Heading Some bold text, code, a link and ~~strike~~. const x = 1; item one item two quoted | a | b | |---|---| | 1 | 2 |",
+  "plainDrop": "Heading Some bold text, code, a link and ~~strike~~. item one item two quoted | a | b | |---|---| | 1 | 2 |",
+  "models": [
+    "Claude Sonnet 4.5 20250929",
+    "DeepSeek V4.1 Flash",
+    "GPT-5.1 Codex (thinking)",
+    "DeepSeek V4.1 Flash"
+  ]
+}

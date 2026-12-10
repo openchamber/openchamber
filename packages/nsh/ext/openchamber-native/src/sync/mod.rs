@@ -1,0 +1,534 @@
+//! The data boundary: opencode-kit runs here, against an OpenChamber server,
+//! and what the screens show leaves as signals TSX reads.
+//!
+//! - opencode-kit's threads do the I/O (reads, writes, `/api/event`) and
+//!   parse the JSON; each message they hand over wakes one engine task.
+//! - That task applies the events to the transcript (opencode-kit's model)
+//!   and writes signals, many events per wake.
+//! - TSX reads coarse signals: the connection, a project's sessions, the open
+//!   session's rows. They change when a message, a tool call or a session
+//!   appears or changes state, never per streamed token.
+//! - A row's text is a signal only Rust reads: [`MessageText`] binds it to a
+//!   `TextView` inside a Rust component, so a token goes from the event
+//!   stream to the view with no QuickJS in between.
+
+mod rows;
+mod text;
+mod timing;
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender};
+
+use nsh_core::prelude::*;
+// `std`'s clocks panic in a page; NSH's work there and are `std`'s elsewhere.
+use nsh_core::time::Instant;
+use opencode_kit::client::{Incoming, Request, Server, Write};
+use opencode_kit::model::{self, Message, SessionInfo, Transcript as KitTranscript};
+use serde_json::Value;
+use tokio::sync::Notify;
+
+use rows::Row;
+pub use text::MessageText;
+use timing::Timing;
+
+/// The environment variable naming the OpenChamber server when `connect`
+/// is given none.
+const SERVER_ENV: &str = "OPENCHAMBER_NSH_SERVER";
+/// The environment variable naming the project directory when `connect` is
+/// given none.
+const PROJECT_ENV: &str = "OPENCHAMBER_NSH_PROJECT";
+/// How many of a project's sessions the list reads.
+const SESSION_LIMIT: usize = 100;
+
+/// The connection to the OpenChamber server.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct Status {
+    /// `idle` (not connected), `connecting`, `open` or `down`.
+    pub state: String,
+    /// The server's address.
+    pub server: String,
+    /// The project directory whose sessions are listed.
+    pub project: String,
+    /// What failed last, empty when nothing did.
+    pub error: String,
+}
+
+/// A session as the list shows it.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct SessionRow {
+    /// The session's id.
+    pub id: String,
+    /// Its title.
+    pub title: String,
+    /// When it last changed, in milliseconds since the epoch.
+    pub updated: f64,
+    /// A turn is running in it.
+    pub busy: bool,
+}
+
+/// A project's sessions, newest first.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct Sessions {
+    /// The sessions.
+    pub items: Vec<SessionRow>,
+    /// The list has been read at least once.
+    pub loaded: bool,
+}
+
+/// The open session's rows.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct TranscriptState {
+    /// The open session's id, empty when none is open.
+    pub session: String,
+    /// Its messages, oldest first.
+    pub rows: Vec<Row>,
+    /// Its messages have been read.
+    pub loaded: bool,
+}
+
+/// What the engine thread keeps of the connection.
+struct Store {
+    server: Server,
+    project: String,
+    requests: Sender<Request>,
+    writes: Sender<Write>,
+    transcript: Option<KitTranscript>,
+    /// The open session's steps that were mid-text when the event stream
+    /// dropped (opencode-kit's catching-up barrier): their deltas are held
+    /// back until whole text arrives. `None` while nothing is caught up.
+    gapped: Option<HashSet<String>>,
+    texts: HashMap<String, Signal<SharedString>>,
+    timing: Timing,
+    /// A session list read is in flight; another was asked for meanwhile.
+    listing: bool,
+    relist: bool,
+}
+
+thread_local! {
+    static STORE: RefCell<Option<Store>> = const { RefCell::new(None) };
+}
+
+fn with_store<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> {
+    STORE.with(|store| store.borrow_mut().as_mut().map(f))
+}
+
+/// When opencode-kit's threads first woke the engine since its last drain,
+/// in nanoseconds after [`epoch`], 0 when nothing waits.
+static WOKEN_AT: AtomicU64 = AtomicU64::new(0);
+
+fn epoch() -> Instant {
+    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    *EPOCH.get_or_init(Instant::now)
+}
+
+fn nanos(at: Instant) -> u64 {
+    at.saturating_duration_since(epoch()).as_nanos().max(1) as u64
+}
+
+fn now_ms() -> i64 {
+    nsh_core::time::unix_ms() as i64
+}
+
+/// OpenCode's data through the OpenChamber server.
+#[module]
+pub struct Data;
+
+#[module]
+impl Data {
+    /// Connects to the OpenChamber server at `server` and lists the sessions
+    /// of `project` (a directory); either defaults to the environment's
+    /// `OPENCHAMBER_NSH_SERVER` and `OPENCHAMBER_NSH_PROJECT`. A second call
+    /// does nothing.
+    pub fn connect(server: Option<String>, project: Option<String>, _cx: &mut ModuleCx) {
+        if with_store(|_| ()).is_some() {
+            return;
+        }
+        let server = server.or_else(|| std::env::var(SERVER_ENV).ok()).unwrap_or_default();
+        let project = project.or_else(|| std::env::var(PROJECT_ENV).ok()).unwrap_or_default();
+        let status = global::<Status>();
+        if server.is_empty() {
+            status.set(Status { state: "idle".into(), error: format!("no server: set {SERVER_ENV}"), ..Status::default() });
+            return;
+        }
+        status.set(Status { state: "connecting".into(), server: server.clone(), project: project.clone(), error: String::new() });
+        let client = Server::new(&server);
+        let notify = Arc::new(Notify::new());
+        // opencode-kit's `Waker` (rune-core's), called from its threads.
+        let wake: Arc<dyn Fn() + Send + Sync> = {
+            let notify = notify.clone();
+            Arc::new(move || {
+                let _ = WOKEN_AT.compare_exchange(0, nanos(Instant::now()), Ordering::AcqRel, Ordering::Relaxed);
+                notify.notify_one();
+            })
+        };
+        let (requests, writes, inbox) = opencode_kit::client::connect(client.clone(), wake);
+        STORE.with(|store| {
+            *store.borrow_mut() = Some(Store {
+                server: client,
+                project,
+                requests,
+                writes,
+                transcript: None,
+                gapped: None,
+                texts: HashMap::new(),
+                timing: Timing::default(),
+                listing: false,
+                relist: false,
+            })
+        });
+        list_sessions();
+        spawn(pump(inbox, notify));
+    }
+
+    /// The connection's state.
+    pub fn status(_cx: &mut ModuleCx) -> Signal<Status> {
+        global::<Status>()
+    }
+
+    /// The project's sessions, newest first.
+    pub fn sessions(_cx: &mut ModuleCx) -> Signal<Sessions> {
+        global::<Sessions>()
+    }
+
+    /// The open session's rows; each row's text is drawn by `MessageText`.
+    pub fn transcript(_cx: &mut ModuleCx) -> Signal<TranscriptState> {
+        global::<TranscriptState>()
+    }
+
+    /// Opens session `id`: reads its latest messages and follows its events.
+    pub fn open_session(id: String, _cx: &mut ModuleCx) {
+        open(id);
+    }
+
+    /// Sends `text` as a prompt to the open session.
+    pub fn send(text: String, _cx: &mut ModuleCx) -> Result<(), String> {
+        let session = global::<TranscriptState>().with_untracked(|t| t.session.clone());
+        if session.is_empty() {
+            return Err("no session is open".into());
+        }
+        with_store(|store| store.writes.send(Write::Prompt { session, text }).map_err(|_| "the connection is closed".to_owned()))
+            .unwrap_or_else(|| Err("not connected".into()))
+    }
+
+    /// Starts a session in the project with `text` as its first prompt and
+    /// opens it; resolves with its id.
+    pub async fn start(text: String) -> Result<String, String> {
+        let (server, project) = with_store(|store| (store.server.clone(), store.project.clone())).ok_or("not connected")?;
+        let made = off_thread(move || -> Result<SessionInfo, String> {
+            let info = server.create_session(&project).map_err(|e| e.to_string())?;
+            server.send_prompt(&info.id, &text).map_err(|e| e.to_string())?;
+            Ok(info)
+        })
+        .await??;
+        let id = made.id.to_string();
+        open(id.clone());
+        list_sessions();
+        Ok(id)
+    }
+
+    /// How long streamed tokens took from opencode-kit's event thread to the
+    /// views, per engine wake that carried text (the latest 4096).
+    pub fn timing() -> Timing {
+        with_store(|store| store.timing.clone()).unwrap_or_default()
+    }
+
+    /// Forgets the timing samples taken so far.
+    pub fn reset_timing() {
+        with_store(|store| store.timing = Timing::default());
+    }
+}
+
+/// The text signal of message `id`, made on first use. Made with no owner:
+/// it outlives the row that first asked, as the store does.
+pub(crate) fn text_signal(id: &str) -> Signal<SharedString> {
+    let existing = with_store(|store| store.texts.get(id).copied()).flatten();
+    if let Some(signal) = existing {
+        return signal;
+    }
+    let made = Owner::detached().run(|| signal(SharedString::default()));
+    let text = with_store(|store| {
+        store
+            .transcript
+            .as_ref()
+            .and_then(|t| t.messages.iter().find(|m| m.id() == id))
+            .map(rows::text)
+    })
+    .flatten();
+    if let Some(text) = text {
+        made.set(SharedString::from(text));
+    }
+    with_store(|store| store.texts.insert(id.to_owned(), made));
+    made
+}
+
+/// Opens session `id`: its rows empty until opencode-kit's page read lands.
+fn open(id: String) {
+    let sent = with_store(|store| {
+        store.transcript = Some(KitTranscript { session: id.clone(), ..KitTranscript::default() });
+        store.gapped = None;
+        store.requests.send(Request::Session(id.clone())).is_ok()
+    });
+    global::<TranscriptState>().set(TranscriptState { session: id, rows: Vec::new(), loaded: false });
+    if sent == Some(false) {
+        fail("the connection is closed");
+    }
+}
+
+fn fail(error: impl Into<String>) {
+    global::<Status>().update(|s| s.error = error.into());
+}
+
+/// Reads the project's sessions again, at most one read at a time.
+fn list_sessions() {
+    let Some((server, project)) = with_store(|store| {
+        if store.listing {
+            store.relist = true;
+            return None;
+        }
+        store.listing = true;
+        Some((store.server.clone(), store.project.clone()))
+    })
+    .flatten() else {
+        return;
+    };
+    spawn(async move {
+        let mut path = format!("/api/session?parentID=null&archived=false&order=desc&limit={SESSION_LIMIT}");
+        if !project.is_empty() {
+            path.push_str("&directory=");
+            path.push_str(&encode(&project));
+        }
+        let read = off_thread(move || server.get(&path).map(|v| model::parse_sessions(&v))).await;
+        let again = with_store(|store| {
+            store.listing = false;
+            std::mem::take(&mut store.relist)
+        })
+        .unwrap_or(false);
+        match read {
+            Ok(Ok(list)) => global::<Sessions>().set(Sessions { items: list.iter().map(session_row).collect(), loaded: true }),
+            Ok(Err(e)) => fail(e.to_string()),
+            Err(e) => fail(e),
+        }
+        if again {
+            list_sessions();
+        }
+    });
+}
+
+fn session_row(info: &SessionInfo) -> SessionRow {
+    SessionRow {
+        id: info.id.to_string(),
+        title: info.title.to_string(),
+        updated: info.updated as f64,
+        busy: match (info.busy.get(), info.idle.get()) {
+            (Some(busy), Some(idle)) => idle < busy,
+            (Some(_), None) => true,
+            _ => false,
+        },
+    }
+}
+
+/// Runs opencode-kit's blocking call `f` off the engine thread, on the
+/// runtime's blocking threads.
+#[cfg(not(target_arch = "wasm32"))]
+async fn off_thread<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Result<R, String> {
+    blocking(f).await.map_err(|e| e.to_string())
+}
+
+/// In a page there are no threads: opencode-kit's reads there are the
+/// page's own requests (ureq-web), so `f` runs in place. Whether that holds
+/// the engine thread while a request is out is not verified yet (DATA.md).
+#[cfg(target_arch = "wasm32")]
+async fn off_thread<R: 'static>(f: impl FnOnce() -> R + 'static) -> Result<R, String> {
+    Ok(f())
+}
+
+/// `encodeURIComponent`.
+fn encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// The engine task: waits for opencode-kit's wake, then drains everything
+/// its threads handed over and writes the signals once per drain.
+async fn pump(inbox: Receiver<Incoming>, notify: Arc<Notify>) {
+    loop {
+        notify.notified().await;
+        let woken = WOKEN_AT.swap(0, Ordering::AcqRel);
+        let started = Instant::now();
+        let mut drained = Drain::default();
+        loop {
+            match inbox.try_recv() {
+                Ok(incoming) => drained.take(incoming),
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    global::<Status>().update(|s| s.state = "down".into());
+                    return;
+                }
+            }
+        }
+        drained.publish();
+        let applied = Instant::now();
+        if drained.deltas > 0 && woken > 0 {
+            let (wait_ns, apply_ns) = (nanos(started).saturating_sub(woken), nanos(applied).saturating_sub(nanos(started)));
+            let deltas = drained.deltas;
+            nsh_core::element::after_render(move || {
+                let render_ns = nanos(Instant::now()).saturating_sub(nanos(applied));
+                with_store(|store| store.timing.record(wait_ns, apply_ns, render_ns, deltas));
+            });
+        }
+        if drained.relist {
+            list_sessions();
+        }
+    }
+}
+
+/// What one drain of the inbox changed.
+#[derive(Default)]
+struct Drain {
+    /// Text deltas applied.
+    deltas: u32,
+    /// The earliest message whose row may have changed.
+    changed_from: Option<usize>,
+    /// The session list needs reading again.
+    relist: bool,
+}
+
+impl Drain {
+    fn take(&mut self, incoming: Incoming) {
+        match incoming {
+            Incoming::Opened | Incoming::Reconnected => {
+                global::<Status>().update(|s| {
+                    s.state = "open".into();
+                    s.error.clear();
+                });
+                if matches!(incoming, Incoming::Reconnected) {
+                    self.relist = true;
+                    reread_open_session();
+                }
+            }
+            Incoming::StreamDown(e) | Incoming::Unanswered(e) => {
+                with_store(|store| {
+                    if store.gapped.is_none()
+                        && let Some(t) = &store.transcript
+                    {
+                        store.gapped = Some(t.open_steps());
+                    }
+                });
+                global::<Status>().update(|s| {
+                    s.state = "down".into();
+                    s.error = e.to_string();
+                });
+            }
+            Incoming::Failed(e) => fail(e.to_string()),
+            Incoming::Messages { session, messages } => self.page(session, messages),
+            Incoming::Event { ty, data } => self.event(&ty, &data),
+            _ => {}
+        }
+    }
+
+    fn page(&mut self, session: String, messages: Vec<Message>) {
+        let same = with_store(|store| match store.transcript.as_mut() {
+            Some(t) if t.session == session => {
+                match store.gapped.as_mut() {
+                    Some(gapped) => {
+                        t.merge_caught(messages, gapped);
+                        if gapped.is_empty() {
+                            store.gapped = None;
+                        }
+                    }
+                    None => t.merge(messages),
+                }
+                true
+            }
+            _ => false,
+        });
+        if same == Some(true) {
+            self.changed_from = Some(0);
+            global::<TranscriptState>().update(|t| t.loaded = true);
+        }
+    }
+
+    fn event(&mut self, ty: &str, data: &Value) {
+        if KitTranscript::may_apply(ty) {
+            let (at, reread) = with_store(|store| {
+                let Some(t) = store.transcript.as_mut() else { return (None, false) };
+                match store.gapped.as_mut() {
+                    Some(gapped) => {
+                        let applied = t.apply_caught_from(ty, data, now_ms(), gapped);
+                        if gapped.is_empty() {
+                            store.gapped = None;
+                        }
+                        applied
+                    }
+                    None => (t.apply_from(ty, data, now_ms()), false),
+                }
+            })
+            .unwrap_or((None, false));
+            if reread {
+                reread_open_session();
+            }
+            if let Some(at) = at {
+                if ty == "session.text.delta" {
+                    self.deltas += 1;
+                }
+                self.changed_from = Some(self.changed_from.map_or(at, |from| from.min(at)));
+            }
+        }
+        if ty.starts_with("session.") && !ty.contains(".delta") && !ty.starts_with("session.tool.") {
+            self.relist |= matches!(
+                ty,
+                "session.created" | "session.updated" | "session.deleted" | "session.archived" | "session.unarchived"
+                    | "session.renamed" | "session.prompted" | "session.execution.succeeded" | "session.execution.failed"
+                    | "session.execution.interrupted"
+            );
+        }
+    }
+
+    /// Writes what changed since the last write: the rows TSX reads when
+    /// their structure changed, and the text of every changed message.
+    fn publish(&mut self) {
+        let Some(from) = self.changed_from.take() else { return };
+        let Some((rows, texts)) = with_store(|store| {
+            let t = store.transcript.as_ref()?;
+            let rows: Vec<Row> = t.messages.iter().map(rows::row).collect();
+            let texts: Vec<(Signal<SharedString>, String)> = t.messages[from.min(t.messages.len())..]
+                .iter()
+                .filter_map(|m| store.texts.get(m.id()).map(|s| (*s, rows::text(m))))
+                .collect();
+            Some((rows, texts))
+        })
+        .flatten() else {
+            return;
+        };
+        batch(|| {
+            // A global notifies on every write: write the rows only when
+            // they differ, so a token that changes no row reaches no TSX.
+            let state = global::<TranscriptState>();
+            if state.with_untracked(|t| t.rows != rows) {
+                state.update(|t| t.rows = rows);
+            }
+            for (signal, text) in texts {
+                if signal.with_untracked(|s| s.as_ref() != text.as_str()) {
+                    signal.set(SharedString::from(text));
+                }
+            }
+        });
+    }
+}
+
+fn reread_open_session() {
+    with_store(|store| {
+        if let Some(t) = &store.transcript {
+            let _ = store.requests.send(Request::Session(t.session.clone()));
+        }
+    });
+}

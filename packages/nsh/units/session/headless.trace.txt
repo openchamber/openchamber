@@ -1,0 +1,72 @@
+prompt sent: 200
+perf gc: 156µs
+perf commit: 24 ops, 355µs (list js 108µs), 21 mount items, 43 nodes
+perf turn: 447µs (timers and tasks 78µs)
+── waitUntil: 21 items
+perf commit: 0 ops, 227µs (list js 3µs), 34 mount items, 49 nodes
+perf turn: 422µs (timers and tasks 184µs)
+── waitUntil: 34 items
+perf commit: 0 ops, 87µs (list js 2µs), 19 mount items, 50 nodes
+perf turn: 299µs (timers and tasks 200µs)
+── waitUntil: 19 items
+perf commit: 0 ops, 91µs (list js 3µs), 19 mount items, 50 nodes
+perf turn: 276µs (timers and tasks 172µs)
+── waitUntil: 19 items
+perf commit: 0 ops, 134µs (list js 2µs), 38 mount items, 54 nodes
+perf turn: 325µs (timers and tasks 180µs)
+── waitUntil: 38 items
+perf commit: 0 ops, 89µs (list js 2µs), 18 mount items, 55 nodes
+perf turn: 244µs (timers and tasks 143µs)
+── waitUntil: 18 items
+perf gc: 128µs
+perf commit: 0 ops, 87µs (list js 2µs), 18 mount items, 55 nodes
+perf turn: 254µs (timers and tasks 157µs)
+── waitUntil: 18 items
+perf commit: 0 ops, 177µs (list js 2µs), 18 mount items, 55 nodes
+perf turn: 421µs (timers and tasks 231µs)
+── waitUntil: 18 items
+perf commit: 0 ops, 122µs (list js 2µs), 38 mount items, 59 nodes
+perf turn: 305µs (timers and tasks 171µs)
+── waitUntil: 38 items
+perf commit: 0 ops, 95µs (list js 2µs), 18 mount items, 60 nodes
+── waitUntil: 18 items
+perf turn: 272µs (timers and tasks 167µs)
+perf commit: 0 ops, 86µs (list js 2µs), 18 mount items, 60 nodes
+── wait(1500): 18 items
+perf turn: 270µs (timers and tasks 171µs)
+perf commit: 0 ops, 116µs (list js 2µs), 35 mount items, 64 nodes
+perf turn: 318µs (timers and tasks 191µs)
+── wait(1500): 35 items
+perf commit: 0 ops, 141µs (list js 3µs), 18 mount items, 65 nodes
+perf turn: 834µs (timers and tasks 674µs)
+── wait(1500): 18 items
+perf commit: 0 ops, 109µs (list js 3µs), 18 mount items, 65 nodes
+perf turn: 378µs (timers and tasks 257µs)
+── wait(1500): 18 items
+perf commit: 0 ops, 95µs (list js 3µs), 18 mount items, 65 nodes
+perf turn: 313µs (timers and tasks 204µs)
+── wait(1500): 18 items
+perf commit: 0 ops, 126µs (list js 4µs), 35 mount items, 69 nodes
+perf turn: 370µs (timers and tasks 233µs)
+── wait(1500): 35 items
+perf commit: 0 ops, 102µs (list js 2µs), 18 mount items, 70 nodes
+── wait(1500): 18 items
+perf turn: 330µs (timers and tasks 215µs)
+perf commit: 0 ops, 90µs (list js 2µs), 18 mount items, 70 nodes
+perf turn: 304µs (timers and tasks 203µs)
+── wait(1500): 18 items
+perf commit: 0 ops, 91µs (list js 2µs), 18 mount items, 70 nodes
+perf turn: 317µs (timers and tasks 217µs)
+── wait(1500): 18 items
+perf commit: 12 ops, 339µs (list js 81µs), 13 mount items, 70 nodes
+perf turn: 405µs (timers and tasks 55µs)
+── wait(1500): 13 items
+perf commit: 2 ops, 36µs (list js 26µs), 0 mount items, 70 nodes
+perf event Press on view 40
+perf event js: 89µs
+perf commit: 1 ops, 50µs (list js 0µs), 11 mount items, 70 nodes
+perf turn: 55µs (timers and tasks 0µs)
+── press(id:timing-read): 11 items
+   Text { id: 52, text: "wakes 18 deltas 18 wait 23/87 apply 193/661 render 45/168 µs p50/p95 rowRenders 4", content: 535x16 @ 0,0 }
+✓ App.tsx › steps (7.7s)
+✓ 1 test: 1 passed, 0 failed (10.2s)

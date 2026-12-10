@@ -1,0 +1,8 @@
+# opencode-kit (ext/openchamber-native) reaches Rune's rune-text, which asks
+# for a feature only Rune's own parley_engine has (Rune and opencode-rune
+# patch crates.io's with it). A crate's [patch] table does not reach the
+# Cargo workspaces nsh generates (.nsh/rust, .nsh/rust-describe), but a
+# config file under this package does, for every cargo run below it. Keep the
+# rev equal to the rune rev opencode-rune pins (its Cargo.toml).
+[patch.crates-io]
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "27dc9cad7d3b3ec0ea54505e199dad75983a7374" }

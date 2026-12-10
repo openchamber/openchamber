@@ -13,13 +13,15 @@ It is not a Bun workspace and has no `package.json`, on purpose: `nsh` bundles, 
 | `src/ui/<unit>.tsx` | Ported units and the primitives the screens share (`icon`, `icon-button`, `edge`, `switch`, `select-trigger`, `search-field`). `src/ui/<unit>.states.ts` lists a unit's fixture states, shared with the React fixture |
 | `src/ui/icons/` | Remix icons as SVG files, written by `tools/icons.mjs` from packages/ui's sprite for the names in `names.json` |
 | `src/screens/` | Whole screens on static fixture content (`fixture.ts`): the chat with the sidebar, the draft screen, Settings |
+| `src/session/` | The session screen: a project's sessions and the open session's transcript, from `Data` |
 | `src/lib/` | Ported logic. `src/lib/i18n` is the language runtime and `t()`, `src/lib/i18n/intl` the number and date formatting (*Translations and formatting*) |
 | `locales/`, `src/lib/i18n/catalogs/` | The app's translations, English bundled and the other languages fetched on demand, generated from packages/ui and not committed (*Translations and formatting*) |
-| `ext/openchamber-native` | Our Rust crate (`#[native_module("openchamber-native")]`) |
+| `ext/openchamber-native` | Our Rust crate (`#[native_module("openchamber-native")]`); `src/sync` runs opencode-kit against an OpenChamber server ([DATA.md](DATA.md)) |
 | `theme/themes/<family>.theme.json` | Every OpenChamber theme as NSH tokens, light and dark, written by `theme/codegen.mjs`; `nsh.json` names `openchamber` |
 | `theme/derived.json` | Colors the React app computes in component classes and CSS rules, as the React expressions; the codegen resolves them per theme |
 | `harness/` | The test harness app: `Harness.tsx` mounts the fixture `host.params.unit` names (`harness/fixtures/<unit>.tsx`); `probe.ts` records handler calls |
 | `tests/<group>/<unit>.test.tsx` | Behavior tests, headless. `tests/helpers/open-unit.ts` opens the harness on a unit |
+| `tests/quickjs/` | `packages/ui` modules run unchanged in QuickJS, against what Bun gives |
 | `snapshots/ui/<unit>.snapshot.test.tsx` | Real-window screenshots of a fixture (run with `--target macos`); `snapshots/screens/` shoots the screens at 1440×900 |
 | `reference/` | The React side: `react/` is a Vite page that renders packages/ui's component in the same fixture (`react/fixtures/<unit>.tsx`), which the reference stand (`scripts/reference`) reads; `tokens.html` is the page the theme codegen reads tokens from |
 | `tools/layout-dump` | Rust tool: the layout tree of a mounted fixture as JSON; `--oc` writes the reference stand's tree format (`src/oc.rs`) |
@@ -28,7 +30,8 @@ It is not a Bun workspace and has no `package.json`, on purpose: `nsh` bundles, 
 | `tools/i18n` | The translation codegen and its check, the formatting tables' extractor, the differential run against React |
 | `units/<unit>/` | Each unit's evidence: `react.{light,dark}.png` and `.layout.json`, `macos.{light,dark}.png`, `nsh.{light,dark}.layout.json`; a screen's (`units/chat`, `units/settings`) has `.tree.json` trees and `compare.{light,dark}.txt` |
 | `units/screens.html` | The screens side by side with React for review, and the remaining visible differences (`units/screens.differences.json`) with crops |
-| `scripts/` | `nsh` (the pinned CLI), `setup.sh`, `worktree.sh`, `snapshot.sh`, `screens.sh`, `layout-dump.sh` |
+| `scripts/` | `nsh` (the pinned CLI), `setup.sh`, `worktree.sh`, `snapshot.sh`, `layout-dump.sh`; `data-stand.mjs` and `data-proof.sh` for live data ([DATA.md](DATA.md)) |
+| `.cargo/config.toml` | The `[patch]` opencode-kit's Rune dependencies need ([DATA.md](DATA.md)) |
 
 ## Setup and the pinned CLI
 

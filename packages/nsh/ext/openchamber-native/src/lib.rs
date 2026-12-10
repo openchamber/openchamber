@@ -3,17 +3,23 @@
 //! anything that runs per streamed character land here as the port grows;
 //! the UI stays in TSX.
 
+mod sync;
+
 use nsh_core::prelude::*;
 
 mod text_probe;
 
+pub use sync::{Data, MessageText};
 pub use text_probe::{ImeStep, KeyTiming, TextProbe};
 
 /// What the crate exports to TSX, imported from `openchamber-native`.
 #[native_module("openchamber-native")]
 fn native(registry: &mut Registry) {
-    registry.module::<Native>();
-    registry.module::<TextProbe>();
+    registry
+        .module::<Native>()
+        .module::<Data>()
+        .module::<TextProbe>()
+        .register::<MessageText>();
 }
 
 /// Facts about the native half of the app.
