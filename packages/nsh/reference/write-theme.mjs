@@ -32,10 +32,35 @@ const UNITS = {
   },
 };
 
+const COMPOSER_TOKENS = [
+  "surface-background",
+  "surface-foreground",
+  "surface-muted-foreground",
+  "interactive-hover",
+  "interactive-selection",
+  "muted",
+  "popover",
+  "popover-foreground",
+  "border",
+  "primary",
+];
+
+const composer = (scheme) => {
+  const tree = JSON.parse(readFileSync(path.join(root, "units", "composer", `react.${scheme}.tree.json`), "utf8"));
+  const tokens = Object.fromEntries(COMPOSER_TOKENS.map((name) => [name, tree.tokens[`--${name}`]]));
+  const box = tree.nodes.find((node) => node.parent === 1 && node.bounds[2] === 720);
+  const send = tree.nodes.find((node) => node.role === "button" && node.name === "Send message");
+  const disc = tree.nodes.find((node) => node.parent === send.id);
+  tokens["composer-bg"] = box.style.background;
+  tokens["send-idle"] = disc.style.background;
+  return tokens;
+};
+
 const appearance = (scheme) => {
   const first = read(Object.keys(UNITS)[0], scheme);
   const tokens = { background: first.root.background, foreground: first.root.color };
   for (const [unit, reader] of Object.entries(UNITS)) Object.assign(tokens, reader(read(unit, scheme)));
+  Object.assign(tokens, composer(scheme));
   return tokens;
 };
 

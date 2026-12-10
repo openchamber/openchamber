@@ -59,9 +59,9 @@
       "popover": "#f3f2f0ff",
       "popover-foreground": "#262521ff",
       "border": "#e6e2debf",
-      "send-idle": "#eeedebff",
+      "primary": "#b35017ff",
       "composer-bg": "#fdfcfaff",
-      "primary": "#b35017ff"
+      "send-idle": "#eeedebff"
     },
     "dark": {
       "background": "#120f0eff",
@@ -122,9 +122,9 @@
       "popover": "#1b1918ff",
       "popover-foreground": "#ebe7dcff",
       "border": "#242323bf",
-      "send-idle": "#292624ff",
+      "primary": "#da7c47ff",
       "composer-bg": "#161312ff",
-      "primary": "#da7c47ff"
+      "send-idle": "#292624ff"
     }
   }
 }
