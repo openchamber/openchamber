@@ -1,0 +1,29 @@
+import { host, View } from "nsh";
+
+import { Toaster } from "../../src/ui/sonner";
+import { TOAST_DURATION_MS, TOAST_FIXTURE, toastStates } from "../../src/ui/sonner.states";
+import { toast } from "../../src/ui/toast";
+import { probe } from "../probe";
+
+export function SonnerFixture() {
+  for (const state of toastStates) {
+    const options = {
+      id: state.id,
+      toasterId: state.position,
+      description: state.description,
+      duration: typeof host.params.duration === "number" ? host.params.duration : TOAST_DURATION_MS,
+      action: state.action ? { label: state.action, onClick: probe(`action:${state.id}`) } : undefined,
+      cancel: state.cancel ? { label: state.cancel, onClick: probe(`cancel:${state.id}`) } : undefined,
+      onDismiss: probe(`dismissed:${state.id}`),
+    };
+    if (state.kind === "default") toast(state.title, options);
+    else toast[state.kind](state.title, options);
+  }
+  return (
+    <View testID="fixture" class="self-start bg-background" style={TOAST_FIXTURE}>
+      {[...new Set(toastStates.map((state) => state.position))].map((position) => (
+        <Toaster id={position} position={position} />
+      ))}
+    </View>
+  );
+}

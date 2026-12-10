@@ -6,6 +6,7 @@ import { RowTooltipFixture } from "./row-tooltip";
 import { ScrollableOverlayFixture } from "./scrollable-overlay";
 import { SelectFixture } from "./select";
 import { SkeletonFixture } from "./skeleton";
+import { SonnerFixture } from "./sonner";
 import { SpinnerFixture } from "./spinner";
 import { StatusImageFixture } from "./status-image";
 import { SwitchFixture } from "./switch";
@@ -22,6 +23,7 @@ export const fixtures = new Map([
   ["scrollable-overlay", ScrollableOverlayFixture],
   ["select", SelectFixture],
   ["skeleton", SkeletonFixture],
+  ["sonner", SonnerFixture],
   ["spinner", SpinnerFixture],
   ["status-image", StatusImageFixture],
   ["switch", SwitchFixture],

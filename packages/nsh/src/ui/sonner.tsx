@@ -1,0 +1,254 @@
+import { Animated, Canvas, createAnimatedValue, effect, Image, Overlay, Text, token, View } from "nsh";
+import type { JSX } from "nsh";
+import { Toast, ToastStack } from "nsh/base";
+import type { ToastEntry } from "nsh/base";
+
+import { Button } from "./button";
+import { Edge } from "./edge";
+import type { ToastPosition } from "./sonner.states";
+import { Spinner } from "./spinner";
+import { dismissToast, setToasterExpanded, toasterOf } from "./toast";
+import type { ToastContent } from "./toast";
+import closeGlyph from "./toast-icons/close.svg";
+import errorIcon from "./toast-icons/error.svg";
+import infoIcon from "./toast-icons/info.svg";
+import successIcon from "./toast-icons/success.svg";
+import warningIcon from "./toast-icons/warning.svg";
+
+const MIRRORED: Record<ToastPosition, ToastPosition> = {
+  "top-left": "top-right",
+  "top-right": "top-left",
+  "bottom-left": "bottom-right",
+  "bottom-right": "bottom-left",
+  "top-center": "top-center",
+  "bottom-center": "bottom-center",
+};
+
+const ANCHOR = {
+  "top-left": "topLeft",
+  "top-center": "topCenter",
+  "top-right": "topRight",
+  "bottom-left": "bottomLeft",
+  "bottom-center": "bottomCenter",
+  "bottom-right": "bottomRight",
+} as const;
+
+const OFFSET = 24;
+const WIDTH = 356;
+
+const ICONS = {
+  success: { src: successIcon, class: "text-status-success" },
+  info: { src: infoIcon, class: "text-status-info" },
+  warning: { src: warningIcon, class: "text-status-warning" },
+  error: { src: errorIcon, class: "text-status-error" },
+};
+
+export type ToastLayout = "corner" | "banner";
+
+function Countdown(props: { content: ToastContent; paused: boolean; large: boolean }) {
+  const progress = createAnimatedValue(0);
+  let running: { stop(): void } | undefined;
+  let elapsed = 0;
+  let startedAt = 0;
+  effect(() => {
+    if (!props.content.timed) return;
+    if (props.paused) {
+      running?.stop();
+      elapsed += Date.now() - startedAt;
+      return;
+    }
+    startedAt = Date.now();
+    const animation = Animated.timing(progress, {
+      toValue: 1,
+      duration: Math.max(0, props.content.duration - elapsed),
+      easing: "linear",
+    });
+    running = animation;
+    void animation.start();
+  });
+  const end = progress.interpolate({ inputRange: [0, 1], outputRange: [(3 * Math.PI) / 2, -Math.PI / 2] });
+  const size = () => (props.large ? 24 : 20);
+  return (
+    <Canvas
+      class="absolute inset-0 opacity-55"
+      draw={(cx, canvas) => {
+        const scale = canvas.width / 24;
+        cx.clearRect(0, 0, canvas.width, canvas.height);
+        cx.lineWidth = 1.5 * scale;
+        cx.strokeStyle = String(token("muted-foreground"));
+        cx.beginPath();
+        cx.arc(canvas.width / 2, canvas.height / 2, 10.5 * scale, -Math.PI / 2, end);
+        cx.stroke();
+      }}
+      style={{ width: size(), height: size() }}
+    />
+  );
+}
+
+function CloseMark(props: { content: ToastContent; paused: boolean; large: boolean }) {
+  return (
+    <View class={`relative items-center justify-center rounded-full bg-surface-background dark:bg-surface-elevated ${props.large ? "size-6" : "size-5"}`}>
+      <Edge radius={props.large ? 12 : 10} class="border-foreground/16 dark:border-foreground/14" />
+      {props.content.timed ? <Countdown content={props.content} paused={props.paused} large={props.large} /> : null}
+      <Image src={closeGlyph} class={`tint-current ${props.large ? "size-6" : "size-5"}`} />
+    </View>
+  );
+}
+
+function ToastItem(props: {
+  entry: ToastEntry;
+  content: ToastContent;
+  layout: ToastLayout;
+  paused: boolean;
+  closeLabel: string;
+  testID?: string;
+}) {
+  const id = props.testID;
+  const content = () => props.content;
+  const banner = () => props.layout === "banner";
+  const buttons = () => Boolean(content().action || content().cancel);
+  const close = () => {
+    dismissToast(props.entry.id);
+  };
+  const icon = (): JSX.Element => {
+    const kind = content().kind;
+    if (kind === "default") return null;
+    return (
+      <View
+        testID={id ? `${id}-icon` : undefined}
+        class={`relative me-0.5 w-5 shrink-0 items-center justify-center text-muted-foreground ${banner() ? "h-9" : "h-6"}`}
+      >
+        {kind === "loading" ? <Spinner class="size-5" /> : <Image src={ICONS[kind].src} class={`size-5 tint-current ${ICONS[kind].class}`} />}
+      </View>
+    );
+  };
+  return (
+    <Toast
+      testID={id}
+      transitionStatus={props.entry.status}
+      accessibilityLabel={[content().title, content().description].filter(Boolean).join(". ")}
+      onDismissRequest={close}
+      swipeDirection="right"
+      class={`relative w-full flex-row items-start gap-2 rounded-xl bg-surface-elevated text-foreground antialiased transition duration-[400ms] ${
+        banner() ? "py-2.5 ps-3.5 pe-2" : "flex-wrap px-3.5 py-3"
+      } shadow-[0_1px_2px_-0.5px_rgba(0,0,0,0.08),0_4px_8px_-2px_rgba(0,0,0,0.08),0_12px_20px_-4px_rgba(0,0,0,0.08)] dark:shadow-[0_1px_1px_-0.5px_rgba(0,0,0,0.22),0_3px_3px_-1.5px_rgba(0,0,0,0.20),0_6px_6px_-3px_rgba(0,0,0,0.16)]`}
+      startingClass="opacity-0 translate-y-full"
+      endingClass="opacity-0"
+      swipingClass="transition-none"
+    >
+      <View class="pointer-events-none absolute top-0 h-px bg-white/80 dark:bg-white/12" style={{ left: 12, right: 12 }} />
+      <Edge radius={12} class="border-[1px] border-black/4 dark:border-white/8" />
+      <View class="pointer-events-none absolute -inset-px rounded-[13px] border border-black/10 dark:border-black/36" />
+      {icon()}
+      <View class={`min-w-0 flex-col ${banner() ? "flex-1" : buttons() && content().cancel ? "w-full" : "shrink"}`}>
+        <View testID={id ? `${id}-title` : undefined} class={banner() ? "py-2" : "py-0.5"}>
+          <Text class="self-start text-[13.5px] leading-[20px] font-medium text-foreground">{content().title}</Text>
+        </View>
+        {content().description ? (
+          <View testID={id ? `${id}-description` : undefined}>
+            <Text class="self-start text-[12.5px] leading-[18px] text-muted-foreground">{content().description}</Text>
+          </View>
+        ) : null}
+      </View>
+      {content().cancel ? (
+        <Button
+          testID={id ? `${id}-cancel` : undefined}
+          variant="secondary"
+          size="xs"
+          class={`self-center rounded-[7px] ${banner() ? "shrink-0" : "ms-auto"}`}
+          label={content().cancel?.label}
+          onPress={() => {
+            content().cancel?.onClick();
+            close();
+          }}
+        />
+      ) : null}
+      {content().action ? (
+        <Button
+          testID={id ? `${id}-action` : undefined}
+          size="xs"
+          class={`self-center rounded-[7px] ${banner() ? "shrink-0" : content().cancel ? "" : "ms-auto"}`}
+          label={content().action?.label}
+          onPress={() => {
+            content().action?.onClick();
+            close();
+          }}
+        />
+      ) : null}
+      {content().kind !== "loading" ? (
+        <View
+          testID={id ? `${id}-close` : undefined}
+          role="button"
+          accessibilityLabel={props.closeLabel}
+          onPress={close}
+          class={
+            banner()
+              ? "-me-1 size-9 shrink-0 items-center justify-center self-center rounded-full text-muted-foreground hover:text-foreground"
+              : "absolute -top-1.5 -start-1.5 z-[1] size-5 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
+          }
+        >
+          <CloseMark content={content()} paused={props.paused} large={banner()} />
+        </View>
+      ) : null}
+    </Toast>
+  );
+}
+
+export type ToasterProps = {
+  id?: string;
+  position?: ToastPosition;
+  layout?: ToastLayout;
+  rtl?: boolean;
+  offset?: number;
+  closeLabel?: string;
+  testIDs?: Record<string, string>;
+};
+
+export function Toaster(props: ToasterProps) {
+  const toaster = toasterOf(props.id);
+  const position = () => {
+    const requested = props.position ?? "bottom-right";
+    return props.rtl ? MIRRORED[requested] : requested;
+  };
+  const top = () => position().startsWith("top");
+  const align = () => (position().endsWith("left") ? "flex-start" : position().endsWith("right") ? "flex-end" : "center");
+  const offset = () => props.offset ?? OFFSET;
+  return (
+    <Overlay
+      style={{
+        pointerEvents: "box-none",
+        left: offset(),
+        right: offset(),
+        ...(top() ? { top: offset() } : { bottom: offset() }),
+        alignItems: align(),
+        direction: props.rtl ? "rtl" : "ltr",
+      }}
+    >
+      <ToastStack
+        placement={ANCHOR[position()]}
+        style={{ width: WIDTH, maxWidth: "100%" }}
+        onExpandedChange={({ expanded }) => setToasterExpanded(toaster, expanded)}
+        onCancel={() => {
+          const newest = toaster.shown().filter((entry) => entry.status !== "ending").at(-1);
+          if (newest) dismissToast(newest.id, props.id);
+        }}
+      >
+        <Each of={toaster.shown()} key={(entry: ToastEntry) => entry.id}>
+          {(entry) => {
+            const content = toaster.contents()[entry().id];
+            return content ? (
+              <ToastItem
+                entry={entry()}
+                content={content}
+                layout={props.layout ?? "corner"}
+                paused={toaster.expanded()}
+                closeLabel={props.closeLabel ?? "Close"}
+                testID={props.testIDs?.[entry().id] ?? entry().id}
+              />
+            ) : null;
+          }}
+        </Each>
+      </ToastStack>
+    </Overlay>
+  );
+}
