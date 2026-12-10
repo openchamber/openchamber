@@ -203,47 +203,6 @@
       "light": "var(--surface-background)",
       "dark": "var(--surface-elevated)"
     },
-    "date-trigger-bg": {
-      "light": "var(--surface-background)",
-      "dark": {
-        "over": [
-          "color-mix(in srgb, var(--surface-elevated-foreground) 1%, transparent)",
-          "var(--surface-elevated)"
-        ]
-      }
-    },
-    "date-trigger-bg-hover": {
-      "light": {
-        "over": [
-          "var(--interactive-hover)",
-          "var(--surface-background)"
-        ]
-      },
-      "dark": {
-        "over": [
-          "var(--interactive-hover)",
-          "var(--surface-elevated)"
-        ]
-      }
-    },
-    "date-trigger-bg-open": {
-      "light": {
-        "over": [
-          "var(--interactive-active)",
-          "var(--surface-background)"
-        ]
-      },
-      "dark": {
-        "over": [
-          "var(--interactive-active)",
-          "var(--surface-elevated)"
-        ]
-      }
-    },
-    "popover-glass": {
-      "light": "color-mix(in srgb, var(--surface-elevated) 50%, transparent)",
-      "dark": "color-mix(in srgb, var(--surface-elevated) 52%, transparent)"
-    },
     "muted-foreground-40": "color-mix(in oklab, var(--muted-foreground) 40%, transparent)",
     "time-period-bg-hover": {
       "light": {
@@ -320,6 +279,11 @@
     "tile-inset": {
       "light": "color-mix(in srgb, var(--foreground) 6%, transparent)",
       "dark": "color-mix(in srgb, var(--foreground) 4.5%, transparent)"
-    }
+    },
+    "json-key-1": "color-mix(in oklch, var(--syntax-key) 85%, var(--syntax-string))",
+    "json-key-2": "color-mix(in oklch, var(--syntax-key) 70%, var(--syntax-number))",
+    "json-key-3": "color-mix(in oklch, var(--syntax-key) 55%, var(--syntax-function))",
+    "json-key-4": "color-mix(in oklch, var(--syntax-key) 40%, var(--syntax-type))",
+    "json-key-5": "color-mix(in oklch, var(--syntax-key) 30%, var(--syntax-keyword))"
   }
 }

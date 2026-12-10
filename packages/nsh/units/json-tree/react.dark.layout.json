@@ -1,0 +1,8475 @@
+{
+  "source": "react",
+  "unit": "json-tree",
+  "scheme": "dark",
+  "scale": 2,
+  "root": {
+    "width": 784,
+    "height": 912,
+    "background": "#120f0eff",
+    "color": "#ebe7dcff"
+  },
+  "nodes": [
+    {
+      "testID": "json-sample",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 16,
+        "width": 360,
+        "height": 664
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-expand",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 24,
+        "y": 20,
+        "width": 92.734375,
+        "height": 24
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 5,
+      "padding": {
+        "left": 6,
+        "right": 6
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 16,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-collapse",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 120.734375,
+        "y": 20,
+        "width": 100,
+        "height": 24
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 5,
+      "padding": {
+        "left": 6,
+        "right": 6
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 16,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-body",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 49,
+        "width": 360,
+        "height": 631
+      },
+      "background": "#100e0dff",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#100e0dff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#100e0dff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-0",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 53,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-toggle-0",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 24,
+        "y": 55,
+        "width": 14,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-0",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 42,
+        "y": 55,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "{",
+      "textBounds": {
+        "x": 42,
+        "y": 58,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-1",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 77,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 20,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-key-1",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 54,
+        "y": 79,
+        "width": 43.359375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#c5a249ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"name\"",
+      "textBounds": {
+        "x": 54,
+        "y": 82,
+        "width": 43.359375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-colon-1",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 101.359375,
+        "y": 79,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 101.359375,
+        "y": 82,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-1",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 112.59375,
+        "y": 79,
+        "width": 93.921875,
+        "height": 20
+      },
+      "background": null,
+      "color": "#d58373ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"openchamber\"",
+      "textBounds": {
+        "x": 112.59375,
+        "y": 82,
+        "width": 93.921875,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#d58373ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#d58373ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-2",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 101,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 20,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-key-2",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 54,
+        "y": 103,
+        "width": 65.03125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#c5a249ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"version\"",
+      "textBounds": {
+        "x": 54,
+        "y": 106,
+        "width": 65.03125,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-colon-2",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 123.03125,
+        "y": 103,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 123.03125,
+        "y": 106,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-2",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 134.265625,
+        "y": 103,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#279e93ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "3",
+      "textBounds": {
+        "x": 134.265625,
+        "y": 106,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#279e93ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#279e93ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-3",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 125,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 20,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-key-3",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 54,
+        "y": 127,
+        "width": 65.03125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#c5a249ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"private\"",
+      "textBounds": {
+        "x": 54,
+        "y": 130,
+        "width": 65.03125,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-colon-3",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 123.03125,
+        "y": 127,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 123.03125,
+        "y": 130,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-3",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 134.265625,
+        "y": 127,
+        "width": 28.90625,
+        "height": 20
+      },
+      "background": null,
+      "color": "#34983aff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "true",
+      "textBounds": {
+        "x": 134.265625,
+        "y": 130,
+        "width": 28.90625,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#34983aff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#34983aff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-4",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 149,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 20,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-key-4",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 54,
+        "y": 151,
+        "width": 72.25,
+        "height": 20
+      },
+      "background": null,
+      "color": "#c5a249ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"homepage\"",
+      "textBounds": {
+        "x": 54,
+        "y": 154,
+        "width": 72.25,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-colon-4",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 130.25,
+        "y": 151,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 130.25,
+        "y": 154,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-4",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 141.484375,
+        "y": 151,
+        "width": 28.90625,
+        "height": 20
+      },
+      "background": null,
+      "color": "#7d917dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "null",
+      "textBounds": {
+        "x": 141.484375,
+        "y": 154,
+        "width": 28.90625,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#7d917dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#7d917dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-5",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 173,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 20,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-key-5",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 54,
+        "y": 175,
+        "width": 93.921875,
+        "height": 20
+      },
+      "background": null,
+      "color": "#c5a249ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"description\"",
+      "textBounds": {
+        "x": 54,
+        "y": 178,
+        "width": 93.921875,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-colon-5",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 151.921875,
+        "y": 175,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 151.921875,
+        "y": 178,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-5",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 163.15625,
+        "y": 175,
+        "width": 447.9375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#d58373ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"A desktop and web interface for OpenCode agents, sessions...\"",
+      "textBounds": {
+        "x": 163.15625,
+        "y": 178,
+        "width": 447.9375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#d58373ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#d58373ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-6",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 197,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 20,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-toggle-6",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 36,
+        "y": 199,
+        "width": 14,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-key-6",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 54,
+        "y": 199,
+        "width": 43.359375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#c5a249ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"tags\"",
+      "textBounds": {
+        "x": 54,
+        "y": 202,
+        "width": 43.359375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-colon-6",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 101.359375,
+        "y": 199,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 101.359375,
+        "y": 202,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-6",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 112.59375,
+        "y": 199,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "[",
+      "textBounds": {
+        "x": 112.59375,
+        "y": 202,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-7",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 221,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 32,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-key-7",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 66,
+        "y": 223,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#91ab59ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "0",
+      "textBounds": {
+        "x": 66,
+        "y": 226,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-colon-7",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 77.234375,
+        "y": 223,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 77.234375,
+        "y": 226,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-7",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 88.46875,
+        "y": 223,
+        "width": 28.90625,
+        "height": 20
+      },
+      "background": null,
+      "color": "#d58373ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"ui\"",
+      "textBounds": {
+        "x": 88.46875,
+        "y": 226,
+        "width": 28.90625,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#d58373ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#d58373ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-8",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 245,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 32,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-key-8",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 66,
+        "y": 247,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#91ab59ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "1",
+      "textBounds": {
+        "x": 66,
+        "y": 250,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-colon-8",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 77.234375,
+        "y": 247,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 77.234375,
+        "y": 250,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-8",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 88.46875,
+        "y": 247,
+        "width": 50.578125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#d58373ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"agent\"",
+      "textBounds": {
+        "x": 88.46875,
+        "y": 250,
+        "width": 50.578125,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#d58373ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#d58373ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-9",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 269,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 32,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-key-9",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 66,
+        "y": 271,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#91ab59ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "2",
+      "textBounds": {
+        "x": 66,
+        "y": 274,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-colon-9",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 77.234375,
+        "y": 271,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 77.234375,
+        "y": 274,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-9",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 88.46875,
+        "y": 271,
+        "width": 65.03125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#d58373ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"desktop\"",
+      "textBounds": {
+        "x": 88.46875,
+        "y": 274,
+        "width": 65.03125,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#d58373ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#d58373ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-10",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 293,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 32,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-key-10",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 66,
+        "y": 295,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#91ab59ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "3",
+      "textBounds": {
+        "x": 66,
+        "y": 298,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-colon-10",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 77.234375,
+        "y": 295,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 77.234375,
+        "y": 298,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-10",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 88.46875,
+        "y": 295,
+        "width": 36.125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#d58373ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"web\"",
+      "textBounds": {
+        "x": 88.46875,
+        "y": 298,
+        "width": 36.125,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#d58373ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#d58373ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-11",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 317,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 20,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-11",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 54,
+        "y": 319,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "]",
+      "textBounds": {
+        "x": 54,
+        "y": 322,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-12",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 341,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 20,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-toggle-12",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 36,
+        "y": 343,
+        "width": 14,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-key-12",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 54,
+        "y": 343,
+        "width": 50.578125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#c5a249ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"ports\"",
+      "textBounds": {
+        "x": 54,
+        "y": 346,
+        "width": 50.578125,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-colon-12",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 108.578125,
+        "y": 343,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 108.578125,
+        "y": 346,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-12",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 119.8125,
+        "y": 343,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "[",
+      "textBounds": {
+        "x": 119.8125,
+        "y": 346,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-13",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 365,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 32,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-key-13",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 66,
+        "y": 367,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#91ab59ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "0",
+      "textBounds": {
+        "x": 66,
+        "y": 370,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-colon-13",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 77.234375,
+        "y": 367,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 77.234375,
+        "y": 370,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-13",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 88.46875,
+        "y": 367,
+        "width": 28.90625,
+        "height": 20
+      },
+      "background": null,
+      "color": "#279e93ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "4096",
+      "textBounds": {
+        "x": 88.46875,
+        "y": 370,
+        "width": 28.90625,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#279e93ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#279e93ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-14",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 389,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 32,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-key-14",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 66,
+        "y": 391,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#91ab59ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "1",
+      "textBounds": {
+        "x": 66,
+        "y": 394,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-colon-14",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 77.234375,
+        "y": 391,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 77.234375,
+        "y": 394,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-14",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 88.46875,
+        "y": 391,
+        "width": 28.90625,
+        "height": 20
+      },
+      "background": null,
+      "color": "#279e93ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "4097",
+      "textBounds": {
+        "x": 88.46875,
+        "y": 394,
+        "width": 28.90625,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#279e93ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#279e93ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-15",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 413,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 20,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-15",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 54,
+        "y": 415,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "]",
+      "textBounds": {
+        "x": 54,
+        "y": 418,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-16",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 437,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 20,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-toggle-16",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 36,
+        "y": 439,
+        "width": 14,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-key-16",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 54,
+        "y": 439,
+        "width": 65.03125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#c5a249ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"scripts\"",
+      "textBounds": {
+        "x": 54,
+        "y": 442,
+        "width": 65.03125,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-colon-16",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 123.03125,
+        "y": 439,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 123.03125,
+        "y": 442,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-16",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 134.265625,
+        "y": 439,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "{",
+      "textBounds": {
+        "x": 134.265625,
+        "y": 442,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-17",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 461,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 32,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-key-17",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 66,
+        "y": 463,
+        "width": 36.125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#91ab59ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"dev\"",
+      "textBounds": {
+        "x": 66,
+        "y": 466,
+        "width": 36.125,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-colon-17",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 106.125,
+        "y": 463,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 106.125,
+        "y": 466,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-17",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 117.359375,
+        "y": 463,
+        "width": 43.359375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#d58373ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"vite\"",
+      "textBounds": {
+        "x": 117.359375,
+        "y": 466,
+        "width": 43.359375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#d58373ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#d58373ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-18",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 485,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 32,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-toggle-18",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 48,
+        "y": 487,
+        "width": 14,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-key-18",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 66,
+        "y": 487,
+        "width": 50.578125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#91ab59ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"build\"",
+      "textBounds": {
+        "x": 66,
+        "y": 490,
+        "width": 50.578125,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-colon-18",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 120.578125,
+        "y": 487,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 120.578125,
+        "y": 490,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-18",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 131.8125,
+        "y": 487,
+        "width": 231.1875,
+        "height": 20
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "{ \"target\": ..., \"minify\": ... }",
+      "textBounds": {
+        "x": 131.8125,
+        "y": 490,
+        "width": 231.1875,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-19",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 509,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 32,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-key-19",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 66,
+        "y": 511,
+        "width": 50.578125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#91ab59ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"empty\"",
+      "textBounds": {
+        "x": 66,
+        "y": 514,
+        "width": 50.578125,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-colon-19",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 120.578125,
+        "y": 511,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 120.578125,
+        "y": 514,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-19",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 131.8125,
+        "y": 511,
+        "width": 14.453125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "{}",
+      "textBounds": {
+        "x": 131.8125,
+        "y": 514,
+        "width": 14.453125,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-20",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 533,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 32,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-toggle-20",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 48,
+        "y": 535,
+        "width": 14,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-key-20",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 66,
+        "y": 535,
+        "width": 57.796875,
+        "height": 20
+      },
+      "background": null,
+      "color": "#91ab59ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"matrix\"",
+      "textBounds": {
+        "x": 66,
+        "y": 538,
+        "width": 57.796875,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-colon-20",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 127.796875,
+        "y": 535,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 127.796875,
+        "y": 538,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-20",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 139.03125,
+        "y": 535,
+        "width": 65.03125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "[1, 2, 3]",
+      "textBounds": {
+        "x": 139.03125,
+        "y": 538,
+        "width": 65.03125,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-21",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 557,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 32,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-toggle-21",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 48,
+        "y": 559,
+        "width": 14,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-key-21",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 66,
+        "y": 559,
+        "width": 43.359375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#91ab59ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"many\"",
+      "textBounds": {
+        "x": 66,
+        "y": 562,
+        "width": 43.359375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-colon-21",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 113.359375,
+        "y": 559,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 113.359375,
+        "y": 562,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-21",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 124.59375,
+        "y": 559,
+        "width": 65.03125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "[5 items]",
+      "textBounds": {
+        "x": 124.59375,
+        "y": 562,
+        "width": 65.03125,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-22",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 581,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 20,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-22",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 54,
+        "y": 583,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "}",
+      "textBounds": {
+        "x": 54,
+        "y": 586,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-23",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 605,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 20,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-key-23",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 54,
+        "y": 607,
+        "width": 43.359375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#c5a249ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"list\"",
+      "textBounds": {
+        "x": 54,
+        "y": 610,
+        "width": 43.359375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-colon-23",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 101.359375,
+        "y": 607,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 101.359375,
+        "y": 610,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-23",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 112.59375,
+        "y": 607,
+        "width": 14.453125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "[]",
+      "textBounds": {
+        "x": 112.59375,
+        "y": 610,
+        "width": 14.453125,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-row-24",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 629,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-sample-value-24",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 42,
+        "y": 631,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "}",
+      "textBounds": {
+        "x": 42,
+        "y": 634,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 16,
+        "width": 360,
+        "height": 432
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-expand",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 400,
+        "y": 20,
+        "width": 92.734375,
+        "height": 24
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 5,
+      "padding": {
+        "left": 6,
+        "right": 6
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 16,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-collapse",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 496.734375,
+        "y": 20,
+        "width": 100,
+        "height": 24
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 5,
+      "padding": {
+        "left": 6,
+        "right": 6
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 16,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-body",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 49,
+        "width": 360,
+        "height": 399
+      },
+      "background": "#100e0dff",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#100e0dff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#100e0dff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-row-0",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 53,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-toggle-0",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 400,
+        "y": 55,
+        "width": 14,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-value-0",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 418,
+        "y": 55,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "{",
+      "textBounds": {
+        "x": 418,
+        "y": 58,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-row-1",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 77,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 20,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-toggle-1",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 412,
+        "y": 79,
+        "width": 14,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-key-1",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 430,
+        "y": 79,
+        "width": 21.6875,
+        "height": 20
+      },
+      "background": null,
+      "color": "#c5a249ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"a\"",
+      "textBounds": {
+        "x": 430,
+        "y": 82,
+        "width": 21.6875,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-colon-1",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 455.6875,
+        "y": 79,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 455.6875,
+        "y": 82,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-value-1",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 466.921875,
+        "y": 79,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "{",
+      "textBounds": {
+        "x": 466.921875,
+        "y": 82,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-row-2",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 101,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 32,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-toggle-2",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 424,
+        "y": 103,
+        "width": 14,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-key-2",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 442,
+        "y": 103,
+        "width": 21.6875,
+        "height": 20
+      },
+      "background": null,
+      "color": "#91ab59ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"b\"",
+      "textBounds": {
+        "x": 442,
+        "y": 106,
+        "width": 21.6875,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-colon-2",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 467.6875,
+        "y": 103,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 467.6875,
+        "y": 106,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-value-2",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 478.921875,
+        "y": 103,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "{",
+      "textBounds": {
+        "x": 478.921875,
+        "y": 106,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-row-3",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 125,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 44,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-toggle-3",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 436,
+        "y": 127,
+        "width": 14,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-key-3",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 454,
+        "y": 127,
+        "width": 21.6875,
+        "height": 20
+      },
+      "background": null,
+      "color": "#a1a947ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"c\"",
+      "textBounds": {
+        "x": 454,
+        "y": 130,
+        "width": 21.6875,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#a1a947ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#a1a947ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-colon-3",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 479.6875,
+        "y": 127,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 479.6875,
+        "y": 130,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-value-3",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 490.921875,
+        "y": 127,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "{",
+      "textBounds": {
+        "x": 490.921875,
+        "y": 130,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-row-4",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 149,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 56,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-toggle-4",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 448,
+        "y": 151,
+        "width": 14,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-key-4",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 466,
+        "y": 151,
+        "width": 21.6875,
+        "height": 20
+      },
+      "background": null,
+      "color": "#52ad8eff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"d\"",
+      "textBounds": {
+        "x": 466,
+        "y": 154,
+        "width": 21.6875,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#52ad8eff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#52ad8eff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-colon-4",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 491.6875,
+        "y": 151,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 491.6875,
+        "y": 154,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-value-4",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 502.921875,
+        "y": 151,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "{",
+      "textBounds": {
+        "x": 502.921875,
+        "y": 154,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-row-5",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 173,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 68,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-toggle-5",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 460,
+        "y": 175,
+        "width": 14,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-key-5",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 478,
+        "y": 175,
+        "width": 21.6875,
+        "height": 20
+      },
+      "background": null,
+      "color": "#6d9d2fff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"e\"",
+      "textBounds": {
+        "x": 478,
+        "y": 178,
+        "width": 21.6875,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#6d9d2fff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#6d9d2fff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-colon-5",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 503.6875,
+        "y": 175,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 503.6875,
+        "y": 178,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-value-5",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 514.921875,
+        "y": 175,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "{",
+      "textBounds": {
+        "x": 514.921875,
+        "y": 178,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-row-6",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 197,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 80,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-toggle-6",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 472,
+        "y": 199,
+        "width": 14,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-key-6",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 490,
+        "y": 199,
+        "width": 21.6875,
+        "height": 20
+      },
+      "background": null,
+      "color": "#bda94aff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"f\"",
+      "textBounds": {
+        "x": 490,
+        "y": 202,
+        "width": 21.6875,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#bda94aff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#bda94aff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-colon-6",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 515.6875,
+        "y": 199,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 515.6875,
+        "y": 202,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-value-6",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 526.921875,
+        "y": 199,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "{",
+      "textBounds": {
+        "x": 526.921875,
+        "y": 202,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-row-7",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 221,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 92,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-key-7",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 502,
+        "y": 223,
+        "width": 21.6875,
+        "height": 20
+      },
+      "background": null,
+      "color": "#c5a249ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"g\"",
+      "textBounds": {
+        "x": 502,
+        "y": 226,
+        "width": 21.6875,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-colon-7",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 527.6875,
+        "y": 223,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 527.6875,
+        "y": 226,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-value-7",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 538.921875,
+        "y": 223,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#279e93ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "1",
+      "textBounds": {
+        "x": 538.921875,
+        "y": 226,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#279e93ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#279e93ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-row-8",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 245,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 80,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-value-8",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 490,
+        "y": 247,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "}",
+      "textBounds": {
+        "x": 490,
+        "y": 250,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-row-9",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 269,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 68,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-value-9",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 478,
+        "y": 271,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "}",
+      "textBounds": {
+        "x": 478,
+        "y": 274,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-row-10",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 293,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 56,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-value-10",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 466,
+        "y": 295,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "}",
+      "textBounds": {
+        "x": 466,
+        "y": 298,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-row-11",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 317,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 44,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-value-11",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 454,
+        "y": 319,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "}",
+      "textBounds": {
+        "x": 454,
+        "y": 322,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-row-12",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 341,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 32,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-value-12",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 442,
+        "y": 343,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "}",
+      "textBounds": {
+        "x": 442,
+        "y": 346,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-row-13",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 365,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 20,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-value-13",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 430,
+        "y": 367,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "}",
+      "textBounds": {
+        "x": 430,
+        "y": 370,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-row-14",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 389,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-deep-value-14",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 418,
+        "y": 391,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "}",
+      "textBounds": {
+        "x": 418,
+        "y": 394,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-jsonc",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 696,
+        "width": 360,
+        "height": 200
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-jsonc-expand",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 24,
+        "y": 700,
+        "width": 92.734375,
+        "height": 24
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 5,
+      "padding": {
+        "left": 6,
+        "right": 6
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 16,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-jsonc-collapse",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 120.734375,
+        "y": 700,
+        "width": 100,
+        "height": 24
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 5,
+      "padding": {
+        "left": 6,
+        "right": 6
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 16,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-jsonc-body",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 729,
+        "width": 360,
+        "height": 167
+      },
+      "background": "#100e0dff",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#100e0dff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#100e0dff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-jsonc-row-0",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 733,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-jsonc-toggle-0",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 24,
+        "y": 735,
+        "width": 14,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-jsonc-value-0",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 42,
+        "y": 735,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "{",
+      "textBounds": {
+        "x": 42,
+        "y": 738,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-jsonc-row-1",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 757,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 20,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-jsonc-key-1",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 54,
+        "y": 759,
+        "width": 65.03125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#c5a249ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"enabled\"",
+      "textBounds": {
+        "x": 54,
+        "y": 762,
+        "width": 65.03125,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-jsonc-colon-1",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 123.03125,
+        "y": 759,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 123.03125,
+        "y": 762,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-jsonc-value-1",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 134.265625,
+        "y": 759,
+        "width": 28.90625,
+        "height": 20
+      },
+      "background": null,
+      "color": "#34983aff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "true",
+      "textBounds": {
+        "x": 134.265625,
+        "y": 762,
+        "width": 28.90625,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#34983aff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#34983aff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-jsonc-row-2",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 781,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 20,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-jsonc-toggle-2",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 36,
+        "y": 783,
+        "width": 14,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#ffffff0f",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-jsonc-key-2",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 54,
+        "y": 783,
+        "width": 50.578125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#c5a249ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "\"items\"",
+      "textBounds": {
+        "x": 54,
+        "y": 786,
+        "width": 50.578125,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#c5a249ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-jsonc-colon-2",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 108.578125,
+        "y": 783,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 108.578125,
+        "y": 786,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-jsonc-value-2",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 119.8125,
+        "y": 783,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "[",
+      "textBounds": {
+        "x": 119.8125,
+        "y": 786,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-jsonc-row-3",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 805,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 32,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-jsonc-key-3",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 66,
+        "y": 807,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#91ab59ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "0",
+      "textBounds": {
+        "x": 66,
+        "y": 810,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 600,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#91ab59ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-jsonc-colon-3",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 77.234375,
+        "y": 807,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": ":",
+      "textBounds": {
+        "x": 77.234375,
+        "y": 810,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-jsonc-value-3",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 88.46875,
+        "y": 807,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#279e93ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "1",
+      "textBounds": {
+        "x": 88.46875,
+        "y": 810,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#279e93ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#279e93ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-jsonc-row-4",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 829,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 20,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-jsonc-value-4",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 54,
+        "y": 831,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "]",
+      "textBounds": {
+        "x": 54,
+        "y": 834,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-jsonc-row-5",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 853,
+        "width": 354,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-jsonc-value-5",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 42,
+        "y": 855,
+        "width": 7.234375,
+        "height": 20
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "}",
+      "textBounds": {
+        "x": 42,
+        "y": 858,
+        "width": 7.234375,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-empty",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 696,
+        "width": 360,
+        "height": 78
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-empty-card",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 392,
+        "y": 696,
+        "width": 360,
+        "height": 78
+      },
+      "background": "#100e0dff",
+      "color": "#ebe7dcff",
+      "border": {
+        "width": 1,
+        "color": "#242323bf"
+      },
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 16,
+        "right": 16
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#100e0dff",
+          "color": "#ebe7dcff",
+          "border": {
+            "width": 1,
+            "color": "#242323bf"
+          },
+          "opacity": 1
+        },
+        "active": {
+          "background": "#100e0dff",
+          "color": "#ebe7dcff",
+          "border": {
+            "width": 1,
+            "color": "#242323bf"
+          },
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-empty-title",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 409,
+        "y": 713,
+        "width": 326,
+        "height": 24
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Invalid JSON",
+      "textBounds": {
+        "x": 409,
+        "y": 716,
+        "width": 94.328125,
+        "height": 18
+      },
+      "font": {
+        "size": 16,
+        "weight": 500,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "json-empty-message",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 409,
+        "y": 741,
+        "width": 326,
+        "height": 16
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Empty JSON content",
+      "textBounds": {
+        "x": 409,
+        "y": 742,
+        "width": 130.046875,
+        "height": 14
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 16,
+        "family": "ui-monospace, SFMono-Regular, Menlo, \"Cascadia Mono\", \"Segoe UI Mono\", monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    }
+  ]
+}

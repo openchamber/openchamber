@@ -243,10 +243,6 @@
       "status-warning-10": "#a74e311a",
       "oc-panel-card": "#ebeef3ff",
       "select-trigger": "#eef1f5ff",
-      "date-trigger-bg": "#eef1f5ff",
-      "date-trigger-bg-hover": "#e5e8ebff",
-      "date-trigger-bg-open": "#dbdee2ff",
-      "popover-glass": "#e5e7ed80",
       "muted-foreground-40": "#555c6666",
       "time-period-bg-hover": "#00000014",
       "composer-placeholder": "#575c6799",
@@ -259,7 +255,12 @@
       "dropdown-popup-bg": "#e5e7ed80",
       "dropdown-item-destructive-hover": "#9d1d3b1a",
       "error-summary-hover": "#00000008",
-      "tile-inset": "#2222330f"
+      "tile-inset": "#2222330f",
+      "json-key-1": "#256784ff",
+      "json-key-2": "#545f8dff",
+      "json-key-3": "#466d96ff",
+      "json-key-4": "#813d6fff",
+      "json-key-5": "#5176a0ff"
     },
     "dark": {
       "accent": "#252a35ff",
@@ -504,10 +505,6 @@
       "status-warning-10": "#ce896c1a",
       "oc-panel-card": "#1c212cff",
       "select-trigger": "#262c37ff",
-      "date-trigger-bg": "#292e39ff",
-      "date-trigger-bg-hover": "#313741ff",
-      "date-trigger-bg-open": "#353b45ff",
-      "popover-glass": "#262c3885",
       "muted-foreground-40": "#9496a066",
       "time-period-bg-hover": "#ffffff0d",
       "composer-placeholder": "#93989e99",
@@ -520,7 +517,12 @@
       "dropdown-popup-bg": "#262c3885",
       "dropdown-item-destructive-hover": "#cd7d8733",
       "error-summary-hover": "#ffffff0a",
-      "tile-inset": "#ffffff0b"
+      "tile-inset": "#ffffff0b",
+      "json-key-1": "#b4e7ffff",
+      "json-key-2": "#bfc8edff",
+      "json-key-3": "#aad3ebff",
+      "json-key-4": "#f7d3eaff",
+      "json-key-5": "#96b4d3ff"
     }
   }
 }

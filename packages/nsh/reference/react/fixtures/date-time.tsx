@@ -32,7 +32,9 @@ function freezeToday() {
 }
 
 function tagTrigger(root: HTMLElement | null, id: string) {
-  root?.querySelector("button")?.setAttribute("data-testid", id);
+  const trigger = root?.querySelector("button");
+  trigger?.setAttribute("data-testid", id);
+  trigger?.querySelector("span > span")?.setAttribute("data-testid", `${id}-label`);
 }
 
 function StatefulDatePicker(props: { state: DatePickerState }) {
@@ -68,7 +70,10 @@ function TimePillRow(props: { id: string; value: string; use24Hour: boolean }) {
     const inputs = pill?.querySelectorAll("input");
     inputs?.[0]?.setAttribute("data-testid", `${props.id}-hour`);
     inputs?.[1]?.setAttribute("data-testid", `${props.id}-minute`);
-    pill?.querySelector("button")?.setAttribute("data-testid", `${props.id}-period`);
+    pill?.querySelector(":scope > span")?.setAttribute("data-testid", `${props.id}-colon`);
+    const period = pill?.querySelector("button");
+    period?.setAttribute("data-testid", `${props.id}-period`);
+    period?.querySelector('[data-slot="select-value"]')?.setAttribute("data-testid", `${props.id}-period-value`);
   }, [props.id]);
   return (
     <div ref={box} style={{ display: "flex" }}>
@@ -142,7 +147,7 @@ export function DateTimeOpenFixture() {
         return;
       }
       tagPopup(root, popup, openDatePickerState.id);
-      trigger.setAttribute("data-testid", openDatePickerState.id);
+      tagTrigger(root, openDatePickerState.id);
     };
     frame = requestAnimationFrame(settle);
     return () => cancelAnimationFrame(frame);
