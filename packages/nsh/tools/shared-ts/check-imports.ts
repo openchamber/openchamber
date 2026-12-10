@@ -22,11 +22,28 @@ const HotAllowanceSchema = z.object({
   proof: z.string().min(1),
 });
 
-const HotAllowancesFile = z.object({ allowances: z.array(HotAllowanceSchema) });
+const StoreAllowanceSchema = z.object({
+  via: z.string().min(1),
+  hot: z.string().min(1),
+  chain: z.array(z.string().min(1)).min(2),
+  reason: z.string().min(1),
+  proof: z.string().min(1),
+});
+
+const HotAllowancesFile = z.object({ allowances: z.array(z.union([HotAllowanceSchema, StoreAllowanceSchema])) });
 
 export type HotAllowance = z.infer<typeof HotAllowanceSchema>;
+export type StoreAllowance = z.infer<typeof StoreAllowanceSchema>;
+export type Allowance = HotAllowance | StoreAllowance;
 
-export const parseHotAllowances = (json: string): HotAllowance[] => HotAllowancesFile.parse(JSON.parse(json)).allowances;
+export const parseHotAllowances = (json: string): Allowance[] => HotAllowancesFile.parse(JSON.parse(json)).allowances;
+
+const NshConfig = z.object({ resolve: z.object({ alias: z.record(z.string(), z.string()) }).optional() });
+
+export const hostAliasesOf = (nshJson: string): Set<string> =>
+  new Set(Object.entries(NshConfig.parse(JSON.parse(nshJson)).resolve?.alias ?? {})
+    .filter(([from, to]) => from.startsWith("@/") && to.startsWith("./src/"))
+    .map(([from]) => from));
 
 export const PROOF_CALL = "assertHotModulesIdle";
 const SKIP = new Set(["tools", "reference", "node_modules", ".nsh", "units", "bench"]);
@@ -132,10 +149,11 @@ export interface CheckInput {
   packageDir: string;
   uiSource: string;
   registry: Registry;
-  allowances: readonly HotAllowance[];
+  allowances: readonly Allowance[];
+  hostAliases?: ReadonlySet<string>;
 }
 
-export function checkImports({ packageDir, uiSource, registry, allowances }: CheckInput): string[] {
+export function checkImports({ packageDir, uiSource, registry, allowances, hostAliases = new Set() }: CheckInput): string[] {
   const keyOf = (module: string) => path.relative(uiSource, module).split(path.sep).join("/");
   const inUi = (file: string) => file.startsWith(uiSource + path.sep);
 
@@ -145,7 +163,7 @@ export function checkImports({ packageDir, uiSource, registry, allowances }: Che
     if (known) return known;
     const next: string[] = [];
     for (const { specifier, typeOnly } of importsOf(readFileSync(module, "utf8"))) {
-      if (typeOnly) continue;
+      if (typeOnly || hostAliases.has(specifier)) continue;
       const base = specifier.startsWith("@/")
         ? path.join(uiSource, specifier.slice(2))
         : specifier.startsWith(".") ? path.resolve(path.dirname(module), specifier) : null;
@@ -156,11 +174,11 @@ export function checkImports({ packageDir, uiSource, registry, allowances }: Che
     return next;
   };
 
-  const hotChains = (roots: readonly string[]): Map<string, string[]> => {
+  const hotChains = (roots: readonly string[], barriers: ReadonlySet<string> = new Set()): Map<string, string[]> => {
     const parent = new Map<string, string | null>();
     const queue: string[] = [];
     for (const root of roots) {
-      if (parent.has(root)) continue;
+      if (parent.has(root) || barriers.has(root)) continue;
       parent.set(root, null);
       queue.push(root);
     }
@@ -174,7 +192,7 @@ export function checkImports({ packageDir, uiSource, registry, allowances }: Che
         found.set(key, chain);
       }
       for (const next of uiImports(module)) {
-        if (parent.has(next)) continue;
+        if (parent.has(next) || barriers.has(next)) continue;
         parent.set(next, module);
         queue.push(next);
       }
@@ -184,6 +202,12 @@ export function checkImports({ packageDir, uiSource, registry, allowances }: Che
 
   const shipped = (where: string) => where === "App.tsx" || where.startsWith("src/");
   const problems: string[] = [];
+  const fileAllowances = allowances.flatMap((allowance) => ("from" in allowance ? [allowance] : []));
+  const storeAllowances = allowances.flatMap((allowance) => ("via" in allowance ? [allowance] : []));
+  const barriers = new Set(storeAllowances.flatMap(({ via }) => {
+    const module = resolveFile(path.join(uiSource, via));
+    return module ? [module] : [];
+  }));
   const reached = new Map<string, Map<string, string[]>>();
   const directImports = new Map<string, string[]>();
 
@@ -204,7 +228,7 @@ export function checkImports({ packageDir, uiSource, registry, allowances }: Che
         const resolved = path.resolve(path.dirname(file), specifier);
         if (inUi(resolved)) target = resolved;
       }
-      if (!target) continue;
+      if (!target || hostAliases.has(specifier)) continue;
       const module = resolveFile(target);
       if (!module) {
         problems.push(`${where}: ${specifier} names no file in packages/ui/src`);
@@ -220,12 +244,22 @@ export function checkImports({ packageDir, uiSource, registry, allowances }: Che
     }
     directImports.set(where, roots.map(keyOf));
     if (!shipped(where) || roots.length === 0) continue;
-    const chains = hotChains(roots);
+    const chains = hotChains(roots, barriers);
     if (chains.size > 0) reached.set(where, chains);
   }
 
+  const proofProblems = (where: string, proofPath: string, names: readonly string[]) => {
+    const proof = path.join(packageDir, proofPath);
+    if (!existsSync(proof)) return [`${where}: its proof ${proofPath} does not exist`];
+    const text = readFileSync(proof, "utf8");
+    const found: string[] = [];
+    if (!text.includes(`${PROOF_CALL}(`)) found.push(`${where}: its proof ${proofPath} does not call ${PROOF_CALL}`);
+    for (const name of names) if (!text.includes(`"${name}"`)) found.push(`${where}: its proof ${proofPath} does not name "${name}"`);
+    return found;
+  };
+
   const allowed = new Map<string, HotAllowance>();
-  for (const allowance of allowances) {
+  for (const allowance of fileAllowances) {
     const id = `${allowance.from} -> ${allowance.hot}`;
     if (allowed.has(id)) problems.push(`hot-allowances.json: ${id} is listed twice`);
     allowed.set(id, allowance);
@@ -234,7 +268,7 @@ export function checkImports({ packageDir, uiSource, registry, allowances }: Che
   for (const [where, chains] of reached) {
     for (const [hot, chain] of chains) {
       if (allowed.has(`${where} -> ${hot}`)) continue;
-      problems.push(`${where}: reaches ${hot} through ${chain.join(" -> ")}, which runs on a hot path in React (${registry.hot[hot]}); the app uses the Rust or NSH counterpart instead, or hot-allowances.json lists this reach with its chain, reason and a proof that calls ${PROOF_CALL}`);
+      problems.push(`${where}: reaches ${hot} through ${chain.join(" -> ")}, which runs on a hot path in React (${registry.hot[hot]}), and not through an allowed store; the app uses the Rust or NSH counterpart instead, or hot-allowances.json lists this reach with its chain, reason and a proof that calls ${PROOF_CALL}`);
     }
   }
 
@@ -253,14 +287,39 @@ export function checkImports({ packageDir, uiSource, registry, allowances }: Che
       const next = resolveFile(path.join(uiSource, chain[at + 1]));
       if (!module || !next || !uiImports(module).includes(next)) problems.push(`${where}: ${chain[at]} does not import ${chain[at + 1]}`);
     }
-    const proof = path.join(packageDir, allowance.proof);
-    if (!existsSync(proof)) {
-      problems.push(`${where}: its proof ${allowance.proof} does not exist`);
+    problems.push(...proofProblems(where, allowance.proof, [allowance.hot]));
+  }
+
+  const storeEntries = new Map<string, StoreAllowance>();
+  for (const entry of storeAllowances) {
+    const id = `${entry.via} -> ${entry.hot}`;
+    const where = `hot-allowances.json: via ${id}`;
+    if (storeEntries.has(id)) problems.push(`${where} is listed twice`);
+    storeEntries.set(id, entry);
+    if (!(entry.via in registry.modules) && !(entry.via in registry.known)) problems.push(`${where}: ${entry.via} is not an admitted module in shared-modules.json`);
+    if (!(entry.hot in registry.hot)) problems.push(`${where}: ${entry.hot} is not a hot module in shared-modules.json`);
+    const chain = entry.chain;
+    if (chain[0] !== entry.via || chain.at(-1) !== entry.hot) problems.push(`${where}: the chain must run from ${entry.via} to ${entry.hot}`);
+    for (let at = 0; at + 1 < chain.length; at += 1) {
+      const module = resolveFile(path.join(uiSource, chain[at]));
+      const next = resolveFile(path.join(uiSource, chain[at + 1]));
+      if (!module || !next || !uiImports(module).includes(next)) problems.push(`${where}: ${chain[at]} does not import ${chain[at + 1]}`);
+    }
+    problems.push(...proofProblems(where, entry.proof, [entry.via, entry.hot]));
+  }
+  for (const via of new Set(storeAllowances.map((entry) => entry.via))) {
+    const module = resolveFile(path.join(uiSource, via));
+    if (!module) {
+      problems.push(`hot-allowances.json: via ${via} names no file in packages/ui/src`);
       continue;
     }
-    const proofText = readFileSync(proof, "utf8");
-    if (!proofText.includes(`${PROOF_CALL}(`)) problems.push(`${where}: its proof ${allowance.proof} does not call ${PROOF_CALL}`);
-    if (!proofText.includes(`"${allowance.hot}"`)) problems.push(`${where}: its proof ${allowance.proof} does not name "${allowance.hot}"`);
+    const reach = hotChains([module]);
+    for (const [hot, chain] of reach) {
+      if (!storeEntries.has(`${via} -> ${hot}`)) problems.push(`hot-allowances.json: via ${via} also reaches ${hot} through ${chain.join(" -> ")}; list it with its own via entry`);
+    }
+    for (const entry of storeAllowances) {
+      if (entry.via === via && !reach.has(entry.hot)) problems.push(`hot-allowances.json: via ${via} -> ${entry.hot}: ${via} no longer reaches ${entry.hot}; remove the entry`);
+    }
   }
 
   return problems;
@@ -276,6 +335,7 @@ if (import.meta.main) {
     uiSource: path.resolve(packageDir, "../ui/src"),
     registry,
     allowances: existsSync(allowancesPath) ? parseHotAllowances(readFileSync(allowancesPath, "utf8")) : [],
+    hostAliases: hostAliasesOf(readFileSync(path.join(packageDir, "nsh.json"), "utf8")),
   });
   if (problems.length > 0) {
     console.error(problems.join("\n"));
