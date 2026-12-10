@@ -602,6 +602,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 12
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -822,6 +829,18 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 4
+        },
+        {
+          "family": "DejaVu Sans",
+          "postScriptName": "DejaVuSans",
+          "glyphs": 16
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -956,6 +975,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 14
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -1133,6 +1159,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 16
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -1167,17 +1200,12 @@
         "left": 0,
         "right": 0
       },
-      "text": "Updated 2 files.",
-      "textBounds": {
-        "x": 32,
-        "y": 302,
-        "width": 91.578125,
-        "height": 17
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
-        "size": 12.5,
+        "size": 16,
         "weight": 400,
-        "lineHeight": 18,
+        "lineHeight": 24,
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
@@ -1272,6 +1300,13 @@
         "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 12
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
