@@ -39,13 +39,19 @@ const entries = new Map<string, string>();
 
 const report = (reason: Error) => console.error("Failed to persist storage value", reason);
 
-export const localStorage: SyncStorage = memoryStorage(entries, {
-  set: (key, value) => void NativeStorage.setItem(key, value).catch(report),
-  remove: (key) => void NativeStorage.removeItem(key).catch(report),
-  clear: () => void NativeStorage.clear().catch(report),
-});
-
 let state: MirrorState = { durable: true };
+
+export const localStorage: SyncStorage = memoryStorage(entries, {
+  set: (key, value) => {
+    if (state.durable) void NativeStorage.setItem(key, value).catch(report);
+  },
+  remove: (key) => {
+    if (state.durable) void NativeStorage.removeItem(key).catch(report);
+  },
+  clear: () => {
+    if (state.durable) void NativeStorage.clear().catch(report);
+  },
+});
 
 export const localStorageState = (): MirrorState => state;
 

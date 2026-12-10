@@ -1,7 +1,7 @@
 import "../../src/host/install";
 
 import { Storage, Text, View, mount, signal } from "nsh";
-import type { SessionRow, SessionsByDirectory } from "openchamber-native";
+import type { SessionRow, Sessions, SessionsByDirectory } from "openchamber-native";
 
 import { useAgentStatusLabel } from "@/hooks/useAgentStatusLabel";
 import { useI18n } from "@/lib/i18n";
@@ -46,6 +46,7 @@ const row = (id: string, title: string, busy = false): SessionRow => ({
 
 const sessions = signal<SessionsByDirectory>({ entries: [{ directory: DIRECTORY, items: [row("s1", "First"), row("s2", "Second")], cursor: null }] });
 const directory = signal(DIRECTORY);
+const live = signal<Sessions>({ items: [], loaded: true });
 const settingsRevision = signal(0);
 let projectCount = 1;
 
@@ -78,7 +79,7 @@ const loads = signal<string[]>([]);
 
 bridgeI18n();
 bridgeRuntimeAPIs();
-bridgeSync({ sessions, directory, load: async (target) => void loads.update((list) => [...list, target]) });
+const runtime = bridgeSync({ sessions, live, directory, load: async (target) => void loads.update((list) => [...list, target]) });
 bridgeSettings(settingsRevision);
 
 function Button(props: { id: string; onPress: () => void }) {
@@ -114,6 +115,7 @@ function Hosts() {
     ran("sync-session");
     return useSession("s2", DIRECTORY)?.title ?? "none";
   });
+  const tokens = useHook(() => String(useSession("s2", DIRECTORY)?.tokens.input ?? "none"));
   const zones = useHook(() => {
     ran("projects");
     return useZoneProjectNames();
@@ -136,6 +138,7 @@ function Hosts() {
       <Show id="count" read={() => String(count())} />
       <Show id="busy" read={busy} />
       <Show id="second" read={second} />
+      <Show id="tokens" read={tokens} />
       <Show id="zones" read={() => String(zones())} />
     </View>
   );
@@ -150,6 +153,9 @@ mount(() => (
     <Button id="busy-s1" onPress={() => replace([row("s1", "First", true), row("s2", "Second")])} />
     <Button id="rename-s2" onPress={() => replace([row("s1", "First"), row("s2", "Renamed")])} />
     <Button id="add-s3" onPress={() => replace([row("s1", "First"), row("s2", "Second"), row("s3", "Third")])} />
+    <Button id="live-busy-s1" onPress={() => live.set({ items: [{ id: "s1", title: "First", updated: 1_700_000_000_000, busy: true, parentId: null, projectId: "project-app", directory: DIRECTORY, created: 1_699_000_000_000, idle: null, viewed: null, archived: null, agent: "build", cost: 0 }], loaded: true })} />
+    <Button id="enrich-s2" onPress={() => runtime.childStores.getChild(DIRECTORY)?.setState((state) => ({ session: state.session.map((session) => (session.id === "s2" ? { ...session, tokens: { ...session.tokens, input: 42 } } : session)) }))} />
+    <Button id="reversed" onPress={() => replace([row("s2", "Second"), row("s1", "First")])} />
     <Button id="same" onPress={() => replace([row("s1", "First"), row("s2", "Second")])} />
     <Button id="settings-changed" onPress={() => { projectCount = 2; settingsRevision.update((value) => value + 1); }} />
     <Text testID="loads">{() => loads().join(",")}</Text>
