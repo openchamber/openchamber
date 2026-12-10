@@ -3,6 +3,7 @@ import { cleanup, effect, signal, Text, View } from "nsh";
 import { Sidebar } from "../layout/Sidebar";
 import { sessions as listed, status, transcript as live } from "../sources/desktop-data";
 import { createLiveSessionsStore } from "../stores/live-sessions";
+import { bridgePackagesUi } from "../state/app-bridges";
 import { createTranscriptStore } from "../stores/transcript";
 import { liveSource } from "../sources/live-source";
 import { Composer } from "../ui/composer/Composer";
@@ -14,6 +15,7 @@ import { LiveChatContracts, liveChatContracts } from "./contracts/live";
 import { mentionNavigation } from "./contracts/navigation";
 
 export function LiveChatScreen() {
+  bridgePackagesUi();
   const drafts = createLiveDrafts();
   const sending = signal<ReadonlySet<string>>(new Set());
   let composer: ComposerApi | undefined;
