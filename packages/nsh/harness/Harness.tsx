@@ -9,6 +9,7 @@ import { DropdownTriggerFixture } from "./fixtures/dropdown-trigger";
 import { ErrorBoundaryDetailsFixture, ErrorBoundaryFixture } from "./fixtures/error-boundary";
 import { HelpDialogFixture } from "./fixtures/help-dialog";
 import { InputFixture } from "./fixtures/input";
+import { KeepAliveFixture } from "./fixtures/keep-alive";
 import { MatchHighlightFixture } from "./fixtures/match-highlight";
 import { MobileHeaderFixture } from "./fixtures/mobile-header";
 import { MobileOverlayPanelFixture } from "./fixtures/mobile-overlay-panel";
@@ -31,6 +32,7 @@ const fixtures = new Map([
   ["mobile-sheet-list", MobileSheetListFixture],
   ["mobile-overlay-panel", MobileOverlayPanelFixture],
   ["mobile-header", MobileHeaderFixture],
+  ["keep-alive", KeepAliveFixture],
   ["overlay-scrollbar", OverlayScrollbarFixture],
   ["overlay-scrollbar-live", OverlayScrollbarLiveFixture],
   ["date-time", DateTimeFixture],
