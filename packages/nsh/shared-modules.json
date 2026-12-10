@@ -1,7 +1,10 @@
 {
   "known": {
     "lib/updateChannel.ts": "parseCanaryVersion is pure; formatCanaryBuild formats with the global Intl, which in NSH writes some locales (uk, ar, he) in English. Imported by src/ui/update-dialog before the sweep existed",
-    "lib/i18n/messages/en.ts": "The English catalog as data, for the update dialog fixture's release notes"
+    "lib/i18n/messages/en.ts": "The English catalog as data, for the update dialog fixture's release notes",
+    "lib/i18n/react-context.ts": "packages/ui's I18nContext object, which src/state/i18n-bridge.ts provides to every hook useHook runs so useI18n sees NSH's locale",
+    "lib/i18n/runtime.ts": "LOCALES and getLocaleDirection, for the context value src/state/i18n-bridge.ts provides",
+    "lib/i18n/store.ts": "useI18nStore and formatMessage: src/state/i18n-bridge.ts writes NSH's locale and dictionary into the store and formats t() as packages/ui's provider does"
   },
   "hot": {
     "components/chat/lib/streamTextCommit.ts": "decides how much of a streaming reply to show, on every delta; in NSH ext/openchamber-native/src/transcript/stream_commit.rs ports it, checked against cases recorded from this module (tools/stream-commit), and PartText applies it in Rust",
