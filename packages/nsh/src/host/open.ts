@@ -1,6 +1,6 @@
 import { openUrl } from "nsh";
 
-import { isExternalHttpUrl, isMailtoUrl } from "@/lib/url";
+import { isExternalHttpUrl, isMailtoUrl } from "@/lib/externalUrlSafety";
 
 export function openExternal(url: string, _target?: string, _features?: string): null {
   const address = String(url).trim();

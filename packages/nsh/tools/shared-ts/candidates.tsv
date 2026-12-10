@@ -2599,3 +2599,4 @@ packages/ui/src/sync/viewed-sessions.ts	none linked
 packages/ui/src/sync/windowAttachmentDrafts.ts	none linked
 packages/ui/src/sync/worktree-topology-cache.ts	packages/ui/src/sync/worktree-topology-cache.test.ts
 packages/ui/src/sync/ws-auth-token.ts	none linked
+packages/ui/src/lib/externalUrlSafety.ts	packages/ui/src/lib/url.test.ts
