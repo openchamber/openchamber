@@ -32,13 +32,24 @@ export interface HotIdleOptions {
 
 export type ProofPass = "opened" | "full" | "trace";
 
-export interface ConnectedProof {
-  params: { server: string; project: string; permissionSession: string; permissionID: string };
-  assertions: string;
-  around: (pass: ProofPass, run: (onLine?: (line: string) => void) => Promise<string>) => Promise<string>;
+export interface StandParams {
+  server: string;
+  project: string;
+  permissionSession: string;
+  permissionID: string;
 }
 
-const CONNECTED_KEYS = ["server", "project", "permissionSession", "permissionID"] as const;
+export interface ConnectedProof {
+  assertions: string;
+  around: (pass: ProofPass, run: (params: StandParams, onLine?: (line: string) => void) => Promise<string>) => Promise<string>;
+}
+
+const StandParamsSchema = z.object({
+  server: z.string().min(1),
+  project: z.string().min(1),
+  permissionSession: z.string().min(1),
+  permissionID: z.string().min(1),
+}).strict();
 
 export interface HotModuleRun {
   module: string;
@@ -193,21 +204,6 @@ function launch(args: readonly string[], env: Record<string, string>, onLine?: (
 }
 
 async function runReplay(entry: string, settings: ReplaySettings, mode: "opened" | "full", flag: "--coverage" | "--trace", connected?: ConnectedProof) {
-  const specifier = path.relative(path.dirname(testFile), path.join(appDir, entry)).split(path.sep).join("/");
-  const assertions = connected ? path.relative(path.dirname(testFile), path.join(appDir, connected.assertions)).split(path.sep).join("/").replace(/\.tsx?$/, "") : "";
-  const steps = readFileSync(path.join(import.meta.dir, "replay.steps.tsx"), "utf8")
-    .replace("__CONNECTED_IMPORT__", () => connected ? `import { assertConnectedTransitions, waitForConnectedSeeds } from "${assertions}";` : "")
-    .replace("__ENTRY__", () => specifier)
-    .replace("__FIXTURES__", () => settings.fixtures)
-    .replace("__MODE__", () => mode)
-    .replace("__SCROLLS__", () => String(settings.scrolls))
-    .replace("__STEP__", () => String(settings.step))
-    .replace("__PARAMS__", () => JSON.stringify(connected?.params ?? {}).replaceAll("\\", "\\\\").replaceAll("'", "\\'"))
-    .replace("__WAIT_SEEDS__", () => connected ? "await waitForConnectedSeeds(app);" : "")
-    .replace("__ASSERT_TRANSITIONS__", () => connected ? "await assertConnectedTransitions(app);" : "");
-  mkdirSync(path.dirname(testFile), { recursive: true });
-  writeFileSync(testFile, steps);
-  rmSync(lcovPath, { force: true });
   const env = {
     ...keptEnv(),
     NSH_HOME: path.join(nshHome, "home"),
@@ -215,13 +211,36 @@ async function runReplay(entry: string, settings: ReplaySettings, mode: "opened"
     CARGO_TARGET_DIR: path.join(appDir, ".nsh/target"),
   };
   const args = ["test", flag, testFile];
-  try {
-    if (!connected) return await launch(args, env);
-    const pass: ProofPass = flag === "--trace" ? "trace" : mode;
-    return await connected.around(pass, (onLine) => launch(args, env, onLine));
-  } finally {
-    rmSync(testFile, { force: true });
-  }
+  const launchWith = (params: StandParams | null, onLine?: (line: string) => void) => {
+    const specifier = path.relative(path.dirname(testFile), path.join(appDir, entry)).split(path.sep).join("/");
+    const assertions = connected ? path.relative(path.dirname(testFile), path.join(appDir, connected.assertions)).split(path.sep).join("/").replace(/\.tsx?$/, "") : "";
+    const steps = readFileSync(path.join(import.meta.dir, "replay.steps.tsx"), "utf8")
+      .replace("__CONNECTED_IMPORT__", () => connected ? `import { assertConnectedTransitions, waitForConnectedSeeds } from "${assertions}";` : "")
+      .replace("__ENTRY__", () => specifier)
+      .replace("__FIXTURES__", () => settings.fixtures)
+      .replace("__MODE__", () => mode)
+      .replace("__SCROLLS__", () => String(settings.scrolls))
+      .replace("__STEP__", () => String(settings.step))
+      .replace("__PARAMS__", () => JSON.stringify(params ?? {}).replaceAll("\\", "\\\\").replaceAll("'", "\\'"))
+      .replace("__WAIT_SEEDS__", () => connected ? "await waitForConnectedSeeds(app);" : "")
+      .replace("__ASSERT_TRANSITIONS__", () => connected ? "await assertConnectedTransitions(app);" : "");
+    mkdirSync(path.dirname(testFile), { recursive: true });
+    writeFileSync(testFile, steps);
+    rmSync(lcovPath, { force: true });
+    return launch(args, env, onLine).finally(() => rmSync(testFile, { force: true }));
+  };
+  if (!connected) return launchWith(null);
+  const pass: ProofPass = flag === "--trace" ? "trace" : mode;
+  let runs = 0;
+  const output = await connected.around(pass, (params, onLine) => {
+    runs += 1;
+    if (runs > 1) return Promise.reject(new Error(`the ${pass} pass ran the replay twice; each pass runs once on its own seed`));
+    const parsed = StandParamsSchema.safeParse(params);
+    if (!parsed.success) return Promise.reject(new Error(`the ${pass} pass got stand parameters that are not { server, project, permissionSession, permissionID }: ${parsed.error.message}`));
+    return launchWith(parsed.data, onLine);
+  });
+  if (runs !== 1) throw new Error(`the ${pass} pass ran the replay ${runs} times; each pass runs once on its own seed`);
+  return output;
 }
 
 export async function assertHotModulesIdle(options: HotIdleOptions): Promise<HotIdleReport> {
@@ -232,8 +251,6 @@ export async function assertHotModulesIdle(options: HotIdleOptions): Promise<Hot
   };
   const connected = options.connected;
   if (connected) {
-    const missing = CONNECTED_KEYS.filter((key) => !connected.params[key]);
-    if (missing.length > 0) throw new Error(`a connected proof needs every stand parameter; missing ${missing.join(", ")}`);
     if (!existsSync(path.join(packageDir, connected.assertions))) throw new Error(`the connected assertions ${connected.assertions} do not exist`);
   }
   const maxStreamJsMs = options.maxStreamJsMs ?? 75;
