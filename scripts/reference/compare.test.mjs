@@ -86,3 +86,39 @@ test("the unit dumps of packages/nsh compare as they are", () => {
   assert.deepEqual(compareTrees(react, nsh(16)).hints, [])
   assert.deepEqual(compareTrees(react, nsh(19)).hints.map(({ label, hint }) => `${label}: ${hint}`), ["#default-default: x +3 px"])
 })
+
+test("a repeated text pairs with the one under the same test id, whatever order the trees made them in", () => {
+  const react = {
+    source: "react", root: { width: 300, height: 100 },
+    nodes: ["a", "b"].map((id, index) => ({ testID: `${id}-row`, effectiveOpacity: 1, kind: "view", bounds: { x: index * 150, y: 0, width: 100, height: 20 }, radius: 0, text: "Line 1", textBounds: { x: index * 150 + 8, y: 2, width: 40, height: 16 }, font: { size: 12.5, weight: 400, lineHeight: 18 } })),
+  }
+  const row = (id, x, at) => [
+    { id: at, parent: 1, kind: "View", testID: `${id}-row`, bounds: { x, y: 0, width: 100, height: 20 }, effectiveOpacity: 1, radius: 0 },
+    { id: at + 1, parent: at, kind: "Text", bounds: { x: x + 8, y: 1, width: 92, height: 18 }, textBounds: { x: x + 8, y: 1, width: 40, height: 18 }, effectiveOpacity: 1, radius: 0, text: { text: "Line 1", fontSize: 12.5, fontWeight: 400, lineHeight: 18 } },
+  ]
+  const nsh = { source: "nsh", nodes: [{ id: 1, parent: null, kind: "View", testID: "fixture", bounds: { x: 0, y: 0, width: 300, height: 100 } }, ...row("b", 150, 20), ...row("a", 0, 10)] }
+  assert.deepEqual(compareTrees(react, nsh).hints, [])
+})
+
+test("a dump that measures the glyphs compares their extent, not the text view's box", () => {
+  const react = { source: "react", root: { width: 400, height: 40 }, nodes: [{ testID: "label", effectiveOpacity: 1, kind: "view", bounds: { x: 0, y: 0, width: 400, height: 18 }, radius: 0, text: "Model unavailable", textBounds: { x: 22, y: 0, width: 107, height: 17 }, font: { size: 12.5, weight: 400, lineHeight: 18 } }] }
+  const nsh = (textBounds) => ({ source: "nsh", nodes: [
+    { id: 1, parent: null, kind: "View", testID: "fixture", bounds: { x: 0, y: 0, width: 400, height: 40 } },
+    { id: 2, parent: 1, kind: "View", testID: "label", bounds: { x: 0, y: 0, width: 400, height: 18 }, effectiveOpacity: 1, radius: 0 },
+    { id: 3, parent: 2, kind: "Text", bounds: { x: 22, y: 0, width: 378, height: 18 }, textBounds, effectiveOpacity: 1, radius: 0, text: { text: "Model unavailable", fontSize: 12.5, fontWeight: 400, lineHeight: 18 } },
+  ] })
+  assert.deepEqual(compareTrees(react, nsh({ x: 22, y: 0, width: 107.4, height: 18 })).hints, [])
+  assert.equal(compareTrees(react, nsh()).hints[0].hint, "w +271 px")
+})
+
+test("a translucent color compares as the reference's canvas stores it", async () => {
+  const { asCanvasStores } = await import("./compare.mjs")
+  // NSH's bg-muted/30 against Chromium's read of the same color, light and dark.
+  assert.equal(asCanvasStores("#f7f6f44d"), "#f8f5f54d")
+  assert.equal(asCanvasStores("#0e0c0b4d"), "#0d0d0a4d")
+  assert.equal(asCanvasStores("#f8f5f54d"), "#f8f5f54d")
+  assert.equal(asCanvasStores("#F7F6F4"), "#f7f6f4ff")
+  const tree = (background) => ({ format: "oc-layout/1", nodes: [{ id: 0, parent: null, bounds: [0, 0, 10, 10] }, { id: 1, parent: 0, testID: "frame", bounds: [0, 0, 10, 10], style: { background } }] })
+  assert.deepEqual(compareTrees(tree("#f8f5f54d"), tree("#f7f6f44d")).hints, [])
+  assert.equal(compareTrees(tree("#f8f5f54d"), tree("#f7f6f44e")).hints[0].hint, "background #f7f6f44e instead of #f8f5f54d")
+})

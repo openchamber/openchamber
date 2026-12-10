@@ -108,7 +108,7 @@ text "Build" [ModelControls ModelControls.tsx]: color #8a8a8aff not from token -
 
 `--skip <test-id regex>` omits nodes with matching test IDs on both sides. Use it for known native parts that cannot be tagged, and check their behavior separately.
 
-A label names the nearest owner outside the shared primitives (`components/ui`), the component a writer ports, and the primitive it went through. Both files may be this tool's trees or packages/nsh's unit dumps as they are: the React one (`units/<unit>/react.*.layout.json`) and the NSH one (`tools/layout-dump`); the comparer converts them (`normalizeTree`). The NSH dump has no borders or padding, so those are not compared against it. Nodes are matched in tree order by `testID`, else by role and name (controls), and separately by text (texts), so a button and the label inside it are each compared once. Positions are taken from each tree's root, or from the crop's box for a crop, so a component rendered alone on the NSH side compares with its crop; `--absolute` compares window positions. `--json` prints the hints with their kind and position.
+A label names the nearest owner outside the shared primitives (`components/ui`), the component a writer ports, and the primitive it went through. Both files may be this tool's trees or packages/nsh's unit dumps as they are: the React one (`units/<unit>/react.*.layout.json`) and the NSH one (`tools/layout-dump`); the comparer converts them (`normalizeTree`). The NSH dump has no borders or padding, so those are not compared against it. Nodes are matched in tree order by `testID`, else by role and name (controls), and separately by text (texts), so a button and the label inside it are each compared once. A text pairs first with the same text under the same nearest `testID` (in the unit dumps, the element that holds it), then by content alone in tree order: two trees create a repeated text ("Line 1" in every section of a matrix) in different orders, and only its place says which copy is which. Positions are taken from each tree's root, or from the crop's box for a crop, so a component rendered alone on the NSH side compares with its crop; `--absolute` compares window positions. `--json` prints the hints with their kind and position.
 
 | What | Allowed difference |
 |---|---|
@@ -119,7 +119,7 @@ A label names the nearest owner outside the shared primitives (`components/ui`),
 | Font size, weight, family | none |
 | Line height | 0.5 px |
 | Letter spacing | 0.05 px |
-| Colors | none: equal value, or the same token when the NSH side names one |
+| Colors | none: equal value as a canvas stores it (*Why translucent colors compare as a canvas stores them*), or the same token when the NSH side names one |
 | Corner radius | 0.5 px; padding 1 px |
 
 ## Namespaces
@@ -161,6 +161,14 @@ React 19 has no `_debugSource`; the creation stack of an element names the modul
 ### Why text width has a tolerance
 
 Chrome on macOS shapes with HarfBuzz on CoreText's glyph advances; NSH lays out with CoreText. Over 133 single-line texts of the system font from four reads, CoreText's line width (`CTLineGetTypographicBounds`) differed from Chrome's by a median of 0.01 px (0.02 %), 0.19 px at the 90th percentile, and at most 1.44 px (3.4 %, the word "Default" at 12.5 px weight 500; "/ Default" 2.9 %). Texts with styled runs, OpenType features or partial text were left out of that count, as the comparer compares those differently. So the width of a text may be off by the larger of 1 px and 3.5 %; sizes, weights, families and features are compared exactly, which is where a wrong font shows anyway.
+
+### Why translucent colors compare as a canvas stores them
+
+The reference reads every color by painting it on a canvas, which keeps it premultiplied in 8 bits, so a translucent color comes back with its channels rounded: NSH's `bg-muted/30` is `#f7f6f44d`, the same color read by Chromium is `#f8f5f54d`, and the pixels both paint over a background are the same. Holding the NSH value to the read one would demand a theme token per opacity modifier that only reproduces the canvas's rounding. The comparer passes both values through the same premultiply and read back (`asCanvasStores`) before comparing; an opaque color is unchanged, and two translucent colors the canvas tells apart still differ.
+
+### Why the unit dump leaves out text nobody sees
+
+A DOM range reports text the page does not paint: a closed `<details>` keeps its content laid out below the summary (`content-visibility: hidden`), and text cut by `text-overflow: ellipsis` reports its glyphs past the box. The NSH side has neither (a closed section is not mounted, an ellipsis ends the line), so the comparer saw a text missing in NSH or 500 px too wide. The dump keeps a text only when its element is painted (`checkVisibility`, which covers `display`, `visibility` and `content-visibility`) and clips each range box to the content box of an ellipsis container above it.
 
 ### Why a control socket and not a port
 
