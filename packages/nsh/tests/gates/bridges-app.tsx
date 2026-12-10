@@ -92,10 +92,10 @@ const reads = signal("");
 const routeProbe = signal("");
 
 async function probeRoute() {
-  switchRuntimeEndpoint({ apiBaseUrl: "https://old.example" });
-  await nativeFetch("/api/route-probe");
-  switchRuntimeEndpoint({ apiBaseUrl: "https://new.example" });
-  const input = new URL("/api/route-probe", location.origin);
+  switchRuntimeEndpoint({ apiBaseUrl: "https://host.example/old" });
+  await nativeFetch(new URL("https://host.example/old/api/route-probe"));
+  switchRuntimeEndpoint({ apiBaseUrl: "https://host.example/new" });
+  const input = new URL("https://host.example/new/api/route-probe");
   const attempts = [nativeFetch("/api/route-probe"), nativeFetch(input)];
   const result = await Promise.allSettled(attempts);
   routeProbe.set(result.map(({ status }) => status).join(","));

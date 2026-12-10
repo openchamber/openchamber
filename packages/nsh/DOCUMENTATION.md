@@ -692,7 +692,7 @@ The desktop shell's own globals (`__OPENCHAMBER_DESKTOP__`, `__OPENCHAMBER_ELECT
 
 An injected desktop local origin identifies the local runtime even when the development proxy deliberately leaves the API base empty. The reserved `nsh.invalid` origin is only a base for in-app URLs; it must not initialize a connected runtime.
 
-The native HTTP bridge sends requests through the connection owned by `Data`. Once the window names a real origin, relative and same-origin absolute requests are refused if that origin does not match the native connection. Changing the window's runtime does not reconnect `Data`, and must never send a request meant for the next runtime through the previous connection.
+The native HTTP bridge sends requests through the connection owned by `Data`. Once the window names a runtime endpoint, relative and same-origin absolute requests are refused if that endpoint, including its base path, does not match the native connection. Absolute requests must be within that base path; the bridge removes the prefix because the native connection puts it back. Changing the window's runtime does not reconnect `Data`, and must never send a request meant for the next runtime through the previous connection.
 
 What the seam does not answer, and what a user of the NSH app sees until something does:
 

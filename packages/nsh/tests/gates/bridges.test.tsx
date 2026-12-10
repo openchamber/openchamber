@@ -144,10 +144,10 @@ describe("packages/ui hooks behind the i18n, sync, projects and runtime API gate
     expect(directories).toEqual(["/work/app"]);
   });
 
-  test("a switch cannot send either form of a request to the old native connection", async () => {
+  test("a switch between base paths on one origin cannot send either form of a request to the old native connection", async () => {
     const requests: string[] = [];
     const app = await openApp({ "openchamber-native": {
-      "Routes.connectedBase": () => "https://old.example/",
+      "Routes.connectedBase": () => "https://host.example/old/",
       "Routes.request": (method: string, path: string) => {
         requests.push(`${method} ${path}`);
         return { status: 200, headers: [], body: [] };

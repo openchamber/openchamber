@@ -1,4 +1,4 @@
-import { IN_APP_ORIGIN } from "../state/runtime-switch";
+import { getRuntimeApiBaseUrl, IN_APP_ORIGIN } from "../state/runtime-switch";
 
 const PARSE_BASE = "http://route.invalid";
 const NO_BODY_STATUS = new Set([101, 204, 205, 304]);
@@ -6,6 +6,7 @@ const NO_BODY_STATUS = new Set([101, 204, 205, 304]);
 const hostFetch = globalThis.fetch.bind(globalThis);
 
 type FetchInput = Parameters<typeof fetch>[0];
+type ServerRoute = { path: string; relative: boolean };
 
 type PageLocation = { location?: { origin?: string } };
 
@@ -20,19 +21,26 @@ function sameOriginPath(url: string, origin: string | undefined): string | null 
   return target.origin === origin ? `${target.pathname}${target.search}` : null;
 }
 
-export function serverPath(input: FetchInput, origin = pageOrigin()): string | null {
-  if (input instanceof Request) return sameOriginPath(input.url, origin);
-  const url = input instanceof URL ? input.href : input;
-  if (url.startsWith("/") && !url.startsWith("//")) return url;
-  return sameOriginPath(url, origin);
+function canonicalBase(base: string): string | null {
+  if (!URL.canParse(base)) return null;
+  const normalized = new URL(base);
+  normalized.pathname = normalized.pathname.replace(/\/+$/, "") || "/";
+  return normalized.href;
+}
+
+function serverRoute(input: FetchInput, origin: string | undefined): ServerRoute | null {
+  const url = input instanceof Request ? input.url : input instanceof URL ? input.href : input;
+  if (url.startsWith("/") && !url.startsWith("//")) return { path: url, relative: true };
+  const path = sameOriginPath(url, origin);
+  return path ? { path, relative: false } : null;
 }
 
 function aborted(signal: AbortSignal) {
   return signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
 }
 
-async function bridged(path: string, input: FetchInput, init: RequestInit | undefined, origin: string | undefined): Promise<Response> {
-  const target = new URL(path, PARSE_BASE);
+async function bridged(route: ServerRoute, input: FetchInput, init: RequestInit | undefined, origin: string | undefined, runtimeBase: string): Promise<Response> {
+  const target = new URL(route.path, PARSE_BASE);
   const request = input instanceof Request ? new Request(input, init) : new Request(target, init);
   const initNamesSignal = init !== undefined && "signal" in init;
   const signal = initNamesSignal ? (init.signal ?? null) : input instanceof Request ? input.signal : null;
@@ -42,13 +50,23 @@ async function bridged(path: string, input: FetchInput, init: RequestInit | unde
   const headers: Array<{ name: string; value: string }> = [];
   request.headers.forEach((value, name) => headers.push({ name, value }));
   const { Routes } = await import("openchamber-native");
-  const expectedBase = origin && origin !== IN_APP_ORIGIN ? await Routes.connectedBase() : null;
+  const explicitBase = runtimeBase || (origin && origin !== IN_APP_ORIGIN ? origin : "");
+  const expectedBase = explicitBase ? await Routes.connectedBase() : null;
   if (signal?.aborted) throw aborted(signal);
-  if (origin !== pageOrigin() || (origin && origin !== IN_APP_ORIGIN
-    && (!expectedBase || !URL.canParse(expectedBase) || new URL(expectedBase).origin !== origin))) {
+  const requestedBase = canonicalBase(explicitBase);
+  if (runtimeBase !== getRuntimeApiBaseUrl() || origin !== pageOrigin()
+    || (explicitBase && (!expectedBase || !requestedBase || canonicalBase(expectedBase) !== requestedBase))) {
     throw new Error("The current runtime does not match the native connection");
   }
-  const send = () => Routes.request(method, `${target.pathname}${target.search}`, headers, bytes && bytes.byteLength > 0 ? bytes : null, expectedBase);
+  let pathname = target.pathname;
+  if (requestedBase && !route.relative) {
+    const prefix = new URL(requestedBase).pathname.replace(/\/$/, "");
+    if (prefix && pathname !== prefix && !pathname.startsWith(`${prefix}/`)) {
+      throw new Error("The request is outside the native connection's base path");
+    }
+    pathname = pathname.slice(prefix.length) || "/";
+  }
+  const send = () => Routes.request(method, `${pathname}${target.search}`, headers, bytes && bytes.byteLength > 0 ? bytes : null, expectedBase);
   const answer = await sendUnlessAborted(send, signal);
   const responseHeaders = new Headers();
   for (const header of answer.headers) responseHeaders.append(header.name, header.value);
@@ -73,8 +91,8 @@ async function sendUnlessAborted<Answer>(send: () => Promise<Answer>, signal: Ab
 
 export function bridgeFetch(input: FetchInput, init?: RequestInit): Promise<Response> {
   const origin = pageOrigin();
-  const path = serverPath(input, origin);
-  return path === null ? hostFetch(input, init) : bridged(path, input, init, origin);
+  const route = serverRoute(input, origin);
+  return route === null ? hostFetch(input, init) : bridged(route, input, init, origin, getRuntimeApiBaseUrl());
 }
 
 globalThis.fetch = bridgeFetch;
