@@ -2150,6 +2150,7 @@ export const dict: LocaleDictionary = {
   'chat.extensionWait.title': 'Wacht op {title}',
   'chat.extensionWait.status.waking': 'wekt de agent',
   'chat.extensionWait.actions.stop': 'Stoppen met wachten',
+  'chat.extensionWait.actions.stopAll': 'Alles stoppen',
   'chat.extensionWait.toast.stopFailed': 'Kan de server niet bereiken om het wachten te stoppen. Probeer het opnieuw.',
   'chat.draftDirtyNotice.tooltip': 'Er staan niet-gecommitte wijzigingen op deze branch.\nEen nieuwe sessie kan daar een conflict mee veroorzaken. Commit ze eerst of gebruik een andere worktree.',
   'chat.draftDirtyNotice.label': 'Niet-gecommitte wijzigingen',

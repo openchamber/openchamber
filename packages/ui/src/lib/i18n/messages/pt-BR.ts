@@ -2122,6 +2122,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.extensionWait.title': 'Aguardando {title}',
   'chat.extensionWait.status.waking': 'acordando o agente',
   'chat.extensionWait.actions.stop': 'Parar de esperar',
+  'chat.extensionWait.actions.stopAll': 'Parar todas',
   'chat.extensionWait.toast.stopFailed': 'Não foi possível contatar o servidor para parar de esperar. Tente novamente.',
   'chat.draftDirtyNotice.tooltip': 'Você tem alterações sem commit nesta branch.\nUma nova sessão pode entrar em conflito com elas. Talvez seja melhor fazer commit delas primeiro ou usar outro worktree.',
   'chat.draftDirtyNotice.label': 'Alterações sem commit',

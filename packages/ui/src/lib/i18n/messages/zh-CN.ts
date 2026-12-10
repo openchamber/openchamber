@@ -2120,6 +2120,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.extensionWait.title': '正在等待 {title}',
   'chat.extensionWait.status.waking': '正在唤醒代理',
   'chat.extensionWait.actions.stop': '停止等待',
+  'chat.extensionWait.actions.stopAll': '全部停止',
   'chat.extensionWait.toast.stopFailed': '无法连接服务器以停止等待。请重试。',
   'chat.draftDirtyNotice.tooltip': '此分支有未提交的更改。\n新会话可能会与这些更改冲突。你可以考虑先提交这些更改，或使用其他工作树。',
   'chat.draftDirtyNotice.label': '未提交的更改',

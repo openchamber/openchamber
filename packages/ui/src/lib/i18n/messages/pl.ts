@@ -2369,6 +2369,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.extensionWait.title': 'Czeka na {title}',
   'chat.extensionWait.status.waking': 'budzi agenta',
   'chat.extensionWait.actions.stop': 'Przestań czekać',
+  'chat.extensionWait.actions.stopAll': 'Zatrzymaj wszystkie',
   'chat.extensionWait.toast.stopFailed': 'Nie udało się połączyć z serwerem, aby przerwać czekanie. Spróbuj ponownie.',
   'chat.draftDirtyNotice.tooltip': 'Masz niezacommitowane zmiany w tej gałęzi.\nNowa sesja może z nimi kolidować. Być może warto najpierw je zacommitować albo użyć innego worktree.',
   'chat.draftDirtyNotice.label': 'Niezatwierdzone zmiany',

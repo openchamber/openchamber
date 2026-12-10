@@ -2122,6 +2122,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.extensionWait.title': 'Чекає на {title}',
   'chat.extensionWait.status.waking': 'будить агента',
   'chat.extensionWait.actions.stop': 'Припинити очікування',
+  'chat.extensionWait.actions.stopAll': 'Зупинити всі',
   'chat.extensionWait.toast.stopFailed': 'Не вдалося звʼязатися із сервером, щоб припинити очікування. Спробуйте ще раз.',
   'chat.draftDirtyNotice.tooltip': 'У цій гілці є незакомічені зміни.\nНова сесія може конфліктувати з ними. Можливо, варто спершу закомітити їх або скористатися іншим worktree.',
   'chat.draftDirtyNotice.label': 'Незакомічені зміни',

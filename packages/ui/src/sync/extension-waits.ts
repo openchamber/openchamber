@@ -75,22 +75,28 @@ type TakenExtensionWaits = { sessionID: string; waits: readonly ExtensionWait[];
 
 let generation = 0;
 
-export const takeExtensionWaits = (sessionID: string): TakenExtensionWaits | undefined => {
+export const takeExtensionWaits = (sessionID: string, waitId?: string): TakenExtensionWaits | undefined => {
   const current = useExtensionWaitsStore.getState().bySession;
-  const waits = current.get(sessionID);
-  if (!waits) return undefined;
+  const waits = current.get(sessionID) ?? [];
+  const taken = waits.filter((wait) => waitId === undefined || wait.waitId === waitId);
+  if (taken.length === 0) return undefined;
+  const kept = waits.filter((wait) => !taken.includes(wait));
   const next = new Map(current);
-  next.delete(sessionID);
+  if (kept.length > 0) next.set(sessionID, kept);
+  else next.delete(sessionID);
   publish(next);
-  return { sessionID, waits, revision: appliedRevisions.get(sessionID), snapshotRevision, generation };
+  return { sessionID, waits: taken, revision: appliedRevisions.get(sessionID), snapshotRevision, generation };
 };
 
 export const restoreExtensionWaits = (taken: TakenExtensionWaits): void => {
   if (taken.generation !== generation || taken.snapshotRevision !== snapshotRevision) return;
   if (appliedRevisions.get(taken.sessionID) !== taken.revision) return;
   const current = useExtensionWaitsStore.getState().bySession;
-  if (current.has(taken.sessionID)) return;
-  publish(new Map(current).set(taken.sessionID, taken.waits));
+  const kept = current.get(taken.sessionID) ?? [];
+  const missing = taken.waits.filter((wait) => !kept.some((entry) => entry.waitId === wait.waitId));
+  if (missing.length === 0) return;
+  const restored = [...kept, ...missing].sort((left, right) => left.startedAt - right.startedAt);
+  publish(new Map(current).set(taken.sessionID, restored));
 };
 
 export const resetExtensionWaitsForRuntimeSwitch = (): void => {

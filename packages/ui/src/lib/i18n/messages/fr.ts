@@ -1907,6 +1907,7 @@ export const dict: LocaleDictionary = {
   'chat.extensionWait.title': 'En attente de {title}',
   'chat.extensionWait.status.waking': 'réveille l\'agent',
   'chat.extensionWait.actions.stop': "Arrêter d'attendre",
+  'chat.extensionWait.actions.stopAll': 'Tout arrêter',
   'chat.extensionWait.toast.stopFailed': "Impossible de joindre le serveur pour arrêter l'attente. Réessaie.",
   'chat.draftDirtyNotice.tooltip': 'Vous avez des modifications non commitées sur cette branche.\nUne nouvelle session pourrait entrer en conflit avec elles. Vous voudrez peut-être les commiter d’abord ou utiliser un autre worktree.',
   'chat.draftDirtyNotice.label': 'Modifications non commitées',

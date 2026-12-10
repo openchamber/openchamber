@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -27,6 +27,7 @@ describe('ExtensionWaitStrip', () => {
       HTMLElement: windowInstance.HTMLElement,
       Element: windowInstance.Element,
       Node: windowInstance.Node,
+      PointerEvent: windowInstance.PointerEvent,
       IS_REACT_ACT_ENVIRONMENT: true,
     });
     resetExtensionWaitsForRuntimeSwitch();
@@ -44,23 +45,71 @@ describe('ExtensionWaitStrip', () => {
     resetExtensionWaitsForRuntimeSwitch();
   });
 
+  const buttonLabels = (scope: Element | null | undefined) => [...(scope?.querySelectorAll('button') ?? [])].map((button) => button.textContent);
+
   test('one wait is a plain row with nothing to open', async () => {
     await act(async () => applyExtensionWaits(1, 'ses_a', [wait('w1', 'Deploy')]));
     expect(host.textContent).toContain('Waiting on Deploy · Wait Kit');
     expect(host.querySelector('button[aria-expanded]')).toBeNull();
+    expect(buttonLabels(host)).toEqual(['Stop waiting']);
   });
 
-  test('several waits name one and open the others above that row', async () => {
+  test('several waits name one and open all of them above that row, each with its own stop', async () => {
     await act(async () => applyExtensionWaits(1, 'ses_a', [wait('w1', 'Deploy'), wait('w2', 'Review', { status: 'waking' }), wait('w3', 'Reply')]));
     const toggle = host.querySelector<HTMLButtonElement>('button[aria-expanded]');
     expect(toggle?.textContent).toBe('Waiting on Review · Wait Kit · waking the agent · +2');
     expect(host.textContent).not.toContain('Deploy');
+    expect(buttonLabels(host).at(-1)).toBe('Stop all');
 
     await act(async () => toggle?.click());
     expect(toggle?.getAttribute('aria-expanded')).toBe('true');
     const list = document.getElementById(toggle?.getAttribute('aria-controls') ?? '');
-    expect(list?.textContent).toBe('Waiting on Deploy · Wait KitWaiting on Reply · Wait Kit');
+    expect([...(list?.children ?? [])].map((row) => row.querySelector('span')?.textContent)).toEqual([
+      'Waiting on Deploy · Wait Kit',
+      'Waiting on Review · Wait Kit · waking the agent',
+      'Waiting on Reply · Wait Kit',
+    ]);
+    expect(buttonLabels(list)).toEqual(['Stop waiting', 'Stop waiting', 'Stop waiting']);
     expect(list && toggle ? list.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING : 0).toBeTruthy();
+  });
+
+  test('each stop names its wait, and an ended row keeps its slot until the mouse leaves the list', async () => {
+    const stops: string[] = [];
+    const request = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      stops.push(new URL(String(input), 'http://localhost').search);
+      return new Response(null, { status: 204 });
+    });
+    try {
+      await act(async () => applyExtensionWaits(1, 'ses_a', [wait('w1', 'Deploy')]));
+      await act(async () => host.querySelector('button')?.click());
+      expect(stops).toEqual(['?waitId=w1']);
+
+      const four = [wait('w1', 'Deploy'), wait('w2', 'Review'), wait('w3', 'Reply'), wait('w4', 'Merge')];
+      await act(async () => applyExtensionWaits(2, 'ses_a', four));
+      const toggle = host.querySelector<HTMLButtonElement>('button[aria-expanded]');
+      await act(async () => toggle?.click());
+      const list = document.getElementById(toggle?.getAttribute('aria-controls') ?? '');
+      const rows = () => [...(list?.children ?? [])].map((row) => row.querySelector('span')?.textContent?.split(' · ')[0] ?? null);
+      const pointer = (type: string, pointerType: string, relatedTarget: Element | null) =>
+        list?.children[1]?.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType, relatedTarget }));
+      await act(async () => pointer('pointerover', 'mouse', null));
+      await act(async () => list?.children[1]?.querySelector('button')?.click());
+      expect(stops.at(-1)).toBe('?waitId=w2');
+      expect(rows()).toEqual(['Waiting on Deploy', null, 'Waiting on Reply', 'Waiting on Merge']);
+
+      await act(async () => applyExtensionWaits(3, 'ses_a', four.slice(2)));
+      expect(rows()).toEqual([null, null, 'Waiting on Reply', 'Waiting on Merge']);
+
+      await act(async () => pointer('pointerout', 'touch', toggle));
+      expect(rows()).toHaveLength(4);
+      await act(async () => pointer('pointerout', 'mouse', toggle));
+      expect(rows()).toEqual(['Waiting on Reply', 'Waiting on Merge']);
+
+      await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Stop all')?.click());
+      expect(stops.at(-1)).toBe('');
+    } finally {
+      request.mockRestore();
+    }
   });
 
   test('an open list never reopens by itself in another session or after the others ended', async () => {
