@@ -6,6 +6,7 @@ import { AttachedOverlayScrollbarFixture } from "./fixtures/attached-overlay-scr
 import { BusyDotsFixture } from "./fixtures/busy-dots";
 import { ButtonFixture } from "./fixtures/button";
 import { CardFixture } from "./fixtures/card";
+import { ChangedPathLabelFixture } from "./fixtures/changed-path-label";
 import { CheckboxFixture } from "./fixtures/checkbox";
 import { CodeMirrorEditorFixture } from "./fixtures/code-mirror-editor";
 import { CollapsibleFixture } from "./fixtures/collapsible";
@@ -66,6 +67,7 @@ import { StatusImageFixture } from "./fixtures/status-image";
 import { SwitchFixture } from "./fixtures/switch";
 import { TextFixture } from "./fixtures/text";
 import { TextareaFixture } from "./fixtures/textarea";
+import { ToolBlockLineFixture } from "./fixtures/tool-block-line";
 import { ToolScrollableSectionFixture } from "./fixtures/tool-scrollable-section";
 import { TooltipFixture } from "./fixtures/tooltip";
 import { UpdateDialogFixture } from "./fixtures/update-dialog";
@@ -80,6 +82,7 @@ const fixtures = new Map([
   ["busy-dots", BusyDotsFixture],
   ["button", ButtonFixture],
   ["card", CardFixture],
+  ["changed-path-label", ChangedPathLabelFixture],
   ["chat", ChatFixture],
   ["checkbox", CheckboxFixture],
   ["code-mirror-editor", CodeMirrorEditorFixture],
@@ -162,6 +165,7 @@ const fixtures = new Map([
   ["switch", SwitchFixture],
   ["text", TextFixture],
   ["textarea", TextareaFixture],
+  ["tool-block-line", ToolBlockLineFixture],
   ["tool-scrollable-section", ToolScrollableSectionFixture],
   ["tooltip", TooltipFixture],
   ["update-dialog", UpdateDialogFixture],
