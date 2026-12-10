@@ -51,7 +51,7 @@ export function SidebarRowMarkTooltipFixture() {
       <TooltipProvider delayDuration={300} skipDelayDuration={150}>
         <Tagger apply={tagPopup} />
         <Popover.Root>
-          {/* Nested Base UI portals stay inside the capture crop and unmount from their original container. */}
+
           <Popover.Portal keepMounted container={document.getElementById("fixture")}>
             <RowMark />
           </Popover.Portal>
@@ -60,5 +60,3 @@ export function SidebarRowMarkTooltipFixture() {
     </I18nProvider>
   );
 }
-
-// Capture interaction state in the frozen React reference.
