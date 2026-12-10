@@ -12,9 +12,12 @@ function headless(app: App): boolean {
   }
 }
 
+const TITLE = { en: "Language", uk: "Мова", ar: "اللغة" } as const;
+
 for (const locale of ["en", "uk", "ar"] as const) {
   test(`i18n fixture, ${locale}`, async () => {
     const app = await openUnit("i18n", { colorScheme: "light" }, { locale });
+    await app.waitUntil(() => app.accessibility("id:title")?.name === TITLE[locale]);
     const fixture = app.layout("id:fixture");
     expect(fixture).not.toBe(null);
     if (!fixture) return;
