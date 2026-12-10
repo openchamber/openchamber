@@ -9,6 +9,18 @@ const reference = { light: reactLight, dark: reactDark };
 const BROKEN = "http://127.0.0.1:9/*";
 
 describe("StatusImage", () => {
+  test("changing the source after failure mounts the replacement image", async () => {
+    const app = await open("../../harness/Harness.tsx", {
+      platform: "macos",
+      host: { params: { unit: "status-image", replaceSource: true } },
+    });
+    await app.failImages(BROKEN);
+    expect(app.shows("id:replacement-failed")).toBe(true);
+    await app.press("text:Replace image");
+    expect(app.count("id:replacement-img")).toBe(1);
+    expect(app.count("id:replacement-failed")).toBe(0);
+  });
+
   test("a thumbnail that failed shows the image icon, named for screen readers", async () => {
     const app = await openUnit("status-image");
     await app.failImages(BROKEN);

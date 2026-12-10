@@ -53,6 +53,20 @@ describe("Toaster", () => {
     expect(app.count("id:toast-info")).toBe(1);
   });
 
+  test("the close button leaves an identically named toast in another stack", async () => {
+    const app = await open("../../harness/Harness.tsx", {
+      platform: "macos",
+      width: 1280,
+      height: 800,
+      clock: {},
+      host: { params: { unit: "sonner", sharedId: true } },
+    });
+    await app.press("id:toast-success-close");
+    await app.clock?.runFor(1000);
+    expect(app.count("id:toast-success")).toBe(0);
+    expect(app.count("id:toast-info")).toBe(1);
+  });
+
   test("a timed toast goes by itself once its time is up; a loading one stays", async () => {
     const app = await openClocked(4000);
     expect(app.count("id:toast-success")).toBe(1);

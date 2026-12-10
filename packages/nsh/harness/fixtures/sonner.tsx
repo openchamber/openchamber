@@ -8,7 +8,7 @@ import { probe } from "../probe";
 export function SonnerFixture() {
   for (const state of toastStates) {
     const options = {
-      id: state.id,
+      id: host.params.sharedId === true ? "same-id" : state.id,
       toasterId: state.position,
       description: state.description,
       duration: typeof host.params.duration === "number" ? host.params.duration : TOAST_DURATION_MS,
@@ -22,7 +22,11 @@ export function SonnerFixture() {
   return (
     <View testID="fixture" class="self-start bg-background" style={TOAST_FIXTURE}>
       {[...new Set(toastStates.map((state) => state.position))].map((position) => (
-        <Toaster id={position} position={position} />
+        <Toaster
+          id={position}
+          position={position}
+          testIDs={host.params.sharedId === true ? { "same-id": toastStates.find((state) => state.position === position)!.id } : undefined}
+        />
       ))}
     </View>
   );
