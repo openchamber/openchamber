@@ -204,7 +204,7 @@ function launch(args: readonly string[], env: Record<string, string>, log: strin
       try {
         writeFileSync(`${log}.stdout.log`, Buffer.concat(stdout));
         writeFileSync(`${log}.stderr.log`, Buffer.concat(stderr));
-        if (code !== 0 && existsSync(lcovPath)) copyFileSync(lcovPath, `${log}.failed.lcov.info`);
+        if (existsSync(lcovPath)) copyFileSync(lcovPath, `${log}.lcov.info`);
       } catch (error) {
         reject(error);
         return;
@@ -278,7 +278,6 @@ export async function assertHotModulesIdle(options: HotIdleOptions): Promise<Hot
     const coverage = async (mode: "opened" | "full") => {
       await runReplay(options.entry, settings, mode, "--coverage", connected);
       if (!existsSync(lcovPath)) throw new Error(`nsh test --coverage (${mode}) wrote no ${lcovPath}`);
-      copyFileSync(lcovPath, path.join(out, `${mode}.lcov.info`));
       return parseLcov(readFileSync(lcovPath, "utf8"));
     };
     const opened = await coverage("opened");
