@@ -7,8 +7,17 @@ const dirty = new Set<Root>();
 let flushScheduled = false;
 let worked = 0;
 
+declare global {
+  var setImmediate: ((run: () => void) => void) | undefined;
+}
+
+const realImmediate = globalThis.setImmediate;
 const realTimeout = globalThis.setTimeout;
-const macrotask = () => new Promise<void>((resolve) => realTimeout(resolve, 0));
+const macrotask = () =>
+  new Promise<void>((resolve) => {
+    if (realImmediate) realImmediate(resolve);
+    else realTimeout(resolve, 0);
+  });
 
 const emptyPass = (): Pass => ({ rendered: [], removed: [], toggled: [] });
 

@@ -135,6 +135,8 @@ export class Component<P extends Props = Props, S extends Props = Props> {
   }
 }
 
+Object.defineProperty(Component.prototype, "isReactComponent", { value: {} });
+
 export class PureComponent<P extends Props = Props, S extends Props = Props> extends Component<P, S> {}
 
 export function lazy(load: () => Promise<{ default: ElementType }>): LazyType {
