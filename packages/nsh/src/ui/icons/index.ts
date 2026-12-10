@@ -23,6 +23,7 @@ import icon_donut_chart from "./donut-chart.svg";
 import icon_edit_box from "./edit-box.svg";
 import icon_external_link from "./external-link.svg";
 import icon_file_edit from "./file-edit.svg";
+import icon_file_text from "./file-text.svg";
 import icon_flow_chart from "./flow-chart.svg";
 import icon_folder from "./folder.svg";
 import icon_folders from "./folders.svg";
@@ -53,6 +54,7 @@ import icon_settings_3 from "./settings-3.svg";
 import icon_shield_keyhole from "./shield-keyhole.svg";
 import icon_shield_user from "./shield-user.svg";
 import icon_signpost from "./signpost.svg";
+import icon_slash_commands_2 from "./slash-commands-2.svg";
 import icon_stack from "./stack.svg";
 import icon_target from "./target.svg";
 import icon_terminal_box from "./terminal-box.svg";
@@ -83,6 +85,7 @@ export const icons = {
   "edit-box": icon_edit_box,
   "external-link": icon_external_link,
   "file-edit": icon_file_edit,
+  "file-text": icon_file_text,
   "flow-chart": icon_flow_chart,
   "folder": icon_folder,
   "folders": icon_folders,
@@ -113,6 +116,7 @@ export const icons = {
   "shield-keyhole": icon_shield_keyhole,
   "shield-user": icon_shield_user,
   "signpost": icon_signpost,
+  "slash-commands-2": icon_slash_commands_2,
   "stack": icon_stack,
   "target": icon_target,
   "terminal-box": icon_terminal_box,

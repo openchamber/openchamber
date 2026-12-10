@@ -7,9 +7,18 @@
   "theme": "theme/themes/openchamber.theme.json",
   "window": {
     "title": "OpenChamber",
-    "defaultSize": { "width": 1280, "height": 800 }
+    "defaultSize": {
+      "width": 1280,
+      "height": 800
+    }
   },
   "dependencies": {
-    "openchamber-native": { "path": "ext/openchamber-native" }
+    "openchamber-native": {
+      "path": "ext/openchamber-native"
+    }
+  },
+  "capabilities": {
+    "picker": true,
+    "windows": true
   }
 }

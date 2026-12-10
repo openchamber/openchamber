@@ -3471,6 +3471,7 @@ name = "openchamber-native"
 version = "0.1.0"
 dependencies = [
  "nsh-core",
+ "nsh-platform-macos",
 ]
 
 [[package]]
