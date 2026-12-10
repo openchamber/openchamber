@@ -3,6 +3,7 @@ import { host, mount, Text, View } from "nsh";
 import { ButtonFixture } from "./fixtures/button";
 import { PauseClockFixture } from "./fixtures/pause-clock";
 import { RadioFixture } from "./fixtures/radio";
+import { ResizableSidebarColumnFixture } from "./fixtures/resizable-sidebar-column";
 import { RowTooltipFixture } from "./fixtures/row-tooltip";
 import { ScrollableOverlayFixture } from "./fixtures/scrollable-overlay";
 import { SelectFixture } from "./fixtures/select";
@@ -18,6 +19,7 @@ const fixtures = new Map([
   ["settings", SettingsFixture],
   ["pause-clock", PauseClockFixture],
   ["radio", RadioFixture],
+  ["resizable-sidebar-column", ResizableSidebarColumnFixture],
   ["row-tooltip", RowTooltipFixture],
   ["scrollable-overlay", ScrollableOverlayFixture],
   ["select", SelectFixture],
