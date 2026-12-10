@@ -142,6 +142,11 @@ fn with_store<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> {
     STORE.with(|store| store.borrow_mut().as_mut().map(f))
 }
 
+/// The OpenChamber server `Data.connect` connected to, with its credential.
+pub(crate) fn hub() -> Option<Server> {
+    with_store(|store| store.server.clone())
+}
+
 /// When opencode-kit's threads first woke the engine since its last drain,
 /// in nanoseconds after [`epoch`], 0 when nothing waits.
 static WOKEN_AT: AtomicU64 = AtomicU64::new(0);
@@ -388,7 +393,7 @@ fn session_row(info: &SessionInfo) -> SessionRow {
 /// Runs opencode-kit's blocking call `f` off the engine thread, on the
 /// runtime's blocking threads.
 #[cfg(not(target_arch = "wasm32"))]
-async fn off_thread<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Result<R, String> {
+pub(crate) async fn off_thread<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Result<R, String> {
     blocking(f).await.map_err(|e| e.to_string())
 }
 
@@ -396,7 +401,7 @@ async fn off_thread<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -
 /// page's own requests (ureq-web), so `f` runs in place. Whether that holds
 /// the engine thread while a request is out is not verified yet (DATA.md).
 #[cfg(target_arch = "wasm32")]
-async fn off_thread<R: 'static>(f: impl FnOnce() -> R + 'static) -> Result<R, String> {
+pub(crate) async fn off_thread<R: 'static>(f: impl FnOnce() -> R + 'static) -> Result<R, String> {
     Ok(f())
 }
 

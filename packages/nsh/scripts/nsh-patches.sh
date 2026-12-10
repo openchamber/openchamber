@@ -88,6 +88,57 @@ else
   fi
 fi
 
+# opencode-kit takes patches of ours too (patches/opencode-kit): its
+# opencode-rune checkout at the rev ext/openchamber-native pins, with the
+# series applied, in $OPENCHAMBER_NSH_HOME/opencode-rune-patched/<revision>.
+# The whole workspace is copied (cloned where the filesystem can), because
+# opencode-kit inherits its workspace's fields.
+kit_patches="$package/patches/opencode-kit"
+kit_rev="$(sed -n 's/^opencode-kit = .*rev = "\([0-9a-f]*\)".*/\1/p' "$package/ext/openchamber-native/Cargo.toml")"
+kit_revision="$(
+  {
+    echo "$kit_rev"
+    while read -r patch; do
+      [ -n "$patch" ] || continue
+      shasum -a 256 < "$kit_patches/$patch"
+    done < "$kit_patches/series"
+  } | shasum -a 256 | cut -d' ' -f1
+)"
+kit_tree="$home/opencode-rune-patched/$kit_revision"
+if [ ! -d "$kit_tree" ]; then
+  mkdir -p "$(dirname "$kit_tree")"
+  kit_work="$(mktemp -d "$(dirname "$kit_tree")/prepare.XXXXXX")"
+  trap 'rm -rf "$kit_work"' EXIT
+  checkout="$(ls -d "${CARGO_HOME:-$HOME/.cargo}"/git/checkouts/opencode-rune-*/"$(printf %.7s "$kit_rev")" 2>/dev/null | head -1 || true)"
+  if [ -n "$checkout" ]; then
+    cp -Rc "$checkout/." "$kit_work/" 2>/dev/null || cp -R "$checkout/." "$kit_work/"
+  else
+    git clone -q https://github.com/anomalyco/opencode-rune "$kit_work/clone"
+    git -C "$kit_work/clone" checkout -q "$kit_rev"
+    rm -rf "$kit_work/clone/.git"
+    mv "$kit_work/clone/"* "$kit_work/clone/".[!.]* "$kit_work/" 2>/dev/null || true
+    rmdir "$kit_work/clone"
+  fi
+  while read -r patch; do
+    [ -n "$patch" ] || continue
+    (cd "$kit_work" && git apply --whitespace=nowarn "$kit_patches/$patch") || {
+      echo "nsh-patches.sh: $patch does not apply to opencode-rune $kit_rev" >&2
+      exit 1
+    }
+  done < "$kit_patches/series"
+  node -e '
+    const fs = require("node:fs");
+    const [, source, target] = process.argv;
+    try {
+      fs.renameSync(source, target);
+    } catch (error) {
+      if (!["EEXIST", "ENOTEMPTY"].includes(error.code)) throw error;
+    }
+  ' "$kit_work" "$kit_tree"
+  rm -rf "$kit_work"
+  trap - EXIT
+fi
+
 mkdir -p "$package/.cargo"
 next="$(mktemp "$config.XXXXXX")"
 trap 'rm -f "$next"' EXIT
@@ -98,6 +149,9 @@ trap 'rm -f "$next"' EXIT
     [ -n "$name" ] || continue
     echo "$name = { path = \"$tree/crates/$name\" }"
   done < "$patches/crates"
+  echo
+  echo "[patch.\"https://github.com/anomalyco/opencode-rune\"]"
+  echo "opencode-kit = { path = \"$kit_tree/crates/opencode-kit\" }"
 } > "$next"
 if cmp -s "$next" "$config"; then
   rm "$next"

@@ -25,6 +25,7 @@ It is not a Bun workspace and has no `package.json`, on purpose: `nsh` bundles, 
 | `tests/quickjs/` | `packages/ui` modules run unchanged in QuickJS, against what Bun gives |
 | `shared-modules.json`, `tools/shared-ts/` | The packages/ui modules NSH imports through `@/` and the sweep that proves them (*Shared modules from packages/ui*) |
 | `src/host`, `tests/host`, `tools/host` | The host adapters packages/ui's platform-API logic runs on, their tests, and the runner that plays packages/ui's own test files in QuickJS (*Host adapters*, below) |
+| `patches/opencode-kit` | Patches of ours to opencode-kit, applied by `scripts/nsh-patches.sh`, with their upstream pull request text (*The route bridge*, below) |
 | `snapshots/ui/<unit>.snapshot.test.tsx` | Real-window screenshots of a fixture (run with `--target macos`); `snapshots/screens/` shoots the screens at 1440×900 |
 | `reference/` | The React side: `react/` is a Vite page that renders packages/ui's component in the same fixture (`react/fixtures/<unit>.tsx`), which the reference stand (`scripts/reference`) reads; `tokens.html` is the page the theme codegen reads tokens from |
 | `tools/layout-dump` | Rust tool: the layout tree of a mounted fixture as JSON; `--oc` writes the reference stand's tree format (`src/oc.rs`) |
@@ -504,7 +505,7 @@ packages/ui's logic that is not UI but reads a platform API (the ledger's class 
 | Group | NSH 0.9.0 gives | Adapter |
 |---|---|---|
 | Timers, clock | `setTimeout`, `setInterval`, `queueMicrotask`, `requestAnimationFrame`, `performance.now`, `Date` | none; `requestIdleCallback` is absent, and the modules that use it fall back to `setTimeout` as they do under Bun |
-| Transport | `fetch` (under `capabilities.network`), `URL`, `URLSearchParams`, `AbortController`/`AbortSignal` (with `timeout` and `any`), `Headers`, `Request`, `Response`, streams, `TextEncoder`/`TextDecoder`, `WebSocket`, `Blob`, `File`, `FormData` | none yet; `EventSource`, `FileReader`, `CompressionStream`/`DecompressionStream` are absent. The authenticated route bridge for packages/ui's `/api` calls is separate work |
+| Transport | `fetch` (under `capabilities.network`), `URL`, `URLSearchParams`, `AbortController`/`AbortSignal` (with `timeout` and `any`), `Headers`, `Request`, `Response`, streams, `TextEncoder`/`TextDecoder`, `WebSocket`, `Blob`, `File`, `FormData` | `src/host/fetch.ts`: a `fetch` of a server path (`/api/...`, no scheme or host) goes to `Routes.request`, the route bridge (*The route bridge*, below); any other URL goes to NSH's `fetch` and its capabilities as before. `EventSource`, `FileReader`, `CompressionStream`/`DecompressionStream` are absent |
 | Locale | an `Intl` with `NumberFormat`, `DateTimeFormat`, `ListFormat`, `RelativeTimeFormat`, no `PluralRules`, `Collator` or `Segmenter`, English output for uk, ar, he, gl | `src/host/locale.ts` defines the port's `src/lib/i18n/intl` classes on the global `Intl`, so `new Intl.NumberFormat("uk-UA")` writes what the React app writes (*Numbers and dates*) |
 | Storage | none | `src/host/storage.ts`: `localStorage` and `sessionStorage` are the copies `src/state/storage.ts` keeps |
 | Navigator | none | `src/host/navigator.ts`: `platform` and `userAgent` from `nsh`'s `platform` in the browser's forms (`MacIntel`, `Win32`, `iPhone`), `language`/`languages` from `locale()`, `onLine` from `network()`, `maxTouchPoints`, `clipboard.writeText`/`readText`/`write` over `Clipboard` |
@@ -524,6 +525,21 @@ NSH freezes the built-in prototypes. `Function.prototype.call` and `apply`, `Dat
 - `toLocale*String` cannot be replaced: they keep NSH's output (English for uk, ar, he, gl) where React writes the language's. Call the port's `Intl` (or `src/lib/i18n/intl`'s `formatNumberToLocaleString` and `dateTo*String`) instead.
 - `localeCompare` compares code units (`A B Z _x a b`) where Bun and browsers collate (`_x a A b B`); a sort through it orders differently.
 - An assignment that shadows a frozen property throws in strict code: `Object.assign(fn, { call })` in `@opencode/client`'s `make2` fails with `'call' is read-only`, so `lib/opencode/client.ts`, which builds its service when it loads, fails to load, and so does every module that imports it.
+
+### The route bridge
+
+packages/ui calls the OpenChamber server with relative paths through `fetch` (`runtimeFetch` keeps them relative where no browser origin is set). `Routes.request(method, path, headers, body)` (`ext/openchamber-native/src/routes/bridge.rs`) sends such a request through the connection `Data.connect` made: opencode-kit's agent, its trust and its credential. JS never holds the credential, names no host, and gets no network access it did not have:
+
+- `path` is a path of the server: it starts with one `/`, and has no scheme, host, fragment, backslash, space or control character. A method other than GET, HEAD, POST, PUT, PATCH and DELETE is refused.
+- Of the request's headers only the server's own go: `x-opencode-*`, `x-openchamber-*`, `accept`, `content-type`, `if-none-match`, `if-match`, `if-modified-since`, `last-event-id`. `authorization`, `cookie`, `host` and the rest stay behind, a value with a line break is dropped, and the connection adds its own `Authorization`.
+- Redirects are not followed. The answer comes back whatever its status, without `set-cookie` and the `*-authenticate` headers; the body is read up to 64 MB within 60 s.
+- Before `Data.connect` it rejects (`not connected`), as a request that never left.
+
+opencode-kit sends it through `Server::forward`, which a carried patch adds (`patches/opencode-kit`, with its upstream pull request text): `scripts/nsh-patches.sh` copies the opencode-rune checkout at the rev `ext/openchamber-native/Cargo.toml` pins to `$OPENCHAMBER_NSH_HOME/opencode-rune-patched/<revision>` (an APFS clone where it can), applies the series, and points `[patch."https://github.com/anomalyco/opencode-rune"]` at it in `.cargo/config.toml`.
+
+### Why the bridge uses opencode-kit's transport and not NSH's fetch
+
+NSH's `fetch`, from JS or from Rust, is held to `nsh.json`'s `capabilities.network`, so a bridge on it would need a grant of the server's `/api` paths, and that grant would let the app's JS reach them too, without the connection's credential but with no other limit. opencode-kit's agent is the one `Data` and `Workspace` already read the server through, outside those capabilities, so the bridge adds no network access; it only lets packages/ui's requests take the same road with the same credential.
 
 ### Proving it on packages/ui's own tests
 

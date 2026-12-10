@@ -41,6 +41,7 @@ fn native(registry: &mut Registry) {
         .register::<ToolDiff>()
         .register::<ToolOutput>();
     registry.module::<routes::Pairing>().class::<routes::PairedHub>();
+    registry.module::<routes::Routes>();
 }
 
 /// Facts about the native half of the app.
