@@ -218,6 +218,7 @@
         "var(--interactive-hover)",
         "var(--surface-elevated)"
       ]
-    }
+    },
+    "error-summary-hover": "color-mix(in oklab, var(--interactive-hover) 80%, transparent)"
   }
 }

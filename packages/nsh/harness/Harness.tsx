@@ -3,6 +3,7 @@ import { host, mount, Text, View } from "nsh";
 import { ButtonFixture } from "./fixtures/button";
 import { InputFixture } from "./fixtures/input";
 import { DialogFixture, DialogFullFixture, DialogRtlFixture, DialogSheetFixture } from "./fixtures/dialog";
+import { ErrorBoundaryDetailsFixture, ErrorBoundaryFixture } from "./fixtures/error-boundary";
 import { HeapSnapshotFixture, HeapSnapshotLocalFixture, StatusDialogEmptyFixture, StatusDialogFixture } from "./fixtures/opencode-status";
 import { ChatFixture, SettingsFixture } from "./fixtures/screens";
 
@@ -13,6 +14,8 @@ const fixtures = new Map([
   ["dialog-full", DialogFullFixture],
   ["dialog-sheet", DialogSheetFixture],
   ["dialog-rtl", DialogRtlFixture],
+  ["error-boundary", ErrorBoundaryFixture],
+  ["error-boundary-details", ErrorBoundaryDetailsFixture],
   ["heap-snapshot", HeapSnapshotFixture],
   ["heap-snapshot-local", HeapSnapshotLocalFixture],
   ["status-dialog", StatusDialogFixture],
