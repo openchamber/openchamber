@@ -23,6 +23,11 @@ test("with packages/ui's app-level bridges and the live contracts active, the ho
       "stores/useProjectsStore.ts",
       "lib/persistence.ts",
     ],
-    activeDuringStream: ["src/chat/ChatScreen.tsx", "src/stores/transcript.ts"],
+    activeDuringStream: [
+      "src/chat/ChatScreen.tsx",
+      "src/stores/transcript.ts",
+      "src/chat/contracts/permission.ts",
+      "src/chat/contracts/directory-action.ts",
+    ],
   });
 }, 30 * 60_000);
