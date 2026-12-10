@@ -1,0 +1,62 @@
+{
+  "source": "react",
+  "unit": "command-palette",
+  "scheme": "dark",
+  "scale": 2,
+  "root": {
+    "width": 840,
+    "height": 640,
+    "background": "#120f0eff",
+    "color": "#ebe7dcff"
+  },
+  "nodes": [
+    {
+      "testID": "command-palette-frame",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 840,
+        "height": 640
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Command PaletteSearch files, sessions, and commands.CommandsNew Session⌘ + NQuick Worktree⌘ + ⇧ + NNew Worktree…UnassignedNew Lead⌘ + ⇧ + ⌥ + LAdd Project⌘ + K, OToggle Sidebar⌘ + BToggle Terminal⌘ + JShow Context UsageUnassignedOpen Settings...⌘ + ,↑↓ to navigate↵ to openesc to close",
+      "textBounds": {
+        "x": -1,
+        "y": -3,
+        "width": 759,
+        "height": 594
+      },
+      "font": {
+        "size": 14,
+        "weight": 600,
+        "lineHeight": 14,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    }
+  ]
+}

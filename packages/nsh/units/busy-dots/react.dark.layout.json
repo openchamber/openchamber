@@ -1,0 +1,62 @@
+{
+  "source": "react",
+  "unit": "busy-dots",
+  "scheme": "dark",
+  "scale": 2,
+  "root": {
+    "width": 98.921875,
+    "height": 52,
+    "background": "#120f0eff",
+    "color": "#ebe7dcff"
+  },
+  "nodes": [
+    {
+      "testID": "line",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 16,
+        "width": 66.921875,
+        "height": 20
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Working ...",
+      "textBounds": {
+        "x": 16,
+        "y": 18,
+        "width": 66.921875,
+        "height": 16
+      },
+      "font": {
+        "size": 13.5,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    }
+  ]
+}

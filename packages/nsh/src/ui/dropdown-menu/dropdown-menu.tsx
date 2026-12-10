@@ -167,6 +167,22 @@ export function DropdownMenu(props: DropdownMenuProps) {
   );
 }
 
+export function DropdownMenuNavigation(props: { open: () => boolean; children?: JSX.Element }) {
+  const registry = createRegistry();
+  effect(() => {
+    if (!props.open()) return;
+    const bindings = Object.fromEntries(
+      Object.entries(DROPDOWN_NAVIGATION_KEYS).map(([keystroke, key]) => [keystroke, () => registry.move(key)]),
+    );
+    return keymap.bind(bindings, { when: "always" });
+  });
+  return (
+    <MenuRegistry.Provider value={registry}>
+      <MenuLevel.Provider value={0}>{props.children}</MenuLevel.Provider>
+    </MenuRegistry.Provider>
+  );
+}
+
 export function DropdownMenuLabel(props: { label: string; inset?: boolean; testID?: string }) {
   return (
     <View testID={props.testID} class={`items-start px-2 py-1 ${props.inset ? "ps-8" : ""}`}>

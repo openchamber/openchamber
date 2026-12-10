@@ -33,6 +33,7 @@ import icon_compass_3 from "./compass-3.svg";
 import icon_contract_up_down from "./contract-up-down.svg";
 import icon_database_2 from "./database-2.svg";
 import icon_delete_bin from "./delete-bin.svg";
+import icon_discord_fill from "./discord-fill.svg";
 import icon_donut_chart from "./donut-chart.svg";
 import icon_edit_box from "./edit-box.svg";
 import icon_error_warning from "./error-warning.svg";
@@ -46,11 +47,13 @@ import icon_file_forbid from "./file-forbid.svg";
 import icon_file_text from "./file-text.svg";
 import icon_flow_chart from "./flow-chart.svg";
 import icon_folder from "./folder.svg";
+import icon_flashlight from "./flashlight.svg";
 import icon_folder_add from "./folder-add.svg";
 import icon_folders from "./folders.svg";
 import icon_git_branch from "./git-branch.svg";
 import icon_git_merge from "./git-merge.svg";
 import icon_git_pull_request from "./git-pull-request.svg";
+import icon_github_fill from "./github-fill.svg";
 import icon_global from "./global.svg";
 import icon_history from "./history.svg";
 import icon_home_office from "./home-office.svg";
@@ -95,7 +98,9 @@ import icon_subtract from "./subtract.svg";
 import icon_target from "./target.svg";
 import icon_terminal_box from "./terminal-box.svg";
 import icon_text from "./text.svg";
+import icon_twitter_xfill from "./twitter-xfill.svg";
 import icon_window from "./window.svg";
+import icon_worktree from "./worktree.svg";
 
 export const icons = {
   "add": icon_add,
@@ -133,6 +138,7 @@ export const icons = {
   "contract-up-down": icon_contract_up_down,
   "database-2": icon_database_2,
   "delete-bin": icon_delete_bin,
+  "discord-fill": icon_discord_fill,
   "donut-chart": icon_donut_chart,
   "edit-box": icon_edit_box,
   "error-warning": icon_error_warning,
@@ -146,11 +152,13 @@ export const icons = {
   "file-text": icon_file_text,
   "flow-chart": icon_flow_chart,
   "folder": icon_folder,
+  "flashlight": icon_flashlight,
   "folder-add": icon_folder_add,
   "folders": icon_folders,
   "git-branch": icon_git_branch,
   "git-merge": icon_git_merge,
   "git-pull-request": icon_git_pull_request,
+  "github-fill": icon_github_fill,
   "global": icon_global,
   "history": icon_history,
   "home-office": icon_home_office,
@@ -195,7 +203,9 @@ export const icons = {
   "target": icon_target,
   "terminal-box": icon_terminal_box,
   "text": icon_text,
+  "twitter-xfill": icon_twitter_xfill,
   "window": icon_window,
+  "worktree": icon_worktree,
 };
 
 export type IconName = keyof typeof icons;

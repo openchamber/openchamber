@@ -1,0 +1,164 @@
+{
+  "nodes": [
+    {
+      "background": null,
+      "bounds": {
+        "height": 320.0,
+        "width": 480.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 2,
+      "kind": "Modal",
+      "opacity": 1.0,
+      "parent": 1,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#120f0eff",
+      "bounds": {
+        "height": 320.0,
+        "width": 480.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 4,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 2,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#120f0eff",
+      "bounds": {
+        "height": 320.0,
+        "width": 480.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 6,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 4,
+      "radius": 0.0,
+      "testID": "fixture"
+    },
+    {
+      "background": "#120f0eff",
+      "bounds": {
+        "height": 320.0,
+        "width": 480.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 8,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 0.0,
+      "testID": "startup"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 120.0,
+        "width": 120.0,
+        "x": 180.0,
+        "y": 100.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 10,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 8,
+      "radius": 0.0,
+      "testID": "startup-logo"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 120.0,
+        "width": 120.0,
+        "x": 180.0,
+        "y": 100.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 12,
+      "kind": "Image",
+      "opacity": 1.0,
+      "parent": 10,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 120.0,
+        "width": 120.0,
+        "x": 180.0,
+        "y": 100.0
+      },
+      "effectiveOpacity": 0.2199999988079071,
+      "hidden": false,
+      "id": 14,
+      "kind": "Image",
+      "opacity": 0.2199999988079071,
+      "parent": 10,
+      "radius": 0.0,
+      "testID": "startup-logo-tier-0"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 120.0,
+        "width": 120.0,
+        "x": 180.0,
+        "y": 100.0
+      },
+      "effectiveOpacity": 0.27000001072883606,
+      "hidden": false,
+      "id": 16,
+      "kind": "Image",
+      "opacity": 0.27000001072883606,
+      "parent": 10,
+      "radius": 0.0,
+      "testID": "startup-logo-tier-1"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 120.0,
+        "width": 120.0,
+        "x": 180.0,
+        "y": 100.0
+      },
+      "effectiveOpacity": 0.8500000238418579,
+      "hidden": false,
+      "id": 18,
+      "kind": "Image",
+      "opacity": 0.8500000238418579,
+      "parent": 10,
+      "radius": 0.0,
+      "testID": "startup-logo-tier-2"
+    }
+  ],
+  "scheme": "dark",
+  "source": "nsh",
+  "unit": "startup-overlays",
+  "viewport": {
+    "height": 320.0,
+    "width": 480.0
+  }
+}

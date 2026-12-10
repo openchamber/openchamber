@@ -1,0 +1,299 @@
+{
+  "format": "oc-layout/1",
+  "nodes": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "id": 1,
+      "kind": "Root",
+      "parent": null
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "id": 2,
+      "kind": "Modal",
+      "parent": 1
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "id": 4,
+      "kind": "View",
+      "parent": 2,
+      "style": {
+        "background": "#fdfcfaff"
+      }
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        320.0,
+        166.0
+      ],
+      "id": 6,
+      "kind": "View",
+      "parent": 4,
+      "style": {
+        "background": "#fdfcfaff"
+      },
+      "testID": "fixture"
+    },
+    {
+      "bounds": [
+        16.0,
+        16.0,
+        288.0,
+        32.0
+      ],
+      "id": 8,
+      "kind": "View",
+      "parent": 6
+    },
+    {
+      "bounds": [
+        16.0,
+        16.0,
+        288.0,
+        32.0
+      ],
+      "corners": [
+        9.0,
+        9.0,
+        9.0,
+        9.0
+      ],
+      "id": 18,
+      "kind": "View",
+      "name": "Advanced options",
+      "parent": 8,
+      "role": "button",
+      "testID": "closed-trigger"
+    },
+    {
+      "bounds": [
+        24.0,
+        22.0,
+        113.0,
+        20.0
+      ],
+      "id": 20,
+      "kind": "Text",
+      "parent": 18,
+      "text": {
+        "box": [
+          24.0,
+          24.0,
+          112.31103515625,
+          16.0
+        ],
+        "color": "#262521ff",
+        "content": "Advanced options",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        16.0,
+        56.0,
+        288.0,
+        54.0
+      ],
+      "id": 24,
+      "kind": "View",
+      "parent": 6
+    },
+    {
+      "bounds": [
+        16.0,
+        56.0,
+        288.0,
+        32.0
+      ],
+      "corners": [
+        9.0,
+        9.0,
+        9.0,
+        9.0
+      ],
+      "id": 34,
+      "kind": "View",
+      "name": "Model details",
+      "parent": 24,
+      "role": "button",
+      "testID": "open-trigger"
+    },
+    {
+      "bounds": [
+        24.0,
+        62.0,
+        84.0,
+        20.0
+      ],
+      "id": 36,
+      "kind": "Text",
+      "parent": 34,
+      "text": {
+        "box": [
+          24.0,
+          64.0,
+          83.709228515625,
+          16.0
+        ],
+        "color": "#262521ff",
+        "content": "Model details",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        16.0,
+        88.0,
+        288.0,
+        22.0
+      ],
+      "id": 26,
+      "kind": "View",
+      "parent": 24
+    },
+    {
+      "bounds": [
+        16.0,
+        88.0,
+        288.0,
+        22.0
+      ],
+      "id": 28,
+      "kind": "View",
+      "parent": 26,
+      "testID": "open-content"
+    },
+    {
+      "bounds": [
+        24.0,
+        92.0,
+        272.0,
+        18.0
+      ],
+      "id": 30,
+      "kind": "Text",
+      "parent": 28,
+      "text": {
+        "box": [
+          24.0,
+          94.0,
+          242.67578125,
+          15.0
+        ],
+        "color": "#696960ff",
+        "content": "Context 200K tokens, output 64K tokens.",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 18.0,
+          "size": 12.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        16.0,
+        118.0,
+        288.0,
+        32.0
+      ],
+      "id": 40,
+      "kind": "View",
+      "parent": 6
+    },
+    {
+      "bounds": [
+        16.0,
+        118.0,
+        288.0,
+        32.0
+      ],
+      "corners": [
+        9.0,
+        9.0,
+        9.0,
+        9.0
+      ],
+      "id": 50,
+      "kind": "View",
+      "name": "Locked section",
+      "parent": 40,
+      "role": "button",
+      "states": [
+        "disabled"
+      ],
+      "testID": "disabled-trigger"
+    },
+    {
+      "bounds": [
+        24.0,
+        124.0,
+        95.0,
+        20.0
+      ],
+      "id": 52,
+      "kind": "Text",
+      "parent": 50,
+      "text": {
+        "box": [
+          24.0,
+          126.0,
+          94.658203125,
+          16.0
+        ],
+        "color": "#262521ff",
+        "content": "Locked section",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    }
+  ],
+  "scheme": "light",
+  "source": "nsh",
+  "unit": "collapsible",
+  "unreported": [
+    "border",
+    "padding"
+  ],
+  "viewport": {
+    "dpr": 2,
+    "height": 800.0,
+    "width": 1280.0
+  }
+}

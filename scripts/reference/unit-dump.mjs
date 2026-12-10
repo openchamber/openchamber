@@ -62,7 +62,7 @@ const HELPERS = String.raw`(() => {
       const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
       let text = "";
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (node.parentElement?.closest("[data-testid]") === el) text += node.textContent;
+        if (node.parentElement?.closest("[data-testid]") === el && node.parentElement.getClientRects().length) text += node.textContent;
       }
       return text;
     };
@@ -90,7 +90,7 @@ const HELPERS = String.raw`(() => {
       }
       return left === Infinity ? null : box({ left, top, width: right - left, height: bottom - top });
     };
-    const nodes = [...root.querySelectorAll("[data-testid]")].map((el) => {
+    const nodes = [...document.querySelectorAll("[data-testid]")].filter((el) => el !== root).map((el) => {
       const s = getComputedStyle(el);
       const t = getComputedStyle(textHost(el));
       const text = ownText(el);

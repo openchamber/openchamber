@@ -1,0 +1,1157 @@
+{
+  "format": "oc-layout/1",
+  "nodes": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "id": 1,
+      "kind": "Root",
+      "parent": null
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "id": 2,
+      "kind": "Modal",
+      "parent": 1
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        1280.0,
+        800.0
+      ],
+      "id": 4,
+      "kind": "View",
+      "parent": 2,
+      "style": {
+        "background": "#fdfcfaff"
+      }
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        392.0,
+        648.0
+      ],
+      "id": 6,
+      "kind": "View",
+      "parent": 4,
+      "style": {
+        "background": "#fdfcfaff"
+      },
+      "testID": "fixture"
+    },
+    {
+      "bounds": [
+        16.0,
+        16.0,
+        360.0,
+        300.0
+      ],
+      "id": 8,
+      "kind": "View",
+      "parent": 6,
+      "testID": "palette"
+    },
+    {
+      "bounds": [
+        16.0,
+        16.0,
+        360.0,
+        300.0
+      ],
+      "clips": true,
+      "corners": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "id": 10,
+      "kind": "View",
+      "parent": 8,
+      "testID": "palette-root"
+    },
+    {
+      "bounds": [
+        16.0,
+        16.0,
+        360.0,
+        32.0
+      ],
+      "id": 17,
+      "kind": "View",
+      "parent": 10
+    },
+    {
+      "bounds": [
+        28.0,
+        24.0,
+        16.0,
+        16.0
+      ],
+      "id": 18,
+      "kind": "View",
+      "parent": 17
+    },
+    {
+      "bounds": [
+        28.0,
+        24.0,
+        16.0,
+        16.0
+      ],
+      "effectiveOpacity": 0.5,
+      "id": 20,
+      "kind": "Image",
+      "parent": 18,
+      "style": {
+        "opacity": 0.5
+      }
+    },
+    {
+      "bounds": [
+        52.0,
+        16.0,
+        312.0,
+        32.0
+      ],
+      "corners": [
+        9.0,
+        9.0,
+        9.0,
+        9.0
+      ],
+      "id": 19,
+      "kind": "Input",
+      "name": "Commands",
+      "parent": 17,
+      "role": "textbox"
+    },
+    {
+      "bounds": [
+        16.0,
+        48.0,
+        360.0,
+        268.0
+      ],
+      "id": 9,
+      "kind": "Scroll",
+      "name": "Commands",
+      "parent": 10,
+      "role": "listbox"
+    },
+    {
+      "bounds": [
+        20.0,
+        48.0,
+        346.0,
+        265.0
+      ],
+      "clips": true,
+      "id": 11,
+      "kind": "View",
+      "parent": 9
+    },
+    {
+      "bounds": [
+        20.0,
+        48.0,
+        346.0,
+        40.0
+      ],
+      "id": 21,
+      "kind": "View",
+      "parent": 11
+    },
+    {
+      "bounds": [
+        20.0,
+        52.0,
+        346.0,
+        36.0
+      ],
+      "id": 55,
+      "kind": "View",
+      "name": "Suggestions",
+      "parent": 21,
+      "role": "heading"
+    },
+    {
+      "bounds": [
+        20.0,
+        52.0,
+        346.0,
+        36.0
+      ],
+      "id": 71,
+      "kind": "View",
+      "parent": 55
+    },
+    {
+      "bounds": [
+        20.0,
+        52.0,
+        346.0,
+        36.0
+      ],
+      "id": 104,
+      "kind": "View",
+      "parent": 71
+    },
+    {
+      "bounds": [
+        20.0,
+        52.0,
+        346.0,
+        36.0
+      ],
+      "id": 106,
+      "kind": "View",
+      "parent": 104,
+      "testID": "palette-group-Suggestions"
+    },
+    {
+      "bounds": [
+        28.0,
+        58.0,
+        330.0,
+        24.0
+      ],
+      "id": 108,
+      "kind": "Text",
+      "parent": 106,
+      "text": {
+        "box": [
+          28.0,
+          61.0,
+          92.2711181640625,
+          18.0
+        ],
+        "color": "#696960ff",
+        "content": "Suggestions",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 24.0,
+          "size": 16.0,
+          "weight": 500
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        20.0,
+        88.0,
+        346.0,
+        30.0
+      ],
+      "id": 23,
+      "kind": "View",
+      "parent": 11
+    },
+    {
+      "bounds": [
+        20.0,
+        88.0,
+        346.0,
+        30.0
+      ],
+      "id": 53,
+      "kind": "View",
+      "name": "New session",
+      "parent": 23,
+      "role": "option"
+    },
+    {
+      "bounds": [
+        20.0,
+        88.0,
+        346.0,
+        30.0
+      ],
+      "id": 69,
+      "kind": "View",
+      "parent": 53
+    },
+    {
+      "bounds": [
+        20.0,
+        88.0,
+        346.0,
+        30.0
+      ],
+      "id": 92,
+      "kind": "View",
+      "parent": 69
+    },
+    {
+      "bounds": [
+        20.0,
+        88.0,
+        346.0,
+        30.0
+      ],
+      "corners": [
+        9.0,
+        9.0,
+        9.0,
+        9.0
+      ],
+      "id": 94,
+      "kind": "View",
+      "parent": 92,
+      "style": {
+        "background": "#28282020"
+      },
+      "testID": "palette-new-session"
+    },
+    {
+      "bounds": [
+        28.0,
+        94.0,
+        74.0,
+        18.0
+      ],
+      "id": 96,
+      "kind": "Text",
+      "parent": 94,
+      "testID": "palette-new-session-label",
+      "text": {
+        "box": [
+          28.0,
+          96.0,
+          73.626708984375,
+          15.0
+        ],
+        "color": "#262521ff",
+        "content": "New session",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 18.0,
+          "size": 12.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        337.0,
+        94.0,
+        21.0,
+        18.0
+      ],
+      "id": 100,
+      "kind": "Text",
+      "parent": 94,
+      "testID": "palette-new-session-shortcut",
+      "text": {
+        "box": [
+          337.0,
+          96.0,
+          20.69091796875,
+          15.0
+        ],
+        "color": "#696960ff",
+        "content": "⌘N",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 18.0,
+          "size": 12.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        20.0,
+        118.0,
+        346.0,
+        30.0
+      ],
+      "id": 25,
+      "kind": "View",
+      "parent": 11
+    },
+    {
+      "bounds": [
+        20.0,
+        118.0,
+        346.0,
+        30.0
+      ],
+      "id": 51,
+      "kind": "View",
+      "name": "Open project",
+      "parent": 25,
+      "role": "option"
+    },
+    {
+      "bounds": [
+        20.0,
+        118.0,
+        346.0,
+        30.0
+      ],
+      "id": 67,
+      "kind": "View",
+      "parent": 51
+    },
+    {
+      "bounds": [
+        20.0,
+        118.0,
+        346.0,
+        30.0
+      ],
+      "id": 84,
+      "kind": "View",
+      "parent": 67
+    },
+    {
+      "bounds": [
+        20.0,
+        118.0,
+        346.0,
+        30.0
+      ],
+      "corners": [
+        9.0,
+        9.0,
+        9.0,
+        9.0
+      ],
+      "id": 86,
+      "kind": "View",
+      "parent": 84,
+      "testID": "palette-open-project"
+    },
+    {
+      "bounds": [
+        28.0,
+        124.0,
+        77.0,
+        18.0
+      ],
+      "id": 88,
+      "kind": "Text",
+      "parent": 86,
+      "testID": "palette-open-project-label",
+      "text": {
+        "box": [
+          28.0,
+          126.0,
+          76.25732421875,
+          15.0
+        ],
+        "color": "#262521ff",
+        "content": "Open project",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 18.0,
+          "size": 12.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        20.0,
+        148.0,
+        346.0,
+        30.0
+      ],
+      "id": 27,
+      "kind": "View",
+      "parent": 11
+    },
+    {
+      "bounds": [
+        20.0,
+        148.0,
+        346.0,
+        30.0
+      ],
+      "id": 49,
+      "kind": "View",
+      "name": "Settings",
+      "parent": 27,
+      "role": "option"
+    },
+    {
+      "bounds": [
+        20.0,
+        148.0,
+        346.0,
+        30.0
+      ],
+      "id": 65,
+      "kind": "View",
+      "parent": 49
+    },
+    {
+      "bounds": [
+        20.0,
+        148.0,
+        346.0,
+        30.0
+      ],
+      "id": 72,
+      "kind": "View",
+      "parent": 65
+    },
+    {
+      "bounds": [
+        20.0,
+        148.0,
+        346.0,
+        30.0
+      ],
+      "corners": [
+        9.0,
+        9.0,
+        9.0,
+        9.0
+      ],
+      "id": 74,
+      "kind": "View",
+      "parent": 72,
+      "testID": "palette-settings"
+    },
+    {
+      "bounds": [
+        28.0,
+        154.0,
+        49.0,
+        18.0
+      ],
+      "id": 76,
+      "kind": "Text",
+      "parent": 74,
+      "testID": "palette-settings-label",
+      "text": {
+        "box": [
+          28.0,
+          156.0,
+          48.4375,
+          15.0
+        ],
+        "color": "#262521ff",
+        "content": "Settings",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 18.0,
+          "size": 12.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        342.0,
+        154.0,
+        16.0,
+        18.0
+      ],
+      "id": 80,
+      "kind": "Text",
+      "parent": 74,
+      "testID": "palette-settings-shortcut",
+      "text": {
+        "box": [
+          342.0,
+          156.0,
+          15.12451171875,
+          15.0
+        ],
+        "color": "#696960ff",
+        "content": "⌘,",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 18.0,
+          "size": 12.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        20.0,
+        178.0,
+        346.0,
+        30.0
+      ],
+      "id": 29,
+      "kind": "View",
+      "parent": 11
+    },
+    {
+      "bounds": [
+        20.0,
+        178.0,
+        346.0,
+        30.0
+      ],
+      "effectiveOpacity": 0.5,
+      "id": 47,
+      "kind": "View",
+      "name": "Archived sessions",
+      "parent": 29,
+      "role": "option",
+      "states": [
+        "disabled"
+      ],
+      "style": {
+        "opacity": 0.5
+      }
+    },
+    {
+      "bounds": [
+        20.0,
+        178.0,
+        346.0,
+        30.0
+      ],
+      "effectiveOpacity": 0.5,
+      "id": 63,
+      "kind": "View",
+      "parent": 47
+    },
+    {
+      "bounds": [
+        20.0,
+        178.0,
+        346.0,
+        30.0
+      ],
+      "effectiveOpacity": 0.5,
+      "id": 64,
+      "kind": "View",
+      "parent": 63
+    },
+    {
+      "bounds": [
+        20.0,
+        178.0,
+        346.0,
+        30.0
+      ],
+      "corners": [
+        9.0,
+        9.0,
+        9.0,
+        9.0
+      ],
+      "effectiveOpacity": 0.5,
+      "id": 66,
+      "kind": "View",
+      "parent": 64,
+      "testID": "palette-archived"
+    },
+    {
+      "bounds": [
+        28.0,
+        184.0,
+        106.0,
+        18.0
+      ],
+      "effectiveOpacity": 0.5,
+      "id": 68,
+      "kind": "Text",
+      "parent": 66,
+      "testID": "palette-archived-label",
+      "text": {
+        "box": [
+          28.0,
+          186.0,
+          105.6396484375,
+          15.0
+        ],
+        "color": "#262521ff",
+        "content": "Archived sessions",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 18.0,
+          "size": 12.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        20.0,
+        208.0,
+        346.0,
+        5.0
+      ],
+      "id": 31,
+      "kind": "View",
+      "parent": 11
+    },
+    {
+      "bounds": [
+        12.0,
+        212.0,
+        362.0,
+        1.0
+      ],
+      "id": 45,
+      "kind": "View",
+      "parent": 31,
+      "style": {
+        "background": "#e6e2debf"
+      }
+    },
+    {
+      "bounds": [
+        20.0,
+        213.0,
+        346.0,
+        40.0
+      ],
+      "id": 33,
+      "kind": "View",
+      "parent": 11
+    },
+    {
+      "bounds": [
+        20.0,
+        217.0,
+        346.0,
+        36.0
+      ],
+      "id": 43,
+      "kind": "View",
+      "name": "Themes",
+      "parent": 33,
+      "role": "heading"
+    },
+    {
+      "bounds": [
+        20.0,
+        217.0,
+        346.0,
+        36.0
+      ],
+      "id": 61,
+      "kind": "View",
+      "parent": 43
+    },
+    {
+      "bounds": [
+        20.0,
+        217.0,
+        346.0,
+        36.0
+      ],
+      "id": 56,
+      "kind": "View",
+      "parent": 61
+    },
+    {
+      "bounds": [
+        20.0,
+        217.0,
+        346.0,
+        36.0
+      ],
+      "id": 58,
+      "kind": "View",
+      "parent": 56,
+      "testID": "palette-group-Themes"
+    },
+    {
+      "bounds": [
+        28.0,
+        223.0,
+        330.0,
+        24.0
+      ],
+      "id": 60,
+      "kind": "Text",
+      "parent": 58,
+      "text": {
+        "box": [
+          28.0,
+          226.0,
+          59.50666809082031,
+          18.0
+        ],
+        "color": "#696960ff",
+        "content": "Themes",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 24.0,
+          "size": 16.0,
+          "weight": 500
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        20.0,
+        253.0,
+        346.0,
+        30.0
+      ],
+      "id": 35,
+      "kind": "View",
+      "parent": 11
+    },
+    {
+      "bounds": [
+        20.0,
+        253.0,
+        346.0,
+        30.0
+      ],
+      "id": 41,
+      "kind": "View",
+      "name": "Light theme",
+      "parent": 35,
+      "role": "option"
+    },
+    {
+      "bounds": [
+        20.0,
+        253.0,
+        346.0,
+        30.0
+      ],
+      "id": 59,
+      "kind": "View",
+      "parent": 41
+    },
+    {
+      "bounds": [
+        20.0,
+        253.0,
+        346.0,
+        30.0
+      ],
+      "id": 48,
+      "kind": "View",
+      "parent": 59
+    },
+    {
+      "bounds": [
+        20.0,
+        253.0,
+        346.0,
+        30.0
+      ],
+      "corners": [
+        9.0,
+        9.0,
+        9.0,
+        9.0
+      ],
+      "id": 50,
+      "kind": "View",
+      "parent": 48,
+      "testID": "palette-theme-light"
+    },
+    {
+      "bounds": [
+        28.0,
+        259.0,
+        70.0,
+        18.0
+      ],
+      "id": 52,
+      "kind": "Text",
+      "parent": 50,
+      "testID": "palette-theme-light-label",
+      "text": {
+        "box": [
+          28.0,
+          261.0,
+          69.866943359375,
+          15.0
+        ],
+        "color": "#262521ff",
+        "content": "Light theme",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 18.0,
+          "size": 12.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        20.0,
+        283.0,
+        346.0,
+        30.0
+      ],
+      "id": 37,
+      "kind": "View",
+      "parent": 11
+    },
+    {
+      "bounds": [
+        20.0,
+        283.0,
+        346.0,
+        30.0
+      ],
+      "id": 39,
+      "kind": "View",
+      "name": "Dark theme",
+      "parent": 37,
+      "role": "option"
+    },
+    {
+      "bounds": [
+        20.0,
+        283.0,
+        346.0,
+        30.0
+      ],
+      "id": 57,
+      "kind": "View",
+      "parent": 39
+    },
+    {
+      "bounds": [
+        20.0,
+        283.0,
+        346.0,
+        30.0
+      ],
+      "id": 40,
+      "kind": "View",
+      "parent": 57
+    },
+    {
+      "bounds": [
+        20.0,
+        283.0,
+        346.0,
+        30.0
+      ],
+      "corners": [
+        9.0,
+        9.0,
+        9.0,
+        9.0
+      ],
+      "id": 42,
+      "kind": "View",
+      "parent": 40,
+      "testID": "palette-theme-dark"
+    },
+    {
+      "bounds": [
+        28.0,
+        289.0,
+        68.0,
+        18.0
+      ],
+      "id": 44,
+      "kind": "Text",
+      "parent": 42,
+      "testID": "palette-theme-dark-label",
+      "text": {
+        "box": [
+          28.0,
+          291.0,
+          67.730712890625,
+          15.0
+        ],
+        "color": "#262521ff",
+        "content": "Dark theme",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 18.0,
+          "size": 12.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        16.0,
+        332.0,
+        360.0,
+        300.0
+      ],
+      "id": 24,
+      "kind": "View",
+      "parent": 6,
+      "testID": "palette-empty"
+    },
+    {
+      "bounds": [
+        16.0,
+        332.0,
+        360.0,
+        300.0
+      ],
+      "clips": true,
+      "corners": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "id": 26,
+      "kind": "View",
+      "parent": 24,
+      "testID": "palette-empty-root"
+    },
+    {
+      "bounds": [
+        16.0,
+        332.0,
+        360.0,
+        32.0
+      ],
+      "id": 13,
+      "kind": "View",
+      "parent": 26
+    },
+    {
+      "bounds": [
+        28.0,
+        340.0,
+        16.0,
+        16.0
+      ],
+      "id": 34,
+      "kind": "View",
+      "parent": 13
+    },
+    {
+      "bounds": [
+        28.0,
+        340.0,
+        16.0,
+        16.0
+      ],
+      "effectiveOpacity": 0.5,
+      "id": 36,
+      "kind": "Image",
+      "parent": 34,
+      "style": {
+        "opacity": 0.5
+      }
+    },
+    {
+      "bounds": [
+        52.0,
+        332.0,
+        312.0,
+        32.0
+      ],
+      "corners": [
+        9.0,
+        9.0,
+        9.0,
+        9.0
+      ],
+      "id": 15,
+      "kind": "Input",
+      "name": "Commands",
+      "parent": 13,
+      "role": "textbox"
+    },
+    {
+      "bounds": [
+        16.0,
+        364.0,
+        360.0,
+        0.0
+      ],
+      "id": 5,
+      "kind": "Scroll",
+      "parent": 26
+    },
+    {
+      "bounds": [
+        16.0,
+        364.0,
+        360.0,
+        0.0
+      ],
+      "clips": true,
+      "id": 7,
+      "kind": "View",
+      "parent": 5
+    },
+    {
+      "bounds": [
+        16.0,
+        364.0,
+        354.0,
+        68.0
+      ],
+      "id": 28,
+      "kind": "View",
+      "parent": 26
+    },
+    {
+      "bounds": [
+        16.0,
+        364.0,
+        354.0,
+        68.0
+      ],
+      "id": 30,
+      "kind": "Text",
+      "parent": 28,
+      "testID": "palette-empty-empty",
+      "text": {
+        "box": [
+          139.421875,
+          390.0,
+          107.15625,
+          16.0
+        ],
+        "color": "#262521ff",
+        "content": "No results found.",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 400
+        },
+        "lines": 1
+      }
+    }
+  ],
+  "scheme": "light",
+  "source": "nsh",
+  "unit": "command",
+  "unreported": [
+    "border",
+    "padding"
+  ],
+  "viewport": {
+    "dpr": 2,
+    "height": 800.0,
+    "width": 1280.0
+  }
+}

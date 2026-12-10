@@ -1,0 +1,86 @@
+{
+  "worktree": "primitives-a",
+  "host": ".nsh/target/debug/nsh-app-openchamber-native-macos-host",
+  "tests": [
+    {
+      "test": "busy-dots",
+      "hostSha256": "94d7693c08ae19bde113d188088c514d534b759165ea5d43006e72114420b197"
+    },
+    {
+      "test": "card",
+      "hostSha256": "329373cdc2865aabedcc96563d97f51d9d18d137e2062acddebab44747c43730"
+    },
+    {
+      "test": "checkbox",
+      "hostSha256": "1fb404b54dd87cbf7b9232c8df3db62d74dd8167d0e1de77c33059e429514896"
+    },
+    {
+      "test": "collapsible",
+      "hostSha256": "f0c2cb1cb69656a02a77dea24d01e55962348b168e92096f0337866a0763b375"
+    },
+    {
+      "test": "column-resize-handle",
+      "hostSha256": "79eb2496dda4b1288dc736f467da9d2ebafbfb98145dd3c53309358d3441f507"
+    },
+    {
+      "test": "command",
+      "hostSha256": "79eb2496dda4b1288dc736f467da9d2ebafbfb98145dd3c53309358d3441f507"
+    },
+    {
+      "test": "confirm-dialog",
+      "hostSha256": "79eb2496dda4b1288dc736f467da9d2ebafbfb98145dd3c53309358d3441f507"
+    },
+    {
+      "test": "content-state",
+      "hostSha256": "79eb2496dda4b1288dc736f467da9d2ebafbfb98145dd3c53309358d3441f507"
+    },
+    {
+      "test": "context-menu",
+      "hostSha256": "79eb2496dda4b1288dc736f467da9d2ebafbfb98145dd3c53309358d3441f507"
+    },
+    {
+      "test": "startup-overlays",
+      "hostSha256": "79eb2496dda4b1288dc736f467da9d2ebafbfb98145dd3c53309358d3441f507"
+    },
+    {
+      "test": "primitives-a-completion",
+      "hostSha256": "79eb2496dda4b1288dc736f467da9d2ebafbfb98145dd3c53309358d3441f507"
+    }
+  ],
+  "images": {
+    "units/busy-dots/macos.light.png": "168b19c0d104dc9d20529d91c6a6435a6ff554db79e2ca762d4eda0ebd078514",
+    "units/busy-dots/macos.dark.png": "e5c0f50d7c4df7bb92daf563357bd2a67397fd7eca0595e2d702455d81f6e50b",
+    "units/card/macos.light.png": "032cf6d33d08902085d658b5ae9b85824dd00fb03bcb5f8f58549c85213697ce",
+    "units/card/macos.dark.png": "4f04d2e7ed4e154768fb6df45017ba270123f9a3a1ad0256d81dc875a6d17190",
+    "units/checkbox/macos.light.png": "1c0de635fa5a78c7a24ac89c91a0c25007022242bba04a140df034fe389c3964",
+    "units/checkbox/macos.dark.png": "9c078f88c7b893c29cd6e2a1e470a6698189c9d0d12a588a03e457aaa50f53c2",
+    "units/collapsible/macos.light.png": "76e6fe0c35873245aa2b1080a6c2632c9686438dfbfea22590471a9c0a92f06d",
+    "units/collapsible/macos.dark.png": "07233ddff0ba1c4e1871ff5e2e08724235b0d123925cfc732b4fe8702615415e",
+    "units/column-resize-handle/macos.light.png": "73d6b3b4024c605b082269c446c4baedfac71a31bcd9f401dc1de348c9cc50d4",
+    "units/column-resize-handle/macos.dark.png": "577711d768e63103cd7092dd1d05a289aa11d0771da45b56091f163753f95240",
+    "units/command/macos.light.png": "f933d924f2dcafec5c968787e2ebf6a920896964fa8b094ff8e4ee4523780d5b",
+    "units/command/macos.dark.png": "1372fa52e33f79a0b2a18cc3b60b6a108e0982af4f4b3b789a139b2b96fd174d",
+    "units/confirm-dialog/macos.light.png": "5500b5016599885628dd6bcb34725e8bd61ec6b0a8a6c51af60cc91007a7519c",
+    "units/confirm-dialog/macos.dark.png": "e72f81e861c297298626a8bb869a98ce15488c0ce08017ab3f9671dca399cbb1",
+    "units/content-state/macos.light.png": "97baee0a2596a5065fe54a96480a61f35cdfd137d6ef35f9a2a0559bc97f49cf",
+    "units/content-state/macos.dark.png": "a4a765b337493b25ba3a9d3e28c224458776bb541deb4c698ab0f94cfddf61ee",
+    "units/context-menu/macos.light.png": "e345f26ee57ead3db8ef973e86f7c3906e208bb516e1767a9389270b16225438",
+    "units/context-menu/macos.dark.png": "6751cbc73075fc3d75ed72d5d0400db8f904d9ae7a1a588f40bd28a1c8a1aa21",
+    "units/startup-overlays/macos.light.png": "ee00f39d55022de5a9e9879872d8f828dfc19d07d8bba4db8bd3131b73028110",
+    "units/startup-overlays/macos.dark.png": "d5cb6b3755ab9048506e90c48c3ccc54b14bc5e18eec5ef5e76a238826630811",
+    "units/about-dialog/macos.light.png": "39196436e337c336f6e9dd20c1a3d44765d2dedd00cfd1efce01b820061acad2",
+    "units/about-dialog/macos.dark.png": "c52e8a36ed4558155abb2059d251e044e8a5da739cb5195d418014fb2494b3c4",
+    "units/about-logo/macos.light.png": "1fcbe347b32f72e5ed6c262b47103884eb124ec8f77691a399551a89eba997a6",
+    "units/about-logo/macos.dark.png": "92d75d1eea3a04bd268b2e3777399336ca7c987702ee15650b107bbede37511e",
+    "units/action-toolbar/macos.light.png": "f3fe3b23997c02124512bc3e7fdc564e30c0ef47c83f22c7a65bbcc4305f7b4e",
+    "units/action-toolbar/macos.dark.png": "a5386a3554a36e0518275b9c61f7d0689e62b41607a3253978d64495671f1c06",
+    "units/attached-overlay-scrollbar/macos.light.png": "1457584f6515a66161f44a1b3336f4567101791c6a6342d0fe1b49711966b6a8",
+    "units/attached-overlay-scrollbar/macos.dark.png": "065c990079eefdc4215f0b572052aa1fdd97acaa47c8fae41796aa5722803628",
+    "units/code-mirror-editor/macos.light.png": "50864dad87fc792d587ea24f4755a06fd1fda90e41da62ef96ed77bbe2b907c2",
+    "units/code-mirror-editor/macos.dark.png": "157234e42c058d70a3abcc3349e9b93fb5054aca2c814abfff8f1710f1d95b7e",
+    "units/command-palette/macos.light.png": "ed3be9cef98bce47a952c16e16ab69ade6d270f24a4ab5d0080eecb1bfe8f665",
+    "units/command-palette/macos.dark.png": "d7a356032dbc9139eff616b1891566c1297d2b2ee41806d07f38b464fa97d308",
+    "units/context-usage-display/macos.light.png": "13fb95a7313059bf75dea4e17296c452dd3fc27d220a5bcbaaa65b1a13e20ce6",
+    "units/context-usage-display/macos.dark.png": "60b8cee040fac0d7d4e95b8912d977cfe5e4320247c92c206864b3b6b9628bcd"
+  }
+}

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenChamber on NSH: A–C primitives</title>
+  <style>
+    body { margin: 24px; font: 14px/1.5 system-ui, sans-serif; color: #262521; background: #fdfcfa; }
+    nav { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+    section { margin: 32px 0; }
+    h2 { margin-bottom: 8px; }
+    h3 { margin-bottom: 4px; }
+    .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; max-width: 1300px; }
+    figure { margin: 0; }
+    figcaption { margin-bottom: 4px; color: #696960; }
+    img { display: block; max-width: 100%; border: 1px solid #e6e2de; }
+    .missing { padding: 12px; background: #f3f2f0; }
+    details { margin-bottom: 12px; }
+  </style>
+</head>
+<body>
+  <h1>A–C primitives</h1>
+  <p><a href="screens.html">OpenChamber screen comparisons</a></p>
+  <p>These are the fixtures captured in a real macOS window. Interactive states that are not pictured are covered separately by the behavior tests.</p>
+  <nav aria-label="Primitives"></nav>
+  <main></main>
+  <script>
+    const units = [
+      ["about-dialog", "About dialog"],
+      ["about-logo", "About logo"],
+      ["action-toolbar", "Action toolbar"],
+      ["attached-overlay-scrollbar", "Attached scrollbar under a fixed header"],
+      ["busy-dots", "Busy dots"],
+      ["card", "Card"],
+      ["checkbox", "Checkbox"],
+      ["code-mirror-editor", "Code editor"],
+      ["collapsible", "Collapsible"],
+      ["column-resize-handle", "Column resize handle"],
+      ["command", "Command"],
+      ["command-palette", "Command palette"],
+      ["confirm-dialog", "Confirm dialog"],
+      ["content-state", "Content and loading states"],
+      ["context-menu", "Context menu"],
+      ["context-usage-display", "Context usage"],
+      ["startup-overlays", "Startup overlay"],
+    ];
+    const differences = {
+      "busy-dots": "AppKit rounds the capture's bottom corners. The black pixels outside the window are part of the capture, not the dots.",
+      "confirm-dialog": "The native dialog's corners curve further into the sides, and its edge and button shadows are softer.",
+      "context-menu": "The native window highlights Rename after the right click. The React capture opens with no row highlighted. The native menu's outer shadow is clipped close to the popup.",
+    };
+
+    for (const [id, title] of units) {
+      const link = document.createElement("a");
+      link.href = `#${id}`;
+      link.textContent = title;
+      document.querySelector("nav").append(link);
+
+      const section = document.createElement("section");
+      section.id = id;
+      section.innerHTML = `<h2>${title}</h2>`;
+      for (const scheme of ["light", "dark"]) {
+        const heading = document.createElement("h3");
+        heading.textContent = scheme === "light" ? "Light" : "Dark";
+        const pair = document.createElement("div");
+        pair.className = "pair";
+        for (const [file, label] of [["react", "React"], ["macos", "NSH, macOS window"]]) {
+          const figure = document.createElement("figure");
+          const caption = document.createElement("figcaption");
+          caption.textContent = label;
+          const image = document.createElement("img");
+          image.loading = "lazy";
+          image.alt = `${title}, ${scheme}, ${label}`;
+          image.addEventListener("error", () => {
+            const missing = document.createElement("p");
+            missing.className = "missing";
+            missing.textContent = "Screenshot unavailable.";
+            image.replaceWith(missing);
+          }, { once: true });
+          image.src = `${id}/${file}.${scheme}.png`;
+          figure.append(caption, image);
+          pair.append(figure);
+        }
+        const evidence = document.createElement("p");
+        const compare = document.createElement("a");
+        compare.href = `${id}/compare.${scheme}.txt`;
+        compare.textContent = "Tree comparison";
+        evidence.append(compare);
+        section.append(heading, pair, evidence);
+        if (differences[id]) {
+          const detail = document.createElement("details");
+          const summary = document.createElement("summary");
+          summary.textContent = "Visible difference";
+          const explanation = document.createElement("p");
+          explanation.textContent = differences[id];
+          const crop = document.createElement("img");
+          crop.src = `${id}/difference.${scheme}.png`;
+          crop.alt = `${title} detail, ${scheme}: React on the left, NSH on the right`;
+          crop.loading = "lazy";
+          detail.append(summary, explanation, crop);
+          section.append(detail);
+        }
+      }
+      document.querySelector("main").append(section);
+    }
+  </script>
+</body>
+</html>

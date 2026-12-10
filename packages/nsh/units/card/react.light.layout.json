@@ -1,0 +1,391 @@
+{
+  "source": "react",
+  "unit": "card",
+  "scheme": "light",
+  "scale": 2,
+  "root": {
+    "width": 360,
+    "height": 266,
+    "background": "#fdfcfaff",
+    "color": "#262521ff"
+  },
+  "nodes": [
+    {
+      "testID": "card",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 16,
+        "width": 328,
+        "height": 144
+      },
+      "background": "#f3f2f0ff",
+      "color": "#262521ff",
+      "border": {
+        "width": 1,
+        "color": "#e6e2debf"
+      },
+      "opacity": 1,
+      "radius": 12,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px",
+      "states": {
+        "hover": {
+          "background": "#f3f2f0ff",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#e6e2debf"
+          },
+          "opacity": 1
+        },
+        "active": {
+          "background": "#f3f2f0ff",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#e6e2debf"
+          },
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "card-header",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 17,
+        "y": 41,
+        "width": 326,
+        "height": 22
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 24,
+        "right": 24
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "card-title",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 41,
+        "y": 41,
+        "width": 278,
+        "height": 16
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Project settings",
+      "textBounds": {
+        "x": 41,
+        "y": 40,
+        "width": 119.734375,
+        "height": 18
+      },
+      "font": {
+        "size": 16,
+        "weight": 600,
+        "lineHeight": 16,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "card-content",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 17,
+        "y": 87,
+        "width": 326,
+        "height": 48
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 24,
+        "right": 24
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "card-body",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 41,
+        "y": 87,
+        "width": 278,
+        "height": 48
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Cards group related settings on an elevated surface.",
+      "textBounds": {
+        "x": 41,
+        "y": 90,
+        "width": 250.4375,
+        "height": 42
+      },
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "card-bare",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 16,
+        "y": 176,
+        "width": 328,
+        "height": 74
+      },
+      "background": "#f3f2f0ff",
+      "color": "#262521ff",
+      "border": {
+        "width": 1,
+        "color": "#e6e2debf"
+      },
+      "opacity": 1,
+      "radius": 12,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px",
+      "states": {
+        "hover": {
+          "background": "#f3f2f0ff",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#e6e2debf"
+          },
+          "opacity": 1
+        },
+        "active": {
+          "background": "#f3f2f0ff",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#e6e2debf"
+          },
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "card-bare-content",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 17,
+        "y": 201,
+        "width": 326,
+        "height": 24
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 24,
+        "right": 24
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "card-bare-body",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 41,
+        "y": 201,
+        "width": 278,
+        "height": 24
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "A card without a header",
+      "textBounds": {
+        "x": 41,
+        "y": 204,
+        "width": 172.515625,
+        "height": 18
+      },
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    }
+  ]
+}

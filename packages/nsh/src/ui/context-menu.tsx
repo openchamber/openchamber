@@ -1,0 +1,84 @@
+import { cleanup, keymap, signal, View } from "nsh";
+import type { JSX } from "nsh";
+import { ContextMenu as BaseContextMenu } from "nsh/base";
+
+import {
+  DROPDOWN_MENU_POPUP_CLASS,
+  DROPDOWN_MENU_POPUP_ENDING_CLASS,
+  DROPDOWN_MENU_POPUP_STARTING_CLASS,
+  DropdownMenuItem,
+  DropdownMenuNavigation,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+} from "./dropdown-menu/dropdown-menu";
+import { useMenuWindowDismiss } from "./dropdown-menu/menu-window-dismiss";
+
+const POPUP_STYLE = { maskImage: "linear-gradient(#000, #000)" };
+
+export type ContextMenuOpenChangeReason = "pointer" | "keyboard" | "select" | "dismiss" | "windowBlur";
+
+export type ContextMenuProps = {
+  trigger: JSX.Element;
+  children?: JSX.Element;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  disabled?: boolean;
+  popupClass?: string;
+  triggerClass?: string;
+  triggerTestID?: string;
+  testID?: string;
+};
+
+export function ContextMenu(props: ContextMenuProps) {
+  const own = signal(false);
+  const open = () => props.open ?? own();
+  const setOpen = (next: boolean) => {
+    if (props.open === undefined) own.set(next);
+    props.onOpenChange?.(next);
+  };
+  useMenuWindowDismiss(open, () => setOpen(false));
+  let unbind: (() => void) | undefined;
+  cleanup(() => unbind?.());
+  return (
+    <BaseContextMenu
+      testID={props.testID}
+      open={open()}
+      disabled={props.disabled}
+      offset={-5}
+      onOpenChange={({ open: next }) => setOpen(next)}
+      popupClass={`${DROPDOWN_MENU_POPUP_CLASS} origin-top-left rtl:origin-top-right translate-x-[2px] rtl:-translate-x-[2px] ${props.popupClass ?? ""}`}
+      popupStyle={POPUP_STYLE}
+      popupStartingClass={DROPDOWN_MENU_POPUP_STARTING_CLASS}
+      popupEndingClass={DROPDOWN_MENU_POPUP_ENDING_CLASS}
+      trigger={
+        <View
+          testID={props.triggerTestID}
+          focusable
+          class={props.triggerClass}
+          onFocus={() => {
+            unbind?.();
+            unbind = keymap.bind(
+              "shift+f10",
+              () => {
+                if (!props.disabled) setOpen(true);
+              },
+              { forFocus: true },
+            );
+          }}
+          onBlur={() => {
+            unbind?.();
+            unbind = undefined;
+          }}
+        >
+          {props.trigger}
+        </View>
+      }
+    >
+      <DropdownMenuNavigation open={open}>{props.children}</DropdownMenuNavigation>
+    </BaseContextMenu>
+  );
+}
+
+export const ContextMenuItem = DropdownMenuItem;
+export const ContextMenuSeparator = DropdownMenuSeparator;
+export const ContextMenuSub = DropdownMenuSub;

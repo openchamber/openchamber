@@ -28,10 +28,19 @@ const theme: ThemeContextValue = {
   setDarkThemePreference: () => {},
 };
 
-export function OpenChamberLogoFixture() {
+export function LogoProviders({ children }: { children: React.ReactNode }) {
   return (
     <I18nProvider>
       <ThemeSystemContext.Provider value={theme}>
+        {children}
+      </ThemeSystemContext.Provider>
+    </I18nProvider>
+  );
+}
+
+export function OpenChamberLogoFixture() {
+  return (
+    <LogoProviders>
         <div style={{ display: "flex", flexDirection: "row", alignItems: "flex-start", gap: 16, padding: 16 }}>
           {logoStates.map((state) => (
             <div key={state.id} data-testid={state.id} style={{ display: "flex" }}>
@@ -39,7 +48,6 @@ export function OpenChamberLogoFixture() {
             </div>
           ))}
         </div>
-      </ThemeSystemContext.Provider>
-    </I18nProvider>
+    </LogoProviders>
   );
 }

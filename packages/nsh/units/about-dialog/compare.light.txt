@@ -1,0 +1,8 @@
+text "Close": missing in NSH (reference at 455.5,70.5, 40.90625×18)
+#about-title: x +21.22 px
+#about-title: w -41.42 px
+text "OpenChamber version 2.0.1": x -1.38 px
+#about-paragraph-2: x +20 px
+#about-paragraph-2: w -40 px
+text "Made with love for the community": middle y -3.5 px
+7 hints; matched 10 of 10 controls and 9 of 10 texts

@@ -1,8 +1,22 @@
-import { host, mount, Text, View } from "nsh";
-
+import { Text, View, host, mount } from "nsh";
+import { AboutDialogFailureFixture, AboutDialogFixture } from "./fixtures/about-dialog";
+import { AboutLogoFixture } from "./fixtures/about-logo";
+import { ActionToolbarFixture } from "./fixtures/action-toolbar";
+import { AttachedOverlayScrollbarFixture } from "./fixtures/attached-overlay-scrollbar";
+import { BusyDotsFixture } from "./fixtures/busy-dots";
 import { ButtonFixture } from "./fixtures/button";
+import { CardFixture } from "./fixtures/card";
+import { CheckboxFixture } from "./fixtures/checkbox";
+import { CodeMirrorEditorFixture } from "./fixtures/code-mirror-editor";
+import { CollapsibleFixture } from "./fixtures/collapsible";
+import { ColumnResizeHandleFixture } from "./fixtures/column-resize-handle";
+import { CommandFixture } from "./fixtures/command";
+import { CommandPaletteFixture } from "./fixtures/command-palette";
 import { ComposerFixture } from "./fixtures/composer";
-import { I18nFixture } from "./fixtures/i18n";
+import { ConfirmDialogFixture } from "./fixtures/confirm-dialog";
+import { ContentStateFixture } from "./fixtures/content-state";
+import { ContextMenuFixture } from "./fixtures/context-menu";
+import { ContextUsageDisplayFixture } from "./fixtures/context-usage-display";
 import { DateTimeClockFixture, DateTimeFixture, DateTimeOpenFixture } from "./fixtures/date-time";
 import { DialogFixture, DialogFullFixture, DialogRtlFixture, DialogSheetFixture } from "./fixtures/dialog";
 import { DiffCountFixture } from "./fixtures/diff-count";
@@ -10,14 +24,15 @@ import { DropdownMenuFixture, DropdownMenuKeyboardFixture, DropdownMenuLongFixtu
 import { DropdownTriggerFixture } from "./fixtures/dropdown-trigger";
 import { ErrorBoundaryDetailsFixture, ErrorBoundaryFixture } from "./fixtures/error-boundary";
 import { FileContentSearchFixture } from "./fixtures/file-content-search";
+import { FireworksTriggerFixture, fireworksFixtures } from "./fixtures/fireworks";
 import { HelpDialogFixture } from "./fixtures/help-dialog";
-import { MemoryDebugCopyFailsFixture, MemoryDebugFixture, MemoryDebugRequestsFixture, MemoryDebugStreamingFixture } from "./fixtures/memory-debug";
+import { I18nFixture } from "./fixtures/i18n";
 import { InputFixture } from "./fixtures/input";
 import { JsonTreeBehaviorFixture, JsonTreeFixture } from "./fixtures/json-tree";
 import { KeepAliveFixture } from "./fixtures/keep-alive";
-import { fireworksFixtures, FireworksTriggerFixture } from "./fixtures/fireworks";
 import { LevitatingLogoFixture, LevitatingLogoMotionFixture } from "./fixtures/levitating-logo";
 import { MatchHighlightFixture } from "./fixtures/match-highlight";
+import { MemoryDebugCopyFailsFixture, MemoryDebugFixture, MemoryDebugRequestsFixture, MemoryDebugStreamingFixture } from "./fixtures/memory-debug";
 import { MobileHeaderFixture } from "./fixtures/mobile-header";
 import { MobileOverlayPanelFixture } from "./fixtures/mobile-overlay-panel";
 import { MobileSheetListFixture } from "./fixtures/mobile-sheet-list";
@@ -30,72 +45,86 @@ import { ProviderLogoFixture } from "./fixtures/provider-logo";
 import { RadioFixture } from "./fixtures/radio";
 import { ResizableSidebarColumnFixture } from "./fixtures/resizable-sidebar-column";
 import { RowTooltipFixture } from "./fixtures/row-tooltip";
+import { ChatFixture, SettingsFixture } from "./fixtures/screens";
 import { ScrollableOverlayFixture } from "./fixtures/scrollable-overlay";
 import { SelectFixture } from "./fixtures/select";
+import { SelectionFixture } from "./fixtures/selection";
 import { SkeletonFixture } from "./fixtures/skeleton";
 import { SonnerFixture } from "./fixtures/sonner";
 import { SortableTabsStripFixture } from "./fixtures/sortable-tabs-strip";
 import { SpinnerFixture } from "./fixtures/spinner";
+import { StartupOverlaysFixture } from "./fixtures/startup-overlays";
 import { StatusImageFixture } from "./fixtures/status-image";
 import { SwitchFixture } from "./fixtures/switch";
 import { TextFixture } from "./fixtures/text";
 import { TextareaFixture } from "./fixtures/textarea";
 import { TooltipFixture } from "./fixtures/tooltip";
 import { UpdateDialogFixture } from "./fixtures/update-dialog";
-import { ChatFixture, SettingsFixture } from "./fixtures/screens";
-import { SelectionFixture } from "./fixtures/selection";
 
 const fixtures = new Map([
+  ...fireworksFixtures,
+  ["about-dialog", AboutDialogFixture],
+  ["about-dialog-unavailable", AboutDialogFailureFixture],
+  ["about-logo", AboutLogoFixture],
+  ["action-toolbar", ActionToolbarFixture],
+  ["attached-overlay-scrollbar", AttachedOverlayScrollbarFixture],
+  ["busy-dots", BusyDotsFixture],
   ["button", ButtonFixture],
+  ["card", CardFixture],
+  ["chat", ChatFixture],
+  ["checkbox", CheckboxFixture],
+  ["code-mirror-editor", CodeMirrorEditorFixture],
+  ["collapsible", CollapsibleFixture],
+  ["column-resize-handle", ColumnResizeHandleFixture],
+  ["command", CommandFixture],
+  ["command-palette", CommandPaletteFixture],
+  ["composer", ComposerFixture],
+  ["confirm-dialog", ConfirmDialogFixture],
+  ["content-state", ContentStateFixture],
+  ["context-menu", ContextMenuFixture],
+  ["context-usage-display", ContextUsageDisplayFixture],
+  ["date-time", DateTimeFixture],
+  ["date-time-clock", DateTimeClockFixture],
+  ["date-time-open", DateTimeOpenFixture],
+  ["dialog", DialogFixture],
+  ["dialog-full", DialogFullFixture],
+  ["dialog-rtl", DialogRtlFixture],
+  ["dialog-sheet", DialogSheetFixture],
+  ["diff-count", DiffCountFixture],
   ["dropdown-menu", DropdownMenuFixture],
   ["dropdown-menu-keyboard", DropdownMenuKeyboardFixture],
   ["dropdown-menu-long", DropdownMenuLongFixture],
   ["dropdown-trigger", DropdownTriggerFixture],
+  ["error-boundary", ErrorBoundaryFixture],
+  ["error-boundary-details", ErrorBoundaryDetailsFixture],
+  ["file-search", FileContentSearchFixture],
+  ["file-search-busy", FileContentSearchFixture],
+  ["file-search-results", FileContentSearchFixture],
+  ["fireworks-trigger", FireworksTriggerFixture],
+  ["heap-snapshot", HeapSnapshotFixture],
+  ["heap-snapshot-local", HeapSnapshotLocalFixture],
+  ["help-dialog", HelpDialogFixture],
+  ["i18n", I18nFixture],
   ["input", InputFixture],
   ["json-tree", JsonTreeFixture],
   ["json-tree-behavior", JsonTreeBehaviorFixture],
-  ...fireworksFixtures,
-  ["fireworks-trigger", FireworksTriggerFixture],
+  ["keep-alive", KeepAliveFixture],
   ["levitating-logo", LevitatingLogoFixture],
   ["levitating-logo-motion", LevitatingLogoMotionFixture],
-  ["diff-count", DiffCountFixture],
   ["match-highlight", MatchHighlightFixture],
-  ["openchamber-logo", OpenChamberLogoFixture],
-  ["mobile-sheet-list", MobileSheetListFixture],
-  ["mobile-overlay-panel", MobileOverlayPanelFixture],
+  ["memory-debug", MemoryDebugFixture],
+  ["memory-debug-copy-fails", MemoryDebugCopyFailsFixture],
+  ["memory-debug-requests", MemoryDebugRequestsFixture],
+  ["memory-debug-streaming", MemoryDebugStreamingFixture],
   ["mobile-header", MobileHeaderFixture],
-  ["keep-alive", KeepAliveFixture],
+  ["mobile-overlay-panel", MobileOverlayPanelFixture],
+  ["mobile-sheet-list", MobileSheetListFixture],
+  ["number-input", NumberInputFixture],
+  ["number-input-behavior", NumberInputBehaviorFixture],
+  ["number-input-mobile", NumberInputMobileFixture],
+  ["openchamber-logo", OpenChamberLogoFixture],
   ["overlay-scrollbar", OverlayScrollbarFixture],
   ["overlay-scrollbar-live", OverlayScrollbarLiveFixture],
-  ["date-time", DateTimeFixture],
-  ["date-time-open", DateTimeOpenFixture],
-  ["date-time-clock", DateTimeClockFixture],
-  ["number-input", NumberInputFixture],
-  ["number-input-mobile", NumberInputMobileFixture],
-  ["number-input-behavior", NumberInputBehaviorFixture],
-  ["dialog", DialogFixture],
-  ["dialog-full", DialogFullFixture],
-  ["dialog-sheet", DialogSheetFixture],
-  ["dialog-rtl", DialogRtlFixture],
-  ["error-boundary", ErrorBoundaryFixture],
-  ["error-boundary-details", ErrorBoundaryDetailsFixture],
-  ["heap-snapshot", HeapSnapshotFixture],
-  ["help-dialog", HelpDialogFixture],
-  ["file-search", FileContentSearchFixture],
-  ["file-search-results", FileContentSearchFixture],
-  ["file-search-busy", FileContentSearchFixture],
-  ["memory-debug", MemoryDebugFixture],
-  ["memory-debug-streaming", MemoryDebugStreamingFixture],
-  ["memory-debug-requests", MemoryDebugRequestsFixture],
-  ["memory-debug-copy-fails", MemoryDebugCopyFailsFixture],
-  ["heap-snapshot-local", HeapSnapshotLocalFixture],
-  ["status-dialog", StatusDialogFixture],
-  ["status-dialog-empty", StatusDialogEmptyFixture],
-  ["chat", ChatFixture],
-  ["composer", ComposerFixture],
-  ["i18n", I18nFixture],
-  ["selection", SelectionFixture],
-  ["settings", SettingsFixture],
   ["pause-clock", PauseClockFixture],
   ["provider-logo", ProviderLogoFixture],
   ["radio", RadioFixture],
@@ -103,10 +132,15 @@ const fixtures = new Map([
   ["row-tooltip", RowTooltipFixture],
   ["scrollable-overlay", ScrollableOverlayFixture],
   ["select", SelectFixture],
+  ["selection", SelectionFixture],
+  ["settings", SettingsFixture],
   ["skeleton", SkeletonFixture],
   ["sonner", SonnerFixture],
   ["sortable-tabs-strip", SortableTabsStripFixture],
   ["spinner", SpinnerFixture],
+  ["startup-overlays", StartupOverlaysFixture],
+  ["status-dialog", StatusDialogFixture],
+  ["status-dialog-empty", StatusDialogEmptyFixture],
   ["status-image", StatusImageFixture],
   ["switch", SwitchFixture],
   ["text", TextFixture],

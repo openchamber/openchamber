@@ -1,0 +1,62 @@
+{
+  "source": "react",
+  "unit": "code-mirror-editor",
+  "scheme": "dark",
+  "scale": 2,
+  "root": {
+    "width": 480,
+    "height": 192,
+    "background": "#120f0eff",
+    "color": "#ebe7dcff"
+  },
+  "nodes": [
+    {
+      "testID": "editor",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 0,
+        "y": 24,
+        "width": 480,
+        "height": 168
+      },
+      "background": null,
+      "color": "#6c6c6cff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "9123const label = 'OpenChamber';console.log(label);",
+      "textBounds": {
+        "x": 9.171875,
+        "y": 25,
+        "width": 236.984375,
+        "height": 55.375
+      },
+      "font": {
+        "size": 13,
+        "weight": 400,
+        "lineHeight": 18.2,
+        "family": "monospace"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    }
+  ]
+}

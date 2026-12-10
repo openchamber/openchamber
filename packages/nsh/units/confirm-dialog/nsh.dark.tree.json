@@ -1,0 +1,382 @@
+{
+  "format": "oc-layout/1",
+  "nodes": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        640.0,
+        400.0
+      ],
+      "id": 1,
+      "kind": "Root",
+      "parent": null
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        640.0,
+        400.0
+      ],
+      "id": 2,
+      "kind": "Modal",
+      "parent": 1
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        640.0,
+        400.0
+      ],
+      "id": 4,
+      "kind": "View",
+      "parent": 2,
+      "style": {
+        "background": "#120f0eff"
+      }
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        640.0,
+        400.0
+      ],
+      "id": 48,
+      "kind": "View",
+      "parent": 4,
+      "style": {
+        "background": "#120f0eff"
+      },
+      "testID": "fixture"
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        640.0,
+        400.0
+      ],
+      "id": 6,
+      "kind": "Modal",
+      "name": "Delete this session?",
+      "parent": 48,
+      "role": "dialog"
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        640.0,
+        400.0
+      ],
+      "id": 8,
+      "kind": "View",
+      "parent": 6,
+      "style": {
+        "background": "#0000005c"
+      }
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        640.0,
+        400.0
+      ],
+      "id": 10,
+      "kind": "View",
+      "parent": 6
+    },
+    {
+      "bounds": [
+        96.0,
+        129.0,
+        448.0,
+        142.0
+      ],
+      "corners": [
+        20.0,
+        20.0,
+        20.0,
+        20.0
+      ],
+      "id": 12,
+      "kind": "View",
+      "parent": 10,
+      "style": {
+        "background": "#120f0eff"
+      },
+      "testID": "confirm-popup"
+    },
+    {
+      "bounds": [
+        116.0,
+        149.0,
+        408.0,
+        58.0
+      ],
+      "id": 14,
+      "kind": "View",
+      "parent": 12,
+      "testID": "confirm-header"
+    },
+    {
+      "bounds": [
+        116.0,
+        149.0,
+        408.0,
+        14.0
+      ],
+      "id": 16,
+      "kind": "View",
+      "name": "Delete this session?",
+      "parent": 14,
+      "role": "heading",
+      "testID": "confirm-title"
+    },
+    {
+      "bounds": [
+        116.0,
+        149.0,
+        135.0,
+        14.0
+      ],
+      "id": 18,
+      "kind": "Text",
+      "parent": 16,
+      "text": {
+        "box": [
+          116.0,
+          147.0,
+          134.6470947265625,
+          17.0
+        ],
+        "color": "#ebe7dcff",
+        "content": "Delete this session?",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 14.0,
+          "size": 14.0,
+          "weight": 600
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        116.0,
+        171.0,
+        408.0,
+        36.0
+      ],
+      "id": 22,
+      "kind": "View",
+      "parent": 14,
+      "testID": "confirm-message"
+    },
+    {
+      "bounds": [
+        116.0,
+        171.0,
+        353.0,
+        36.0
+      ],
+      "id": 24,
+      "kind": "Text",
+      "parent": 22,
+      "text": {
+        "box": [
+          116.0,
+          173.0,
+          352.447509765625,
+          33.0
+        ],
+        "color": "#9a978dff",
+        "content": "The session and its messages are removed from this device.\nThis cannot be undone.",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 18.0,
+          "size": 12.5,
+          "weight": 400
+        },
+        "lines": 2
+      }
+    },
+    {
+      "bounds": [
+        116.0,
+        223.0,
+        408.0,
+        28.0
+      ],
+      "id": 28,
+      "kind": "View",
+      "parent": 12,
+      "testID": "confirm-footer"
+    },
+    {
+      "bounds": [
+        388.0,
+        223.0,
+        64.0,
+        28.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 30,
+      "kind": "View",
+      "name": "Cancel",
+      "parent": 28,
+      "role": "button",
+      "style": {
+        "background": "#1e1c1bff"
+      },
+      "testID": "confirm-decline"
+    },
+    {
+      "bounds": [
+        398.0,
+        227.0,
+        44.0,
+        20.0
+      ],
+      "id": 32,
+      "kind": "Text",
+      "parent": 30,
+      "text": {
+        "box": [
+          398.0,
+          229.0,
+          43.9267578125,
+          16.0
+        ],
+        "color": "#ebe7dcff",
+        "content": "Cancel",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 500
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        460.0,
+        223.0,
+        64.0,
+        28.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 36,
+      "kind": "View",
+      "name": "Delete",
+      "parent": 28,
+      "role": "button",
+      "style": {
+        "background": "#e26c631a"
+      },
+      "testID": "confirm-action"
+    },
+    {
+      "bounds": [
+        471.0,
+        227.0,
+        42.0,
+        20.0
+      ],
+      "id": 38,
+      "kind": "Text",
+      "parent": 36,
+      "text": {
+        "box": [
+          471.0,
+          229.0,
+          41.4130859375,
+          16.0
+        ],
+        "color": "#e17768ff",
+        "content": "Delete",
+        "font": {
+          "letterSpacing": 0.0,
+          "lineHeight": 20.0,
+          "size": 13.5,
+          "weight": 500
+        },
+        "lines": 1
+      }
+    },
+    {
+      "bounds": [
+        96.0,
+        129.0,
+        449.0,
+        143.0
+      ],
+      "corners": [
+        20.5,
+        20.5,
+        20.5,
+        20.5
+      ],
+      "id": 46,
+      "kind": "View",
+      "parent": 12
+    },
+    {
+      "bounds": [
+        506.0,
+        139.0,
+        28.0,
+        28.0
+      ],
+      "corners": [
+        7.0,
+        7.0,
+        7.0,
+        7.0
+      ],
+      "id": 42,
+      "kind": "View",
+      "name": "Close",
+      "parent": 12,
+      "role": "button"
+    },
+    {
+      "bounds": [
+        512.0,
+        145.0,
+        16.0,
+        16.0
+      ],
+      "id": 44,
+      "kind": "Image",
+      "parent": 42
+    }
+  ],
+  "scheme": "dark",
+  "source": "nsh",
+  "unit": "confirm-dialog",
+  "unreported": [
+    "border",
+    "padding"
+  ],
+  "viewport": {
+    "dpr": 2,
+    "height": 400.0,
+    "width": 640.0
+  }
+}

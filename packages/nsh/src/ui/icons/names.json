@@ -34,6 +34,7 @@
   "contract-up-down",
   "database-2",
   "delete-bin",
+  "discord-fill",
   "donut-chart",
   "edit-box",
   "error-warning",
@@ -47,11 +48,13 @@
   "file-text",
   "flow-chart",
   "folder",
+  "flashlight",
   "folder-add",
   "folders",
   "git-branch",
   "git-merge",
   "git-pull-request",
+  "github-fill",
   "global",
   "history",
   "home-office",
@@ -96,5 +99,7 @@
   "target",
   "terminal-box",
   "text",
-  "window"
+  "twitter-xfill",
+  "window",
+  "worktree"
 ]

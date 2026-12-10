@@ -27,8 +27,6 @@
     },
     "oc-glass-tooltip": "color-mix(in srgb, var(--surface-elevated) var(--oc-glass-tooltip-opacity), transparent)",
     "oc-glass-popover": "color-mix(in srgb, var(--surface-elevated) var(--oc-glass-popover-opacity), transparent)",
-    "radio-edge": "color-mix(in srgb, var(--foreground) 40%, var(--interactive-border))",
-    "radio-edge-checked": "color-mix(in srgb, var(--foreground) 60%, var(--interactive-border))",
     "btn-default-bg": {
       "light": "color-mix(in srgb, var(--primary-base) 10%, var(--background))",
       "dark": {
@@ -192,6 +190,8 @@
     "btn-ghost-bg-hover": "var(--interactive-hover)",
     "btn-ghost-fg": "var(--foreground)",
     "btn-link-fg": "var(--primary-text)",
+    "choice-border": "color-mix(in srgb, var(--foreground) 40%, var(--interactive-border))",
+    "choice-border-on": "color-mix(in srgb, var(--foreground) 60%, var(--interactive-border))",
     "oc-title-rest": "color-mix(in oklab, var(--foreground) 50%, var(--muted-foreground))",
     "oc-quiet-icon": "color-mix(in oklab, var(--muted-foreground) 60%, var(--background))",
     "chat-user-message-border": "color-mix(in oklab, var(--primary) 5%, transparent)",
@@ -299,6 +299,10 @@
       "dark": "color-mix(in oklab, var(--destructive) 20%, transparent)"
     },
     "error-summary-hover": "color-mix(in oklab, var(--interactive-hover) 80%, transparent)",
+    "oc-tile": {
+      "light": "color-mix(in srgb, var(--foreground) 4%, transparent)",
+      "dark": "color-mix(in srgb, var(--foreground) 3%, transparent)"
+    },
     "tile-inset": {
       "light": "color-mix(in srgb, var(--foreground) 6%, transparent)",
       "dark": "color-mix(in srgb, var(--foreground) 4.5%, transparent)"

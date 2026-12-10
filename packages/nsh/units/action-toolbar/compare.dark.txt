@@ -1,0 +1,4 @@
+#find-60: missing in NSH (reference at 0,0, 0×0)
+#settings-60: missing in NSH (reference at 0,0, 0×0)
+#toolbar-more: not in the reference (NSH at 50,56)
+3 hints; matched 6 of 8 controls and 0 of 0 texts

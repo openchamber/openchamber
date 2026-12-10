@@ -1,0 +1,156 @@
+{
+  "format": "oc-layout/1",
+  "nodes": [
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        480.0,
+        320.0
+      ],
+      "id": 1,
+      "kind": "Root",
+      "parent": null
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        480.0,
+        320.0
+      ],
+      "id": 2,
+      "kind": "Modal",
+      "parent": 1
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        480.0,
+        320.0
+      ],
+      "id": 4,
+      "kind": "View",
+      "parent": 2,
+      "style": {
+        "background": "#fdfcfaff"
+      }
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        480.0,
+        320.0
+      ],
+      "id": 6,
+      "kind": "View",
+      "parent": 4,
+      "style": {
+        "background": "#fdfcfaff"
+      },
+      "testID": "fixture"
+    },
+    {
+      "bounds": [
+        0.0,
+        0.0,
+        480.0,
+        320.0
+      ],
+      "id": 8,
+      "kind": "View",
+      "parent": 6,
+      "style": {
+        "background": "#fdfcfaff"
+      },
+      "testID": "startup"
+    },
+    {
+      "bounds": [
+        180.0,
+        100.0,
+        120.0,
+        120.0
+      ],
+      "id": 10,
+      "kind": "View",
+      "name": "OpenChamber logo",
+      "parent": 8,
+      "role": "image",
+      "testID": "startup-logo"
+    },
+    {
+      "bounds": [
+        180.0,
+        100.0,
+        120.0,
+        120.0
+      ],
+      "id": 12,
+      "kind": "Image",
+      "parent": 10
+    },
+    {
+      "bounds": [
+        180.0,
+        100.0,
+        120.0,
+        120.0
+      ],
+      "effectiveOpacity": 0.2199999988079071,
+      "id": 14,
+      "kind": "Image",
+      "parent": 10,
+      "style": {
+        "opacity": 0.2199999988079071
+      },
+      "testID": "startup-logo-tier-0"
+    },
+    {
+      "bounds": [
+        180.0,
+        100.0,
+        120.0,
+        120.0
+      ],
+      "effectiveOpacity": 0.27000001072883606,
+      "id": 16,
+      "kind": "Image",
+      "parent": 10,
+      "style": {
+        "opacity": 0.27000001072883606
+      },
+      "testID": "startup-logo-tier-1"
+    },
+    {
+      "bounds": [
+        180.0,
+        100.0,
+        120.0,
+        120.0
+      ],
+      "effectiveOpacity": 0.8500000238418579,
+      "id": 18,
+      "kind": "Image",
+      "parent": 10,
+      "style": {
+        "opacity": 0.8500000238418579
+      },
+      "testID": "startup-logo-tier-2"
+    }
+  ],
+  "scheme": "light",
+  "source": "nsh",
+  "unit": "startup-overlays",
+  "unreported": [
+    "border",
+    "padding"
+  ],
+  "viewport": {
+    "dpr": 2,
+    "height": 320.0,
+    "width": 480.0
+  }
+}
