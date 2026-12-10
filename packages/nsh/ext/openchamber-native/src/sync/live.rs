@@ -35,6 +35,7 @@ pub(crate) fn snapshot() -> Result<Snapshot, String> {
 pub(super) fn mirror(from: usize) {
     let mirrored = with_store(|store| {
         let transcript = store.transcript.as_ref()?;
+        if !crate::transcript::store::mirrors_live_session(&transcript.session) { return None; }
         let from = from.min(transcript.messages.len());
         Some((transcript.messages[from..].iter().map(message).collect::<Vec<_>>(), transcript.busy()))
     })

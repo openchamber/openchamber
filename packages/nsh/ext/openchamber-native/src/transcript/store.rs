@@ -133,6 +133,7 @@ pub struct SessionShell {
 #[derive(Default)]
 pub struct Store {
     session: Option<SessionInfo>,
+    mirrors_live_session: bool,
     messages: Vec<Message>,
     index: HashMap<String, usize>,
     parts: HashMap<String, Entry>,
@@ -308,6 +309,7 @@ impl Store {
     /// Replaces everything with `source`'s history.
     pub fn open(&mut self, source: &dyn TranscriptSource) -> Result<(), String> {
         let snapshot = source.load()?;
+        self.mirrors_live_session = source.mirrors_live_session();
         self.following = None;
         // The old parts' signals stay with the owner until it is replaced
         // where the graph is entered (`follow`, a view); only one session
@@ -603,6 +605,13 @@ pub fn apply_live(messages: Vec<(Message, Vec<Part>)>, busy: bool, replace: bool
     }
     events.push(Event::Busy(busy));
     apply(events);
+}
+
+pub fn mirrors_live_session(session: &str) -> bool {
+    STORE.with(|store| {
+        let store = store.borrow();
+        store.mirrors_live_session && store.session.as_ref().is_some_and(|opened| opened.id == session)
+    })
 }
 
 /// How many messages the transcript store holds.

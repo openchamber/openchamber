@@ -44,6 +44,8 @@ impl Drop for Following {
 
 /// A transcript's data: what it holds now, then each change as it happens.
 pub trait TranscriptSource {
+    fn mirrors_live_session(&self) -> bool { false }
+
     /// The session and its history.
     fn load(&self) -> Result<Snapshot, String>;
     /// Starts handing changes to `sink`, in order, a batch at a time; the
@@ -56,6 +58,8 @@ pub trait TranscriptSource {
 pub struct LiveSource;
 
 impl TranscriptSource for LiveSource {
+    fn mirrors_live_session(&self) -> bool { true }
+
     fn load(&self) -> Result<Snapshot, String> {
         crate::sync::live::snapshot()
     }
