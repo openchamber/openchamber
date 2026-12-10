@@ -1,5 +1,7 @@
 export type JsonValue = null | string | number | boolean | JsonValue[] | JsonObject;
-export type JsonObject = { [key: string]: JsonValue };
+export type JsonObject = { [key: string]: JsonValue | undefined };
+
+type QuestionListInput = JsonValue | symbol | (() => void) | undefined;
 
 export type AskedOption = { label: string };
 
@@ -15,7 +17,7 @@ type DecodedJson = { ok: true; value: JsonValue } | { ok: false };
 
 const stringValueOf = String.prototype.valueOf;
 
-export function isJsonString(value: JsonValue | undefined): value is string {
+export function isJsonString(value: QuestionListInput): value is string {
   try {
     return stringValueOf.call(value) === value;
   } catch {
@@ -23,7 +25,7 @@ export function isJsonString(value: JsonValue | undefined): value is string {
   }
 }
 
-export function isJsonObject(value: JsonValue | undefined): value is JsonObject {
+export function isJsonObject(value: QuestionListInput): value is JsonObject {
   return value !== undefined && value !== null && !Array.isArray(value)
     && Object(value) === value && !(value instanceof Function);
 }
@@ -45,7 +47,7 @@ function recordCopy(value: JsonObject): JsonObject | null {
   return copy;
 }
 
-function finiteJson(value: JsonValue): DecodedJson {
+function finiteJson(value: JsonValue | undefined): DecodedJson {
   if (Array.isArray(value)) {
     const items: JsonValue[] = [];
     for (const item of value) {
@@ -66,7 +68,7 @@ function finiteJson(value: JsonValue): DecodedJson {
     return { ok: true, value: record };
   }
   if (value === null || value === true || value === false || isJsonString(value)) return { ok: true, value };
-  return Number.isFinite(value) ? { ok: true, value } : { ok: false };
+  return value !== undefined && Number.isFinite(value) ? { ok: true, value } : { ok: false };
 }
 
 function decodeJsonText(text: string): JsonValue {
@@ -79,7 +81,7 @@ function decodeJsonText(text: string): JsonValue {
   }
 }
 
-export function parseQuestionList(value: JsonValue | undefined): QuestionListResult {
+export function parseQuestionList(value: QuestionListInput): QuestionListResult {
   const list = isJsonString(value) ? decodeJsonText(value) : value;
   if (Array.isArray(list)) return { success: true, data: [...list] };
   const record = isJsonObject(list) ? recordCopy(list) : null;
