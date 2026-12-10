@@ -45,7 +45,6 @@ describe("MobileOverlayPanel", () => {
     await app.keyboard.press("escape");
     expect(probeCount(app, "close")).toBe(0);
     await app.compose("label:Search models", "");
-    await app.press("id:model-2");
     await app.keyboard.press("escape");
     expect(probeCount(app, "close")).toBe(1);
   });

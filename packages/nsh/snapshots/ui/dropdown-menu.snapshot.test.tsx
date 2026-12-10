@@ -20,6 +20,10 @@ for (const scheme of ["light", "dark"] as const) {
     if (!fixture) return;
     await app.setViewport(Math.ceil(fixture.width), Math.ceil(fixture.height));
     expect(app.layout("id:fixture")?.clipped).toBe(false);
-    if (!headless(app)) await app.screenshot(`units/dropdown-menu/macos.${scheme}.png`);
+    if (!headless(app)) {
+      await app.hover("id:menu-sub-trigger");
+      await app.waitFor("id:menu-sub-item");
+      await app.screenshot(`units/dropdown-menu/macos.${scheme}.png`);
+    }
   });
 }

@@ -3,6 +3,7 @@ import type { JSX } from "nsh";
 import { Dialog } from "nsh/base";
 
 import { Icon } from "../icon";
+import { InputEscapeAction } from "../input/input";
 import { OverlayScroll } from "../overlay-scrollbar/overlay-scrollbar";
 
 export const ENTER_DELAY_MS = 16;
@@ -97,7 +98,7 @@ export function MobileOverlayPanel(props: MobileOverlayPanelProps) {
       }}
       class="absolute inset-0"
     >
-      {props.open ? <Sheet {...props} /> : null}
+      {props.open ? <InputEscapeAction.Provider value={() => props.onClose()}><Sheet {...props} /></InputEscapeAction.Provider> : null}
     </Dialog>
   );
 }

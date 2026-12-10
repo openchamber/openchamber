@@ -1,9 +1,10 @@
-import { View } from "nsh";
+import { context, effect, keymap, signal, View } from "nsh";
 import { Input as BaseInput } from "nsh/base";
 
 import { Edge, TopLight } from "../edge";
 
 export type InputSize = "default" | "compact";
+export const InputEscapeAction = context<(() => void) | null>(null);
 
 export type InputProps = {
   value?: string;
@@ -47,6 +48,14 @@ export function FieldEdges(props: { radius: number; invalid?: boolean }) {
 }
 
 export function Input(props: InputProps) {
+  const escapeAction = InputEscapeAction();
+  const focused = signal(false);
+  const composing = signal(false);
+  if (escapeAction) {
+    effect(() => {
+      if (focused() && !composing()) return keymap.bind("escape", escapeAction, { when: "always" });
+    });
+  }
   const classes = () =>
     [props.bare ? "" : FIELD_SURFACE, "w-full min-w-0 flex-row items-center px-2.5", SIZE[props.size ?? "default"], props.disabled ? "opacity-50" : "", props.class]
       .filter(Boolean)
@@ -67,8 +76,16 @@ export function Input(props: InputProps) {
         accessibilityState={{ disabled: props.disabled === true, invalid: props.invalid === true }}
         onChange={({ value }) => props.onChange?.(value)}
         onSubmit={({ text }) => props.onSubmit?.(text)}
-        onFocus={props.onFocus}
-        onBlur={props.onBlur}
+        onFocus={() => {
+          focused.set(true);
+          props.onFocus?.();
+        }}
+        onBlur={() => {
+          focused.set(false);
+          composing.set(false);
+          props.onBlur?.();
+        }}
+        onCompositionChange={({ composing: active }) => composing.set(active)}
         class={`h-[21px] flex-1 bg-transparent text-[14px] text-foreground placeholder:text-muted-foreground selection:bg-interactive-selection ${props.inputClass ?? ""}`}
       />
     </View>
