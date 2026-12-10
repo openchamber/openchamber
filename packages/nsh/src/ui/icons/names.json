@@ -5,6 +5,8 @@
   "apps-2-add",
   "archive",
   "arrow-down-s",
+  "arrow-left-s",
+  "arrow-right-s",
   "arrow-up",
   "bar-chart",
   "bar-chart-2",
@@ -12,10 +14,12 @@
   "book-marked",
   "brain",
   "brain-ai-3",
+  "calendar",
   "calendar-schedule",
   "chat-4",
   "chat-ai-3",
   "chat-history",
+  "check",
   "close",
   "cloud",
   "command",
@@ -55,9 +59,9 @@
   "shield-user",
   "signpost",
   "stack",
+  "subtract",
   "target",
   "terminal-box",
   "delete-bin",
-  "more-2",
-  "check"
+  "more-2"
 ]

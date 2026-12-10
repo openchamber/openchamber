@@ -1,8 +1,10 @@
 import { ButtonFixture } from "./button";
+import { DateTimeFixture, DateTimeOpenFixture } from "./date-time";
 import { DiffCountFixture } from "./diff-count";
 import { InputFixture } from "./input";
 import { MatchHighlightFixture } from "./match-highlight";
 import { MobileSheetListFixture } from "./mobile-sheet-list";
+import { NumberInputFixture, NumberInputMobileFixture } from "./number-input";
 import { OpenChamberLogoFixture } from "./openchamber-logo";
 import { OverlayScrollbarFixture } from "./overlay-scrollbar";
 
@@ -14,4 +16,8 @@ export const fixtures = new Map([
   ["openchamber-logo", OpenChamberLogoFixture],
   ["mobile-sheet-list", MobileSheetListFixture],
   ["overlay-scrollbar", OverlayScrollbarFixture],
+  ["date-time", DateTimeFixture],
+  ["date-time-open", DateTimeOpenFixture],
+  ["number-input", NumberInputFixture],
+  ["number-input-mobile", NumberInputMobileFixture],
 ]);

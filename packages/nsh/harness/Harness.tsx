@@ -1,10 +1,12 @@
 import { host, mount, Text, View } from "nsh";
 
 import { ButtonFixture } from "./fixtures/button";
+import { DateTimeClockFixture, DateTimeFixture, DateTimeOpenFixture } from "./fixtures/date-time";
 import { DiffCountFixture } from "./fixtures/diff-count";
 import { InputFixture } from "./fixtures/input";
 import { MatchHighlightFixture } from "./fixtures/match-highlight";
 import { MobileSheetListFixture } from "./fixtures/mobile-sheet-list";
+import { NumberInputBehaviorFixture, NumberInputFixture, NumberInputMobileFixture } from "./fixtures/number-input";
 import { OpenChamberLogoFixture } from "./fixtures/openchamber-logo";
 import { OverlayScrollbarFixture, OverlayScrollbarLiveFixture } from "./fixtures/overlay-scrollbar";
 import { ChatFixture, SettingsFixture } from "./fixtures/screens";
@@ -18,6 +20,12 @@ const fixtures = new Map([
   ["mobile-sheet-list", MobileSheetListFixture],
   ["overlay-scrollbar", OverlayScrollbarFixture],
   ["overlay-scrollbar-live", OverlayScrollbarLiveFixture],
+  ["date-time", DateTimeFixture],
+  ["date-time-open", DateTimeOpenFixture],
+  ["date-time-clock", DateTimeClockFixture],
+  ["number-input", NumberInputFixture],
+  ["number-input-mobile", NumberInputMobileFixture],
+  ["number-input-behavior", NumberInputBehaviorFixture],
   ["chat", ChatFixture],
   ["settings", SettingsFixture],
 ]);
