@@ -1,0 +1,3 @@
+faadbf53b28116171c40b84078ad9f942805019ced7cd609cf86be3837a4b583  /var/folders/qj/111rld857g37n8l57dq2808m0000gn/T//opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/history-wire.json
+777264fe5ba039fc78481c469d55de52088780835d53d52587c32d8824bd5832  /var/folders/qj/111rld857g37n8l57dq2808m0000gn/T//opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/stream-wire.json
+61be5be124dedce4bcdbcd9d6dc65add334fb60f7fceb2e2e5bd69500e02da0d  /var/folders/qj/111rld857g37n8l57dq2808m0000gn/T//opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/session.json

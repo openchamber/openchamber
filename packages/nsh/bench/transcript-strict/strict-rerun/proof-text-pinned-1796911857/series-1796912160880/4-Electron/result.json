@@ -1,0 +1,382 @@
+{
+  "kind": "Electron",
+  "pair": 4,
+  "reason": null,
+  "loadBefore": 3.62,
+  "freeKiB": 45792988,
+  "hidIdleBefore": null,
+  "foreign": [],
+  "pid": 50045,
+  "reactProbe": {
+    "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+    "w": 1280,
+    "h": 800,
+    "focus": true,
+    "visible": "visible",
+    "records": 100,
+    "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+    "debug": true,
+    "viewport": [
+      956,
+      756,
+      51567,
+      50811
+    ],
+    "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nProjects\nproject\nperf: long agent 100\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.1%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes two byt"
+  },
+  "historyInitial": {
+    "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+    "w": 1280,
+    "h": 800,
+    "focus": true,
+    "visible": "visible",
+    "records": 100,
+    "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+    "debug": true,
+    "viewport": [
+      956,
+      756,
+      51567,
+      50811
+    ],
+    "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nProjects\nproject\nperf: long agent 100\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.1%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes two byt"
+  },
+  "layout": {
+    "scroller": {
+      "x": 280,
+      "y": 44,
+      "width": 956,
+      "height": 756
+    },
+    "rightSlot": {
+      "x": 1236,
+      "y": 44,
+      "width": 0,
+      "height": 756
+    },
+    "workStatus": {
+      "x": 930,
+      "y": 44,
+      "width": 300,
+      "height": 0
+    }
+  },
+  "history": {
+    "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+    "w": 1280,
+    "h": 800,
+    "focus": true,
+    "visible": "visible",
+    "records": 911,
+    "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+    "debug": true,
+    "viewport": [
+      956,
+      756,
+      443717,
+      442961
+    ],
+    "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nProjects\nproject\nperf: long agent 100\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.1%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes two byt",
+    "extra": [
+      {
+        "id": "msg_2604fb134001StyveTTgd0uJtY",
+        "role": "location-switched"
+      }
+    ],
+    "missing": []
+  },
+  "electronProcesses": [
+    {
+      "type": "browser",
+      "id": 50045,
+      "cpuTime": 1.22483
+    },
+    {
+      "type": "renderer",
+      "id": 50058,
+      "cpuTime": 2.077682
+    },
+    {
+      "type": "GPU",
+      "id": 50050,
+      "cpuTime": 0.359346
+    },
+    {
+      "type": "network.mojom.NetworkService",
+      "id": 50051,
+      "cpuTime": 0.254121
+    }
+  ],
+  "beforeScroll": {
+    "os": {
+      "at": 1796912167681.599,
+      "bounds": [
+        {
+          "Height": 800,
+          "Width": 1280,
+          "X": 320,
+          "Y": 76
+        }
+      ],
+      "cpu": {},
+      "frontPid": 50045,
+      "hidIdleSeconds": 348.860999541
+    },
+    "state": {
+      "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+      "w": 1280,
+      "h": 800,
+      "focus": true,
+      "visible": "visible",
+      "records": 911,
+      "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+      "debug": true,
+      "viewport": [
+        956,
+        756,
+        443717,
+        442961
+      ],
+      "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nProjects\nproject\nperf: long agent 100\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.1%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes two byt"
+    }
+  },
+  "idleMemory": {
+    "main": "141 MB",
+    "renderer:50058": "210 MB",
+    "GPU:50050": "206 MB",
+    "network.mojom.NetworkService:50051": "11 MB"
+  },
+  "scroll": {
+    "startedAt": 1796912168370,
+    "endedAt": 1796912183379,
+    "elapsed": 15009.100000023842,
+    "distance": 41447,
+    "ticks": 927,
+    "frames": 900,
+    "origin": 442961,
+    "last": 436495,
+    "cpu": {
+      "main": 1.9090452857968698,
+      "windowServer": 18.850329714259285,
+      "webServer": 0.6223503569592346,
+      "renderer:50058": 16.88851475754651,
+      "GPU:50050": 5.824387269048977,
+      "network.mojom.NetworkService:50051": 0.13611605915771482
+    }
+  },
+  "afterScroll": {
+    "os": {
+      "at": 1796912183664.417,
+      "bounds": [
+        {
+          "Height": 800,
+          "Width": 1280,
+          "X": 320,
+          "Y": 76
+        }
+      ],
+      "cpu": {},
+      "frontPid": 50045,
+      "hidIdleSeconds": 364.843669208
+    },
+    "state": {
+      "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+      "w": 1280,
+      "h": 800,
+      "focus": true,
+      "visible": "visible",
+      "records": 911,
+      "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+      "debug": true,
+      "viewport": [
+        956,
+        756,
+        445134,
+        436495
+      ],
+      "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nProjects\nproject\nperf: long agent 100\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.1%\nOwnership index\n\nThe index below resolves an owner once per key and revision, then serves every later read from the cache.\n\ntypescript\ntype Entry = { ownerId: string; revision: number }\ntype Owner = { id: string; label: string; depth: number }\n\n\nconst ownerCache = new Map<string, Owner>()\n\n\n/** Resolves the owner of ent"
+    }
+  },
+  "scrollMemory": {
+    "main": "130 MB",
+    "renderer:50058": "259 MB",
+    "GPU:50050": "206 MB",
+    "network.mojom.NetworkService:50051": "11 MB"
+  },
+  "beforeStream": {
+    "os": {
+      "at": 1796912185515.791,
+      "bounds": [
+        {
+          "Height": 800,
+          "Width": 1280,
+          "X": 320,
+          "Y": 76
+        }
+      ],
+      "cpu": {},
+      "frontPid": 50045,
+      "hidIdleSeconds": 366.695030458
+    },
+    "state": {
+      "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+      "w": 1280,
+      "h": 800,
+      "focus": true,
+      "visible": "visible",
+      "records": 911,
+      "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+      "debug": true,
+      "viewport": [
+        956,
+        756,
+        445134,
+        444378
+      ],
+      "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nProjects\nproject\nperf: long agent 100\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.1%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes two byt"
+    }
+  },
+  "duringStream": {
+    "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+    "w": 1280,
+    "h": 800,
+    "focus": true,
+    "visible": "visible",
+    "records": 931,
+    "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+    "debug": true,
+    "viewport": [
+      956,
+      756,
+      445492,
+      444735
+    ],
+    "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nIn work\nperf: long agent 100\n1h 50m\nProjects\nproject\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.0%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string "
+  },
+  "duringTail": {
+    "count": 931,
+    "text": [
+      "Explain the next part in depth.",
+      "Step 1 of 20: listing files that the answer should mention.\n\n",
+      "Step 2 of 20: listing files that the answer should mention.\n\n",
+      "Step 3 of 20: listing files that the answer should mention.\n\n",
+      "Step 4 of 20: listing files that the answer should mention.\n\n",
+      "Step 5 of 20: listing files that the answer should mention.\n\n",
+      "Step 6 of 20: listing files that the answer should mention.\n\n",
+      "Step 7 of 20: listing files that the answer should mention.\n\n",
+      "Step 8 of 20: listing files that the answer should mention.\n\n",
+      "Step 9 of 20: listing files that the answer should mention.\n\n",
+      "Step 10 of 20: listing files that the answer should mention.\n\n",
+      "Step 11 of 20: listing files that the answer should mention.\n\n",
+      "Step 12 of 20: listing files that the answer should mention.\n\n",
+      "Step 13 of 20: listing files that the answer should mention.\n\n",
+      "Step 14 of 20: listing files that the answer should mention.\n\n",
+      "Step 15 of 20: listing files that the answer should mention.\n\n",
+      "Step 16 of 20: listing files that the answer should mention.\n\n",
+      "Step 17 of 20: listing files that the answer should mention.\n\n",
+      "Step 18 of 20: listing files that the answer should mention.\n\n"
+    ]
+  },
+  "stream": {
+    "frames": 459,
+    "elapsed": 24717.122000000003,
+    "maxDelay": 7.101584000000003,
+    "minimumListeners": 1,
+    "startedAt": 1796912185546,
+    "endedAt": 1796912210265,
+    "cpu": {
+      "main": 3.4657957387629037,
+      "windowServer": 8.836702578389737,
+      "webServer": 2.2484195277856474,
+      "renderer:50058": 13.47120504798723,
+      "GPU:50050": 2.424430113862807,
+      "network.mojom.NetworkService:50051": 0.20532974049422678
+    },
+    "clientTextCharacters": 6973
+  },
+  "afterStream": {
+    "os": {
+      "at": 1796912210611.264,
+      "bounds": [
+        {
+          "Height": 800,
+          "Width": 1280,
+          "X": 320,
+          "Y": 76
+        }
+      ],
+      "cpu": {},
+      "frontPid": 50045,
+      "hidIdleSeconds": 391.789099583
+    },
+    "state": {
+      "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+      "w": 1280,
+      "h": 800,
+      "focus": true,
+      "visible": "visible",
+      "records": 934,
+      "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+      "debug": true,
+      "viewport": [
+        956,
+        756,
+        448864,
+        445059
+      ],
+      "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nIn work\nperf: long agent 100\nProjects\nproject\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.7%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes"
+    }
+  },
+  "streamEnd": {
+    "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+    "w": 1280,
+    "h": 800,
+    "focus": true,
+    "visible": "visible",
+    "records": 934,
+    "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+    "debug": true,
+    "viewport": [
+      956,
+      756,
+      448864,
+      445059
+    ],
+    "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nIn work\nperf: long agent 100\nProjects\nproject\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.7%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes"
+  },
+  "endTail": {
+    "count": 934,
+    "text": [
+      "Explain the next part in depth.",
+      "Step 1 of 20: listing files that the answer should mention.\n\n",
+      "Step 2 of 20: listing files that the answer should mention.\n\n",
+      "Step 3 of 20: listing files that the answer should mention.\n\n",
+      "Step 4 of 20: listing files that the answer should mention.\n\n",
+      "Step 5 of 20: listing files that the answer should mention.\n\n",
+      "Step 6 of 20: listing files that the answer should mention.\n\n",
+      "Step 7 of 20: listing files that the answer should mention.\n\n",
+      "Step 8 of 20: listing files that the answer should mention.\n\n",
+      "Step 9 of 20: listing files that the answer should mention.\n\n",
+      "Step 10 of 20: listing files that the answer should mention.\n\n",
+      "Step 11 of 20: listing files that the answer should mention.\n\n",
+      "Step 12 of 20: listing files that the answer should mention.\n\n",
+      "Step 13 of 20: listing files that the answer should mention.\n\n",
+      "Step 14 of 20: listing files that the answer should mention.\n\n",
+      "Step 15 of 20: listing files that the answer should mention.\n\n",
+      "Step 16 of 20: listing files that the answer should mention.\n\n",
+      "Step 17 of 20: listing files that the answer should mention.\n\n",
+      "Step 18 of 20: listing files that the answer should mention.\n\n",
+      "Step 19 of 20: listing files that the answer should mention.\n\n",
+      "Step 20 of 20: listing files that the answer should mention.\n\n",
+      "## 1. Executing a call in a bytecode virtual machine\n\nA bytecode virtual machine executes a function call by creating a new **activation record**, binding the\narguments, and transferring control to the callee's first instruction. The caller's state is preserved so that\nexecution resumes at the instruction after the call once the callee returns. Round 1 of this document\nrepeats the explanation so that the response is long enough to measure.\n\n1. The compiler emits a `CALL` instruction carrying the argument count.\n2. The interpreter pops the callee and its arguments from the operand stack.\n3. A frame is pushed holding the return address, the base pointer and the locals.\n4. The dispatch loop continues at the callee's entry point.\n\n```python\ndef call(vm, argc):\n    callee = vm.stack[-argc - 1]\n    frame = Frame(callee, base=len(vm.stack) - argc, return_ip=vm.ip)\n    vm.frames.append(frame)\n    vm.ip = callee.entry\n```\n\n```rust\nfn call(&mut self, argc: usize) -> Result<(), VmError> {\n    let base = self.stack.len() - argc;\n    let callee = self.stack[base - 1].as_function()?;\n    self.frames.push(Frame { base, return_ip: self.ip, function: callee.clone() });\n    self.ip = callee.entry;\n    Ok(())\n}\n```\n\n```typescript\nfunction call(vm: Vm, argc: number): void {\n  const base = vm.stack.length - argc\n  const callee = asFunction(vm.stack[base - 1])\n  vm.frames.push({ base, returnIp: vm.ip, fn: callee })\n  vm.ip = callee.entry\n}\n```\n\n| Aspect | Stack machine | Register machine |\n|---|---|---|\n| Operands | implicit, on the operand stack | explicit register indices |\n| Instruction size | small | larger |\n| Instruction count | higher | lower |\n| Call setup | arguments already in place | arguments copied into a window |\n\nReturning reverses the sequence: the result is moved to where the caller expects it, the frame is popped, and\nthe instruction pointer is restored from the saved return address.\n\n## 2. Executing a call in a bytecode virtual machine\n\nA bytecode virtual machine executes a function call by creating a new **activation record**, binding the\narguments, and transferring control to the callee's first instruction. The caller's state is preserved so that\nexecution resumes at the instruction after the call once the callee returns. Round 2 of this document\nrepeats the explanation so that the response is long enough to measure.\n\n1. The compiler emits a `CALL` instruction carrying the argument count.\n2. The interpreter pops the callee and its arguments from the operand stack.\n3. A frame is pushed holding the return address, the base pointer and the locals.\n4. The dispatch loop continues at the callee's entry point.\n\n```python\ndef call(vm, argc):\n    callee = vm.stack[-argc - 1]\n    frame = Frame(callee, base=len(vm.stack) - argc, return_ip=vm.ip)\n    vm.frames.append(frame)\n    vm.ip = callee.entry\n```\n\n```rust\nfn call(&mut self, argc: usize) -> Result<(), VmError> {\n    let base = self.stack.len() - argc;\n    let callee = self.stack[base - 1].as_function()?;\n    self.frames.push(Frame { base, return_ip: self.ip, function: callee.clone() });\n    self.ip = callee.entry;\n    Ok(())\n}\n```\n\n```typescript\nfunction call(vm: Vm, argc: number): void {\n  const base = vm.stack.length - argc\n  const callee = asFunction(vm.stack[base - 1])\n  vm.frames.push({ base, returnIp: vm.ip, fn: callee })\n  vm.ip = callee.entry\n}\n```\n\n| Aspect | Stack machine | Register machine |\n|---|---|---|\n| Operands | implicit, on the operand stack | explicit register indices |\n| Instruction size | small | larger |\n| Instruction count | higher | lower |\n| Call setup | arguments already in place | arguments copied into a window |\n\nReturning reverses the sequence: the result is moved to where the caller expects it, the frame is popped, and\nthe instruction pointer is restored from the saved return address.\n\n## 3. Executing a call in a bytecode virtual machine\n\nA bytecode virtual machine executes a function call by creating a new **activation record**, binding the\narguments, and transferring control to the callee's first instruction. The caller's state is preserved so that\nexecution resumes at the instruction after the call once the callee returns. Round 3 of this document\nrepeats the explanation so that the response is long enough to measure.\n\n1. The compiler emits a `CALL` instruction carrying the argument count.\n2. The interpreter pops the callee and its arguments from the operand stack.\n3. A frame is pushed holding the return address, the base pointer and the locals.\n4. The dispatch loop continues at the callee's entry point.\n\n```python\ndef call(vm, argc):\n    callee = vm.stack[-argc - 1]\n    frame = Frame(callee, base=len(vm.stack) - argc, return_ip=vm.ip)\n    vm.frames.append(frame)\n    vm.ip = callee.entry\n```\n\n```rust\nfn call(&mut self, argc: usize) -> Result<(), VmError> {\n    let base = self.stack.len() - argc;\n    let callee = self.stack[base - 1].as_function()?;\n    self.frames.push(Frame { base, return_ip: self.ip, function: callee.clone() });\n    self.ip = callee.entry;\n    Ok(())\n}\n```\n\n```typescript\nfunction call(vm: Vm, argc: number): void {\n  const base = vm.stack.length - argc\n  const callee = asFunction(vm.stack[base - 1])\n  vm.frames.push({ base, returnIp: vm.ip, fn: callee })\n  vm.ip = callee.entry\n}\n```\n\n| Aspect | Stack machine | Register machine |\n|---|---|---|\n| Operands | implicit, on the operand stack | explicit register indices |\n| Instruction size | small | larger |\n| Instruction count | higher | lower |\n| Call setup | arguments already in place | arguments copied into a window |\n\nReturning reverses the sequence: the result is moved to where the caller expects it, the frame is popped, and\nthe instruction pointer is restored from the saved return address.\n\n"
+    ]
+  },
+  "streamMemory": {
+    "main": "131 MB",
+    "renderer:50058": "277 MB",
+    "GPU:50050": "249 MB",
+    "network.mojom.NetworkService:50051": "11 MB"
+  },
+  "loadAfter": 2.89,
+  "loadMax": 3.62158203125
+}

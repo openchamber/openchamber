@@ -1,0 +1,144 @@
+[
+  {
+    "kind": "NSH",
+    "pair": 1,
+    "reason": "foreground 86265, need 13738",
+    "loadBefore": 9.03,
+    "freeKiB": 45588180,
+    "hidIdleBefore": null,
+    "foreign": [],
+    "pid": 13738,
+    "nativeProbe": {
+      "loaded": true,
+      "nativeRows": 910,
+      "viewRows": 332,
+      "turns": 102,
+      "busy": false,
+      "offset": 72842
+    },
+    "history": {
+      "loaded": true,
+      "nativeRows": 910,
+      "viewRows": 332,
+      "turns": 102,
+      "busy": false,
+      "offset": 72842
+    },
+    "logTail": "[oc-perf] 1796911678533 state {\"loaded\":true,\"nativeRows\":910,\"viewRows\":332,\"turns\":102,\"busy\":false,\"offset\":72842}\n",
+    "loadAfter": 8.55,
+    "loadMax": 9.0322265625
+  },
+  {
+    "kind": "Electron",
+    "pair": 1,
+    "reason": "foreground 86265, need 13934",
+    "loadBefore": 8.55,
+    "freeKiB": 45586780,
+    "hidIdleBefore": null,
+    "foreign": [],
+    "pid": 13934,
+    "reactProbe": {
+      "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+      "w": 1280,
+      "h": 800,
+      "focus": false,
+      "visible": "visible",
+      "records": 100,
+      "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+      "debug": true,
+      "viewport": [
+        956,
+        756,
+        51567,
+        50811
+      ],
+      "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nProjects\nproject\nperf: long agent 100\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.1%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes two byt"
+    },
+    "historyInitial": {
+      "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+      "w": 1280,
+      "h": 800,
+      "focus": false,
+      "visible": "visible",
+      "records": 100,
+      "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+      "debug": true,
+      "viewport": [
+        956,
+        756,
+        51567,
+        50811
+      ],
+      "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nProjects\nproject\nperf: long agent 100\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.1%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes two byt"
+    },
+    "layout": {
+      "scroller": {
+        "x": 280,
+        "y": 44,
+        "width": 956,
+        "height": 756
+      },
+      "rightSlot": {
+        "x": 1236,
+        "y": 44,
+        "width": 0,
+        "height": 756
+      },
+      "workStatus": {
+        "x": 930,
+        "y": 44,
+        "width": 300,
+        "height": 0
+      }
+    },
+    "history": {
+      "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+      "w": 1280,
+      "h": 800,
+      "focus": false,
+      "visible": "visible",
+      "records": 911,
+      "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+      "debug": true,
+      "viewport": [
+        956,
+        756,
+        443717,
+        442961
+      ],
+      "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nProjects\nproject\nperf: long agent 100\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.1%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes two byt",
+      "extra": [
+        {
+          "id": "msg_260485593001I1NOQ59yoTNS5d",
+          "role": "location-switched"
+        }
+      ],
+      "missing": []
+    },
+    "electronProcesses": [
+      {
+        "type": "browser",
+        "id": 13934,
+        "cpuTime": 1.652753
+      },
+      {
+        "type": "renderer",
+        "id": 13948,
+        "cpuTime": 2.717786
+      },
+      {
+        "type": "GPU",
+        "id": 13939,
+        "cpuTime": 0.46753
+      },
+      {
+        "type": "network.mojom.NetworkService",
+        "id": 13940,
+        "cpuTime": 0.355393
+      }
+    ],
+    "logTail": "alse,\n    openAtLogin: false,\n    wasOpenedAtLogin: false\n  }\n}\n16:08:01.239 › [startup] OPENCHAMBER_SKIP_LOCAL_SERVER=1 is set: not starting the built-in server\n16:08:01.240 › [startup] OPENCHAMBER_SERVER_URL is set: opening http://127.0.0.1:54986\n16:08:01.666 › [electron] dev dock identity applied { badge: '' }\n[13940:1210/160802.435332:ERROR:net/socket/ssl_client_socket_impl.cc:949] handshake failed; returned -1, SSL error code 1, net_error -183\n[13940:1210/160802.443354:ERROR:net/socket/ssl_client_socket_impl.cc:949] handshake failed; returned -1, SSL error code 1, net_error -183\n[13940:1210/160802.443834:ERROR:net/socket/ssl_client_socket_impl.cc:949] handshake failed; returned -1, SSL error code 1, net_error -183\n[13940:1210/160803.223568:ERROR:net/socket/ssl_client_socket_impl.cc:949] handshake failed; returned -1, SSL error code 1, net_error -183\n16:08:04.719 › [electron] updater feed configured {\n  channel: 'stable',\n  source: 'mirror',\n  provider: 'generic',\n  target: 'https://downloads.openchamber.dev/desktop/stable/',\n  manifest: 'latest',\n  allowDowngrade: false\n}\n16:08:04.720 › Skip checkForUpdates because application is not packed and dev update config is not forced\n",
+    "loadAfter": 9.71,
+    "loadMax": 9.71
+  }
+]

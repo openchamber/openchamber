@@ -1,0 +1,88 @@
+{
+  "series": "/Users/btriapitsyn/.openchamber-nsh/evidence/transcript-scroll.9Ge6Tt/strict-rerun/proof-text-pinned-1796911672",
+  "valid": [],
+  "rejected": [
+    {
+      "kind": "NSH",
+      "pair": 1,
+      "loads": [
+        9.03,
+        9.0322265625,
+        8.55
+      ],
+      "freeGiB": 43.5,
+      "reason": "foreground 86265, need 13738"
+    },
+    {
+      "kind": "Electron",
+      "pair": 1,
+      "loads": [
+        8.55,
+        9.71,
+        9.71
+      ],
+      "freeGiB": 43.5,
+      "reason": "foreground 86265, need 13934"
+    },
+    {
+      "kind": "NSH",
+      "pair": 1,
+      "loads": [
+        9.25,
+        9.25,
+        8.83
+      ],
+      "freeGiB": 43.5,
+      "reason": "foreground 86265, need 15613"
+    },
+    {
+      "kind": "Electron",
+      "pair": 1,
+      "loads": [
+        8.83,
+        8.83,
+        8.44
+      ],
+      "freeGiB": 43.5,
+      "reason": "foreground 86265, need 15794"
+    }
+  ],
+  "summary": {
+    "NSH": {
+      "n": 0,
+      "scroll": null,
+      "stream": null,
+      "scrollTotal": null,
+      "streamTotal": null,
+      "scrollWindowServer": null,
+      "streamWindowServer": null,
+      "distance": null,
+      "memory": [
+        null,
+        null,
+        null
+      ]
+    },
+    "Electron": {
+      "n": 0,
+      "scroll": null,
+      "stream": null,
+      "scrollTotal": null,
+      "streamTotal": null,
+      "scrollWindowServer": null,
+      "streamWindowServer": null,
+      "distance": null,
+      "memory": [
+        null,
+        null,
+        null
+      ]
+    }
+  },
+  "paired": [],
+  "pairedSummary": {
+    "distanceGap": null,
+    "scrollWindowServerDelta": null,
+    "scrollFootprintDelta": null
+  }
+}

@@ -82,7 +82,7 @@ Only the app's own workspaces share the build directory. Tools and scratch crate
 
 ### Why the NSH patches share a Cargo source
 
-`scripts/nsh` runs `scripts/nsh-patches.sh` before entering NSH. The materializer applies both input decorations and paired WebSockets to one pinned `nsh-core`, then atomically writes `.cargo/config.toml` with all local NSH overrides and the pinned Rune `parley_engine`. Both the generated build workspace and the native extension resolve that same core. Before running Cargo directly in a fresh checkout, run `sh packages/nsh/scripts/nsh-patches.sh` from the repository root, then run Cargo from the crate directory so it reads the package configuration.
+`scripts/nsh` runs `scripts/nsh-patches.sh` before entering NSH. The materializer applies the ordered series to one pinned source tree, then atomically writes `.cargo/config.toml` with all local NSH overrides and the pinned Rune `parley_engine`. Both the generated build workspace and the native extension resolve that same core. The [macOS text patch](patches/nsh/macos-oversized-text-rgba8.md) limits the backing format only for text too large for the atlas. Before running Cargo directly in a fresh checkout, run `sh packages/nsh/scripts/nsh-patches.sh` from the repository root, then run Cargo from the crate directory so it reads the package configuration.
 
 ## A writer's worktree
 

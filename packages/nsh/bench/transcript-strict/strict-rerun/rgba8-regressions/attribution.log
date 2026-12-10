@@ -1,0 +1,4 @@
+NSH 0.9.0 base patch tree: 0d252b6db6634bf00701db320d1cf5b96abffbeab5aa8cc7ee81d27735151f7a
+Patch SHA256: fdb79f5cc6811bc73fe053acae125c6ddf88acf164176da6c6bc271dcc9a7cd9
+d4df84e97cd1eb08df3a03907c2120621e55a9a1766f4b072d185dc7630e9724  <mac2-oc-workers>/nsh-proof/toolchain/nsh-patched-0.9.0/0d252b6db6634bf00701db320d1cf5b96abffbeab5aa8cc7ee81d27735151f7a/crates/nsh-platform-macos/src/view.rs
+d8341b56651a4c529398d5f80d473fb6308463a890ce75d1512fd273f7c94bab  crates/nsh-platform-macos/src/view.rs

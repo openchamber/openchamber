@@ -1,0 +1,9 @@
+# macOS: Use RGBA8 for oversized text backings
+
+When a text backing exceeds the raster atlas's 4,096-pixel limit on either side, AppKit draws it directly into a CALayer. Its automatic format can allocate eight bytes per pixel. Pin those oversized text layers to RGBA8, at their existing density. The explicit assignment matters even when the getter reports provisional RGBA8 before the first draw.
+
+On an M5 Retina Mac with a recorded long transcript, two large backings accounted for about 145 MiB in Core Animation. The patch cut median post-scroll footprint from 304 MB to 232 MB with essentially unchanged idle footprint. Across five alternating pairs, native app CPU was 5.68% during scroll and 6.22% during streaming. The same text in aligned composited captures differed by at most 5/255 per channel. WindowServer scroll CPU did not reach Electron parity; this patch addresses the memory spike.
+
+The patch saves and restores the layer's previously observed format when the text fits again. It includes regression tests for restoring a distinct format and for pinning when the getter already reports RGBA8. Restoring the observed value does not prove that a previously implicit AppKit format becomes automatic again after a shrink.
+
+On Mac2, `cargo test --lib a_large_text_backing_ -- --test-threads=1` ran both tests successfully against the exact patched NSH 0.9.0 source. Putting back the early return for a provisional RGBA8 value made the pinning test fail. The published macOS crate omits an unrelated Core Text test fixture, so the run put the original [`Pacifico-Regular.ttf`](https://raw.githubusercontent.com/longbridge/nsh/v0.9.0/examples/gallery/fonts/Pacifico-Regular.ttf) in `examples/gallery/fonts/` at the root of the private patched tree. Its SHA-256 is `5b6c0d5334a7bf77dea52b975c5a0c408878c0f7115ed5b6fb151f634b7bf701`. No test source or shipping patch was changed to make the tests compile.

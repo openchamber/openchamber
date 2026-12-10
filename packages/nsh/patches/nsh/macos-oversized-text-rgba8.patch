@@ -1,0 +1,214 @@
+--- a/crates/nsh-platform-macos/src/view.rs
++++ b/crates/nsh-platform-macos/src/view.rs
+@@ -491,9 +491,11 @@
+ /// here, whether it existed during a sharpening walk or was made after.
+ fn content_density(scale: CGFloat, zoom: f64, size: CGSize) -> CGFloat {
+     let side = size.width.max(size.height).max(1.0);
+-    (scale * zoom).min(4096.0 / side).max(scale)
++    (scale * zoom).min(MAX_CONTENT_SIDE / side).max(scale)
+ }
+
++const MAX_CONTENT_SIDE: CGFloat = 4096.0;
++
+ /// The identity transform.
+ pub(crate) const IDENTITY: CATransform3D = CATransform3D {
+     m11: 1.0,
+@@ -694,6 +696,42 @@
+             .borrow()
+             .as_deref()
+             .is_some_and(|c| c.overlay.is_some())
++    }
++}
++
++struct DrawerState {
++    view: objc2::rc::Weak<ViewObj>,
++    original_format: RefCell<Option<Retained<NSString>>>,
++}
++
++impl DrawerState {
++    fn new(view: &Retained<ViewObj>) -> Self {
++        Self {
++            view: objc2::rc::Weak::from_retained(view),
++            original_format: RefCell::new(None),
++        }
++    }
++
++    fn update_backing_format(&self, layer: &CALayer, oversized: bool) -> bool {
++        let mut original = self.original_format.borrow_mut();
++        if oversized {
++            if original.is_some() {
++                return false;
++            }
++            // SAFETY: a QuartzCore contents format constant.
++            let rgba8 = unsafe { objc2_quartz_core::kCAContentsFormatRGBA8Uint };
++            // A new layer can report RGBA8 before AppKit resolves its
++            // automatic format at display. Set it even when the getter
++            // already returns the requested value.
++            *original = Some(layer.contentsFormat());
++            layer.setContentsFormat(rgba8);
++            true
++        } else if let Some(format) = original.take() {
++            layer.setContentsFormat(&format);
++            true
++        } else {
++            false
++        }
+     }
+ }
+
+@@ -701,7 +739,7 @@
+     /// Draws a text or canvas view's content into its content layer.
+     #[unsafe(super(NSObject))]
+     #[thread_kind = MainThreadOnly]
+-    #[ivars = objc2::rc::Weak<ViewObj>]
++    #[ivars = DrawerState]
+     #[name = "NshContentDrawer"]
+     struct Drawer;
+
+@@ -710,7 +748,7 @@
+     unsafe impl CALayerDelegate for Drawer {
+         #[unsafe(method(drawLayer:inContext:))]
+         fn draw_layer(&self, layer: &CALayer, cx: &CGContext) {
+-            let Some(view) = self.ivars().load() else {
++            let Some(view) = self.ivars().view.load() else {
+                 return;
+             };
+             let Ok(state) = view.ivars().state.try_borrow() else {
+@@ -3259,7 +3297,7 @@
+             let mtm = content_delegate_mtm(&self.0);
+             let drawer = mtm
+                 .alloc::<Drawer>()
+-                .set_ivars(objc2::rc::Weak::from_retained(&self.0));
++                .set_ivars(DrawerState::new(&self.0));
+             // SAFETY: NSObject's initializer.
+             let drawer: Retained<Drawer> = unsafe { msg_send![super(drawer), init] };
+             let layer = CALayer::new();
+@@ -3295,8 +3333,8 @@
+             .content
+             .borrow()
+             .as_deref()
+-            .map(|(l, _)| l.clone());
+-        if let Some(layer) = existing {
++            .cloned();
++        if let Some((layer, drawer)) = existing {
+             let frame_changed = self.content_frame(&layer) != bounds;
+             if frame_changed {
+                 let resized = layer.bounds().size != bounds.size;
+@@ -3305,8 +3343,10 @@
+                     layer.setContentsScale(self.content_scale(bounds.size));
+                 }
+             }
++            let format_changed =
++                self.update_text_backing_format(&layer, &drawer, layer.contentsScale());
+             self.clip_content(&layer);
+-            return Some((layer, frame_changed));
++            return Some((layer, frame_changed || format_changed));
+         }
+         let host = self.with_body(NSView::layer)?;
+         let layer = self.new_content_layer(bounds);
+@@ -3320,7 +3360,7 @@
+         let mtm = content_delegate_mtm(&self.0);
+         let drawer = mtm
+             .alloc::<Drawer>()
+-            .set_ivars(objc2::rc::Weak::from_retained(&self.0));
++            .set_ivars(DrawerState::new(&self.0));
+         // SAFETY: NSObject's initializer.
+         let drawer: Retained<Drawer> = unsafe { msg_send![super(drawer), init] };
+         let layer = CALayer::new();
+@@ -3349,8 +3389,19 @@
+         // shadows), below the children and the borders in front.
+         layer.setZPosition(crate::decor::BEHIND / 2.0);
+         layer.setFrame(bounds);
++        self.update_text_backing_format(&layer, &drawer, layer.contentsScale());
+         *self.ivars().content.borrow_mut() = Some(Box::new((layer.clone(), drawer)));
+         layer
++    }
++
++    /// Draws oversized text at native density using the same component depth
++    /// as the raster atlas. At its automatic format Core Animation can
++    /// allocate eight bytes per pixel for these fallback backing stores.
++    fn update_text_backing_format(&self, layer: &CALayer, drawer: &Drawer, scale: CGFloat) -> bool {
++        let is_text = self.kind() == ViewKind::Text || self.state().text.is_some();
++        let size = layer.bounds().size;
++        let oversized = is_text && (size.width.max(size.height) * scale).ceil() > MAX_CONTENT_SIDE;
++        drawer.ivars().update_backing_format(layer, oversized)
+     }
+
+     /// Where its content layer is in its own space: a leaf's content layer
+@@ -3651,23 +3702,28 @@
+         if crate::canvas::tiles::update(self, true) {
+             return;
+         }
+-        let update = |layer: &CALayer, clear_painted: bool| {
++        let update = |layer: &CALayer, drawer: Option<&Drawer>| {
+             let factor = content_density(scale, zoom, layer.bounds().size);
+-            if layer.contentsScale() != factor {
+-                if clear_painted {
++            let format_changed =
++                drawer.is_some_and(|d| self.update_text_backing_format(layer, d, factor));
++            let scale_changed = layer.contentsScale() != factor;
++            if scale_changed || format_changed {
++                if drawer.is_some() {
+                     self.clear_canvas_painted();
+                 }
+-                layer.setContentsScale(factor);
++                if scale_changed {
++                    layer.setContentsScale(factor);
++                }
+                 layer.setNeedsDisplay();
+             }
+         };
+-        if let Some((layer, _)) = self.ivars().content.borrow().as_deref() {
+-            update(layer, true);
++        if let Some((layer, drawer)) = self.ivars().content.borrow().as_deref() {
++            update(layer, Some(drawer));
+         }
+         if let Some(extra) = self.ivars().canvas_layers.borrow().as_deref()
+             && let Some((layer, _)) = &extra.overlay
+         {
+-            update(layer, false);
++            update(layer, None);
+         }
+     }
+
+@@ -5227,6 +5283,40 @@
+     }
+
+     #[test]
++    fn a_large_text_backing_restores_the_layers_original_format_on_reuse() {
++        let drawer = DrawerState {
++            view: Default::default(),
++            original_format: RefCell::new(None),
++        };
++        let layer = CALayer::new();
++        // Make the original distinct from the fallback regardless of the
++        // machine's dynamic range and QuartzCore's chosen default.
++        let original = unsafe { objc2_quartz_core::kCAContentsFormatRGBA16Float };
++        layer.setContentsFormat(original);
++        assert!(drawer.update_backing_format(&layer, true));
++        assert_ne!(&*layer.contentsFormat(), original);
++        assert!(!drawer.update_backing_format(&layer, true));
++        assert!(drawer.update_backing_format(&layer, false));
++        assert_eq!(&*layer.contentsFormat(), original);
++        assert!(!drawer.update_backing_format(&layer, false));
++    }
++
++    #[test]
++    fn a_large_text_backing_pins_even_a_provisional_rgba8_format() {
++        let drawer = DrawerState {
++            view: Default::default(),
++            original_format: RefCell::new(None),
++        };
++        let layer = CALayer::new();
++        let rgba8 = unsafe { objc2_quartz_core::kCAContentsFormatRGBA8Uint };
++        assert_eq!(&*layer.contentsFormat(), rgba8);
++        assert!(drawer.update_backing_format(&layer, true));
++        assert!(!drawer.update_backing_format(&layer, true));
++        assert!(drawer.update_backing_format(&layer, false));
++        assert_eq!(&*layer.contentsFormat(), rgba8);
++    }
++
++    #[test]
+     fn scripted_wheels_are_the_event_handled() {
+         use objc2_core_graphics::{CGEvent, CGScrollEventUnit};
+         let cg =

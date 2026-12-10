@@ -1,0 +1,397 @@
+{
+  "series": "/Users/btriapitsyn/.openchamber-nsh/evidence/transcript-scroll.9Ge6Tt/strict-rerun/proof-text-pinned-1796911857",
+  "valid": [
+    {
+      "kind": "NSH",
+      "pair": 1,
+      "loads": [
+        3.55,
+        4.244140625,
+        3.35
+      ],
+      "freeGiB": 43.5,
+      "distance": 41439.0859375,
+      "scroll": 5.685545005696593,
+      "stream": 6.298993009584316,
+      "scrollTotal": 5.685545005696593,
+      "streamTotal": 6.298993009584316,
+      "scrollWindowServer": 23.516525997045648,
+      "streamWindowServer": 3.5650623885975645,
+      "clientTextCharacters": 6973,
+      "memory": [
+        137.0,
+        232.0,
+        119.0
+      ]
+    },
+    {
+      "kind": "Electron",
+      "pair": 1,
+      "loads": [
+        3.35,
+        3.9404296875,
+        3.78
+      ],
+      "freeGiB": 43.5,
+      "distance": 41446,
+      "scroll": 17.219735190723533,
+      "stream": 13.465845811678104,
+      "scrollTotal": 24.77755903511574,
+      "streamTotal": 19.64731915222349,
+      "scrollWindowServer": 19.18593031774952,
+      "streamWindowServer": 10.02790020623186,
+      "clientTextCharacters": 6973,
+      "memory": [
+        552.0,
+        607.0,
+        647.0
+      ]
+    },
+    {
+      "kind": "Electron",
+      "pair": 2,
+      "loads": [
+        3.78,
+        4.13818359375,
+        3.75
+      ],
+      "freeGiB": 43.5,
+      "distance": 41451,
+      "scroll": 17.146554986005924,
+      "stream": 13.503375998600427,
+      "scrollTotal": 25.232236997603096,
+      "streamTotal": 19.641455783175097,
+      "scrollWindowServer": 19.44981016451245,
+      "streamWindowServer": 9.135004042045422,
+      "clientTextCharacters": 6973,
+      "memory": [
+        558.0,
+        603.0,
+        667.0
+      ]
+    },
+    {
+      "kind": "NSH",
+      "pair": 2,
+      "loads": [
+        3.75,
+        3.9765625,
+        3.07
+      ],
+      "freeGiB": 43.5,
+      "distance": 41444.6328125,
+      "scroll": 5.422820263975649,
+      "stream": 6.219490699649316,
+      "scrollTotal": 5.422820263975649,
+      "streamTotal": 6.219490699649316,
+      "scrollWindowServer": 24.13082496840644,
+      "streamWindowServer": 4.877275070396135,
+      "clientTextCharacters": 6973,
+      "memory": [
+        137.0,
+        232.0,
+        119.0
+      ]
+    },
+    {
+      "kind": "NSH",
+      "pair": 3,
+      "loads": [
+        3.07,
+        4.41650390625,
+        3.72
+      ],
+      "freeGiB": 43.7,
+      "distance": 41444.625,
+      "scroll": 5.8363959048806295,
+      "stream": 6.1663057019115834,
+      "scrollTotal": 5.8363959048806295,
+      "streamTotal": 6.1663057019115834,
+      "scrollWindowServer": 23.93085209313763,
+      "streamWindowServer": 4.994450610440928,
+      "clientTextCharacters": 6973,
+      "memory": [
+        136.0,
+        231.0,
+        119.0
+      ]
+    },
+    {
+      "kind": "Electron",
+      "pair": 3,
+      "loads": [
+        3.72,
+        3.74609375,
+        3.24
+      ],
+      "freeGiB": 43.7,
+      "distance": 41440.5,
+      "scroll": 17.306936452853865,
+      "stream": 13.023147470230946,
+      "scrollTotal": 25.490991082173203,
+      "streamTotal": 19.13874680977839,
+      "scrollWindowServer": 18.450676080757173,
+      "streamWindowServer": 8.650658905325482,
+      "clientTextCharacters": 6973,
+      "memory": [
+        591.0,
+        612.0,
+        658.0
+      ]
+    },
+    {
+      "kind": "Electron",
+      "pair": 4,
+      "loads": [
+        3.62,
+        3.62158203125,
+        2.89
+      ],
+      "freeGiB": 43.7,
+      "distance": 41447,
+      "scroll": 16.88851475754651,
+      "stream": 13.47120504798723,
+      "scrollTotal": 24.758063371550072,
+      "streamTotal": 19.56676064110717,
+      "scrollWindowServer": 18.850329714259285,
+      "streamWindowServer": 8.836702578389737,
+      "clientTextCharacters": 6973,
+      "memory": [
+        568.0,
+        606.0,
+        668.0
+      ]
+    },
+    {
+      "kind": "NSH",
+      "pair": 4,
+      "loads": [
+        2.89,
+        3.78125,
+        3.37
+      ],
+      "freeGiB": 43.6,
+      "distance": 41452.9375,
+      "scroll": 5.296656276161187,
+      "stream": 6.264226162477159,
+      "scrollTotal": 5.296656276161187,
+      "streamTotal": 6.264226162477159,
+      "scrollWindowServer": 23.003789641640363,
+      "streamWindowServer": 6.737209210178598,
+      "clientTextCharacters": 6973,
+      "memory": [
+        137.0,
+        232.0,
+        120.0
+      ]
+    },
+    {
+      "kind": "NSH",
+      "pair": 5,
+      "loads": [
+        3.74,
+        3.8583984375,
+        3.38
+      ],
+      "freeGiB": 43.7,
+      "distance": 41408.625,
+      "scroll": 5.6824993316032,
+      "stream": 6.20007009872465,
+      "scrollTotal": 5.6824993316032,
+      "streamTotal": 6.20007009872465,
+      "scrollWindowServer": 23.8694277788342,
+      "streamWindowServer": 5.7498612102351085,
+      "clientTextCharacters": 6973,
+      "memory": [
+        136.0,
+        231.0,
+        120.0
+      ]
+    },
+    {
+      "kind": "Electron",
+      "pair": 5,
+      "loads": [
+        3.38,
+        3.80322265625,
+        3.1
+      ],
+      "freeGiB": 43.6,
+      "distance": 41443.5,
+      "scroll": 17.045879967465442,
+      "stream": 13.583011296246008,
+      "scrollTotal": 25.0919877027553,
+      "streamTotal": 19.749912454506582,
+      "scrollWindowServer": 20.115899553698785,
+      "streamWindowServer": 9.052333804800819,
+      "clientTextCharacters": 6973,
+      "memory": [
+        582.0,
+        614.0,
+        662.0
+      ]
+    }
+  ],
+  "rejected": [],
+  "summary": {
+    "NSH": {
+      "n": 5,
+      "scroll": [
+        5.68,
+        5.3,
+        5.84
+      ],
+      "stream": [
+        6.22,
+        6.17,
+        6.3
+      ],
+      "scrollTotal": [
+        5.68,
+        5.3,
+        5.84
+      ],
+      "streamTotal": [
+        6.22,
+        6.17,
+        6.3
+      ],
+      "scrollWindowServer": [
+        23.87,
+        23.0,
+        24.13
+      ],
+      "streamWindowServer": [
+        4.99,
+        3.57,
+        6.74
+      ],
+      "distance": [
+        41444.62,
+        41408.62,
+        41452.94
+      ],
+      "memory": [
+        [
+          137.0,
+          136.0,
+          137.0
+        ],
+        [
+          232.0,
+          231.0,
+          232.0
+        ],
+        [
+          119.0,
+          119.0,
+          120.0
+        ]
+      ]
+    },
+    "Electron": {
+      "n": 5,
+      "scroll": [
+        17.15,
+        16.89,
+        17.31
+      ],
+      "stream": [
+        13.47,
+        13.02,
+        13.58
+      ],
+      "scrollTotal": [
+        25.09,
+        24.76,
+        25.49
+      ],
+      "streamTotal": [
+        19.64,
+        19.14,
+        19.75
+      ],
+      "scrollWindowServer": [
+        19.19,
+        18.45,
+        20.12
+      ],
+      "streamWindowServer": [
+        9.05,
+        8.65,
+        10.03
+      ],
+      "distance": [
+        41446,
+        41440.5,
+        41451
+      ],
+      "memory": [
+        [
+          568.0,
+          552.0,
+          591.0
+        ],
+        [
+          607.0,
+          603.0,
+          614.0
+        ],
+        [
+          662.0,
+          647.0,
+          668.0
+        ]
+      ]
+    }
+  },
+  "paired": [
+    {
+      "pair": 1,
+      "distanceGap": 6.9140625,
+      "scrollWindowServerDelta": 4.3305956792961275,
+      "scrollFootprintDelta": -375.0
+    },
+    {
+      "pair": 2,
+      "distanceGap": 6.3671875,
+      "scrollWindowServerDelta": 4.681014803893991,
+      "scrollFootprintDelta": -371.0
+    },
+    {
+      "pair": 3,
+      "distanceGap": 4.125,
+      "scrollWindowServerDelta": 5.480176012380458,
+      "scrollFootprintDelta": -381.0
+    },
+    {
+      "pair": 4,
+      "distanceGap": 5.9375,
+      "scrollWindowServerDelta": 4.153459927381078,
+      "scrollFootprintDelta": -374.0
+    },
+    {
+      "pair": 5,
+      "distanceGap": 34.875,
+      "scrollWindowServerDelta": 3.7535282251354154,
+      "scrollFootprintDelta": -383.0
+    }
+  ],
+  "pairedSummary": {
+    "distanceGap": [
+      6.37,
+      4.12,
+      34.88
+    ],
+    "scrollWindowServerDelta": [
+      4.33,
+      3.75,
+      5.48
+    ],
+    "scrollFootprintDelta": [
+      -375.0,
+      -383.0,
+      -371.0
+    ]
+  }
+}

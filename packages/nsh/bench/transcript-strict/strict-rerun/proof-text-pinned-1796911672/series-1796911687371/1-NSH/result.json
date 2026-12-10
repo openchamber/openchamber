@@ -1,0 +1,29 @@
+{
+  "kind": "NSH",
+  "pair": 1,
+  "reason": "foreground 86265, need 15613",
+  "loadBefore": 9.25,
+  "freeKiB": 45588924,
+  "hidIdleBefore": null,
+  "foreign": [],
+  "pid": 15613,
+  "nativeProbe": {
+    "loaded": true,
+    "nativeRows": 910,
+    "viewRows": 332,
+    "turns": 102,
+    "busy": false,
+    "offset": 72842
+  },
+  "history": {
+    "loaded": true,
+    "nativeRows": 910,
+    "viewRows": 332,
+    "turns": 102,
+    "busy": false,
+    "offset": 72842
+  },
+  "logTail": "[oc-perf] 1796911692876 state {\"loaded\":true,\"nativeRows\":910,\"viewRows\":332,\"turns\":102,\"busy\":false,\"offset\":72842}\n",
+  "loadAfter": 8.83,
+  "loadMax": 9.25
+}

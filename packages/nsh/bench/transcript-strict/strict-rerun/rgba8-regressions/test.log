@@ -1,0 +1,33 @@
+    Updating crates.io index
+warning: patch `nsh-platform-android v0.9.0 (<mac2-oc-workers>/nsh-proof/toolchain/nsh-patched-0.9.0/0d252b6db6634bf00701db320d1cf5b96abffbeab5aa8cc7ee81d27735151f7a/crates/nsh-platform-android)` was not used in the crate graph
+warning: patch `nsh-platform-ios v0.9.0 (<mac2-oc-workers>/nsh-proof/toolchain/nsh-patched-0.9.0/0d252b6db6634bf00701db320d1cf5b96abffbeab5aa8cc7ee81d27735151f7a/crates/nsh-platform-ios)` was not used in the crate graph
+warning: patch `nsh-platform-linux v0.9.0 (<mac2-oc-workers>/nsh-proof/toolchain/nsh-patched-0.9.0/0d252b6db6634bf00701db320d1cf5b96abffbeab5aa8cc7ee81d27735151f7a/crates/nsh-platform-linux)` was not used in the crate graph
+warning: patch `nsh-platform-web v0.9.0 (<mac2-oc-workers>/nsh-proof/toolchain/nsh-patched-0.9.0/0d252b6db6634bf00701db320d1cf5b96abffbeab5aa8cc7ee81d27735151f7a/crates/nsh-platform-web)` was not used in the crate graph
+warning: patch `nsh-platform-windows v0.9.0 (<mac2-oc-workers>/nsh-proof/toolchain/nsh-patched-0.9.0/0d252b6db6634bf00701db320d1cf5b96abffbeab5aa8cc7ee81d27735151f7a/crates/nsh-platform-windows)` was not used in the crate graph
+help: Check that the patched package version and available features are compatible
+      with the dependency requirements. If the patch has a different version from
+      what is locked in the Cargo.lock file, run `cargo update` to use the new
+      version. This may also occur with an optional dependency that is not enabled.
+     Locking 561 packages to highest Rust 1.97 compatible versions
+      Adding generic-array v0.14.7 (available: v0.14.9)
+      Adding matchit v0.8.4 (available: v0.8.6)
+      Adding rsa v0.10.0-rc.19 (available: v0.10.0)
+      Adding ureq v3.5.2 (available: v3.6.0)
+warning: use of deprecated function `rustls::crypto::ring::default_provider`: no support for post-quantum algorithms
+   --> <mac2-oc-workers>/nsh-proof/toolchain/nsh-patched-0.9.0/0d252b6db6634bf00701db320d1cf5b96abffbeab5aa8cc7ee81d27735151f7a/crates/nsh-core/src/runtime/websocket/native.rs:348:59
+    |
+348 |         .unwrap_or_else(|| Arc::new(rustls::crypto::ring::default_provider()));
+    |                                                           ^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+
+warning: `nsh-core` (lib) generated 1 warning
+   Compiling nsh-platform-macos v0.9.0 (<mac2-oc-workers>/nsh-proof/rgba8-test.Hu3MUS/crates/nsh-platform-macos)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 21.53s
+     Running unittests src/lib.rs (<mac2-oc-workers>/nsh-proof/targets/rgba8-regressions/debug/build/nsh-platform-macos/868eeb254ea3e7bf/out/nsh_platform_macos-868eeb254ea3e7bf)
+
+running 2 tests
+test view::tests::a_large_text_backing_pins_even_a_provisional_rgba8_format ... ok
+test view::tests::a_large_text_backing_restores_the_layers_original_format_on_reuse ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 334 filtered out; finished in 0.01s

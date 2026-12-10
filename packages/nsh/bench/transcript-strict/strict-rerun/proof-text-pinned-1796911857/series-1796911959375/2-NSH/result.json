@@ -1,0 +1,461 @@
+{
+  "kind": "NSH",
+  "pair": 2,
+  "reason": null,
+  "loadBefore": 3.75,
+  "freeKiB": 45563020,
+  "hidIdleBefore": null,
+  "foreign": [],
+  "pid": 36732,
+  "nativeProbe": {
+    "loaded": true,
+    "nativeRows": 910,
+    "viewRows": 332,
+    "turns": 102,
+    "busy": false,
+    "offset": 72842
+  },
+  "history": {
+    "loaded": true,
+    "nativeRows": 910,
+    "viewRows": 332,
+    "turns": 102,
+    "busy": false,
+    "offset": 72842
+  },
+  "beforeScroll": {
+    "os": {
+      "at": 1796912014146.1902,
+      "bounds": [
+        {
+          "Height": 832,
+          "Width": 1280,
+          "X": 320,
+          "Y": 68
+        }
+      ],
+      "cpu": {},
+      "frontPid": 36732,
+      "hidIdleSeconds": 195.326946
+    },
+    "state": {
+      "active": true,
+      "hasWindow": true,
+      "keyWindow": true,
+      "contentSize": [
+        1280,
+        800
+      ],
+      "visible": true,
+      "occlusionVisible": true,
+      "miniaturized": false
+    }
+  },
+  "idleMemory": {
+    "main": "137 MB"
+  },
+  "scroll": {
+    "startedAt": 1796912015035,
+    "endedAt": 1796912030045,
+    "distance": 41444.6328125,
+    "ticks": 937,
+    "elapsed": 15009,
+    "cpu": {
+      "main": 5.422820263975649,
+      "windowServer": 24.13082496840644,
+      "webServer": 0.1489088592646881
+    }
+  },
+  "afterScroll": {
+    "os": {
+      "at": 1796912030344.462,
+      "bounds": [
+        {
+          "Height": 832,
+          "Width": 1280,
+          "X": 320,
+          "Y": 68
+        }
+      ],
+      "cpu": {},
+      "frontPid": 36732,
+      "hidIdleSeconds": 211.525068833
+    },
+    "state": {
+      "active": true,
+      "hasWindow": true,
+      "keyWindow": true,
+      "contentSize": [
+        1280,
+        800
+      ],
+      "visible": true,
+      "occlusionVisible": true,
+      "miniaturized": false
+    }
+  },
+  "scrollMemory": {
+    "main": "232 MB"
+  },
+  "beforeStream": {
+    "os": {
+      "at": 1796912032259.1692,
+      "bounds": [
+        {
+          "Height": 832,
+          "Width": 1280,
+          "X": 320,
+          "Y": 68
+        }
+      ],
+      "cpu": {},
+      "frontPid": 36732,
+      "hidIdleSeconds": 213.439766875
+    },
+    "state": {
+      "active": true,
+      "hasWindow": true,
+      "keyWindow": true,
+      "contentSize": [
+        1280,
+        800
+      ],
+      "visible": true,
+      "occlusionVisible": true,
+      "miniaturized": false
+    }
+  },
+  "duringStream": {
+    "loaded": true,
+    "nativeRows": 932,
+    "viewRows": 341,
+    "turns": 103,
+    "busy": true,
+    "offset": 72939
+  },
+  "duringTail": {
+    "count": 933,
+    "tail": [
+      {
+        "id": "msg_25feab3000018bo7Pr9qJeLkeG",
+        "role": "assistant",
+        "textCharacters": 26
+      },
+      {
+        "id": "msg_25feab610001fqPexRovYJ0S5z",
+        "role": "assistant",
+        "textCharacters": 545
+      },
+      {
+        "id": "msg_25feab679001go7aT7ElQhht5g",
+        "role": "other",
+        "textCharacters": 0
+      },
+      {
+        "id": "msg_25feab9a9001FjoJYLBZgId7bm",
+        "role": "user",
+        "textCharacters": 31
+      },
+      {
+        "id": "msg_25feab9a8001DaSlpPuduPRMJf",
+        "role": "other",
+        "textCharacters": 0
+      },
+      {
+        "id": "msg_25feab9bc001vx4eUDf7uctGtq",
+        "role": "assistant",
+        "textCharacters": 61
+      },
+      {
+        "id": "msg_25feabac0001CqyZfP5vizk6PB",
+        "role": "assistant",
+        "textCharacters": 61
+      },
+      {
+        "id": "msg_25feabbc4001FCzyuEO3rjbIBR",
+        "role": "assistant",
+        "textCharacters": 61
+      },
+      {
+        "id": "msg_25feabcd4001QwUniDTMeVNHqV",
+        "role": "assistant",
+        "textCharacters": 61
+      },
+      {
+        "id": "msg_25feabde8001kZqJqFaB9H7ljI",
+        "role": "assistant",
+        "textCharacters": 61
+      },
+      {
+        "id": "msg_25feabef6001p8OxAtdeR8ezTB",
+        "role": "assistant",
+        "textCharacters": 61
+      },
+      {
+        "id": "msg_25feac013001TTcGRDShGFAZW9",
+        "role": "assistant",
+        "textCharacters": 61
+      },
+      {
+        "id": "msg_25feac1260015xTZ1XpDVwjuW0",
+        "role": "assistant",
+        "textCharacters": 61
+      },
+      {
+        "id": "msg_25feac239001MJiX5dZkMW9Qm1",
+        "role": "assistant",
+        "textCharacters": 61
+      },
+      {
+        "id": "msg_25feac353001qVGltLgnc9z1cR",
+        "role": "assistant",
+        "textCharacters": 62
+      },
+      {
+        "id": "msg_25feac46b001c3BRU2LbZn7NR3",
+        "role": "assistant",
+        "textCharacters": 62
+      },
+      {
+        "id": "msg_25feac57e001F7EvSBSmEXShQG",
+        "role": "assistant",
+        "textCharacters": 62
+      },
+      {
+        "id": "msg_25feac68d001ayqZeHXYIEvZH8",
+        "role": "assistant",
+        "textCharacters": 62
+      },
+      {
+        "id": "msg_25feac79f0014YqLPHYDsFI1Kf",
+        "role": "assistant",
+        "textCharacters": 62
+      },
+      {
+        "id": "msg_25feac8ad001YH0K5zYyHCTiqG",
+        "role": "assistant",
+        "textCharacters": 62
+      },
+      {
+        "id": "msg_25feac9c1001zAjMLmR6p9J9EG",
+        "role": "assistant",
+        "textCharacters": 62
+      },
+      {
+        "id": "msg_25feacad100192Us4OG8SiD0lD",
+        "role": "assistant",
+        "textCharacters": 62
+      },
+      {
+        "id": "msg_25feacbe2001vgCIzYgzKZTqfr",
+        "role": "assistant",
+        "textCharacters": 62
+      },
+      {
+        "id": "msg_25feaccfe001ifynnBPdmK3wJw",
+        "role": "assistant",
+        "textCharacters": 62
+      },
+      {
+        "id": "msg_25feace10001OqBeQbmIPHi2vc",
+        "role": "assistant",
+        "textCharacters": 62
+      },
+      {
+        "id": "msg_25feacf2f001xdxlhNu0T92hsY",
+        "role": "assistant",
+        "textCharacters": 126
+      }
+    ]
+  },
+  "stream": {
+    "frames": 459,
+    "elapsed": 24717.802083000002,
+    "maxDelay": 5.118708000009065,
+    "minimumListeners": 2,
+    "startedAt": 1796912033075,
+    "endedAt": 1796912057793,
+    "cpu": {
+      "main": 6.219490699649316,
+      "windowServer": 4.877275070396135,
+      "webServer": 1.715444920885682
+    },
+    "clientTextCharacters": 6973
+  },
+  "afterStream": {
+    "os": {
+      "at": 1796912058099.2952,
+      "bounds": [
+        {
+          "Height": 832,
+          "Width": 1280,
+          "X": 320,
+          "Y": 68
+        }
+      ],
+      "cpu": {},
+      "frontPid": 36732,
+      "hidIdleSeconds": 239.279662375
+    },
+    "state": {
+      "active": true,
+      "hasWindow": true,
+      "keyWindow": true,
+      "contentSize": [
+        1280,
+        800
+      ],
+      "visible": true,
+      "occlusionVisible": true,
+      "miniaturized": false
+    }
+  },
+  "streamEnd": {
+    "loaded": true,
+    "nativeRows": 934,
+    "viewRows": 355,
+    "turns": 103,
+    "busy": false,
+    "offset": 72939
+  },
+  "endTail": {
+    "count": 934,
+    "tail": [
+      {
+        "id": "msg_25feab610001fqPexRovYJ0S5z",
+        "role": "assistant",
+        "textCharacters": 545
+      },
+      {
+        "id": "msg_25feab679001go7aT7ElQhht5g",
+        "role": "other",
+        "textCharacters": 0
+      },
+      {
+        "id": "msg_25feab9a9001FjoJYLBZgId7bm",
+        "role": "user",
+        "textCharacters": 31
+      },
+      {
+        "id": "msg_25feab9a8001DaSlpPuduPRMJf",
+        "role": "other",
+        "textCharacters": 0
+      },
+      {
+        "id": "msg_25feab9bc001vx4eUDf7uctGtq",
+        "role": "assistant",
+        "textCharacters": 61
+      },
+      {
+        "id": "msg_25feabac0001CqyZfP5vizk6PB",
+        "role": "assistant",
+        "textCharacters": 61
+      },
+      {
+        "id": "msg_25feabbc4001FCzyuEO3rjbIBR",
+        "role": "assistant",
+        "textCharacters": 61
+      },
+      {
+        "id": "msg_25feabcd4001QwUniDTMeVNHqV",
+        "role": "assistant",
+        "textCharacters": 61
+      },
+      {
+        "id": "msg_25feabde8001kZqJqFaB9H7ljI",
+        "role": "assistant",
+        "textCharacters": 61
+      },
+      {
+        "id": "msg_25feabef6001p8OxAtdeR8ezTB",
+        "role": "assistant",
+        "textCharacters": 61
+      },
+      {
+        "id": "msg_25feac013001TTcGRDShGFAZW9",
+        "role": "assistant",
+        "textCharacters": 61
+      },
+      {
+        "id": "msg_25feac1260015xTZ1XpDVwjuW0",
+        "role": "assistant",
+        "textCharacters": 61
+      },
+      {
+        "id": "msg_25feac239001MJiX5dZkMW9Qm1",
+        "role": "assistant",
+        "textCharacters": 61
+      },
+      {
+        "id": "msg_25feac353001qVGltLgnc9z1cR",
+        "role": "assistant",
+        "textCharacters": 62
+      },
+      {
+        "id": "msg_25feac46b001c3BRU2LbZn7NR3",
+        "role": "assistant",
+        "textCharacters": 62
+      },
+      {
+        "id": "msg_25feac57e001F7EvSBSmEXShQG",
+        "role": "assistant",
+        "textCharacters": 62
+      },
+      {
+        "id": "msg_25feac68d001ayqZeHXYIEvZH8",
+        "role": "assistant",
+        "textCharacters": 62
+      },
+      {
+        "id": "msg_25feac79f0014YqLPHYDsFI1Kf",
+        "role": "assistant",
+        "textCharacters": 62
+      },
+      {
+        "id": "msg_25feac8ad001YH0K5zYyHCTiqG",
+        "role": "assistant",
+        "textCharacters": 62
+      },
+      {
+        "id": "msg_25feac9c1001zAjMLmR6p9J9EG",
+        "role": "assistant",
+        "textCharacters": 62
+      },
+      {
+        "id": "msg_25feacad100192Us4OG8SiD0lD",
+        "role": "assistant",
+        "textCharacters": 62
+      },
+      {
+        "id": "msg_25feacbe2001vgCIzYgzKZTqfr",
+        "role": "assistant",
+        "textCharacters": 62
+      },
+      {
+        "id": "msg_25feaccfe001ifynnBPdmK3wJw",
+        "role": "assistant",
+        "textCharacters": 62
+      },
+      {
+        "id": "msg_25feace10001OqBeQbmIPHi2vc",
+        "role": "assistant",
+        "textCharacters": 62
+      },
+      {
+        "id": "msg_25feacf2f001xdxlhNu0T92hsY",
+        "role": "assistant",
+        "textCharacters": 5742
+      },
+      {
+        "id": "msg_25feb1a310013HHu8z8I8az7L4",
+        "role": "other",
+        "textCharacters": 0
+      }
+    ]
+  },
+  "streamMemory": {
+    "main": "119 MB"
+  },
+  "loadAfter": 3.07,
+  "loadMax": 3.9765625
+}

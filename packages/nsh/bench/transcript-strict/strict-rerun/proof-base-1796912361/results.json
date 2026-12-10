@@ -1,0 +1,1689 @@
+[
+  {
+    "kind": "NSH",
+    "pair": 1,
+    "reason": null,
+    "loadBefore": 3.41,
+    "freeKiB": 45750976,
+    "hidIdleBefore": null,
+    "foreign": [],
+    "pid": 60367,
+    "nativeProbe": {
+      "loaded": true,
+      "nativeRows": 910,
+      "viewRows": 332,
+      "turns": 102,
+      "busy": false,
+      "offset": 72842
+    },
+    "history": {
+      "loaded": true,
+      "nativeRows": 910,
+      "viewRows": 332,
+      "turns": 102,
+      "busy": false,
+      "offset": 72842
+    },
+    "beforeScroll": {
+      "os": {
+        "at": 1796912368864.3,
+        "bounds": [
+          {
+            "Height": 832,
+            "Width": 1280,
+            "X": 320,
+            "Y": 68
+          }
+        ],
+        "cpu": {},
+        "frontPid": 60367,
+        "hidIdleSeconds": 550.040328
+      },
+      "state": {
+        "active": true,
+        "hasWindow": true,
+        "keyWindow": true,
+        "contentSize": [
+          1280,
+          800
+        ],
+        "visible": true,
+        "occlusionVisible": true,
+        "miniaturized": false
+      }
+    },
+    "idleMemory": {
+      "main": "135 MB"
+    },
+    "scroll": {
+      "startedAt": 1796912369734,
+      "endedAt": 1796912384744,
+      "distance": 41452.9375,
+      "ticks": 937,
+      "elapsed": 15010,
+      "cpu": {
+        "main": 5.595636842559837,
+        "windowServer": 24.242826779982593,
+        "webServer": 0.07022103610631353
+      }
+    },
+    "afterScroll": {
+      "os": {
+        "at": 1796912385047.124,
+        "bounds": [
+          {
+            "Height": 832,
+            "Width": 1280,
+            "X": 320,
+            "Y": 68
+          }
+        ],
+        "cpu": {},
+        "frontPid": 60367,
+        "hidIdleSeconds": 566.223005958
+      },
+      "state": {
+        "active": true,
+        "hasWindow": true,
+        "keyWindow": true,
+        "contentSize": [
+          1280,
+          800
+        ],
+        "visible": true,
+        "occlusionVisible": true,
+        "miniaturized": false
+      }
+    },
+    "scrollMemory": {
+      "main": "304 MB"
+    },
+    "beforeStream": {
+      "os": {
+        "at": 1796912386985.1,
+        "bounds": [
+          {
+            "Height": 832,
+            "Width": 1280,
+            "X": 320,
+            "Y": 68
+          }
+        ],
+        "cpu": {},
+        "frontPid": 60367,
+        "hidIdleSeconds": 568.160959166
+      },
+      "state": {
+        "active": true,
+        "hasWindow": true,
+        "keyWindow": true,
+        "contentSize": [
+          1280,
+          800
+        ],
+        "visible": true,
+        "occlusionVisible": true,
+        "miniaturized": false
+      }
+    },
+    "duringStream": {
+      "loaded": true,
+      "nativeRows": 932,
+      "viewRows": 341,
+      "turns": 103,
+      "busy": true,
+      "offset": 72939
+    },
+    "duringTail": {
+      "count": 933,
+      "tail": [
+        {
+          "id": "msg_25feab3000018bo7Pr9qJeLkeG",
+          "role": "assistant",
+          "textCharacters": 26
+        },
+        {
+          "id": "msg_25feab610001fqPexRovYJ0S5z",
+          "role": "assistant",
+          "textCharacters": 545
+        },
+        {
+          "id": "msg_25feab679001go7aT7ElQhht5g",
+          "role": "other",
+          "textCharacters": 0
+        },
+        {
+          "id": "msg_25feab9a9001FjoJYLBZgId7bm",
+          "role": "user",
+          "textCharacters": 31
+        },
+        {
+          "id": "msg_25feab9a8001DaSlpPuduPRMJf",
+          "role": "other",
+          "textCharacters": 0
+        },
+        {
+          "id": "msg_25feab9bc001vx4eUDf7uctGtq",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feabac0001CqyZfP5vizk6PB",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feabbc4001FCzyuEO3rjbIBR",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feabcd4001QwUniDTMeVNHqV",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feabde8001kZqJqFaB9H7ljI",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feabef6001p8OxAtdeR8ezTB",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feac013001TTcGRDShGFAZW9",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feac1260015xTZ1XpDVwjuW0",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feac239001MJiX5dZkMW9Qm1",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feac353001qVGltLgnc9z1cR",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feac46b001c3BRU2LbZn7NR3",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feac57e001F7EvSBSmEXShQG",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feac68d001ayqZeHXYIEvZH8",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feac79f0014YqLPHYDsFI1Kf",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feac8ad001YH0K5zYyHCTiqG",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feac9c1001zAjMLmR6p9J9EG",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feacad100192Us4OG8SiD0lD",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feacbe2001vgCIzYgzKZTqfr",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feaccfe001ifynnBPdmK3wJw",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feace10001OqBeQbmIPHi2vc",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feacf2f001xdxlhNu0T92hsY",
+          "role": "assistant",
+          "textCharacters": 126
+        }
+      ]
+    },
+    "stream": {
+      "frames": 459,
+      "elapsed": 24717.232249999997,
+      "maxDelay": 2.9342090000027383,
+      "minimumListeners": 2,
+      "startedAt": 1796912387790,
+      "endedAt": 1796912412507,
+      "cpu": {
+        "main": 6.431471558584487,
+        "windowServer": 3.656016531574987,
+        "webServer": 2.6053235151474325
+      },
+      "clientTextCharacters": 6973
+    },
+    "afterStream": {
+      "os": {
+        "at": 1796912412811.671,
+        "bounds": [
+          {
+            "Height": 832,
+            "Width": 1280,
+            "X": 320,
+            "Y": 68
+          }
+        ],
+        "cpu": {},
+        "frontPid": 60367,
+        "hidIdleSeconds": 593.987295958
+      },
+      "state": {
+        "active": true,
+        "hasWindow": true,
+        "keyWindow": true,
+        "contentSize": [
+          1280,
+          800
+        ],
+        "visible": true,
+        "occlusionVisible": true,
+        "miniaturized": false
+      }
+    },
+    "streamEnd": {
+      "loaded": true,
+      "nativeRows": 934,
+      "viewRows": 355,
+      "turns": 103,
+      "busy": false,
+      "offset": 72939
+    },
+    "endTail": {
+      "count": 934,
+      "tail": [
+        {
+          "id": "msg_25feab610001fqPexRovYJ0S5z",
+          "role": "assistant",
+          "textCharacters": 545
+        },
+        {
+          "id": "msg_25feab679001go7aT7ElQhht5g",
+          "role": "other",
+          "textCharacters": 0
+        },
+        {
+          "id": "msg_25feab9a9001FjoJYLBZgId7bm",
+          "role": "user",
+          "textCharacters": 31
+        },
+        {
+          "id": "msg_25feab9a8001DaSlpPuduPRMJf",
+          "role": "other",
+          "textCharacters": 0
+        },
+        {
+          "id": "msg_25feab9bc001vx4eUDf7uctGtq",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feabac0001CqyZfP5vizk6PB",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feabbc4001FCzyuEO3rjbIBR",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feabcd4001QwUniDTMeVNHqV",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feabde8001kZqJqFaB9H7ljI",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feabef6001p8OxAtdeR8ezTB",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feac013001TTcGRDShGFAZW9",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feac1260015xTZ1XpDVwjuW0",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feac239001MJiX5dZkMW9Qm1",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feac353001qVGltLgnc9z1cR",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feac46b001c3BRU2LbZn7NR3",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feac57e001F7EvSBSmEXShQG",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feac68d001ayqZeHXYIEvZH8",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feac79f0014YqLPHYDsFI1Kf",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feac8ad001YH0K5zYyHCTiqG",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feac9c1001zAjMLmR6p9J9EG",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feacad100192Us4OG8SiD0lD",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feacbe2001vgCIzYgzKZTqfr",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feaccfe001ifynnBPdmK3wJw",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feace10001OqBeQbmIPHi2vc",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feacf2f001xdxlhNu0T92hsY",
+          "role": "assistant",
+          "textCharacters": 5742
+        },
+        {
+          "id": "msg_25feb1a310013HHu8z8I8az7L4",
+          "role": "other",
+          "textCharacters": 0
+        }
+      ]
+    },
+    "streamMemory": {
+      "main": "118 MB"
+    },
+    "loadAfter": 3,
+    "loadMax": 3.41259765625
+  },
+  {
+    "kind": "Electron",
+    "pair": 1,
+    "reason": null,
+    "loadBefore": 3,
+    "freeKiB": 45741484,
+    "hidIdleBefore": null,
+    "foreign": [],
+    "pid": 60927,
+    "reactProbe": {
+      "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+      "w": 1280,
+      "h": 800,
+      "focus": true,
+      "visible": "visible",
+      "records": 100,
+      "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+      "debug": true,
+      "viewport": [
+        956,
+        756,
+        51567,
+        50811
+      ],
+      "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nIn work\nperf: long agent 100\nProjects\nproject\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\n0.1%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes two "
+    },
+    "historyInitial": {
+      "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+      "w": 1280,
+      "h": 800,
+      "focus": true,
+      "visible": "visible",
+      "records": 100,
+      "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+      "debug": true,
+      "viewport": [
+        956,
+        756,
+        51567,
+        50811
+      ],
+      "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nIn work\nperf: long agent 100\nProjects\nproject\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\n0.1%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes two "
+    },
+    "layout": {
+      "scroller": {
+        "x": 280,
+        "y": 44,
+        "width": 956,
+        "height": 756
+      },
+      "rightSlot": {
+        "x": 1236,
+        "y": 44,
+        "width": 0,
+        "height": 756
+      },
+      "workStatus": {
+        "x": 930,
+        "y": 44,
+        "width": 300,
+        "height": 0
+      }
+    },
+    "history": {
+      "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+      "w": 1280,
+      "h": 800,
+      "focus": true,
+      "visible": "visible",
+      "records": 911,
+      "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+      "debug": true,
+      "viewport": [
+        956,
+        756,
+        443717,
+        442961
+      ],
+      "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nIn work\nperf: long agent 100\nProjects\nproject\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.1%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes",
+      "extra": [
+        {
+          "id": "msg_2605385790014kg7NmCxrsd8cG",
+          "role": "location-switched"
+        }
+      ],
+      "missing": []
+    },
+    "electronProcesses": [
+      {
+        "type": "browser",
+        "id": 60927,
+        "cpuTime": 1.261025
+      },
+      {
+        "type": "renderer",
+        "id": 60940,
+        "cpuTime": 2.153837
+      },
+      {
+        "type": "GPU",
+        "id": 60932,
+        "cpuTime": 0.375803
+      },
+      {
+        "type": "network.mojom.NetworkService",
+        "id": 60933,
+        "cpuTime": 0.269007
+      }
+    ],
+    "beforeScroll": {
+      "os": {
+        "at": 1796912418529.2712,
+        "bounds": [
+          {
+            "Height": 800,
+            "Width": 1280,
+            "X": 320,
+            "Y": 76
+          }
+        ],
+        "cpu": {},
+        "frontPid": 60927,
+        "hidIdleSeconds": 599.704851208
+      },
+      "state": {
+        "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+        "w": 1280,
+        "h": 800,
+        "focus": true,
+        "visible": "visible",
+        "records": 911,
+        "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+        "debug": true,
+        "viewport": [
+          956,
+          756,
+          443717,
+          442961
+        ],
+        "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nIn work\nperf: long agent 100\nProjects\nproject\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.1%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes"
+      }
+    },
+    "idleMemory": {
+      "main": "150 MB",
+      "renderer:60940": "213 MB",
+      "GPU:60932": "202 MB",
+      "network.mojom.NetworkService:60933": "12 MB"
+    },
+    "scroll": {
+      "startedAt": 1796912419180,
+      "endedAt": 1796912434188,
+      "elapsed": 15008.100000023842,
+      "distance": 41463,
+      "ticks": 926,
+      "frames": 901,
+      "origin": 442961,
+      "last": 436493,
+      "cpu": {
+        "main": 2.5101171662317783,
+        "windowServer": 19.31916594498338,
+        "webServer": 0.7920650901884702,
+        "renderer:60940": 16.994049091029986,
+        "GPU:60932": 5.792766802869536,
+        "network.mojom.NetworkService:60933": 0.1381486401633095
+      }
+    },
+    "afterScroll": {
+      "os": {
+        "at": 1796912434475.024,
+        "bounds": [
+          {
+            "Height": 800,
+            "Width": 1280,
+            "X": 320,
+            "Y": 76
+          }
+        ],
+        "cpu": {},
+        "frontPid": 60927,
+        "hidIdleSeconds": 615.650452125
+      },
+      "state": {
+        "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+        "w": 1280,
+        "h": 800,
+        "focus": true,
+        "visible": "visible",
+        "records": 911,
+        "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+        "debug": true,
+        "viewport": [
+          956,
+          756,
+          445134,
+          436493
+        ],
+        "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nIn work\nperf: long agent 100\nProjects\nproject\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.1%\nOwnership index\n\nThe index below resolves an owner once per key and revision, then serves every later read from the cache.\n\ntypescript\ntype Entry = { ownerId: string; revision: number }\ntype Owner = { id: string; label: string; depth: number }\n\n\nconst ownerCache = new Map<string, Owner>()\n\n\n/** Resolves the owne"
+      }
+    },
+    "scrollMemory": {
+      "main": "132 MB",
+      "renderer:60940": "266 MB",
+      "GPU:60932": "203 MB",
+      "network.mojom.NetworkService:60933": "11 MB"
+    },
+    "beforeStream": {
+      "os": {
+        "at": 1796912436327.11,
+        "bounds": [
+          {
+            "Height": 800,
+            "Width": 1280,
+            "X": 320,
+            "Y": 76
+          }
+        ],
+        "cpu": {},
+        "frontPid": 60927,
+        "hidIdleSeconds": 617.502518416
+      },
+      "state": {
+        "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+        "w": 1280,
+        "h": 800,
+        "focus": true,
+        "visible": "visible",
+        "records": 911,
+        "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+        "debug": true,
+        "viewport": [
+          956,
+          756,
+          445134,
+          444378
+        ],
+        "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nIn work\nperf: long agent 100\nProjects\nproject\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.1%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes"
+      }
+    },
+    "duringStream": {
+      "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+      "w": 1280,
+      "h": 800,
+      "focus": true,
+      "visible": "visible",
+      "records": 931,
+      "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+      "debug": true,
+      "viewport": [
+        956,
+        756,
+        445492,
+        444735
+      ],
+      "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nIn work\nperf: long agent 100\nProjects\nproject\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.0%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes"
+    },
+    "duringTail": {
+      "count": 931,
+      "text": [
+        "Explain the next part in depth.",
+        "Step 1 of 20: listing files that the answer should mention.\n\n",
+        "Step 2 of 20: listing files that the answer should mention.\n\n",
+        "Step 3 of 20: listing files that the answer should mention.\n\n",
+        "Step 4 of 20: listing files that the answer should mention.\n\n",
+        "Step 5 of 20: listing files that the answer should mention.\n\n",
+        "Step 6 of 20: listing files that the answer should mention.\n\n",
+        "Step 7 of 20: listing files that the answer should mention.\n\n",
+        "Step 8 of 20: listing files that the answer should mention.\n\n",
+        "Step 9 of 20: listing files that the answer should mention.\n\n",
+        "Step 10 of 20: listing files that the answer should mention.\n\n",
+        "Step 11 of 20: listing files that the answer should mention.\n\n",
+        "Step 12 of 20: listing files that the answer should mention.\n\n",
+        "Step 13 of 20: listing files that the answer should mention.\n\n",
+        "Step 14 of 20: listing files that the answer should mention.\n\n",
+        "Step 15 of 20: listing files that the answer should mention.\n\n",
+        "Step 16 of 20: listing files that the answer should mention.\n\n",
+        "Step 17 of 20: listing files that the answer should mention.\n\n",
+        "Step 18 of 20: listing files that the answer should mention.\n\n"
+      ]
+    },
+    "stream": {
+      "frames": 459,
+      "elapsed": 24717.090708000003,
+      "maxDelay": 10.26662499998929,
+      "minimumListeners": 1,
+      "startedAt": 1796912436359,
+      "endedAt": 1796912461077,
+      "cpu": {
+        "main": 3.322918146264612,
+        "windowServer": 8.59148112293232,
+        "webServer": 2.2100954526940986,
+        "renderer:60940": 13.178807784420432,
+        "GPU:60932": 2.4048343577482645,
+        "network.mojom.NetworkService:60933": 0.1999766622585181
+      },
+      "clientTextCharacters": 6973
+    },
+    "afterStream": {
+      "os": {
+        "at": 1796912461433.402,
+        "bounds": [
+          {
+            "Height": 800,
+            "Width": 1280,
+            "X": 320,
+            "Y": 76
+          }
+        ],
+        "cpu": {},
+        "frontPid": 60927,
+        "hidIdleSeconds": 642.60858575
+      },
+      "state": {
+        "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+        "w": 1280,
+        "h": 800,
+        "focus": true,
+        "visible": "visible",
+        "records": 934,
+        "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+        "debug": true,
+        "viewport": [
+          956,
+          756,
+          448864,
+          445059
+        ],
+        "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nIn work\nperf: long agent 100\nProjects\nproject\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.7%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes"
+      }
+    },
+    "streamEnd": {
+      "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+      "w": 1280,
+      "h": 800,
+      "focus": true,
+      "visible": "visible",
+      "records": 934,
+      "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+      "debug": true,
+      "viewport": [
+        956,
+        756,
+        448864,
+        445059
+      ],
+      "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nIn work\nperf: long agent 100\nProjects\nproject\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.7%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes"
+    },
+    "endTail": {
+      "count": 934,
+      "text": [
+        "Explain the next part in depth.",
+        "Step 1 of 20: listing files that the answer should mention.\n\n",
+        "Step 2 of 20: listing files that the answer should mention.\n\n",
+        "Step 3 of 20: listing files that the answer should mention.\n\n",
+        "Step 4 of 20: listing files that the answer should mention.\n\n",
+        "Step 5 of 20: listing files that the answer should mention.\n\n",
+        "Step 6 of 20: listing files that the answer should mention.\n\n",
+        "Step 7 of 20: listing files that the answer should mention.\n\n",
+        "Step 8 of 20: listing files that the answer should mention.\n\n",
+        "Step 9 of 20: listing files that the answer should mention.\n\n",
+        "Step 10 of 20: listing files that the answer should mention.\n\n",
+        "Step 11 of 20: listing files that the answer should mention.\n\n",
+        "Step 12 of 20: listing files that the answer should mention.\n\n",
+        "Step 13 of 20: listing files that the answer should mention.\n\n",
+        "Step 14 of 20: listing files that the answer should mention.\n\n",
+        "Step 15 of 20: listing files that the answer should mention.\n\n",
+        "Step 16 of 20: listing files that the answer should mention.\n\n",
+        "Step 17 of 20: listing files that the answer should mention.\n\n",
+        "Step 18 of 20: listing files that the answer should mention.\n\n",
+        "Step 19 of 20: listing files that the answer should mention.\n\n",
+        "Step 20 of 20: listing files that the answer should mention.\n\n",
+        "## 1. Executing a call in a bytecode virtual machine\n\nA bytecode virtual machine executes a function call by creating a new **activation record**, binding the\narguments, and transferring control to the callee's first instruction. The caller's state is preserved so that\nexecution resumes at the instruction after the call once the callee returns. Round 1 of this document\nrepeats the explanation so that the response is long enough to measure.\n\n1. The compiler emits a `CALL` instruction carrying the argument count.\n2. The interpreter pops the callee and its arguments from the operand stack.\n3. A frame is pushed holding the return address, the base pointer and the locals.\n4. The dispatch loop continues at the callee's entry point.\n\n```python\ndef call(vm, argc):\n    callee = vm.stack[-argc - 1]\n    frame = Frame(callee, base=len(vm.stack) - argc, return_ip=vm.ip)\n    vm.frames.append(frame)\n    vm.ip = callee.entry\n```\n\n```rust\nfn call(&mut self, argc: usize) -> Result<(), VmError> {\n    let base = self.stack.len() - argc;\n    let callee = self.stack[base - 1].as_function()?;\n    self.frames.push(Frame { base, return_ip: self.ip, function: callee.clone() });\n    self.ip = callee.entry;\n    Ok(())\n}\n```\n\n```typescript\nfunction call(vm: Vm, argc: number): void {\n  const base = vm.stack.length - argc\n  const callee = asFunction(vm.stack[base - 1])\n  vm.frames.push({ base, returnIp: vm.ip, fn: callee })\n  vm.ip = callee.entry\n}\n```\n\n| Aspect | Stack machine | Register machine |\n|---|---|---|\n| Operands | implicit, on the operand stack | explicit register indices |\n| Instruction size | small | larger |\n| Instruction count | higher | lower |\n| Call setup | arguments already in place | arguments copied into a window |\n\nReturning reverses the sequence: the result is moved to where the caller expects it, the frame is popped, and\nthe instruction pointer is restored from the saved return address.\n\n## 2. Executing a call in a bytecode virtual machine\n\nA bytecode virtual machine executes a function call by creating a new **activation record**, binding the\narguments, and transferring control to the callee's first instruction. The caller's state is preserved so that\nexecution resumes at the instruction after the call once the callee returns. Round 2 of this document\nrepeats the explanation so that the response is long enough to measure.\n\n1. The compiler emits a `CALL` instruction carrying the argument count.\n2. The interpreter pops the callee and its arguments from the operand stack.\n3. A frame is pushed holding the return address, the base pointer and the locals.\n4. The dispatch loop continues at the callee's entry point.\n\n```python\ndef call(vm, argc):\n    callee = vm.stack[-argc - 1]\n    frame = Frame(callee, base=len(vm.stack) - argc, return_ip=vm.ip)\n    vm.frames.append(frame)\n    vm.ip = callee.entry\n```\n\n```rust\nfn call(&mut self, argc: usize) -> Result<(), VmError> {\n    let base = self.stack.len() - argc;\n    let callee = self.stack[base - 1].as_function()?;\n    self.frames.push(Frame { base, return_ip: self.ip, function: callee.clone() });\n    self.ip = callee.entry;\n    Ok(())\n}\n```\n\n```typescript\nfunction call(vm: Vm, argc: number): void {\n  const base = vm.stack.length - argc\n  const callee = asFunction(vm.stack[base - 1])\n  vm.frames.push({ base, returnIp: vm.ip, fn: callee })\n  vm.ip = callee.entry\n}\n```\n\n| Aspect | Stack machine | Register machine |\n|---|---|---|\n| Operands | implicit, on the operand stack | explicit register indices |\n| Instruction size | small | larger |\n| Instruction count | higher | lower |\n| Call setup | arguments already in place | arguments copied into a window |\n\nReturning reverses the sequence: the result is moved to where the caller expects it, the frame is popped, and\nthe instruction pointer is restored from the saved return address.\n\n## 3. Executing a call in a bytecode virtual machine\n\nA bytecode virtual machine executes a function call by creating a new **activation record**, binding the\narguments, and transferring control to the callee's first instruction. The caller's state is preserved so that\nexecution resumes at the instruction after the call once the callee returns. Round 3 of this document\nrepeats the explanation so that the response is long enough to measure.\n\n1. The compiler emits a `CALL` instruction carrying the argument count.\n2. The interpreter pops the callee and its arguments from the operand stack.\n3. A frame is pushed holding the return address, the base pointer and the locals.\n4. The dispatch loop continues at the callee's entry point.\n\n```python\ndef call(vm, argc):\n    callee = vm.stack[-argc - 1]\n    frame = Frame(callee, base=len(vm.stack) - argc, return_ip=vm.ip)\n    vm.frames.append(frame)\n    vm.ip = callee.entry\n```\n\n```rust\nfn call(&mut self, argc: usize) -> Result<(), VmError> {\n    let base = self.stack.len() - argc;\n    let callee = self.stack[base - 1].as_function()?;\n    self.frames.push(Frame { base, return_ip: self.ip, function: callee.clone() });\n    self.ip = callee.entry;\n    Ok(())\n}\n```\n\n```typescript\nfunction call(vm: Vm, argc: number): void {\n  const base = vm.stack.length - argc\n  const callee = asFunction(vm.stack[base - 1])\n  vm.frames.push({ base, returnIp: vm.ip, fn: callee })\n  vm.ip = callee.entry\n}\n```\n\n| Aspect | Stack machine | Register machine |\n|---|---|---|\n| Operands | implicit, on the operand stack | explicit register indices |\n| Instruction size | small | larger |\n| Instruction count | higher | lower |\n| Call setup | arguments already in place | arguments copied into a window |\n\nReturning reverses the sequence: the result is moved to where the caller expects it, the frame is popped, and\nthe instruction pointer is restored from the saved return address.\n\n"
+      ]
+    },
+    "streamMemory": {
+      "main": "131 MB",
+      "renderer:60940": "277 MB",
+      "GPU:60932": "234 MB",
+      "network.mojom.NetworkService:60933": "12 MB"
+    },
+    "loadAfter": 3.77,
+    "loadMax": 3.77
+  },
+  {
+    "kind": "Electron",
+    "pair": 2,
+    "reason": null,
+    "loadBefore": 3.63,
+    "freeKiB": 45756772,
+    "hidIdleBefore": null,
+    "foreign": [],
+    "pid": 68252,
+    "reactProbe": {
+      "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+      "w": 1280,
+      "h": 800,
+      "focus": true,
+      "visible": "visible",
+      "records": 100,
+      "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+      "debug": true,
+      "viewport": [
+        956,
+        756,
+        51567,
+        50811
+      ],
+      "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nProjects\nproject\nperf: long agent 100\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.1%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes two byt"
+    },
+    "historyInitial": {
+      "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+      "w": 1280,
+      "h": 800,
+      "focus": true,
+      "visible": "visible",
+      "records": 100,
+      "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+      "debug": true,
+      "viewport": [
+        956,
+        756,
+        51567,
+        50811
+      ],
+      "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nProjects\nproject\nperf: long agent 100\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.1%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes two byt"
+    },
+    "layout": {
+      "scroller": {
+        "x": 280,
+        "y": 44,
+        "width": 956,
+        "height": 756
+      },
+      "rightSlot": {
+        "x": 1236,
+        "y": 44,
+        "width": 0,
+        "height": 756
+      },
+      "workStatus": {
+        "x": 930,
+        "y": 44,
+        "width": 300,
+        "height": 0
+      }
+    },
+    "history": {
+      "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+      "w": 1280,
+      "h": 800,
+      "focus": true,
+      "visible": "visible",
+      "records": 911,
+      "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+      "debug": true,
+      "viewport": [
+        956,
+        756,
+        443717,
+        442961
+      ],
+      "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nProjects\nproject\nperf: long agent 100\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.1%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes two byt",
+      "extra": [
+        {
+          "id": "msg_260544aee0016c6MV5WoulBOS4",
+          "role": "location-switched"
+        }
+      ],
+      "missing": []
+    },
+    "electronProcesses": [
+      {
+        "type": "browser",
+        "id": 68252,
+        "cpuTime": 1.266978
+      },
+      {
+        "type": "renderer",
+        "id": 68265,
+        "cpuTime": 2.165187
+      },
+      {
+        "type": "GPU",
+        "id": 68257,
+        "cpuTime": 0.376556
+      },
+      {
+        "type": "network.mojom.NetworkService",
+        "id": 68258,
+        "cpuTime": 0.268053
+      }
+    ],
+    "beforeScroll": {
+      "os": {
+        "at": 1796912469035.717,
+        "bounds": [
+          {
+            "Height": 800,
+            "Width": 1280,
+            "X": 320,
+            "Y": 76
+          }
+        ],
+        "cpu": {},
+        "frontPid": 68252,
+        "hidIdleSeconds": 650.210832208
+      },
+      "state": {
+        "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+        "w": 1280,
+        "h": 800,
+        "focus": true,
+        "visible": "visible",
+        "records": 911,
+        "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+        "debug": true,
+        "viewport": [
+          956,
+          756,
+          443717,
+          442961
+        ],
+        "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nProjects\nproject\nperf: long agent 100\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.1%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes two byt"
+      }
+    },
+    "idleMemory": {
+      "main": "141 MB",
+      "renderer:68265": "217 MB",
+      "GPU:68257": "211 MB",
+      "network.mojom.NetworkService:68258": "11 MB"
+    },
+    "scroll": {
+      "startedAt": 1796912469684,
+      "endedAt": 1796912484693,
+      "elapsed": 15009.399999976158,
+      "distance": 41459,
+      "ticks": 925,
+      "frames": 901,
+      "origin": 442961,
+      "last": 436495,
+      "cpu": {
+        "main": 2.0055301766684863,
+        "windowServer": 18.983547592077166,
+        "webServer": 0.697499923134314,
+        "renderer:68265": 17.092428520063173,
+        "GPU:68257": 6.00742116944191,
+        "network.mojom.NetworkService:68258": 0.12087617178651118
+      }
+    },
+    "afterScroll": {
+      "os": {
+        "at": 1796912484979.266,
+        "bounds": [
+          {
+            "Height": 800,
+            "Width": 1280,
+            "X": 320,
+            "Y": 76
+          }
+        ],
+        "cpu": {},
+        "frontPid": 68252,
+        "hidIdleSeconds": 666.154224958
+      },
+      "state": {
+        "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+        "w": 1280,
+        "h": 800,
+        "focus": true,
+        "visible": "visible",
+        "records": 911,
+        "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+        "debug": true,
+        "viewport": [
+          956,
+          756,
+          445134,
+          436495
+        ],
+        "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nProjects\nproject\nperf: long agent 100\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.1%\nOwnership index\n\nThe index below resolves an owner once per key and revision, then serves every later read from the cache.\n\ntypescript\ntype Entry = { ownerId: string; revision: number }\ntype Owner = { id: string; label: string; depth: number }\n\n\nconst ownerCache = new Map<string, Owner>()\n\n\n/** Resolves the owner of ent"
+      }
+    },
+    "scrollMemory": {
+      "main": "134 MB",
+      "renderer:68265": "271 MB",
+      "GPU:68257": "200 MB",
+      "network.mojom.NetworkService:68258": "11 MB"
+    },
+    "beforeStream": {
+      "os": {
+        "at": 1796912486846.6191,
+        "bounds": [
+          {
+            "Height": 800,
+            "Width": 1280,
+            "X": 320,
+            "Y": 76
+          }
+        ],
+        "cpu": {},
+        "frontPid": 68252,
+        "hidIdleSeconds": 668.021558375
+      },
+      "state": {
+        "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+        "w": 1280,
+        "h": 800,
+        "focus": true,
+        "visible": "visible",
+        "records": 911,
+        "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+        "debug": true,
+        "viewport": [
+          956,
+          756,
+          445134,
+          444378
+        ],
+        "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nProjects\nproject\nperf: long agent 100\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.1%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes two byt"
+      }
+    },
+    "duringStream": {
+      "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+      "w": 1280,
+      "h": 800,
+      "focus": true,
+      "visible": "visible",
+      "records": 932,
+      "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+      "debug": true,
+      "viewport": [
+        956,
+        756,
+        445492,
+        444735
+      ],
+      "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nIn work\nperf: long agent 100\n1h 55m\nProjects\nproject\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.0%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string "
+    },
+    "duringTail": {
+      "count": 932,
+      "text": [
+        "Explain the next part in depth.",
+        "Step 1 of 20: listing files that the answer should mention.\n\n",
+        "Step 2 of 20: listing files that the answer should mention.\n\n",
+        "Step 3 of 20: listing files that the answer should mention.\n\n",
+        "Step 4 of 20: listing files that the answer should mention.\n\n",
+        "Step 5 of 20: listing files that the answer should mention.\n\n",
+        "Step 6 of 20: listing files that the answer should mention.\n\n",
+        "Step 7 of 20: listing files that the answer should mention.\n\n",
+        "Step 8 of 20: listing files that the answer should mention.\n\n",
+        "Step 9 of 20: listing files that the answer should mention.\n\n",
+        "Step 10 of 20: listing files that the answer should mention.\n\n",
+        "Step 11 of 20: listing files that the answer should mention.\n\n",
+        "Step 12 of 20: listing files that the answer should mention.\n\n",
+        "Step 13 of 20: listing files that the answer should mention.\n\n",
+        "Step 14 of 20: listing files that the answer should mention.\n\n",
+        "Step 15 of 20: listing files that the answer should mention.\n\n",
+        "Step 16 of 20: listing files that the answer should mention.\n\n",
+        "Step 17 of 20: listing files that the answer should mention.\n\n",
+        "Step 18 of 20: listing files that the answer should mention.\n\n",
+        ""
+      ]
+    },
+    "stream": {
+      "frames": 459,
+      "elapsed": 24717.525708999998,
+      "maxDelay": 8.33233399999881,
+      "minimumListeners": 1,
+      "startedAt": 1796912486883,
+      "endedAt": 1796912511600,
+      "cpu": {
+        "main": 3.3987037215791687,
+        "windowServer": 10.095299628492974,
+        "webServer": 2.0358395881598126,
+        "renderer:68265": 13.672234058267302,
+        "GPU:68257": 2.4878154823185215,
+        "network.mojom.NetworkService:68258": 0.21571995033104008
+      },
+      "clientTextCharacters": 6973
+    },
+    "afterStream": {
+      "os": {
+        "at": 1796912511931.808,
+        "bounds": [
+          {
+            "Height": 800,
+            "Width": 1280,
+            "X": 320,
+            "Y": 76
+          }
+        ],
+        "cpu": {},
+        "frontPid": 68252,
+        "hidIdleSeconds": 693.10652675
+      },
+      "state": {
+        "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+        "w": 1280,
+        "h": 800,
+        "focus": true,
+        "visible": "visible",
+        "records": 934,
+        "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+        "debug": true,
+        "viewport": [
+          956,
+          756,
+          448864,
+          445059
+        ],
+        "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nIn work\nperf: long agent 100\nProjects\nproject\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.7%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes"
+      }
+    },
+    "streamEnd": {
+      "href": "openchamber-ui://app/index.html?session=ses_da01693a8ffegY8VPz2dBLj1Ef",
+      "w": 1280,
+      "h": 800,
+      "focus": true,
+      "visible": "visible",
+      "records": 934,
+      "selected": "/private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/appkit.rHLNaW/acceptance/recording/upstream/project",
+      "debug": true,
+      "viewport": [
+        956,
+        756,
+        448864,
+        445059
+      ],
+      "body": "Pages\nIssues and PRs\nScheduled tasks\nArchive\nStats\nIntegrations catalog\nChats\nIn work\nperf: long agent 100\nProjects\nproject\nhttp://127.0.0.1:54986/\nperf: long agent 100\nproject\nmain\n0.7%\n1. Чому рядок «важить» удвічі більше — and why it matters\n\nThe renderer receives every delta as a JavaScript string. A string that holds only Latin-1 characters is stored one byte per character; the moment a single “curly quote”, an em dash — like this one — or a Cyrillic letter arrives, the whole string becomes"
+    },
+    "endTail": {
+      "count": 934,
+      "text": [
+        "Explain the next part in depth.",
+        "Step 1 of 20: listing files that the answer should mention.\n\n",
+        "Step 2 of 20: listing files that the answer should mention.\n\n",
+        "Step 3 of 20: listing files that the answer should mention.\n\n",
+        "Step 4 of 20: listing files that the answer should mention.\n\n",
+        "Step 5 of 20: listing files that the answer should mention.\n\n",
+        "Step 6 of 20: listing files that the answer should mention.\n\n",
+        "Step 7 of 20: listing files that the answer should mention.\n\n",
+        "Step 8 of 20: listing files that the answer should mention.\n\n",
+        "Step 9 of 20: listing files that the answer should mention.\n\n",
+        "Step 10 of 20: listing files that the answer should mention.\n\n",
+        "Step 11 of 20: listing files that the answer should mention.\n\n",
+        "Step 12 of 20: listing files that the answer should mention.\n\n",
+        "Step 13 of 20: listing files that the answer should mention.\n\n",
+        "Step 14 of 20: listing files that the answer should mention.\n\n",
+        "Step 15 of 20: listing files that the answer should mention.\n\n",
+        "Step 16 of 20: listing files that the answer should mention.\n\n",
+        "Step 17 of 20: listing files that the answer should mention.\n\n",
+        "Step 18 of 20: listing files that the answer should mention.\n\n",
+        "Step 19 of 20: listing files that the answer should mention.\n\n",
+        "Step 20 of 20: listing files that the answer should mention.\n\n",
+        "## 1. Executing a call in a bytecode virtual machine\n\nA bytecode virtual machine executes a function call by creating a new **activation record**, binding the\narguments, and transferring control to the callee's first instruction. The caller's state is preserved so that\nexecution resumes at the instruction after the call once the callee returns. Round 1 of this document\nrepeats the explanation so that the response is long enough to measure.\n\n1. The compiler emits a `CALL` instruction carrying the argument count.\n2. The interpreter pops the callee and its arguments from the operand stack.\n3. A frame is pushed holding the return address, the base pointer and the locals.\n4. The dispatch loop continues at the callee's entry point.\n\n```python\ndef call(vm, argc):\n    callee = vm.stack[-argc - 1]\n    frame = Frame(callee, base=len(vm.stack) - argc, return_ip=vm.ip)\n    vm.frames.append(frame)\n    vm.ip = callee.entry\n```\n\n```rust\nfn call(&mut self, argc: usize) -> Result<(), VmError> {\n    let base = self.stack.len() - argc;\n    let callee = self.stack[base - 1].as_function()?;\n    self.frames.push(Frame { base, return_ip: self.ip, function: callee.clone() });\n    self.ip = callee.entry;\n    Ok(())\n}\n```\n\n```typescript\nfunction call(vm: Vm, argc: number): void {\n  const base = vm.stack.length - argc\n  const callee = asFunction(vm.stack[base - 1])\n  vm.frames.push({ base, returnIp: vm.ip, fn: callee })\n  vm.ip = callee.entry\n}\n```\n\n| Aspect | Stack machine | Register machine |\n|---|---|---|\n| Operands | implicit, on the operand stack | explicit register indices |\n| Instruction size | small | larger |\n| Instruction count | higher | lower |\n| Call setup | arguments already in place | arguments copied into a window |\n\nReturning reverses the sequence: the result is moved to where the caller expects it, the frame is popped, and\nthe instruction pointer is restored from the saved return address.\n\n## 2. Executing a call in a bytecode virtual machine\n\nA bytecode virtual machine executes a function call by creating a new **activation record**, binding the\narguments, and transferring control to the callee's first instruction. The caller's state is preserved so that\nexecution resumes at the instruction after the call once the callee returns. Round 2 of this document\nrepeats the explanation so that the response is long enough to measure.\n\n1. The compiler emits a `CALL` instruction carrying the argument count.\n2. The interpreter pops the callee and its arguments from the operand stack.\n3. A frame is pushed holding the return address, the base pointer and the locals.\n4. The dispatch loop continues at the callee's entry point.\n\n```python\ndef call(vm, argc):\n    callee = vm.stack[-argc - 1]\n    frame = Frame(callee, base=len(vm.stack) - argc, return_ip=vm.ip)\n    vm.frames.append(frame)\n    vm.ip = callee.entry\n```\n\n```rust\nfn call(&mut self, argc: usize) -> Result<(), VmError> {\n    let base = self.stack.len() - argc;\n    let callee = self.stack[base - 1].as_function()?;\n    self.frames.push(Frame { base, return_ip: self.ip, function: callee.clone() });\n    self.ip = callee.entry;\n    Ok(())\n}\n```\n\n```typescript\nfunction call(vm: Vm, argc: number): void {\n  const base = vm.stack.length - argc\n  const callee = asFunction(vm.stack[base - 1])\n  vm.frames.push({ base, returnIp: vm.ip, fn: callee })\n  vm.ip = callee.entry\n}\n```\n\n| Aspect | Stack machine | Register machine |\n|---|---|---|\n| Operands | implicit, on the operand stack | explicit register indices |\n| Instruction size | small | larger |\n| Instruction count | higher | lower |\n| Call setup | arguments already in place | arguments copied into a window |\n\nReturning reverses the sequence: the result is moved to where the caller expects it, the frame is popped, and\nthe instruction pointer is restored from the saved return address.\n\n## 3. Executing a call in a bytecode virtual machine\n\nA bytecode virtual machine executes a function call by creating a new **activation record**, binding the\narguments, and transferring control to the callee's first instruction. The caller's state is preserved so that\nexecution resumes at the instruction after the call once the callee returns. Round 3 of this document\nrepeats the explanation so that the response is long enough to measure.\n\n1. The compiler emits a `CALL` instruction carrying the argument count.\n2. The interpreter pops the callee and its arguments from the operand stack.\n3. A frame is pushed holding the return address, the base pointer and the locals.\n4. The dispatch loop continues at the callee's entry point.\n\n```python\ndef call(vm, argc):\n    callee = vm.stack[-argc - 1]\n    frame = Frame(callee, base=len(vm.stack) - argc, return_ip=vm.ip)\n    vm.frames.append(frame)\n    vm.ip = callee.entry\n```\n\n```rust\nfn call(&mut self, argc: usize) -> Result<(), VmError> {\n    let base = self.stack.len() - argc;\n    let callee = self.stack[base - 1].as_function()?;\n    self.frames.push(Frame { base, return_ip: self.ip, function: callee.clone() });\n    self.ip = callee.entry;\n    Ok(())\n}\n```\n\n```typescript\nfunction call(vm: Vm, argc: number): void {\n  const base = vm.stack.length - argc\n  const callee = asFunction(vm.stack[base - 1])\n  vm.frames.push({ base, returnIp: vm.ip, fn: callee })\n  vm.ip = callee.entry\n}\n```\n\n| Aspect | Stack machine | Register machine |\n|---|---|---|\n| Operands | implicit, on the operand stack | explicit register indices |\n| Instruction size | small | larger |\n| Instruction count | higher | lower |\n| Call setup | arguments already in place | arguments copied into a window |\n\nReturning reverses the sequence: the result is moved to where the caller expects it, the frame is popped, and\nthe instruction pointer is restored from the saved return address.\n\n"
+      ]
+    },
+    "streamMemory": {
+      "main": "133 MB",
+      "renderer:68265": "282 MB",
+      "GPU:68257": "249 MB",
+      "network.mojom.NetworkService:68258": "11 MB"
+    },
+    "loadAfter": 5.15,
+    "loadMax": 5.15
+  },
+  {
+    "kind": "NSH",
+    "pair": 2,
+    "reason": null,
+    "loadBefore": 5.15,
+    "freeKiB": 45737124,
+    "hidIdleBefore": null,
+    "foreign": [],
+    "pid": 71415,
+    "nativeProbe": {
+      "loaded": true,
+      "nativeRows": 910,
+      "viewRows": 332,
+      "turns": 102,
+      "busy": false,
+      "offset": 72842
+    },
+    "history": {
+      "loaded": true,
+      "nativeRows": 910,
+      "viewRows": 332,
+      "turns": 102,
+      "busy": false,
+      "offset": 72842
+    },
+    "beforeScroll": {
+      "os": {
+        "at": 1796912516715.479,
+        "bounds": [
+          {
+            "Height": 832,
+            "Width": 1280,
+            "X": 320,
+            "Y": 68
+          }
+        ],
+        "cpu": {},
+        "frontPid": 71415,
+        "hidIdleSeconds": 697.890157375
+      },
+      "state": {
+        "active": true,
+        "hasWindow": true,
+        "keyWindow": true,
+        "contentSize": [
+          1280,
+          800
+        ],
+        "visible": true,
+        "occlusionVisible": true,
+        "miniaturized": false
+      }
+    },
+    "idleMemory": {
+      "main": "136 MB"
+    },
+    "scroll": {
+      "startedAt": 1796912517572,
+      "endedAt": 1796912532583,
+      "distance": 41447.390625,
+      "ticks": 937,
+      "elapsed": 15010,
+      "cpu": {
+        "main": 5.741928824085238,
+        "windowServer": 24.66591317066104,
+        "webServer": 0.2685007748482751
+      }
+    },
+    "afterScroll": {
+      "os": {
+        "at": 1796912532894.516,
+        "bounds": [
+          {
+            "Height": 832,
+            "Width": 1280,
+            "X": 320,
+            "Y": 68
+          }
+        ],
+        "cpu": {},
+        "frontPid": 71415,
+        "hidIdleSeconds": 714.069037166
+      },
+      "state": {
+        "active": true,
+        "hasWindow": true,
+        "keyWindow": true,
+        "contentSize": [
+          1280,
+          800
+        ],
+        "visible": true,
+        "occlusionVisible": true,
+        "miniaturized": false
+      }
+    },
+    "scrollMemory": {
+      "main": "304 MB"
+    },
+    "beforeStream": {
+      "os": {
+        "at": 1796912534815.243,
+        "bounds": [
+          {
+            "Height": 832,
+            "Width": 1280,
+            "X": 320,
+            "Y": 68
+          }
+        ],
+        "cpu": {},
+        "frontPid": 71415,
+        "hidIdleSeconds": 715.989746958
+      },
+      "state": {
+        "active": true,
+        "hasWindow": true,
+        "keyWindow": true,
+        "contentSize": [
+          1280,
+          800
+        ],
+        "visible": true,
+        "occlusionVisible": true,
+        "miniaturized": false
+      }
+    },
+    "duringStream": {
+      "loaded": true,
+      "nativeRows": 932,
+      "viewRows": 341,
+      "turns": 103,
+      "busy": true,
+      "offset": 72939
+    },
+    "duringTail": {
+      "count": 933,
+      "tail": [
+        {
+          "id": "msg_25feab3000018bo7Pr9qJeLkeG",
+          "role": "assistant",
+          "textCharacters": 26
+        },
+        {
+          "id": "msg_25feab610001fqPexRovYJ0S5z",
+          "role": "assistant",
+          "textCharacters": 545
+        },
+        {
+          "id": "msg_25feab679001go7aT7ElQhht5g",
+          "role": "other",
+          "textCharacters": 0
+        },
+        {
+          "id": "msg_25feab9a9001FjoJYLBZgId7bm",
+          "role": "user",
+          "textCharacters": 31
+        },
+        {
+          "id": "msg_25feab9a8001DaSlpPuduPRMJf",
+          "role": "other",
+          "textCharacters": 0
+        },
+        {
+          "id": "msg_25feab9bc001vx4eUDf7uctGtq",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feabac0001CqyZfP5vizk6PB",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feabbc4001FCzyuEO3rjbIBR",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feabcd4001QwUniDTMeVNHqV",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feabde8001kZqJqFaB9H7ljI",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feabef6001p8OxAtdeR8ezTB",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feac013001TTcGRDShGFAZW9",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feac1260015xTZ1XpDVwjuW0",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feac239001MJiX5dZkMW9Qm1",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feac353001qVGltLgnc9z1cR",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feac46b001c3BRU2LbZn7NR3",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feac57e001F7EvSBSmEXShQG",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feac68d001ayqZeHXYIEvZH8",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feac79f0014YqLPHYDsFI1Kf",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feac8ad001YH0K5zYyHCTiqG",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feac9c1001zAjMLmR6p9J9EG",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feacad100192Us4OG8SiD0lD",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feacbe2001vgCIzYgzKZTqfr",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feaccfe001ifynnBPdmK3wJw",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feace10001OqBeQbmIPHi2vc",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feacf2f001xdxlhNu0T92hsY",
+          "role": "assistant",
+          "textCharacters": 126
+        }
+      ]
+    },
+    "stream": {
+      "frames": 459,
+      "elapsed": 24717.723792000004,
+      "maxDelay": 6.207374999998137,
+      "minimumListeners": 2,
+      "startedAt": 1796912535625,
+      "endedAt": 1796912560343,
+      "cpu": {
+        "main": 6.209975735756957,
+        "windowServer": 4.125019831829578,
+        "webServer": 2.12154362308916
+      },
+      "clientTextCharacters": 6973
+    },
+    "afterStream": {
+      "os": {
+        "at": 1796912560685.038,
+        "bounds": [
+          {
+            "Height": 832,
+            "Width": 1280,
+            "X": 320,
+            "Y": 68
+          }
+        ],
+        "cpu": {},
+        "frontPid": 71415,
+        "hidIdleSeconds": 741.8592995
+      },
+      "state": {
+        "active": true,
+        "hasWindow": true,
+        "keyWindow": true,
+        "contentSize": [
+          1280,
+          800
+        ],
+        "visible": true,
+        "occlusionVisible": true,
+        "miniaturized": false
+      }
+    },
+    "streamEnd": {
+      "loaded": true,
+      "nativeRows": 934,
+      "viewRows": 355,
+      "turns": 103,
+      "busy": false,
+      "offset": 72939
+    },
+    "endTail": {
+      "count": 934,
+      "tail": [
+        {
+          "id": "msg_25feab610001fqPexRovYJ0S5z",
+          "role": "assistant",
+          "textCharacters": 545
+        },
+        {
+          "id": "msg_25feab679001go7aT7ElQhht5g",
+          "role": "other",
+          "textCharacters": 0
+        },
+        {
+          "id": "msg_25feab9a9001FjoJYLBZgId7bm",
+          "role": "user",
+          "textCharacters": 31
+        },
+        {
+          "id": "msg_25feab9a8001DaSlpPuduPRMJf",
+          "role": "other",
+          "textCharacters": 0
+        },
+        {
+          "id": "msg_25feab9bc001vx4eUDf7uctGtq",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feabac0001CqyZfP5vizk6PB",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feabbc4001FCzyuEO3rjbIBR",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feabcd4001QwUniDTMeVNHqV",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feabde8001kZqJqFaB9H7ljI",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feabef6001p8OxAtdeR8ezTB",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feac013001TTcGRDShGFAZW9",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feac1260015xTZ1XpDVwjuW0",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feac239001MJiX5dZkMW9Qm1",
+          "role": "assistant",
+          "textCharacters": 61
+        },
+        {
+          "id": "msg_25feac353001qVGltLgnc9z1cR",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feac46b001c3BRU2LbZn7NR3",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feac57e001F7EvSBSmEXShQG",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feac68d001ayqZeHXYIEvZH8",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feac79f0014YqLPHYDsFI1Kf",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feac8ad001YH0K5zYyHCTiqG",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feac9c1001zAjMLmR6p9J9EG",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feacad100192Us4OG8SiD0lD",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feacbe2001vgCIzYgzKZTqfr",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feaccfe001ifynnBPdmK3wJw",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feace10001OqBeQbmIPHi2vc",
+          "role": "assistant",
+          "textCharacters": 62
+        },
+        {
+          "id": "msg_25feacf2f001xdxlhNu0T92hsY",
+          "role": "assistant",
+          "textCharacters": 5742
+        },
+        {
+          "id": "msg_25feb1a310013HHu8z8I8az7L4",
+          "role": "other",
+          "textCharacters": 0
+        }
+      ]
+    },
+    "streamMemory": {
+      "main": "120 MB"
+    },
+    "loadAfter": 3.82,
+    "loadMax": 5.15
+  }
+]
