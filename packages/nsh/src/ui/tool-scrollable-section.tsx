@@ -14,6 +14,7 @@ export type ToolScrollableSectionProps = {
   testID?: string;
   ref?: (ref: ScrollRef) => void;
   onScrollShadowChange?: (state: ScrollShadowVisibility) => void;
+  onScroll?: (event: ScrollEvent) => void;
 };
 
 const RESUME_DISTANCE = 2;
@@ -48,13 +49,17 @@ export function ToolScrollableSection(props: ToolScrollableSectionProps) {
     if (props.followKey !== undefined && event.delta.y < 0) following = false;
   };
 
-  const scrolled = (event: ScrollEvent) => {
+  const follow = (event: ScrollEvent) => {
     if (props.followKey === undefined) return;
     const offset = event.offset.y;
     const distanceToEnd = event.contentSize.height - offset - event.size.height;
     if (distanceToEnd <= RESUME_DISTANCE) following = true;
     else if (offset < lastOffset - 1) following = false;
     lastOffset = offset;
+  };
+  const scrolled = (event: ScrollEvent) => {
+    follow(event);
+    props.onScroll?.(event);
   };
 
   const maxHeight = () => toolScrollableMaxHeight(props.maxHeightClass ?? "max-h-[60vh]", windowSize().height);
