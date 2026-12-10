@@ -74,16 +74,13 @@ const isGeneratedHostTest = (where: string, specifier: string, key: string, text
 
 const keyOf = (module: string) => path.relative(uiSource, module).split(path.sep).join("/");
 
-const hotReached = new Map<string, string | null>();
-// The first hot module `module` reaches through its own imports, or null.
-const reachesHot = (module: string, trail: Set<string> = new Set()): string | null => {
+const firstHotReached = new Map<string, string | null>();
+const firstHotModuleReachedFrom = (module: string, trail: Set<string> = new Set()): string | null => {
   const key = keyOf(module);
   if (key in registry.hot) return key;
-  if (hotReached.has(key)) return hotReached.get(key) ?? null;
+  if (firstHotReached.has(key)) return firstHotReached.get(key) ?? null;
   if (trail.has(key)) return null;
-  // A miss found under a cut cycle may be incomplete; only the outermost
-  // call has walked everything its module reaches.
-  const outermost = trail.size === 0;
+  const walksWholeClosure = trail.size === 0;
   trail.add(key);
   let found: string | null = null;
   for (const [, specifier] of readFileSync(module, "utf8").matchAll(SPECIFIER)) {
@@ -92,10 +89,10 @@ const reachesHot = (module: string, trail: Set<string> = new Set()): string | nu
       : specifier.startsWith(".") ? path.resolve(path.dirname(module), specifier) : null;
     const next = base && base.startsWith(uiSource + path.sep) ? resolveFile(base) : null;
     if (!next) continue;
-    found = reachesHot(next, trail);
+    found = firstHotModuleReachedFrom(next, trail);
     if (found) break;
   }
-  if (found || outermost) hotReached.set(key, found);
+  if (found || walksWholeClosure) firstHotReached.set(key, found);
   return found;
 };
 
@@ -130,7 +127,7 @@ for (const file of walk(packageDir)) {
       && !hostProofImports.get(where)?.includes(specifier) && !isGeneratedHostTest(where, specifier, key, text)) {
       problems.push(`${where}: ${key} is not in shared-modules.json; prove it with tools/shared-ts/sweep.ts first (tools/shared-ts/README.md)`);
     }
-    const hot = shipped(file) ? reachesHot(module) : null;
+    const hot = shipped(file) ? firstHotModuleReachedFrom(module) : null;
     if (hot) {
       const through = hot === key ? "" : ` through ${key}`;
       problems.push(`${where}: imports ${hot}${through}, which runs on a hot path in React (${registry.hot[hot]}); the app uses the Rust or NSH counterpart instead`);

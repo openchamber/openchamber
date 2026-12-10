@@ -1,15 +1,8 @@
-// Records what packages/ui's commitStreamedText and hasShownStreamedText
-// give, in Bun, for the Rust port's parity test
-// (ext/openchamber-native/src/transcript/stream_commit.cases.json).
-//
-//   bun tools/stream-commit/record.ts [transcript fixture dir ...]
-//
-// Cases: every prefix of each recorded stream's text parts, prefixes of the
-// recorded sessions' assistant texts, the module's own test inputs and
-// edge cases of JavaScript's whitespace and UTF-16 lengths.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+
+import { z } from "zod";
 
 import { commitStreamedText, hasShownStreamedText } from "../../../ui/src/components/chat/lib/streamTextCommit";
 
@@ -21,27 +14,37 @@ if (dirs.length === 0) {
   if (existsSync(full)) dirs.push(full);
 }
 
-type Json = Record<string, unknown>;
+const StreamLine = z.object({
+  event: z.object({
+    type: z.string(),
+    properties: z.object({ partID: z.string().optional(), field: z.string().optional(), delta: z.string().optional() }).optional(),
+  }),
+});
+
+const Session = z.object({
+  messages: z.array(z.object({
+    info: z.object({ role: z.string() }),
+    parts: z.array(z.object({ type: z.string(), text: z.string().optional() })),
+  })),
+});
 
 const streamTexts = (dir: string): string[] => {
   const texts = new Map<string, string>();
   for (const line of readFileSync(path.join(dir, "stream.jsonl"), "utf8").split("\n")) {
     if (!line.trim()) continue;
-    const event = (JSON.parse(line) as { event: { type: string; properties: Json } }).event;
-    if (event.type !== "message.part.delta") continue;
-    const props = event.properties as { partID: string; field?: string; delta: string };
+    const { event } = StreamLine.parse(JSON.parse(line));
+    const props = event.properties;
+    if (event.type !== "message.part.delta" || props?.partID === undefined || props.delta === undefined) continue;
     if (props.field && props.field !== "text") continue;
     texts.set(props.partID, (texts.get(props.partID) ?? "") + props.delta);
   }
   return [...texts.values()];
 };
 
-const sessionTexts = (dir: string): string[] => {
-  const session = JSON.parse(readFileSync(path.join(dir, "session.json"), "utf8")) as { messages: { info: { role: string }; parts: { type: string; text?: string }[] }[] };
-  return session.messages
-    .filter((message) => message.info.role === "assistant")
-    .flatMap((message) => message.parts.filter((part) => part.type === "text" && part.text).map((part) => part.text as string));
-};
+const sessionTexts = (dir: string): string[] =>
+  Session.parse(JSON.parse(readFileSync(path.join(dir, "session.json"), "utf8")))
+    .messages.filter((message) => message.info.role === "assistant")
+    .flatMap((message) => message.parts.flatMap((part) => (part.type === "text" && part.text ? [part.text] : [])));
 
 const moduleInputs = [
   "An unfinished thought abo",

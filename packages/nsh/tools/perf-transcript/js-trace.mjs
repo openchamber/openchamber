@@ -1,15 +1,5 @@
-#!/usr/bin/env node
-// What the replay chat runs in QuickJS while the recorded reply streams and
-// while the transcript scrolls, from NSH's headless `--trace`.
-//
-//   node tools/perf-transcript/js-trace.mjs [--fixtures <dir>] [--scrolls N] [--step PT] [--out <file>]
-//   node tools/perf-transcript/js-trace.mjs --parse <trace file>
-//
-// Runs from packages/nsh. The steps file is copied to a hidden test file for
-// the run only, so plain `nsh test` never picks it up. The child gets a
-// minimal environment: HOME, PATH and the NSH and Cargo locations.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
