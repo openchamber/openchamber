@@ -48,7 +48,9 @@ The route foundation's generator, contract inventory and replay commands are doc
 | OpenChamber's own routes (`/api/git/*` 36, `/api/config/*` 35, `/api/fs/*` 19, `/api/openchamber/*` 16, quota, terminal, drafts, folders, queue, ...) | 181 | ours |
 
 So 188 routes need code of ours, 181 of them a whole client. opencode-kit's transport carries them all (authentication, timeouts, the window's wake), so ours is typed methods and models on top of `Server::get` / `Server::write`, not a second HTTP stack.
-A prompt attachment the model cannot read goes the other way: `Server::upload` (`GET /api/info`, then `POST /api/experimental/fs/write`) puts the bytes in the server's temporary directory, and the prompt carries a `text/plain` note with that path. `Data.prompt` never sends a `file:` path for bytes the app read, and a drop's path is read once by the native `FileDropZone`.
+A prompt attachment the model cannot read goes the other way: `GET /api/info` and `POST /api/experimental/fs/write` both carry the session directory and the same hub authorization. The selected machine supplies its temporary directory and receives the bytes. The requests share a 30-second deadline per file; an expired upload never admits the prompt. Only a successful write receipt supplies the path in the `text/plain` note. `Data.prompt` never sends a `file:` path for bytes the app read, and a drop's path is read once by the native `FileDropZone`.
+
+Desktop uses the native HTTP transport. In the NSH wasm build, both requests use asynchronous platform fetch and require network grants for the hub and routes. The default manifest does not grant these uploads. A denied request returns an error to the composer, which retains the text and attachment for retry; no prompt is sent and there is no synchronous XHR fallback. This restriction applies to NSH wasm, not the React web app.
 
  `/api/openchamber/events` is a second SSE stream; opencode-kit's SSE reader is private (`client::sse`), so either we upstream making it public or write ours (~300 lines).
 

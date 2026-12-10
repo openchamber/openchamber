@@ -24,6 +24,7 @@ tokio = { version = "1", default-features = false, features = ["sync"] }
 # which its own workspace turns on elsewhere; NSH's crates use ring too. In a
 # page the browser makes the connections, so no TLS is linked there.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+net-trust = { git = "https://github.com/anomalyco/opencode-rune", rev = "e3c954cece700cbe72b341675aa8db4b9071e4f1" }
 nsh-core = { version = "=0.9.0", features = ["websocket"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 

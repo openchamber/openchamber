@@ -3576,6 +3576,7 @@ dependencies = [
 name = "openchamber-native"
 version = "0.1.0"
 dependencies = [
+ "net-trust",
  "nsh-base",
  "nsh-core",
  "nsh-platform-macos",

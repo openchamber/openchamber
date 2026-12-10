@@ -225,8 +225,8 @@ impl Data {
         })
         .ok_or("not connected")?;
         let directory = directory.unwrap_or(project);
+        let files = attachments::files(&server, &directory, attachments).await?;
         off_thread(move || {
-            let files = attachments::files(&server, &directory, attachments)?;
             let prompt = opencode_kit::prompt::Prompt { text, files, ..Default::default() };
             server.send(&session, &prompt).map(|_| ()).map_err(|error| error.to_string())
         })
