@@ -22,6 +22,7 @@ export interface HotIdleOptions {
   fixtures?: string;
   scrolls?: number;
   step?: number;
+  maxStreamJsMs?: number;
   maxStreamJsRatio?: number;
   maxCommitJsMs?: number;
   out?: string;
@@ -160,6 +161,7 @@ export async function assertHotModulesIdle(options: HotIdleOptions): Promise<Hot
     scrolls: options.scrolls ?? 60,
     step: options.step ?? 400,
   };
+  const maxStreamJsMs = options.maxStreamJsMs ?? 75;
   const maxStreamJsRatio = options.maxStreamJsRatio ?? 1.25;
   const maxCommitJsMs = options.maxCommitJsMs ?? 3;
   const out = path.resolve(options.out ?? path.join(packageDir, ".nsh/hot-idle", path.basename(options.entry).replace(/\.\w+$/, "")));
@@ -236,8 +238,8 @@ export async function assertHotModulesIdle(options: HotIdleOptions): Promise<Hot
     };
     const streamBound = +(report.baselineStreamJsInCommitsMs * maxStreamJsRatio).toFixed(1);
     if (report.streamJsInCommitsMs > streamBound) failures.push(`stream JS in commits ${report.streamJsInCommitsMs} ms per reply, over ${streamBound} ms (${maxStreamJsRatio} x the plain App.tsx replay's ${report.baselineStreamJsInCommitsMs} ms on this machine)`);
-    const commitBound = Math.max(maxCommitJsMs, report.baselineStreamJsPerCommitMaxMs * 1.5);
-    if (report.streamJsPerCommitMaxMs > commitBound) failures.push(`stream JS in one commit up to ${report.streamJsPerCommitMaxMs} ms, over ${commitBound} ms`);
+    if (report.streamJsInCommitsMs > maxStreamJsMs) failures.push(`stream JS in commits ${report.streamJsInCommitsMs} ms per reply, over ${maxStreamJsMs} ms`);
+    if (report.streamJsPerCommitMaxMs > maxCommitJsMs) failures.push(`stream JS in one commit up to ${report.streamJsPerCommitMaxMs} ms, over ${maxCommitJsMs} ms`);
     writeFileSync(path.join(out, "report.json"), `${JSON.stringify({ ...report, failures }, null, 2)}\n`);
     if (failures.length > 0) throw new Error(`hot modules are not idle (${path.join(out, "report.json")}):\n${failures.join("\n")}`);
     return report;
