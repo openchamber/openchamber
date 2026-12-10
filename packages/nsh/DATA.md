@@ -79,12 +79,12 @@ OPENCHAMBER_NSH_SERVER_REPO=~/projects/openchamber-nsh node scripts/data-stand.m
 # prints OPENCHAMBER_NSH_SERVER=http://127.0.0.1:4851 and OPENCHAMBER_NSH_PROJECT=<dir>/project
 # seed one session: POST /api/session {"location":{"directory":...}}, then POST /api/session/<id>/prompt
 OPENCHAMBER_NSH_SERVER=... OPENCHAMBER_NSH_PROJECT=... scripts/data-proof.sh --trace
-OPENCHAMBER_NSH_SERVER=... OPENCHAMBER_NSH_PROJECT=... scripts/data-proof.sh --target macos units/data/macos.png
+OPENCHAMBER_NSH_SERVER=... OPENCHAMBER_NSH_PROJECT=... scripts/data-proof.sh --target macos units/session/macos.png
 ```
 
 The stand is this checkout's OpenChamber server from source with the OpenCode 2.4.6 server the desktop app bundles, in its own HOME, data and XDG directories, every model `opencode-go/deepseek-v4.1-flash`. The app connects to the OpenChamber server, never to OpenCode. `data-proof.sh` opens the project's newest session in the app, sends a prompt to it with `curl` while the app runs (the test host has no network of its own), waits for the reply to stream in, and reads the timing.
 
-What the app showed: the project's session in the list, status `open`, the session's messages, and the new reply growing as it streamed, headless and in an AppKit window (`units/data/macos.png`). Both runs passed (`✓ App.tsx › steps`).
+What the app showed: the project's session in the list, status `open`, the session's messages, and the new reply growing as it streamed, headless and in an AppKit window (`units/session/macos.png`). Both runs passed (`✓ App.tsx › steps`).
 
 **One streamed token, from opencode-kit's event thread to the views rendered** (`Data.timing()`, µs, p50/p95; every wake carried one delta, since the provider sends a few dozen characters per delta):
 
@@ -95,6 +95,6 @@ What the app showed: the project's session in the list, status `open`, the sessi
 
 So about 0.26 ms per token at the median before the batch goes to the main thread. The apply step is most of it, and most of that is `publish` rebuilding every row to compare them; it can start from the changed message instead when transcripts get long. The 2.1 ms p95 hand-over in the window is the engine thread busy with a frame when the event lands.
 
-**No JS per token** (`units/data/headless.trace.txt`, the headless `--trace` from the prompt on): 18 of the 22 commits while the reply streamed carry 0 JS ops, their JS time is the list's own bookkeeping (2–4 µs), and a whole turn takes 317 µs at the median. The 4 commits with ops are the new prompt and reply rows (24 ops), the step ending (12 ops) and the timing button. `MessageRow` rendered 4 times headless and 8 in the window, once per row the list made, not per delta.
+**No JS per token** (`units/session/headless.trace.txt`, the headless `--trace` from the prompt on): 18 of the 22 commits while the reply streamed carry 0 JS ops, their JS time is the list's own bookkeeping (2–4 µs), and a whole turn takes 317 µs at the median. The 4 commits with ops are the new prompt and reply rows (24 ops), the step ending (12 ops) and the timing button. `MessageRow` rendered 4 times headless and 8 in the window, once per row the list made, not per delta.
 
 Not run here: a dropped stream mid-answer (the catching-up barrier is opencode-kit's, wired in `src/sync`, and has no test of ours yet), and a long session with tool calls.

@@ -26,7 +26,7 @@ while [ $# -gt 0 ]; do
     *) shot="$1"; shift ;;
   esac
 done
-[ -n "$shot" ] || shot="$package/units/data/screen.png"
+[ -n "$shot" ] || shot="$package/units/session/screen.png"
 mkdir -p "$(dirname "$shot")"
 
 prompt="Write five short numbered paragraphs about streams, about 40 words each. No tools."
