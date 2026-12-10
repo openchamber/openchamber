@@ -44,6 +44,7 @@ import { ResizableSidebarColumnFixture } from "./resizable-sidebar-column";
 import { RowTooltipFixture } from "./row-tooltip";
 import { ScrollableOverlayFixture } from "./scrollable-overlay";
 import { SelectFixture } from "./select";
+import { SettingsLegacyFormatNoteFixture } from "./settings-legacy-format-note";
 import { SkeletonFixture } from "./skeleton";
 import { SonnerFixture } from "./sonner";
 import { SortableTabsStripFixture } from "./sortable-tabs-strip";
@@ -112,6 +113,7 @@ export const fixtures = new Map([
   ["row-tooltip", RowTooltipFixture],
   ["scrollable-overlay", ScrollableOverlayFixture],
   ["select", SelectFixture],
+  ["settings-legacy-format-note", SettingsLegacyFormatNoteFixture],
   ["skeleton", SkeletonFixture],
   ["sonner", SonnerFixture],
   ["sortable-tabs-strip", SortableTabsStripFixture],

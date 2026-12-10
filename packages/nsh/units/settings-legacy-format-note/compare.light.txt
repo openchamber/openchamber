@@ -1,0 +1,5 @@
+#legacy-note-off-frame: missing in NSH (reference at 16,16, 560×0)
+text "This file still uses the OpenCode 1 for…": w +6.45 px
+text "This file still uses the OpenCode 1 for…": x -6.45 px
+text "This file still uses the OpenCode 1 for…": w +6.45 px
+4 hints; matched 20 of 21 controls and 5 of 5 texts

@@ -1,0 +1,483 @@
+{
+  "source": "nsh",
+  "unit": "settings-legacy-format-note",
+  "scheme": "light",
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "nodes": [
+    {
+      "id": 2,
+      "kind": "Modal",
+      "parent": 1,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 4,
+      "kind": "View",
+      "parent": 2,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#fdfcfaff",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 6,
+      "kind": "View",
+      "parent": 4,
+      "testID": "fixture",
+      "radius": 0,
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 592,
+        "height": 370,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#fdfcfaff",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 10,
+      "kind": "View",
+      "parent": 6,
+      "testID": "legacy-note-omitted-path-frame",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 28,
+        "width": 560,
+        "height": 34,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 12,
+      "kind": "View",
+      "parent": 10,
+      "testID": "legacy-note-omitted-path",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 28,
+        "width": 560,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 14,
+      "kind": "Image",
+      "parent": 12,
+      "testID": "legacy-note-omitted-path-icon",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 31,
+        "width": 14,
+        "height": 14,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 0.699999988079071,
+      "effectiveOpacity": 0.699999988079071
+    },
+    {
+      "id": 16,
+      "kind": "Text",
+      "parent": 12,
+      "testID": "legacy-note-omitted-path-text",
+      "radius": 0,
+      "bounds": {
+        "x": 36,
+        "y": 28,
+        "width": 485,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "This file still uses the OpenCode 1 format. The next save rewrites it as OpenCode 2.",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      }
+    },
+    {
+      "id": 20,
+      "kind": "View",
+      "parent": 6,
+      "testID": "legacy-note-null-path-frame",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 74,
+        "width": 560,
+        "height": 34,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 22,
+      "kind": "View",
+      "parent": 20,
+      "testID": "legacy-note-null-path",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 74,
+        "width": 560,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 24,
+      "kind": "Image",
+      "parent": 22,
+      "testID": "legacy-note-null-path-icon",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 77,
+        "width": 14,
+        "height": 14,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 0.699999988079071,
+      "effectiveOpacity": 0.699999988079071
+    },
+    {
+      "id": 26,
+      "kind": "Text",
+      "parent": 22,
+      "testID": "legacy-note-null-path-text",
+      "radius": 0,
+      "bounds": {
+        "x": 36,
+        "y": 74,
+        "width": 485,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "This file still uses the OpenCode 1 format. The next save rewrites it as OpenCode 2.",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      }
+    },
+    {
+      "id": 30,
+      "kind": "View",
+      "parent": 6,
+      "testID": "legacy-note-with-path-frame",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 120,
+        "width": 560,
+        "height": 34,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 32,
+      "kind": "View",
+      "parent": 30,
+      "testID": "legacy-note-with-path",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 120,
+        "width": 560,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 40,
+      "kind": "Image",
+      "parent": 32,
+      "testID": "legacy-note-with-path-icon",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 123,
+        "width": 14,
+        "height": 14,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 0.699999988079071,
+      "effectiveOpacity": 0.699999988079071
+    },
+    {
+      "id": 42,
+      "kind": "Text",
+      "parent": 32,
+      "testID": "legacy-note-with-path-text",
+      "radius": 0,
+      "bounds": {
+        "x": 36,
+        "y": 120,
+        "width": 485,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "This file still uses the OpenCode 1 format. The next save rewrites it as OpenCode 2.",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      }
+    },
+    {
+      "id": 46,
+      "kind": "View",
+      "parent": 6,
+      "testID": "legacy-note-narrow-frame",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 166,
+        "width": 200,
+        "height": 88,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 48,
+      "kind": "View",
+      "parent": 46,
+      "testID": "legacy-note-narrow",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 166,
+        "width": 200,
+        "height": 72,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 56,
+      "kind": "Image",
+      "parent": 48,
+      "testID": "legacy-note-narrow-icon",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 169,
+        "width": 14,
+        "height": 14,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 0.699999988079071,
+      "effectiveOpacity": 0.699999988079071
+    },
+    {
+      "id": 58,
+      "kind": "Text",
+      "parent": 48,
+      "testID": "legacy-note-narrow-text",
+      "radius": 0,
+      "bounds": {
+        "x": 36,
+        "y": 166,
+        "width": 180,
+        "height": 72,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "This file still uses the OpenCode 1 format. The next save rewrites it as OpenCode 2.",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      }
+    },
+    {
+      "id": 62,
+      "kind": "View",
+      "parent": 6,
+      "testID": "legacy-note-narrow-rtl-frame",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 266,
+        "width": 200,
+        "height": 88,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 64,
+      "kind": "View",
+      "parent": 62,
+      "testID": "legacy-note-narrow-rtl",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 266,
+        "width": 200,
+        "height": 72,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 72,
+      "kind": "Image",
+      "parent": 64,
+      "testID": "legacy-note-narrow-rtl-icon",
+      "radius": 0,
+      "bounds": {
+        "x": 202,
+        "y": 269,
+        "width": 14,
+        "height": 14,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 0.699999988079071,
+      "effectiveOpacity": 0.699999988079071
+    },
+    {
+      "id": 74,
+      "kind": "Text",
+      "parent": 64,
+      "testID": "legacy-note-narrow-rtl-text",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 266,
+        "width": 180,
+        "height": 72,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "This file still uses the OpenCode 1 format. The next save rewrites it as OpenCode 2.",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      }
+    }
+  ]
+}

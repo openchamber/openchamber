@@ -1,0 +1,112 @@
+{
+  "source": "nsh",
+  "nodes": [
+    {
+      "id": 0,
+      "parent": null,
+      "kind": "View",
+      "testID": "fixture",
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800
+      }
+    },
+    {
+      "id": 1,
+      "parent": 0,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 36,
+        "y": 28,
+        "width": 484.7177734375,
+        "height": 18
+      },
+      "text": {
+        "text": "This file still uses the OpenCode 1 format. The next save rewrites it as OpenCode 2.",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      }
+    },
+    {
+      "id": 2,
+      "parent": 0,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 36,
+        "y": 74,
+        "width": 484.7177734375,
+        "height": 18
+      },
+      "text": {
+        "text": "This file still uses the OpenCode 1 format. The next save rewrites it as OpenCode 2.",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      }
+    },
+    {
+      "id": 3,
+      "parent": 0,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 36,
+        "y": 120,
+        "width": 484.7177734375,
+        "height": 18
+      },
+      "text": {
+        "text": "This file still uses the OpenCode 1 format. The next save rewrites it as OpenCode 2.",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      }
+    },
+    {
+      "id": 4,
+      "parent": 0,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 36,
+        "y": 166,
+        "width": 173.5361328125,
+        "height": 72
+      },
+      "text": {
+        "text": "This file still uses the OpenCode 1 format. The next save rewrites it as OpenCode 2.",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      }
+    },
+    {
+      "id": 5,
+      "parent": 0,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 22.4638671875,
+        "y": 266,
+        "width": 173.5361328125,
+        "height": 72
+      },
+      "text": {
+        "text": "This file still uses the OpenCode 1 format. The next save rewrites it as OpenCode 2.",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      }
+    }
+  ]
+}
