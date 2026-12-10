@@ -19,8 +19,9 @@ import { TOLERANCE, compareTrees, formatHints } from "./compare.mjs"
 
 /** Class B: what two engines may differ by without anyone seeing it. */
 export const SUB_VISIBLE = Object.freeze({
-  // Each engine rounds a box edge to a whole point; two roundings and half a point of placement.
-  geometryPx: 1.5,
+  // Bohdan's bound for a sub-visible difference: one point. The comparer already allows one point, so a geometry
+  // hint is never class B by size alone; only the advance rule below can make a moved text class B.
+  geometryPx: 1,
   // 8-bit levels per channel, alpha included.
   colorLevels: 3,
   // An end-anchored text whose width differs within the comparer's width tolerance keeps its anchored edge within this.

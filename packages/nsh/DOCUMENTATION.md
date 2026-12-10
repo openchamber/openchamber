@@ -127,7 +127,7 @@ Keep the comparer and its thresholds unchanged. Once behavior and structure pass
 
 | Hint | Class B when |
 |---|---|
-| A box's or a text's x, y, width, height or middle | the difference is at most 1.5 px: each engine rounds an edge to a whole point, and two roundings plus half a point of placement make 1.5 |
+| A box's or a text's x, y, width, height or middle | the difference is at most 1 px. The comparer already allows 1 px, so a geometry hint it prints is never class B by its size alone |
 | A text's x | the text is end-anchored (right-aligned, right to left): its right edge differs by at most 1 px and its width by no more than the comparer's text tolerance, so its x moved only by the glyph advance difference |
 | A fill, text or border color | no channel, alpha included, differs by more than 3 levels of 8 bits |
 

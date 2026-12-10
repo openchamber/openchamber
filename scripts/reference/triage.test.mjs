@@ -5,8 +5,10 @@ import { subVisible } from "./triage.mjs"
 
 const text = (hint, reference, nsh) => ({ kind: "text", hint, reference, nsh })
 
-test("a box within one and a half points of React's is class B, a larger move is not", () => {
-  assert.match(subVisible({ kind: "control", hint: "y -1.5 px" }), /^B: y -1.5 px/)
+test("a box within one point of React's is class B, anything the comparer reports beyond it is not", () => {
+  assert.match(subVisible({ kind: "control", hint: "y -1 px" }), /^B: y -1 px/)
+  assert.equal(subVisible({ kind: "control", hint: "y -1.08 px" }), null)
+  assert.equal(subVisible({ kind: "control", hint: "x +1.5 px" }), null)
   assert.equal(subVisible({ kind: "control", hint: "y -2 px" }), null)
   assert.equal(subVisible({ kind: "control", hint: "h +4 px" }), null)
 })
@@ -16,6 +18,8 @@ test("an end-anchored text whose x moved only by its advance difference is class
   assert.match(subVisible(text("x -2.79 px", [137.06, 170, 106.94, 17], [134.27, 170, 109.73, 18])), /^B: end-anchored/)
   // The same x hint on a left-anchored text that moved: its right edge moved too.
   assert.equal(subVisible(text("x -2.79 px", [137.06, 170, 106.94, 17], [134.27, 170, 106.94, 18])), null)
+  // An end-anchored text whose right edge moved more than a point is a shift, not an advance difference.
+  assert.equal(subVisible(text("x -2.79 px", [137.06, 170, 106.94, 17], [134.27, 170, 108.23, 18])), null)
   // Wider than the comparer's text tolerance: not an advance difference.
   assert.equal(subVisible(text("x -9 px", [137.06, 170, 106.94, 17], [128.06, 170, 115.94, 18])), null)
 })
