@@ -186,7 +186,7 @@ A copy drifts from packages/ui on the next fix there, and nothing tells the port
 
 ### Why `tsconfig.json` repeats NSH's paths
 
-A `paths` in the app's `tsconfig.json` replaces the one `.nsh/tsconfig.json` generates instead of merging with it, so `nsh`, `nsh/*` and the `*` fallback are written out again beside `@/*`, relative to the package.
+A `paths` in the app's `tsconfig.json` replaces the one `.nsh/tsconfig.json` generates instead of merging with it, so `nsh`, `nsh/*` and the `*` fallback are written out again beside `@/*`, relative to the package. The sweep instead extends NSH's generated config and resolves `@/` to `packages/ui/src` directly, so its no-DOM check tests the source rather than the declarations the app uses.
 
 ### Why a proven module can still stay out of a hot path
 

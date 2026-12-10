@@ -207,18 +207,33 @@ const verdicts: Verdict[] = candidates.map(({ module, linked, written: own }) =>
 
 const typesStarted = Date.now();
 const probeDir = path.join(packageDir, ".nsh/shared-ts-probe");
+const nshConfig = path.join(packageDir, ".nsh/tsconfig.json");
+const nshTypeDir = path.join(packageDir, ".nsh/types");
 const tsc = path.resolve(packageDir, "../../node_modules/.bin/tsc");
 const passed = verdicts.filter((v) => v.verdict === "passed");
 const typeErrors = new Map<string, string>();
-if (!existsSync(path.join(packageDir, ".nsh/tsconfig.json")) || !existsSync(tsc)) {
+if (!existsSync(nshConfig) || !existsSync(tsc)) {
   console.error("the type phase needs .nsh/tsconfig.json (run ./scripts/nsh check once) and the repository's node_modules (bun install)");
   process.exit(1);
 }
 rmSync(probeDir, { recursive: true, force: true });
 mkdirSync(probeDir, { recursive: true });
 writeFileSync(path.join(probeDir, "probe.ts"), passed.map((v, i) => `export * as m${i} from ${JSON.stringify(`@/${v.module.replace(/\.tsx?$/, "")}`)};\n`).join(""));
-const nshTypes = ["globals", "assets", "tokens", "translations"].map((name) => `../types/nsh/${name}.d.ts`);
-writeFileSync(path.join(probeDir, "tsconfig.json"), JSON.stringify({ extends: "../../tsconfig.json", include: [], files: [...nshTypes, "./probe.ts"] }));
+const nshTypes = ["globals", "assets", "tokens", "translations"].map((name) => path.join(nshTypeDir, "nsh", `${name}.d.ts`));
+const probeConfig = JSON.stringify({
+  extends: nshConfig,
+  compilerOptions: {
+    paths: {
+      "nsh": [path.join(nshTypeDir, "nsh/index.d.ts")],
+      "nsh/*": [path.join(nshTypeDir, "nsh/*.d.ts")],
+      "@/*": [path.join(uiSource, "*")],
+      "*": [path.join(nshTypeDir, "*.d.ts")],
+    },
+  },
+  include: [],
+  files: [...nshTypes, "./probe.ts"],
+});
+writeFileSync(path.join(probeDir, "tsconfig.json"), probeConfig);
 const typeCheck = Bun.spawnSync([tsc, "-p", path.join(probeDir, "tsconfig.json")], { cwd: packageDir, stdout: "pipe", stderr: "pipe" });
 for (const line of typeCheck.stdout.toString().split("\n")) {
   const error = /^(.+?)\(\d+,\d+\): error (TS\d+: .*)$/.exec(line);
@@ -261,7 +276,7 @@ await pool(alone, async (v) => {
   const dir = path.join(probeDir, slug(v.module));
   mkdirSync(dir, { recursive: true });
   writeFileSync(path.join(dir, "probe.ts"), `export * as probe from ${JSON.stringify(`@/${v.module.replace(/\.tsx?$/, "")}`)};\n`);
-  writeFileSync(path.join(dir, "tsconfig.json"), JSON.stringify({ extends: "../../../tsconfig.json", include: [], files: [...nshTypes.map((t) => `../${t}`), "./probe.ts"] }));
+  writeFileSync(path.join(dir, "tsconfig.json"), probeConfig);
   const child = Bun.spawn([tsc, "-p", path.join(dir, "tsconfig.json")], { cwd: packageDir, stdout: "pipe", stderr: "pipe" });
   const output = await new Response(child.stdout).text();
   await child.exited;
