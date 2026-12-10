@@ -17,6 +17,17 @@ type Codec = { from(data: string, encoding: string): { toString(encoding?: strin
 // SAFETY: Node's and Bun's Buffer take "base64url", which NSH's declarations of Buffer leave out.
 const codec = Buffer as Codec;
 
+test("Intl constructors work without new, and a named time zone does not loop back into the adapter", () => {
+  expect(Intl.DateTimeFormat().resolvedOptions().timeZone.length).toBeGreaterThan(0);
+  let failure = "";
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Tokyo", hour: "numeric", minute: "2-digit" }).format(0);
+  } catch (error) {
+    failure = String(error);
+  }
+  expect(failure).not.toMatch(/stack/i);
+});
+
 test("Buffer reads and writes base64url as Bun's does", () => {
   const encoded = codec.from("héllo/?>", "utf8").toString("base64url");
   expect(encoded).toBe("aMOpbGxvLz8-");

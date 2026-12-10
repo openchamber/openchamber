@@ -44,9 +44,11 @@ function run(slugs: string[]): Promise<{ reported: Set<string>; stalled: boolean
     let buffer = "";
     let last: { slug: string; name: string } | null = null;
     let stalled = false;
+    let lastFile: string | null = null;
     let timer = setTimeout(stall, STALL_MS);
     function stall() {
       stalled = true;
+      if (lastFile) record({ file: bySlug.get(lastFile)!, status: "maybe-incomplete", name: "", message: `may be cut short: the run stalled after its last result` });
       try {
         process.kill(-child.pid!, "SIGKILL");
       } catch {}
@@ -66,6 +68,7 @@ function run(slugs: string[]): Promise<{ reported: Set<string>; stalled: boolean
           const [, mark, name, test] = result;
           if (!bySlug.has(name)) continue;
           reported.add(name);
+          lastFile = name;
           const status = mark === "✓" ? "pass" : mark === "○" ? "skip" : "fail";
           record({ file: bySlug.get(name)!, status, name: test ?? "", message: "" });
           last = status === "fail" ? { slug: name, name: test ?? "" } : null;

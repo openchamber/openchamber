@@ -2,6 +2,8 @@ import { localeSettings } from "nsh";
 
 import { localizeDigits, namesAt, resolveLocale, skeletonIndex, type ResolvedLocale } from "./locale-data";
 
+const HostDateTimeFormat = globalThis.Intl.DateTimeFormat;
+
 export type DateTimeFormatOptions = {
   weekday?: "short";
   year?: "numeric";
@@ -72,7 +74,7 @@ function fieldsOf(time: number, timeZone: string | undefined): Fields {
       second: date.getUTCSeconds(),
     };
   }
-  const parts = new globalThis.Intl.DateTimeFormat("en-US", {
+  const parts = new HostDateTimeFormat("en-US", {
     timeZone,
     hourCycle: "h23",
     year: "numeric",
@@ -158,7 +160,7 @@ export class DateTimeFormat {
     this.#pattern = this.#locale.table.dates[index];
     this.#options = skeleton;
     if (options.timeZone !== undefined && zoneOffsetMinutes(options.timeZone) === null && options.timeZone !== localeSettings().timeZone) {
-      new globalThis.Intl.DateTimeFormat("en-US", { timeZone: options.timeZone });
+      new HostDateTimeFormat("en-US", { timeZone: options.timeZone });
     }
     this.#timeZone = options.timeZone;
   }

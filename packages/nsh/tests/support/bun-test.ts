@@ -85,7 +85,7 @@ function createMock<A extends Args, R>(implementation?: Implementation<A, R>, re
     mockReset: () => {
       fn.mockClear();
       once.length = 0;
-      impl = implementation === undefined || !restore ? undefined : implementation;
+      impl = undefined;
       return fn;
     },
     mockRestore: () => {
@@ -116,6 +116,10 @@ type SpyResult<O, K extends keyof O> = O[K] extends (...args: infer _A) => infer
 
 export function spyOn<O extends object, K extends keyof O>(owner: O, key: K): Mock<SpyArgs<O, K>, SpyResult<O, K>> {
   const original = owner[key];
+  if (isMock(original)) {
+    // SAFETY: a value createMock made is a Mock; spying on a spied method returns the spy already there, as Bun does.
+    return original as Mock<SpyArgs<O, K>, SpyResult<O, K>>;
+  }
   const hadOwn = Object.prototype.hasOwnProperty.call(owner, key);
   const restore = () => {
     if (hadOwn) owner[key] = original;
