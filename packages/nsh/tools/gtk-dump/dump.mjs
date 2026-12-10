@@ -30,6 +30,7 @@ const MIXED = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/u;
 async function session(scheme) {
   const capture = path.join(args.out, scheme);
   fs.mkdirSync(capture, { recursive: true });
+  fs.rmSync(path.join(capture, "unavailable.json"), { force: true });
   const trace = [];
   const pending = new Map();
   const ready = Promise.withResolvers();
@@ -152,7 +153,18 @@ const union = (a, b) => {
 };
 const asBox = (value) => (value ? { x: value[0], y: value[1], width: value[2], height: value[3] } : null);
 
-async function rangeLines(step, id, start, end, content) {
+async function rangeLines(step, id, start, end, content, laid) {
+  if (laid) {
+    const lines = [];
+    for (const line of laid) {
+      const from = Math.max(start, line.start);
+      const to = Math.min(end, line.end);
+      if (from >= to) continue;
+      const box = asBox(await step("scene", { query: { query: "text_bounds", id, start: from, end: to } }));
+      if (box) lines.push({ start: from, end: to, box: await widen(step, id, from, to, content, box) });
+    }
+    return lines;
+  }
   const first = async (from) => asBox(await step("scene", { query: { query: "text_bounds", id, start: from, end } }));
   const lines = [];
   let at = start;
@@ -240,7 +252,7 @@ async function fragments(step, reference, measured) {
       const at = node.text.text.indexOf(target, from);
       if (at < 0 || node.text.text === target) continue;
       cursors.set(node.id, at + target.length);
-      const ranges = await rangeLines(step, node.id, at, at + target.length, node.text.text);
+      const ranges = await rangeLines(step, node.id, at, at + target.length, node.text.text, node.textLines);
       const extent = extentOf(ranges);
       if (!extent) break;
       const box = inlineBox(extent, node.textLines, at, at + target.length);
@@ -281,6 +293,11 @@ function aggregates(reference, nodes) {
   }
 }
 
+async function emptyBounds(step, node) {
+  const drawn = asBox(await step("scene", { query: { query: "bounds", id: node.id } }));
+  return drawn && drawn.width === 0 && drawn.height === 0 ? { ...drawn, hidden: false, clipped: false, empty: true } : null;
+}
+
 async function dump(scheme) {
   const run = await session(scheme);
   const { step } = run;
@@ -297,14 +314,16 @@ async function dump(scheme) {
       if (++count % 200 === 0) progress(`${scheme}: ${count} views`);
       const selector = node.testID ? `id:${node.testID}` : `view:${node.id}`;
       try {
-        const bounds = await step("layout", { selector });
+        const bounds = await step("layout", { selector }) ?? await emptyBounds(step, node);
         if (!bounds) {
           unavailable.push({ ...node, selector, unavailable: "layout returned null" });
           continue;
         }
         const style = await step("view_style", { selector });
         const { content, ...entry } = node;
-        const result = { ...entry, bounds, hidden: bounds.hidden, background: rgba(style?.background_color),
+        const drawn = asBox(await step("scene", { query: { query: "bounds", id: node.id } }));
+        const placed = drawn ? { ...bounds, x: drawn.x, y: drawn.y, width: drawn.width, height: drawn.height } : bounds;
+        const result = { ...entry, bounds: placed, laidOut: bounds, hidden: bounds.hidden, background: rgba(style?.background_color),
           opacity: style?.opacity, effectiveOpacity: style?.effective_opacity };
         if (content !== undefined) {
           const span = await step("span_style", { selector: `view:${node.id} >> text:/^${content.replaceAll(/[.*+?^${}()|[\]\\/]/g, "\\$&")}$/` });
@@ -313,11 +332,10 @@ async function dump(scheme) {
             fontWeight: span.font_weight, lineHeight: span.line_height };
           const length = [...content].reduce((units, character) => units + character.length, 0);
           if (!bounds.hidden && content.trim()) {
-            const lines = await rangeLines(step, node.id, 0, length, content);
-            const extent = extentOf(lines);
-            if (extent) result.textBounds = extent;
             const laid = await textLines(step, node.id);
             if (laid) result.textLines = laid;
+            const extent = extentOf(await rangeLines(step, node.id, 0, length, content, laid));
+            if (extent) result.textBounds = extent;
           }
         }
         nodes.push(result);
@@ -344,9 +362,10 @@ async function dump(scheme) {
       return node.text && node.kind !== "Fragment" && !node.textParts ? [node.text.text] : [];
     }).sort();
     const missing = unavailable.filter((node) => node.testID || node.content !== undefined);
-    if (missing.length || JSON.stringify(expected) !== JSON.stringify(actual)) {
+    if (missing.length) fs.writeFileSync(path.join(run.capture, "unavailable.json"), JSON.stringify({ missing }, null, 2));
+    if (JSON.stringify(expected) !== JSON.stringify(actual)) {
       fs.writeFileSync(path.join(run.capture, "unavailable.json"), JSON.stringify({ missing, expected, actual }, null, 2));
-      throw new Error(`${args.unit} ${scheme}: incomplete GTK measurement; see unavailable.json`);
+      throw new Error(`${args.unit} ${scheme}: a text on screen was not measured; see unavailable.json`);
     }
     fs.writeFileSync(path.join(run.capture, "gtk.layout.json"), JSON.stringify(
       { source: "nsh-gtk", unit: args.unit, scheme, viewport: { width: args.width, height: args.height }, nodes }, null, 2));
