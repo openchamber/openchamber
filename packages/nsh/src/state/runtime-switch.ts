@@ -10,6 +10,25 @@ export type RuntimeEndpointChangedDetail = {
 
 type RuntimeListener = (detail: RuntimeEndpointChangedDetail) => void;
 
+type RuntimeEvent = { readonly detail?: RuntimeEndpointChangedDetail };
+
+type HostWindow = {
+  __OPENCHAMBER_API_BASE_URL__?: string;
+  addEventListener(type: string, listener: (event: RuntimeEvent) => void): void;
+  removeEventListener(type: string, listener: (event: RuntimeEvent) => void): void;
+  dispatchEvent(event: CustomEvent<RuntimeEndpointChangedDetail>): boolean;
+};
+
+const WILL_CHANGE_EVENT = "openchamber:runtime-endpoint-will-change";
+const CHANGED_EVENT = "openchamber:runtime-endpoint-changed";
+
+const hostWindow = (): HostWindow | undefined => {
+  // SAFETY: NSH has no window; a host that defines one (a test, an embedding page) gives it the browser's shape, which is all this module reads.
+  return (globalThis as { window?: HostWindow }).window;
+};
+
+const injectedApiBaseUrl = (): string => hostWindow()?.__OPENCHAMBER_API_BASE_URL__?.trim() ?? "";
+
 export const MOBILE_DISCONNECTED_RUNTIME_KEY = "mobile-disconnected";
 const UNINITIALIZED_RUNTIME_KEY = "url:default";
 
@@ -34,14 +53,11 @@ const normalizeRuntimeUrlKey = (value: string): string => {
 export const isTransientRuntimeKey = (runtimeKey: string): boolean =>
   runtimeKey === "" || runtimeKey === MOBILE_DISCONNECTED_RUNTIME_KEY || runtimeKey === UNINITIALIZED_RUNTIME_KEY;
 
-export const getRuntimeApiBaseUrl = (): string => endpoint().apiBaseUrl;
+export const getRuntimeApiBaseUrl = (): string => endpoint().apiBaseUrl || injectedApiBaseUrl();
 
 export const isSshForwardedRuntime = (): boolean => activeSshForwarded ?? false;
 
-export const getRuntimeKey = (): string => {
-  const { apiBaseUrl, runtimeKey } = endpoint();
-  return runtimeKey || normalizeRuntimeUrlKey(apiBaseUrl);
-};
+export const getRuntimeKey = (): string => endpoint().runtimeKey || normalizeRuntimeUrlKey(getRuntimeApiBaseUrl());
 
 export const captureRuntimeInstance = (): (() => boolean) => {
   const generation = instanceGeneration;
@@ -72,19 +88,33 @@ export const switchRuntimeEndpoint = (options: {
   const runtimeChanged = key !== previousRuntimeKey;
   const sshForwarded = options.sshForwarded ?? (apiBaseUrl === previousApiBaseUrl && key === previousRuntimeKey && isSshForwardedRuntime());
   const detail = { apiBaseUrl, previousApiBaseUrl, runtimeKey: key, previousRuntimeKey, privateRelay: Boolean(options.relay) };
-  for (const listener of [...willChange]) listener(detail);
+  announce(WILL_CHANGE_EVENT, willChange, detail);
   if (runtimeChanged) instanceGeneration += 1;
   activeSshForwarded = sshForwarded;
   endpoint.set({ apiBaseUrl, runtimeKey: key });
-  for (const listener of [...changed]) listener(detail);
+  announce(CHANGED_EVENT, changed, detail);
 };
 
-export const subscribeRuntimeEndpointWillChange = (callback: RuntimeListener): (() => void) => {
-  willChange.add(callback);
-  return () => willChange.delete(callback);
-};
+function announce(type: string, listeners: Set<RuntimeListener>, detail: RuntimeEndpointChangedDetail) {
+  const host = hostWindow();
+  if (host) host.dispatchEvent(new CustomEvent(type, { detail }));
+  else for (const listener of [...listeners]) listener(detail);
+}
 
-export const subscribeRuntimeEndpointChanged = (callback: RuntimeListener): (() => void) => {
-  changed.add(callback);
-  return () => changed.delete(callback);
-};
+function listen(type: string, listeners: Set<RuntimeListener>, callback: RuntimeListener): () => void {
+  const host = hostWindow();
+  if (!host) {
+    listeners.add(callback);
+    return () => listeners.delete(callback);
+  }
+  const listener = (event: RuntimeEvent) => {
+    const key = getRuntimeKey();
+    callback(event.detail ?? { apiBaseUrl: getRuntimeApiBaseUrl(), previousApiBaseUrl: "", runtimeKey: key, previousRuntimeKey: "" });
+  };
+  host.addEventListener(type, listener);
+  return () => host.removeEventListener(type, listener);
+}
+
+export const subscribeRuntimeEndpointWillChange = (callback: RuntimeListener): (() => void) => listen(WILL_CHANGE_EVENT, willChange, callback);
+
+export const subscribeRuntimeEndpointChanged = (callback: RuntimeListener): (() => void) => listen(CHANGED_EVENT, changed, callback);
