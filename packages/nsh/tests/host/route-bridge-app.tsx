@@ -1,0 +1,45 @@
+import { Storage, Text, View, mount } from "nsh";
+
+import "../../src/host/install";
+
+async function step(name: string, run: () => Promise<string>) {
+  const result = await run().catch((error: Error) => `error ${error.name}: ${error.message}`);
+  await Storage.setItem(name, result);
+}
+
+async function exercise() {
+  await step("read", async () => {
+    const response = await fetch("/api/config/settings?directory=%2Frepo", { headers: { "x-opencode-directory": "/repo", authorization: "Bearer from-js" } });
+    return `${response.status} ${response.headers.get("content-type")} ${JSON.stringify(await response.json())}`;
+  });
+  await step("write", async () => {
+    const response = await fetch("/api/session/abc", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "Renamed" }) });
+    return `${response.status} ${await response.text()}`;
+  });
+  await step("missing", async () => {
+    const response = await fetch("/api/missing");
+    return `${response.status} ${response.ok}`;
+  });
+  await step("aborted", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await fetch("/api/config", { signal: controller.signal });
+    return "sent";
+  });
+  await step("elsewhere", async () => {
+    const response = await fetch("https://example.test/health");
+    return `${response.status} ${await response.text()}`;
+  });
+  await Storage.setItem("done", "yes");
+}
+
+function RouteBridgeApp() {
+  void exercise();
+  return (
+    <View testID="fixture">
+      <Text>route bridge</Text>
+    </View>
+  );
+}
+
+mount(RouteBridgeApp);

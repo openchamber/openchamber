@@ -1,0 +1,32 @@
+import { expect, open, test } from "nsh/test";
+
+type Header = { name: string; value: string };
+type Call = { method: string; path: string; headers: Header[]; body: Uint8Array | null };
+
+const json = (text: string) => [...new TextEncoder().encode(text)];
+
+test("packages/ui's fetch of a server path goes to the route bridge, anything else to the network", async () => {
+  const calls: Call[] = [];
+  const request = (method: string, path: string, headers: Header[], body: Uint8Array | null) => {
+    calls.push({ method, path, headers, body });
+    if (path.startsWith("/api/config/settings")) return { status: 200, headers: [{ name: "content-type", value: "application/json" }], body: json('{"theme":"dark"}') };
+    if (path === "/api/session/abc") return { status: 200, headers: [], body: json('{"ok":true}') };
+    return { status: 404, headers: [], body: [] };
+  };
+  const app = await open("./route-bridge-app.tsx", {
+    modules: { "openchamber-native": { "Routes.request": request } },
+    network: { "https://example.test/health": { body: "outside" } },
+  });
+  await app.waitUntil(() => app.storage().done === "yes");
+  const results = app.storage();
+  expect(results.read).toBe('200 application/json {"theme":"dark"}');
+  expect(results.write).toBe('200 {"ok":true}');
+  expect(results.missing).toBe("404 false");
+  expect(results.aborted).toMatch(/^error AbortError/);
+  expect(results.elsewhere).toBe("200 outside");
+
+  expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual(["GET /api/config/settings?directory=%2Frepo", "PATCH /api/session/abc", "GET /api/missing"]);
+  expect(calls[0].headers).toContainEqual({ name: "x-opencode-directory", value: "/repo" });
+  expect(new TextDecoder().decode(new Uint8Array(calls[1].body ?? []))).toBe('{"title":"Renamed"}');
+  expect(app.requests().map((request) => request.url)).toEqual(["https://example.test/health"]);
+});

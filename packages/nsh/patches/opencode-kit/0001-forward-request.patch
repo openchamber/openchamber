@@ -1,0 +1,99 @@
+diff --git a/crates/opencode-kit/src/client/http.rs b/crates/opencode-kit/src/client/http.rs
+index 2ea2ccc..58602b7 100644
+--- a/crates/opencode-kit/src/client/http.rs
++++ b/crates/opencode-kit/src/client/http.rs
+@@ -23,6 +23,15 @@ pub(crate) struct Answer {
+ }
+ 
+ /// Standard inline body budget for multi-message session pages.
++/// What the server answered a forwarded request: its status, every header it sent and the body
++/// as it came, whatever the status ([`Server::forward`]).
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct ForwardedAnswer {
++    pub status: u16,
++    pub headers: Vec<(String, String)>,
++    pub body: Vec<u8>,
++}
++
+ pub(crate) const MESSAGE_INLINE_LIMIT: u64 = 32 << 20;
+ 
+ /// Elevated inline body budget for an explicitly opened single-message fallback (`limit=1` or
+@@ -154,6 +163,66 @@ impl Server {
+         Ok(Answer { status, content_type, location, body, first_byte })
+     }
+ 
++    /// Sends one request of another client to `path` on this server through this connection: its
++    /// agent, its trust and its credential (`Authorization`), with `headers` and `body` as the caller
++    /// gives them. The caller decides which of its client's headers may go; an `Authorization` among
++    /// them is dropped, so the connection's credential is the only one sent. Redirects are not
++    /// followed, and the answer comes back whatever its status: the forwarding client reads it as
++    /// its own. Errors are only the transport's, and a body over `limit` bytes.
++    pub fn forward(
++        &self,
++        method: &str,
++        path: &str,
++        headers: &[(&str, &str)],
++        body: Option<&[u8]>,
++        timeout: Duration,
++        limit: u64,
++    ) -> Result<ForwardedAnswer, WireError> {
++        let method: &'static str = match method {
++            "GET" => "GET",
++            "HEAD" => "HEAD",
++            "POST" => "POST",
++            "PUT" => "PUT",
++            "PATCH" => "PATCH",
++            "DELETE" => "DELETE",
++            other => return Err(WireError::new("FORWARD", path, WireKind::Other(format!("{other} is not forwarded")))),
++        };
++        if !path.starts_with('/') || path.starts_with("//") {
++            return Err(WireError::new(method, path, WireKind::Other("a forwarded request names a path".into())));
++        }
++        let headers: Vec<(&str, &str)> = headers.iter().copied().filter(|(name, _)| !name.eq_ignore_ascii_case("authorization")).collect();
++        let url = format!("{}{path}", self.base);
++        let fail = |kind| WireError::new(method, path, kind);
++        let a = self.agent();
++        let timeout = Some(timeout);
++        let sent = match (method, body) {
++            ("GET", _) => self.dress(a.get(url), &headers, timeout).call(),
++            ("HEAD", _) => self.dress(a.head(url), &headers, timeout).call(),
++            ("DELETE", None) => self.dress(a.delete(url), &headers, timeout).call(),
++            ("DELETE", Some(b)) => self.dress(a.delete(url).force_send_body(), &headers, timeout).send(b),
++            ("PATCH", b) => self.dress(a.patch(url), &headers, timeout).send(b.unwrap_or_default()),
++            ("PUT", b) => self.dress(a.put(url), &headers, timeout).send(b.unwrap_or_default()),
++            (_, b) => self.dress(a.post(url), &headers, timeout).send(b.unwrap_or_default()),
++        };
++        let mut resp = sent.map_err(|e| fail(transport(e)))?;
++        let status = resp.status().as_u16();
++        let headers = resp
++            .headers()
++            .iter()
++            .filter_map(|(name, value)| value.to_str().ok().map(|value| (name.as_str().to_owned(), value.to_owned())))
++            .collect();
++        let length = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|s| s.parse::<u64>().ok());
++        if length.is_some_and(|n| n > limit) {
++            return Err(fail(WireKind::TooLarge { limit, length }));
++        }
++        let body = if method == "HEAD" {
++            Vec::new()
++        } else {
++            resp.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| fail(transport(e)))?
++        };
++        Ok(ForwardedAnswer { status, headers, body })
++    }
++
+     /// Reads a session message page with optional `media:` ref negotiation (`explicit_open`) and
+     /// optional elevated single-message body budget (`single_message`) for messages packed with
+     /// inline screenshot results. Speculative background prefetches pass `explicit_open = false`
+diff --git a/crates/opencode-kit/src/client.rs b/crates/opencode-kit/src/client.rs
+index ef9c44c..e5a4c7d 100644
+--- a/crates/opencode-kit/src/client.rs
++++ b/crates/opencode-kit/src/client.rs
+@@ -30,6 +30,7 @@ pub mod mcp;
+ mod media;
+ mod mentions;
+ #[cfg(not(target_arch = "wasm32"))]
++pub use http::ForwardedAnswer;
+ pub use media::TempMediaFile;
+ mod output_head;
+ mod plugins;

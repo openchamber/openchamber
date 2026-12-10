@@ -11,10 +11,12 @@ where
     T::deserialize(deserializer).map(Some)
 }
 
+mod bridge;
 mod control_events;
 mod generated;
 mod pairing;
 mod upload;
+pub use bridge::{RouteAnswer, RouteHeader, Routes};
 pub use control_events::{ControlEvent, ControlEvents};
 pub use generated::*;
 pub use pairing::{PairedHub, Pairing};
