@@ -1,4 +1,4 @@
-import { UNASSIGNED_SHORTCUT, type ShortcutCombo } from './bindings';
+import { UNASSIGNED_SHORTCUT, type ShortcutCombo } from './combo';
 
 type ShortcutCategory = 'session' | 'models' | 'panels' | 'navigation' | 'application' | 'desktop';
 

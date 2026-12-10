@@ -1,3 +1,4 @@
+import { followFilesystemHome } from "../sources/filesystem-home";
 import { cleanup, effect, signal, Text, View } from "nsh";
 
 import { Sidebar } from "../layout/Sidebar";
@@ -16,6 +17,7 @@ import { mentionNavigation } from "./contracts/navigation";
 
 export function LiveChatScreen() {
   bridgePackagesUi();
+  followFilesystemHome();
   const drafts = createLiveDrafts();
   const sending = signal<ReadonlySet<string>>(new Set());
   let composer: ComposerApi | undefined;

@@ -1,14 +1,14 @@
 import { computed, effect, signal, type Accessor } from "nsh";
 import { Workspace } from "openchamber-native";
-import { isChatDirectoryForHome } from "@/lib/chatDirectories";
+import { isChatDirectoryForHome } from "@/lib/chatDirectoryRoots";
 import { nodeIdOfLocation } from "@/lib/locations/directoryKey";
 import { machineProjectOfSession, nodeMarkOf, useNodesStore } from "@/lib/locations/nodes-store";
 import { matchSidebarHubProject } from "@/lib/locations/matchSidebarHubProject";
 import { normalizePath } from "@/lib/pathNormalization";
 import { PROJECT_ICON_MAP, resolveProjectColor } from "@/lib/projectGlyphs";
-import { resolveProjectForSessionDirectory } from "@/lib/projectResolution";
-import { spaceProjectDirectoryIn, useSpacesStore } from "@/lib/spaces/spaces-store";
-import { useDirectoryStore } from "@/stores/useDirectoryStore";
+import { resolveSessionProject } from "@/lib/sessionProjectResolution";
+import { spaceProjectDirectoryIn, useSpacesStore } from "@/lib/spaces/spaces-state";
+import { filesystemHome } from "../../sources/filesystem-home";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
@@ -27,16 +27,15 @@ export function sessionProjectMark(
 ): Accessor<SessionProjectMark> {
   const projects = select(useProjectsStore, (state) => state.projects);
   const trees = select(useSessionUIStore, (state) => state.availableWorktreesByProject);
-  const home = select(useDirectoryStore, (state) => state.homeDirectory);
   const space = select(useSpacesStore, (state) => spaceProjectDirectoryIn(state, directory()));
   const node = select(useNodesStore, (state) => nodeMarkOf(state.nodes, directory()));
   const active = select(useGlobalSessionsStore, (state) => state.activeSessions);
   const archived = select(useGlobalSessionsStore, (state) => state.archivedSessions);
   const project = computed(() => {
-    if (!directory() || isChatDirectoryForHome(directory(), home())) return null;
+    if (!directory() || isChatDirectoryForHome(directory(), filesystemHome()?.home, filesystemHome()?.roots)) return null;
     const checkout = node() && machineProjectOfSession(node(), { directory: directory(), projectID: projectID() }, [...active(), ...archived()]);
     const anchor = space() ?? (checkout && matchSidebarHubProject(checkout, new Set(projects().flatMap((p) => normalizePath(p.path) ?? []))));
-    return resolveProjectForSessionDirectory(projects(), trees(), directory(), anchor);
+    return resolveSessionProject(projects(), trees(), directory(), anchor);
   });
   const image = signal<{ key: string; url: string } | null>(null);
   const key = computed(() => {
@@ -54,7 +53,7 @@ export function sessionProjectMark(
     return () => { cancelled = true; };
   });
   return computed(() => {
-    if (isChatDirectoryForHome(directory(), home())) return { kind: "chat" };
+    if (isChatDirectoryForHome(directory(), filesystemHome()?.home, filesystemHome()?.roots)) return { kind: "chat" };
     const p = project();
     if (!p) return { kind: nodeIdOfLocation(directory()) ? "server" : "none" };
     const cached = image();

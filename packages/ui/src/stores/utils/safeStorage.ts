@@ -229,6 +229,9 @@ declare global {
     var __OPENCHAMBER_HOST_STORAGE__: HostStorage | undefined;
 }
 
+export const hasStorageHost = (): boolean =>
+    typeof window !== 'undefined' || Boolean(globalThis.__OPENCHAMBER_HOST_STORAGE__);
+
 const getWindowStorage = (key: 'localStorage' | 'sessionStorage'): Storage | null => {
     const host = globalThis.__OPENCHAMBER_HOST_STORAGE__;
     if (host) {

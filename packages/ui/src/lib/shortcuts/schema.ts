@@ -3,7 +3,6 @@ import { isMacOS } from '@/lib/utils';
 import {
   getShortcutConflict,
   heldSequenceChord,
-  isValidShortcutCombo,
   normalizeCombo,
   parseShortcut,
   UNASSIGNED_SHORTCUT,
@@ -12,6 +11,8 @@ import {
 } from './bindings';
 import { SHORTCUT_SCHEMA } from './config';
 
+import { getEffectiveShortcutCombo, getShortcutAction } from './effectiveCombo';
+export { getEffectiveShortcutCombo, getShortcutAction };
 export { SHORTCUT_SCHEMA } from './config';
 
 export type ShortcutAction = (typeof SHORTCUT_SCHEMA)[number];
@@ -23,10 +24,6 @@ export type ShortcutBindingConflict = {
   action: ShortcutAction;
   kind: ShortcutBindingConflictKind;
 };
-
-export function getShortcutAction(id: string): ShortcutAction | undefined {
-  return SHORTCUT_SCHEMA.find((action) => action.id === id);
-}
 
 export function getCustomizableShortcutActions(): ReadonlyArray<CustomizableShortcutAction> {
   return SHORTCUT_SCHEMA.filter(
@@ -60,25 +57,6 @@ export function getNativeMenuShortcutCombos(
   return Object.fromEntries(SHORTCUT_SCHEMA
     .filter((action) => 'nativeMenu' in action)
     .map((action) => [action.id, getEffectiveShortcutCombo(action.id, overrides)]));
-}
-
-export function getEffectiveShortcutCombo(
-  actionId: string,
-  overrides?: Record<string, ShortcutCombo>,
-): ShortcutCombo {
-  const action = getShortcutAction(actionId);
-  if (!action) return '';
-  const defaultBinding = action.defaultBinding === UNASSIGNED_SHORTCUT ? '' : action.defaultBinding;
-  if (!action.customizable) return defaultBinding;
-
-  const override = overrides?.[actionId];
-  if (typeof override === 'string') {
-    const normalized = normalizeCombo(override);
-    if (normalized === UNASSIGNED_SHORTCUT) return '';
-    if (isValidShortcutCombo(normalized)) return normalized;
-  }
-
-  return defaultBinding;
 }
 
 export function getEffectiveShortcutPrefix(

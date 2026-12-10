@@ -3,7 +3,8 @@ import { z } from 'zod';
 
 import { normalizePath } from '@/lib/pathNormalization';
 import { getRuntimeKey } from '@/lib/runtime-switch';
-import { locationOf, nodeIdOfLocation } from './location';
+import { getSafeStorage } from '@/stores/utils/safeStorage';
+import { locationOf, nodeIdOfLocation } from './directoryKey';
 import { createMachineProjectResolver, createMachineWorktreeIndex, machineRootsByNode } from './machineProjectResolver';
 
 export type NodeReach = NodeMark['reach'];
@@ -77,7 +78,7 @@ const reportedPaths = (mark: NodeMark) => mark.projectsKnown === false ? []
 const cacheKey = (runtime: string) => `oc.machine-projects.v1.${runtime}`;
 const restoredMarks = (runtime: string): ReadonlyMap<string, NodeMark> => {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(cacheKey(runtime)) ?? 'null');
+    const value: unknown = JSON.parse(getSafeStorage().getItem(cacheKey(runtime)) ?? 'null');
     if (!Array.isArray(value)) return EMPTY;
     const marks = value.flatMap((entry) => parseNodeMark(entry, true) ?? []);
     for (const mark of marks) for (const project of mark.projects) {
@@ -147,7 +148,7 @@ useNodesStore.subscribe((state, previous) => {
     return old && old.projects === projects && old.name === name && old.serverId === serverId;
   })) return;
   try {
-    localStorage.setItem(cacheKey(getRuntimeKey()), JSON.stringify(marks.map(({ id, name, serverId, projects }) => ({
+    getSafeStorage().setItem(cacheKey(getRuntimeKey()), JSON.stringify(marks.map(({ id, name, serverId, projects }) => ({
       id, name, serverId, projects, reach: 'checking', state: 'unknown',
     }))));
   } catch { return; }

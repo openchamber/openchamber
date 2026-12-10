@@ -2001,6 +2001,12 @@
       ],
       "cases": 18
     },
+    "lib/chatDirectoryRoots.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/chatDirectoryRoots.cases.js"
+      ],
+      "cases": 2
+    },
     "lib/codemirror/vimMappings.ts": {
       "tests": [
         "lib/codemirror/vimMappings.test.ts"
@@ -2255,6 +2261,12 @@
         "../../nsh/tools/shared-ts/cases/lib/fileTypeIconIds.cases.js"
       ],
       "cases": 4
+    },
+    "lib/filesystemHomeInfo.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/filesystemHomeInfo.cases.js"
+      ],
+      "cases": 1
     },
     "lib/fontOptions.ts": {
       "tests": [
@@ -2544,6 +2556,12 @@
         "../../nsh/tools/shared-ts/cases/lib/locations/matchSidebarHubProject.cases.js"
       ],
       "cases": 2
+    },
+    "lib/locations/nodes-store.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/locations/nodes-store.cases.js"
+      ],
+      "cases": 1
     },
     "lib/markdownText.ts": {
       "tests": [
@@ -3112,6 +3130,12 @@
       ],
       "cases": 10
     },
+    "lib/sessionProjectResolution.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/sessionProjectResolution.cases.js"
+      ],
+      "cases": 2
+    },
     "lib/sessionReviewMetadata.ts": {
       "tests": [
         "components/chat/chatPromptReadOnly.test.ts",
@@ -3222,6 +3246,18 @@
         "../../nsh/tools/shared-ts/cases/lib/shiki/textMateThemeFromAppTheme.cases.js"
       ],
       "cases": 25
+    },
+    "lib/shortcuts/combo.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/shortcuts/combo.cases.js"
+      ],
+      "cases": 2
+    },
+    "lib/shortcuts/effectiveCombo.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/shortcuts/effectiveCombo.cases.js"
+      ],
+      "cases": 1
     },
     "lib/sidebarRetainedSessions.ts": {
       "tests": [
@@ -3370,6 +3406,12 @@
         "../../nsh/tools/shared-ts/cases/lib/spaces/space-creation-requests.cases.js"
       ],
       "cases": 6
+    },
+    "lib/spaces/spaces-state.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/spaces/spaces-state.cases.js"
+      ],
+      "cases": 1
     },
     "lib/surfaces/modes.ts": {
       "tests": [
@@ -3806,6 +3848,12 @@
         "stores/useSessionTabsStore.test.ts"
       ],
       "cases": 19
+    },
+    "stores/useTerminalStore.ts": {
+      "tests": [
+        "stores/useTerminalStore.test.ts"
+      ],
+      "cases": 48
     },
     "stores/utils/notificationTemplates.ts": {
       "tests": [

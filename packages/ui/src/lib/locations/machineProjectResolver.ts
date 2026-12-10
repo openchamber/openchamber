@@ -1,5 +1,5 @@
 import { normalizePath } from '@/lib/pathNormalization';
-import { nodeIdOfLocation } from './location';
+import { nodeIdOfLocation } from './directoryKey';
 
 type SessionPlace = { directory?: string | null; projectID?: string | null };
 

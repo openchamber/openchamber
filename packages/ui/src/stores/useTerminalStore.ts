@@ -3,9 +3,9 @@ import { devtools, persist, createJSONStorage } from 'zustand/middleware';
 import type { PersistStorage } from 'zustand/middleware';
 import { z } from 'zod';
 
-import { getSafeSessionStorage } from '@/stores/utils/safeStorage';
+import { getSafeSessionStorage, hasStorageHost } from '@/stores/utils/safeStorage';
 import type { TerminalServerSession } from '@/lib/api/types';
-import { isSameUpstream } from '@/lib/locations/location';
+import { isSameUpstream } from '@/lib/locations/directoryKey';
 import { normalizeTerminalDirectory } from '@/lib/pathNormalization';
 import type { TerminalTab, TerminalTabLifecycle, TerminalTabPurpose } from './terminalTab';
 export type { TerminalTab } from './terminalTab';
@@ -366,7 +366,7 @@ export const useTerminalStore = create<TerminalStore>()(
         nextActionMutationRevision: 1,
         nextChunkId: 1,
         nextTabId: 1,
-        hasHydrated: typeof window === 'undefined',
+        hasHydrated: !hasStorageHost(),
 
         ensureDirectory: (directory: string) => {
           const key = normalizeDirectory(directory);
@@ -1274,7 +1274,7 @@ export const useTerminalStore = create<TerminalStore>()(
   )
 );
 
-if (typeof window !== 'undefined' && !hydrationListenerAttached) {
+if (hasStorageHost() && !hydrationListenerAttached) {
   hydrationListenerAttached = true;
   const persistApi = (
     useTerminalStore as unknown as {

@@ -2,10 +2,10 @@ import { platform } from "nsh";
 import { Data } from "openchamber-native";
 import { describeSavePatterns, canSavePermission } from "@/components/chat/permissionSummary";
 import { formatPathForDisplay } from "@/lib/directoryDisplay";
-import { formatShortcutForDisplay } from "@/lib/shortcuts/bindings";
-import { getEffectiveShortcutCombo } from "@/lib/shortcuts/schema";
+import { formatShortcutOnPlatform } from "@/lib/shortcuts/combo";
+import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
 import { useUIStore } from "@/stores/useUIStore";
-import { useDirectoryStore } from "@/stores/useDirectoryStore";
+import { filesystemHome } from "../../sources/filesystem-home";
 import { t } from "../../lib/i18n";
 import { status } from "../../sources/desktop-data";
 import { select } from "../../state/bind";
@@ -24,14 +24,13 @@ const asks = await Data.permissions();
 
 export function livePermissionActions() {
   const overrides = select(useUIStore, (state) => state.shortcutOverrides);
-  const home = select(useDirectoryStore, (state) => state.homeDirectory);
-  const shortcut = (action: string) => formatShortcutForDisplay(getEffectiveShortcutCombo(action, overrides()), "",
+  const shortcut = (action: string) => formatShortcutOnPlatform(getEffectiveShortcutCombo(action, overrides()), "",
     platform.os === "macos" ? "macos" : platform.os === "windows" ? "windows" : "other");
   return (session: string, id: string): PermissionActionsState | null => {
     const ask = asks().items.find((item) => item.session === session && item.id === id);
     if (!ask) return null;
     const offline = status().state !== "open";
-    const patterns = describeSavePatterns(ask.action, ask.save).map((pattern) => formatPathForDisplay(pattern, home()));
+    const patterns = describeSavePatterns(ask.action, ask.save).map((pattern) => formatPathForDisplay(pattern, filesystemHome()?.home));
     const label = (patterns: string) => t("chat.permissionCard.alwaysAllowPatterns", { patterns });
     const always = !canSavePermission(ask.save) ? null : patterns.length ? {
       label: label(patterns.slice(0, 2).join(", ") + (patterns.length > 2 ? "..." : "")),

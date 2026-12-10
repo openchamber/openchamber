@@ -1,3 +1,4 @@
+import { followFilesystemHome } from "../../../src/sources/filesystem-home";
 import { effect, host } from "nsh";
 
 import { directoryAction, followDirectoryActions } from "../../../src/chat/contracts/directory-action";
@@ -10,6 +11,7 @@ const directory = () => status().project || String(host.params.fixtures);
 const project = sessionProjectMark(directory, () => null, () => "dark", () => "#ffffff");
 const permission = livePermissionActions();
 followDirectoryActions();
+followFilesystemHome();
 
 effect(() => {
   project();
