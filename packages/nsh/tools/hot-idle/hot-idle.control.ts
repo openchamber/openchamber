@@ -13,10 +13,10 @@ test("the timer's module counts as active while the reply streams", async () => 
 }, 30 * 60_000);
 
 test("the same replay without that call keeps it idle and not active", async () => {
-  await expect(assertHotModulesIdle({ entry: "App.tsx", hot: [], activeDuringStream: ["lib/fileSize.ts"] })).rejects.toThrow("lib/fileSize.ts: did not run while the reply streamed");
+  await expect(assertHotModulesIdle({ entry: "App.tsx", hot: [], activeDuringStream: ["lib/fileSize.ts"], maxStreamJsMs: 10_000, maxCommitJsMs: 1_000 })).rejects.toThrow("lib/fileSize.ts: did not run while the reply streamed");
 }, 30 * 60_000);
 
 test("the same replay without that call keeps it idle", async () => {
-  const report = await assertHotModulesIdle({ entry: "App.tsx", hot: ["lib/fileSize.ts"] });
+  const report = await assertHotModulesIdle({ entry: "App.tsx", hot: ["lib/fileSize.ts"], maxStreamJsMs: 10_000, maxCommitJsMs: 1_000 });
   expect(report.modules).toEqual([{ module: "lib/fileSize.ts", loaded: true, linesRunDuringStreamAndScroll: [], functionsRunDuringStreamAndScroll: [] }]);
 }, 30 * 60_000);
