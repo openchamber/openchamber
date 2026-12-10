@@ -609,7 +609,7 @@ Every request these make is a relative fetch, which the route bridge sends throu
 
 ### Which runtime NSH says it is
 
-packages/ui decides "desktop", "mobile" and "VS Code" in two places. `RuntimeAPIs.runtime` is one; React's desktop (Electron) and mobile (Capacitor) apps both get it from `createWebAPIs()`, so both answer `platform: 'web'`, `isDesktop: false`. The other is a global on `window` each shell injects: Electron's bridge `window.__OPENCHAMBER_DESKTOP__` and `__OPENCHAMBER_PLATFORM__` behind `isDesktopShell()`, Capacitor's `window.Capacitor` behind `isCapacitorApp()`, and the window's size and pointer behind `useDeviceInfo()`. NSH has no `window` (giving it one sends every `typeof window` check down the browser path), so every check of the second kind answers "plain browser" in NSH today, on the desktop and on the phone.
+packages/ui decides "desktop", "mobile" and "VS Code" in two places. `RuntimeAPIs.runtime` is one; React's desktop (Electron) and mobile (Capacitor) apps both get it from `createWebAPIs()`, so both answer `platform: 'web'`, `isDesktop: false`. The other is a global on `window` each shell injects: Electron's bridge `window.__OPENCHAMBER_DESKTOP__` and `__OPENCHAMBER_PLATFORM__` behind `isDesktopShell()`, Capacitor's `window.Capacitor` behind `isCapacitorApp()`, and the window's size and pointer behind `useDeviceInfo()`. With the *Window seam* NSH has a `window`: the desktop shell's globals stay unset until the desktop bridge installs them (`installDesktopShell`), so `isDesktopShell()` answers false until then, and on phones `window.Capacitor` answers the native-platform identity.
 
 | Check | What it gates | React desktop | React mobile | NSH desktop | NSH phone |
 |---|---|---|---|---|---|
@@ -618,15 +618,14 @@ packages/ui decides "desktop", "mobile" and "VS Code" in two places. `RuntimeAPI
 | `runtime.isVSCode`, `isVSCodeRuntime()` (346 sites) | VS Code webview behavior | false | false | false | false |
 | `isDesktopShell()` (126 sites, 69 files), `isElectronShell()` (32, 14), `canUseElectronDesktopIPC()` (29, 13), `isDesktopLocalOriginActive()` (60, 32) | window controls and title bar, tray, app menu and its shortcuts, updater, launch at login, keep awake, mini chat and context windows, host switcher and remote hosts, local server service, open in app and reveal in Finder, desktop deep links (session, tracker item, workflow run), desktop sign-in token, diagnostics export, LAN address | true | false | **false: owed** | false |
 | `isBrowserClientRuntime()` (4 sites: `platform === 'web'` and no desktop shell) | file tree and context panel act as a browser client (no reveal in Finder, no local paths) | false | true | **true: owed with the desktop shell** | true |
-| `isCapacitorApp()` (93 sites, 44 files), `isMobileSurfaceRuntime()` (44, 36) | mobile app layout and navigation, keyboard handling, screen keep-awake, push registration | false | true | false | **false: owed** |
-| `useDeviceInfo()` (76 sites, 71 files) | mobile and tablet layouts by window width, touch input | by window | by window | desktop default | **desktop default: owed** |
+| `isCapacitorApp()` (93 sites, 44 files), `isMobileSurfaceRuntime()` (44, 36) | mobile app layout and navigation, keyboard handling, screen keep-awake, push registration | false | true | false | true (*Window seam*; plugins it lacks reject `UNIMPLEMENTED`) |
+| `useDeviceInfo()` (76 sites, 71 files) | mobile and tablet layouts by window width, touch input | by window | by window | by window (*Window seam*) | by window (*Window seam*) |
 | `runtime.clipboard` (`clipboard.selection`) | the terminal's select-to-copy and middle-click paste through Linux's primary selection | Linux only | none | **none: owed on Linux** (NSH's clipboard has no primary selection) | none, as React |
 
 Owed, with what a user of the NSH app sees until it lands:
 
 - **Desktop shell (Electron bridge), 59 IPC commands** (`invokeDesktop`: window state, close, minimize, maximize, drag, pin, fullscreen; tray and app menu; updater check, channel, download and install; launch at login, keep awake, minimize to tray; mini chat and context windows; local server service status, restart and stop; open path, reveal path, open in app, installed apps; pending session, tracker and workflow links; diagnostics; LAN address; markdown save) and the bridge's `openDialog` (2 sites) and `pathForFile` (1). Every packages/ui hook behind `isDesktopShell()` takes its browser branch in NSH: no desktop settings page, tray, updater or deep links through packages/ui. NSH's own shell has native counterparts for several of these (windows, menus, notifications, the picker), so the bridge is an NSH object answering these commands, found by these checks through a host seam instead of `window`.
-- **Mobile identity, 137 sites (44 files read `isCapacitorApp`, 36 `isMobileSurfaceRuntime`)** (`isCapacitorApp`, `isMobileSurfaceRuntime`): the phone build gets the browser's layout decisions from packages/ui hooks.
-- **Device info, 71 files**: `useDeviceInfo()` reads the window's width, so packages/ui hooks see a 1024-pixel desktop on every NSH build until the window-property seam gives them NSH's window size and pointer.
+- **Mobile identity**: answered by the *Window seam* on phones; what its Capacitor plugins lack is listed there.
 - **Linux primary selection**: the terminal loses select-to-copy and middle-click paste on Linux; macOS and Windows match React.
 
 ### Why the storage mirror's wait is in the host install
