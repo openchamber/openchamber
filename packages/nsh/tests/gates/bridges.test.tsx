@@ -15,7 +15,7 @@ const read = (app: App): Record => JSON.parse(app.storage()[RUNS_KEY] ?? '{"runs
 
 const text = (app: App, id: string) => app.accessibility(`id:${id}`)?.name ?? null;
 
-const HOSTS = ["i18n-t", "i18n-status", "sync-list", "sync-status", "sync-session", "projects"];
+const HOSTS = ["i18n-t", "i18n-status", "sync-list", "sync-status", "sync-session", "projects", "git", "runtime"];
 
 async function step(app: App, button: string, settle = 300) {
   const before = read(app).runs;
@@ -25,7 +25,14 @@ async function step(app: App, button: string, settle = 300) {
   return HOSTS.filter((name) => (after[name] ?? 0) !== (before[name] ?? 0)).sort();
 }
 
-describe("packages/ui hooks behind the i18n, sync and projects gates", () => {
+describe("packages/ui hooks behind the i18n, sync, projects and runtime API gates", () => {
+  test("a hook reads packages/web's runtime APIs, and the git store fills through packages/ui's own status read", async () => {
+    const app = await openApp();
+    await app.waitUntil(() => text(app, "branch") === "main");
+    expect(text(app, "vscode")).toBe("false");
+    expect(read(app).requests.some((path) => path.startsWith("/api/git/status"))).toBe(true);
+  });
+
   test("every host renders from the bridged contexts and stores", async () => {
     const app = await openApp();
     expect(text(app, "title")).toBe("English");
