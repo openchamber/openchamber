@@ -12,6 +12,7 @@ import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fingerprintRemoteUrl } from '../source-control/url-redaction.js';
+import { directoryReachability } from '../directory-reachability/index.js';
 import { createHttpsCredentialReference, createSshCredentialReference } from './credential-resolver.js';
 import { createNetworkOperations, createTrustedDirectoriesConfig } from './network-operations.js';
 import { createGitNetworkOperationStore } from './network-operation-storage.js';
@@ -2356,6 +2357,74 @@ process.exit(safe ? 0 : 1);
     const checkout = setupValue.calls.findLast((call) => call.args.includes('checkout'));
     expect(checkout.args.at(-1)).toBe(gitlink);
     expect(checkout.options.cwd).toBe(childDirectory);
+  });
+
+  const referenceCloneFixture = async ({ shared = false, sibling = false, reachability = 'available' } = {}) => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-submodule-reference-'));
+    temporaryDirectories.push(root);
+    const commonDirectory = path.join(root, '.git');
+    const siblingDirectory = path.join(root, 'sibling-worktree');
+    const gitlink = 'b'.repeat(40);
+    const manifest = 'submodule.alpha.path\nvendor/alpha\0submodule.alpha.url\n../alpha.git\0';
+    if (shared) await fs.mkdir(path.join(commonDirectory, 'modules', 'alpha', 'objects'), { recursive: true });
+    if (sibling) {
+      await fs.mkdir(path.join(commonDirectory, 'worktrees', 'linked'), { recursive: true });
+      await fs.writeFile(path.join(commonDirectory, 'worktrees', 'linked', 'gitdir'), `${path.join(siblingDirectory, '.git')}\n`);
+      await fs.mkdir(path.join(siblingDirectory, 'vendor', 'alpha', '.git'), { recursive: true });
+    }
+    const check = vi.spyOn(directoryReachability, 'check').mockResolvedValue(reachability);
+    const setupValue = setup({
+      validateGitAuxiliaryContext: vi.fn(async ({ rawEndpoint }) => ({
+        endpoint: rawEndpoint, endpointFingerprint: fingerprintRemoteUrl(rawEndpoint),
+        transportMode: 'managed', credentialId: 'child-credential', transportRevision: 'transport_one',
+      })),
+      spawnResponder: ({ args, options }) => {
+        const command = args.join(' ');
+        if (command.includes('rev-parse --path-format=absolute --git-common-dir')) return { code: 0, stdout: `${commonDirectory}\n` };
+        if (command.includes('config --blob HEAD:.gitmodules')) return options.cwd === root ? { code: 0, stdout: manifest } : { code: 1 };
+        if (command.includes('ls-tree -rz')) return options.cwd === root ? { code: 0, stdout: `160000 commit ${gitlink}\tvendor/alpha\0` } : { code: 0 };
+        if (command.includes('cat-file --batch-check')) return { code: 0, stdout: `${gitlink} commit 240\n` };
+        if (command.includes('checkout --force --detach')) return { code: 0 };
+        if (command.includes('rev-parse --verify HEAD')) return { code: 0, stdout: gitlink };
+        if (command.includes('ls-files -z')) return { code: 0 };
+        if (command.includes('HEAD:.lfsconfig') || command.includes('config --includes')) return { code: 1 };
+        if (command.includes('lfs version')) return { code: 1 };
+        return { code: 0 };
+      },
+    });
+    let result;
+    try {
+      result = await setupValue.service.hydrateBoundCheckout({
+        directory: root, parentRemoteName: 'publish',
+        repositoryAuthority: { repositoryId: 'repo_one', bindingRevision: 2, configRevision: 'config_one' },
+      });
+    } finally {
+      check.mockRestore();
+    }
+    const clone = setupValue.calls.find((call) => call.args.includes('clone'));
+    return { root, commonDirectory, siblingDirectory, result, clone };
+  };
+
+  it('reuses the shared submodule object store as a clone reference', async () => {
+    const { commonDirectory, result, clone } = await referenceCloneFixture({ shared: true });
+
+    expect(result).toMatchObject({ status: 'succeeded', submodules: [{ path: 'vendor/alpha', status: 'succeeded' }] });
+    expect(clone.args).toEqual(expect.arrayContaining(['clone', '--no-checkout', '--no-tags']));
+    expect(clone.args[clone.args.indexOf('--reference-if-able') + 1]).toBe(path.join(commonDirectory, 'modules', 'alpha'));
+  });
+
+  it('references a sibling worktree submodule checkout', async () => {
+    const { siblingDirectory, result, clone } = await referenceCloneFixture({ sibling: true });
+
+    expect(result).toMatchObject({ status: 'succeeded', submodules: [{ path: 'vendor/alpha', status: 'succeeded' }] });
+    expect(clone.args[clone.args.indexOf('--reference-if-able') + 1]).toBe(path.join(siblingDirectory, 'vendor', 'alpha'));
+  });
+
+  it('does not reference a sibling worktree that does not answer', async () => {
+    const { result, clone } = await referenceCloneFixture({ sibling: true, reachability: 'unreachable' });
+
+    expect(result).toMatchObject({ status: 'succeeded', submodules: [{ path: 'vendor/alpha', status: 'succeeded' }] });
+    expect(clone.args).not.toContain('--reference-if-able');
   });
 
   it('quarantines and removes an operation-created child after clone failure', async () => {

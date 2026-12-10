@@ -17,6 +17,9 @@ import { createLfsFileScanner, discoverLfs, resolveLfsPushConfig, LFS_CLIENT_MIS
 import { checkoutAuxiliaryOf, hydrationError, hydrationFailure, parseHydrationSubmodules, resolveHydrationSubmodule, withDerivedFromRemote } from './hydration-results.js';
 import { fingerprintRemoteUrl, redactRemoteUrl } from '../source-control/url-redaction.js';
 import { birthtimeHoldsStill } from './directory-birthtime.js';
+import { normalizeGitOutputPath } from './output-path.js';
+import { GIT_COMMON_DIR_ARGS } from './worktree-type.js';
+import { directoryReachability } from '../directory-reachability/index.js';
 import { spawnGit, type GitProcess, type StartGit } from '../git-process/index.js';
 import type { Stats } from 'node:fs';
 import type { BinaryLike } from 'node:crypto';
@@ -1327,6 +1330,54 @@ export function createNetworkOperations({
     const diagnostics: HydrationPart[] = [];
     let moduleCount = 0;
     const childPlan = (directory: string) => ({ ...hydrationPlan, directory, authorityDirectory: hydrationPlan.directory });
+    const commonDirectories = new Map<string, Promise<string | null>>();
+    const commonDirectoryOf = (directory: string) => {
+      let pending = commonDirectories.get(directory);
+      if (!pending) {
+        pending = localGit(directory, GIT_COMMON_DIR_ARGS, controls, deadline).then((output) => {
+          const lines = String(output).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+          const answer = lines[lines.length - 1];
+          if (!answer) return null;
+          return pathImpl.isAbsolute(answer) ? answer : pathImpl.resolve(directory, answer);
+        }, () => null);
+        commonDirectories.set(directory, pending);
+      }
+      return pending;
+    };
+    let superprojectRoots: Promise<string[]> | null = null;
+    const superprojectWorktrees = () => {
+      superprojectRoots ??= (async () => {
+        const common = await commonDirectoryOf(hydrationPlan.directory);
+        if (!common) return [];
+        const roots = pathImpl.basename(common) === '.git' ? [pathImpl.dirname(common)] : [];
+        const administration = pathImpl.join(common, 'worktrees');
+        const entries = await fsImpl.readdir(administration, { withFileTypes: true }).catch(() => []);
+        for (const entry of entries) {
+          const recordDirectory = pathImpl.join(administration, entry.name);
+          const backlink = await fsImpl.readFile(pathImpl.join(recordDirectory, 'gitdir'), 'utf8').catch(() => '');
+          const link = normalizeGitOutputPath(backlink.trim());
+          if (!link) continue;
+          const gitFile = pathImpl.isAbsolute(link) ? link : pathImpl.resolve(recordDirectory, link);
+          roots.push(gitFile.replace(/[\\/]\.git$/, ''));
+        }
+        return roots;
+      })();
+      return superprojectRoots;
+    };
+    const existingSubmoduleStore = async (directory: string, module: { name: string; path: string }, resultPath: string) => {
+      const common = await commonDirectoryOf(directory);
+      const nameParts = module.name.split(/[\\/]/);
+      if (common && !pathImpl.isAbsolute(module.name) && nameParts.every((part) => part && part !== '..' && part !== '.')) {
+        const shared = pathImpl.join(common, 'modules', module.name);
+        if (await fsImpl.lstat(pathImpl.join(shared, 'objects')).then(() => true, () => false)) return shared;
+      }
+      for (const root of await superprojectWorktrees()) {
+        if (await directoryReachability.check(root) === 'unreachable') continue;
+        const checkout = pathImpl.join(root, resultPath);
+        if (await fsImpl.lstat(pathImpl.join(checkout, '.git')).then(() => true, () => false)) return checkout;
+      }
+      return null;
+    };
     const visit = async (directory: string, parentEndpoint: string | undefined, parentRemoteName: string | undefined, prefix: string, depth: number, foundAfterPlanning = false): Promise<void> => {
       if (depth > SUBMODULE_DISCOVERY_LIMITS.maxRecursionDepth) {
         throw Object.assign(new Error('Submodule recursion exceeds its depth limit'), { code: 'SUBMODULE_DISCOVERY_LIMIT_EXCEEDED' });
@@ -1390,8 +1441,11 @@ export function createNetworkOperations({
                   childIdentity = directoryIdentity(await fsImpl.lstat(childDirectory), childBirthtimeHolds);
                 });
               }
+              const referenceStore = await existingSubmoduleStore(directory, module, resultPath);
               await auxiliaryTransfer(transfer, hydrationPlan, controls, [
-                'clone', '--no-checkout', '--no-tags', '--', endpoint.endpoint, childDirectory,
+                'clone', '--no-checkout', '--no-tags',
+                ...(referenceStore ? ['--reference-if-able', referenceStore] : []),
+                '--', endpoint.endpoint, childDirectory,
               ], { ...transfer.context, env: { ...transfer.context.env, GIT_LFS_SKIP_SMUDGE: '1' } }, deadline);
               if (childExists) {
                 const clonedGit = pathImpl.join(childDirectory, '.git');
