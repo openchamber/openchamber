@@ -56,6 +56,9 @@ import icon_signpost from "./signpost.svg";
 import icon_stack from "./stack.svg";
 import icon_target from "./target.svg";
 import icon_terminal_box from "./terminal-box.svg";
+import icon_delete_bin from "./delete-bin.svg";
+import icon_more_2 from "./more-2.svg";
+import icon_check from "./check.svg";
 
 export const icons = {
   "add": icon_add,
@@ -116,6 +119,9 @@ export const icons = {
   "stack": icon_stack,
   "target": icon_target,
   "terminal-box": icon_terminal_box,
+  "delete-bin": icon_delete_bin,
+  "more-2": icon_more_2,
+  "check": icon_check,
 };
 
 export type IconName = keyof typeof icons;

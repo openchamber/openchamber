@@ -11,6 +11,7 @@ export type InputProps = {
   size?: InputSize;
   disabled?: boolean;
   invalid?: boolean;
+  bare?: boolean;
   label?: string;
   autoFocus?: boolean;
   onChange?: (value: string) => void;
@@ -47,12 +48,12 @@ export function FieldEdges(props: { radius: number; invalid?: boolean }) {
 
 export function Input(props: InputProps) {
   const classes = () =>
-    [FIELD_SURFACE, "w-full min-w-0 flex-row items-center px-2.5", SIZE[props.size ?? "default"], props.disabled ? "opacity-50" : "", props.class]
+    [props.bare ? "" : FIELD_SURFACE, "w-full min-w-0 flex-row items-center px-2.5", SIZE[props.size ?? "default"], props.disabled ? "opacity-50" : "", props.class]
       .filter(Boolean)
       .join(" ");
   return (
     <View testID={props.testID} class={classes()}>
-      <FieldEdges radius={7} invalid={props.invalid} />
+      {props.bare ? null : <FieldEdges radius={7} invalid={props.invalid} />}
       <BaseInput
         value={props.value ?? ""}
         placeholder={props.placeholder}
