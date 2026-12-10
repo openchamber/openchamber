@@ -8,11 +8,13 @@ import { useI18n } from "@/lib/i18n";
 import { useComposerGitStatus } from "@/components/chat/composer/input/useComposerGitStatus";
 import { useIsVSCodeRuntime, useRuntimeAPIs } from "@/hooks/useRuntimeAPIs";
 import { useGitStore } from "@/stores/useGitStore";
+import { useThemeSystem } from "@/contexts/useThemeSystem";
 import { useZoneProjectNames } from "@/components/session/sidebar/sessions/useZoneProjectNames";
 import { useSession, useSessions, useSessionStatus } from "@/sync/sync-context";
 import { useHook } from "../../src/state/hooks/use-hook";
 import { bridgeI18n } from "../../src/state/i18n-bridge";
 import { bridgeRuntimeAPIs } from "../../src/state/runtime-apis-bridge";
+import { bridgeThemes } from "../../src/state/theme-bridge";
 import { bridgeSettings } from "../../src/state/settings-bridge";
 import { bridgeSync } from "../../src/state/sync-bridge";
 import { setLocale, t as nativeT } from "../../src/lib/i18n";
@@ -59,6 +61,11 @@ globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => 
   const url = String(input instanceof Request ? input.url : input);
   if (!url.includes("/api/")) return nativeFetch(input, init);
   requests.push(url.replace(/^https?:\/\/[^/]+/, ""));
+  if (url.includes("/api/session/s1/message")) {
+    const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
+    reads.set(JSON.stringify({ origin: new URL(url).origin, directory: decodeURIComponent(headers.get("x-opencode-directory") ?? "") }));
+    return new Response(JSON.stringify([]), { status: 200, headers: { "content-type": "application/json" } });
+  }
   ran("request");
   if (url.includes("/api/git/project")) {
     // SAFETY: packages/ui's project overview read posts a JSON body with the directories it asks about.
@@ -84,9 +91,11 @@ globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => 
 };
 
 const loads = signal<string[]>([]);
+const reads = signal("");
 
 bridgeI18n();
 bridgeRuntimeAPIs();
+const themeSystem = bridgeThemes();
 const runtime = bridgeSync({ sessions, live, directory, load: async (target) => void loads.update((list) => [...list, target]) });
 bridgeSettings(settingsRevision);
 
@@ -130,6 +139,11 @@ function Hosts() {
     ran("projects");
     return useZoneProjectNames();
   });
+  const theme = useHook(() => {
+    ran("theme");
+    const system = useThemeSystem();
+    return `${system.themeMode}:${system.currentTheme.metadata.id}`;
+  });
   const branch = useHook(() => {
     ran("git");
     useComposerGitStatus(DIRECTORY, useRuntimeAPIs().git);
@@ -141,6 +155,7 @@ function Hosts() {
   });
   return (
     <View>
+      <Show id="theme" read={theme} />
       <Show id="branch" read={branch} />
       <Show id="vscode" read={() => String(vscode())} />
       <Show id="title" read={title} />
@@ -166,6 +181,10 @@ mount(() => (
     <Button id="rename-s2" onPress={() => replace([row("s1", "First"), row("s2", "Renamed")])} />
     <Button id="add-s3" onPress={() => replace([row("s1", "First"), row("s2", "Second"), row("s3", "Third")])} />
     <Button id="live-busy-s1" onPress={() => live.set({ items: [{ id: "s1", title: "First", updated: 1_700_000_000_000, busy: true, parentId: null, projectId: "project-app", directory: DIRECTORY, created: 1_699_000_000_000, idle: null, viewed: null, archived: null, agent: "build", cost: 0 }], loaded: true })} />
+    <Button id="load-s1" onPress={() => void runtime.messageLoader.loadComplete({ directory: DIRECTORY, sessionID: "s1" }).catch((error: Error) => reads.set(`failed: ${error.message}`))} />
+    <Text testID="message-read">{() => reads()}</Text>
+    <Text testID="location-origin">{() => location.origin}</Text>
+    <Button id="theme-dark" onPress={() => themeSystem.setThemeMode("dark")} />
     <Button id="enrich-s2" onPress={() => runtime.childStores.getChild(DIRECTORY)?.setState((state) => ({ session: state.session.map((session) => (session.id === "s2" ? { ...session, tokens: { ...session.tokens, input: 42 } } : session)) }))} />
     <Button id="archive-s2" onPress={() => replace([row("s1", "First"), row("s2", "Second", false, 1_700_000_500_000)])} />
     <Button id="open-older" onPress={() => runtime.childStores.getChild(DIRECTORY)?.setState((state) => ({ session: [{ ...state.session[0], id: "s0", title: "Older" }, ...state.session] }))} />

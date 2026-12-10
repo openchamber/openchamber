@@ -1,0 +1,85 @@
+import { describe, expect, open, test } from "nsh/test";
+import type { App } from "nsh/test";
+
+import { RUNS_KEY } from "./seam-keys";
+
+type Record = { runs: { [name: string]: number }; log: string[] };
+
+const HOSTS = ["attention", "debounce", "device", "returns", "tablet"];
+
+const openApp = async (platform: "macos" | "ios" = "macos") => {
+  const app = await open("./seam-app.tsx", { platform, width: 1280, height: 800, clock: {} });
+  await app.clock?.runFor(300);
+  return app;
+};
+
+const read = (app: App): Record => JSON.parse(app.storage()[RUNS_KEY] ?? '{"runs":{},"log":[]}');
+
+const text = (app: App, id: string) => app.accessibility(`id:${id}`)?.name ?? null;
+
+async function changed(app: App, act: () => Promise<void>, settle = 300) {
+  const before = read(app).runs;
+  await act();
+  await app.clock?.runFor(settle);
+  const after = read(app).runs;
+  return HOSTS.filter((name) => (after[name] ?? 0) !== (before[name] ?? 0));
+}
+
+describe("packages/ui code on NSH's window seam", () => {
+  test("device info reads the real window size and pointer, and a resize reruns only the viewport readers", async () => {
+    const app = await openApp();
+    expect(text(app, "device")).toBe("desktop:1280:pointer");
+    expect(await changed(app, () => app.setViewport(700, 900))).toEqual(["device", "tablet"]);
+    expect(text(app, "device")).toBe("desktop:700:pointer");
+  });
+
+  test("a phone reads as a touch device with the Capacitor identity", async () => {
+    const app = await openApp("ios");
+    expect(text(app, "capacitor")).toBe("true");
+    expect(text(app, "device")).toMatch(/^mobile:\d+:touch$/);
+  });
+
+  test("timers called on window run, and the debounced value follows after its delay alone", async () => {
+    const app = await openApp();
+    expect(await changed(app, () => app.press("id:type"), 50)).toEqual(["debounce"]);
+    expect(text(app, "debounced")).toBe("a");
+    await app.clock?.runFor(250);
+    expect(text(app, "debounced")).toBe("ab");
+  });
+
+  test("going to the background and back reaches visibilitychange, blur and focus listeners, and nothing else reruns", async () => {
+    const app = await openApp();
+    expect(await changed(app, () => app.setLifecycle("background"))).toEqual(["attention"]);
+    expect(text(app, "attention")).toBe("away");
+    expect(await changed(app, () => app.setLifecycle("active"))).toEqual(["attention", "returns"]);
+    expect(text(app, "attention")).toBe("attended");
+    expect(text(app, "refreshes")).toBe("1");
+  });
+
+  test("coming back online reaches the online listeners", async () => {
+    const app = await openApp();
+    await app.setNetworkState({ kind: "none" });
+    await app.clock?.runFor(100);
+    expect(await changed(app, () => app.setNetworkState({ kind: "wifi" }))).toEqual(["returns"]);
+  });
+
+  test("navigation stays in the app for its own paths, opens other origins outside, and back pops", async () => {
+    const app = await openApp();
+    await app.press("id:navigate");
+    expect(read(app).log).toContain("popstate:/session/42");
+    await app.press("id:external");
+    expect(app.openedUrls()).toContain("https://example.com/docs");
+    await app.press("id:back");
+    expect(read(app).log).toContain("popstate:/");
+  });
+
+  test("Capacitor's App plugin hears the app state and the links that open the app", async () => {
+    const app = await openApp("ios");
+    await app.setLifecycle("background");
+    await app.setLifecycle("active");
+    await app.openWithUrl("openchamber://session/7");
+    await app.clock?.runFor(100);
+    const { log } = read(app);
+    for (const entry of ["state:false", "state:true", "url:openchamber://session/7"]) expect(log).toContain(entry);
+  });
+});

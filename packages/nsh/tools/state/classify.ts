@@ -9,6 +9,7 @@ if (!ledgerPath || !outPath) throw new Error("usage: bun tools/state/classify.ts
 const layer = process.argv.includes("--layer");
 const windowMapFlag = process.argv.indexOf("--window-map");
 const windowMapPath = windowMapFlag > 0 ? process.argv[windowMapFlag + 1] : undefined;
+const windowSeam = process.argv.includes("--window-seam");
 
 const REACTIVE_FUNCTION_HOOKS = new Set(["useMemo", "useCallback", "useDebugValue"]);
 const EXTERNAL_STORE_HOOKS = new Set(["useSyncExternalStore"]);
@@ -177,22 +178,55 @@ const APP_CONTEXTS = new Map<string, string | null>([
   ["SyncContext", "src/state/sync-bridge.ts"],
   ["SyncRuntimeContext", "src/state/sync-bridge.ts"],
   ["RuntimeAPIContext", "src/state/runtime-apis-bridge.ts"],
-  ["ThemeSystemContext", null],
+  ["ThemeSystemContext", "src/state/theme-bridge.ts"],
 ]);
-const LAYER_UNSUPPORTED = new Set(["lazy", "Suspense", "use", "createPortal", "flushSync", "useOptimistic", "useActionState"]);
+const LAYER_UNSUPPORTED = new Set(["lazy", "Suspense", "use", "createPortal", "useOptimistic", "useActionState"]);
 
 type Verdict = "covered" | "judgement" | "hand";
 
 type Judged = { verdict: Verdict; why: string };
 
 const windowMap = new Map<string, Judged>();
+
+const SEAM_MEMBERS = new Set([
+  "window", "document",
+  "window.addEventListener", "window.removeEventListener", "window.dispatchEvent",
+  "window.setTimeout", "window.clearTimeout", "window.setInterval", "window.clearInterval",
+  "window.requestAnimationFrame", "window.cancelAnimationFrame", "window.requestIdleCallback", "window.cancelIdleCallback",
+  "window.location", "window.history", "window.open", "window.focus", "window.close",
+  "window.localStorage", "window.sessionStorage", "window.navigator", "window.fetch", "window.isSecureContext",
+  "window.matchMedia", "window.visualViewport", "window.innerWidth", "window.innerHeight", "window.outerWidth", "window.outerHeight",
+  "window.devicePixelRatio", "window.screen", "window.Capacitor",
+  "document.addEventListener", "document.removeEventListener", "document.dispatchEvent",
+  "document.visibilityState", "document.hidden", "document.hasFocus", "document.documentElement", "document.title",
+  "document.activeElement", "document.querySelector", "document.querySelectorAll", "document.getElementById", "document.getSelection",
+]);
+const SEAM_EVENTS = new Set([
+  "resize", "orientationchange", "focus", "blur", "pagehide", "pageshow", "visibilitychange", "freeze", "resume",
+  "online", "offline", "popstate", "hashchange",
+  "storage", "message", "appinstalled", "beforeinstallprompt", "securitypolicyviolation",
+]);
+const DOM_MEMBERS = /^document\.(createElement|createElementNS|createTextNode|createRange|createTreeWalker|body|head|fonts|elementFromPoint|execCommand)|^window\.getComputedStyle/;
+const SHELL_GLOBAL = /^window\.__(OPENCHAMBER|VSCODE|zustand|openchamber)/;
+
+function seamVerdict(members: string[], events: string[], fallback: Judged): Judged {
+  const dom = members.filter((member) => DOM_MEMBERS.test(member));
+  if (dom.length > 0) return { verdict: "hand", why: `window seam: DOM-bound (${dom.join(" ")})` };
+  const missing = members.filter((member) => !SEAM_MEMBERS.has(member) && !SHELL_GLOBAL.test(member));
+  const unheard = events.filter((event) => !SEAM_EVENTS.has(event) && !/^(openchamber:|oc:)|^[A-Z_]+$/.test(event));
+  if (missing.length === 0 && unheard.length === 0) return { verdict: "covered", why: "window seam answers its reads and events" };
+  if (fallback.verdict === "hand") return fallback;
+  return { verdict: "judgement", why: `window seam does not answer: ${[...missing, ...unheard.map((event) => `event ${event}`)].join(" ")}` };
+}
 if (windowMapPath) {
   const [mapHeader, ...mapRows] = readFileSync(windowMapPath, "utf8").trim().split("\n").map((line) => line.split("\t"));
   const at = (name: string) => mapHeader.indexOf(name);
   for (const row of mapRows) {
     const layerVerdict = row[at("layer_verdict")];
     const verdict: Verdict = layerVerdict.startsWith("judgement") ? "judgement" : layerVerdict === "hand" ? "hand" : "covered";
-    windowMap.set(row[at("source_path")], { verdict, why: `window/document: ${row[at("class")]}` });
+    const mapped: Judged = { verdict, why: `window/document: ${row[at("class")]}` };
+    const list = (name: string) => (row[at(name)] ?? "").split(",").filter(Boolean);
+    windowMap.set(row[at("source_path")], windowSeam ? seamVerdict([...list("unguarded_members"), ...list("guarded_members")], list("events"), mapped) : mapped);
   }
 }
 

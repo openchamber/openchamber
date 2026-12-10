@@ -87,6 +87,7 @@ const hostProofImports = new Map<string, readonly string[]>([
   ["tests/gates/stores-useSnippetsStore.test.tsx", ["@/stores/useSnippetsStore.test"]],
   ["tests/gates/sync-use-sync.test.tsx", ["@/sync/use-sync.test"]],
   ["tests/gates/bridges-app.tsx", [
+    "@/contexts/useThemeSystem",
     "@/components/chat/composer/input/useComposerGitStatus",
     "@/hooks/useRuntimeAPIs",
     "@/stores/useGitStore",
@@ -94,6 +95,31 @@ const hostProofImports = new Map<string, readonly string[]>([
     "@/hooks/useAgentStatusLabel",
     "@/lib/i18n",
     "@/sync/sync-context",
+  ]],
+  ["tests/window/own/apps-deepLinkNavigation-share.test.tsx", ["@/apps/deepLinkNavigation.share.test"]],
+  ["tests/window/own/apps-deepLinkNavigation.test.tsx", ["@/apps/deepLinkNavigation.test"]],
+  ["tests/window/own/apps-mobileConnections.test.tsx", ["@/apps/mobileConnections.test"]],
+  ["tests/window/own/components-layout-openGuestFrameSurface.test.tsx", ["@/components/layout/openGuestFrameSurface.test"]],
+  ["tests/window/own/components-session-sidebar-list-goneFolderArchive.test.tsx", ["@/components/session/sidebar/list/goneFolderArchive.test"]],
+  ["tests/window/own/components-session-sidebar-list-useSessionPrefetch.test.tsx", ["@/components/session/sidebar/list/useSessionPrefetch.test"]],
+  ["tests/window/own/components-views-git-useGitOperationRecovery.test.tsx", ["@/components/views/git/useGitOperationRecovery.test"]],
+  ["tests/window/own/hooks-useComposerAddress.test.tsx", ["@/hooks/useComposerAddress.test"]],
+  ["tests/window/own/hooks-usePullRequestComparison.test.tsx", ["@/hooks/usePullRequestComparison.test"]],
+  ["tests/window/own/hooks-useServerTTS.test.tsx", ["@/hooks/useServerTTS.test"]],
+  ["tests/window/own/lib-locations-folderPresence.test.tsx", ["@/lib/locations/folderPresence.test"]],
+  ["tests/window/own/lib-trackedItems-interest.test.tsx", ["@/lib/trackedItems/interest.test"]],
+  ["tests/window/own/stores-useQuotaStore-extensionProviders.test.tsx", ["@/stores/useQuotaStore.extensionProviders.test"]],
+  ["tests/window/own/stores-useQuotaStore-machines.test.tsx", ["@/stores/useQuotaStore.machines.test"]],
+  ["tests/window/own/stores-useQuotaStore-refresh.test.tsx", ["@/stores/useQuotaStore.refresh.test"]],
+  ["tests/window/own/stores-useQuotaStore-same-origin.test.tsx", ["@/stores/useQuotaStore.same-origin.test"]],
+  ["tests/window/own/lib-desktop.test.tsx", ["@/lib/desktop.test"]],
+  ["tests/window/own/lib-locations-location.test.tsx", ["@/lib/locations/location.test"]],
+  ["tests/window/seam-app.tsx", [
+    "@/hooks/useDebouncedValue",
+    "@/hooks/worktreeTopologyRevalidation",
+    "@/lib/device",
+    "@/lib/platform",
+    "@/lib/surfaceAttention",
   ]],
   ["tests/hooks/pilot/branch-diff-scope.test.tsx", ["@/components/views/branchDiffScope.test"]],
   ["tests/hooks/pilot/use-existing-repository-summary.test.tsx", ["@/components/session/useExistingRepositorySummary.test"]],
@@ -201,7 +227,10 @@ export function checkImports({ packageDir, uiSource, registry, allowances, hostA
   };
 
   const shipped = (where: string) => where === "App.tsx" || where.startsWith("src/");
-  const problems: string[] = [];
+  const isLoadGraphProof = (where: string, specifier: string): boolean =>
+  where === "tests/window/load-graph.modules.ts" && specifier.startsWith("@/");
+
+const problems: string[] = [];
   const fileAllowances = allowances.flatMap((allowance) => ("from" in allowance ? [allowance] : []));
   const storeAllowances = allowances.flatMap((allowance) => ("via" in allowance ? [allowance] : []));
   const barriers = new Set(storeAllowances.flatMap(({ via }) => {
@@ -237,7 +266,7 @@ export function checkImports({ packageDir, uiSource, registry, allowances, hostA
       const key = keyOf(module);
       if (specifier.startsWith(".")) problems.push(`${where}: import packages/ui as "@/${key.replace(/\.tsx?$/, "")}", not by a relative path`);
       if (!typeOnly && !(key in registry.modules) && !(key in registry.known)
-        && !hostProofImports.get(where)?.includes(specifier) && !isGeneratedHostTest(where, specifier, key, text)) {
+        && !hostProofImports.get(where)?.includes(specifier) && !isGeneratedHostTest(where, specifier, key, text) && !isLoadGraphProof(where, specifier)) {
         problems.push(`${where}: ${key} is not in shared-modules.json; prove it with tools/shared-ts/sweep.ts first (tools/shared-ts/README.md)`);
       }
       if (!typeOnly && !roots.includes(module)) roots.push(module);
