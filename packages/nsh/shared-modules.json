@@ -4,19 +4,19 @@
     "lib/i18n/messages/en.ts": "The English catalog as data, for the update dialog fixture's release notes"
   },
   "hot": {
-    "components/chat/lib/streamTextCommit.ts": "decides how much of a streaming reply to commit, on every delta; in NSH the transcript store in Rust owns streamed text (DATA.md)",
-    "components/chat/message/parts/assistantTextVisibility.ts": "runs on every render of a streaming text part",
-    "components/chat/message/parts/reasoningPresentation.ts": "runs on every render of a streaming reasoning part, through markdownText",
-    "lib/markdownText.ts": "turns a streaming reasoning part into its plain preview on every delta",
-    "components/chat/markdown/highlightResultCache.ts": "keyed by every highlighted code block, also while it streams",
-    "components/chat/lib/scroll/timelineScrollAnchoring.ts": "runs per scroll frame; NSH's list scrolls natively",
-    "components/chat/engine/transcriptWindow.ts": "recomputes the virtual window per scroll frame; NSH's list virtualizes natively",
-    "sync/sanitize.ts": "the sync layer's per-event path; in NSH sync runs in Rust (DATA.md)",
-    "sync/session-event-freshness.ts": "the sync layer's per-event path; in NSH sync runs in Rust (DATA.md)",
-    "sync/eviction.ts": "the sync layer's per-event path; in NSH sync runs in Rust (DATA.md)",
-    "sync/message-ordering.ts": "orders messages on every sync event; in NSH sync runs in Rust (DATA.md)",
-    "sync/optimistic.ts": "the sync layer's per-event path; in NSH sync runs in Rust (DATA.md)",
-    "sync/session-cache.ts": "the sync layer's per-event path; in NSH sync runs in Rust (DATA.md)"
+    "components/chat/lib/streamTextCommit.ts": "decides how much of a streaming reply to show, on every delta; in NSH ext/openchamber-native/src/transcript/stream_commit.rs ports it, checked against cases recorded from this module (tools/stream-commit), and PartText applies it in Rust",
+    "components/chat/message/parts/assistantTextVisibility.ts": "runs on every render of a streaming text part; in NSH PartText reads the part's live flag and text from the Rust store and applies stream_commit.rs, with no JS per delta",
+    "components/chat/message/parts/reasoningPresentation.ts": "runs on every render of a streaming reasoning part, through markdownText; in NSH PartText shows the reasoning in a Rust TextView and the collapsed row's preview comes from the Rust store (store.rs preview, a whitespace-collapsed first 160 characters, not markdownToPlainText's summary)",
+    "lib/markdownText.ts": "turns a streaming reasoning part into its plain preview on every delta; in NSH the preview is made in Rust (store.rs preview) once per structural change, never per delta",
+    "components/chat/markdown/highlightResultCache.ts": "keyed by every highlighted code block, also while it streams; in NSH TextView highlights code blocks in Rust (nsh-base syntect, incremental while a block grows)",
+    "components/chat/lib/scroll/timelineScrollAnchoring.ts": "runs per scroll frame; NSH's List anchors and pins sticky headers natively",
+    "components/chat/engine/transcriptWindow.ts": "recomputes the virtual window per scroll frame; NSH's List virtualizes and recycles cells natively",
+    "sync/sanitize.ts": "the sync layer's per-event path; in NSH opencode-kit and ext/openchamber-native/src/sync apply events in Rust (DATA.md)",
+    "sync/session-event-freshness.ts": "the sync layer's per-event path; in NSH opencode-kit and ext/openchamber-native/src/sync apply events in Rust (DATA.md)",
+    "sync/eviction.ts": "the sync layer's per-event path; in NSH opencode-kit and ext/openchamber-native/src/sync apply events in Rust (DATA.md)",
+    "sync/message-ordering.ts": "orders messages on every sync event; in NSH opencode-kit's Transcript orders them in Rust (DATA.md)",
+    "sync/optimistic.ts": "the sync layer's per-event path; in NSH opencode-kit and ext/openchamber-native/src/sync apply events in Rust (DATA.md)",
+    "sync/session-cache.ts": "the sync layer's per-event path; in NSH opencode-kit and ext/openchamber-native/src/sync apply events in Rust (DATA.md)"
   },
   "modules": {
     "apps/appBootReady.ts": {
