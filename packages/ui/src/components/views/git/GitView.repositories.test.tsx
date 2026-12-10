@@ -1073,13 +1073,18 @@ type Stash = { hash: string; message: string };
 // Each stash and retry names its stash with an id of its own; the assertions compare the rest.
 const messagesOf = (list: Stash[]) => list.map((entry) => entry.message.replace(/ \[[0-9a-f]{8}\]$/, ''));
 
+const POP_APPLIED = 'The changes are applied, but dropping the stash failed: The stash list changed while this stash was being dropped, so it is still listed. Remove it with Drop if it is still listed';
+
 // Update branch on `feature` with README.md changed, through the stash dialog.
 // `stashes` is the list every worktree shares, newest first; `push` adds to it
 // and returns whether it stashed anything.
-const updateBranchWithStash = async (root: string, stashes: Stash[], push: (message: string) => boolean, { listFailsBeforePush = false, listFailsAfterPush = false, pushFails = false, retryFails = false, retryConflicts = false, popFails = false } = {}) => {
+const updateBranchWithStash = async (root: string, stashes: Stash[], push: (message: string) => boolean, { listFailsBeforePush = false, listFailsAfterPush = false, pushFails = false, retryFails = false, retryConflicts = false, popFails = false, popApplies = false } = {}) => {
   const popped: string[] = [];
   let merges = 0;
   let pushed = false;
+  let revisionAtPop = -1;
+  const { useGitStore } = await import('@/stores/useGitStore');
+  const indexRevision = () => useGitStore.getState().directories.get(root)?.indexRevision ?? 0;
   const remote = remoteRoutes(root);
   const toasts = await recordToasts();
   const view = await mountGitView({
@@ -1111,7 +1116,9 @@ const updateBranchWithStash = async (root: string, stashes: Stash[], push: (mess
         return Response.json({ success: true, conflict: false });
       }
       if (url.pathname === '/api/git/stash/pop') {
+        revisionAtPop = indexRevision();
         if (popFails) return Response.json({ error: 'error: could not restore untracked files from stash' }, { status: 500 });
+        if (popApplies) return Response.json({ error: POP_APPLIED, applied: true }, { status: 500 });
         // git resolves a position when the command runs, and a hash to its own entry.
         const index = stashes.findIndex((entry, position) => body.ref === entry.hash || body.ref === `stash@{${position}}`);
         if (index < 0) return Response.json({ error: 'This stash is no longer in the list' }, { status: 500 });
@@ -1132,7 +1139,7 @@ const updateBranchWithStash = async (root: string, stashes: Stash[], push: (mess
   await view.click(pressIn('Uncommitted Changes', 'Merge'));
   // The dialog closes when the retry ends, and stays with its Merge button back when the retry fails.
   await view.until(() => !document.querySelector('[aria-label="Restore stashed changes after operation"]') || Boolean(pressIn('Uncommitted Changes', 'Merge')));
-  return { popped, merges, toasts };
+  return { popped, merges, toasts, revisionAtPop, indexRevision };
 };
 
 test('stash and retry restores the stash it made, though another worktree stashed right after it', async () => {
@@ -1256,7 +1263,23 @@ test('stash and retry says to restore the stash by hand when the merge fails and
   expect(merges).toBe(2);
   expect(popped).toEqual([]);
   expect(messagesOf(stashes)).toEqual(['On feature: Auto-stash before merge with main']);
-  expect(toasts).toEqual(['info: Restore the stash manually', 'error: fatal: refusing to merge unrelated histories']);
+  expect(toasts).toEqual(['error: error: could not restore untracked files from stash', 'info: Restore the stash manually', 'error: fatal: refusing to merge unrelated histories']);
+}, 120_000);
+
+// The pop applied the changes and could not drop the stash, so restoring it by hand would apply them twice.
+for (const retryFails of [false, true]) test(`stash and retry keeps the changes the pop applied and points to Drop when the pop could not drop its stash (merge fails: ${retryFails})`, async () => {
+  const root = `/project-stash-pop-applied-${retryFails}`;
+  const stashes: Stash[] = [];
+  const { popped, toasts, revisionAtPop, indexRevision } = await updateBranchWithStash(root, stashes, (message) => {
+    stashes.unshift({ hash: 'a'.repeat(40), message: `On feature: ${message}` });
+    return true;
+  }, { retryFails, popApplies: true });
+
+  expect(popped).toEqual([]);
+  expect(toasts).toEqual(retryFails
+    ? [`error: ${POP_APPLIED}`, 'error: fatal: refusing to merge unrelated histories']
+    : ['success: Merged main into feature', `error: ${POP_APPLIED}`]);
+  expect(indexRevision()).toBe(revisionAtPop + 1);
 }, 120_000);
 
 test('stash and retry says to restore the stash by hand when the reply to its push is lost after the stash was made', async () => {

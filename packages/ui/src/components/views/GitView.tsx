@@ -2,6 +2,7 @@ import React from 'react';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useConfigStore } from '@/stores/useConfigStore';
 import type { GitIdentityProfile } from '@/lib/api/types';
+import { GitStashAppliedError } from '@/lib/api/gitStashAppliedError';
 import { rankByQuery } from '@/lib/search/fuzzySearch';
 import { useGitIdentitiesStore } from '@/stores/useGitIdentitiesStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -1578,6 +1579,21 @@ const GitViewBody: React.FC<GitViewProps> = ({
       }
 
       let operationSucceeded = false;
+      const restoreStash = async (hash: string) => {
+        try {
+          await git.popGitStash(directory, { ref: hash });
+        } catch (popErr) {
+          if (popErr instanceof GitStashAppliedError) {
+            bumpIndexRevision(directory);
+            stash.pending = false;
+          }
+          toast.error(popErr instanceof Error ? popErr.message : t('gitView.toast.restoreStashFailed'));
+          return false;
+        }
+        bumpIndexRevision(directory);
+        stash.pending = false;
+        return true;
+      };
 
       try {
         if (operation === 'merge') {
@@ -1602,30 +1618,14 @@ const GitViewBody: React.FC<GitViewProps> = ({
           }
         }
 
-        if (restoreAfter && operationSucceeded && stash.pending && stash.hash) {
-          try {
-            await git.popGitStash(directory, { ref: stash.hash });
-            bumpIndexRevision(directory);
-            stash.pending = false;
-            toast.success(t('gitView.toast.stashedRestored'));
-          } catch (popErr) {
-            const popMessage = popErr instanceof Error ? popErr.message : t('gitView.toast.restoreStashFailed');
-            toast.error(popMessage);
-          }
+        if (restoreAfter && operationSucceeded && stash.pending && stash.hash && await restoreStash(stash.hash)) {
+          toast.success(t('gitView.toast.stashedRestored'));
         }
 
         await Promise.all([fetchStatus(directory, git), fetchBranches(directory, git)]);
         await fetchLog(directory, git, logMaxCountLocal);
       } catch (err) {
-        if (restoreAfter && stash.pending && stash.hash) {
-          try {
-            await git.popGitStash(directory, { ref: stash.hash });
-            bumpIndexRevision(directory);
-            stash.pending = false;
-          } catch {
-            // Ignore stash pop errors in this case
-          }
-        }
+        if (restoreAfter && stash.pending && stash.hash) await restoreStash(stash.hash);
         throw err;
       } finally {
         if (restoreAfter && stash.pending) toast.info(t('gitView.toast.restoreStashManually'));
