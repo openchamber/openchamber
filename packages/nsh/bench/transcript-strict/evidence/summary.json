@@ -1,0 +1,321 @@
+{
+  "series": "/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-transcript-gate/strict-preflight/series-1796899263161",
+  "valid": [
+    {
+      "kind": "NSH",
+      "pair": 1,
+      "loads": [
+        4.34,
+        4.94140625,
+        3.88
+      ],
+      "freeGiB": 74.0,
+      "distance": 41400,
+      "scroll": 4.97,
+      "stream": 5.91,
+      "scrollTotal": 4.97,
+      "streamTotal": 5.91,
+      "memory": [
+        137.0,
+        304.0,
+        120.0
+      ]
+    },
+    {
+      "kind": "Electron",
+      "pair": 1,
+      "loads": [
+        3.88,
+        3.97021484375,
+        3.1
+      ],
+      "freeGiB": 74.0,
+      "distance": 41442,
+      "scroll": 16.05,
+      "stream": 12.85,
+      "scrollTotal": 23.6,
+      "streamTotal": 18.8,
+      "memory": [
+        572.0,
+        602.0,
+        634.0
+      ]
+    },
+    {
+      "kind": "Electron",
+      "pair": 2,
+      "loads": [
+        3.25,
+        3.5166015625,
+        3.05
+      ],
+      "freeGiB": 74.0,
+      "distance": 41447,
+      "scroll": 15.49,
+      "stream": 13.26,
+      "scrollTotal": 22.52,
+      "streamTotal": 19.24,
+      "memory": [
+        584.0,
+        635.0,
+        649.0
+      ]
+    },
+    {
+      "kind": "NSH",
+      "pair": 2,
+      "loads": [
+        3.05,
+        3.05078125,
+        2.58
+      ],
+      "freeGiB": 74.0,
+      "distance": 41439,
+      "scroll": 5.41,
+      "stream": 5.96,
+      "scrollTotal": 5.41,
+      "streamTotal": 5.96,
+      "memory": [
+        137.0,
+        305.0,
+        121.0
+      ]
+    },
+    {
+      "kind": "NSH",
+      "pair": 3,
+      "loads": [
+        2.58,
+        2.6123046875,
+        2.37
+      ],
+      "freeGiB": 74.0,
+      "distance": 41436,
+      "scroll": 5.63,
+      "stream": 5.96,
+      "scrollTotal": 5.63,
+      "streamTotal": 5.96,
+      "memory": [
+        136.0,
+        304.0,
+        122.0
+      ]
+    },
+    {
+      "kind": "Electron",
+      "pair": 3,
+      "loads": [
+        2.37,
+        4.9033203125,
+        4.55
+      ],
+      "freeGiB": 74.0,
+      "distance": 41440,
+      "scroll": 15.61,
+      "stream": 12.78,
+      "scrollTotal": 22.55,
+      "streamTotal": 18.56,
+      "memory": [
+        564.0,
+        628.0,
+        625.0
+      ]
+    },
+    {
+      "kind": "NSH",
+      "pair": 5,
+      "loads": [
+        5.58,
+        7.51513671875,
+        5.95
+      ],
+      "freeGiB": 73.9,
+      "distance": 41442,
+      "scroll": 5.53,
+      "stream": 5.73,
+      "scrollTotal": 5.53,
+      "streamTotal": 5.73,
+      "memory": [
+        137.0,
+        305.0,
+        121.0
+      ]
+    },
+    {
+      "kind": "Electron",
+      "pair": 5,
+      "loads": [
+        5.95,
+        6.11328125,
+        5.87
+      ],
+      "freeGiB": 73.9,
+      "distance": 41436,
+      "scroll": 15.73,
+      "stream": 12.82,
+      "scrollTotal": 22.76,
+      "streamTotal": 18.8,
+      "memory": [
+        566.0,
+        629.0,
+        637.0
+      ]
+    },
+    {
+      "kind": "Electron",
+      "pair": 6,
+      "loads": [
+        5.87,
+        5.873046875,
+        4.08
+      ],
+      "freeGiB": 73.9,
+      "distance": 41444,
+      "scroll": 15.61,
+      "stream": 13.09,
+      "scrollTotal": 22.74,
+      "streamTotal": 19.01,
+      "memory": [
+        600.0,
+        630.0,
+        650.0
+      ]
+    },
+    {
+      "kind": "NSH",
+      "pair": 6,
+      "loads": [
+        4.08,
+        4.541015625,
+        4.28
+      ],
+      "freeGiB": 73.9,
+      "distance": 41442,
+      "scroll": 5.48,
+      "stream": 5.97,
+      "scrollTotal": 5.48,
+      "streamTotal": 5.97,
+      "memory": [
+        137.0,
+        305.0,
+        121.0
+      ]
+    }
+  ],
+  "rejected": [
+    {
+      "kind": "Electron",
+      "pair": 4,
+      "loads": [
+        4.55,
+        7.30419921875,
+        6.01
+      ],
+      "freeGiB": 74.0,
+      "reason": "foreground 1060, need 47551"
+    },
+    {
+      "kind": "NSH",
+      "pair": 4,
+      "loads": [
+        6.01,
+        6.01,
+        5.58
+      ],
+      "freeGiB": 74.0,
+      "reason": "paired Electron sample rejected: foreground 1060, need 47551"
+    }
+  ],
+  "summary": {
+    "NSH": {
+      "n": 5,
+      "scroll": [
+        5.48,
+        4.97,
+        5.63
+      ],
+      "stream": [
+        5.96,
+        5.73,
+        5.97
+      ],
+      "scrollTotal": [
+        5.48,
+        4.97,
+        5.63
+      ],
+      "streamTotal": [
+        5.96,
+        5.73,
+        5.97
+      ],
+      "distance": [
+        41439,
+        41400,
+        41442
+      ],
+      "memory": [
+        [
+          137.0,
+          136.0,
+          137.0
+        ],
+        [
+          305.0,
+          304.0,
+          305.0
+        ],
+        [
+          121.0,
+          120.0,
+          122.0
+        ]
+      ]
+    },
+    "Electron": {
+      "n": 5,
+      "scroll": [
+        15.61,
+        15.49,
+        16.05
+      ],
+      "stream": [
+        12.85,
+        12.78,
+        13.26
+      ],
+      "scrollTotal": [
+        22.74,
+        22.52,
+        23.6
+      ],
+      "streamTotal": [
+        18.8,
+        18.56,
+        19.24
+      ],
+      "distance": [
+        41442,
+        41436,
+        41447
+      ],
+      "memory": [
+        [
+          572.0,
+          564.0,
+          600.0
+        ],
+        [
+          629.0,
+          602.0,
+          635.0
+        ],
+        [
+          637.0,
+          625.0,
+          650.0
+        ]
+      ]
+    }
+  }
+}

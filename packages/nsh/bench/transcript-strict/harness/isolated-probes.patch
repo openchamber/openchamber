@@ -1,0 +1,173 @@
+diff --git a/packages/nsh/ext/openchamber-native/src/perf.rs b/packages/nsh/ext/openchamber-native/src/perf.rs
+index 206674cad3..275ec73f4f 100644
+--- a/packages/nsh/ext/openchamber-native/src/perf.rs
++++ b/packages/nsh/ext/openchamber-native/src/perf.rs
+@@ -8,6 +8,28 @@ use std::{
+
+ use nsh_core::prelude::*;
+
++#[cfg(target_os = "macos")]
++async fn readiness() {
++    use nsh_platform_macos::{objc2::MainThreadMarker, objc2_app_kit::{NSApplication, NSWindowOcclusionState}};
++
++    let _ = run_on_main_thread(|| {
++        let Some(main) = MainThreadMarker::new() else { return };
++        let app = NSApplication::sharedApplication(main);
++        let key = app.keyWindow();
++        let window = key.clone().or_else(|| app.windows().firstObject());
++        let state = serde_json::json!({
++            "active": app.isActive(),
++            "hasWindow": window.is_some(),
++            "keyWindow": key.is_some(),
++            "contentSize": window.as_ref().and_then(|window| window.contentView()).map(|view| [view.frame().size.width, view.frame().size.height]),
++            "visible": window.as_ref().is_some_and(|window| window.isVisible()),
++            "occlusionVisible": window.as_ref().is_some_and(|window| window.occlusionState().contains(NSWindowOcclusionState::Visible)),
++            "miniaturized": window.as_ref().is_some_and(|window| window.isMiniaturized()),
++        });
++        Perf::log(format!("readiness {state}"));
++    }).await;
++}
++
+ /// What a perf run asks the app to do.
+ #[derive(Debug, Clone, Default, PartialEq, JsObject)]
+ pub struct PerfFlags {
+@@ -40,6 +62,10 @@ impl Perf {
+         }
+     }
+
++    pub fn benchmark_enabled() -> bool {
++        std::env::var_os("OPENCHAMBER_NSH_COMMAND").is_some()
++    }
++
+     /// Calls `listener` with each command the perf driver writes to the
+     /// file `$OPENCHAMBER_NSH_COMMAND` (`send`, `park-tall`, `park-end`, ...),
+     /// looking twice a second; the file is removed once read. Without the
+@@ -59,6 +85,11 @@ impl Perf {
+                     timer(Duration::from_millis(500)).await;
+                     if let Ok(command) = std::fs::read_to_string(&path) {
+                         let _ = std::fs::remove_file(&path);
++                        #[cfg(target_os = "macos")]
++                        if command.trim() == "readiness" {
++                            readiness().await;
++                            continue;
++                        }
+                         listener.post(command.trim().to_owned());
+                     }
+                 }
+diff --git a/packages/nsh/src/chat/Transcript.tsx b/packages/nsh/src/chat/Transcript.tsx
+index 01efe0a6d8..07f48e2d80 100644
+--- a/packages/nsh/src/chat/Transcript.tsx
++++ b/packages/nsh/src/chat/Transcript.tsx
+@@ -1,7 +1,8 @@
+ import { effect, List, untracked, View } from "nsh";
+ import type { ListRef, ScrollEvent } from "nsh";
+-import { Perf } from "openchamber-native";
++import { Data, Perf, Transcript as NativeTranscript } from "openchamber-native";
+
++import { transcript as liveTranscript } from "../sources/desktop-data";
+ import type { TranscriptStore } from "../stores/transcript";
+ import type { Row } from "./rows";
+ import { FoldRow, FooterRow, GroupRow, ReasoningRow, TextRow, ToolRow, UserRow } from "./TranscriptRows";
+@@ -37,13 +38,52 @@ export function Transcript(props: { store: TranscriptStore; topInset?: number; t
+   let travelled = 0;
+   let last: number | null = null;
+   let logged = 0;
+-  const onScroll = flags.scrollLog
++  const benchmark = Perf.benchmarkEnabled();
++  let drive: ReturnType<typeof setInterval> | undefined;
++  if (benchmark) {
++    Perf.watchCommands((command) => {
++      if (command.startsWith("open ")) Data.openSession(command.slice(5));
++      if (command === "send") {
++        void store.send(liveTranscript().session, "Explain the next part in depth.").catch((error: Error) => Perf.log(`send-error ${error.message}`));
++      }
++      if (command === "tail") {
++        const messages = NativeTranscript.messages();
++        const tail = messages.slice(-26).map((message) => ({ id: message.id, role: message.role, textCharacters: message.parts.filter((part) => part.kind === "text").reduce((sum, part) => sum + part.chars, 0) }));
++        Perf.log(`tail ${JSON.stringify({ count: messages.length, tail })}`);
++      }
++      if (command === "park") list?.scrollToEnd({ animated: false });
++      if (command === "state") {
++        const state = liveTranscript();
++        Perf.log(`state ${JSON.stringify({ loaded: state.loaded, nativeRows: state.rows.length, viewRows: store.rows().length, turns: store.turnIds().length, busy: store.busy(), offset: last })}`);
++      }
++      if (command === "scroll" && list && last !== null && last > 12000 && !drive) {
++        const origin = last;
++        const started = Date.now();
++        travelled = 0;
++        let ticks = 0;
++        Perf.log("scroll-start");
++        drive = setInterval(() => {
++          const elapsed = Date.now() - started;
++          if (elapsed >= 15000) {
++            if (drive !== undefined) clearInterval(drive);
++            drive = undefined;
++            Perf.log(`scroll-end ${travelled} ${ticks} ${elapsed}`);
++            return;
++          }
++          const phase = (2.77 * elapsed) % 24000;
++          list?.scrollToOffset({ offset: origin - Math.min(phase, 24000 - phase), animated: false });
++          ticks++;
++        }, 16);
++      }
++    });
++  }
++  const onScroll = flags.scrollLog || benchmark
+     ? (event: ScrollEvent) => {
+         const y = event.offset.y;
+         if (last !== null) travelled += Math.abs(y - last);
+         last = y;
+         const now = Date.now();
+-        if (now - logged >= 250) {
++        if (flags.scrollLog && now - logged >= 250) {
+           logged = now;
+           Perf.log(`scroll ${Math.round(travelled)} ${Math.round(y)}`);
+         }
+@@ -59,7 +99,7 @@ export function Transcript(props: { store: TranscriptStore; topInset?: number; t
+       estimatedItemSize={96}
+       initialScrollAtEnd
+       onScroll={onScroll}
+-      scrollEventThrottle={flags.scrollLog ? 100 : undefined}
++      scrollEventThrottle={benchmark ? 16 : flags.scrollLog ? 100 : undefined}
+       testID="transcript"
+       class="flex-1"
+       contentStyle={{ paddingTop: props.topInset ?? 48, paddingBottom: props.tailReserve ?? TAIL_RESERVE }}
+diff --git a/packages/ui/src/lib/debug.ts b/packages/ui/src/lib/debug.ts
+index a70830ee3c..5dcf7b36a8 100644
+--- a/packages/ui/src/lib/debug.ts
++++ b/packages/ui/src/lib/debug.ts
+@@ -18,6 +18,7 @@ import { buildOpenCodeStatusReport } from '@/lib/openCodeStatus';
+ import { getAttachedSessionDirectory } from '@/sync/session-worktree-contract';
+ import { useStreamingStore } from '@/sync/streaming';
+ import { runtimeFetch } from '@/lib/runtime-fetch';
++import { getImperativeSessionMessageLoader } from '@/sync/session-message-loader';
+ import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
+
+ interface DebugMessageInfo {
+@@ -170,6 +171,26 @@ export const debugUtils = {
+     }));
+   },
+
++  async benchmarkFullHistory(sessionID: string, directory: string) {
++    const loader = getImperativeSessionMessageLoader();
++    if (!loader) throw new Error('Session loader is unavailable');
++    const target = { sessionID, directory };
++    const release = loader.retainSessionHistory(target, 'browsing');
++    try {
++      await loader.loadComplete(target);
++    } catch (error) {
++      release();
++      throw error;
++    }
++  },
++
++  benchmarkTail(sessionID: string, directory: string, afterMessageID: string) {
++    const messages = getSyncMessages(sessionID, directory);
++    const index = messages.findIndex(({ id }) => id === afterMessageID);
++    const text = index >= 0 ? messages.slice(index + 1).flatMap(({ id }) => getSyncParts(id, directory)) : [];
++    return { count: messages.length, text: text.filter((part) => part.type === 'text').map((part) => part.text ?? '') };
++  },
++
+   getCachedMessageCount(sessionId: string, directory?: string) {
+     const state = getDirectoryState(directory);
+     return state?.message[sessionId]?.length ?? -1;

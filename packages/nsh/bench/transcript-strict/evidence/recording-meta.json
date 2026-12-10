@@ -1,0 +1,19 @@
+{
+  "recordedAt": "2026-12-10T10:18:00.241Z",
+  "opencode": "opencode v2.4.5",
+  "turns": 100,
+  "seedModels": [
+    "agent-20tools-20000cps",
+    "stream-20000cps",
+    "code-20000cps",
+    "unicode-20000cps"
+  ],
+  "scriptedTurns": 2,
+  "messages": 910,
+  "parts": 1214,
+  "streamModel": "perf/agent-20tools-300cps",
+  "streamEvents": 468,
+  "streamDeltas": 233,
+  "streamCharacters": 6973,
+  "streamSeconds": 24.16
+}
