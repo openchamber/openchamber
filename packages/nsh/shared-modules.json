@@ -4,7 +4,13 @@
     "lib/i18n/messages/en.ts": "The English catalog as data, for the update dialog fixture's release notes",
     "lib/i18n/react-context.ts": "packages/ui's I18nContext object, which src/state/i18n-bridge.ts provides to every hook useHook runs so useI18n sees NSH's locale",
     "lib/i18n/runtime.ts": "LOCALES and getLocaleDirection, for the context value src/state/i18n-bridge.ts provides",
-    "lib/i18n/store.ts": "useI18nStore and formatMessage: src/state/i18n-bridge.ts writes NSH's locale and dictionary into the store and formats t() as packages/ui's provider does"
+    "lib/i18n/store.ts": "useI18nStore and formatMessage: src/state/i18n-bridge.ts writes NSH's locale and dictionary into the store and formats t() as packages/ui's provider does",
+    "lib/opencode/client.ts": "packages/ui's OpenCode client, whose requests the route bridge carries: src/state/sync-bridge.ts hands it to the SessionMessageLoader and as the sync runtime's sdk, as React's SyncProvider does",
+    "sync/child-store.ts": "packages/ui's per-directory sync stores, which src/state/sync-bridge.ts fills from the native session lists",
+    "sync/session-message-loader.ts": "packages/ui's message page loader, part of the sync runtime src/state/sync-bridge.ts provides",
+    "sync/sync-runtime-context.ts": "packages/ui's SyncContext and SyncRuntimeContext, which src/state/sync-bridge.ts provides to every hook",
+    "lib/persistence.ts": "packages/ui's settings read (loadDesktopSettings), which src/state/settings-bridge.ts runs where the browser's settings-synced event would",
+    "stores/useProjectsStore.ts": "src/state/settings-bridge.ts calls synchronizeFromSettings, as packages/ui's settings-synced listener does"
   },
   "hot": {
     "components/chat/lib/streamTextCommit.ts": "decides how much of a streaming reply to show, on every delta; in NSH ext/openchamber-native/src/transcript/stream_commit.rs ports it, checked against cases recorded from this module (tools/stream-commit), and PartText applies it in Rust",

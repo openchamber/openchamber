@@ -5,7 +5,7 @@ import { dict as englishDictionary } from "@/lib/i18n/messages/en";
 import { getLocaleDirection, LOCALES } from "@/lib/i18n/runtime";
 import { formatMessage, useI18nStore, type I18nDictionary, type I18nKey } from "@/lib/i18n/store";
 import { label, locale, setLocale, template } from "../lib/i18n";
-import { provide, type ProvidedContext } from "./hooks/use-hook";
+import { provide, provideToEveryHook } from "./hooks/use-hook";
 
 // SAFETY: the keys of the English dictionary are the I18nKey union, which is derived from that dictionary.
 const KEYS = Object.keys(englishDictionary) as I18nKey[];
@@ -37,9 +37,9 @@ const contextValue = computed<I18nContextValue>(() => {
   };
 });
 
-export const i18nContext: ProvidedContext = provide(I18nContext, contextValue);
-
-export function followNativeLocale(): void {
+/** Gives packages/ui's hooks NSH's language: useI18n reads a context value made from NSH's locale and catalog, formatted as packages/ui's I18nProvider formats it, and useI18nStore follows the same locale and dictionary. */
+export function bridgeI18n(): void {
+  provideToEveryHook(provide(I18nContext, contextValue));
   effect(() => {
     const current = locale();
     const dictionary = dictionaryOf(current);
