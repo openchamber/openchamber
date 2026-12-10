@@ -1,0 +1,61 @@
+import { describe, expect, test } from "nsh/test";
+
+import { openUnit, probeCount } from "../helpers/open-unit";
+import reactDark from "../../units/input/react.dark.layout.json";
+import reactLight from "../../units/input/react.light.layout.json";
+
+const reference = { light: reactLight, dark: reactDark };
+
+describe("Input", () => {
+  test("is a field named by its label, showing its value or placeholder", async () => {
+    const app = await openUnit("input");
+    expect(app.accessibility("label:Name")?.name).toBe("Name");
+    expect(app.value("label:Path")).toBe("~/projects/openchamber");
+    expect(app.value("label:Name")).toBe("");
+  });
+
+  test("typing changes the value and reports each change", async () => {
+    const app = await openUnit("input");
+    await app.type("label:Name", "chamber");
+    expect(app.value("label:Name")).toBe("chamber");
+    expect(probeCount(app, "change:input-placeholder")).toBe(7);
+  });
+
+  test("return submits the value", async () => {
+    const app = await openUnit("input");
+    await app.submit("label:Path");
+    expect(probeCount(app, "submit:input-value")).toBe(1);
+  });
+
+  test("a disabled field takes no typing, says so and is dimmed to half", async () => {
+    const app = await openUnit("input");
+    expect(app.accessibility("label:Token")?.disabled).toBe(true);
+    await expect(app.type("label:Token", "x")).rejects.toMatchObject({ message: "the input `label:Token` is not editable" });
+    expect(app.value("label:Token")).toBe("sk-disabled");
+    expect(probeCount(app, "change:input-disabled")).toBe(0);
+    expect(app.viewStyle("id:input-disabled")?.opacity).toBe(0.5);
+  });
+
+  for (const scheme of ["light", "dark"] as const) {
+    test(`every state has the React height and fill (${scheme})`, async () => {
+      const app = await openUnit("input", { colorScheme: scheme });
+      for (const node of reference[scheme].nodes) {
+        const layout = app.layout(`id:${node.testID}`);
+        expect({ id: node.testID, height: layout?.height, width: layout?.width }).toEqual({
+          id: node.testID,
+          height: node.bounds.height,
+          width: node.bounds.width,
+        });
+        const style = app.viewStyle(`id:${node.testID}`);
+        expect({ id: node.testID, fill: style?.backgroundColor ?? null }).toEqual({ id: node.testID, fill: node.background });
+      }
+    });
+
+    test(`hover takes the React hover fill (${scheme})`, async () => {
+      const app = await openUnit("input", { colorScheme: scheme });
+      await app.hover("id:input-placeholder");
+      const node = reference[scheme].nodes.find((entry) => entry.testID === "input-placeholder");
+      expect(app.viewStyle("id:input-placeholder")?.backgroundColor).toBe(node?.states.hover.background);
+    });
+  }
+});

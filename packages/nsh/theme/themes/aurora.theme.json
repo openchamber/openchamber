@@ -243,7 +243,9 @@
       "status-warning-10": "#9358001a",
       "oc-panel-card": "#f9f9f7ff",
       "select-trigger": "#fdfcfaff",
-      "composer-placeholder": "#6c676199"
+      "composer-placeholder": "#6c676199",
+      "field-bg": "#f0f3f1ff",
+      "field-bg-hover": "#e9ebeaff"
     },
     "dark": {
       "accent": "#1c2323ff",
@@ -488,7 +490,9 @@
       "status-warning-10": "#e2a7581a",
       "oc-panel-card": "#090f0fff",
       "select-trigger": "#181b1bff",
-      "composer-placeholder": "#848a8a99"
+      "composer-placeholder": "#848a8a99",
+      "field-bg": "#161818ff",
+      "field-bg-hover": "#1f2222ff"
     }
   }
 }
