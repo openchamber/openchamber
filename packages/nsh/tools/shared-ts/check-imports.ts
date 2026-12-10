@@ -212,7 +212,7 @@ export function checkImports({ packageDir, uiSource, registry, allowances }: Che
       }
       const key = keyOf(module);
       if (specifier.startsWith(".")) problems.push(`${where}: import packages/ui as "@/${key.replace(/\.tsx?$/, "")}", not by a relative path`);
-      if (!(key in registry.modules) && !(key in registry.known)
+      if (!typeOnly && !(key in registry.modules) && !(key in registry.known)
         && !hostProofImports.get(where)?.includes(specifier) && !isGeneratedHostTest(where, specifier, key, text)) {
         problems.push(`${where}: ${key} is not in shared-modules.json; prove it with tools/shared-ts/sweep.ts first (tools/shared-ts/README.md)`);
       }
