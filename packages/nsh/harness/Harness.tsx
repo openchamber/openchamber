@@ -1,11 +1,13 @@
 import { host, mount, Text, View } from "nsh";
 
 import { ButtonFixture } from "./fixtures/button";
+import { I18nFixture } from "./fixtures/i18n";
 import { ChatFixture, SettingsFixture } from "./fixtures/screens";
 
 const fixtures = new Map([
   ["button", ButtonFixture],
   ["chat", ChatFixture],
+  ["i18n", I18nFixture],
   ["settings", SettingsFixture],
 ]);
 

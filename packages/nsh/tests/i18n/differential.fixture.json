@@ -1,0 +1,3101 @@
+{
+ "source": {
+  "electron": "45.6.1",
+  "icu": "78.2",
+  "timeZone": "Europe/Kiev",
+  "offsets": [
+   -120,
+   -180
+  ]
+ },
+ "headline": [
+  {
+   "id": "number toLocaleString#15",
+   "group": "number toLocaleString",
+   "locale": "en",
+   "fn": "number",
+   "args": [
+    null,
+    1500
+   ],
+   "expected": "1,500",
+   "zoned": false
+  },
+  {
+   "id": "number decimal max1#1074",
+   "group": "number decimal max1",
+   "locale": "de",
+   "fn": "number",
+   "args": [
+    {
+     "maximumFractionDigits": 1
+    },
+    0.0105
+   ],
+   "expected": "0",
+   "zoned": false
+  },
+  {
+   "id": "number decimal 2/2#2106",
+   "group": "number decimal 2/2",
+   "locale": "fr",
+   "fn": "number",
+   "args": [
+    {
+     "minimumFractionDigits": 2,
+     "maximumFractionDigits": 2
+    },
+    1234
+   ],
+   "expected": "1 234,00",
+   "zoned": false
+  },
+  {
+   "id": "number compact#3144",
+   "group": "number compact",
+   "locale": "nl",
+   "fn": "number",
+   "args": [
+    {
+     "notation": "compact"
+    },
+    7
+   ],
+   "expected": "7",
+   "zoned": false
+  },
+  {
+   "id": "number compact max1#4197",
+   "group": "number compact max1",
+   "locale": "zh-CN",
+   "fn": "number",
+   "args": [
+    {
+     "notation": "compact",
+     "maximumFractionDigits": 1
+    },
+    1000
+   ],
+   "expected": "1000",
+   "zoned": false
+  },
+  {
+   "id": "number percent max1#5246",
+   "group": "number percent max1",
+   "locale": "zh-TW",
+   "fn": "number",
+   "args": [
+    {
+     "style": "percent",
+     "maximumFractionDigits": 1
+    },
+    9999
+   ],
+   "expected": "999,900%",
+   "zoned": false
+  },
+  {
+   "id": "number usd#6306",
+   "group": "number usd",
+   "locale": "uk",
+   "fn": "number",
+   "args": [
+    {
+     "style": "currency",
+     "currency": "USD"
+    },
+    2.675
+   ],
+   "expected": "2,68 USD",
+   "zoned": false
+  },
+  {
+   "id": "number usd max2#7323",
+   "group": "number usd max2",
+   "locale": "es",
+   "fn": "number",
+   "args": [
+    {
+     "style": "currency",
+     "currency": "USD",
+     "maximumFractionDigits": 2
+    },
+    0
+   ],
+   "expected": "0,00 US$",
+   "zoned": false
+  },
+  {
+   "id": "number usd 2/4#8372",
+   "group": "number usd 2/4",
+   "locale": "pt-BR",
+   "fn": "number",
+   "args": [
+    {
+     "style": "currency",
+     "currency": "USD",
+     "minimumFractionDigits": 2,
+     "maximumFractionDigits": 4
+    },
+    3
+   ],
+   "expected": "US$ 3,00",
+   "zoned": false
+  },
+  {
+   "id": "number usd compact max1#9431",
+   "group": "number usd compact max1",
+   "locale": "ko",
+   "fn": "number",
+   "args": [
+    {
+     "style": "currency",
+     "currency": "USD",
+     "notation": "compact",
+     "maximumFractionDigits": 1
+    },
+    12345
+   ],
+   "expected": "US$1.2만",
+   "zoned": false
+  },
+  {
+   "id": "number megabyte#10494",
+   "group": "number megabyte",
+   "locale": "pl",
+   "fn": "number",
+   "args": [
+    {
+     "style": "unit",
+     "unit": "megabyte",
+     "maximumFractionDigits": 1
+    },
+    -0.001
+   ],
+   "expected": "-0 MB",
+   "zoned": false
+  },
+  {
+   "id": "number ms short#11527",
+   "group": "number ms short",
+   "locale": "ja",
+   "fn": "number",
+   "args": [
+    {
+     "style": "unit",
+     "unit": "millisecond",
+     "unitDisplay": "short",
+     "maximumFractionDigits": 0
+    },
+    1234567
+   ],
+   "expected": "1,234,567 ms",
+   "zoned": false
+  },
+  {
+   "id": "number s short#12576",
+   "group": "number s short",
+   "locale": "tr",
+   "fn": "number",
+   "args": [
+    {
+     "style": "unit",
+     "unit": "second",
+     "unitDisplay": "short",
+     "maximumFractionDigits": 1
+    },
+    1.5
+   ],
+   "expected": "1,5 sn.",
+   "zoned": false
+  },
+  {
+   "id": "number min short#13628",
+   "group": "number min short",
+   "locale": "ar",
+   "fn": "number",
+   "args": [
+    {
+     "style": "unit",
+     "unit": "minute",
+     "unitDisplay": "short",
+     "maximumFractionDigits": 0
+    },
+    2.675
+   ],
+   "expected": "3 د",
+   "zoned": false
+  },
+  {
+   "id": "formatMoney#14645",
+   "group": "formatMoney",
+   "locale": "he",
+   "fn": "formatMoney",
+   "args": [
+    0
+   ],
+   "expected": "‏0.00 ‏$",
+   "zoned": false
+  },
+  {
+   "id": "formatCompactNumber#15667",
+   "group": "formatCompactNumber",
+   "locale": "it",
+   "fn": "formatCompactNumber",
+   "args": [
+    999999
+   ],
+   "expected": "1 Mln",
+   "zoned": false
+  },
+  {
+   "id": "formatRetryCountdown#16686",
+   "group": "formatRetryCountdown",
+   "locale": "gl",
+   "fn": "formatRetryCountdown",
+   "args": [
+    3600
+   ],
+   "expected": "1h",
+   "zoned": false
+  },
+  {
+   "id": "date release date#501",
+   "group": "date release date",
+   "locale": "en",
+   "fn": "date",
+   "args": [
+    {
+     "year": "numeric",
+     "month": "short",
+     "day": "numeric"
+    },
+    "format",
+    1736174815359
+   ],
+   "expected": "Jan 6, 2025",
+   "zoned": true
+  },
+  {
+   "id": "date short day#1521",
+   "group": "date short day",
+   "locale": "de",
+   "fn": "date",
+   "args": [
+    {
+     "month": "short",
+     "day": "numeric"
+    },
+    "format",
+    1708550979476
+   ],
+   "expected": "21. Feb.",
+   "zoned": true
+  },
+  {
+   "id": "date month year#2535",
+   "group": "date month year",
+   "locale": "fr",
+   "fn": "date",
+   "args": [
+    {
+     "month": "long",
+     "year": "numeric"
+    },
+    "format",
+    1706086880705
+   ],
+   "expected": "janvier 2024",
+   "zoned": true
+  },
+  {
+   "id": "date weekday#3554",
+   "group": "date weekday",
+   "locale": "nl",
+   "fn": "date",
+   "args": [
+    {
+     "weekday": "short"
+    },
+    "format",
+    1827826054992
+   ],
+   "expected": "vr",
+   "zoned": true
+  },
+  {
+   "id": "date medium#4574",
+   "group": "date medium",
+   "locale": "zh-CN",
+   "fn": "date",
+   "args": [
+    {
+     "dateStyle": "medium"
+    },
+    "format",
+    1782859451415
+   ],
+   "expected": "2026年7月1日",
+   "zoned": true
+  },
+  {
+   "id": "date medium short#5591",
+   "group": "date medium short",
+   "locale": "zh-TW",
+   "fn": "date",
+   "args": [
+    {
+     "dateStyle": "medium",
+     "timeStyle": "short"
+    },
+    "format",
+    1793492896372
+   ],
+   "expected": "2026年11月1日 凌晨2:28",
+   "zoned": true
+  },
+  {
+   "id": "date medium short 12h#6609",
+   "group": "date medium short 12h",
+   "locale": "uk",
+   "fn": "date",
+   "args": [
+    {
+     "dateStyle": "medium",
+     "timeStyle": "short",
+     "hour12": true
+    },
+    "format",
+    1809784246467
+   ],
+   "expected": "8 трав. 2027 р., 04:50 пп",
+   "zoned": true
+  },
+  {
+   "id": "date medium short 24h#7624",
+   "group": "date medium short 24h",
+   "locale": "es",
+   "fn": "date",
+   "args": [
+    {
+     "dateStyle": "medium",
+     "timeStyle": "short",
+     "hour12": false
+    },
+    "format",
+    1810501090684
+   ],
+   "expected": "16 may 2027, 23:58",
+   "zoned": true
+  },
+  {
+   "id": "date short time#8646",
+   "group": "date short time",
+   "locale": "pt-BR",
+   "fn": "date",
+   "args": [
+    {
+     "timeStyle": "short"
+    },
+    "format",
+    1730073983251
+   ],
+   "expected": "02:06",
+   "zoned": true
+  },
+  {
+   "id": "date hh:mm#9661",
+   "group": "date hh:mm",
+   "locale": "ko",
+   "fn": "date",
+   "args": [
+    {
+     "hour": "2-digit",
+     "minute": "2-digit"
+    },
+    "format",
+    1746828118000
+   ],
+   "expected": "오전 01:01",
+   "zoned": true
+  },
+  {
+   "id": "date hh:mm:ss#10683",
+   "group": "date hh:mm:ss",
+   "locale": "pl",
+   "fn": "date",
+   "args": [
+    {
+     "hour": "2-digit",
+     "minute": "2-digit",
+     "second": "2-digit"
+    },
+    "format",
+    1766316115087
+   ],
+   "expected": "13:21:55",
+   "zoned": true
+  },
+  {
+   "id": "date weekday hh:mm#11701",
+   "group": "date weekday hh:mm",
+   "locale": "ja",
+   "fn": "date",
+   "args": [
+    {
+     "weekday": "short",
+     "hour": "2-digit",
+     "minute": "2-digit"
+    },
+    "format",
+    1799650155749
+   ],
+   "expected": "08:49 (月)",
+   "zoned": true
+  },
+  {
+   "id": "date day hh:mm#12717",
+   "group": "date day hh:mm",
+   "locale": "tr",
+   "fn": "date",
+   "args": [
+    {
+     "month": "short",
+     "day": "numeric",
+     "hour": "2-digit",
+     "minute": "2-digit"
+    },
+    "format",
+    1807967863740
+   ],
+   "expected": "17 Nis 16:17",
+   "zoned": true
+  },
+  {
+   "id": "date day long#13734",
+   "group": "date day long",
+   "locale": "ar",
+   "fn": "date",
+   "args": [
+    {
+     "day": "numeric",
+     "month": "long"
+    },
+    "format",
+    1784108246963
+   ],
+   "expected": "15 يوليو",
+   "zoned": true
+  },
+  {
+   "id": "date month short#14753",
+   "group": "date month short",
+   "locale": "he",
+   "fn": "date",
+   "args": [
+    {
+     "month": "short"
+    },
+    "all",
+    1740090036473
+   ],
+   "expected": "פבר׳",
+   "zoned": true
+  },
+  {
+   "id": "date date default#15770",
+   "group": "date date default",
+   "locale": "it",
+   "fn": "date",
+   "args": [
+    null,
+    "date",
+    1759807840543
+   ],
+   "expected": "07/10/2025",
+   "zoned": true
+  },
+  {
+   "id": "date all default#16789",
+   "group": "date all default",
+   "locale": "gl",
+   "fn": "date",
+   "args": [
+    null,
+    "all",
+    1812452752999
+   ],
+   "expected": "6/8/2027, 2:05:52 PM",
+   "zoned": true
+  },
+  {
+   "id": "date time h:mm#605",
+   "group": "date time h:mm",
+   "locale": "en",
+   "fn": "date",
+   "args": [
+    {
+     "hour": "numeric",
+     "minute": "2-digit"
+    },
+    "time",
+    1718813213003
+   ],
+   "expected": "7:06 PM",
+   "zoned": true
+  },
+  {
+   "id": "date timeline utc#1619",
+   "group": "date timeline utc",
+   "locale": "de",
+   "fn": "date",
+   "args": [
+    {
+     "month": "short",
+     "day": "numeric",
+     "timeZone": "UTC"
+    },
+    "format",
+    1815960882973
+   ],
+   "expected": "19. Juli",
+   "zoned": false
+  },
+  {
+   "id": "date timeline utc year#2639",
+   "group": "date timeline utc year",
+   "locale": "fr",
+   "fn": "date",
+   "args": [
+    {
+     "month": "short",
+     "day": "numeric",
+     "year": "numeric",
+     "timeZone": "UTC"
+    },
+    "format",
+    1714515063046
+   ],
+   "expected": "30 avr. 2024",
+   "zoned": false
+  },
+  {
+   "id": "date month year utc#3656",
+   "group": "date month year utc",
+   "locale": "nl",
+   "fn": "date",
+   "args": [
+    {
+     "month": "short",
+     "year": "numeric",
+     "timeZone": "UTC"
+    },
+    "format",
+    1804494629545
+   ],
+   "expected": "mrt 2027",
+   "zoned": false
+  },
+  {
+   "id": "formatTimeForPreference#4771",
+   "group": "formatTimeForPreference",
+   "locale": "zh-CN",
+   "fn": "formatTimeForPreference",
+   "args": [
+    1783855089000,
+    "auto",
+    {}
+   ],
+   "expected": "14:18",
+   "zoned": true
+  },
+  {
+   "id": "formatTimeForPreference second#5742",
+   "group": "formatTimeForPreference second",
+   "locale": "zh-TW",
+   "fn": "formatTimeForPreference",
+   "args": [
+    1783404789000,
+    "12h",
+    {
+     "precision": "second"
+    }
+   ],
+   "expected": "上午9:13:09",
+   "zoned": true
+  },
+  {
+   "id": "formatTimeForPreference 2-digit#6767",
+   "group": "formatTimeForPreference 2-digit",
+   "locale": "uk",
+   "fn": "formatTimeForPreference",
+   "args": [
+    1783494849000,
+    "24h",
+    {
+     "hour": "2-digit"
+    }
+   ],
+   "expected": "10:14",
+   "zoned": true
+  },
+  {
+   "id": "formatDateTimeForPreference context#7930",
+   "group": "formatDateTimeForPreference context",
+   "locale": "es",
+   "fn": "formatDateTimeForPreference",
+   "args": [
+    1708189358264,
+    "24h",
+    {
+     "month": "short",
+     "day": "numeric",
+     "year": "numeric",
+     "hour": "numeric",
+     "minute": "2-digit"
+    }
+   ],
+   "expected": "17 feb 2024, 19:02",
+   "zoned": true
+  },
+  {
+   "id": "formatDateTimeForPreference quota#8964",
+   "group": "formatDateTimeForPreference quota",
+   "locale": "pt-BR",
+   "fn": "formatDateTimeForPreference",
+   "args": [
+    1736286475882,
+    "auto",
+    {
+     "month": "short",
+     "day": "numeric",
+     "weekday": "short",
+     "hour": "numeric",
+     "minute": "2-digit"
+    }
+   ],
+   "expected": "ter., 7 de jan., 23:47",
+   "zoned": true
+  },
+  {
+   "id": "formatDateTimeForPreference week#9983",
+   "group": "formatDateTimeForPreference week",
+   "locale": "ko",
+   "fn": "formatDateTimeForPreference",
+   "args": [
+    1705171161102,
+    "24h",
+    {
+     "weekday": "short",
+     "hour": "numeric",
+     "minute": "2-digit"
+    }
+   ],
+   "expected": "(토) 20:39",
+   "zoned": true
+  },
+  {
+   "id": "relative always#11010",
+   "group": "relative always",
+   "locale": "pl",
+   "fn": "relative",
+   "args": [
+    {
+     "numeric": "always"
+    },
+    24,
+    "hour"
+   ],
+   "expected": "za 24 godziny",
+   "zoned": false
+  },
+  {
+   "id": "relative auto#12035",
+   "group": "relative auto",
+   "locale": "ja",
+   "fn": "relative",
+   "args": [
+    {
+     "numeric": "auto"
+    },
+    1,
+    "day"
+   ],
+   "expected": "明日",
+   "zoned": false
+  },
+  {
+   "id": "applyPlural#13099",
+   "group": "applyPlural",
+   "locale": "tr",
+   "fn": "applyPlural",
+   "args": [
+    "chat.agentStatus.command.count",
+    2
+   ],
+   "expected": "2 komut çalıştırıyor",
+   "zoned": false
+  },
+  {
+   "id": "plural#14143",
+   "group": "plural",
+   "locale": "ar",
+   "fn": "plural",
+   "args": [
+    25
+   ],
+   "expected": "many",
+   "zoned": false
+  },
+  {
+   "id": "list and#15166",
+   "group": "list and",
+   "locale": "he",
+   "fn": "list",
+   "args": [
+    {
+     "type": "conjunction"
+    },
+    [
+     "Ana",
+     "Iván",
+     "Óscar"
+    ]
+   ],
+   "expected": "Ana, Iván ו-Óscar",
+   "zoned": false
+  },
+  {
+   "id": "list or#16177",
+   "group": "list or",
+   "locale": "it",
+   "fn": "list",
+   "args": [
+    {
+     "type": "disjunction"
+    },
+    [
+     "Ivy",
+     "hielo"
+    ]
+   ],
+   "expected": "Ivy o hielo",
+   "zoned": false
+  },
+  {
+   "id": "t#17199",
+   "group": "t",
+   "locale": "gl",
+   "fn": "t",
+   "args": [
+    "aboutDialog.appVersionLabel",
+    {
+     "version": "1.9.0"
+    }
+   ],
+   "expected": "Versión da app 1.9.0",
+   "zoned": false
+  },
+  {
+   "id": "number toLocaleString#1013",
+   "group": "number toLocaleString",
+   "locale": "de",
+   "fn": "number",
+   "args": [
+    null,
+    0
+   ],
+   "expected": "0",
+   "zoned": false
+  },
+  {
+   "id": "number decimal max1#2069",
+   "group": "number decimal max1",
+   "locale": "fr",
+   "fn": "number",
+   "args": [
+    {
+     "maximumFractionDigits": 1
+    },
+    101
+   ],
+   "expected": "101",
+   "zoned": false
+  },
+  {
+   "id": "number decimal 2/2#3129",
+   "group": "number decimal 2/2",
+   "locale": "nl",
+   "fn": "number",
+   "args": [
+    {
+     "minimumFractionDigits": 2,
+     "maximumFractionDigits": 2
+    },
+    0.5
+   ],
+   "expected": "0,50",
+   "zoned": false
+  },
+  {
+   "id": "number compact#4182",
+   "group": "number compact",
+   "locale": "zh-CN",
+   "fn": "number",
+   "args": [
+    {
+     "notation": "compact"
+    },
+    -3
+   ],
+   "expected": "-3",
+   "zoned": false
+  },
+  {
+   "id": "number compact max1#5203",
+   "group": "number compact max1",
+   "locale": "zh-TW",
+   "fn": "number",
+   "args": [
+    {
+     "notation": "compact",
+     "maximumFractionDigits": 1
+    },
+    11
+   ],
+   "expected": "11",
+   "zoned": false
+  },
+  {
+   "id": "number percent max1#6276",
+   "group": "number percent max1",
+   "locale": "uk",
+   "fn": "number",
+   "args": [
+    {
+     "style": "percent",
+     "maximumFractionDigits": 1
+    },
+    -0.001
+   ],
+   "expected": "-0,1%",
+   "zoned": false
+  },
+  {
+   "id": "number usd#7307",
+   "group": "number usd",
+   "locale": "es",
+   "fn": "number",
+   "args": [
+    {
+     "style": "currency",
+     "currency": "USD"
+    },
+    123456
+   ],
+   "expected": "123.456,00 US$",
+   "zoned": false
+  },
+  {
+   "id": "number usd max2#8351",
+   "group": "number usd max2",
+   "locale": "pt-BR",
+   "fn": "number",
+   "args": [
+    {
+     "style": "currency",
+     "currency": "USD",
+     "maximumFractionDigits": 2
+    },
+    12345
+   ],
+   "expected": "US$ 12.345,00",
+   "zoned": false
+  },
+  {
+   "id": "number usd 2/4#9385",
+   "group": "number usd 2/4",
+   "locale": "ko",
+   "fn": "number",
+   "args": [
+    {
+     "style": "currency",
+     "currency": "USD",
+     "minimumFractionDigits": 2,
+     "maximumFractionDigits": 4
+    },
+    5
+   ],
+   "expected": "US$5.00",
+   "zoned": false
+  },
+  {
+   "id": "number usd compact max1#10434",
+   "group": "number usd compact max1",
+   "locale": "pl",
+   "fn": "number",
+   "args": [
+    {
+     "style": "currency",
+     "currency": "USD",
+     "notation": "compact",
+     "maximumFractionDigits": 1
+    },
+    21
+   ],
+   "expected": "21 USD",
+   "zoned": false
+  },
+  {
+   "id": "number megabyte#11490",
+   "group": "number megabyte",
+   "locale": "ja",
+   "fn": "number",
+   "args": [
+    {
+     "style": "unit",
+     "unit": "megabyte",
+     "maximumFractionDigits": 1
+    },
+    99999
+   ],
+   "expected": "99,999 MB",
+   "zoned": false
+  },
+  {
+   "id": "number ms short#12534",
+   "group": "number ms short",
+   "locale": "tr",
+   "fn": "number",
+   "args": [
+    {
+     "style": "unit",
+     "unit": "millisecond",
+     "unitDisplay": "short",
+     "maximumFractionDigits": 0
+    },
+    9999
+   ],
+   "expected": "9.999 msn",
+   "zoned": false
+  },
+  {
+   "id": "number s short#13568",
+   "group": "number s short",
+   "locale": "ar",
+   "fn": "number",
+   "args": [
+    {
+     "style": "unit",
+     "unit": "second",
+     "unitDisplay": "short",
+     "maximumFractionDigits": 1
+    },
+    3
+   ],
+   "expected": "3 ث",
+   "zoned": false
+  },
+  {
+   "id": "number min short#14640",
+   "group": "number min short",
+   "locale": "he",
+   "fn": "number",
+   "args": [
+    {
+     "style": "unit",
+     "unit": "minute",
+     "unitDisplay": "short",
+     "maximumFractionDigits": 0
+    },
+    2.675
+   ],
+   "expected": "3 דק׳",
+   "zoned": false
+  },
+  {
+   "id": "formatMoney#15660",
+   "group": "formatMoney",
+   "locale": "it",
+   "fn": "formatMoney",
+   "args": [
+    1.5
+   ],
+   "expected": "1,50 USD",
+   "zoned": false
+  },
+  {
+   "id": "formatCompactNumber#16678",
+   "group": "formatCompactNumber",
+   "locale": "gl",
+   "fn": "formatCompactNumber",
+   "args": [
+    15400
+   ],
+   "expected": "15.4K",
+   "zoned": false
+  },
+  {
+   "id": "formatRetryCountdown#496",
+   "group": "formatRetryCountdown",
+   "locale": "en",
+   "fn": "formatRetryCountdown",
+   "args": [
+    86400
+   ],
+   "expected": "1d",
+   "zoned": false
+  },
+  {
+   "id": "date release date#1513",
+   "group": "date release date",
+   "locale": "de",
+   "fn": "date",
+   "args": [
+    {
+     "year": "numeric",
+     "month": "short",
+     "day": "numeric"
+    },
+    "format",
+    1805901114986
+   ],
+   "expected": "24. März 2027",
+   "zoned": true
+  },
+  {
+   "id": "date short day#2532",
+   "group": "date short day",
+   "locale": "fr",
+   "fn": "date",
+   "args": [
+    {
+     "month": "short",
+     "day": "numeric"
+    },
+    "format",
+    1817682734693
+   ],
+   "expected": "8 août",
+   "zoned": true
+  },
+  {
+   "id": "date month year#3548",
+   "group": "date month year",
+   "locale": "nl",
+   "fn": "date",
+   "args": [
+    {
+     "month": "long",
+     "year": "numeric"
+    },
+    "format",
+    1730605940427
+   ],
+   "expected": "november 2024",
+   "zoned": true
+  },
+  {
+   "id": "date weekday#4567",
+   "group": "date weekday",
+   "locale": "zh-CN",
+   "fn": "date",
+   "args": [
+    {
+     "weekday": "short"
+    },
+    "format",
+    1789028475345
+   ],
+   "expected": "周四",
+   "zoned": true
+  },
+  {
+   "id": "date medium#5585",
+   "group": "date medium",
+   "locale": "zh-TW",
+   "fn": "date",
+   "args": [
+    {
+     "dateStyle": "medium"
+    },
+    "format",
+    1717338701064
+   ],
+   "expected": "2024年6月2日",
+   "zoned": true
+  },
+  {
+   "id": "date medium short#6602",
+   "group": "date medium short",
+   "locale": "uk",
+   "fn": "date",
+   "args": [
+    {
+     "dateStyle": "medium",
+     "timeStyle": "short"
+    },
+    "format",
+    1722015034788
+   ],
+   "expected": "26 лип. 2024 р., 20:30",
+   "zoned": true
+  },
+  {
+   "id": "date medium short 12h#7622",
+   "group": "date medium short 12h",
+   "locale": "es",
+   "fn": "date",
+   "args": [
+    {
+     "dateStyle": "medium",
+     "timeStyle": "short",
+     "hour12": true
+    },
+    "format",
+    1812307612810
+   ],
+   "expected": "6 jun 2027, 9:46 p. m.",
+   "zoned": true
+  },
+  {
+   "id": "date medium short 24h#8636",
+   "group": "date medium short 24h",
+   "locale": "pt-BR",
+   "fn": "date",
+   "args": [
+    {
+     "dateStyle": "medium",
+     "timeStyle": "short",
+     "hour12": false
+    },
+    "format",
+    1772564660829
+   ],
+   "expected": "3 de mar. de 2026, 21:04",
+   "zoned": true
+  },
+  {
+   "id": "date short time#9659",
+   "group": "date short time",
+   "locale": "ko",
+   "fn": "date",
+   "args": [
+    {
+     "timeStyle": "short"
+    },
+    "format",
+    1787790709008
+   ],
+   "expected": "오전 3:31",
+   "zoned": true
+  },
+  {
+   "id": "date hh:mm#10674",
+   "group": "date hh:mm",
+   "locale": "pl",
+   "fn": "date",
+   "args": [
+    {
+     "hour": "2-digit",
+     "minute": "2-digit"
+    },
+    "format",
+    1819812438358
+   ],
+   "expected": "18:27",
+   "zoned": true
+  },
+  {
+   "id": "date hh:mm:ss#11691",
+   "group": "date hh:mm:ss",
+   "locale": "ja",
+   "fn": "date",
+   "args": [
+    {
+     "hour": "2-digit",
+     "minute": "2-digit",
+     "second": "2-digit"
+    },
+    "format",
+    1821367729300
+   ],
+   "expected": "18:28:49",
+   "zoned": true
+  },
+  {
+   "id": "date weekday hh:mm#12708",
+   "group": "date weekday hh:mm",
+   "locale": "tr",
+   "fn": "date",
+   "args": [
+    {
+     "weekday": "short",
+     "hour": "2-digit",
+     "minute": "2-digit"
+    },
+    "format",
+    1806410498969
+   ],
+   "expected": "Sal 15:41",
+   "zoned": true
+  },
+  {
+   "id": "date day hh:mm#13726",
+   "group": "date day hh:mm",
+   "locale": "ar",
+   "fn": "date",
+   "args": [
+    {
+     "month": "short",
+     "day": "numeric",
+     "hour": "2-digit",
+     "minute": "2-digit"
+    },
+    "format",
+    1712861044332
+   ],
+   "expected": "11 أبريل، 09:44 م",
+   "zoned": true
+  },
+  {
+   "id": "date day long#14744",
+   "group": "date day long",
+   "locale": "he",
+   "fn": "date",
+   "args": [
+    {
+     "day": "numeric",
+     "month": "long"
+    },
+    "format",
+    1759283473124
+   ],
+   "expected": "1 באוקטובר",
+   "zoned": true
+  },
+  {
+   "id": "date month short#15762",
+   "group": "date month short",
+   "locale": "it",
+   "fn": "date",
+   "args": [
+    {
+     "month": "short"
+    },
+    "all",
+    1730439182575
+   ],
+   "expected": "nov",
+   "zoned": true
+  },
+  {
+   "id": "date date default#16781",
+   "group": "date date default",
+   "locale": "gl",
+   "fn": "date",
+   "args": [
+    null,
+    "date",
+    1775087669884
+   ],
+   "expected": "4/2/2026",
+   "zoned": true
+  },
+  {
+   "id": "date all default#597",
+   "group": "date all default",
+   "locale": "en",
+   "fn": "date",
+   "args": [
+    null,
+    "all",
+    1777650851072
+   ],
+   "expected": "5/1/2026, 6:54:11 PM",
+   "zoned": true
+  },
+  {
+   "id": "date time h:mm#1616",
+   "group": "date time h:mm",
+   "locale": "de",
+   "fn": "date",
+   "args": [
+    {
+     "hour": "numeric",
+     "minute": "2-digit"
+    },
+    "time",
+    1790862072761
+   ],
+   "expected": "16:41",
+   "zoned": true
+  },
+  {
+   "id": "date timeline utc#2634",
+   "group": "date timeline utc",
+   "locale": "fr",
+   "fn": "date",
+   "args": [
+    {
+     "month": "short",
+     "day": "numeric",
+     "timeZone": "UTC"
+    },
+    "format",
+    1819020905105
+   ],
+   "expected": "23 août",
+   "zoned": false
+  },
+  {
+   "id": "date timeline utc year#3652",
+   "group": "date timeline utc year",
+   "locale": "nl",
+   "fn": "date",
+   "args": [
+    {
+     "month": "short",
+     "day": "numeric",
+     "year": "numeric",
+     "timeZone": "UTC"
+    },
+    "format",
+    1750928852797
+   ],
+   "expected": "26 jun 2025",
+   "zoned": false
+  },
+  {
+   "id": "date month year utc#4669",
+   "group": "date month year utc",
+   "locale": "zh-CN",
+   "fn": "date",
+   "args": [
+    {
+     "month": "short",
+     "year": "numeric",
+     "timeZone": "UTC"
+    },
+    "format",
+    1744805356302
+   ],
+   "expected": "2025年4月",
+   "zoned": false
+  },
+  {
+   "id": "formatTimeForPreference#5768",
+   "group": "formatTimeForPreference",
+   "locale": "zh-TW",
+   "fn": "formatTimeForPreference",
+   "args": [
+    1783674969000,
+    "12h",
+    {}
+   ],
+   "expected": "下午12:16",
+   "zoned": true
+  },
+  {
+   "id": "formatTimeForPreference second#6742",
+   "group": "formatTimeForPreference second",
+   "locale": "uk",
+   "fn": "formatTimeForPreference",
+   "args": [
+    1783314729000,
+    "auto",
+    {
+     "precision": "second"
+    }
+   ],
+   "expected": "8:12:09",
+   "zoned": true
+  },
+  {
+   "id": "formatTimeForPreference 2-digit#7776",
+   "group": "formatTimeForPreference 2-digit",
+   "locale": "es",
+   "fn": "formatTimeForPreference",
+   "args": [
+    1783494849000,
+    "12h",
+    {
+     "hour": "2-digit"
+    }
+   ],
+   "expected": "10:14 a. m.",
+   "zoned": true
+  },
+  {
+   "id": "formatDateTimeForPreference context#8945",
+   "group": "formatDateTimeForPreference context",
+   "locale": "pt-BR",
+   "fn": "formatDateTimeForPreference",
+   "args": [
+    1827244972123,
+    "auto",
+    {
+     "month": "short",
+     "day": "numeric",
+     "year": "numeric",
+     "hour": "numeric",
+     "minute": "2-digit"
+    }
+   ],
+   "expected": "26 de nov. de 2027, 18:02",
+   "zoned": true
+  },
+  {
+   "id": "formatDateTimeForPreference quota#9964",
+   "group": "formatDateTimeForPreference quota",
+   "locale": "ko",
+   "fn": "formatDateTimeForPreference",
+   "args": [
+    1793804857500,
+    "24h",
+    {
+     "month": "short",
+     "day": "numeric",
+     "weekday": "short",
+     "hour": "numeric",
+     "minute": "2-digit"
+    }
+   ],
+   "expected": "11월 4일 (수) 17:07",
+   "zoned": true
+  },
+  {
+   "id": "formatDateTimeForPreference week#10971",
+   "group": "formatDateTimeForPreference week",
+   "locale": "pl",
+   "fn": "formatDateTimeForPreference",
+   "args": [
+    1809466264157,
+    "auto",
+    {
+     "weekday": "short",
+     "hour": "numeric",
+     "minute": "2-digit"
+    }
+   ],
+   "expected": "śr., 00:31",
+   "zoned": true
+  },
+  {
+   "id": "relative always#12017",
+   "group": "relative always",
+   "locale": "ja",
+   "fn": "relative",
+   "args": [
+    {
+     "numeric": "always"
+    },
+    2,
+    "hour"
+   ],
+   "expected": "2 時間後",
+   "zoned": false
+  },
+  {
+   "id": "relative auto#13055",
+   "group": "relative auto",
+   "locale": "tr",
+   "fn": "relative",
+   "args": [
+    {
+     "numeric": "auto"
+    },
+    2,
+    "week"
+   ],
+   "expected": "2 hafta sonra",
+   "zoned": false
+  },
+  {
+   "id": "applyPlural#14091",
+   "group": "applyPlural",
+   "locale": "ar",
+   "fn": "applyPlural",
+   "args": [
+    "chat.agentStatus.read.count",
+    2
+   ],
+   "expected": "يقرأ 2 من الملفات",
+   "zoned": false
+  },
+  {
+   "id": "plural#15149",
+   "group": "plural",
+   "locale": "he",
+   "fn": "plural",
+   "args": [
+    6
+   ],
+   "expected": "other",
+   "zoned": false
+  },
+  {
+   "id": "list and#16178",
+   "group": "list and",
+   "locale": "it",
+   "fn": "list",
+   "args": [
+    {
+     "type": "conjunction"
+    },
+    [
+     "Ana",
+     "Iván",
+     "Óscar"
+    ]
+   ],
+   "expected": "Ana, Iván e Óscar",
+   "zoned": false
+  },
+  {
+   "id": "list or#17191",
+   "group": "list or",
+   "locale": "gl",
+   "fn": "list",
+   "args": [
+    {
+     "type": "disjunction"
+    },
+    [
+     "Ana",
+     "Iván",
+     "Óscar"
+    ]
+   ],
+   "expected": "Ana, Iván, or Óscar",
+   "zoned": false
+  },
+  {
+   "id": "t#1009",
+   "group": "t",
+   "locale": "en",
+   "fn": "t",
+   "args": [
+    "sessions.scheduledTasks.dialog.actions.openSessionAria",
+    {
+     "taskName": "Nightly عربى"
+    }
+   ],
+   "expected": "Open the session from the last run of ⁨Nightly عربى⁩",
+   "zoned": false
+  },
+  {
+   "id": "number toLocaleString#2042",
+   "group": "number toLocaleString",
+   "locale": "fr",
+   "fn": "number",
+   "args": [
+    null,
+    99999
+   ],
+   "expected": "99 999",
+   "zoned": false
+  },
+  {
+   "id": "number decimal max1#3076",
+   "group": "number decimal max1",
+   "locale": "nl",
+   "fn": "number",
+   "args": [
+    {
+     "maximumFractionDigits": 1
+    },
+    7
+   ],
+   "expected": "7",
+   "zoned": false
+  },
+  {
+   "id": "number decimal 2/2#4117",
+   "group": "number decimal 2/2",
+   "locale": "zh-CN",
+   "fn": "number",
+   "args": [
+    {
+     "minimumFractionDigits": 2,
+     "maximumFractionDigits": 2
+    },
+    0
+   ],
+   "expected": "0.00",
+   "zoned": false
+  },
+  {
+   "id": "number compact#5163",
+   "group": "number compact",
+   "locale": "zh-TW",
+   "fn": "number",
+   "args": [
+    {
+     "notation": "compact"
+    },
+    0
+   ],
+   "expected": "0",
+   "zoned": false
+  },
+  {
+   "id": "number compact max1#6238",
+   "group": "number compact max1",
+   "locale": "uk",
+   "fn": "number",
+   "args": [
+    {
+     "notation": "compact",
+     "maximumFractionDigits": 1
+    },
+    2.675
+   ],
+   "expected": "2,7",
+   "zoned": false
+  },
+  {
+   "id": "number percent max1#7273",
+   "group": "number percent max1",
+   "locale": "es",
+   "fn": "number",
+   "args": [
+    {
+     "style": "percent",
+     "maximumFractionDigits": 1
+    },
+    123456
+   ],
+   "expected": "12.345.600 %",
+   "zoned": false
+  },
+  {
+   "id": "number usd#8308",
+   "group": "number usd",
+   "locale": "pt-BR",
+   "fn": "number",
+   "args": [
+    {
+     "style": "currency",
+     "currency": "USD"
+    },
+    21
+   ],
+   "expected": "US$ 21,00",
+   "zoned": false
+  },
+  {
+   "id": "number usd max2#9358",
+   "group": "number usd max2",
+   "locale": "ko",
+   "fn": "number",
+   "args": [
+    {
+     "style": "currency",
+     "currency": "USD",
+     "maximumFractionDigits": 2
+    },
+    999
+   ],
+   "expected": "US$999.00",
+   "zoned": false
+  },
+  {
+   "id": "number usd 2/4#10416",
+   "group": "number usd 2/4",
+   "locale": "pl",
+   "fn": "number",
+   "args": [
+    {
+     "style": "currency",
+     "currency": "USD",
+     "minimumFractionDigits": 2,
+     "maximumFractionDigits": 4
+    },
+    1.5
+   ],
+   "expected": "1,50 USD",
+   "zoned": false
+  },
+  {
+   "id": "number usd compact max1#11470",
+   "group": "number usd compact max1",
+   "locale": "ja",
+   "fn": "number",
+   "args": [
+    {
+     "style": "currency",
+     "currency": "USD",
+     "notation": "compact",
+     "maximumFractionDigits": 1
+    },
+    -3
+   ],
+   "expected": "-$3",
+   "zoned": false
+  },
+  {
+   "id": "number megabyte#12509",
+   "group": "number megabyte",
+   "locale": "tr",
+   "fn": "number",
+   "args": [
+    {
+     "style": "unit",
+     "unit": "megabyte",
+     "maximumFractionDigits": 1
+    },
+    0.5
+   ],
+   "expected": "0,5 MB",
+   "zoned": false
+  },
+  {
+   "id": "number ms short#13549",
+   "group": "number ms short",
+   "locale": "ar",
+   "fn": "number",
+   "args": [
+    {
+     "style": "unit",
+     "unit": "millisecond",
+     "unitDisplay": "short",
+     "maximumFractionDigits": 0
+    },
+    123456
+   ],
+   "expected": "123,456 ملي ث",
+   "zoned": false
+  },
+  {
+   "id": "number s short#14600",
+   "group": "number s short",
+   "locale": "he",
+   "fn": "number",
+   "args": [
+    {
+     "style": "unit",
+     "unit": "second",
+     "unitDisplay": "short",
+     "maximumFractionDigits": 1
+    },
+    1.5
+   ],
+   "expected": "1.5 שנ׳",
+   "zoned": false
+  },
+  {
+   "id": "number min short#15642",
+   "group": "number min short",
+   "locale": "it",
+   "fn": "number",
+   "args": [
+    {
+     "style": "unit",
+     "unit": "minute",
+     "unitDisplay": "short",
+     "maximumFractionDigits": 0
+    },
+    999999
+   ],
+   "expected": "999.999 min",
+   "zoned": false
+  },
+  {
+   "id": "formatMoney#16669",
+   "group": "formatMoney",
+   "locale": "gl",
+   "fn": "formatMoney",
+   "args": [
+    0
+   ],
+   "expected": "$0.00",
+   "zoned": false
+  },
+  {
+   "id": "formatCompactNumber#483",
+   "group": "formatCompactNumber",
+   "locale": "en",
+   "fn": "formatCompactNumber",
+   "args": [
+    0
+   ],
+   "expected": "0",
+   "zoned": false
+  },
+  {
+   "id": "formatRetryCountdown#1504",
+   "group": "formatRetryCountdown",
+   "locale": "de",
+   "fn": "formatRetryCountdown",
+   "args": [
+    59
+   ],
+   "expected": "59 Sek.",
+   "zoned": false
+  },
+  {
+   "id": "date release date#2527",
+   "group": "date release date",
+   "locale": "fr",
+   "fn": "date",
+   "args": [
+    {
+     "year": "numeric",
+     "month": "short",
+     "day": "numeric"
+    },
+    "format",
+    1780594121711
+   ],
+   "expected": "4 juin 2026",
+   "zoned": true
+  },
+  {
+   "id": "date short day#3542",
+   "group": "date short day",
+   "locale": "nl",
+   "fn": "date",
+   "args": [
+    {
+     "month": "short",
+     "day": "numeric"
+    },
+    "format",
+    1759151373651
+   ],
+   "expected": "29 sep",
+   "zoned": true
+  },
+  {
+   "id": "date month year#4562",
+   "group": "date month year",
+   "locale": "zh-CN",
+   "fn": "date",
+   "args": [
+    {
+     "month": "long",
+     "year": "numeric"
+    },
+    "format",
+    1762049532591
+   ],
+   "expected": "2025年11月",
+   "zoned": true
+  },
+  {
+   "id": "date weekday#5580",
+   "group": "date weekday",
+   "locale": "zh-TW",
+   "fn": "date",
+   "args": [
+    {
+     "weekday": "short"
+    },
+    "format",
+    1722238864526
+   ],
+   "expected": "週一",
+   "zoned": true
+  },
+  {
+   "id": "date medium#6594",
+   "group": "date medium",
+   "locale": "uk",
+   "fn": "date",
+   "args": [
+    {
+     "dateStyle": "medium"
+    },
+    "format",
+    1771501852031
+   ],
+   "expected": "19 лют. 2026 р.",
+   "zoned": true
+  },
+  {
+   "id": "date medium short#7615",
+   "group": "date medium short",
+   "locale": "es",
+   "fn": "date",
+   "args": [
+    {
+     "dateStyle": "medium",
+     "timeStyle": "short"
+    },
+    "format",
+    1759141414925
+   ],
+   "expected": "29 sept 2025, 13:23",
+   "zoned": true
+  },
+  {
+   "id": "date medium short 12h#8630",
+   "group": "date medium short 12h",
+   "locale": "pt-BR",
+   "fn": "date",
+   "args": [
+    {
+     "dateStyle": "medium",
+     "timeStyle": "short",
+     "hour12": true
+    },
+    "format",
+    1758170009532
+   ],
+   "expected": "18 de set. de 2025, 07:33 AM",
+   "zoned": true
+  },
+  {
+   "id": "date medium short 24h#9651",
+   "group": "date medium short 24h",
+   "locale": "ko",
+   "fn": "date",
+   "args": [
+    {
+     "dateStyle": "medium",
+     "timeStyle": "short",
+     "hour12": false
+    },
+    "format",
+    1757949311243
+   ],
+   "expected": "2025. 9. 15. 18:15",
+   "zoned": true
+  },
+  {
+   "id": "date short time#10670",
+   "group": "date short time",
+   "locale": "pl",
+   "fn": "date",
+   "args": [
+    {
+     "timeStyle": "short"
+    },
+    "format",
+    1734144031987
+   ],
+   "expected": "04:40",
+   "zoned": true
+  },
+  {
+   "id": "date hh:mm#11685",
+   "group": "date hh:mm",
+   "locale": "ja",
+   "fn": "date",
+   "args": [
+    {
+     "hour": "2-digit",
+     "minute": "2-digit"
+    },
+    "format",
+    1796240365743
+   ],
+   "expected": "21:39",
+   "zoned": true
+  },
+  {
+   "id": "date hh:mm:ss#12703",
+   "group": "date hh:mm:ss",
+   "locale": "tr",
+   "fn": "date",
+   "args": [
+    {
+     "hour": "2-digit",
+     "minute": "2-digit",
+     "second": "2-digit"
+    },
+    "format",
+    1707130038410
+   ],
+   "expected": "12:47:18",
+   "zoned": true
+  },
+  {
+   "id": "date weekday hh:mm#13724",
+   "group": "date weekday hh:mm",
+   "locale": "ar",
+   "fn": "date",
+   "args": [
+    {
+     "weekday": "short",
+     "hour": "2-digit",
+     "minute": "2-digit"
+    },
+    "format",
+    1766292627424
+   ],
+   "expected": "الأحد 06:50 ص",
+   "zoned": true
+  },
+  {
+   "id": "date day hh:mm#14739",
+   "group": "date day hh:mm",
+   "locale": "he",
+   "fn": "date",
+   "args": [
+    {
+     "month": "short",
+     "day": "numeric",
+     "hour": "2-digit",
+     "minute": "2-digit"
+    },
+    "format",
+    1799179532633
+   ],
+   "expected": "5 בינו׳, 22:05",
+   "zoned": true
+  },
+  {
+   "id": "date day long#15757",
+   "group": "date day long",
+   "locale": "it",
+   "fn": "date",
+   "args": [
+    {
+     "day": "numeric",
+     "month": "long"
+    },
+    "format",
+    1715050900346
+   ],
+   "expected": "7 maggio",
+   "zoned": true
+  },
+  {
+   "id": "date month short#16775",
+   "group": "date month short",
+   "locale": "gl",
+   "fn": "date",
+   "args": [
+    {
+     "month": "short"
+    },
+    "all",
+    1733771624162
+   ],
+   "expected": "Dec",
+   "zoned": true
+  },
+  {
+   "id": "date date default#592",
+   "group": "date date default",
+   "locale": "en",
+   "fn": "date",
+   "args": [
+    null,
+    "date",
+    1735966327344
+   ],
+   "expected": "1/4/2025",
+   "zoned": true
+  },
+  {
+   "id": "date all default#1608",
+   "group": "date all default",
+   "locale": "de",
+   "fn": "date",
+   "args": [
+    null,
+    "all",
+    1737766228990
+   ],
+   "expected": "25.1.2025, 02:50:28",
+   "zoned": true
+  },
+  {
+   "id": "date time h:mm#2628",
+   "group": "date time h:mm",
+   "locale": "fr",
+   "fn": "date",
+   "args": [
+    {
+     "hour": "numeric",
+     "minute": "2-digit"
+    },
+    "time",
+    1810151440144
+   ],
+   "expected": "22:50",
+   "zoned": true
+  },
+  {
+   "id": "date timeline utc#3644",
+   "group": "date timeline utc",
+   "locale": "nl",
+   "fn": "date",
+   "args": [
+    {
+     "month": "short",
+     "day": "numeric",
+     "timeZone": "UTC"
+    },
+    "format",
+    1746099831392
+   ],
+   "expected": "1 mei",
+   "zoned": false
+  },
+  {
+   "id": "date timeline utc year#4665",
+   "group": "date timeline utc year",
+   "locale": "zh-CN",
+   "fn": "date",
+   "args": [
+    {
+     "month": "short",
+     "day": "numeric",
+     "year": "numeric",
+     "timeZone": "UTC"
+    },
+    "format",
+    1718111346995
+   ],
+   "expected": "2024年6月11日",
+   "zoned": false
+  },
+  {
+   "id": "date month year utc#5681",
+   "group": "date month year utc",
+   "locale": "zh-TW",
+   "fn": "date",
+   "args": [
+    {
+     "month": "short",
+     "year": "numeric",
+     "timeZone": "UTC"
+    },
+    "format",
+    1724235337996
+   ],
+   "expected": "2024年8月",
+   "zoned": false
+  },
+  {
+   "id": "formatTimeForPreference#6843",
+   "group": "formatTimeForPreference",
+   "locale": "uk",
+   "fn": "formatTimeForPreference",
+   "args": [
+    1784305389000,
+    "12h",
+    {}
+   ],
+   "expected": "7:23 пп",
+   "zoned": true
+  },
+  {
+   "id": "formatTimeForPreference second#7892",
+   "group": "formatTimeForPreference second",
+   "locale": "es",
+   "fn": "formatTimeForPreference",
+   "args": [
+    1784665629000,
+    "12h",
+    {
+     "precision": "second"
+    }
+   ],
+   "expected": "11:27:09 p. m.",
+   "zoned": true
+  },
+  {
+   "id": "formatTimeForPreference 2-digit#8854",
+   "group": "formatTimeForPreference 2-digit",
+   "locale": "pt-BR",
+   "fn": "formatTimeForPreference",
+   "args": [
+    1784125269000,
+    "24h",
+    {
+     "hour": "2-digit"
+    }
+   ],
+   "expected": "17:21",
+   "zoned": true
+  },
+  {
+   "id": "formatDateTimeForPreference context#9966",
+   "group": "formatDateTimeForPreference context",
+   "locale": "ko",
+   "fn": "formatDateTimeForPreference",
+   "args": [
+    1750423122349,
+    "auto",
+    {
+     "month": "short",
+     "day": "numeric",
+     "year": "numeric",
+     "hour": "numeric",
+     "minute": "2-digit"
+    }
+   ],
+   "expected": "2025년 6월 20일 오후 3:38",
+   "zoned": true
+  },
+  {
+   "id": "formatDateTimeForPreference quota#10961",
+   "group": "formatDateTimeForPreference quota",
+   "locale": "pl",
+   "fn": "formatDateTimeForPreference",
+   "args": [
+    1790518818931,
+    "auto",
+    {
+     "month": "short",
+     "day": "numeric",
+     "weekday": "short",
+     "hour": "numeric",
+     "minute": "2-digit"
+    }
+   ],
+   "expected": "niedz., 27 wrz, 17:20",
+   "zoned": true
+  },
+  {
+   "id": "formatDateTimeForPreference week#11986",
+   "group": "formatDateTimeForPreference week",
+   "locale": "ja",
+   "fn": "formatDateTimeForPreference",
+   "args": [
+    1708127901849,
+    "12h",
+    {
+     "weekday": "short",
+     "hour": "numeric",
+     "minute": "2-digit"
+    }
+   ],
+   "expected": "午前1:58 (土)",
+   "zoned": true
+  },
+  {
+   "id": "relative always#13037",
+   "group": "relative always",
+   "locale": "tr",
+   "fn": "relative",
+   "args": [
+    {
+     "numeric": "always"
+    },
+    2,
+    "day"
+   ],
+   "expected": "2 gün sonra",
+   "zoned": false
+  },
+  {
+   "id": "relative auto#14078",
+   "group": "relative auto",
+   "locale": "ar",
+   "fn": "relative",
+   "args": [
+    {
+     "numeric": "auto"
+    },
+    -1,
+    "year"
+   ],
+   "expected": "السنة الماضية",
+   "zoned": false
+  },
+  {
+   "id": "applyPlural#15121",
+   "group": "applyPlural",
+   "locale": "he",
+   "fn": "applyPlural",
+   "args": [
+    "chat.agentStatus.edit.count",
+    1000
+   ],
+   "expected": "עורך 1,000 קבצים",
+   "zoned": false
+  },
+  {
+   "id": "plural#16159",
+   "group": "plural",
+   "locale": "it",
+   "fn": "plural",
+   "args": [
+    4
+   ],
+   "expected": "other",
+   "zoned": false
+  },
+  {
+   "id": "list and#17188",
+   "group": "list and",
+   "locale": "gl",
+   "fn": "list",
+   "args": [
+    {
+     "type": "conjunction"
+    },
+    [
+     "Ivy",
+     "hielo"
+    ]
+   ],
+   "expected": "Ivy and hielo",
+   "zoned": false
+  },
+  {
+   "id": "list or#997",
+   "group": "list or",
+   "locale": "en",
+   "fn": "list",
+   "args": [
+    {
+     "type": "disjunction"
+    },
+    [
+     "Ivy",
+     "hielo"
+    ]
+   ],
+   "expected": "Ivy or hielo",
+   "zoned": false
+  },
+  {
+   "id": "t#2020",
+   "group": "t",
+   "locale": "de",
+   "fn": "t",
+   "args": [
+    "contextSidebar.context.percentUsed",
+    {
+     "percent": "42%"
+    }
+   ],
+   "expected": "42%% verwendet",
+   "zoned": false
+  },
+  {
+   "id": "number toLocaleString#3062",
+   "group": "number toLocaleString",
+   "locale": "nl",
+   "fn": "number",
+   "args": [
+    null,
+    0.05
+   ],
+   "expected": "0,05",
+   "zoned": false
+  },
+  {
+   "id": "number decimal max1#4104",
+   "group": "number decimal max1",
+   "locale": "zh-CN",
+   "fn": "number",
+   "args": [
+    {
+     "maximumFractionDigits": 1
+    },
+    15000000
+   ],
+   "expected": "15,000,000",
+   "zoned": false
+  },
+  {
+   "id": "number decimal 2/2#5150",
+   "group": "number decimal 2/2",
+   "locale": "zh-TW",
+   "fn": "number",
+   "args": [
+    {
+     "minimumFractionDigits": 2,
+     "maximumFractionDigits": 2
+    },
+    15000000
+   ],
+   "expected": "15,000,000.00",
+   "zoned": false
+  },
+  {
+   "id": "number compact#6181",
+   "group": "number compact",
+   "locale": "uk",
+   "fn": "number",
+   "args": [
+    {
+     "notation": "compact"
+    },
+    11
+   ],
+   "expected": "11",
+   "zoned": false
+  },
+  {
+   "id": "number compact max1#7222",
+   "group": "number compact max1",
+   "locale": "es",
+   "fn": "number",
+   "args": [
+    {
+     "notation": "compact",
+     "maximumFractionDigits": 1
+    },
+    1
+   ],
+   "expected": "1",
+   "zoned": false
+  },
+  {
+   "id": "number percent max1#8276",
+   "group": "number percent max1",
+   "locale": "pt-BR",
+   "fn": "number",
+   "args": [
+    {
+     "style": "percent",
+     "maximumFractionDigits": 1
+    },
+    25
+   ],
+   "expected": "2.500%",
+   "zoned": false
+  },
+  {
+   "id": "number usd#9341",
+   "group": "number usd",
+   "locale": "ko",
+   "fn": "number",
+   "args": [
+    {
+     "style": "currency",
+     "currency": "USD"
+    },
+    12.345
+   ],
+   "expected": "US$12.35",
+   "zoned": false
+  },
+  {
+   "id": "number usd max2#10390",
+   "group": "number usd max2",
+   "locale": "pl",
+   "fn": "number",
+   "args": [
+    {
+     "style": "currency",
+     "currency": "USD",
+     "maximumFractionDigits": 2
+    },
+    -3
+   ],
+   "expected": "-3,00 USD",
+   "zoned": false
+  },
+  {
+   "id": "number usd 2/4#11406",
+   "group": "number usd 2/4",
+   "locale": "ja",
+   "fn": "number",
+   "args": [
+    {
+     "style": "currency",
+     "currency": "USD",
+     "minimumFractionDigits": 2,
+     "maximumFractionDigits": 4
+    },
+    1
+   ],
+   "expected": "$1.00",
+   "zoned": false
+  },
+  {
+   "id": "number usd compact max1#12470",
+   "group": "number usd compact max1",
+   "locale": "tr",
+   "fn": "number",
+   "args": [
+    {
+     "style": "currency",
+     "currency": "USD",
+     "notation": "compact",
+     "maximumFractionDigits": 1
+    },
+    999999
+   ],
+   "expected": "$1 Mn",
+   "zoned": false
+  },
+  {
+   "id": "number megabyte#13519",
+   "group": "number megabyte",
+   "locale": "ar",
+   "fn": "number",
+   "args": [
+    {
+     "style": "unit",
+     "unit": "megabyte",
+     "maximumFractionDigits": 1
+    },
+    999999999
+   ],
+   "expected": "999,999,999 م.ب",
+   "zoned": false
+  },
+  {
+   "id": "number ms short#14547",
+   "group": "number ms short",
+   "locale": "he",
+   "fn": "number",
+   "args": [
+    {
+     "style": "unit",
+     "unit": "millisecond",
+     "unitDisplay": "short",
+     "maximumFractionDigits": 0
+    },
+    5
+   ],
+   "expected": "5 ms",
+   "zoned": false
+  },
+  {
+   "id": "number s short#15620",
+   "group": "number s short",
+   "locale": "it",
+   "fn": "number",
+   "args": [
+    {
+     "style": "unit",
+     "unit": "second",
+     "unitDisplay": "short",
+     "maximumFractionDigits": 1
+    },
+    -3
+   ],
+   "expected": "-3 s",
+   "zoned": false
+  },
+  {
+   "id": "number min short#16651",
+   "group": "number min short",
+   "locale": "gl",
+   "fn": "number",
+   "args": [
+    {
+     "style": "unit",
+     "unit": "minute",
+     "unitDisplay": "short",
+     "maximumFractionDigits": 0
+    },
+    12345
+   ],
+   "expected": "12,345 min",
+   "zoned": false
+  },
+  {
+   "id": "formatMoney#481",
+   "group": "formatMoney",
+   "locale": "en",
+   "fn": "formatMoney",
+   "args": [
+    12.3456
+   ],
+   "expected": "$12.35",
+   "zoned": false
+  },
+  {
+   "id": "formatCompactNumber#1495",
+   "group": "formatCompactNumber",
+   "locale": "de",
+   "fn": "formatCompactNumber",
+   "args": [
+    0
+   ],
+   "expected": "0",
+   "zoned": false
+  },
+  {
+   "id": "formatRetryCountdown#2521",
+   "group": "formatRetryCountdown",
+   "locale": "fr",
+   "fn": "formatRetryCountdown",
+   "args": [
+    90061
+   ],
+   "expected": "1j 1h",
+   "zoned": false
+  },
+  {
+   "id": "date release date#3539",
+   "group": "date release date",
+   "locale": "nl",
+   "fn": "date",
+   "args": [
+    {
+     "year": "numeric",
+     "month": "short",
+     "day": "numeric"
+    },
+    "format",
+    1780300930425
+   ],
+   "expected": "1 jun 2026",
+   "zoned": true
+  },
+  {
+   "id": "date short day#4553",
+   "group": "date short day",
+   "locale": "zh-CN",
+   "fn": "date",
+   "args": [
+    {
+     "month": "short",
+     "day": "numeric"
+    },
+    "format",
+    1799933047557
+   ],
+   "expected": "1月14日",
+   "zoned": true
+  },
+  {
+   "id": "date month year#5572",
+   "group": "date month year",
+   "locale": "zh-TW",
+   "fn": "date",
+   "args": [
+    {
+     "month": "long",
+     "year": "numeric"
+    },
+    "format",
+    1828406212524
+   ],
+   "expected": "2027年12月",
+   "zoned": true
+  },
+  {
+   "id": "date weekday#6590",
+   "group": "date weekday",
+   "locale": "uk",
+   "fn": "date",
+   "args": [
+    {
+     "weekday": "short"
+    },
+    "format",
+    1764829813162
+   ],
+   "expected": "чт",
+   "zoned": true
+  },
+  {
+   "id": "date medium#7606",
+   "group": "date medium",
+   "locale": "es",
+   "fn": "date",
+   "args": [
+    {
+     "dateStyle": "medium"
+    },
+    "format",
+    1826537978403
+   ],
+   "expected": "18 nov 2027",
+   "zoned": true
+  },
+  {
+   "id": "date medium short#8625",
+   "group": "date medium short",
+   "locale": "pt-BR",
+   "fn": "date",
+   "args": [
+    {
+     "dateStyle": "medium",
+     "timeStyle": "short"
+    },
+    "format",
+    1713568650156
+   ],
+   "expected": "20 de abr. de 2024, 02:17",
+   "zoned": true
+  },
+  {
+   "id": "date medium short 12h#9642",
+   "group": "date medium short 12h",
+   "locale": "ko",
+   "fn": "date",
+   "args": [
+    {
+     "dateStyle": "medium",
+     "timeStyle": "short",
+     "hour12": true
+    },
+    "format",
+    1710388084692
+   ],
+   "expected": "2024. 3. 14. 오전 5:48",
+   "zoned": true
+  },
+  {
+   "id": "date medium short 24h#10665",
+   "group": "date medium short 24h",
+   "locale": "pl",
+   "fn": "date",
+   "args": [
+    {
+     "dateStyle": "medium",
+     "timeStyle": "short",
+     "hour12": false
+    },
+    "format",
+    1778992066908
+   ],
+   "expected": "17 maj 2026, 07:27",
+   "zoned": true
+  },
+  {
+   "id": "date short time#11682",
+   "group": "date short time",
+   "locale": "ja",
+   "fn": "date",
+   "args": [
+    {
+     "timeStyle": "short"
+    },
+    "format",
+    1771989735479
+   ],
+   "expected": "5:22",
+   "zoned": true
+  },
+  {
+   "id": "date hh:mm#12700",
+   "group": "date hh:mm",
+   "locale": "tr",
+   "fn": "date",
+   "args": [
+    {
+     "hour": "2-digit",
+     "minute": "2-digit"
+    },
+    "format",
+    1732385237005
+   ],
+   "expected": "20:07",
+   "zoned": true
+  },
+  {
+   "id": "date hh:mm:ss#13718",
+   "group": "date hh:mm:ss",
+   "locale": "ar",
+   "fn": "date",
+   "args": [
+    {
+     "hour": "2-digit",
+     "minute": "2-digit",
+     "second": "2-digit"
+    },
+    "format",
+    1712025872177
+   ],
+   "expected": "05:44:32 ص",
+   "zoned": true
+  },
+  {
+   "id": "date weekday hh:mm#14734",
+   "group": "date weekday hh:mm",
+   "locale": "he",
+   "fn": "date",
+   "args": [
+    {
+     "weekday": "short",
+     "hour": "2-digit",
+     "minute": "2-digit"
+    },
+    "format",
+    1761881408408
+   ],
+   "expected": "יום ו׳ 05:30",
+   "zoned": true
+  },
+  {
+   "id": "date day hh:mm#15753",
+   "group": "date day hh:mm",
+   "locale": "it",
+   "fn": "date",
+   "args": [
+    {
+     "month": "short",
+     "day": "numeric",
+     "hour": "2-digit",
+     "minute": "2-digit"
+    },
+    "format",
+    1734952866983
+   ],
+   "expected": "23 dic, 13:21",
+   "zoned": true
+  },
+  {
+   "id": "date day long#16770",
+   "group": "date day long",
+   "locale": "gl",
+   "fn": "date",
+   "args": [
+    {
+     "day": "numeric",
+     "month": "long"
+    },
+    "format",
+    1724660224650
+   ],
+   "expected": "August 26",
+   "zoned": true
+  },
+  {
+   "id": "date month short#585",
+   "group": "date month short",
+   "locale": "en",
+   "fn": "date",
+   "args": [
+    {
+     "month": "short"
+    },
+    "all",
+    1810987870370
+   ],
+   "expected": "May",
+   "zoned": true
+  },
+  {
+   "id": "date date default#1600",
+   "group": "date date default",
+   "locale": "de",
+   "fn": "date",
+   "args": [
+    null,
+    "date",
+    1785462332552
+   ],
+   "expected": "31.7.2026",
+   "zoned": true
+  },
+  {
+   "id": "date all default#2618",
+   "group": "date all default",
+   "locale": "fr",
+   "fn": "date",
+   "args": [
+    null,
+    "all",
+    1817923731424
+   ],
+   "expected": "10/08/2027 21:48:51",
+   "zoned": true
+  },
+  {
+   "id": "date time h:mm#3636",
+   "group": "date time h:mm",
+   "locale": "nl",
+   "fn": "date",
+   "args": [
+    {
+     "hour": "numeric",
+     "minute": "2-digit"
+    },
+    "time",
+    1800285153209
+   ],
+   "expected": "17:12",
+   "zoned": true
+  },
+  {
+   "id": "date timeline utc#4658",
+   "group": "date timeline utc",
+   "locale": "zh-CN",
+   "fn": "date",
+   "args": [
+    {
+     "month": "short",
+     "day": "numeric",
+     "timeZone": "UTC"
+    },
+    "format",
+    1707092625694
+   ],
+   "expected": "2月5日",
+   "zoned": false
+  },
+  {
+   "id": "date timeline utc year#5675",
+   "group": "date timeline utc year",
+   "locale": "zh-TW",
+   "fn": "date",
+   "args": [
+    {
+     "month": "short",
+     "day": "numeric",
+     "year": "numeric",
+     "timeZone": "UTC"
+    },
+    "format",
+    1757642702979
+   ],
+   "expected": "2025年9月12日",
+   "zoned": false
+  },
+  {
+   "id": "date month year utc#6694",
+   "group": "date month year utc",
+   "locale": "uk",
+   "fn": "date",
+   "args": [
+    {
+     "month": "short",
+     "year": "numeric",
+     "timeZone": "UTC"
+    },
+    "format",
+    1777179545128
+   ],
+   "expected": "квіт. 2026 р.",
+   "zoned": false
+  },
+  {
+   "id": "formatTimeForPreference#7774",
+   "group": "formatTimeForPreference",
+   "locale": "es",
+   "fn": "formatTimeForPreference",
+   "args": [
+    1783494849000,
+    "12h",
+    {}
+   ],
+   "expected": "10:14 a. m.",
+   "zoned": true
+  },
+  {
+   "id": "formatTimeForPreference second#8739",
+   "group": "formatTimeForPreference second",
+   "locale": "pt-BR",
+   "fn": "formatTimeForPreference",
+   "args": [
+    1783044549000,
+    "auto",
+    {
+     "precision": "second"
+    }
+   ],
+   "expected": "5:09:09",
+   "zoned": true
+  },
+  {
+   "id": "formatTimeForPreference 2-digit#9866",
+   "group": "formatTimeForPreference 2-digit",
+   "locale": "ko",
+   "fn": "formatTimeForPreference",
+   "args": [
+    1784125269000,
+    "24h",
+    {
+     "hour": "2-digit"
+    }
+   ],
+   "expected": "17:21",
+   "zoned": true
+  },
+  {
+   "id": "formatDateTimeForPreference context#10972",
+   "group": "formatDateTimeForPreference context",
+   "locale": "pl",
+   "fn": "formatDateTimeForPreference",
+   "args": [
+    1800744137302,
+    "12h",
+    {
+     "month": "short",
+     "day": "numeric",
+     "year": "numeric",
+     "hour": "numeric",
+     "minute": "2-digit"
+    }
+   ],
+   "expected": "24 sty 2027, 12:42 AM",
+   "zoned": true
+  },
+  {
+   "id": "formatDateTimeForPreference quota#12006",
+   "group": "formatDateTimeForPreference quota",
+   "locale": "ja",
+   "fn": "formatDateTimeForPreference",
+   "args": [
+    1800019042500,
+    "24h",
+    {
+     "month": "short",
+     "day": "numeric",
+     "weekday": "short",
+     "hour": "numeric",
+     "minute": "2-digit"
+    }
+   ],
+   "expected": "1月15日(金) 15:17",
+   "zoned": true
+  },
+  {
+   "id": "formatDateTimeForPreference week#13010",
+   "group": "formatDateTimeForPreference week",
+   "locale": "tr",
+   "fn": "formatDateTimeForPreference",
+   "args": [
+    1766832457426,
+    "24h",
+    {
+     "weekday": "short",
+     "hour": "numeric",
+     "minute": "2-digit"
+    }
+   ],
+   "expected": "Cmt 12:47",
+   "zoned": true
+  },
+  {
+   "id": "relative always#14039",
+   "group": "relative always",
+   "locale": "ar",
+   "fn": "relative",
+   "args": [
+    {
+     "numeric": "always"
+    },
+    100,
+    "minute"
+   ],
+   "expected": "خلال 100 دقيقة",
+   "zoned": false
+  },
+  {
+   "id": "relative auto#15087",
+   "group": "relative auto",
+   "locale": "he",
+   "fn": "relative",
+   "args": [
+    {
+     "numeric": "auto"
+    },
+    -3,
+    "month"
+   ],
+   "expected": "לפני 3 חודשים",
+   "zoned": false
+  },
+  {
+   "id": "applyPlural#16143",
+   "group": "applyPlural",
+   "locale": "it",
+   "fn": "applyPlural",
+   "args": [
+    "chat.agentStatus.command.count",
+    1000
+   ],
+   "expected": "esecuzione di 1000 comandi",
+   "zoned": false
+  }
+ ]
+}
