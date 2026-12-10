@@ -5,6 +5,7 @@ import { ButtonFixture } from "./fixtures/button";
 import { CardFixture } from "./fixtures/card";
 import { CheckboxFixture } from "./fixtures/checkbox";
 import { CollapsibleFixture } from "./fixtures/collapsible";
+import { CommandFixture } from "./fixtures/command";
 import { ContentStateFixture } from "./fixtures/content-state";
 import { PauseClockFixture } from "./fixtures/pause-clock";
 import { ProviderLogoFixture } from "./fixtures/provider-logo";
@@ -26,6 +27,7 @@ const fixtures = new Map([
   ["chat", ChatFixture],
   ["checkbox", CheckboxFixture],
   ["collapsible", CollapsibleFixture],
+  ["command", CommandFixture],
   ["content-state", ContentStateFixture],
   ["pause-clock", PauseClockFixture],
   ["provider-logo", ProviderLogoFixture],

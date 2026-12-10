@@ -1,0 +1,12 @@
+textbox "Commands": not in the reference (NSH at 52,16)
+listbox "Commands": not in the reference (NSH at 16,48)
+heading "Suggestions": not in the reference (NSH at 20,52)
+option "New session": not in the reference (NSH at 20,88)
+option "Open project": not in the reference (NSH at 20,118)
+option "Settings": not in the reference (NSH at 20,148)
+option "Archived sessions": not in the reference (NSH at 20,178)
+heading "Themes": not in the reference (NSH at 20,217)
+option "Light theme": not in the reference (NSH at 20,253)
+option "Dark theme": not in the reference (NSH at 20,283)
+textbox "Commands": not in the reference (NSH at 52,332)
+11 hints; matched 21 of 21 controls and 11 of 11 texts

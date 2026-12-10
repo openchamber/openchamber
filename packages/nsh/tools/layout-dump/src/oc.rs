@@ -122,6 +122,9 @@ fn describe<E: TextEngine>(screen: &Screen, engine: &E, node: &LayoutNode) -> Ve
         if style.opacity < 1.0 {
             paint.insert("opacity".into(), json!(style.opacity));
         }
+        if style.effective_opacity < 1.0 {
+            out["effectiveOpacity"] = json!(style.effective_opacity);
+        }
     }
     if !paint.is_empty() {
         out["style"] = Value::Object(paint);

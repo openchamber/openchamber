@@ -3,6 +3,7 @@ import { ButtonFixture } from "./button";
 import { CardFixture } from "./card";
 import { CheckboxFixture } from "./checkbox";
 import { CollapsibleFixture } from "./collapsible";
+import { CommandFixture } from "./command";
 import { ContentStateFixture } from "./content-state";
 import { ProviderLogoFixture } from "./provider-logo";
 import { RadioFixture } from "./radio";
@@ -21,6 +22,7 @@ export const fixtures = new Map([
   ["card", CardFixture],
   ["checkbox", CheckboxFixture],
   ["collapsible", CollapsibleFixture],
+  ["command", CommandFixture],
   ["content-state", ContentStateFixture],
   ["provider-logo", ProviderLogoFixture],
   ["radio", RadioFixture],
