@@ -4,6 +4,7 @@ import { DiffCountFixture } from "./diff-count";
 import { DropdownMenuFixture } from "./dropdown-menu";
 import { DropdownTriggerFixture } from "./dropdown-trigger";
 import { InputFixture } from "./input";
+import { fireworksFixtures } from "./fireworks";
 import { LevitatingLogoFixture } from "./levitating-logo";
 import { MatchHighlightFixture } from "./match-highlight";
 import { MobileSheetListFixture } from "./mobile-sheet-list";
@@ -16,6 +17,7 @@ export const fixtures = new Map([
   ["dropdown-menu", DropdownMenuFixture],
   ["dropdown-trigger", DropdownTriggerFixture],
   ["input", InputFixture],
+  ...fireworksFixtures,
   ["levitating-logo", LevitatingLogoFixture],
   ["diff-count", DiffCountFixture],
   ["match-highlight", MatchHighlightFixture],
