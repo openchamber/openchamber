@@ -9,6 +9,8 @@ export type RelativeTimeFormatOptions = { numeric?: "always" | "auto"; style?: "
 
 const UNITS = new Set<string>(["second", "minute", "hour", "day", "week", "month", "quarter", "year"]);
 
+export type ResolvedRelativeTimeFormatOptions = { locale: string; style: "long"; numeric: "always" | "auto"; numberingSystem: string };
+
 export class RelativeTimeFormat {
   readonly #locale: ResolvedLocale;
   readonly #numeric: "always" | "auto";
@@ -42,7 +44,7 @@ export class RelativeTimeFormat {
     return (patterns[category] ?? patterns["*"] ?? patterns.other).replace("{n}", body);
   }
 
-  resolvedOptions(): { locale: string; style: "long"; numeric: "always" | "auto"; numberingSystem: string } {
+  resolvedOptions(): ResolvedRelativeTimeFormatOptions {
     return { locale: this.#locale.entry.resolved, style: "long", numeric: this.#numeric, numberingSystem: this.#locale.table.digits ? "arab" : "latn" };
   }
 }

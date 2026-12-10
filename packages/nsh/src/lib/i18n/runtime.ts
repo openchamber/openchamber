@@ -38,7 +38,7 @@ export const LOCALE_LABEL_KEYS = {
 
 export const LOCALE_STORAGE_KEY = "openchamber.i18n.v1";
 
-const INTL_LOCALE_BY_LOCALE: Record<Locale, string> = {
+const INTL_LOCALE_BY_LOCALE = {
   en: "en-US",
   de: "de-DE",
   fr: "fr-FR",
@@ -56,7 +56,7 @@ const INTL_LOCALE_BY_LOCALE: Record<Locale, string> = {
   he: "he-IL",
   it: "it-IT",
   gl: "gl-ES",
-};
+} as const satisfies Record<Locale, string>;
 
 export const getIntlLocale = (locale: Locale): string => INTL_LOCALE_BY_LOCALE[locale] ?? "en-US";
 

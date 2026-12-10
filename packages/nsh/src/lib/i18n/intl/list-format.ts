@@ -7,6 +7,8 @@ const SPANISH_E = /^(i|hi(?![aeiou]))/i;
 const SPANISH_U = /^((o|ho|8)|11(?!\d))/i;
 const HEBREW = /^\p{Script=Hebrew}/u;
 
+export type ResolvedListFormatOptions = { locale: string; type: string; style: string };
+
 export class ListFormat {
   readonly #locale: ResolvedLocale;
   readonly #patterns: ListPatterns;
@@ -42,7 +44,7 @@ export class ListFormat {
     return out + this.#join(this.#patterns.end, last) + last;
   }
 
-  resolvedOptions(): { locale: string; type: string; style: string } {
+  resolvedOptions(): ResolvedListFormatOptions {
     return { locale: this.#locale.entry.resolved, type: this.#type, style: this.#style };
   }
 }

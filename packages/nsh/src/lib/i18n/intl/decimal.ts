@@ -7,7 +7,11 @@ export type Rounding =
 
 export type Rounded = { negative: boolean; integer: string; fraction: string };
 
-function trim(digits: string, exponent: number): { digits: string; exponent: number } {
+export type RoundedDecimal = { value: Decimal; minFraction: number; minSignificant: number };
+
+type SignificantDigits = { digits: string; exponent: number };
+
+function trim(digits: string, exponent: number): SignificantDigits {
   let start = 0;
   while (start < digits.length && digits[start] === "0") start += 1;
   let end = digits.length;
@@ -81,7 +85,7 @@ function significantPosition(decimal: Decimal, maxSignificant: number): number {
   return magnitude(decimal) - maxSignificant + 1;
 }
 
-export function round(decimal: Decimal, rounding: Rounding): { value: Decimal; minFraction: number; minSignificant: number } {
+export function round(decimal: Decimal, rounding: Rounding): RoundedDecimal {
   if (rounding.kind === "fraction") {
     return { value: roundAt(decimal, fractionPosition(rounding.maxFraction)), minFraction: rounding.minFraction, minSignificant: 0 };
   }

@@ -1,14 +1,3 @@
-// The translations of the React app (packages/ui/src/lib/i18n/messages) as
-// the NSH app reads them: one JSON file per locale, English in `locales/`
-// (rust-i18n's format, bundled) and the others in src/lib/i18n/catalogs
-// (fetched on demand), written by `codegen.mjs`. Shared by the generator and
-// its check.
-//
-// React writes a parameter as `{name}` and NSH as `%{name}`; ICU blocks
-// (`{count, plural, one {# file} other {# files}}`) stay as written, since
-// the app's own `t` (src/lib/i18n) applies them. `decode(encode(text))`
-// gives back the React text exactly, which `codegen.mjs --check` proves for
-// every key of every locale.
 import { readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -24,8 +13,6 @@ export const CATALOGS_DIR = path.join(PACKAGE_DIR, 'src/lib/i18n/catalogs');
 const ICU_ARGUMENT = /^\s*([A-Za-z_]\w*)\s*,\s*(plural|selectordinal|select)\s*,/;
 const SIMPLE_NAME = /^[A-Za-z_]\w*$/;
 
-// The top-level `{...}` groups of a message, with nesting: a simple
-// parameter (`{name}`), an ICU block, or text React leaves as it is.
 export function scan(text) {
   const parts = [];
   let index = 0;
@@ -63,8 +50,6 @@ export function scan(text) {
   return parts;
 }
 
-// The parameters a message takes, by name: `string` for `{name}`, the ICU
-// type for an ICU block's argument.
 export function parameters(text) {
   const params = {};
   for (const part of scan(text)) {
@@ -78,9 +63,6 @@ export function encode(text) {
   return scan(text).map((part) => (part.kind === 'param' ? `%{${part.name}}` : part.text)).join('');
 }
 
-// The inverse of `encode` on its output: `%{name}` back to `{name}` outside
-// ICU blocks. A `%` that is React text before a parameter (Turkish
-// `%{percent}`, "%42") is encoded as `%%{percent}` and comes back as it was.
 export function decode(text) {
   return text.replace(/%\{([A-Za-z_]\w*)\}/g, '{$1}');
 }
@@ -90,8 +72,6 @@ export async function readLocales() {
   return [...source.LOCALES];
 }
 
-// Every locale's assembled dictionary, as the React app loads it
-// (`messages/<locale>.ts` `dict`).
 export async function readReactCatalog() {
   const locales = await readLocales();
   const catalog = {};
@@ -102,14 +82,10 @@ export async function readReactCatalog() {
   return catalog;
 }
 
-// English is the bundled base (`locales/`, which NSH's `t` and its types
-// read); every other language is an asset the app fetches when it switches
-// to it, as the React app imports a dictionary on demand.
 export function localeFile(locale) {
   return locale === 'en' ? path.join(LOCALES_DIR, 'en.json') : path.join(CATALOGS_DIR, `${locale}.json`);
 }
 
-// The newest modification time among the generator's inputs.
 export function newestInput() {
   let newest = 0;
   const visit = (file) => {
