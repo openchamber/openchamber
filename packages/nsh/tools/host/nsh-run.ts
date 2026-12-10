@@ -36,9 +36,9 @@ function writeWrappers(slugs: string[]) {
 const RESULT = /^(✓|✗|×|○) tests\/host\/ui-gen\/([^ ]+)\.test\.tsx(?: › (.*?))?(?: \(\d+(?:\.\d+)?m?s\))?$/;
 const LOAD = /^error tests\/host\/ui-gen\/([^ :]+)\.test\.tsx: (.*)$/;
 
-function run(slugs: string[]): Promise<{ reported: Set<string>; stalled: boolean; afterLoadError: boolean }> {
+function run(slugs: string[]): Promise<{ reported: Set<string>; stalled: boolean; afterLoadError: boolean; exitCode: number | null }> {
   writeWrappers(slugs);
-  return new Promise((done) => {
+  return new Promise((done, reject) => {
     const child = spawn("./scripts/nsh", ["test", "-j", JOBS, "tests/host/ui-gen"], { cwd: nsh, detached: true, env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" } });
     const reported = new Set<string>();
     let buffer = "";
@@ -90,29 +90,39 @@ function run(slugs: string[]): Promise<{ reported: Set<string>; stalled: boolean
     };
     child.stdout.on("data", feed);
     child.stderr.on("data", feed);
-    child.on("exit", () => {
+    child.once("error", (error) => {
       clearTimeout(timer);
-      done({ reported, stalled, afterLoadError: quietMs < STALL_MS });
+      reject(error);
+    });
+    child.once("close", (exitCode) => {
+      clearTimeout(timer);
+      done({ reported, stalled, afterLoadError: quietMs < STALL_MS, exitCode });
     });
   });
 }
 
 let pending = [...bySlug.keys()].sort();
 const started = Date.now();
-while (pending.length > 0) {
-  const { reported, stalled, afterLoadError } = await run(pending);
-  const left = pending.filter((name) => !reported.has(name));
-  console.log(`${reported.size} reported, ${left.length} left${stalled ? ", stalled" : ""} after ${Math.round((Date.now() - started) / 1000)} s`);
-  if (!stalled) {
-    for (const name of left) record({ file: bySlug.get(name)!, status: "no-result", name: "", message: "" });
-    break;
+try {
+  while (pending.length > 0) {
+    const { reported, stalled, afterLoadError, exitCode } = await run(pending);
+    const left = pending.filter((name) => !reported.has(name));
+    console.log(`${reported.size} reported, ${left.length} left${stalled ? ", stalled" : ""} after ${Math.round((Date.now() - started) / 1000)} s`);
+    if (!stalled) {
+      if (exitCode !== 0 && reported.size === 0) {
+        throw new Error(`NSH exited (${exitCode}) before reporting any host tests; see ${outPath}.log`);
+      }
+      for (const name of left) record({ file: bySlug.get(name)!, status: "no-result", name: "", message: "" });
+      break;
+    }
+    if (left.length === 0) break;
+    if (afterLoadError && reported.size > 0) {
+      pending = left;
+      continue;
+    }
+    record({ file: bySlug.get(left[0])!, status: "hang", name: "", message: `no output for ${STALL_MS} ms` });
+    pending = left.slice(1);
   }
-  if (left.length === 0) break;
-  if (afterLoadError && reported.size > 0) {
-    pending = left;
-    continue;
-  }
-  record({ file: bySlug.get(left[0])!, status: "hang", name: "", message: `no output for ${STALL_MS} ms` });
-  pending = left.slice(1);
+} finally {
+  rmSync(genDir, { recursive: true, force: true });
 }
-rmSync(genDir, { recursive: true, force: true });

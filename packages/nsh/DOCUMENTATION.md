@@ -433,7 +433,7 @@ NSH freezes the built-in prototypes. `Function.prototype.call` and `apply`, `Dat
 
 ### Proving it on packages/ui's own tests
 
-`bun tools/host/nsh-run.ts <list> <out.jsonl>` runs packages/ui test files, one path per line, unchanged under `nsh test` with the adapters installed: it writes a wrapper per file into `tests/host/ui-gen` (`import` of the install, then of the test file; removed at the end) and runs the directory. `bun:test` is `tests/support/bun-test.ts`, `nsh/test` with Bun's `mock`, `spyOn`, `jest` (fake timers included) and the matchers `nsh/test` lacks. `bun tools/host/ui-tests.ts bun <list> <dir>` runs the same files under Bun, each in its own process, for the comparison.
+`bun tools/host/nsh-run.ts <list> <out.jsonl>` runs packages/ui test files, one path per line, unchanged under `nsh test` with the adapters installed: it writes a wrapper per file into `tests/host/ui-gen` (`import` of the install, then of the test file; removed at the end) and runs the directory. The import checker admits only that two-import wrapper shape for test files; a failed NSH preflight exits the runner with an error and keeps the log. `bun:test` is `tests/support/bun-test.ts`, `nsh/test` with Bun's `mock`, `spyOn`, `jest` (fake timers included) and the matchers `nsh/test` lacks. `bun tools/host/ui-tests.ts bun <list> <dir>` runs the same files under Bun, each in its own process, for the comparison.
 
 A file that throws while it loads leaves `nsh test`'s runner waiting instead of failing (NSH 0.9.0), so the runner kills its process group when nothing is printed for `STALL_MS` (60 s; 15 s after a load error), records the first file without a result as hanging and starts again on the rest.
 

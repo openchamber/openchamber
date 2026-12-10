@@ -55,6 +55,12 @@ const resolveFile = (base: string): string | null => {
   return null;
 };
 
+const isGeneratedHostTest = (where: string, specifier: string, key: string, text: string): boolean =>
+  /^tests\/host\/ui-gen\/[^/]+\.test\.tsx$/.test(where)
+  && /^@\/.+\.(?:test|spec)$/.test(specifier)
+  && /\.(?:test|spec)\.tsx?$/.test(key)
+  && text === `import "../../../src/host/install";\nimport "${specifier}";\n`;
+
 const problems: string[] = [];
 const warnings: string[] = [];
 for (const file of walk(packageDir)) {
@@ -81,7 +87,8 @@ for (const file of walk(packageDir)) {
     }
     const key = path.relative(uiSource, module).split(path.sep).join("/");
     if (specifier.startsWith(".")) problems.push(`${where}: import packages/ui as "@/${key.replace(/\.tsx?$/, "")}", not by a relative path`);
-    if (!(key in registry.modules) && !(key in registry.known) && !hostProofImports.get(where)?.includes(specifier)) {
+    if (!(key in registry.modules) && !(key in registry.known)
+      && !hostProofImports.get(where)?.includes(specifier) && !isGeneratedHostTest(where, specifier, key, text)) {
       problems.push(`${where}: ${key} is not in shared-modules.json; prove it with tools/shared-ts/sweep.ts first (tools/shared-ts/README.md)`);
     }
     if (key in registry.hot && file.startsWith(path.join(packageDir, "src"))) warnings.push(`${where}: ${key} runs on a hot path in React (${registry.hot[key]}); keep it off NSH's per-delta and per-frame paths`);
