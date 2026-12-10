@@ -4,6 +4,7 @@ import { ButtonFixture } from "./fixtures/button";
 import { DiffCountFixture } from "./fixtures/diff-count";
 import { InputFixture } from "./fixtures/input";
 import { MatchHighlightFixture } from "./fixtures/match-highlight";
+import { OpenChamberLogoFixture } from "./fixtures/openchamber-logo";
 import { ChatFixture, SettingsFixture } from "./fixtures/screens";
 
 const fixtures = new Map([
@@ -11,6 +12,7 @@ const fixtures = new Map([
   ["input", InputFixture],
   ["diff-count", DiffCountFixture],
   ["match-highlight", MatchHighlightFixture],
+  ["openchamber-logo", OpenChamberLogoFixture],
   ["chat", ChatFixture],
   ["settings", SettingsFixture],
 ]);
