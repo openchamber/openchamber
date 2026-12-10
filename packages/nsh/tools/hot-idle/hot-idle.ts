@@ -176,15 +176,18 @@ export function prepareHotIdleApp() {
 }
 
 interface ReplaySettings {
+  out: string;
   fixtures: string;
   scrolls: number;
   step: number;
 }
 
-function launch(args: readonly string[], env: Record<string, string>, onLine?: (line: string) => void): Promise<string> {
+function launch(args: readonly string[], env: Record<string, string>, log: string, onLine?: (line: string) => void): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(path.join(nshHome, "nsh-0.9.0/bin/nsh"), args, { cwd: appDir, env });
     let output = "";
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
     let partial = "";
     const take = (chunk: Buffer) => {
       const text = chunk.toString("utf8");
@@ -194,10 +197,18 @@ function launch(args: readonly string[], env: Record<string, string>, onLine?: (
       partial = lines.pop() ?? "";
       for (const line of lines) onLine(line);
     };
-    child.stdout.on("data", take);
-    child.stderr.on("data", take);
+    child.stdout.on("data", (chunk: Buffer) => { stdout.push(chunk); take(chunk); });
+    child.stderr.on("data", (chunk: Buffer) => { stderr.push(chunk); take(chunk); });
     child.on("error", reject);
     child.on("close", (code) => {
+      try {
+        writeFileSync(`${log}.stdout.log`, Buffer.concat(stdout));
+        writeFileSync(`${log}.stderr.log`, Buffer.concat(stderr));
+        if (code !== 0 && existsSync(lcovPath)) copyFileSync(lcovPath, `${log}.failed.lcov.info`);
+      } catch (error) {
+        reject(error);
+        return;
+      }
       if (code === 0) resolve(output);
       else reject(new Error(`nsh ${args.join(" ")} exited ${code}:\n${output.slice(-4000)}`));
     });
@@ -228,7 +239,8 @@ async function runReplay(entry: string, settings: ReplaySettings, mode: "opened"
     mkdirSync(path.dirname(testFile), { recursive: true });
     writeFileSync(testFile, steps);
     rmSync(lcovPath, { force: true });
-    return launch(args, env, onLine).finally(() => rmSync(testFile, { force: true }));
+    const label = flag === "--coverage" ? mode : connected ? "trace" : "baseline-trace";
+    return launch(args, env, path.join(settings.out, label), onLine).finally(() => rmSync(testFile, { force: true }));
   };
   if (!connected) return launchWith(null);
   const pass: ProofPass = flag === "--trace" ? "trace" : mode;
@@ -245,7 +257,9 @@ async function runReplay(entry: string, settings: ReplaySettings, mode: "opened"
 }
 
 export async function assertHotModulesIdle(options: HotIdleOptions): Promise<HotIdleReport> {
+  const out = path.resolve(options.out ?? path.join(packageDir, ".nsh/hot-idle", path.basename(options.entry).replace(/\.\w+$/, "")));
   const settings: ReplaySettings = {
+    out,
     fixtures: path.resolve(options.fixtures ?? defaultFixtures()),
     scrolls: options.scrolls ?? 60,
     step: options.step ?? 400,
@@ -257,7 +271,6 @@ export async function assertHotModulesIdle(options: HotIdleOptions): Promise<Hot
   const maxStreamJsMs = options.maxStreamJsMs ?? 75;
   const maxStreamJsRatio = options.maxStreamJsRatio ?? 1.25;
   const maxCommitJsMs = options.maxCommitJsMs ?? 3;
-  const out = path.resolve(options.out ?? path.join(packageDir, ".nsh/hot-idle", path.basename(options.entry).replace(/\.\w+$/, "")));
   mkdirSync(out, { recursive: true });
 
   prepareHotIdleApp();
