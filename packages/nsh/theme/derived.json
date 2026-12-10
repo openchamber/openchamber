@@ -245,6 +245,51 @@
         "var(--surface-elevated)"
       ]
     },
-    "match-mark": "color-mix(in oklab, var(--primary) 25%, transparent)"
+    "match-mark": "color-mix(in oklab, var(--primary) 25%, transparent)",
+    "dropdown-trigger-bg": {
+      "light": "var(--surface-background)",
+      "dark": {
+        "over": [
+          "color-mix(in srgb, var(--foreground) 1%, transparent)",
+          "var(--surface-elevated)"
+        ]
+      }
+    },
+    "dropdown-trigger-bg-hover": {
+      "light": {
+        "over": [
+          "var(--interactive-hover)",
+          "var(--surface-background)"
+        ]
+      },
+      "dark": {
+        "over": [
+          "var(--interactive-hover)",
+          "var(--surface-elevated)"
+        ]
+      }
+    },
+    "dropdown-trigger-bg-open": {
+      "light": {
+        "over": [
+          "var(--interactive-active)",
+          "var(--surface-background)"
+        ]
+      },
+      "dark": {
+        "over": [
+          "var(--interactive-active)",
+          "var(--surface-elevated)"
+        ]
+      }
+    },
+    "dropdown-popup-bg": {
+      "light": "color-mix(in srgb, var(--surface-elevated) 50%, transparent)",
+      "dark": "color-mix(in srgb, var(--surface-elevated) 52%, transparent)"
+    },
+    "dropdown-item-destructive-hover": {
+      "light": "color-mix(in oklab, var(--destructive) 10%, transparent)",
+      "dark": "color-mix(in oklab, var(--destructive) 20%, transparent)"
+    }
   }
 }

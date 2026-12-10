@@ -23,6 +23,7 @@ import icon_close from "./close.svg";
 import icon_cloud from "./cloud.svg";
 import icon_command from "./command.svg";
 import icon_database_2 from "./database-2.svg";
+import icon_delete_bin from "./delete-bin.svg";
 import icon_donut_chart from "./donut-chart.svg";
 import icon_edit_box from "./edit-box.svg";
 import icon_external_link from "./external-link.svg";
@@ -61,7 +62,6 @@ import icon_stack from "./stack.svg";
 import icon_subtract from "./subtract.svg";
 import icon_target from "./target.svg";
 import icon_terminal_box from "./terminal-box.svg";
-import icon_delete_bin from "./delete-bin.svg";
 import icon_more_2 from "./more-2.svg";
 
 export const icons = {
@@ -90,6 +90,7 @@ export const icons = {
   "cloud": icon_cloud,
   "command": icon_command,
   "database-2": icon_database_2,
+  "delete-bin": icon_delete_bin,
   "donut-chart": icon_donut_chart,
   "edit-box": icon_edit_box,
   "external-link": icon_external_link,
@@ -128,7 +129,6 @@ export const icons = {
   "subtract": icon_subtract,
   "target": icon_target,
   "terminal-box": icon_terminal_box,
-  "delete-bin": icon_delete_bin,
   "more-2": icon_more_2,
 };
 

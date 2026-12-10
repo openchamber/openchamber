@@ -1,6 +1,8 @@
 import { ButtonFixture } from "./button";
 import { DateTimeFixture, DateTimeOpenFixture } from "./date-time";
 import { DiffCountFixture } from "./diff-count";
+import { DropdownMenuFixture } from "./dropdown-menu";
+import { DropdownTriggerFixture } from "./dropdown-trigger";
 import { InputFixture } from "./input";
 import { MatchHighlightFixture } from "./match-highlight";
 import { MobileSheetListFixture } from "./mobile-sheet-list";
@@ -10,6 +12,8 @@ import { OverlayScrollbarFixture } from "./overlay-scrollbar";
 
 export const fixtures = new Map([
   ["button", ButtonFixture],
+  ["dropdown-menu", DropdownMenuFixture],
+  ["dropdown-trigger", DropdownTriggerFixture],
   ["input", InputFixture],
   ["diff-count", DiffCountFixture],
   ["match-highlight", MatchHighlightFixture],

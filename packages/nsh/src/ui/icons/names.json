@@ -24,6 +24,7 @@
   "cloud",
   "command",
   "database-2",
+  "delete-bin",
   "donut-chart",
   "edit-box",
   "external-link",
@@ -62,6 +63,5 @@
   "subtract",
   "target",
   "terminal-box",
-  "delete-bin",
   "more-2"
 ]

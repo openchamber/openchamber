@@ -3,6 +3,8 @@ import { host, mount, Text, View } from "nsh";
 import { ButtonFixture } from "./fixtures/button";
 import { DateTimeClockFixture, DateTimeFixture, DateTimeOpenFixture } from "./fixtures/date-time";
 import { DiffCountFixture } from "./fixtures/diff-count";
+import { DropdownMenuFixture, DropdownMenuLongFixture } from "./fixtures/dropdown-menu";
+import { DropdownTriggerFixture } from "./fixtures/dropdown-trigger";
 import { InputFixture } from "./fixtures/input";
 import { MatchHighlightFixture } from "./fixtures/match-highlight";
 import { MobileSheetListFixture } from "./fixtures/mobile-sheet-list";
@@ -13,6 +15,9 @@ import { ChatFixture, SettingsFixture } from "./fixtures/screens";
 
 const fixtures = new Map([
   ["button", ButtonFixture],
+  ["dropdown-menu", DropdownMenuFixture],
+  ["dropdown-menu-long", DropdownMenuLongFixture],
+  ["dropdown-trigger", DropdownTriggerFixture],
   ["input", InputFixture],
   ["diff-count", DiffCountFixture],
   ["match-highlight", MatchHighlightFixture],
