@@ -114,11 +114,13 @@ describe("hot modules reached from shipped code", () => {
     expect(checkImports({ ...mixed, registry, allowances: [] })).toEqual([expect.stringContaining("reaches sync/optimistic.ts")]);
   });
 
-  test("a type-only import in shipped code is still admitted by the registry", () => {
-    const dirs = tree({ ...ui, "nsh/src/state/bridge.ts": `import type { Loader } from "@/sync/loader";\nexport const bridged: Loader | null = null;\n` });
-    expect(checkImports({ ...dirs, registry, allowances: [] })).toEqual([
-      expect.stringContaining("sync/loader.ts is not in shared-modules.json"),
-    ]);
+  test("a type-only import needs no registry entry, but keeps the @/ form", () => {
+    const typeOnly = tree({ ...ui, "nsh/src/state/bridge.ts": `import type { Loader } from "@/sync/loader";\nexport const bridged: Loader | null = null;\n` });
+    expect(checkImports({ ...typeOnly, registry, allowances: [] })).toEqual([]);
+    const value = tree({ ...ui, "nsh/src/state/bridge.ts": `import { apply } from "@/sync/loader";\nexport const bridged = apply;\n` });
+    expect(checkImports({ ...value, registry, allowances: [] })).toContainEqual(expect.stringContaining("sync/loader.ts is not in shared-modules.json"));
+    const relative = tree({ ...ui, "nsh/src/state/bridge.ts": `import type { Loader } from "../../../ui/src/sync/loader";\nexport const bridged: Loader | null = null;\n` });
+    expect(checkImports({ ...relative, registry, allowances: [] })).toEqual([expect.stringContaining(`import packages/ui as "@/sync/loader", not by a relative path`)]);
   });
 
   test("tests may reach hot modules", () => {
