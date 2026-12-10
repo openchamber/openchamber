@@ -15,6 +15,7 @@ type RuntimeEvent = { readonly detail?: RuntimeEndpointChangedDetail };
 type HostWindow = {
   __OPENCHAMBER_API_BASE_URL__?: string;
   __OPENCHAMBER_LOCAL_ORIGIN__?: string;
+  location?: { origin?: string };
   addEventListener(type: string, listener: (event: RuntimeEvent) => void): void;
   removeEventListener(type: string, listener: (event: RuntimeEvent) => void): void;
   dispatchEvent(event: CustomEvent<RuntimeEndpointChangedDetail>): boolean;
@@ -31,6 +32,7 @@ const hostWindow = (): HostWindow | undefined => {
 const injectedApiBaseUrl = (): string => hostWindow()?.__OPENCHAMBER_API_BASE_URL__?.trim() ?? "";
 
 export const MOBILE_DISCONNECTED_RUNTIME_KEY = "mobile-disconnected";
+export const IN_APP_ORIGIN = "http://nsh.invalid";
 const UNINITIALIZED_RUNTIME_KEY = "url:default";
 
 const endpoint = signal({ apiBaseUrl: "", runtimeKey: "" });
@@ -83,9 +85,13 @@ export const captureRuntimeInstance = (): (() => boolean) => {
 export const initializeRuntimeEndpoint = (options: { apiBaseUrl?: string | null; runtimeKey?: string | null } = {}): void => {
   const current = untracked(endpoint);
   if (current.apiBaseUrl || current.runtimeKey) return;
-  const apiBaseUrl = options.apiBaseUrl?.trim() ?? "";
-  if (!apiBaseUrl) return;
-  endpoint.set({ apiBaseUrl, runtimeKey: options.runtimeKey?.trim() || normalizeRuntimeUrlKey(apiBaseUrl) });
+  const apiBaseUrl = options.apiBaseUrl?.trim() || injectedApiBaseUrl();
+  const pageOrigin = hostWindow()?.location?.origin ?? "";
+  const sameOriginBaseUrl = /^https?:\/\//.test(pageOrigin) && pageOrigin !== IN_APP_ORIGIN ? pageOrigin : "";
+  if (!apiBaseUrl && !sameOriginBaseUrl) return;
+  const localOrigin = hostWindow()?.__OPENCHAMBER_LOCAL_ORIGIN__?.trim() ?? "";
+  const local = localOrigin && (!apiBaseUrl || sameOrigin(apiBaseUrl, localOrigin));
+  endpoint.set({ apiBaseUrl, runtimeKey: options.runtimeKey?.trim() || (local ? "local" : normalizeRuntimeUrlKey(apiBaseUrl || sameOriginBaseUrl)) });
 };
 
 export const switchRuntimeEndpoint = (options: {

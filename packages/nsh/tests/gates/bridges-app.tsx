@@ -61,13 +61,8 @@ const nativeFetch = globalThis.fetch;
 
 globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input);
-  if (!url.includes("/api/")) return nativeFetch(input, init);
+  if (!url.includes("/api/") || url.includes("/api/session/s1/message")) return nativeFetch(input, init);
   requests.push(url.replace(/^https?:\/\/[^/]+/, ""));
-  if (url.includes("/api/session/s1/message")) {
-    const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
-    reads.set(JSON.stringify({ origin: new URL(url).origin, directory: decodeURIComponent(headers.get("x-opencode-directory") ?? "") }));
-    return new Response(JSON.stringify([]), { status: 200, headers: { "content-type": "application/json" } });
-  }
   ran("request");
   if (url.includes("/api/git/project")) {
     // SAFETY: packages/ui's project overview read posts a JSON body with the directories it asks about.
@@ -183,7 +178,7 @@ mount(() => (
     <Button id="rename-s2" onPress={() => replace([row("s1", "First"), row("s2", "Renamed")])} />
     <Button id="add-s3" onPress={() => replace([row("s1", "First"), row("s2", "Second"), row("s3", "Third")])} />
     <Button id="live-busy-s1" onPress={() => live.set({ items: [{ id: "s1", title: "First", updated: 1_700_000_000_000, busy: true, parentId: null, projectId: "project-app", directory: DIRECTORY, created: 1_699_000_000_000, idle: null, viewed: null, archived: null, agent: "build", cost: 0 }], loaded: true })} />
-    <Button id="load-s1" onPress={() => void runtime.messageLoader.loadComplete({ directory: DIRECTORY, sessionID: "s1" }).catch((error: Error) => reads.set(`failed: ${error.message}`))} />
+    <Button id="load-s1" onPress={() => void runtime.messageLoader.loadComplete({ directory: DIRECTORY, sessionID: "s1" }).then(() => reads.set("complete"), (error: Error) => reads.set(`failed: ${error.message}`))} />
     <Text testID="message-read">{() => reads()}</Text>
     <Text testID="location-origin">{() => location.origin}</Text>
     <Button id="switch-runtime" onPress={() => {

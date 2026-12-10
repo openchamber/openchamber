@@ -27,7 +27,12 @@ type NativeSecureStorage = {
   internalRemoveItem: (options: { prefixedKey: string; sync: boolean }) => Promise<{ success: boolean }>;
 };
 
-export const nativeSecure = SecureStorage as unknown as NativeSecureStorage;
+const secureStoragePlugin = SecureStorage as unknown as NativeSecureStorage;
+export const nativeSecure: NativeSecureStorage = {
+  internalSetItem: (options) => secureStoragePlugin.internalSetItem(options),
+  internalGetItem: (options) => secureStoragePlugin.internalGetItem(options),
+  internalRemoveItem: (options) => secureStoragePlugin.internalRemoveItem(options),
+};
 export const KEYCHAIN_ACCESS_WHEN_UNLOCKED = 0;
 
 const prefixedTokenKey = (key: string): string =>

@@ -265,8 +265,10 @@ describe('runtime auth headers', () => {
 
   test('never reuses a local URL token for another origin', async () => {
     const previousFetch = globalThis.fetch;
+    const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
     let fetchCount = 0;
     try {
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: globalThis });
       clearRuntimeUrlAuthToken();
       globalThis.fetch = (async (input: RequestInfo | URL) => {
         fetchCount += 1;
@@ -284,6 +286,8 @@ describe('runtime auth headers', () => {
       expect(fetchCount).toBe(2);
     } finally {
       globalThis.fetch = previousFetch;
+      if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
+      else Reflect.deleteProperty(globalThis, 'window');
       clearRuntimeUrlAuthToken();
     }
   });

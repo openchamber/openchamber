@@ -1,7 +1,7 @@
 import { colorScheme, effect, inputModality, keyboardFrame, lifecycle, network, pixelRatio, platform, reduceMotion, untracked, wakeCount, windowSize } from "nsh";
 import { Application, currentWindow, isAvailable as desktopAvailable } from "nsh/desktop";
 
-import { getRuntimeApiBaseUrl } from "../state/runtime-switch";
+import { getRuntimeApiBaseUrl, IN_APP_ORIGIN } from "../state/runtime-switch";
 import { Capacitor } from "./capacitor/core";
 import { type FocusedField, focusedField } from "./focus";
 import { openExternal } from "./open";
@@ -131,8 +131,6 @@ type HistoryEntry = { url: string; state: HistoryState };
 const firstEntry: HistoryEntry = { url: "/", state: null };
 
 const history = { entries: [firstEntry], index: 0 };
-
-const IN_APP_ORIGIN = "http://nsh.invalid";
 
 export function appOrigin(): string {
   try {

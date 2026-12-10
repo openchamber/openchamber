@@ -220,9 +220,13 @@ export const getRuntimeUrlAuthTokenSync = (): string => {
 };
 
 export const getLocalRuntimeUrlAuthTokenSync = (localOrigin?: string | null): string => {
-  const token = localOrigin ? readValidLocalRuntimeUrlAuthTokenSync(localOrigin) : '';
-  if (!token && localOrigin && typeof window !== 'undefined') {
-    void refreshLocalRuntimeUrlAuthToken(localOrigin).catch(() => {});
+  const origin = localOrigin ? normalizeOrigin(localOrigin) : '';
+  if (!origin) return '';
+  const owner = localRuntimeUrlAuthRefreshOrigin || localRuntimeUrlAuthOrigin;
+  if (owner && owner !== origin) return '';
+  const token = readValidLocalRuntimeUrlAuthTokenSync(origin);
+  if (!token && typeof window !== 'undefined') {
+    void refreshLocalRuntimeUrlAuthToken(origin).catch(() => {});
   }
   return token;
 };

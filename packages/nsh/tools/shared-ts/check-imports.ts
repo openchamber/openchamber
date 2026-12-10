@@ -101,6 +101,7 @@ const hostProofImports = new Map<string, readonly string[]>([
   ["tests/window/own/apps-deepLinkNavigation.test.tsx", ["@/apps/deepLinkNavigation.test"]],
   ["tests/window/own/apps-mobileConnections.test.tsx", ["@/apps/mobileConnections.test"]],
   ["tests/window/own/components-layout-openGuestFrameSurface.test.tsx", ["@/components/layout/openGuestFrameSurface.test"]],
+  ["tests/window/own/components-machines-machine-row-text.test.tsx", ["@/components/sections/machines/machine-row-text.test"]],
   ["tests/window/own/components-session-sidebar-list-goneFolderArchive.test.tsx", ["@/components/session/sidebar/list/goneFolderArchive.test"]],
   ["tests/window/own/components-session-sidebar-list-useSessionPrefetch.test.tsx", ["@/components/session/sidebar/list/useSessionPrefetch.test"]],
   ["tests/window/own/components-views-git-useGitOperationRecovery.test.tsx", ["@/components/views/git/useGitOperationRecovery.test"]],
@@ -114,6 +115,9 @@ const hostProofImports = new Map<string, readonly string[]>([
   ["tests/window/own/stores-useQuotaStore-refresh.test.tsx", ["@/stores/useQuotaStore.refresh.test"]],
   ["tests/window/own/stores-useQuotaStore-same-origin.test.tsx", ["@/stores/useQuotaStore.same-origin.test"]],
   ["tests/window/own/lib-desktop.test.tsx", ["@/lib/desktop.test"]],
+  ["tests/window/own/lib-account-phoneAccount.test.tsx", ["@/lib/account/phoneAccount.test"]],
+  ["tests/window/own/lib-relay-tunnel-client.test.tsx", ["@/lib/relay/tunnel-client.test"]],
+  ["tests/window/own/lib-runtime-auth.test.tsx", ["@/lib/runtime-auth.test"]],
   ["tests/window/own/lib-locations-location.test.tsx", ["@/lib/locations/location.test"]],
   ["tests/window/seam-app.tsx", [
     "@/hooks/useDebouncedValue",

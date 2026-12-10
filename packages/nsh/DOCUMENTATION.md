@@ -690,6 +690,8 @@ packages/ui decides layout, lifecycle and platform from `window`, `document` and
 
 The desktop shell's own globals (`__OPENCHAMBER_DESKTOP__`, `__OPENCHAMBER_ELECTRON__`, `__OPENCHAMBER_PLATFORM__`) come from `installDesktopShell(bridge, identity)`, and its native events reach packages/ui's `window` listeners through `emitToPackagesUi(event, detail)`, as Electron's preload dispatches them; the bridge itself is `src/desktop` (`createDesktopBridge`).
 
+An injected desktop local origin identifies the local runtime even when the development proxy deliberately leaves the API base empty. The reserved `nsh.invalid` origin is only a base for in-app URLs; it must not initialize a connected runtime.
+
 What the seam does not answer, and what a user of the NSH app sees until something does:
 
 - **DOM**: `document.createElement` and `createElementNS` give inert element stand-ins (attributes, classes, style, children accepted and kept, nothing drawn), so a library that injects a `<style>` when it loads (sonner) loads; `createRange`, `createTreeWalker`, `getComputedStyle`, `document.fonts` and measuring a node are absent or throw, and queries (`querySelector`, `getElementById`, `getSelection`) find nothing. Paths that build DOM to show or measure it (download links, text measurement) do nothing visible and stay hand work.
@@ -704,6 +706,8 @@ What the seam does not answer, and what a user of the NSH app sees until somethi
 `tests/window/seam.test.tsx` hosts packages/ui's `useDeviceInfo`, `useTabletLayout`, `useDebouncedValue`, `onSurfaceAttentionChange` and `subscribeWorktreeTopologyRevalidation` and checks what reruns on a resize, a lifecycle change, a network change and navigation, on a desktop and on a phone. `tests/window/load-graph.test.tsx` loads the 629 packages/ui modules NSH runs (class c, not hand work, no JSX in their graph; regenerate `load-graph.modules.ts` when the classification changes) with and without the seam and fails on any module that loads without it and not with it. `tests/window/own/` runs packages/ui's own tests of the modules behind the seam.
 
 `bun tools/state/classify.ts <ledger.tsv> <out.tsv> --layer --window-map <map.tsv> --window-seam` judges each window or document read and event from the host adapters' map against what the seam answers.
+
+NSH's headless test file defaults to iOS. Desktop-browser suites use `tests/support/desktop-browser.ts` to select their intended browser identity while keeping the window seam installed. The phone-account suite substitutes the secure-store boundary; it does not validate a native keychain in NSH. `mobileConnections.test.ts` starts real loopback HTTP peers with `node:http`, which NSH does not provide; the unchanged suite needs Bun for those cases.
 
 ## What to expect from NSH
 
