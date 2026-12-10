@@ -2,8 +2,8 @@ import { computed, List, signal, Text, untracked, View } from "nsh";
 
 import { Icon } from "../icon";
 import { OverlayScroll } from "../overlay-scrollbar/overlay-scrollbar";
-import { flattenTree, getAllExpandableIds, getExpandableIdsAboveDepth, parseJsonToTree } from "./json-tree-utils";
-import type { FlatJsonNode, JsonTreeNode } from "./json-tree-utils";
+import { flattenTree, getAllExpandableIds, getExpandableIdsAboveDepth, parseJsonToTree } from "@/lib/jsonTreeUtils";
+import type { FlatJsonNode, JsonTreeNode } from "@/lib/jsonTreeUtils";
 
 export type JsonTreeViewerHandle = {
   expandAll: () => void;

@@ -23,6 +23,7 @@ It is not a Bun workspace and has no `package.json`, on purpose: `nsh` bundles, 
 | `harness/` | The test harness app: `Harness.tsx` mounts the fixture `host.params.unit` names (`harness/fixtures/<unit>.tsx`); `probe.ts` records handler calls |
 | `tests/<group>/<unit>.test.tsx` | Behavior tests, headless. `tests/helpers/open-unit.ts` opens the harness on a unit |
 | `tests/quickjs/` | `packages/ui` modules run unchanged in QuickJS, against what Bun gives |
+| `shared-modules.json`, `tools/shared-ts/` | The packages/ui modules NSH imports through `@/` and the sweep that proves them (*Shared modules from packages/ui*) |
 | `snapshots/ui/<unit>.snapshot.test.tsx` | Real-window screenshots of a fixture (run with `--target macos`); `snapshots/screens/` shoots the screens at 1440×900 |
 | `reference/` | The React side: `react/` is a Vite page that renders packages/ui's component in the same fixture (`react/fixtures/<unit>.tsx`), which the reference stand (`scripts/reference`) reads; `tokens.html` is the page the theme codegen reads tokens from |
 | `tools/layout-dump` | Rust tool: the layout tree of a mounted fixture as JSON; `--oc` writes the reference stand's tree format (`src/oc.rs`) |
@@ -168,6 +169,28 @@ Wall time, nothing else heavy running.
 | `ref.mjs unit button` on the reference stand, both schemes: first read / cached | 6.7 s / 0.6 s |
 
 Without the committed lock (above) the same new worktree took 24 s for its first check and 163 s for its first test, and the shared target grew to 11 GB with the second set of artifacts.
+
+## Shared modules from packages/ui
+
+Logic packages/ui already has is imported, not copied: `import { normalizeFilePath } from "@/lib/path-utils"`, the path packages/ui itself uses. `nsh.json` aliases `@` to `../ui/src` for the bundler and `tsconfig.json` maps `@/*` for the type check, so a packages/ui module's own `@/` imports resolve the same way.
+
+A module is imported only once `tools/shared-ts` proved it (`tools/shared-ts/README.md`): its packages/ui tests, or cases written from its source where it has none, run in QuickJS and record exactly what they record in Bun, it calls nothing QuickJS answers differently (`Intl`, `localeCompare`), and its types check without the DOM library. `units/shared-ts/report.md` is the last run's verdict for every candidate. `shared-modules.json` lists the proven modules (`modules`, with the tests and case count), the two taken before the proof existed with the reason (`known`), and the proven ones that run per streamed delta or per scroll frame in React (`hot`). `scripts/nsh` runs `tools/shared-ts/check-imports.ts` before `check` and `test`: it fails on a packages/ui import that is not `@/` or not listed, and warns when `src/` imports a `hot` module. The state-binding fixtures and the storage adapter have a separate, exact file-and-import list in the checker because `tests/state` exercises those imports with the NSH host modules; that proof does not admit the same modules for other callers.
+
+```sh
+bun tools/shared-ts/sweep.ts --modules tools/shared-ts/candidates.tsv --write-registry
+```
+
+### Why one source and not ports
+
+A copy drifts from packages/ui on the next fix there, and nothing tells the port. Three copies (`textDirection`, `fileSize`, `jsonTreeUtils`) were replaced by the shared module once the sweep showed the same records; the JSON tree's copy had been rewritten for typed values and an early loop exit, with the same output. Copies that changed behavior on purpose stay: `src/lib/i18n/format.ts` fills rust-i18n's `%{name}`, the mobile header's classes are NSH's own.
+
+### Why `tsconfig.json` repeats NSH's paths
+
+A `paths` in the app's `tsconfig.json` replaces the one `.nsh/tsconfig.json` generates instead of merging with it, so `nsh`, `nsh/*` and the `*` fallback are written out again beside `@/*`, relative to the package.
+
+### Why a proven module can still stay out of a hot path
+
+The proof says QuickJS computes the same thing, not that it should: a module React runs on every streamed delta or scroll frame belongs, in NSH, to the Rust transcript store, the sync layer or a native list (*The transcript*, `DATA.md`). `hot` names them and why.
 
 ## Translations and formatting
 

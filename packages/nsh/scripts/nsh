@@ -37,6 +37,14 @@ elif [ ! -f "$package/locales/.generated" ]; then
   exit 1
 fi
 
+# packages/ui modules are imported only once tools/shared-ts proved them
+# (shared-modules.json); a type check or a test run says which are not.
+if command -v bun >/dev/null 2>&1; then
+  case "${1:-}" in
+    check|test) (cd "$package" && bun tools/shared-ts/check-imports.ts) ;;
+  esac
+fi
+
 # TypeScript checks the packages/ui modules the app shares against their
 # declarations (packages/ui/.tsbuild), which packages/ui's own build writes
 # with the DOM types; incremental, about half a second when nothing changed.

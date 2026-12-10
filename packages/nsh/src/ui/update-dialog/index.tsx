@@ -2,7 +2,7 @@ import { effect, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Dialog } from "nsh/base";
 
-import { formatCanaryBuild, parseCanaryVersion } from "../../../../ui/src/lib/updateChannel";
+import { formatCanaryBuild, parseCanaryVersion } from "@/lib/updateChannel";
 import { Button } from "../button";
 import { FloatingEdges, FLOATING_SHADOW } from "../elevation";
 import { Icon } from "../icon";

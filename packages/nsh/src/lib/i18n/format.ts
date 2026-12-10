@@ -1,4 +1,4 @@
-import { hasRightToLeftText, isolateInsertedText } from "./textDirection";
+import { hasRightToLeftText, isolateInsertedText } from "@/lib/i18n/textDirection";
 
 export type I18nValue = string | number | boolean | null | undefined;
 

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "nsh/test";
 
-import { flattenTree, getAllExpandableIds, getExpandableIdsAboveDepth, parseJsonToTree } from "../../src/ui/json-tree/json-tree-utils";
-import type { FlatJsonNode } from "../../src/ui/json-tree/json-tree-utils";
+import { flattenTree, getAllExpandableIds, getExpandableIdsAboveDepth, parseJsonToTree } from "@/lib/jsonTreeUtils";
+import type { FlatJsonNode } from "@/lib/jsonTreeUtils";
 import { stripJsonComments } from "../../src/ui/json-tree/strip-json-comments";
 
 const rows = (json: string, collapsed: string[] = []) =>

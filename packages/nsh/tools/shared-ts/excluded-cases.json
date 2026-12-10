@@ -1,0 +1,34 @@
+{
+  "components/views/usage/usageStatsModel.test.ts": {
+    "buildActivitySeries > leaves no gap between bars when DST skips midnight": {
+      "module": null,
+      "reason": "the test moves the process to another time zone through process.env.TZ, which QuickJS does not read; NSH runs in the system's zone"
+    },
+    "buildActivitySeries > skips a calendar date the zone never had and still ends on the last real day": {
+      "module": null,
+      "reason": "the test moves the process to another time zone through process.env.TZ, which QuickJS does not read; NSH runs in the system's zone"
+    }
+  },
+  "lib/easter-eggs/lines.test.ts": {
+    "calendar > moving holidays follow their own calendars": {
+      "module": "lib/easter-eggs/calendar.ts",
+      "reason": "Chinese, Hebrew and Islamic dates come from Intl.DateTimeFormat calendars, which NSH's Intl does not have"
+    },
+    "lines > only a clear net deletion gets a line, in the right plural": {
+      "module": "lib/easter-eggs/lines.ts",
+      "reason": "the plural comes from Intl.PluralRules, which NSH's Intl does not have"
+    }
+  },
+  "../../nsh/tools/shared-ts/cases/lib/i18n/format.cases.js": {
+    "formatTemplate > prototype-like key": {
+      "module": null,
+      "reason": "a parameter named after an Object.prototype method fills in the method's source text, which each engine prints in its own layout (Function.prototype.toString)"
+    }
+  },
+  "../../nsh/tools/shared-ts/cases/lib/opencode/json.cases.js": {
+    "toJsonRecord > cycle throws": {
+      "module": null,
+      "reason": "the error is JSON.stringify's own, and each engine words it differently (Bun: \"JSON.stringify cannot serialize cyclic structures.\", QuickJS: \"circular reference\")"
+    }
+  }
+}

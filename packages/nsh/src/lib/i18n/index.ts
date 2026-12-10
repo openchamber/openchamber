@@ -3,7 +3,7 @@ import { addTranslations, setLocale as setNshLocale, t as nshT, type Translation
 
 import { CATALOG_URLS, type I18nParameters, type I18nValue } from "./catalog.generated";
 import { applyPluralTemplate, formatTemplate, templateParts, type I18nParams } from "./format";
-import { hasRightToLeftText, isolateInsertedText } from "./textDirection";
+import { hasRightToLeftText, isolateInsertedText } from "@/lib/i18n/textDirection";
 import { NumberFormat, PluralRules, setDefaultIntlTag } from "./intl";
 import {
   DEFAULT_LOCALE,

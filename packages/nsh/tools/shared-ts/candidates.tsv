@@ -1,0 +1,520 @@
+# Candidates for the shared-ts sweep (README.md): a module under packages/ui/src, then the packages/ui tests linked to it.
+# The port ledger's class a at d1726db391 (runtime graph without React, DOM, browser globals or packages), less the wave-3 units
+# toolDiffPreview, permissionCardPatterns and longErrorPreview, plus the modules NSH had copied before it could import them.
+packages/ui/src/components/chat/composer/input/createComposerSubmitErrorMessage.ts	none linked
+packages/ui/src/components/chat/engine/placeChildren.ts	packages/ui/src/components/chat/engine/placeChildren.test.ts
+packages/ui/src/components/chat/engine/rowHeightMemory.ts	none linked
+packages/ui/src/components/chat/engine/transcriptAnchor.ts	packages/ui/src/components/chat/engine/transcriptAnchor.test.ts
+packages/ui/src/components/chat/engine/transcriptWindow.ts	packages/ui/src/components/chat/engine/transcriptWindow.test.ts
+packages/ui/src/components/chat/lib/scroll/scrollGaps.ts	packages/ui/src/components/chat/timeline/useMessageListHandle.replyStart.test.tsx
+packages/ui/src/components/chat/lib/scroll/timelineScrollAnchoring.ts	packages/ui/src/components/chat/lib/scroll/timelineScrollAnchoring.test.ts
+packages/ui/src/components/chat/lib/turns/activityRows.ts	none linked
+packages/ui/src/components/chat/lib/turns/applyRetryOverlay.ts	packages/ui/src/components/chat/lib/turns/applyRetryOverlay.test.ts
+packages/ui/src/components/chat/lib/turns/earlierAssistantText.ts	packages/ui/src/components/chat/lib/turns/earlierAssistantText.test.ts
+packages/ui/src/components/chat/lib/turns/projectTurnActivity.ts	none linked
+packages/ui/src/components/chat/lib/turns/projectTurnIndexes.ts	none linked
+packages/ui/src/components/chat/lib/turns/waitingTurns.ts	none linked
+packages/ui/src/components/chat/message/body/changedFileChip.ts	none linked
+packages/ui/src/components/chat/message/body/messageBodyStyles.ts	none linked
+packages/ui/src/components/chat/message/body/userBubbleLinkStyle.ts	none linked
+packages/ui/src/components/chat/message/expandedToolsCache.ts	packages/ui/src/components/chat/btw/BtwPanel.tool-completion.test.tsx;packages/ui/src/components/chat/engine/native/messagePopup.parity.test.tsx;packages/ui/src/components/chat/engine/native/tools/toolRows.parity.test.tsx
+packages/ui/src/components/chat/message/imagePreviewLayout.ts	packages/ui/src/components/chat/message/imagePreviewLayout.test.ts
+packages/ui/src/components/chat/message/messageRole.ts	none linked
+packages/ui/src/components/chat/message/pageQuoteBridge.ts	packages/ui/src/components/chat/message/pageQuoteBridge.test.ts
+packages/ui/src/components/chat/message/parts/assistantTextVisibility.ts	packages/ui/src/components/chat/message/parts/assistantTextVisibility.test.ts
+packages/ui/src/components/chat/message/parts/backgroundSubagentPart.ts	packages/ui/src/components/chat/message/parts/backgroundSubagentPart.test.ts
+packages/ui/src/components/chat/message/parts/generatedImageDestination.ts	packages/ui/src/components/chat/message/parts/generatedImageDestination.test.ts
+packages/ui/src/components/chat/message/parts/generatedJsonResult.ts	packages/ui/src/components/chat/message/parts/generatedJsonResult.test.ts
+packages/ui/src/components/chat/message/parts/reasoningPresentation.ts	packages/ui/src/components/chat/message/parts/reasoningPresentation.test.ts
+packages/ui/src/components/chat/message/parts/taskSessionIdParser.ts	packages/ui/src/components/chat/message/parts/ToolPart.test.ts
+packages/ui/src/components/chat/message/parts/toolRow/shellCommandPreview.ts	packages/ui/src/components/chat/message/parts/toolRow/shellCommandPreview.test.ts
+packages/ui/src/components/chat/message/parts/toolRow/toolPaths.ts	none linked
+packages/ui/src/components/chat/message/renderCompare.ts	packages/ui/src/components/chat/message/renderCompare.test.ts
+packages/ui/src/components/chat/message/replyProse.ts	packages/ui/src/components/chat/message/replyProse.test.ts
+packages/ui/src/components/chat/message/selectionMenuPosition.ts	packages/ui/src/components/chat/message/__tests__/selectionMenuPosition.test.ts
+packages/ui/src/components/chat/message/shellCommandOf.ts	packages/ui/src/components/chat/lib/turns/exchanges.test.ts
+packages/ui/src/components/chat/message/steerOutlinePath.ts	none linked
+packages/ui/src/components/chat/sessionErrorNoticeState.ts	packages/ui/src/components/chat/SessionErrorNotice.test.ts
+packages/ui/src/components/icon/directionalIcons.ts	none linked
+packages/ui/src/components/ui/busyDotPhase.ts	none linked
+packages/ui/src/lib/markdownText.ts	packages/ui/src/lib/markdownText.test.ts
+packages/ui/src/lib/messages/terminalContext.ts	packages/ui/src/lib/messages/terminalContext.test.ts
+packages/ui/src/lib/opencode/background-result.ts	packages/ui/src/components/chat/lib/turns/exchanges.test.ts
+packages/ui/src/sync/session-error-log.ts	packages/ui/src/lib/diagnostics/capture.test.ts;packages/ui/src/sync/session-error-log.test.ts
+packages/ui/src/components/chat/work-status/contextUsage.ts	packages/ui/src/components/chat/work-status/contextUsage.test.ts
+packages/ui/src/components/chat/work-status/draftKnowledge.ts	packages/ui/src/components/chat/work-status/draftKnowledge.test.ts
+packages/ui/src/components/chat/work-status/limitResetPlacement.ts	packages/ui/src/components/chat/work-status/limitResetPlacement.test.ts
+packages/ui/src/components/chat/work-status/prChecks.ts	packages/ui/src/components/chat/work-status/PrChecksValue.test.tsx
+packages/ui/src/components/chat/work-status/prRowTarget.ts	packages/ui/src/components/chat/work-status/prRowTarget.test.ts
+packages/ui/src/components/chat/work-status/sessionCostLevel.ts	packages/ui/src/sync/session-cost-alerts.test.ts
+packages/ui/src/components/chat/work-status/subagentCost.ts	packages/ui/src/components/chat/work-status/subagentCost.test.ts;packages/ui/src/components/chat/work-status/useSubagentCostRollup.test.ts
+packages/ui/src/components/chat/work-status/usageHeadline.ts	packages/ui/src/components/chat/work-status/usageHeadline.test.ts
+packages/ui/src/components/chat/work-status/usageValueTone.ts	packages/ui/src/components/chat/work-status/usageValueTone.test.ts
+packages/ui/src/components/layout/headerIconButtonClass.ts	none linked
+packages/ui/src/components/layout/sessionTabReveal.ts	packages/ui/src/components/layout/sessionTabReveal.test.ts
+packages/ui/src/sync/session-cost-tree.ts	packages/ui/src/sync/session-children-window.test.ts;packages/ui/src/sync/session-cost-alerts.test.ts
+packages/ui/src/components/layout/fileTreeDragClick.ts	packages/ui/src/components/layout/fileTreeDragClick.test.ts
+packages/ui/src/components/layout/fileTreeRows.ts	packages/ui/src/components/layout/fileTreeRows.test.ts
+packages/ui/src/components/session/sidebar/list/registeredContextDirectories.ts	packages/ui/src/components/session/sidebar/list/registeredContextDirectories.test.ts
+packages/ui/src/components/session/sidebar/pages/sidebarPageOrder.ts	packages/ui/src/components/session/sidebar/pages/sidebarPageOrder.test.ts
+packages/ui/src/components/session/sidebar/prStatusLabel.ts	none linked
+packages/ui/src/components/session/sidebar/projects/archiveAllSessions.ts	packages/ui/src/components/session/sidebar/projects/archiveAllSessions.test.ts
+packages/ui/src/components/session/sidebar/projects/pinnedZoneHeader.ts	none linked
+packages/ui/src/components/session/sidebar/projects/sectionDrag.ts	packages/ui/src/components/session/sidebar/projects/sectionDrag.test.ts
+packages/ui/src/components/session/sidebar/projects/sessionProjectActionContext.ts	packages/ui/src/components/session/sidebar/projects/sessionProjectActionContext.test.ts
+packages/ui/src/components/session/sidebar/projects/sessionProjectRender.ts	packages/ui/src/components/session/sidebar/SessionSidebarRows.test.ts;packages/ui/src/components/session/sidebar/list/useSidebarGroupStatus.test.tsx;packages/ui/src/components/session/sidebar/projects/SessionProjectScroller.test.ts;packages/ui/src/components/session/sidebar/sessionSidebarRowModel.folders.test.ts;packages/ui/src/components/session/sidebar/sessionSidebarRowModel.test.ts;packages/ui/src/components/session/sidebar/works/sidebarWorks.test.ts
+packages/ui/src/components/session/sidebar/projects/zoneHeaderHosts.ts	none linked
+packages/ui/src/components/session/sidebar/recent/activitySections.ts	packages/ui/src/components/session/sidebar/recent/sessionLocation.test.ts
+packages/ui/src/components/session/sidebar/sessionSidebarActivityLabels.ts	none linked
+packages/ui/src/components/session/sidebar/sessionSidebarDisclosure.ts	packages/ui/src/components/session/sidebar/sessionSidebarDisclosure.test.ts
+packages/ui/src/components/session/sidebar/sessionSidebarEntries.ts	none linked
+packages/ui/src/components/session/sidebar/sessionSidebarZoneRuns.ts	none linked
+packages/ui/src/components/session/sidebar/sessions/rowPlace.ts	none linked
+packages/ui/src/components/session/sidebar/sessions/sessionPrSummaries.ts	packages/ui/src/components/session/sidebar/sessions/sessionPrSummaries.test.ts;packages/ui/src/lib/source-control/providers/zeroCodeProvider.test.tsx
+packages/ui/src/components/session/sidebar/sessions/sessionRowActionEvents.ts	none linked
+packages/ui/src/components/session/sidebar/sessions/sessionTreeGeometry.ts	packages/ui/src/components/session/sidebar/sessions/sessionTreeGeometry.test.ts
+packages/ui/src/components/session/sidebar/test-utils/testDom.ts	packages/ui/src/apps/usePendingRequests.test.tsx;packages/ui/src/components/browser/useAnnotationAttach.test.tsx;packages/ui/src/components/chat/composer/input/useComposerDictation.test.tsx;packages/ui/src/components/chat/composer/input/useComposerQueueActions.test.tsx;packages/ui/src/components/chat/composer/state/__tests__/useComposerDraft.btwPending.test.ts;packages/ui/src/components/chat/composer/state/__tests__/useComposerDraft.fork.test.ts;packages/ui/src/components/chat/composer/state/__tests__/useComposerDraft.retarget.test.ts;packages/ui/src/components/chat/composer/state/__tests__/useDictationOrigin.test.ts;packages/ui/src/components/chat/composer/state/__tests__/usePendingComposerText.test.tsx;packages/ui/src/components/chat/work-status/WorkStatusUsageSection.test.tsx;packages/ui/src/components/comments/__tests__/useInlineCommentController.test.tsx;packages/ui/src/components/layout/useCurrentContextReading.test.tsx;packages/ui/src/components/sections/projects/useProjectIdentityForm.test.tsx;packages/ui/src/components/session/sidebar/folders/SessionBulkActions.behavior.test.tsx;packages/ui/src/components/session/sidebar/folders/sessionFolderDnd.behavior.test.tsx;packages/ui/src/components/session/sidebar/folders/useSidebarBulkActions.markDone.test.tsx;packages/ui/src/components/session/sidebar/list/sessionCollection.archive.test.tsx;packages/ui/src/components/session/sidebar/list/useAuthoritativeSessionCleanup.reconcile.test.ts;packages/ui/src/components/session/sidebar/list/useAuthoritativeSessionCleanup.test.ts;packages/ui/src/components/session/sidebar/list/useProjectsInSidebarOrder.test.tsx;packages/ui/src/components/session/sidebar/list/useSessionListSync.test.tsx;packages/ui/src/components/session/sidebar/list/useSessionPrefetch.test.tsx;packages/ui/src/components/session/sidebar/list/useSidebarGroupStatus.test.tsx;packages/ui/src/components/session/sidebar/projects/SessionGroupSection.behavior.test.tsx;packages/ui/src/components/session/sidebar/projects/useProjectRepoStatus.test.tsx;packages/ui/src/components/session/sidebar/sections/useSidebarLiveFacts.test.tsx;packages/ui/src/components/session/sidebar/sessions/collapsedActivityIndicator.behavior.test.tsx;packages/ui/src/components/session/sidebar/sessions/useExpandedParents.test.tsx;packages/ui/src/components/session/sidebar/sessions/useSessionActions.test.tsx;packages/ui/src/components/session/sidebar/sessions/useSessionRowMenuState.test.tsx;packages/ui/src/components/session/sidebar/works/useFirstSessionWithOpenTurn.test.tsx;packages/ui/src/hooks/useComposerAddress.test.ts;packages/ui/src/hooks/useQuotaProviderSync.test.tsx;packages/ui/src/hooks/useSessionAutoCleanup.test.tsx;packages/ui/src/lib/nativeNotifications.plugin.test.tsx;packages/ui/src/lib/settings/registry.test.ts;packages/ui/src/stores/useQuotaAutoRefresh.test.tsx;packages/ui/src/sync/session-blocking-requests.test.tsx;packages/ui/src/sync/session-leaf-subscriptions.test.tsx;packages/ui/src/sync/sync-context-selection-boundary.test.tsx
+packages/ui/src/components/session/sidebar/worktreeDiscoveryForce.ts	packages/ui/src/components/session/sidebar/worktreeDiscoveryForce.test.ts
+packages/ui/src/components/session/sidebar/worktreeIndex.ts	packages/ui/src/components/session/sidebar/worktreeIndex.test.ts
+packages/ui/src/lib/sidebarRetainedSessions.ts	packages/ui/src/sync/persist-cache.test.ts
+packages/ui/src/sync/session-action-failures.ts	packages/ui/src/components/session/sidebar/folders/useSidebarBulkActions.markDone.test.tsx;packages/ui/src/components/session/sidebar/works/markSessionsDone.test.ts;packages/ui/src/sync/session-action-failures.test.ts;packages/ui/src/sync/session-actions.test.ts
+packages/ui/src/lib/permissionSafetyHold.ts	packages/ui/src/lib/permissionSafetyHold.test.ts
+packages/ui/src/lib/permissions/editModeColors.ts	none linked
+packages/ui/src/sync/permission-toast.ts	packages/ui/src/sync/permission-toast.test.ts
+packages/ui/src/components/chat/column/chatScrollStyle.ts	none linked
+packages/ui/src/components/chat/composer/editor/documentEdits.ts	packages/ui/src/components/chat/composer/__tests__/largeTextPasteGesture.test.ts;packages/ui/src/components/chat/composer/editor/__tests__/documentEdits.test.ts
+packages/ui/src/components/chat/composer/editor/heightLimit.ts	packages/ui/src/components/chat/composer/editor/__tests__/composerHeightLimit.test.ts
+packages/ui/src/components/chat/composer/editor/viewStore.ts	packages/ui/src/components/chat/composer/editor/__tests__/valuePropChange.integration.test.tsx;packages/ui/src/components/chat/composer/editor/__tests__/wordGestures.integration.test.tsx
+packages/ui/src/components/chat/composer/input/composerInputLimits.ts	none linked
+packages/ui/src/components/chat/composer/keyboardPolicy.ts	packages/ui/src/components/chat/composer/keyboardPolicy.test.ts
+packages/ui/src/components/chat/composer/language/mentions.ts	packages/ui/src/components/chat/composer/editor/__tests__/composerLanguage.test.ts;packages/ui/src/components/chat/composer/language/__tests__/mentions.test.ts
+packages/ui/src/components/chat/composer/language/paths.ts	packages/ui/src/components/chat/composer/language/__tests__/paths.test.ts
+packages/ui/src/components/chat/composer/language/prefixTokens.ts	packages/ui/src/components/chat/composer/language/__tests__/prefixTokens.test.ts
+packages/ui/src/components/chat/composer/largeTextPasteOffer.ts	packages/ui/src/components/chat/composer/__tests__/largeTextPasteOffer.test.ts
+packages/ui/src/components/chat/composer/state/composerInsetReaders.ts	packages/ui/src/components/chat/composer/state/composerInsetReaders.test.ts;packages/ui/src/components/chat/composer/ui/__tests__/ComposerFloatingPanel.test.tsx
+packages/ui/src/components/chat/composer/state/composerTailInset.ts	packages/ui/src/components/chat/composer/state/composerTailInset.test.ts
+packages/ui/src/components/chat/composer/state/mentionCompletion.ts	none linked
+packages/ui/src/components/chat/composer/submit/forkCommand.ts	packages/ui/src/components/chat/composer/submit/__tests__/forkCommand.test.ts
+packages/ui/src/components/chat/composer/submit/guestCommands.ts	packages/ui/src/components/chat/composer/submit/__tests__/guestCommands.test.ts
+packages/ui/src/components/chat/composer/submit/slashCommands.ts	packages/ui/src/components/chat/composer/submit/__tests__/slashCommands.test.ts
+packages/ui/src/components/chat/composer/text.ts	packages/ui/src/components/chat/composer/__tests__/text.test.ts;packages/ui/src/components/chat/composer/keyboardPolicy.test.ts
+packages/ui/src/components/chat/composer/ui/contextRowFold.ts	packages/ui/src/components/chat/composer/ui/contextRowFold.test.ts
+packages/ui/src/components/chat/composerHighlight.ts	packages/ui/src/components/chat/__tests__/composerHighlight.test.ts;packages/ui/src/components/chat/composer/language/__tests__/tokenize.test.ts
+packages/ui/src/components/chat/draftStarterFit.ts	packages/ui/src/components/chat/draftStarterFit.test.ts
+packages/ui/src/components/chat/fileMentionAutocompleteState.ts	packages/ui/src/components/chat/__tests__/fileMentionAutocompleteState.test.ts
+packages/ui/src/components/chat/fileMentionResults.ts	packages/ui/src/components/chat/fileMentionResults.test.ts
+packages/ui/src/components/chat/formCardState.ts	packages/ui/src/components/chat/FormFieldControl.test.tsx;packages/ui/src/components/chat/formCardState.test.ts;packages/ui/src/components/chat/formSerializers.test.ts;packages/ui/src/sync/session-actions.test.ts
+packages/ui/src/components/chat/formSerializers.ts	packages/ui/src/components/chat/formSerializers.test.ts;packages/ui/src/sync/session-actions.test.ts
+packages/ui/src/components/chat/formTextareaSizing.ts	packages/ui/src/components/chat/__tests__/formTextareaSizing.test.ts
+packages/ui/src/components/chat/lib/holdPendingSynthetic.ts	packages/ui/src/components/chat/lib/holdPendingSynthetic.test.ts
+packages/ui/src/components/chat/lib/streamTextCommit.ts	packages/ui/src/components/chat/lib/streamTextCommit.test.ts
+packages/ui/src/components/chat/machinePlaceLabel.ts	none linked
+packages/ui/src/components/chat/markdown/codeBlockHtml.ts	packages/ui/src/components/chat/markdown/codeBlockHtml.test.tsx
+packages/ui/src/components/chat/markdown/highlightResultCache.ts	packages/ui/src/components/chat/markdown/highlightResultCache.test.ts
+packages/ui/src/components/chat/markdown/markdownAlertPresentation.ts	none linked
+packages/ui/src/components/chat/markdown/markdownSyntaxVars.ts	packages/ui/src/lib/shiki/zedThemeFromAppTheme.test.ts;packages/ui/src/lib/theme/definition.test.ts;packages/ui/src/lib/theme/vscode/import.test.ts
+packages/ui/src/components/chat/markdown/markdownVideo.ts	none linked
+packages/ui/src/components/chat/markdown/rehypeTextDirection.ts	packages/ui/src/components/chat/markdown/rehypeTextDirection.test.tsx
+packages/ui/src/components/chat/markdown/remarkAlerts.ts	none linked
+packages/ui/src/components/chat/markdown/remarkDisclosures.ts	none linked
+packages/ui/src/components/chat/markdown/remarkMathCompatibility.ts	none linked
+packages/ui/src/components/chat/markdown/selectionRange.ts	packages/ui/src/components/chat/markdown/selectionRange.test.ts
+packages/ui/src/components/chat/mobileControlsUtils.ts	packages/ui/src/components/chat/mobileControlsUtils.test.ts
+packages/ui/src/components/chat/quoteNavigation.ts	packages/ui/src/components/chat/quoteNavigation.test.ts
+packages/ui/src/components/chat/revertedMessageDockState.ts	packages/ui/src/components/chat/revertedMessageDockState.test.ts
+packages/ui/src/components/chat/sharePages/received/status.ts	none linked
+packages/ui/src/components/chat/timeline/emptyCollections.ts	none linked
+packages/ui/src/components/chat/timeline/liveTailStore.ts	packages/ui/src/components/chat/engine/native/rows/timelineNotice.parity.test.tsx;packages/ui/src/components/chat/engine/native/rows/turnFold.parity.test.tsx
+packages/ui/src/components/chat/timeline/messageRole.ts	none linked
+packages/ui/src/components/chat/timelineRevealGate.ts	none linked
+packages/ui/src/components/chat/todoStatus.ts	none linked
+packages/ui/src/components/chat/uiBlocks/axisTicks.ts	packages/ui/src/components/chat/uiBlocks/axisTicks.test.ts
+packages/ui/src/components/chat/uiBlocks/danglingCall.ts	packages/ui/src/components/chat/uiBlocks/catalog.test.ts
+packages/ui/src/components/chat/uiBlocks/strayQuote.ts	packages/ui/src/components/chat/uiBlocks/UiBlock.test.tsx;packages/ui/src/components/chat/uiBlocks/catalog.test.ts
+packages/ui/src/components/chat/waitPresentation.ts	packages/ui/src/components/chat/waitPresentation.test.ts
+packages/ui/src/lib/contextWindow/ownerComposer.ts	packages/ui/src/lib/contextWindow/sessionOpen.test.ts
+packages/ui/src/lib/draftStarters.ts	none linked
+packages/ui/src/lib/guests/attach-text.ts	packages/ui/src/lib/guests/attach-text.test.ts
+packages/ui/src/lib/messageFreshness.ts	packages/ui/src/lib/messageFreshness.test.ts
+packages/ui/src/lib/messages/agentMentions.ts	none linked
+packages/ui/src/lib/messages/latestReply.ts	packages/ui/src/hooks/useAutoReadAloud.test.tsx;packages/ui/src/lib/messages/latestReply.test.ts
+packages/ui/src/lib/messages/queuedMessagePreview.ts	packages/ui/src/lib/messages/queuedMessagePreview.test.ts
+packages/ui/src/lib/messages/userModelChoice.ts	packages/ui/src/components/chat/ModelControls.variant.behavior.test.tsx;packages/ui/src/lib/messages/userModelChoice.test.ts;packages/ui/src/sync/__tests__/issue-2404.test.ts;packages/ui/src/sync/session-leaf-subscriptions.test.tsx
+packages/ui/src/lib/modelMetadata.ts	none linked
+packages/ui/src/lib/modelRefs.ts	packages/ui/src/lib/modelRefs.test.ts
+packages/ui/src/lib/opencode/location-errors.ts	none linked
+packages/ui/src/lib/received-pages/answerLimits.ts	none linked
+packages/ui/src/lib/received-pages/phoneIds.ts	none linked
+packages/ui/src/lib/shiki/languageRelatives.ts	packages/ui/src/components/chat/markdown/highlightsEngine.test.ts
+packages/ui/src/lib/skillMentionInstruction.ts	none linked
+packages/ui/src/lib/theme/syntax.ts	packages/ui/src/lib/shiki/zedThemeFromAppTheme.test.ts
+packages/ui/src/lib/userSendAnimation.ts	none linked
+packages/ui/src/lib/workflows/resultModel.ts	packages/ui/src/lib/workflows/panelModels.test.ts;packages/ui/src/lib/workflows/resultModel.test.ts
+packages/ui/src/lib/worktrees/pendingDraftWorktree.ts	packages/ui/src/lib/spaces/space-creation.test.ts;packages/ui/src/lib/spaces/space-model-access.test.ts;packages/ui/src/sync/draft-first-send.test.ts
+packages/ui/src/stores/types/sessionTypes.ts	packages/ui/src/components/chat/__tests__/ChatInput.magicPrompts.test.tsx;packages/ui/src/components/chat/composer/attachments/__tests__/inlineMentionAttachments.test.ts;packages/ui/src/components/chat/composer/input/handleComposerSendFailure.test.ts;packages/ui/src/components/chat/composer/input/useComposerFileIntake.test.tsx;packages/ui/src/components/chat/composer/input/useComposerHistoryValues.test.tsx;packages/ui/src/components/chat/composer/submit/__tests__/buildOutgoingMessage.test.ts;packages/ui/src/components/chat/inputHistory.test.ts;packages/ui/src/stores/messageQueueStore.server.test.ts;packages/ui/src/stores/useInputHistoryStore.test.ts;packages/ui/src/stores/useSessionDraftsStore.test.ts;packages/ui/src/sync/model-attachment-paths.test.ts;packages/ui/src/sync/session-leaf-subscriptions.test.tsx
+packages/ui/src/sync/eviction.ts	packages/ui/src/sync/__tests__/eviction.test.ts;packages/ui/src/sync/eviction-thrash.test.ts
+packages/ui/src/sync/message-ordering.ts	packages/ui/src/sync/message-ordering.test.ts
+packages/ui/src/sync/scoped-blocking-requests.ts	packages/ui/src/sync/scoped-blocking-requests.test.ts
+packages/ui/src/sync/unanswered-prompt.ts	packages/ui/src/sync/unanswered-prompt.test.ts
+packages/ui/src/components/sections/account/accountFailure.ts	none linked
+packages/ui/src/components/sections/account/machineConnectProblem.ts	none linked
+packages/ui/src/components/sections/account/storage/keysProblem.ts	none linked
+packages/ui/src/components/sections/agents/agentFormBaseline.ts	none linked
+packages/ui/src/components/sections/agents/agentPermissionModel.ts	packages/ui/src/components/sections/agents/AgentPermissionsEditor.test.ts
+packages/ui/src/components/sections/behavior/behaviorPrompt.ts	packages/ui/src/components/sections/behavior/behaviorPrompt.test.ts
+packages/ui/src/components/sections/extensions/extensionToasts.ts	none linked
+packages/ui/src/components/sections/integrations/trackerSettingsCopy.ts	none linked
+packages/ui/src/components/sections/machines/machine-rows.ts	none linked
+packages/ui/src/components/sections/machines/satellite-readiness.ts	packages/ui/src/components/sections/machines/satellite-readiness.test.ts
+packages/ui/src/components/sections/mcp/mcpDraft.ts	none linked
+packages/ui/src/components/sections/mcp/mcpOAuthIntegration.ts	packages/ui/src/components/sections/mcp/mcpOAuthIntegration.test.ts
+packages/ui/src/components/sections/mcp/parseShellCommand.ts	none linked
+packages/ui/src/components/sections/openchamber/doneHintSwitch.ts	packages/ui/src/components/sections/openchamber/doneHintSwitch.test.ts
+packages/ui/src/components/sections/openchamber/spacePlacesDisk.ts	packages/ui/src/components/sections/openchamber/spacePlacesDisk.test.ts
+packages/ui/src/components/sections/plugins/pluginDisplayName.ts	packages/ui/src/components/sections/plugins/pluginDisplayName.test.ts
+packages/ui/src/components/sections/projects/projectSetupModel.ts	packages/ui/src/components/sections/projects/projectSetupModel.test.ts
+packages/ui/src/components/sections/providers/custom-provider-package.ts	none linked
+packages/ui/src/components/sections/providers/model-capabilities.ts	none linked
+packages/ui/src/components/sections/providers/model-numbers.ts	none linked
+packages/ui/src/components/sections/skills/catalog/skillCatalogUrl.ts	packages/ui/src/components/sections/skills/catalog/skillCatalogUrl.test.ts
+packages/ui/src/components/sections/skills/skillLocations.ts	none linked
+packages/ui/src/lib/account/planMerge.ts	none linked
+packages/ui/src/lib/account/safetyLink.ts	packages/ui/src/lib/account/safetyLink.test.ts
+packages/ui/src/lib/account/syncKinds.ts	none linked
+packages/ui/src/lib/codemirror/vimMappings.ts	packages/ui/src/lib/codemirror/vimMappings.test.ts
+packages/ui/src/lib/guests/request-failure.ts	none linked
+packages/ui/src/lib/guests/session-event-labels.ts	none linked
+packages/ui/src/lib/inputHistoryScope.ts	packages/ui/src/lib/persistence.test.ts;packages/ui/src/stores/useInputHistoryStore.test.ts
+packages/ui/src/lib/modelIdentifier.ts	none linked
+packages/ui/src/lib/opencode/providerDisplayName.ts	none linked
+packages/ui/src/lib/settings/search-chat-activity.ts	none linked
+packages/ui/src/lib/settings/search-chat-sending.ts	none linked
+packages/ui/src/lib/settings/search-classification.ts	none linked
+packages/ui/src/lib/settings/search-general-environment.ts	none linked
+packages/ui/src/lib/settings/search-panel-sides.ts	none linked
+packages/ui/src/lib/settings/search-project-data.ts	none linked
+packages/ui/src/lib/settings/search-remote-machines.ts	none linked
+packages/ui/src/lib/settings/search-session-limits.ts	none linked
+packages/ui/src/lib/settings/search-sidebar-sessions.ts	none linked
+packages/ui/src/lib/settings/search-skills.ts	none linked
+packages/ui/src/lib/theme/themes/prColors.ts	none linked
+packages/ui/src/lib/theme/vscode/adapt.ts	packages/ui/src/lib/theme/vscode/adapt.test.ts
+packages/ui/src/sync/server-connect.ts	none linked
+packages/ui/src/sync/stream-gap.ts	packages/ui/src/hooks/useGlobalSessionsPolling.test.ts;packages/ui/src/stores/catalogRefresh.providers.test.ts;packages/ui/src/sync/session-cost-alerts.test.ts
+packages/ui/src/components/sourceControl/providerIconSprite.ts	packages/ui/src/components/sourceControl/ProviderIcon.test.tsx
+packages/ui/src/components/views/diffFind/findDiffBatch.ts	packages/ui/src/components/views/diffFind/findDiffBatch.test.ts
+packages/ui/src/components/views/diffPatchUtils.ts	packages/ui/src/components/views/DiffView.test.ts
+packages/ui/src/components/views/diffScrollAnchor.ts	packages/ui/src/components/views/diffScrollAnchor.test.ts
+packages/ui/src/components/views/diffView/diffContextLines.ts	packages/ui/src/components/chat/engine/native/assistant/assistantMessage.parity.test.tsx;packages/ui/src/components/views/diffView/diffData.test.ts
+packages/ui/src/components/views/git/baseBranch.ts	packages/ui/src/components/views/git/baseBranch.test.ts
+packages/ui/src/components/views/git/branchName.ts	packages/ui/src/components/views/git/branchName.test.ts
+packages/ui/src/components/views/git/changeStatus.ts	none linked
+packages/ui/src/components/views/git/dirtySwitchPushTarget.ts	packages/ui/src/components/views/git/dirtySwitchPushTarget.test.ts
+packages/ui/src/components/views/git/gitIndexMutationQueue.ts	packages/ui/src/components/views/git/gitIndexMutationQueue.test.ts
+packages/ui/src/components/views/git/gitInitialization.ts	packages/ui/src/components/views/git/gitInitialization.test.ts
+packages/ui/src/components/views/git/gitPanelHeaderFit.ts	packages/ui/src/components/views/git/gitPanelHeaderFit.test.ts
+packages/ui/src/components/views/git/gitRequestErrorMessage.ts	packages/ui/src/components/views/git/gitRequestErrorMessage.test.ts
+packages/ui/src/components/views/git/pullRequestSelection.ts	none linked
+packages/ui/src/components/views/git/sourceControlMutationOutcome.ts	packages/ui/src/components/views/git/sourceControlMutationOutcome.test.ts
+packages/ui/src/components/views/git/workingChangeGroups.ts	packages/ui/src/components/views/git/UnifiedWorkingChangesBody.repositories.test.tsx;packages/ui/src/components/views/git/UnifiedWorkingChangesBody.rows.test.tsx
+packages/ui/src/components/views/git/workingCommentOrigins.ts	none linked
+packages/ui/src/components/views/git/workingEntry.ts	packages/ui/src/components/views/git/ChangesPanel.reveal.test.tsx;packages/ui/src/components/views/git/UnifiedWorkingChangesBody.rows.test.tsx;packages/ui/src/components/views/git/workingEntry.test.ts
+packages/ui/src/components/views/gitViewSnapshots.ts	none linked
+packages/ui/src/components/views/pierreDiff/contentCacheKey.ts	none linked
+packages/ui/src/components/views/pierreDiff/css.ts	none linked
+packages/ui/src/components/views/pierreDiff/diffSelection.ts	none linked
+packages/ui/src/components/views/walkthrough/stopElementId.ts	none linked
+packages/ui/src/components/views/walkthrough/walkthroughHeaderFit.ts	packages/ui/src/components/views/useDiffToolbarFit.test.ts
+packages/ui/src/lib/diff/diffFind.ts	packages/ui/src/components/views/diffFind/useDiffFind.test.tsx;packages/ui/src/components/views/walkthrough/walkthroughFind.test.ts;packages/ui/src/lib/diff/diffFind.test.ts
+packages/ui/src/lib/diff/findWord.ts	packages/ui/src/lib/diff/findWord.test.ts
+packages/ui/src/lib/diff/hideWhitespaceChanges.ts	packages/ui/src/lib/diff/hideWhitespaceChanges.test.ts
+packages/ui/src/lib/git/branchNameGenerator.ts	packages/ui/src/components/session/NewWorktreeDialog.behavior.test.tsx;packages/ui/src/components/session/NewWorktreeDialog.linearBranch.characterization.test.tsx;packages/ui/src/lib/git/branchNameGenerator.test.ts
+packages/ui/src/lib/gitPushEvents.ts	packages/ui/src/hooks/useGitComparison.test.tsx;packages/ui/src/lib/boundGitNetworkOperation.test.ts;packages/ui/src/lib/gitApiHttp.test.ts
+packages/ui/src/lib/gitRepositoryUnreadable.ts	packages/ui/src/lib/gitApiHttp.test.ts;packages/ui/src/stores/useGitStore.test.ts
+packages/ui/src/lib/gitStatusInvalidation.ts	packages/ui/src/stores/useGitStore.test.ts
+packages/ui/src/lib/reviewedFiles.ts	packages/ui/src/apps/MobileChangesSurface.repositories.test.tsx;packages/ui/src/components/views/git/UnifiedWorkingChangesBody.repositories.test.tsx;packages/ui/src/stores/useReviewedFilesStore.test.ts
+packages/ui/src/lib/source-control/changeRequestCopy.ts	packages/ui/src/lib/source-control/changeRequestCopy.test.ts;packages/ui/src/lib/source-control/providers/terminology.test.ts
+packages/ui/src/lib/source-control/prVisualState.ts	packages/ui/src/lib/source-control/prVisualState.test.ts
+packages/ui/src/lib/source-control/projectPath.ts	packages/ui/src/lib/source-control/projectPath.test.ts
+packages/ui/src/lib/source-control/providers/terminology.ts	packages/ui/src/lib/source-control/providers/terminology.test.ts;packages/ui/src/lib/source-control/providers/zeroCodeProvider.test.tsx
+packages/ui/src/lib/source-control/reviewDismissal.ts	none linked
+packages/ui/src/lib/source-control/reviewLabels.ts	none linked
+packages/ui/src/lib/source-control/reviewThreads.ts	none linked
+packages/ui/src/lib/source-control/types.ts	packages/ui/src/apps/MobileChangesSurface.commentLocation.test.tsx;packages/ui/src/apps/MobileChangesSurface.test.tsx;packages/ui/src/components/references/projectUploads.test.ts;packages/ui/src/components/review/ReviewCards.test.tsx;packages/ui/src/components/review/useChangeRequestReview.test.tsx;packages/ui/src/components/sourceBoard/SourceBoardChecksDialog.test.tsx;packages/ui/src/components/views/DiffView.prDiff.test.tsx;packages/ui/src/components/views/git/ChangeRequestDiffUnavailable.test.tsx;packages/ui/src/components/views/git/GitView.commentLocation.test.tsx;packages/ui/src/components/views/git/PullRequestComparisonSelector.filter.test.tsx;packages/ui/src/components/views/git/PullRequestComparisonSelector.test.tsx;packages/ui/src/components/views/git/UnifiedReviewScopeView.stepping.test.tsx;packages/ui/src/components/views/git/pullRequestFilter.test.ts;packages/ui/src/components/views/walkthrough/WalkthroughView.prDiff.test.tsx;packages/ui/src/hooks/usePullRequestComparison.test.ts;packages/ui/src/lib/guests/open-walkthrough.test.ts
+packages/ui/src/lib/walkthrough/model.ts	packages/ui/src/components/views/walkthrough/WalkthroughControls.export.test.tsx;packages/ui/src/components/views/walkthrough/WalkthroughStream.collapse.test.tsx;packages/ui/src/components/views/walkthrough/walkthroughFind.test.ts;packages/ui/src/lib/walkthrough/model.test.ts
+packages/ui/src/components/code/carryHighlightedLines.ts	packages/ui/src/components/code/carryHighlightedLines.test.ts
+packages/ui/src/components/views/fileContentPoller.ts	packages/ui/src/components/views/fileContentPoller.test.ts
+packages/ui/src/components/views/fileEditorContent.ts	packages/ui/src/components/views/fileEditorContent.test.ts
+packages/ui/src/components/views/fileStatChange.ts	packages/ui/src/components/views/fileStatChange.test.ts
+packages/ui/src/components/views/files/directoryRequests.ts	packages/ui/src/components/views/files/directoryRequests.test.ts
+packages/ui/src/components/views/files/documentVersions.ts	none linked
+packages/ui/src/components/views/files/fileCanvas.ts	packages/ui/src/components/views/files/fileCanvas.test.ts
+packages/ui/src/components/views/files/fileTreeRow.ts	none linked
+packages/ui/src/components/views/files/fileTreeStatus.ts	packages/ui/src/components/views/files/fileTreeStatus.test.ts
+packages/ui/src/components/views/files/gitBaselineTarget.ts	packages/ui/src/components/views/files/gitBaselineTarget.test.ts
+packages/ui/src/components/views/files/previews/artifactMeta.ts	none linked
+packages/ui/src/components/views/files/previews/cellTraces.ts	packages/ui/src/components/views/files/previews/cellTraces.test.ts
+packages/ui/src/components/views/files/previews/delimitedText.ts	packages/ui/src/components/views/files/previews/delimitedText.test.ts
+packages/ui/src/components/views/files/previews/imageZoom.ts	packages/ui/src/components/views/files/previews/imageZoom.test.ts
+packages/ui/src/components/views/files/previews/pdfZoom.ts	packages/ui/src/components/views/files/previews/pdfZoom.test.ts
+packages/ui/src/components/views/files/previews/tableDelimiter.ts	packages/ui/src/components/views/files/previews/delimitedText.test.ts
+packages/ui/src/components/views/files/previews/tableHistory.ts	packages/ui/src/components/views/files/previews/tableHistory.test.ts
+packages/ui/src/components/views/files/previews/workbook/formulaText.ts	packages/ui/src/components/views/files/previews/workbook/workbook.test.ts
+packages/ui/src/components/views/files/previews/workbook/model.ts	packages/ui/src/components/views/files/previews/OfficeArtifact.test.tsx;packages/ui/src/components/views/files/previews/workbook/workbook.test.ts;packages/ui/src/components/views/files/previews/workbook/workbookDiff.test.ts
+packages/ui/src/components/views/files/uploadFailure.ts	packages/ui/src/components/views/files/uploadFailure.test.ts
+packages/ui/src/lib/api/files-api.ts	packages/ui/src/components/session/sidebar/projects/sortableItems.test.tsx
+packages/ui/src/lib/fileContentInvalidation.ts	packages/ui/src/lib/fileContentInvalidation.test.ts
+packages/ui/src/lib/fileEditorAutosave.ts	packages/ui/src/components/views/fileEditorContent.test.ts;packages/ui/src/lib/fileEditorAutosave.test.ts
+packages/ui/src/lib/fileOpenLimits.ts	packages/ui/src/lib/contextFileOpenGuard.test.ts
+packages/ui/src/lib/fileTypeIconIds.ts	none linked
+packages/ui/src/lib/guests/popovers.ts	packages/ui/src/components/layout/GuestPopover.test.tsx;packages/ui/src/lib/guests/popovers.test.ts
+packages/ui/src/lib/guests/surface-viewers.ts	none linked
+packages/ui/src/lib/guests/tracker-reads.ts	packages/ui/src/lib/guests/host-bridge.test.ts;packages/ui/src/lib/guests/tracker-reads.test.ts
+packages/ui/src/components/terminal/terminalChunkReplay.ts	packages/ui/src/components/terminal/terminalChunkReplay.test.ts
+packages/ui/src/lib/ghostty/boxDrawing.ts	packages/ui/src/lib/ghostty/boxDrawing.test.ts
+packages/ui/src/lib/ghostty/terminalLinks.ts	packages/ui/src/lib/ghostty/terminalLinks.test.ts
+packages/ui/src/lib/terminalInput.ts	packages/ui/src/lib/terminalInput.test.ts
+packages/ui/src/lib/terminalShell.ts	none linked
+packages/ui/src/lib/terminalTheme.ts	none linked
+packages/ui/src/lib/theme/color.ts	packages/ui/src/lib/agentColors.test.ts;packages/ui/src/lib/shiki/appThemeRegistry.test.ts;packages/ui/src/lib/shiki/zedThemeFromAppTheme.test.ts;packages/ui/src/lib/theme/cssGenerator.test.ts;packages/ui/src/lib/theme/definition.test.ts;packages/ui/src/lib/theme/readableColors.test.ts;packages/ui/src/lib/theme/vscode/adapt.test.ts;packages/ui/src/lib/theme/vscode/adapter.test.ts;packages/ui/src/lib/theme/vscode/import.test.ts
+packages/ui/src/components/session/branchValidationRequests.ts	packages/ui/src/components/session/branchValidationRequests.test.ts
+packages/ui/src/components/session/directoryExplorerStart.ts	packages/ui/src/components/session/directoryExplorerStart.test.ts
+packages/ui/src/components/session/prWorktreeConfig.ts	packages/ui/src/components/session/prWorktreeConfig.test.ts
+packages/ui/src/components/session/project-context/openPlanViews.ts	packages/ui/src/components/session/project-context/usePlanActions.test.tsx
+packages/ui/src/components/session/project-context/todoList.ts	none linked
+packages/ui/src/components/session/scheduledTasksRequests.ts	packages/ui/src/components/session/scheduledTasksRequests.test.ts
+packages/ui/src/components/session/sessionActivityDurationFormat.ts	packages/ui/src/components/session/sessionActivityDurationFormat.test.ts
+packages/ui/src/components/session/sessionRenameKeyboard.ts	packages/ui/src/components/session/sessionRenameKeyboard.test.tsx
+packages/ui/src/components/session/spaces/spaceActionText.ts	none linked
+packages/ui/src/components/session/worktreeCreateKeyboard.ts	none linked
+packages/ui/src/lib/agentMemoryBadges.ts	packages/ui/src/lib/agentMemoryBadges.test.ts
+packages/ui/src/lib/leadAvatar.ts	packages/ui/src/lib/leadAvatar.test.ts;packages/ui/src/lib/sessionLead.test.ts;packages/ui/src/sync/lead-avatar-picks.test.ts
+packages/ui/src/lib/sessionAssistMetadata.ts	packages/ui/src/lib/sessionAssistMetadata.test.ts
+packages/ui/src/lib/sessionBtwMetadata.ts	packages/ui/src/lib/sessionBtwMetadata.test.ts
+packages/ui/src/lib/sessionFolders/folderScopes.ts	packages/ui/src/lib/sessionFolders/folderScopes.test.ts
+packages/ui/src/lib/sessionGoalMetadata.ts	packages/ui/src/lib/sessionGoalActions.test.ts
+packages/ui/src/lib/sessionGoalPresentation.ts	none linked
+packages/ui/src/lib/sessionGoalTurnLimit.ts	packages/ui/src/lib/sessionGoalTurnLimit.test.ts
+packages/ui/src/lib/sessionReviewMetadata.ts	packages/ui/src/components/chat/chatPromptReadOnly.test.ts;packages/ui/src/lib/linkedIssues.test.ts
+packages/ui/src/lib/spaces/model-access.ts	none linked
+packages/ui/src/lib/spaces/registry-domains.ts	packages/ui/src/lib/spaces/registry-domains.test.ts
+packages/ui/src/lib/systemReminder.ts	none linked
+packages/ui/src/lib/browser/annotationOverlay.ts	packages/ui/src/lib/browser/annotationOverlay.test.ts;packages/ui/src/lib/browser/annotationSession.test.ts
+packages/ui/src/lib/browser/annotationOverlayClose.ts	none linked
+packages/ui/src/lib/browser/annotationPrompt.ts	packages/ui/src/lib/browser/annotationPrompt.test.ts
+packages/ui/src/lib/browser/contract.ts	packages/ui/src/lib/browser/annotationPrompt.test.ts;packages/ui/src/lib/browser/contract.test.ts
+packages/ui/src/lib/browser/crashRecovery.ts	packages/ui/src/lib/browser/crashRecovery.test.ts
+packages/ui/src/lib/browser/liveTabs.ts	packages/ui/src/lib/browser/liveTabs.test.ts
+packages/ui/src/lib/browser/pageActions.ts	packages/ui/src/lib/browser/pageActions.test.ts
+packages/ui/src/lib/browser/sandboxStorage.ts	packages/ui/src/lib/browser/sandboxStorage.test.ts
+packages/ui/src/lib/browser/viewport.ts	packages/ui/src/lib/browser/viewport.test.ts
+packages/ui/src/components/sections/usage/claudeConnection.ts	packages/ui/src/components/sections/usage/claudeConnection.test.ts
+packages/ui/src/components/usage/usageModelSelection.ts	packages/ui/src/components/usage/usageModelSelection.test.ts
+packages/ui/src/components/views/usage/usageHistoryModel.ts	packages/ui/src/components/views/usage/usageHistoryModel.test.ts
+packages/ui/src/components/views/usage/usageStatsFormat.ts	none linked
+packages/ui/src/components/views/usage/usageStatsModel.ts	packages/ui/src/components/views/usage/usageStatsModel.test.ts
+packages/ui/src/lib/quota/model-families.ts	packages/ui/src/lib/quota/model-families.test.ts
+packages/ui/src/lib/worktrees/mergedWorktreeCleanup.ts	packages/ui/src/lib/worktrees/mergedWorktreeCleanup.test.ts
+packages/ui/src/components/ui/commandPaletteFilesState.ts	packages/ui/src/components/ui/commandPaletteFilesState.test.ts
+packages/ui/src/components/ui/commandPaletteMatches.ts	packages/ui/src/components/ui/commandPaletteMatches.test.ts
+packages/ui/src/lib/search/matchSegments.ts	packages/ui/src/lib/search/matchSegments.test.ts
+packages/ui/src/lib/search/omniQuery.ts	packages/ui/src/components/search/searchComponents.test.tsx;packages/ui/src/components/session/sidebar/sidebarConversationSearch.integration.test.tsx
+packages/ui/src/lib/search/subsequenceSearch.ts	packages/ui/src/lib/search/subsequenceSearch.test.ts
+packages/ui/src/apps/appBootReady.ts	none linked
+packages/ui/src/apps/connectionHeartbeatTrace.ts	packages/ui/src/apps/connectionHeartbeatTrace.test.ts
+packages/ui/src/apps/mobileAutoConnectGate.ts	packages/ui/src/apps/mobileConnections.test.ts;packages/ui/src/components/connection/ServerUnavailableScreen.test.tsx
+packages/ui/src/apps/mobileChangesCommitRequest.ts	packages/ui/src/apps/mobileChangesCommitRequest.test.ts
+packages/ui/src/apps/mobileChangesOperations.ts	packages/ui/src/apps/mobileChangesOperations.test.ts
+packages/ui/src/apps/mobileConnectionUi.ts	none linked
+packages/ui/src/apps/mobileDirtySwitch.ts	packages/ui/src/apps/mobileDirtySwitch.test.ts
+packages/ui/src/apps/mobileFileRequest.ts	packages/ui/src/apps/mobileFileRequest.test.ts
+packages/ui/src/apps/mobileFilesList.ts	packages/ui/src/apps/mobileFilesList.test.ts
+packages/ui/src/apps/mobilePaths.ts	packages/ui/src/lib/pathNormalization.test.ts
+packages/ui/src/apps/mobileSessionTitle.ts	none linked
+packages/ui/src/apps/mobileSidebar/mobileCurrentRow.ts	packages/ui/src/apps/mobileSidebar/MobileSessionRow.test.tsx
+packages/ui/src/apps/mobileSidebar/mobileSidebarGeometry.ts	packages/ui/src/apps/mobileSidebar/MobileSessionRow.test.tsx
+packages/ui/src/components/auth/sessionAuthGateState.ts	packages/ui/src/components/auth/SessionAuthGate.test.ts;packages/ui/src/components/auth/sessionAuthGateState.test.ts
+packages/ui/src/components/desktop/desktopSshPhase.ts	none linked
+packages/ui/src/components/update/openCodeUpdateDedup.ts	packages/ui/src/components/update/__tests__/openCodeUpdateDedup.test.ts
+packages/ui/src/lib/account/phonePageGenerations.ts	packages/ui/src/lib/account/phonePages.test.ts
+packages/ui/src/lib/account/phonePush.ts	packages/ui/src/lib/account/phonePush.test.ts
+packages/ui/src/lib/mobileWorkspaceTabs.ts	packages/ui/src/components/chat/work-status/WorkStatusContextSection.test.tsx;packages/ui/src/lib/guests/open-commit.test.ts;packages/ui/src/lib/guests/phone-open.test.ts;packages/ui/src/lib/mobileWorkspaceTabs.test.ts
+packages/ui/src/lib/motion/springs.ts	packages/ui/src/lib/motion/springs.test.ts
+packages/ui/src/lib/router/types.ts	none linked
+packages/ui/src/lib/surfaces/registry.ts	packages/ui/src/components/layout/ContextRailSurfacesDialog.test.tsx;packages/ui/src/lib/surfaces/registry.test.ts;packages/ui/src/stores/useUIStore.contextPanel.test.ts
+packages/ui/src/lib/theme/daypart.ts	packages/ui/src/lib/theme/daypart.test.ts
+packages/ui/src/lib/theme/transparency.ts	packages/ui/src/lib/theme/cssGenerator.test.ts
+packages/ui/src/lib/trackerItemRequests.ts	packages/ui/src/components/sourceBoard/trackerItemRequest.test.tsx
+packages/ui/src/sync/first-server-connect.ts	packages/ui/src/sync/first-server-connect.test.ts
+packages/ui/src/sync/session-navigation.ts	packages/ui/src/lib/router/openSessionFromRoute.test.ts
+packages/ui/src/components/onboarding/desktopRecoveryRouting.ts	packages/ui/src/components/onboarding/desktopRecoveryRouting.test.ts
+packages/ui/src/components/references/acrossRepositories.ts	packages/ui/src/components/references/acrossRepositories.test.ts
+packages/ui/src/components/sourceBoard/branchAction.ts	packages/ui/src/components/sourceBoard/branchAction.test.ts
+packages/ui/src/components/sourceBoard/mergeChoice.ts	packages/ui/src/components/sourceBoard/SourceBoardReview.test.tsx
+packages/ui/src/components/ui/contextUsageReading.ts	packages/ui/src/components/ui/contextUsageReading.test.ts
+packages/ui/src/components/views/markdownPreviewFind.ts	packages/ui/src/components/views/MarkdownPreviewSearch.test.ts;packages/ui/src/components/views/MarkdownPreviewSearch.vitest.tsx;packages/ui/src/components/views/markdownPreviewFind.vitest.tsx
+packages/ui/src/components/views/markdownPreviewHeadings.ts	packages/ui/src/components/views/markdownPreviewHeadings.test.ts
+packages/ui/src/components/views/pendingFileNavigation.ts	packages/ui/src/components/views/pendingFileNavigation.test.ts
+packages/ui/src/components/views/turnSnapshotDiff.ts	none linked
+packages/ui/src/lib/integrations-catalog/brand-icons.ts	none linked
+packages/ui/src/lib/integrations-catalog/registry.ts	packages/ui/src/lib/integrations-catalog/registry.test.ts
+packages/ui/src/lib/multirun/laneStatus.ts	packages/ui/src/components/multirun/LaneStatusIcon.test.tsx;packages/ui/src/lib/multirun/laneStatus.test.ts
+packages/ui/src/lib/multirun/memberLocation.ts	packages/ui/src/lib/multirun/memberLocation.test.ts
+packages/ui/src/lib/planSaveQueue.ts	packages/ui/src/lib/planSaveQueue.test.ts
+packages/ui/src/lib/trackers/containerTree.ts	packages/ui/src/lib/trackers/containerTree.test.ts
+packages/ui/src/components/comments/PierreDiffCommentUtils.ts	none linked
+packages/ui/src/components/comments/wholeFileComment.ts	packages/ui/src/components/comments/__tests__/wholeFileComment.test.ts
+packages/ui/src/components/icon/sprite.ts	none linked
+packages/ui/src/components/layout/contextBreakdown.ts	packages/ui/src/components/layout/contextBreakdown.test.ts
+packages/ui/src/components/layout/contextPanelPaths.ts	packages/ui/src/components/layout/contextPanelPaths.test.ts
+packages/ui/src/components/layout/guestRailIconMask.ts	packages/ui/src/components/layout/GuestRailIcon.test.ts
+packages/ui/src/components/layout/titlebarControlsWidth.ts	none linked
+packages/ui/src/components/model-picker/indexSelectionStore.ts	none linked
+packages/ui/src/components/references/referenceBaseChange.ts	packages/ui/src/components/references/ReferenceBranchRow.test.tsx
+packages/ui/src/components/references/referenceCommentDrafts.ts	packages/ui/src/components/references/ReferencePreview.comment.test.tsx
+packages/ui/src/components/references/referenceControls.ts	packages/ui/src/components/references/referenceControls.test.ts
+packages/ui/src/components/references/referencePickerItems.ts	packages/ui/src/components/chat/__tests__/ChatInput.references.test.tsx;packages/ui/src/components/references/ReferenceBrowser.filterMemory.test.tsx;packages/ui/src/components/references/ReferenceBrowser.labels.test.tsx;packages/ui/src/components/references/ReferenceBrowser.trackerFilters.test.tsx;packages/ui/src/components/references/ReferencePreview.test.tsx;packages/ui/src/components/references/listBackedReferences.test.ts;packages/ui/src/components/references/referencePickerItems.state.test.ts;packages/ui/src/components/references/referencePickerItems.test.ts;packages/ui/src/components/references/trackerFilterMemory.test.ts;packages/ui/src/components/session/NewWorktreeDialog.behavior.test.tsx;packages/ui/src/components/sourceBoard/SourceBoardDraftMenu.test.tsx;packages/ui/src/lib/trackers/linearIdentity.characterization.test.ts
+packages/ui/src/components/references/referenceTimeline.ts	packages/ui/src/components/references/ReferenceComments.reply.test.tsx;packages/ui/src/components/references/ReferenceCommentsSection.threads.test.tsx;packages/ui/src/components/references/ReferencePreview.comment.test.tsx;packages/ui/src/components/references/referenceTimeline.test.ts
+packages/ui/src/components/references/resolveComposerReferences.ts	packages/ui/src/components/references/resolveComposerReferences.test.ts;packages/ui/src/lib/trackers/linearIdentity.characterization.test.ts
+packages/ui/src/components/references/reviewDismissal.ts	none linked
+packages/ui/src/components/references/reviewerEntries.ts	packages/ui/src/components/references/ReferenceReviews.test.tsx
+packages/ui/src/components/references/trackerCollapsibles.ts	packages/ui/src/components/references/trackerCollapsibles.test.ts
+packages/ui/src/components/references/trackerFilterMemory.ts	packages/ui/src/components/references/ReferenceBrowser.trackerFilters.test.tsx;packages/ui/src/components/references/trackerFilterMemory.test.ts
+packages/ui/src/components/ui/dropdown-menu.styles.ts	none linked
+packages/ui/src/components/ui/dropdown-navigation.ts	packages/ui/src/components/ui/dropdown-navigation.test.ts
+packages/ui/src/components/ui/openChamberLogoArt.ts	packages/ui/src/components/ui/OpenChamberLogo.test.tsx
+packages/ui/src/components/ui/providerLogoFallback.ts	packages/ui/src/components/ui/providerLogoFallback.test.ts
+packages/ui/src/lib/account/backend.ts	none linked
+packages/ui/src/lib/agentColors.ts	packages/ui/src/lib/agentColors.test.ts
+packages/ui/src/lib/api/source-control-errors.ts	none linked
+packages/ui/src/lib/api/types.ts	packages/ui/src/apps/MobileChangesSurface.commentLocation.test.tsx;packages/ui/src/apps/MobileChangesSurface.repositories.test.tsx;packages/ui/src/apps/MobileChangesSurface.test.tsx;packages/ui/src/apps/MobileStatusPane.tasks.test.tsx;packages/ui/src/apps/mobileDirtySwitch.test.ts;packages/ui/src/apps/vscodeSettingsNavigation.test.ts;packages/ui/src/components/chat/MessageList.navigation.test.tsx;packages/ui/src/components/chat/__tests__/ChatInput.keystroke.test.tsx;packages/ui/src/components/chat/__tests__/ChatInput.magicPrompts.test.tsx;packages/ui/src/components/chat/__tests__/ChatInput.mentions.test.tsx;packages/ui/src/components/chat/__tests__/ChatInput.references.test.tsx;packages/ui/src/components/chat/engine/native/assistant/assistantMessage.parity.test.tsx;packages/ui/src/components/chat/engine/native/markdown/nativeMarkdown.parity.test.tsx;packages/ui/src/components/chat/engine/native/rows/turnFold.parity.test.tsx;packages/ui/src/components/chat/engine/native/tools/toolRows.parity.test.tsx;packages/ui/src/components/chat/engine/native/user/userMessage.parity.test.tsx;packages/ui/src/components/chat/markdown/MarkdownLink.test.tsx;packages/ui/src/components/chat/markdown/replyTerminal.test.ts;packages/ui/src/components/chat/message/MessageBody.pendingUser.test.tsx;packages/ui/src/components/chat/message/MessageBody.provider.test.tsx;packages/ui/src/components/chat/message/MessageBody.reasoning.test.tsx;packages/ui/src/components/chat/message/MessageBody.rowExpand.test.tsx;packages/ui/src/components/chat/message/MessageBody.userActionsRow.test.tsx;packages/ui/src/components/chat/message/openTurnFileDiffInEditor.test.ts;packages/ui/src/components/chat/message/parts/ApplyPatchFileButtons.test.tsx;packages/ui/src/components/chat/message/parts/ReasoningPart.test.tsx;packages/ui/src/components/chat/message/parts/UserTextPart.attachments.test.tsx;packages/ui/src/components/chat/work-status/WorkStatusContextSection.test.tsx;packages/ui/src/components/chat/work-status/WorkStatusSectionList.test.tsx;packages/ui/src/components/chat/work-status/prRowTarget.test.ts;packages/ui/src/components/chat/work-status/useLoadSessionTodos.test.tsx;packages/ui/src/components/comments/useOpenCommentSource.test.tsx;packages/ui/src/components/layout/ContextPanelRail.changes.test.tsx;packages/ui/src/components/layout/HeaderProjectControls.test.tsx;packages/ui/src/components/layout/SidebarFilesTree.test.tsx;packages/ui/src/components/layout/sidebarFilesTree/useFileTreeListing.test.tsx;packages/ui/src/components/references/ReferenceBrowser.filterMemory.test.tsx;packages/ui/src/components/references/ReferenceBrowser.labelRequests.test.tsx;packages/ui/src/components/references/ReferenceBrowser.labels.test.tsx;packages/ui/src/components/references/ReferenceBrowser.listing.test.tsx;packages/ui/src/components/references/ReferenceBrowser.trackerFilters.test.tsx;packages/ui/src/components/references/ReferencePreview.changes.test.tsx;packages/ui/src/components/references/ReferencePreview.comment.test.tsx;packages/ui/src/components/references/ReferencePreview.display.test.tsx;packages/ui/src/components/references/ReferencePreview.edit.test.tsx;packages/ui/src/components/references/ReferencePreview.references.test.tsx;packages/ui/src/components/references/ReferencePreview.test.tsx;packages/ui/src/components/references/ReferencePreview.trackerFields.test.tsx;packages/ui/src/components/references/ReferencePreview.trackerReply.test.tsx;packages/ui/src/components/references/ReferenceReviews.test.tsx;packages/ui/src/components/references/acrossRepositories.test.ts;packages/ui/src/components/references/labelWrites.test.ts;packages/ui/src/components/references/listBackedReferences.test.ts;packages/ui/src/components/references/liveReferences.test.tsx;packages/ui/src/components/references/referenceControls.test.ts;packages/ui/src/components/references/referencePickerItems.state.test.ts;packages/ui/src/components/references/referenceSources.postRefresh.test.tsx;packages/ui/src/components/references/resolveComposerReferences.test.ts;packages/ui/src/components/review/useChangeRequestReview.test.tsx;packages/ui/src/components/sections/integrations/SourceControlProviderCard.test.tsx;packages/ui/src/components/sections/integrations/TrackerSettings.test.tsx;packages/ui/src/components/sections/openchamber/GitHubComAccountSection.auth.test.ts;packages/ui/src/components/sections/openchamber/GitHubComAccountSection.test.tsx;packages/ui/src/components/sections/openchamber/ManagedSshCredentials.test.tsx;packages/ui/src/components/sections/openchamber/OpenChamberVisualSettings.test.tsx;packages/ui/src/components/sections/openchamber/sourceControlOAuthPolling.test.tsx;packages/ui/src/components/sections/projects/ProjectsPage.test.tsx;packages/ui/src/components/sections/projects/useProjectIdentityForm.test.tsx;packages/ui/src/components/sections/remote-instances/ConnectComputerDialog.test.tsx;packages/ui/src/components/sections/remote-instances/ConnectedDevicesList.test.tsx;packages/ui/src/components/sections/skills/catalog/SkillsCatalogRows.test.tsx;packages/ui/src/components/sections/skills/catalog/skillCatalogUrl.test.ts;packages/ui/src/components/session/GitHubIntegrationDialog.auth.test.ts;packages/ui/src/components/session/NewWorktreeDialog.behavior.test.tsx;packages/ui/src/components/session/prWorktreeConfig.test.ts;packages/ui/src/components/session/project-context/ProjectNotesTodoPanel.test.tsx;packages/ui/src/components/session/sidebar/list/useProjectsInSidebarOrder.test.tsx;packages/ui/src/components/session/sidebar/projects/SessionGroupSection.boardRouting.test.tsx;packages/ui/src/components/session/sidebar/projects/useProjectRepoStatus.test.tsx;packages/ui/src/components/session/sidebar/projects/useSessionProjectViewState.test.tsx;packages/ui/src/components/session/sidebar/sessions/useRunWork.test.tsx;packages/ui/src/components/session/useExistingRepositorySummary.test.ts;packages/ui/src/components/sourceBoard/SourceBoardAssignees.test.tsx;packages/ui/src/components/sourceBoard/SourceBoardBranchActions.test.tsx;packages/ui/src/components/sourceBoard/SourceBoardChecksDialog.test.tsx;packages/ui/src/components/sourceBoard/SourceBoardDraftMenu.test.tsx;packages/ui/src/components/sourceBoard/SourceBoardReview.test.tsx;packages/ui/src/components/sourceBoard/SourceBoardReviewerPicker.test.tsx;packages/ui/src/components/sourceBoard/SourceBoardTrackerStatus.characterization.test.tsx;packages/ui/src/components/sourceBoard/SourceBoardTrackerStatus.site.test.tsx;packages/ui/src/components/sourceBoard/SourceBoardView.trackerSite.test.tsx;packages/ui/src/components/sourceBoard/boardRepository.hooks.test.tsx;packages/ui/src/components/sourceBoard/threadActions.test.tsx;packages/ui/src/components/sourceBoard/updateItemComment.test.ts;packages/ui/src/components/sourceBoard/updateItemText.test.ts;packages/ui/src/components/terminal/TerminalViewport.test.tsx;packages/ui/src/components/ui/FileContentSearchPalette.test.tsx;packages/ui/src/components/ui/ProviderLogo.test.tsx;packages/ui/src/components/views/DiffView.prDiff.test.tsx;packages/ui/src/components/views/SubmoduleDiffSummary.test.tsx;packages/ui/src/components/views/TerminalView.test.tsx;packages/ui/src/components/views/diffFind/findDiffBatch.test.ts;packages/ui/src/components/views/diffView/useDiffViewTurnNavigation.test.tsx;packages/ui/src/components/views/files/FileContentSearchResults.test.tsx;packages/ui/src/components/views/files/createWorkspaceFile.test.ts;packages/ui/src/components/views/files/moveWorkspacePath.test.ts;packages/ui/src/components/views/files/openChangedFileWithoutRepository.test.ts;packages/ui/src/components/views/files/useFileContentSearch.test.tsx;packages/ui/src/components/views/files/view/useFileDirectory.test.tsx;packages/ui/src/components/views/git/CommitComparisonSelector.test.tsx;packages/ui/src/components/views/git/GitHeader.openRepository.test.tsx;packages/ui/src/components/views/git/GitView.commentLocation.test.tsx;packages/ui/src/components/views/git/GitView.repositories.test.tsx;packages/ui/src/components/views/git/UnifiedReviewScopeView.stepping.test.tsx;packages/ui/src/components/views/git/UnifiedWorkingChangesBody.repositories.test.tsx;packages/ui/src/components/views/git/UnifiedWorkingChangesBody.rows.test.tsx;packages/ui/src/components/views/git/changeIdPreflight.test.ts;packages/ui/src/components/views/git/detectedUpstreamRepo.test.ts;packages/ui/src/components/views/git/gitAuthors.test.ts;packages/ui/src/components/views/git/gitRequestErrorMessage.test.ts;packages/ui/src/components/views/git/useGitOperationRecovery.test.ts;packages/ui/src/components/views/walkthrough/WalkthroughView.prDiff.test.tsx;packages/ui/src/contexts/content-cache-owner.test.ts;packages/ui/src/hooks/useCommitComparison.test.tsx;packages/ui/src/hooks/useNestedGitDirectory.test.tsx;packages/ui/src/hooks/useProjectRepositories.test.tsx;packages/ui/src/hooks/useSettingsDirectory.test.ts;packages/ui/src/hooks/useTrackerProviderSync.test.tsx;packages/ui/src/hooks/useWebNotificationStream.test.tsx;packages/ui/src/lib/boundGitNetworkOperation.test.ts;packages/ui/src/lib/contextFileOpenGuard.test.ts;packages/ui/src/lib/gitApi.test.ts;packages/ui/src/lib/gitApiHttp.test.ts;packages/ui/src/lib/guests/open-commit.test.ts;packages/ui/src/lib/guests/open-walkthrough.test.ts;packages/ui/src/lib/guests/project-icon.test.ts;packages/ui/src/lib/guests/useGuestTracker.test.tsx;packages/ui/src/lib/messages/attachmentPreview.test.ts;packages/ui/src/lib/persistence.activityMode.test.ts;packages/ui/src/lib/persistence.test.ts;packages/ui/src/lib/projectActionTerminal.test.ts;packages/ui/src/lib/projectRepositories.test.ts;packages/ui/src/lib/source-control/applyIdentity.test.ts;packages/ui/src/lib/source-control/git-operation-recovery.test.ts;packages/ui/src/lib/source-control/identity.test.ts;packages/ui/src/lib/source-control/providers/zeroCodeProvider.test.tsx;packages/ui/src/lib/source-control/repository-binding.test.ts;packages/ui/src/lib/source-control/repositoryFilterMemory.test.ts;packages/ui/src/lib/source-control/repositoryUrl.test.ts;packages/ui/src/lib/terminalApi.test.ts;packages/ui/src/lib/terminalSessionObserver.test.ts;packages/ui/src/lib/trackers/linearIdentity.characterization.test.ts;packages/ui/src/lib/trackers/zeroCodeTracker.test.tsx;packages/ui/src/lib/walkthrough/api.test.ts;packages/ui/src/lib/worktrees/worktreeArchive.test.ts;packages/ui/src/lib/worktrees/worktreeBootstrap.test.ts;packages/ui/src/lib/worktrees/worktreeManager.test.ts;packages/ui/src/lib/worktrees/worktreeRemovalFlow.test.ts;packages/ui/src/stores/useChangeRequestContextStore.test.ts;packages/ui/src/stores/useConfigStore.test.ts;packages/ui/src/stores/useFileSearchStore.test.ts;packages/ui/src/stores/useGitHubPrStatusStore.test.ts;packages/ui/src/stores/useGitStore.test.ts;packages/ui/src/stores/useProjectsStore.test.ts;packages/ui/src/stores/useSourceControlAuthStore.test.ts;packages/ui/src/stores/useTerminalStore.test.ts;packages/ui/src/stores/useTrackerAuthStore.test.ts;packages/ui/src/stores/useWalkthroughStore.test.ts;packages/ui/src/stores/utils/vscodeRuntime.test.ts;packages/ui/src/sync/__tests__/issue-1637-2270.test.ts;packages/ui/src/sync/session-admission.test.ts;packages/ui/src/sync/surface-notifications.test.ts
+packages/ui/src/lib/colorPresets.ts	none linked
+packages/ui/src/lib/commentAnchor.ts	packages/ui/src/components/comments/__tests__/useInlineCommentController.test.tsx;packages/ui/src/lib/commentAnchor.test.ts
+packages/ui/src/lib/concurrency.ts	none linked
+packages/ui/src/lib/configSync.ts	packages/ui/src/stores/useConfigStore.test.ts
+packages/ui/src/lib/configUpdate.ts	none linked
+packages/ui/src/lib/contextObligatoryMessages.ts	packages/ui/src/lib/contextObligatoryMessages.test.ts
+packages/ui/src/lib/contextWindow/routing.ts	packages/ui/src/lib/guests/knowledge.test.ts
+packages/ui/src/lib/diff/pullRequestSnapshotCache.ts	packages/ui/src/lib/diff/pullRequestSnapshotCache.test.ts
+packages/ui/src/lib/easter-eggs/copy/ar.ts	packages/ui/src/lib/easter-eggs/lines.test.ts
+packages/ui/src/lib/easter-eggs/copy/de.ts	packages/ui/src/lib/easter-eggs/lines.test.ts
+packages/ui/src/lib/easter-eggs/copy/en.ts	packages/ui/src/lib/easter-eggs/lines.test.ts
+packages/ui/src/lib/easter-eggs/copy/es.ts	packages/ui/src/lib/easter-eggs/lines.test.ts
+packages/ui/src/lib/easter-eggs/copy/fr.ts	packages/ui/src/lib/easter-eggs/lines.test.ts
+packages/ui/src/lib/easter-eggs/copy/gl.ts	packages/ui/src/lib/easter-eggs/lines.test.ts
+packages/ui/src/lib/easter-eggs/copy/he.ts	packages/ui/src/lib/easter-eggs/lines.test.ts
+packages/ui/src/lib/easter-eggs/copy/it.ts	packages/ui/src/lib/easter-eggs/lines.test.ts
+packages/ui/src/lib/easter-eggs/copy/ja.ts	packages/ui/src/lib/easter-eggs/lines.test.ts
+packages/ui/src/lib/easter-eggs/copy/ko.ts	packages/ui/src/lib/easter-eggs/lines.test.ts
+packages/ui/src/lib/easter-eggs/copy/nl.ts	packages/ui/src/lib/easter-eggs/lines.test.ts
+packages/ui/src/lib/easter-eggs/copy/pl.ts	packages/ui/src/lib/easter-eggs/lines.test.ts
+packages/ui/src/lib/easter-eggs/copy/pt-BR.ts	packages/ui/src/lib/easter-eggs/lines.test.ts
+packages/ui/src/lib/easter-eggs/copy/tr.ts	packages/ui/src/lib/easter-eggs/lines.test.ts
+packages/ui/src/lib/easter-eggs/copy/uk.ts	packages/ui/src/lib/easter-eggs/lines.test.ts
+packages/ui/src/lib/easter-eggs/copy/zh-CN.ts	packages/ui/src/lib/easter-eggs/lines.test.ts
+packages/ui/src/lib/easter-eggs/copy/zh-TW.ts	packages/ui/src/lib/easter-eggs/lines.test.ts
+packages/ui/src/lib/fontOptions.ts	packages/ui/src/lib/fontOptions.test.ts
+packages/ui/src/lib/guests/update-notice.ts	packages/ui/src/lib/guests/update-notice.test.ts
+packages/ui/src/lib/i18n/format.ts	none linked
+packages/ui/src/lib/ime.ts	packages/ui/src/lib/ime.commentInputs.test.ts;packages/ui/src/lib/ime.escapeSurfaces.test.ts
+packages/ui/src/lib/invisibleText.ts	packages/ui/src/lib/invisibleText.test.ts
+packages/ui/src/lib/locations/localProjectRoots.ts	packages/ui/src/lib/locations/localProjectRoots.test.ts
+packages/ui/src/lib/messages/executionMeta.ts	none linked
+packages/ui/src/lib/messages/inlineMessageLinks.ts	packages/ui/src/components/chat/message/parts/UserTextPart.test.ts;packages/ui/src/lib/messages/inlineMessageLinks.test.ts
+packages/ui/src/lib/messages/messageText.ts	packages/ui/src/lib/clipboard.test.ts;packages/ui/src/lib/messages/messageText.test.ts
+packages/ui/src/lib/messages/providerAuthError.ts	none linked
+packages/ui/src/lib/messages/referenceLinkChip.ts	none linked
+packages/ui/src/lib/messages/sessionMentionChip.ts	packages/ui/src/components/chat/composer/sessionReferences.test.ts
+packages/ui/src/lib/metadataParse.ts	packages/ui/src/lib/metadataParse.test.ts
+packages/ui/src/lib/miniChatWindow.ts	packages/ui/src/components/chat/markdown/guestLinkClick.test.ts;packages/ui/src/components/comments/useOpenCommentSource.test.tsx;packages/ui/src/components/layout/PluginPane.openSurface.test.tsx;packages/ui/src/components/sourceBoard/openTrackerItem.test.ts;packages/ui/src/hooks/useWindowTitle.test.tsx;packages/ui/src/lib/guests/knowledge.test.ts;packages/ui/src/lib/guests/navigation.test.ts;packages/ui/src/lib/guests/open-url.test.ts;packages/ui/src/lib/serverAvailability.test.ts
+packages/ui/src/lib/modelDisplay.ts	packages/ui/src/lib/modelDisplay.test.ts
+packages/ui/src/lib/modelVariants.ts	packages/ui/src/lib/modelVariants.test.ts
+packages/ui/src/lib/motion/rowDisclosure.ts	packages/ui/src/lib/motion/rowDisclosure.test.ts
+packages/ui/src/lib/multirun/title.ts	packages/ui/src/lib/multirun/identity.test.ts;packages/ui/src/lib/multirun/title.test.ts
+packages/ui/src/lib/nestedRepositories.ts	packages/ui/src/lib/nestedRepositories.test.ts
+packages/ui/src/lib/opencode/directory-headers.ts	none linked
+packages/ui/src/lib/opencode/json.ts	none linked
+packages/ui/src/lib/opencode/message-ownership.ts	none linked
+packages/ui/src/lib/opencode/model.ts	packages/ui/src/apps/MobileHeader.test.tsx;packages/ui/src/apps/mobileFileRequest.test.ts;packages/ui/src/apps/mobileNativeChrome.backButton.test.tsx;packages/ui/src/apps/mobileSidebar/MobileSessionRow.test.tsx;packages/ui/src/apps/mobileWidgetSnapshot.test.ts;packages/ui/src/apps/usePendingRequests.test.tsx;packages/ui/src/components/chat/BackgroundShellsStrip.test.tsx;packages/ui/src/components/chat/FileAttachment.test.tsx;packages/ui/src/components/chat/FormsInChat.test.tsx;packages/ui/src/components/chat/PermissionCard.test.ts;packages/ui/src/components/chat/RevertedMessagesStrip.test.tsx;packages/ui/src/components/chat/SessionErrorNotice.test.ts;packages/ui/src/components/chat/SessionGoalDialog.test.tsx;packages/ui/src/components/chat/SessionGoalRow.test.tsx;packages/ui/src/components/chat/TimelineDialog.test.tsx;packages/ui/src/components/chat/WebSearchConsent.connectionLost.test.tsx;packages/ui/src/components/chat/__tests__/ChatInput.keystroke.test.tsx;packages/ui/src/components/chat/__tests__/ChatInput.magicPrompts.test.tsx;packages/ui/src/components/chat/__tests__/ChatInput.mentions.test.tsx;packages/ui/src/components/chat/__tests__/issue-2903-subagent-status-line-only.test.tsx;packages/ui/src/components/chat/agentAvailability.test.ts;packages/ui/src/components/chat/btw/BtwPanel.activity.test.tsx;packages/ui/src/components/chat/btw/BtwPanel.forms.test.tsx;packages/ui/src/components/chat/btw/BtwPanel.test.tsx;packages/ui/src/components/chat/btw/BtwPanel.tool-completion.test.tsx;packages/ui/src/components/chat/chatPromptReadOnly.test.ts;packages/ui/src/components/chat/column/LeadDigestParts.test.tsx;packages/ui/src/components/chat/column/leadDigestState.test.ts;packages/ui/src/components/chat/components/PromptNavigatorRail.test.tsx;packages/ui/src/components/chat/composer/input/useComposerHistoryValues.test.tsx;packages/ui/src/components/chat/composer/sessionReferences.test.ts;packages/ui/src/components/chat/composer/submit/__tests__/forkCommand.test.ts;packages/ui/src/components/chat/engine/native/assistant/assistantFiles.parity.test.tsx;packages/ui/src/components/chat/engine/native/assistant/assistantMessage.parity.test.tsx;packages/ui/src/components/chat/engine/native/messagePopup.parity.test.tsx;packages/ui/src/components/chat/engine/native/rows/lines.parity.test.tsx;packages/ui/src/components/chat/engine/native/rows/timelineNotice.parity.test.tsx;packages/ui/src/components/chat/engine/native/rows/turnFold.parity.test.tsx;packages/ui/src/components/chat/engine/native/tools/toolRows.parity.test.tsx;packages/ui/src/components/chat/engine/native/user/userMessage.parity.test.tsx;packages/ui/src/components/chat/formSerializers.test.ts;packages/ui/src/components/chat/hooks/useChatTimelineController.test.ts;packages/ui/src/components/chat/lib/attachSyntheticContext.test.ts;packages/ui/src/components/chat/lib/holdPendingSynthetic.test.ts;packages/ui/src/components/chat/lib/messagePreview.test.ts;packages/ui/src/components/chat/lib/promptNavigatorSearch.test.ts;packages/ui/src/components/chat/lib/promptPreviews.test.ts;packages/ui/src/components/chat/lib/runningSubagentRuns.test.ts;packages/ui/src/components/chat/lib/turns/activityGroups.test.ts;packages/ui/src/components/chat/lib/turns/applyRetryOverlay.test.ts;packages/ui/src/components/chat/lib/turns/earlierAssistantText.test.ts;packages/ui/src/components/chat/lib/turns/exchanges.test.ts;packages/ui/src/components/chat/lib/turns/liveActivity.test.ts;packages/ui/src/components/chat/lib/turns/liveGroupRows.test.ts;packages/ui/src/components/chat/lib/turns/liveRowParts.test.ts;packages/ui/src/components/chat/lib/turns/projectTurnRecords.lazy.test.ts;packages/ui/src/components/chat/lib/turns/projectTurnRecords.test.ts;packages/ui/src/components/chat/lib/turns/projectTurnSummary.test.ts;packages/ui/src/components/chat/lib/turns/replyStarts.test.ts;packages/ui/src/components/chat/lib/turns/rowSizeEstimate.test.ts;packages/ui/src/components/chat/lib/turns/stepExpansion.test.ts;packages/ui/src/components/chat/lib/turns/streamingTailEntry.test.ts;packages/ui/src/components/chat/lib/turns/timelineEntries.test.ts;packages/ui/src/components/chat/lib/turns/timelineRows.test.ts;packages/ui/src/components/chat/lib/turns/turnProjectionCache.test.ts;packages/ui/src/components/chat/lib/turns/unifiedRows.test.ts;packages/ui/src/components/chat/lib/turns/unreadReply.test.ts;packages/ui/src/components/chat/lib/turns/windowTurns.test.ts;packages/ui/src/components/chat/message/MessageBody.pendingUser.test.tsx;packages/ui/src/components/chat/message/MessageBody.reasoning.test.tsx;packages/ui/src/components/chat/message/MessageBody.rowExpand.test.tsx;packages/ui/src/components/chat/message/MessageBody.userActionsRow.test.tsx;packages/ui/src/components/chat/message/TextSelectionMenu.render.test.tsx;packages/ui/src/components/chat/message/hiddenUserMessage.test.ts;packages/ui/src/components/chat/message/normalizeUserDisplayParts.test.ts;packages/ui/src/components/chat/message/partUtils.test.ts;packages/ui/src/components/chat/message/parts/OpenChamberToolOutput.usage.test.tsx;packages/ui/src/components/chat/message/parts/ReasoningPart.test.tsx;packages/ui/src/components/chat/message/parts/SecretRequestCard.reveal.test.tsx;packages/ui/src/components/chat/message/parts/ToolPart.diff-stats.test.tsx;packages/ui/src/components/chat/message/parts/ToolPart.diff-toggle.test.tsx;packages/ui/src/components/chat/message/parts/ToolPart.execute.test.tsx;packages/ui/src/components/chat/message/parts/ToolPart.failure-row.test.tsx;packages/ui/src/components/chat/message/parts/ToolPart.guest.test.tsx;packages/ui/src/components/chat/message/parts/ToolPart.row-expand.test.tsx;packages/ui/src/components/chat/message/parts/ToolPart.running-shell.test.tsx;packages/ui/src/components/chat/message/parts/ToolPart.scrolling.test.tsx;packages/ui/src/components/chat/message/parts/ToolPart.subagent-row.test.tsx;packages/ui/src/components/chat/message/parts/ToolPart.text-blocks.test.tsx;packages/ui/src/components/chat/message/parts/ToolPart.write-row-diff.test.tsx;packages/ui/src/components/chat/message/parts/UiPageFrame.later.test.tsx;packages/ui/src/components/chat/message/parts/UserTextPart.attachments.test.tsx;packages/ui/src/components/chat/message/parts/UserTextPart.test.ts;packages/ui/src/components/chat/message/parts/UserTextPart.truncation.test.tsx;packages/ui/src/components/chat/message/parts/backgroundShellPart.test.ts;packages/ui/src/components/chat/message/parts/backgroundSubagentPart.test.ts;packages/ui/src/components/chat/message/parts/openChamberToolEnvelope.test.ts;packages/ui/src/components/chat/message/parts/opencodeToolResult.test.ts;packages/ui/src/components/chat/message/parts/referenceLinkChips.test.ts;packages/ui/src/components/chat/message/parts/taskToolModel.test.ts;packages/ui/src/components/chat/message/renderCompare.test.ts;packages/ui/src/components/chat/message/toolRenderers.test.ts;packages/ui/src/components/chat/messageSelection/selectableUnits.test.ts;packages/ui/src/components/chat/mobileControlsUtils.test.ts;packages/ui/src/components/chat/revertedMessageDockState.test.ts;packages/ui/src/components/chat/sessionMentionResults.test.ts;packages/ui/src/components/chat/sharePages/received/ReceivedPageFrame.test.tsx;packages/ui/src/components/chat/sharePages/received/receivedPageDocument.test.ts;packages/ui/src/components/chat/sharePages/shareDocument.test.ts;packages/ui/src/components/chat/subagents/panel.test.tsx;packages/ui/src/components/chat/subagents/subagentTask.test.ts;packages/ui/src/components/chat/timeline/useMessageListHandle.replyStart.test.tsx;packages/ui/src/components/chat/usePinnedSessionDirectory.test.tsx;packages/ui/src/components/chat/work-status/WorkStatusContextSection.test.tsx;packages/ui/src/components/chat/work-status/WorkStatusMcpSection.directory.test.tsx;packages/ui/src/components/chat/work-status/WorkStatusPinnedSection.test.tsx;packages/ui/src/components/chat/work-status/WorkStatusSubagentsSection.test.tsx;packages/ui/src/components/chat/work-status/WorkStatusTelemetrySection.test.tsx;packages/ui/src/components/chat/work-status/loadedSkills.test.ts;packages/ui/src/components/chat/work-status/subagentActivity.test.ts;packages/ui/src/components/chat/work-status/subagentCost.test.ts;packages/ui/src/components/chat/work-status/telemetry.test.ts;packages/ui/src/components/chat/work-status/useSubagentCostRollup.test.ts;packages/ui/src/components/chat/work-status/useSubagentReports.test.ts;packages/ui/src/components/chat/workflows/workflowApprovals.test.tsx;packages/ui/src/components/layout/HeaderContextUsage.test.tsx;packages/ui/src/components/layout/HeaderSessionActionsMenuItems.test.tsx;packages/ui/src/components/layout/PluginPane.sessionUsage.test.tsx;packages/ui/src/components/layout/VSCodeLayout.initial-session.test.tsx;packages/ui/src/components/layout/__tests__/rawMessagePreview.test.ts;packages/ui/src/components/layout/openGuestFrameSurface.test.ts;packages/ui/src/components/layout/useCurrentContextReading.test.tsx;packages/ui/src/components/overview/OverviewView.test.tsx;packages/ui/src/components/sections/mcp/McpPage.signInAgain.test.tsx;packages/ui/src/components/sections/providers/providerPolicy.test.ts;packages/ui/src/components/session/ScheduledTaskTargetPicker.test.tsx;packages/ui/src/components/session/leadAppearanceRequest.test.ts;packages/ui/src/components/session/scheduledTaskTargetResults.test.ts;packages/ui/src/components/session/sidebar/SessionSidebarRows.test.ts;packages/ui/src/components/session/sidebar/folders/SessionSidebarFolderItem.test.tsx;packages/ui/src/components/session/sidebar/folders/sessionFolderDrop.test.ts;packages/ui/src/components/session/sidebar/folders/useSidebarBulkActions.markDone.test.tsx;packages/ui/src/components/session/sidebar/list/goneFolderArchive.test.ts;packages/ui/src/components/session/sidebar/list/sessionCollection.archive.test.tsx;packages/ui/src/components/session/sidebar/list/sessionCollection.test.ts;packages/ui/src/components/session/sidebar/list/sidebarStructureKey.test.ts;packages/ui/src/components/session/sidebar/list/timelineEntries.test.ts;packages/ui/src/components/session/sidebar/list/useAuthoritativeSessionCleanup.reconcile.test.ts;packages/ui/src/components/session/sidebar/list/useAuthoritativeSessionCleanup.test.ts;packages/ui/src/components/session/sidebar/list/useProjectsInSidebarOrder.test.tsx;packages/ui/src/components/session/sidebar/list/useSessionPrefetch.test.tsx;packages/ui/src/components/session/sidebar/listedChildren.test.ts;packages/ui/src/components/session/sidebar/projects/SessionGroupSection.boardRouting.test.tsx;packages/ui/src/components/session/sidebar/projects/archiveAllSessions.test.ts;packages/ui/src/components/session/sidebar/projects/useSessionGrouping.test.tsx;packages/ui/src/components/session/sidebar/projects/useSessionSidebarSections.stability.test.tsx;packages/ui/src/components/session/sidebar/projects/useSessionSidebarSections.test.tsx;packages/ui/src/components/session/sidebar/recent/sessionLocation.test.ts;packages/ui/src/components/session/sidebar/sections/useSidebarLiveFacts.test.tsx;packages/ui/src/components/session/sidebar/sections/workFacts.test.ts;packages/ui/src/components/session/sidebar/sessionSidebarRowModel.folders.test.ts;packages/ui/src/components/session/sidebar/sessionSidebarRowModel.test.ts;packages/ui/src/components/session/sidebar/sessions/RemoteSessionRow.test.tsx;packages/ui/src/components/session/sidebar/sessions/SessionTreeItem.behavior.test.tsx;packages/ui/src/components/session/sidebar/sessions/blockingRequestTarget.test.ts;packages/ui/src/components/session/sidebar/sessions/collapsedActivityIndicator.behavior.test.tsx;packages/ui/src/components/session/sidebar/sessions/collapsedActivityIndicator.test.ts;packages/ui/src/components/session/sidebar/sessions/sessionMenuPlacement.test.ts;packages/ui/src/components/session/sidebar/sessions/sessionNodeItemUtils.test.ts;packages/ui/src/components/session/sidebar/sessions/sessionOwnership.test.ts;packages/ui/src/components/session/sidebar/sessions/sessionSubtreeActions.test.ts;packages/ui/src/components/session/sidebar/sessions/useSessionActions.test.tsx;packages/ui/src/components/session/sidebar/shell/useSwitcherItems.test.ts;packages/ui/src/components/session/sidebar/sidebarConversationSearch.integration.test.tsx;packages/ui/src/components/session/sidebar/sidebarConversationSearch.test.ts;packages/ui/src/components/session/sidebar/works/machineWorkActions.test.tsx;packages/ui/src/components/session/sidebar/works/markSessionsDone.test.ts;packages/ui/src/components/session/sidebar/works/sidebarWorks.test.ts;packages/ui/src/components/ui/CommandPalette.admission.test.tsx;packages/ui/src/components/views/ArchiveView.test.tsx;packages/ui/src/hooks/useAgentColors.test.tsx;packages/ui/src/hooks/useAssistantStatus.forms.test.tsx;packages/ui/src/hooks/useAssistantStatus.test.ts;packages/ui/src/hooks/useQueuedMessageAutoSend.test.ts;packages/ui/src/hooks/useRouter.test.tsx;packages/ui/src/hooks/useSessionActivity.test.tsx;packages/ui/src/hooks/useTraySync.test.tsx;packages/ui/src/lib/account/phonePages.test.ts;packages/ui/src/lib/btw.test.ts;packages/ui/src/lib/contextObligatoryMessages.test.ts;packages/ui/src/lib/exportSession.test.ts;packages/ui/src/lib/fileTreeChanges.test.ts;packages/ui/src/lib/guests/actions.test.ts;packages/ui/src/lib/guests/session-usage.test.ts;packages/ui/src/lib/guests/shells.test.ts;packages/ui/src/lib/guests/start-session.integration.test.ts;packages/ui/src/lib/guests/workspace.test.ts;packages/ui/src/lib/leadReturn.test.ts;packages/ui/src/lib/linkedIssues.test.ts;packages/ui/src/lib/locations/machineProjectResolver.test.ts;packages/ui/src/lib/locations/useMachineSessionEvidence.test.ts;packages/ui/src/lib/messageFreshness.test.ts;packages/ui/src/lib/messages/assistantError.test.ts;packages/ui/src/lib/messages/attachmentPreview.test.ts;packages/ui/src/lib/messages/latestReply.test.ts;packages/ui/src/lib/messages/messageText.test.ts;packages/ui/src/lib/messages/userModelChoice.test.ts;packages/ui/src/lib/multirun/autoFusion.test.tsx;packages/ui/src/lib/multirun/createSession.test.ts;packages/ui/src/lib/multirun/identity.test.ts;packages/ui/src/lib/multirun/keep.test.ts;packages/ui/src/lib/multirun/laneData.test.ts;packages/ui/src/lib/multirun/openSessionOrRun.test.ts;packages/ui/src/lib/multirun/runs.test.ts;packages/ui/src/lib/nativeNotifications.ios.plugin.test.ts;packages/ui/src/lib/nativeNotifications.plugin.test.tsx;packages/ui/src/lib/opencode/background-shell.test.ts;packages/ui/src/lib/opencode/dispatched-session.test.ts;packages/ui/src/lib/opencode/events.test.ts;packages/ui/src/lib/opencode/model.test.ts;packages/ui/src/lib/opencode/projection.test.ts;packages/ui/src/lib/opencode/prompt-origin.test.ts;packages/ui/src/lib/opencode/reply-command.test.ts;packages/ui/src/lib/opencode/session-notices.page-answer.test.ts;packages/ui/src/lib/opencode/session-notices.test.ts;packages/ui/src/lib/opencode/subagent-run.test.ts;packages/ui/src/lib/opencode/toolContentShells.test.ts;packages/ui/src/lib/opencode/tools.test.ts;packages/ui/src/lib/opencode/websearch.test.ts;packages/ui/src/lib/overview/overviewModel.test.ts;packages/ui/src/lib/reviewFlow.test.ts;packages/ui/src/lib/router/openSessionFromRoute.test.ts;packages/ui/src/lib/sessionAssistMetadata.test.ts;packages/ui/src/lib/sessionBtwMetadata.test.ts;packages/ui/src/lib/sessionEvents.test.ts;packages/ui/src/lib/sessionForkInheritance.test.ts;packages/ui/src/lib/sessionGoalActions.test.ts;packages/ui/src/lib/sessionLead.test.ts;packages/ui/src/lib/sessionListOrder.test.ts;packages/ui/src/lib/sessionNavigationHistory.test.ts;packages/ui/src/lib/sessionOperatorChild.test.ts;packages/ui/src/lib/sessionTabScope.test.ts;packages/ui/src/lib/sessionTitle.test.ts;packages/ui/src/lib/sessionTurnMetadata.test.ts;packages/ui/src/lib/sessionWorkLineage.test.ts;packages/ui/src/lib/sessionWorkMetadata.test.ts;packages/ui/src/lib/share-pages/answer.test.ts;packages/ui/src/lib/sidebarSessionRows.test.ts;packages/ui/src/lib/source-control/providers/zeroCodeProvider.test.tsx;packages/ui/src/lib/spaces/space-model-access.test.ts;packages/ui/src/lib/workflows/model.test.ts;packages/ui/src/lib/workflows/panelModels.test.ts;packages/ui/src/lib/worktrees/mergedWorktreeCleanup.test.ts;packages/ui/src/lib/worktrees/relocateRestoredSession.test.ts;packages/ui/src/lib/worktrees/sessionWorktreeMove.test.ts;packages/ui/src/lib/worktrees/worktreeArchive.test.ts;packages/ui/src/lib/worktrees/worktreeRemovalFlow.test.ts;packages/ui/src/lib/worktrees/worktreeUse.test.ts;packages/ui/src/share-document/AuthoredSharePage.test.tsx;packages/ui/src/share-document/protocol.test.ts;packages/ui/src/stores/configCatalogCache.test.ts;packages/ui/src/stores/globalSessionStructure.test.ts;packages/ui/src/stores/globalSessions.test.ts;packages/ui/src/stores/instanceScopedStores.test.ts;packages/ui/src/stores/permissionStore.metadata.test.ts;packages/ui/src/stores/sessionLineage.test.ts;packages/ui/src/stores/sessionListProjection.test.tsx;packages/ui/src/stores/useAgentsStore.catalog-refresh.test.ts;packages/ui/src/stores/useConfigStore.test.ts;packages/ui/src/stores/useGlobalSessionsStore-chats-root.test.ts;packages/ui/src/stores/useGlobalSessionsStore-head.test.ts;packages/ui/src/stores/useGlobalSessionsStore-races.test.ts;packages/ui/src/stores/useGlobalSessionsStore-recent.test.ts;packages/ui/src/stores/useGlobalSessionsStore-seed.test.ts;packages/ui/src/stores/useGlobalSessionsStore.test.ts;packages/ui/src/stores/useMcpStore.test.ts;packages/ui/src/stores/useMultiRunStore.test.ts;packages/ui/src/stores/useSessionPinnedStore.test.ts;packages/ui/src/stores/utils/permissionAutoAccept.test.ts;packages/ui/src/sync/__tests__/eviction.test.ts;packages/ui/src/sync/__tests__/gap-activity-reconcile.test.ts;packages/ui/src/sync/__tests__/interrupted-turn-tools.test.ts;packages/ui/src/sync/__tests__/issue-1637-2270.test.ts;packages/ui/src/sync/__tests__/issue-2404.test.ts;packages/ui/src/sync/__tests__/live-aggregate-updates.test.ts;packages/ui/src/sync/__tests__/location-scoped-forms.test.ts;packages/ui/src/sync/__tests__/materialization.test.ts;packages/ui/src/sync/__tests__/message-completion-status-poll.test.ts;packages/ui/src/sync/__tests__/session-event-freshness.test.ts;packages/ui/src/sync/__tests__/session-moved-event.test.ts;packages/ui/src/sync/__tests__/session-patch-references.test.ts;packages/ui/src/sync/__tests__/session-record-refresh.test.tsx;packages/ui/src/sync/__tests__/session-status-snapshot.test.ts;packages/ui/src/sync/__tests__/session-switch-resync.test.ts;packages/ui/src/sync/__tests__/sync-context-child-discovery.test.tsx;packages/ui/src/sync/__tests__/sync-context-session-events.test.ts;packages/ui/src/sync/__tests__/unopened-directory-events.test.ts;packages/ui/src/sync/bootstrap.test.ts;packages/ui/src/sync/catalog-refresh-routing.test.ts;packages/ui/src/sync/child-session-discovery.test.ts;packages/ui/src/sync/child-store.test.ts;packages/ui/src/sync/composer-forms.test.ts;packages/ui/src/sync/detached-child.test.ts;packages/ui/src/sync/directory-recovery-snapshots.test.ts;packages/ui/src/sync/draft-first-send.test.ts;packages/ui/src/sync/event-pipeline.test.ts;packages/ui/src/sync/event-reducer.test.ts;packages/ui/src/sync/forked-session.test.ts;packages/ui/src/sync/form-recovery.test.ts;packages/ui/src/sync/host-session-status-seed.test.ts;packages/ui/src/sync/interrupted-turn-recovery.test.ts;packages/ui/src/sync/last-session-restore.test.ts;packages/ui/src/sync/live-aggregate-performance.test.ts;packages/ui/src/sync/message-ordering.test.ts;packages/ui/src/sync/operator-children-done.test.ts;packages/ui/src/sync/persist-cache.test.ts;packages/ui/src/sync/reconnect-recovery.test.ts;packages/ui/src/sync/recoverable-questions.test.ts;packages/ui/src/sync/reply-commands.test.ts;packages/ui/src/sync/revert-loader-recovery.test.ts;packages/ui/src/sync/revert-outcome.test.ts;packages/ui/src/sync/revert-stage.test.ts;packages/ui/src/sync/sanitize.test.ts;packages/ui/src/sync/scoped-blocking-requests.test.ts;packages/ui/src/sync/session-actions.compact.test.ts;packages/ui/src/sync/session-actions.retry-pick.test.ts;packages/ui/src/sync/session-actions.test.ts;packages/ui/src/sync/session-admission-rule.test.ts;packages/ui/src/sync/session-admission.test.ts;packages/ui/src/sync/session-blocking-requests.test.tsx;packages/ui/src/sync/session-cache-retention.test.ts;packages/ui/src/sync/session-cache.test.ts;packages/ui/src/sync/session-children-window.test.ts;packages/ui/src/sync/session-cost-alerts.test.ts;packages/ui/src/sync/session-creation-loading.test.ts;packages/ui/src/sync/session-directory-adoption.test.ts;packages/ui/src/sync/session-event-router.test.ts;packages/ui/src/sync/session-leaf-subscriptions.test.tsx;packages/ui/src/sync/session-live-activity.test.ts;packages/ui/src/sync/session-message-loader.test.ts;packages/ui/src/sync/session-message-records.test.ts;packages/ui/src/sync/session-optimistic-edits.test.ts;packages/ui/src/sync/session-ordering.test.ts;packages/ui/src/sync/session-pins.test.ts;packages/ui/src/sync/session-read-directory.test.ts;packages/ui/src/sync/session-records.test.ts;packages/ui/src/sync/session-retention.test.ts;packages/ui/src/sync/session-selection.test.ts;packages/ui/src/sync/session-ui-store.test.js;packages/ui/src/sync/session-unread.test.ts;packages/ui/src/sync/session-work-auto-done.test.ts;packages/ui/src/sync/streaming.test.ts;packages/ui/src/sync/sync-context-selection-boundary.test.tsx;packages/ui/src/sync/transcript-cache-sync.test.ts;packages/ui/src/sync/transcript-tail.test.ts;packages/ui/src/sync/unanswered-prompt.test.ts;packages/ui/src/sync/upstream-stream.test.ts;packages/ui/src/sync/use-sync.test.ts;packages/ui/src/sync/user-message-history.test.ts;packages/ui/src/sync/user-message-resume.test.ts;packages/ui/src/sync/vscode-permission-auto-accept.test.ts
+packages/ui/src/lib/opencode/opencode-namespace-tools.ts	none linked
+packages/ui/src/lib/opencode/provider-catalog.ts	none linked
+packages/ui/src/lib/opencode/skill-mentions.ts	none linked
+packages/ui/src/lib/opencode/tool-name.ts	none linked
+packages/ui/src/lib/opencode/toolRowPreview.ts	none linked
+packages/ui/src/lib/path-utils.ts	packages/ui/src/lib/path-utils.test.ts
+packages/ui/src/lib/projectActions.ts	packages/ui/src/lib/projectActions.test.ts
+packages/ui/src/lib/projectRepositories.ts	packages/ui/src/apps/MobileChangesSurface.test.tsx;packages/ui/src/components/views/git/UnifiedWorkingChangesBody.repositories.test.tsx;packages/ui/src/lib/projectRepositories.test.ts
+packages/ui/src/lib/quota/providers/index.ts	packages/ui/src/stores/catalogRefresh.test.ts;packages/ui/src/stores/useQuotaStore.extensionProviders.test.ts
+packages/ui/src/lib/quota/windowKeys.ts	none linked
+packages/ui/src/lib/relay/transport-error.ts	packages/ui/src/components/chat/composer/input/handleComposerSendFailure.test.ts;packages/ui/src/lib/guests/frame-url.test.ts;packages/ui/src/lib/relay/tunnel-client.test.ts;packages/ui/src/sync/session-actions.test.ts
+packages/ui/src/lib/routing/autoModel.ts	packages/ui/src/components/chat/ModelControls.variant.behavior.test.tsx;packages/ui/src/components/chat/__tests__/ChatInput.keystroke.test.tsx
+packages/ui/src/lib/routing/contextWindowLimits.ts	packages/ui/src/lib/routing/contextWindowLimits.test.ts
+packages/ui/src/lib/settings/pageTitle.ts	none linked
+packages/ui/src/lib/settings/settingValue.ts	none linked
+packages/ui/src/lib/shiki/pierreDiffTint.ts	packages/ui/src/lib/shiki/pierreDiffTint.test.ts
+packages/ui/src/lib/shiki/textMateThemeFromAppTheme.ts	packages/ui/src/lib/theme/definition.test.ts
+packages/ui/src/lib/snippetNames.ts	packages/ui/src/lib/snippetNames.test.ts
+packages/ui/src/lib/spaces/space-creation-requests.ts	packages/ui/src/components/layout/SidebarFilesTree.test.tsx;packages/ui/src/components/views/TerminalView.test.tsx;packages/ui/src/lib/spaces/space-creation.test.ts;packages/ui/src/lib/spaces/space-model-access.test.ts
+packages/ui/src/lib/surfaces/modes.ts	packages/ui/src/lib/guests/dialog-store.test.ts
+packages/ui/src/lib/theme/readableColors.ts	packages/ui/src/lib/theme/readableColors.test.ts
+packages/ui/src/lib/timezones.ts	none linked
+packages/ui/src/lib/trackers/extension.ts	none linked
+packages/ui/src/lib/trackers/itemContext.ts	packages/ui/src/lib/trackers/itemContext.test.ts;packages/ui/src/lib/trackers/linearIdentity.characterization.test.ts
+packages/ui/src/lib/trackers/legacyLinear.ts	none linked
+packages/ui/src/lib/trackers/presentation.ts	packages/ui/src/lib/trackers/linearIdentity.characterization.test.ts;packages/ui/src/lib/trackers/registry.test.ts
+packages/ui/src/lib/trackers/projectMapping.ts	packages/ui/src/lib/trackers/projectMapping.test.ts
+packages/ui/src/lib/trackers/stateLook.ts	none linked
+packages/ui/src/lib/typography.ts	none linked
+packages/ui/src/lib/voice/summarize.ts	packages/ui/src/lib/voice/summarize.test.ts
+packages/ui/src/lib/walkthrough/types.ts	packages/ui/src/components/views/walkthrough/WalkthroughControls.export.test.tsx;packages/ui/src/components/views/walkthrough/WalkthroughStream.collapse.test.tsx;packages/ui/src/components/views/walkthrough/walkthroughFind.test.ts;packages/ui/src/lib/walkthrough/api.test.ts;packages/ui/src/lib/walkthrough/export.test.ts;packages/ui/src/lib/walkthrough/model.test.ts;packages/ui/src/stores/useReviewedFilesStore.test.ts;packages/ui/src/stores/useWalkthroughStore.test.ts
+packages/ui/src/lib/workflows/availability.ts	none linked
+packages/ui/src/lib/workspace/zoneDropTargets.ts	packages/ui/src/lib/workspace/zoneDropTargets.test.ts
+packages/ui/src/lib/workspace/zoneFit.ts	packages/ui/src/lib/workspace/zoneFit.test.ts
+packages/ui/src/lib/worktrees/worktreePaths.ts	packages/ui/src/lib/worktrees/worktreePaths.test.ts
+packages/ui/src/lib/worktrees/worktreeRemovalFlow.ts	packages/ui/src/lib/worktrees/sessionWorktreeMove.test.ts;packages/ui/src/lib/worktrees/worktreeRemovalFlow.test.ts
+packages/ui/src/lib/worktrees/worktreeSourceBranchPreference.ts	packages/ui/src/lib/worktrees/worktreeSourceBranchPreference.test.ts
+packages/ui/src/share-document/shims/desktop.ts	none linked
+packages/ui/src/share-document/shims/effective-directory.ts	none linked
+packages/ui/src/share-document/shims/emoji-picker.ts	none linked
+packages/ui/src/share-document/shims/extension-block-frame.tsx	none linked
+packages/ui/src/stores/config/directorySnapshots.ts	none linked
+packages/ui/src/stores/gitDiffReads.ts	none linked
+packages/ui/src/stores/gitStatusMerge.ts	none linked
+packages/ui/src/stores/globalSessionStructure.ts	packages/ui/src/stores/globalSessionStructure.test.ts
+packages/ui/src/stores/nestedRepoDiscovery.ts	packages/ui/src/stores/useGitStore.test.ts
+packages/ui/src/stores/sessionListProjection.ts	packages/ui/src/stores/sessionListProjection.test.tsx
+packages/ui/src/stores/skillVisibility.ts	packages/ui/src/stores/skillVisibility.test.ts
+packages/ui/src/stores/ui/agentActions.ts	none linked
+packages/ui/src/stores/ui/modelActions.ts	none linked
+packages/ui/src/stores/ui/notificationActions.ts	none linked
+packages/ui/src/stores/utils/notificationTemplates.ts	none linked
+packages/ui/src/stores/utils/tokenUtils.ts	packages/ui/src/stores/utils/tokenUtils.test.ts;packages/ui/src/sync/session-leaf-subscriptions.test.tsx
+packages/ui/src/sync/child-session-discovery.ts	packages/ui/src/sync/child-session-discovery.test.ts
+packages/ui/src/sync/connection-lost-error.ts	packages/ui/src/components/chat/WebSearchConsent.connectionLost.test.tsx;packages/ui/src/sync/session-actions.connection-lost.test.ts
+packages/ui/src/sync/directory-recovery-snapshots.ts	packages/ui/src/sync/directory-recovery-snapshots.test.ts
+packages/ui/src/sync/event-coalescing.ts	none linked
+packages/ui/src/sync/forked-session.ts	packages/ui/src/sync/forked-session.test.ts
+packages/ui/src/sync/interrupted-turn-recovery.ts	packages/ui/src/sync/interrupted-turn-recovery.test.ts
+packages/ui/src/sync/location-scoped-forms.ts	packages/ui/src/sync/__tests__/location-scoped-forms.test.ts;packages/ui/src/sync/composer-forms.test.ts
+packages/ui/src/sync/optimistic.ts	packages/ui/src/sync/event-reducer.test.ts;packages/ui/src/sync/message-ordering.test.ts;packages/ui/src/sync/transcript-cache-sync.test.ts;packages/ui/src/sync/use-sync.test.ts
+packages/ui/src/sync/prompts-in-flight.ts	packages/ui/src/sync/__tests__/session-status-snapshot.test.ts;packages/ui/src/sync/directory-recovery-snapshots.test.ts;packages/ui/src/sync/session-actions.test.ts
+packages/ui/src/sync/runtime-live-memory.ts	none linked
+packages/ui/src/sync/sanitize.ts	packages/ui/src/sync/sanitize.test.ts
+packages/ui/src/sync/send-failure-log.ts	packages/ui/src/lib/diagnostics/capture.test.ts
+packages/ui/src/sync/session-cache.ts	packages/ui/src/sync/__tests__/eviction.test.ts;packages/ui/src/sync/session-cache.test.ts
+packages/ui/src/sync/session-child-links.ts	packages/ui/src/sync/session-child-links.test.ts
+packages/ui/src/sync/session-children-fallback.ts	none linked
+packages/ui/src/sync/session-directory-resolution.ts	packages/ui/src/sync/session-directory-resolution.test.ts
+packages/ui/src/sync/session-event-freshness.ts	packages/ui/src/sync/__tests__/session-event-freshness.test.ts
+packages/ui/src/sync/session-lineage-loader.ts	packages/ui/src/sync/bootstrap.test.ts;packages/ui/src/sync/detached-child.test.ts
+packages/ui/src/sync/session-move-confirmation.ts	none linked
+packages/ui/src/sync/session-moves.ts	none linked
+packages/ui/src/sync/session-opening-inbox.ts	none linked
+packages/ui/src/sync/session-restore-rule.ts	none linked
+packages/ui/src/sync/session-worktree-contract.ts	packages/ui/src/sync/session-worktree-contract.test.js
+packages/ui/src/sync/sync-empty-values.ts	none linked
+packages/ui/src/sync/types.ts	packages/ui/src/components/chat/__tests__/issue-2903-subagent-status-line-only.test.tsx;packages/ui/src/components/chat/revertedMessageDockState.test.ts;packages/ui/src/components/chat/work-status/WorkStatusPinnedSection.test.tsx;packages/ui/src/components/chat/work-status/WorkStatusSubagentsSection.test.tsx;packages/ui/src/hooks/useAssistantStatus.forms.test.tsx;packages/ui/src/hooks/useSessionActivity.test.tsx;packages/ui/src/lib/guests/start-session.integration.test.ts;packages/ui/src/lib/worktrees/sessionWorktreeMove.test.ts;packages/ui/src/sync/__tests__/event-reducer.test.js;packages/ui/src/sync/__tests__/eviction.test.ts;packages/ui/src/sync/__tests__/interrupted-turn-tools.test.ts;packages/ui/src/sync/__tests__/message-completion-status-poll.test.ts;packages/ui/src/sync/__tests__/session-status-snapshot.test.ts;packages/ui/src/sync/__tests__/session-switch-resync.test.ts;packages/ui/src/sync/bootstrap.test.ts;packages/ui/src/sync/child-store.test.ts;packages/ui/src/sync/directory-recovery-snapshots.test.ts;packages/ui/src/sync/event-reducer.test.ts;packages/ui/src/sync/eviction-thrash.test.ts;packages/ui/src/sync/session-actions.test.ts;packages/ui/src/sync/session-message-records.test.ts;packages/ui/src/sync/streaming.test.ts;packages/ui/src/sync/user-message-history.test.ts
+packages/ui/src/sync/user-message-history.ts	packages/ui/src/components/chat/composer/input/useComposerHistoryValues.test.tsx;packages/ui/src/sync/user-message-history.test.ts
+packages/ui/src/lib/i18n/textDirection.ts	packages/ui/src/lib/i18n/textDirection.test.ts
+packages/ui/src/lib/fileSize.ts	packages/ui/src/lib/fileSize.test.ts
+packages/ui/src/lib/jsonTreeUtils.ts	packages/ui/src/lib/jsonTreeUtils.test.ts

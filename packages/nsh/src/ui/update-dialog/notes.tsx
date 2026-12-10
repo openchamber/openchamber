@@ -1,7 +1,7 @@
 import { computed, Scroll, signal, Text, View } from "nsh";
 import { TextView } from "nsh/base";
 
-import { formatCanaryBuild, parseCanaryVersion } from "../../../../ui/src/lib/updateChannel";
+import { formatCanaryBuild, parseCanaryVersion } from "@/lib/updateChannel";
 import type { UpdateMessage } from "./index";
 
 type Group = { heading: string; bullets: string[] };

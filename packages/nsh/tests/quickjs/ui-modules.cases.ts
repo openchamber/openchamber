@@ -4,10 +4,10 @@ import {
   isFilePathWithinDirectory,
   normalizeFilePath,
   toAbsoluteFilePath,
-} from "../../../ui/src/lib/path-utils";
-import { contrastRatio, mixColor, readableText, toHexColor, withOpacity } from "../../../ui/src/lib/theme/color";
-import { markdownToPlainText } from "../../../ui/src/lib/markdownText";
-import { getProviderModelDisplayName, humanizeModelId } from "../../../ui/src/lib/modelDisplay";
+} from "@/lib/path-utils";
+import { contrastRatio, mixColor, readableText, toHexColor, withOpacity } from "@/lib/theme/color";
+import { markdownToPlainText } from "@/lib/markdownText";
+import { getProviderModelDisplayName, humanizeModelId } from "@/lib/modelDisplay";
 
 const markdown = [
   "# Heading",

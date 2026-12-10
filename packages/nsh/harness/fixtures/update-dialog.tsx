@@ -1,6 +1,6 @@
 import { host, signal, View } from "nsh";
 
-import { dict } from "../../../ui/src/lib/i18n/messages/en";
+import { dict } from "@/lib/i18n/messages/en";
 import { updateInfo } from "../../src/ui/update-dialog/states";
 import { UpdateDialog } from "../../src/ui/update-dialog";
 import { probe } from "../probe";
