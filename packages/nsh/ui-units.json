@@ -151,11 +151,26 @@
     "components/ui/action-toolbar.tsx": {
       "module": "src/ui/action-toolbar/action-toolbar.tsx",
       "exports": {
+        "ActionToolbar": "ActionToolbar",
         "ToolbarButton": "ToolbarButton",
-        "TooltipLabelWithShortcut": "TooltipLabelWithShortcut",
         "ToolbarTooltipButton": "ToolbarTooltipButton",
-        "ActionToolbar": "ActionToolbar"
-      }
+        "TooltipLabelWithShortcut": "TooltipLabelWithShortcut",
+        "ButtonTooltip": {
+          "name": "Tooltip",
+          "module": "src/ui/tooltip.tsx",
+          "rename": {
+            "label": {
+              "to": "content",
+              "text": true
+            },
+            "className": {
+              "to": "triggerClass",
+              "classes": true
+            }
+          }
+        }
+      },
+      "hand": true
     },
     "components/ui/AttachedOverlayScrollbar.tsx": {
       "module": "src/ui/attached-overlay-scrollbar/attached-overlay-scrollbar.tsx",
@@ -247,8 +262,27 @@
         "ContextMenu": "ContextMenu",
         "ContextMenuSub": "ContextMenuSub",
         "ContextMenuItem": "ContextMenuItem",
-        "ContextMenuSeparator": "ContextMenuSeparator"
-      }
+        "ContextMenuSeparator": "ContextMenuSeparator",
+        "ContextMenuTrigger": {
+          "part": "trigger",
+          "rename": {
+            "className": {
+              "to": "triggerClass",
+              "classes": true
+            }
+          }
+        },
+        "ContextMenuContent": {
+          "part": "content",
+          "rename": {
+            "className": {
+              "to": "popupClass",
+              "classes": true
+            }
+          }
+        }
+      },
+      "hand": true
     },
     "components/ui/ContextUsageDisplay.tsx": {
       "module": "src/ui/context-usage-display/context-usage-display.tsx",
@@ -291,8 +325,37 @@
         "DropdownMenuRadioItem": "DropdownMenuRadioItem",
         "DropdownMenuCheckboxItem": "DropdownMenuCheckboxItem",
         "DropdownMenuSeparator": "DropdownMenuSeparator",
-        "DropdownMenuSub": "DropdownMenuSub"
-      }
+        "DropdownMenuSub": "DropdownMenuSub",
+        "DropdownMenuTrigger": {
+          "part": "trigger"
+        },
+        "DropdownMenuContent": {
+          "part": "content",
+          "rename": {
+            "className": {
+              "to": "contentClass",
+              "classes": true
+            },
+            "portalToBody": {
+              "to": null,
+              "note": "NSH menus open in the overlay layer"
+            }
+          }
+        },
+        "DropdownMenuSubTrigger": {
+          "part": "label"
+        },
+        "DropdownMenuSubContent": {
+          "part": "content",
+          "rename": {
+            "className": {
+              "to": null,
+              "note": "the NSH submenu draws its own popup"
+            }
+          }
+        }
+      },
+      "hand": true
     },
     "components/ui/ErrorBoundary.tsx": {
       "module": "src/ui/error-boundary/error-boundary.tsx",
@@ -606,9 +669,64 @@
         "Locale": "Locale",
         "I18nParams": "I18nParams",
         "getInlineStartSide": "getInlineStartSide",
-        "getCurrentIntlLocale": "currentIntlLocale"
+        "getCurrentIntlLocale": "currentIntlLocale",
+        "getIntlLocale": "getIntlLocale"
       },
       "hand": true
     }
+  },
+  "props": {
+    "src/ui/scrollable-overlay.tsx#ScrollableOverlay": {
+      "outerClassName": {
+        "to": "outerClass",
+        "classes": true
+      },
+      "as": {
+        "to": null,
+        "note": "NSH draws a View whatever element React picks"
+      }
+    },
+    "src/ui/switch.tsx#Switch": {
+      "onCheckedChange": {
+        "to": "onChange"
+      },
+      "aria-label": {
+        "to": "label"
+      }
+    },
+    "src/ui/radio.tsx#Radio": {
+      "ariaLabel": {
+        "to": "accessibilityLabel"
+      }
+    },
+    "src/ui/action-toolbar/action-toolbar.tsx#ToolbarTooltipButton": {
+      "onClick": {
+        "to": "onSelect"
+      },
+      "iconClassName": {
+        "to": "iconClass",
+        "classes": true
+      }
+    },
+    "src/ui/dropdown-menu/dropdown-menu.tsx#DropdownMenuItem": {
+      "onClick": {
+        "to": "onSelect"
+      },
+      "closeOnClick": {
+        "to": "closeOnSelect"
+      }
+    },
+    "src/ui/input/input.tsx#Input": {
+      "aria-invalid": {
+        "to": "invalid"
+      }
+    },
+    "src/ui/spinner.tsx#Spinner": {
+      "aria-hidden": {
+        "to": null,
+        "note": "the NSH spinner is decorative to assistive technologies"
+      }
+    },
+    "src/ui/checkbox.tsx#Checkbox": {}
   }
 }

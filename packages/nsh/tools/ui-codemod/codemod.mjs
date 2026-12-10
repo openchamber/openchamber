@@ -51,10 +51,11 @@ function firstHot(key, trail = new Set()) {
   if (found || trail.size === 1) hotReached.set(key, found);
   return found;
 }
-const { units, files: unitFiles } = loadUnits();
+const { units, files: unitFiles, propAdapters } = loadUnits();
 const nshAliases = JSON.parse(readFileSync(path.join(packageDir, "nsh.json"), "utf8")).resolve.alias;
 const hostPorts = new Map(Object.entries(nshAliases).filter(([from, to]) => from.startsWith("@/") && to.startsWith("./src/")).map(([from, to]) => [from.slice(2), to.slice(2)]));
 const options = {
+  propAdapters,
   hostPorts,
   hot: (key) => firstHot(key),
   units,

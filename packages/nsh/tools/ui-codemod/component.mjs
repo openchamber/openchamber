@@ -287,6 +287,7 @@ export function convertModule(parsed, options) {
       const elements = statement.importClause?.namedBindings?.elements ?? [];
       if (statement.importClause?.name || !elements.length) issues.push({ level: "error", what: `imports ${specifier} without named imports; the codemod maps named components only` });
       const names = [];
+      const elsewhere = new Map();
       for (const element of elements) {
         const reactName = (element.propertyName ?? element.name).text;
         const localName = element.name.text;
@@ -307,16 +308,26 @@ export function convertModule(parsed, options) {
           issues.push({ level: "error", what: `imports ${reactName} from ${specifier}, which its NSH unit ${unit.module} does not export` });
           continue;
         }
+        if (target.part) {
+          mapped.set(localName, { part: target.part, rename: target.rename });
+          continue;
+        }
         if (target.name === null) {
           mapped.set(localName, { name: null, reason: target.reason });
           continue;
         }
         const alias = NSH_ELEMENTS.has(localName) ? `Ui${localName}` : localName;
-        names.push(target.name === alias ? alias : `${target.name} as ${alias}`);
-        mapped.set(localName, { name: alias, props: target.props, module: unit.module, files: options.unitFiles, rename: target.rename ?? {} });
+        const binding = target.name === alias ? alias : `${target.name} as ${alias}`;
+        if (target.module && target.module !== unit.module) elsewhere.set(target.module, [...(elsewhere.get(target.module) ?? []), binding]);
+        else names.push(binding);
+        mapped.set(localName, { name: alias, props: target.props, module: target.module ?? unit.module, files: options.unitFiles, rename: { ...(options.propAdapters.get(`${target.module ?? unit.module}#${target.name}`) ?? {}), ...(target.rename ?? {}) } });
       }
       const target = unit.module ? path.relative("src/ui", unit.module).replace(/\.tsx?$/, "").replace(/\/index$/, "") : "";
       if (names.length > 0) imports.push({ specifier, code: `import ${statementTypeOnly ? "type " : ""}{ ${names.join(", ")} } from "${target.startsWith(".") ? target : `./${target}`}";`, react: false });
+      for (const [module, bindings] of elsewhere) {
+        const other = path.relative("src/ui", module).replace(/\.tsx?$/, "").replace(/\/index$/, "");
+        imports.push({ specifier, code: `import { ${bindings.join(", ")} } from "${other.startsWith(".") ? other : `./${other}`}";`, react: false });
+      }
       continue;
     }
     if (resolved) {

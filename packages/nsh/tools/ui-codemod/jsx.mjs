@@ -475,6 +475,10 @@ function mappedAttributes(attributes, tag, target, context) {
     }
     if (name === "type" && expression?.kind === SyntaxKind.StringLiteral && (expression.text === "button" || expression.text === "submit")) continue;
     const special = target.rename?.[name];
+    if (special && special.to === null) {
+      context.issues.push({ level: "note", what: `<${tag} ${name}> dropped: ${special.note}` });
+      continue;
+    }
     if (special?.adapt && expression) {
       const adapted = adaptHandler(special.adapt, name, expression, context);
       if (adapted !== null) out.push(`${special.to}=${adapted}`);
@@ -542,7 +546,44 @@ function convertTooltip(node, tag, target, context) {
   return layout(target.name, [...rootAttributes, ...attributes, `content={${contentCode}}`], inner);
 }
 
+function convertCompound(node, tag, target, context) {
+  const kids = jsxChildren(node).filter((child) => child.kind !== SyntaxKind.JsxText || source(context.text, child).trim());
+  const partOf = (child) => (child.kind === SyntaxKind.JsxElement || child.kind === SyntaxKind.JsxSelfClosingElement ? context.mapped?.get(tagOf(child, context))?.part ?? null : null);
+  const attributes = mappedAttributes(attributesOf(node), tag, target, context);
+  let children = [];
+  for (const child of kids) {
+    const part = partOf(child);
+    const partTarget = part ? { ...target, rename: context.mapped.get(tagOf(child, context)).rename ?? {} } : null;
+    if (part === "trigger") {
+      const own = attributesOf(child).filter((attribute) => !(attribute.kind === SyntaxKind.JsxAttribute && source(context.text, attribute.name) === "asChild"));
+      attributes.push(...mappedAttributes(own, tagOf(child, context), partTarget, context));
+      const inner = joinChildren(convertChildren(child, context, false), true, context);
+      attributes.push(`trigger={${inner.length === 1 ? inner[0] : layout("", [], inner).replace(/<\/>$/, "</>")}}`);
+    } else if (part === "label") {
+      if (!textOnly(child, context)) context.issues.push({ level: "error", what: `<${tagOf(child, context)}> holds more than text; ${target.name}'s label is a string` });
+      else attributes.push(`label=${textValue(child, context)}`);
+    } else if (part === "content") {
+      attributes.push(...mappedAttributes(attributesOf(child), tagOf(child, context), partTarget, context));
+      children = joinChildren(convertChildren(child, context, false), true, context);
+    } else {
+      context.issues.push({ level: "error", what: `<${tag}> holds ${source(context.text, child).slice(0, 40)} outside its trigger and content` });
+    }
+  }
+  if (context.rootAt === context.jsxDepth && target.props.has("testID") && !attributes.some((attribute) => attribute.startsWith("testID="))) {
+    context.rootAt = null;
+    attributes.unshift("testID={props.testID}");
+  }
+  return layout(target.name, attributes, children);
+}
+
+const COMPOUND_ROOTS = new Set(["DropdownMenu", "ContextMenu", "DropdownMenuSub"]);
+
 function convertMapped(node, tag, target, context) {
+  if (target.part) {
+    context.issues.push({ level: "error", what: `<${tag}> outside its menu: the NSH menu takes it as a prop of the root` });
+    return "";
+  }
+  if (target.name !== null && COMPOUND_ROOTS.has(target.name) && target.props && jsxChildren(node).some((child) => (child.kind === SyntaxKind.JsxElement || child.kind === SyntaxKind.JsxSelfClosingElement) && context.mapped?.get(tagOf(child, context))?.part)) return convertCompound(node, tag, target, context);
   if (target.name === null) {
     context.issues.push({ level: "note", what: `<${tag}> dropped: ${target.reason}` });
     return context.jsxDepth > 1 ? "{null}" : "null";

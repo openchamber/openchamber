@@ -42,7 +42,8 @@ function readRegistry() {
 
 export function writeRegistry(registry) {
   const units = Object.fromEntries(Object.entries(registry.units).sort(([a], [b]) => a.localeCompare(b)));
-  writeFileSync(registryFile, `${JSON.stringify({ units }, null, 2)}\n`);
+  const props = readRegistry().props ?? {};
+  writeFileSync(registryFile, `${JSON.stringify({ units, props }, null, 2)}\n`);
 }
 
 export function registerUnit(reactModule, nshModule, exports) {
@@ -191,20 +192,25 @@ export function loadUnits() {
     if (!entry) continue;
     const exports = new Map();
     for (const [reactName, target] of Object.entries(value.exports)) {
-      if (target === null) exports.set(reactName, { name: null, props: new Map(), reason: value.reason ?? "NSH draws nothing for it" });
-      else if (target instanceof Object) exports.set(reactName, { name: target.name, props: componentProps(entry, target.name, files), rename: target.rename ?? {} });
+      if (target instanceof Object && target.part) exports.set(reactName, { part: target.part, rename: target.rename ?? {} });
+      else if (target === null) exports.set(reactName, { name: null, props: new Map(), reason: value.reason ?? "NSH draws nothing for it" });
+      else if (target instanceof Object) {
+        const own = target.module ? files.get(path.resolve(packageDir, target.module)) : entry;
+        exports.set(reactName, { name: target.name, module: target.module ?? value.module, props: own ? componentProps(own, target.name, files) : null, rename: target.rename ?? {} });
+      }
       else exports.set(reactName, { name: target, props: componentProps(entry, target, files) });
     }
     units.set(reactModule, { module: value.module, exports, values: new Map(Object.entries(value.values ?? {})) });
   }
-  return { units, files };
+  const propAdapters = new Map(Object.entries(readRegistry().props ?? {}));
+  return { units, files, propAdapters };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const derived = deriveRegistry();
   if (process.argv.includes("--check")) {
     const current = JSON.stringify(readRegistry());
-    const next = JSON.stringify({ units: Object.fromEntries(Object.entries(derived.units).sort(([a], [b]) => a.localeCompare(b))) });
+    const next = JSON.stringify({ units: Object.fromEntries(Object.entries(derived.units).sort(([a], [b]) => a.localeCompare(b))), props: readRegistry().props ?? {} });
     if (current !== next) {
       console.error("ui-units.json is stale: run node tools/ui-codemod/units.mjs");
       process.exit(1);
