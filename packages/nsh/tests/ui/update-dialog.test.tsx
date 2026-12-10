@@ -20,12 +20,23 @@ for (const scenario of ["queued", "rejected"]) {
 
 test("desktop download and restart each call their own action", async () => {
   const available = await openDialog();
-  expect(available.accessibility("id:update-dialog")?.name).toBe("Update Available");
+  expect(available.accessibility("id:update-modal")?.name).toBe("Update Available");
   await available.press("id:update-download");
   expect(probeCount(available, "download")).toBe(1);
   const downloaded = await openDialog("rejected");
   await downloaded.press("id:update-restart");
   expect(probeCount(downloaded, "restart")).toBe(1);
+});
+
+test("the dialog panel is centered and the surrounding backdrop dismisses it", async () => {
+  const app = await openDialog();
+  const panel = app.layout("id:update-dialog");
+  expect(panel).not.toBe(null);
+  if (!panel) return;
+  expect(Math.abs(panel.x + panel.width / 2 - 480)).toBeLessThan(1);
+  expect(Math.abs(panel.y + panel.height / 2 - 300)).toBeLessThan(1);
+  await app.press("id:update-backdrop", { position: { x: 5, y: 5 } });
+  expect(probeCount(app, "open:false")).toBe(1);
 });
 
 test("the queued countdown says one second and can be cancelled", async () => {

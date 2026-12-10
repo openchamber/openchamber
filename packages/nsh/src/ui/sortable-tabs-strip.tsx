@@ -229,7 +229,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
                 lastClick = { at, point: pagePosition };
               }
             } : undefined}
-            class={`group min-w-0 flex-row items-center gap-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-interactive-focus-ring ${scrollable() && !pill() ? "justify-start" : "justify-center"} ${iconOnly() && !scrollable() ? "px-2" : "px-3"} ${!item().labelFolder && scrollable() && props.variant !== "active-pill" ? "max-w-56" : ""} ${pill() ? props.activePillButtonClass ?? "" : ""}`}
+            class={`group min-w-0 flex-row items-center gap-1.5 focus-visible:ring-2 focus-visible:ring-interactive-focus-ring ${scrollable() && !pill() ? "justify-start" : "justify-center"} ${iconOnly() && !scrollable() ? "px-2" : "px-3"} ${!item().labelFolder && scrollable() && props.variant !== "active-pill" ? "max-w-56" : ""} ${pill() ? `rounded-md ${props.activePillButtonClass ?? ""}` : ""}`}
             style={{ height: height() }}
           >
             {selected() && props.animateActivePill === false ? (
@@ -245,7 +245,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
             {!iconOnly() ? (
               <>
                 <Text
-                  class={`min-w-0 shrink ${pill() ? "text-sm font-medium" : "text-[12px] leading-[1.2]"} ${selected() || hovered() ? "text-foreground" : "text-muted-foreground"} ${item().preview ? "italic" : ""}`}
+                  class={`min-w-0 shrink ${pill() ? "text-sm font-medium" : "text-[12px] leading-[17px]"} ${selected() || hovered() ? "text-foreground" : "text-muted-foreground"} ${item().preview ? "italic" : ""}`}
                   style={{ numberOfLines: 1, writingDirection: item().labelFolder ? "ltr" : undefined }}
                 >{label()}</Text>
                 {item().accessory}
@@ -261,8 +261,12 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
             tooltip={item().closeShortcut ? `${closeLabel()} (${item().closeShortcut})` : closeLabel()}
             focusable={!item().icon || touch}
             onPress={close}
-            class={`size-4 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:opacity-100 ${item().icon ? "absolute start-3" : "me-1"}`}
+            class={`shrink-0 items-center justify-center text-muted-foreground hover:text-foreground focus-visible:opacity-100 ${item().icon
+              ? "absolute start-3 size-4 rounded-sm"
+              : pill() ? "-ms-2.5 me-1 h-[88%] w-5 rounded-md" : "me-1 rounded-sm"}`}
             style={{ opacity: hovered() || (item().icon ? touch : selected()) ? 1 : 0,
+              width: !item().icon && !pill() ? height() * 0.65 : undefined,
+              height: !item().icon && !pill() ? height() * 0.65 : undefined,
               pointerEvents: item().icon && !touch && !hovered() ? "none" : "auto" }}
           ><Icon name="close" class="size-3" /></View>
         ) : null}

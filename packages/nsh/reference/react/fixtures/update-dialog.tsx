@@ -1,8 +1,12 @@
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { OverlayContainerContext } from "@/components/ui/overlay-container";
 import { UpdateDialog } from "@/components/ui/UpdateDialog";
 import { I18nProvider } from "@/lib/i18n";
 import type { UpdateInfo } from "@/lib/desktop";
+import { opencodeClient } from "@/lib/opencode/client";
+import { ChildStoreManager } from "@/sync/child-store";
+import { SessionMessageLoader } from "@/sync/session-message-loader";
+import { SyncContext, SyncRuntimeContext } from "@/sync/sync-runtime-context";
 
 import { updateInfo } from "../../../src/ui/update-dialog/states";
 import { Tagger } from "./tag";
@@ -18,11 +22,30 @@ const tag = (root: HTMLElement) => {
 
 export function UpdateDialogFixture() {
   const info: UpdateInfo = { ...updateInfo, available: true };
-  const [container, setContainer] = useState<HTMLDivElement | null>(null);
+  const container = document.getElementById("fixture");
+  const [sync] = useState(() => {
+    const childStores = new ChildStoreManager();
+    const runtimeKey = "reference:update-dialog";
+    const directory = "";
+    return {
+      childStores,
+      runtimeKey,
+      directory,
+      sdk: opencodeClient.getSdkClient(),
+      currentDirectory: { get: () => directory, subscribe: () => () => undefined },
+      messageLoader: new SessionMessageLoader(childStores, { sdk: opencodeClient, runtimeKey }),
+    };
+  });
+  useLayoutEffect(() => () => sync.messageLoader.dispose(), [sync]);
+  useLayoutEffect(() => {
+    if (!container) return;
+    Object.assign(container.style, { display: "block", position: "fixed", inset: "0" });
+    return () => container.removeAttribute("style");
+  }, [container]);
   return (
-    <div ref={setContainer} style={{ width: 1280, height: 800 }}>
-      {container && (
-        <I18nProvider>
+    <I18nProvider>
+      <SyncRuntimeContext.Provider value={sync}>
+        <SyncContext.Provider value={sync}>
           <OverlayContainerContext.Provider value={container}>
             <Tagger apply={tag} />
             <UpdateDialog
@@ -31,8 +54,8 @@ export function UpdateDialogFixture() {
               onDownload={() => {}} onRestart={() => {}}
             />
           </OverlayContainerContext.Provider>
-        </I18nProvider>
-      )}
-    </div>
+        </SyncContext.Provider>
+      </SyncRuntimeContext.Provider>
+    </I18nProvider>
   );
 }

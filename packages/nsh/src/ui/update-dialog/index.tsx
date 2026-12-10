@@ -1,4 +1,5 @@
 import { effect, signal, Text, View } from "nsh";
+import type { JSX } from "nsh";
 import { Dialog } from "nsh/base";
 
 import { formatCanaryBuild, parseCanaryVersion } from "../../../../ui/src/lib/updateChannel";
@@ -127,19 +128,14 @@ export function UpdateDialog(props: UpdateDialogProps) {
   }
 
   return (
-    <Dialog
-      testID="update-dialog"
+    <UpdatePanel
       open={props.open}
-      accessibilityLabel={title()}
-      closeOnBackdropPress={!updating()}
-      closeOnEscape={!updating()}
-      closeOnSwipe={!updating()}
-      onOpenChange={({ open }) => props.onOpenChange(open)}
-      backdropClass="bg-settings-backdrop"
-      class={`relative w-[90%] max-w-[896px] rounded-[20px] bg-background text-foreground gap-4 p-5 antialiased ${FLOATING_SHADOW}`}
+      label={title()}
+      dismissible={!updating()}
+      onOpenChange={props.onOpenChange}
     >
       <FloatingEdges radius={20} />
-      <View class="flex-row items-center gap-2.5 pe-8">
+      <View class="flex-row flex-wrap items-center gap-2.5 pe-8">
         <Icon name="cloud" class="size-5 text-primary-base" />
         <Text role="header" class="text-lg font-semibold">{title()}</Text>
         <View class="min-w-0 flex-row flex-wrap items-center gap-2 ps-1">
@@ -155,7 +151,7 @@ export function UpdateDialog(props: UpdateDialogProps) {
         accessibilityLabel={closeLabel()}
         disabled={updating()}
         onPress={() => props.onOpenChange(false)}
-        class="absolute top-4 end-4 size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-interactive-hover"
+        class="absolute top-2.5 end-2.5 size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-interactive-hover"
       >
         <Icon name="close" />
       </View>
@@ -200,9 +196,13 @@ export function UpdateDialog(props: UpdateDialogProps) {
       ) : null}
       {error() ? <Text role="alert" class="rounded-lg border border-status-error-border bg-status-error-background p-3 text-sm text-status-error">{error()}</Text> : null}
       <View class="flex-row flex-wrap items-center justify-between gap-4">
-        <Button testID="update-github" variant="ghost" label="GitHub" onPress={() => props.onOpenExternal?.(releaseUrl())} />
+        <View testID="update-github" role="link" onPress={() => props.onOpenExternal?.(releaseUrl())}
+          class="shrink-0 flex-row items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+          <Icon name="external-link" class="size-4" />
+          <Text>GitHub</Text>
+        </View>
         <View class="min-w-0 flex-row flex-wrap items-center justify-end gap-2">
-          {usesDownload() && !props.downloaded && !props.downloading && !idleQueued() ? <Button testID="update-download" label={t("actions.downloadUpdate")} onPress={props.onDownload} /> : null}
+          {usesDownload() && !props.downloaded && !props.downloading && !idleQueued() ? <Button testID="update-download" label={t("actions.downloadUpdate")} onPress={props.onDownload} class={PRIMARY_ACTION} /> : null}
           {usesDownload() && props.downloading ? <BusyUpdate label={t("status.downloading")} /> : null}
           {usesDownload() && props.downloaded && props.installing ? <BusyUpdate label={t("status.restarting")} /> : null}
           {idleQueued() && !props.installing ? (
@@ -214,14 +214,47 @@ export function UpdateDialog(props: UpdateDialogProps) {
           {isDesktop() && props.downloaded && !props.installing && !idleQueued() && props.onInstallWhenIdle ? (
             <Button testID="update-install-idle" variant="outline" label={t("actions.installWhenIdle")} disabled={pendingIdle()} onPress={() => void queueIdle()} />
           ) : null}
-          {usesDownload() && props.downloaded && !props.installing && !idleQueued() ? <Button testID="update-restart" label={t("actions.restartToUpdate")} onPress={props.onRestart} /> : null}
-          {isMobile() ? <Button testID="update-mobile" label={t("actions.openMobileUpdate")} onPress={() => props.onOpenExternal?.(props.info?.downloadUrl || releaseUrl())} /> : null}
+          {usesDownload() && props.downloaded && !props.installing && !idleQueued() ? <Button testID="update-restart" label={t("actions.restartToUpdate")} onPress={props.onRestart} class={PRIMARY_ACTION} /> : null}
+          {isMobile() ? <Button testID="update-mobile" label={t("actions.openMobileUpdate")} onPress={() => props.onOpenExternal?.(props.info?.downloadUrl || releaseUrl())} class={PRIMARY_ACTION} /> : null}
           {isWeb() && props.webState === "failed" ? <Button variant="outline" label={closeLabel()} onPress={() => props.onOpenChange(false)} /> : null}
           {isWeb() && !updating() && props.webState !== "failed" && blocked() !== "desktop-host" ? (
-            <Button testID="update-now" disabled={blocked() === "opencode-version"} label={t("actions.updateNow")} onPress={props.onWebUpdate} />
+            <Button testID="update-now" disabled={blocked() === "opencode-version"} label={t("actions.updateNow")} onPress={props.onWebUpdate} class={PRIMARY_ACTION} />
           ) : null}
           {updating() ? <BusyUpdate label={t("status.updating")} /> : null}
         </View>
+      </View>
+    </UpdatePanel>
+  );
+}
+
+const PRIMARY_ACTION = "h-9 px-5 border-transparent bg-primary-base text-primary-foreground hover:bg-primary-base/90";
+
+function UpdatePanel(props: {
+  open: boolean;
+  label: string;
+  dismissible: boolean;
+  onOpenChange: (open: boolean) => void;
+  children?: JSX.Element;
+}) {
+  return (
+    <Dialog
+      testID="update-modal"
+      open={props.open}
+      accessibilityLabel={props.label}
+      closeOnBackdropPress={props.dismissible}
+      closeOnEscape={props.dismissible}
+      closeOnSwipe={props.dismissible}
+      onOpenChange={({ open }) => props.onOpenChange(open)}
+      backdropClass="bg-settings-backdrop"
+      backdropTestID="update-backdrop"
+      class="h-full w-full items-center justify-center p-4"
+      style={{ pointerEvents: "box-none" }}
+    >
+      <View
+        testID="update-dialog"
+        class={`relative max-h-full w-full max-w-[896px] rounded-[20px] bg-background text-foreground gap-4 p-5 antialiased ${FLOATING_SHADOW}`}
+      >
+        {props.children}
       </View>
     </Dialog>
   );
@@ -229,7 +262,7 @@ export function UpdateDialog(props: UpdateDialogProps) {
 
 function BusyUpdate(props: { label: string }) {
   return (
-    <Button disabled accessibilityLabel={props.label}>
+    <Button disabled accessibilityLabel={props.label} class={PRIMARY_ACTION}>
       <><Spinner /><Text>{props.label}</Text></>
     </Button>
   );
