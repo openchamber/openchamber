@@ -24,12 +24,14 @@ describe("ChangedPathLabel", () => {
   });
 
   test("shows the full original path or rename in the hover title", async () => {
-    const app = await openUnit("changed-path-label", { clock: {} });
+    const app = await openUnit("changed-path-label", { platform: "linux", clock: {} });
     const labels = app.texts();
     for (const { id, props: { from, path } } of changedPathLabelStates) {
       const title = from ? `${from} → ${path}` : path;
+      const tooltip = `id:${id}-title`;
+      expect(app.shows(tooltip)).toBe(false);
       await app.hover(`id:${id}`);
-      await app.clock?.runFor(750);
+      await app.waitFor(`${tooltip} >> text:${title}`);
       expect(app.texts().filter((text) => text === title)).toHaveLength(
         labels.filter((text) => text === title).length + 1,
       );

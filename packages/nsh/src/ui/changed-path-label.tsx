@@ -1,6 +1,7 @@
 import { Text, View } from "nsh";
 
 import { direction, getInlineStartSide } from "../lib/i18n";
+import { TooltipContent } from "./tooltip";
 
 type ChangedPathLabelProps = {
   path: string;
@@ -26,11 +27,16 @@ export function ChangedPathLabel(props: ChangedPathLabelProps) {
     return from && slash !== -1 ? from.slice(0, slash) : "";
   };
   const title = () => props.from ? `${props.from} → ${props.path}` : props.path;
+  const tooltip = () => (
+    <TooltipContent testID={props.testID ? `${props.testID}-title` : undefined}>
+      <Text style={ltrText}>{title()}</Text>
+    </TooltipContent>
+  );
 
   return lastSlash() === -1 && !props.from ? (
     <Text
       testID={props.testID}
-      tooltip={title()}
+      tooltip={tooltip()}
       class={`min-w-0 truncate text-foreground ${props.class ?? ""}`}
       style={{ direction: "ltr", ...ltrText }}
     >
@@ -39,7 +45,7 @@ export function ChangedPathLabel(props: ChangedPathLabelProps) {
   ) : (
     <View
       testID={props.testID}
-      tooltip={title()}
+      tooltip={tooltip()}
       class={`min-w-0 flex-row items-baseline overflow-hidden ${props.nameFirst ? "gap-2" : ""} ${props.class ?? ""}`}
       style={{ direction: "ltr" }}
     >
