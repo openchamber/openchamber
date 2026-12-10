@@ -213,12 +213,32 @@
       }
     },
     "date-trigger-bg-hover": {
-      "light": { "over": ["var(--interactive-hover)", "var(--surface-background)"] },
-      "dark": { "over": ["var(--interactive-hover)", "var(--surface-elevated)"] }
+      "light": {
+        "over": [
+          "var(--interactive-hover)",
+          "var(--surface-background)"
+        ]
+      },
+      "dark": {
+        "over": [
+          "var(--interactive-hover)",
+          "var(--surface-elevated)"
+        ]
+      }
     },
     "date-trigger-bg-open": {
-      "light": { "over": ["var(--interactive-active)", "var(--surface-background)"] },
-      "dark": { "over": ["var(--interactive-active)", "var(--surface-elevated)"] }
+      "light": {
+        "over": [
+          "var(--interactive-active)",
+          "var(--surface-background)"
+        ]
+      },
+      "dark": {
+        "over": [
+          "var(--interactive-active)",
+          "var(--surface-elevated)"
+        ]
+      }
     },
     "popover-glass": {
       "light": "color-mix(in srgb, var(--surface-elevated) 50%, transparent)",
@@ -226,7 +246,12 @@
     },
     "muted-foreground-40": "color-mix(in oklab, var(--muted-foreground) 40%, transparent)",
     "time-period-bg-hover": {
-      "light": { "over": ["var(--interactive-hover)", "var(--interactive-hover)"] },
+      "light": {
+        "over": [
+          "var(--interactive-hover)",
+          "var(--interactive-hover)"
+        ]
+      },
       "dark": "var(--interactive-hover)"
     },
     "composer-placeholder": "color-mix(in srgb, var(--surface-muted-foreground) 60%, transparent)",
@@ -290,6 +315,11 @@
     "dropdown-item-destructive-hover": {
       "light": "color-mix(in oklab, var(--destructive) 10%, transparent)",
       "dark": "color-mix(in oklab, var(--destructive) 20%, transparent)"
+    },
+    "error-summary-hover": "color-mix(in oklab, var(--interactive-hover) 80%, transparent)",
+    "tile-inset": {
+      "light": "color-mix(in srgb, var(--foreground) 6%, transparent)",
+      "dark": "color-mix(in srgb, var(--foreground) 4.5%, transparent)"
     }
   }
 }

@@ -257,7 +257,9 @@
       "dropdown-trigger-bg-hover": "#dcdde1ff",
       "dropdown-trigger-bg-open": "#d3d4d8ff",
       "dropdown-popup-bg": "#dbdde380",
-      "dropdown-item-destructive-hover": "#930a3b1a"
+      "dropdown-item-destructive-hover": "#930a3b1a",
+      "error-summary-hover": "#00000008",
+      "tile-inset": "#2222330f"
     },
     "dark": {
       "accent": "#191a24ff",
@@ -516,7 +518,9 @@
       "dropdown-trigger-bg-hover": "#282a35ff",
       "dropdown-trigger-bg-open": "#2c2e38ff",
       "dropdown-popup-bg": "#1b1d2885",
-      "dropdown-item-destructive-hover": "#f5788c33"
+      "dropdown-item-destructive-hover": "#f5788c33",
+      "error-summary-hover": "#ffffff0c",
+      "tile-inset": "#e8e8e80b"
     }
   }
 }

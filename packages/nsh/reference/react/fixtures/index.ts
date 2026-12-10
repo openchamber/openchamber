@@ -1,13 +1,17 @@
 import { ButtonFixture } from "./button";
 import { DateTimeFixture, DateTimeOpenFixture } from "./date-time";
+import { DialogFixture, DialogFullFixture } from "./dialog";
 import { DiffCountFixture } from "./diff-count";
 import { DropdownMenuFixture } from "./dropdown-menu";
 import { DropdownTriggerFixture } from "./dropdown-trigger";
+import { ErrorBoundaryDetailsFixture, ErrorBoundaryFixture } from "./error-boundary";
+import { HelpDialogFixture } from "./help-dialog";
 import { InputFixture } from "./input";
 import { MatchHighlightFixture } from "./match-highlight";
 import { MobileSheetListFixture } from "./mobile-sheet-list";
 import { NumberInputFixture, NumberInputMobileFixture } from "./number-input";
 import { OpenChamberLogoFixture } from "./openchamber-logo";
+import { HeapSnapshotFixture, StatusDialogEmptyFixture, StatusDialogFixture } from "./opencode-status";
 import { OverlayScrollbarFixture } from "./overlay-scrollbar";
 
 export const fixtures = new Map([
@@ -24,4 +28,12 @@ export const fixtures = new Map([
   ["date-time-open", DateTimeOpenFixture],
   ["number-input", NumberInputFixture],
   ["number-input-mobile", NumberInputMobileFixture],
+  ["dialog", DialogFixture],
+  ["dialog-full", DialogFullFixture],
+  ["error-boundary", ErrorBoundaryFixture],
+  ["error-boundary-details", ErrorBoundaryDetailsFixture],
+  ["heap-snapshot", HeapSnapshotFixture],
+  ["help-dialog", HelpDialogFixture],
+  ["status-dialog", StatusDialogFixture],
+  ["status-dialog-empty", StatusDialogEmptyFixture],
 ]);

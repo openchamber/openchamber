@@ -2,14 +2,18 @@ import { host, mount, Text, View } from "nsh";
 
 import { ButtonFixture } from "./fixtures/button";
 import { DateTimeClockFixture, DateTimeFixture, DateTimeOpenFixture } from "./fixtures/date-time";
+import { DialogFixture, DialogFullFixture, DialogRtlFixture, DialogSheetFixture } from "./fixtures/dialog";
 import { DiffCountFixture } from "./fixtures/diff-count";
 import { DropdownMenuFixture, DropdownMenuLongFixture } from "./fixtures/dropdown-menu";
 import { DropdownTriggerFixture } from "./fixtures/dropdown-trigger";
+import { ErrorBoundaryDetailsFixture, ErrorBoundaryFixture } from "./fixtures/error-boundary";
+import { HelpDialogFixture } from "./fixtures/help-dialog";
 import { InputFixture } from "./fixtures/input";
 import { MatchHighlightFixture } from "./fixtures/match-highlight";
 import { MobileSheetListFixture } from "./fixtures/mobile-sheet-list";
 import { NumberInputBehaviorFixture, NumberInputFixture, NumberInputMobileFixture } from "./fixtures/number-input";
 import { OpenChamberLogoFixture } from "./fixtures/openchamber-logo";
+import { HeapSnapshotFixture, HeapSnapshotLocalFixture, StatusDialogEmptyFixture, StatusDialogFixture } from "./fixtures/opencode-status";
 import { OverlayScrollbarFixture, OverlayScrollbarLiveFixture } from "./fixtures/overlay-scrollbar";
 import { ChatFixture, SettingsFixture } from "./fixtures/screens";
 
@@ -31,6 +35,17 @@ const fixtures = new Map([
   ["number-input", NumberInputFixture],
   ["number-input-mobile", NumberInputMobileFixture],
   ["number-input-behavior", NumberInputBehaviorFixture],
+  ["dialog", DialogFixture],
+  ["dialog-full", DialogFullFixture],
+  ["dialog-sheet", DialogSheetFixture],
+  ["dialog-rtl", DialogRtlFixture],
+  ["error-boundary", ErrorBoundaryFixture],
+  ["error-boundary-details", ErrorBoundaryDetailsFixture],
+  ["heap-snapshot", HeapSnapshotFixture],
+  ["help-dialog", HelpDialogFixture],
+  ["heap-snapshot-local", HeapSnapshotLocalFixture],
+  ["status-dialog", StatusDialogFixture],
+  ["status-dialog-empty", StatusDialogEmptyFixture],
   ["chat", ChatFixture],
   ["settings", SettingsFixture],
 ]);
