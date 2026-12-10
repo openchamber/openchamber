@@ -215,37 +215,35 @@ export function Composer(props: ComposerProps) {
       return "changes";
     });
 
-  const replaceRange = (from: number, to: number, text: string) =>
+  const pick = (item: Suggestion | undefined) => {
+    if (!item) return;
     edit(() => {
-      input?.setSelection(from, to);
-      input?.insertText(text);
+      const current = untracked(trigger);
+      if (!current) return "done";
+      input?.setSelection(current.start, current.end);
+      input?.insertText(`${item.insert} `);
       return "changes";
     });
-
-  const pick = (item: Suggestion | undefined) => {
-    const current = untracked(trigger);
-    if (!item || !current) return;
-    replaceRange(current.start, current.end, `${item.insert} `);
   };
 
   const attach = (incoming: IncomingFile[]) => {
     if (incoming.length === 0) return;
-    const names = assignFilenames(
-      incoming,
-      untracked(pool).map((a) => a.filename),
-    );
-    const added = incoming.map((file, index) => ({
-      id: nextId++,
-      filename: names[index],
-      mimeType: file.mimeType,
-      size: file.size,
-      source: "paste" as const,
-      uri: file.uri,
-      file: file.file,
-      text: file.text,
-    }));
-    pool.update((current) => [...current, ...added]);
     edit(() => {
+      const names = assignFilenames(
+        incoming,
+        untracked(pool).map((a) => a.filename),
+      );
+      const added = incoming.map((file, index) => ({
+        id: nextId++,
+        filename: names[index],
+        mimeType: file.mimeType,
+        size: file.size,
+        source: "paste" as const,
+        uri: file.uri,
+        file: file.file,
+        text: file.text,
+      }));
+      pool.update((current) => [...current, ...added]);
       const before = untracked(draft).slice(0, selection.start);
       const lead = before.length > 0 && !/\s$/.test(before) ? " " : "";
       input?.focus();
@@ -265,15 +263,18 @@ export function Composer(props: ComposerProps) {
     );
   };
 
-  const removeAttachment = (attachment: Attachment) => {
-    const text = untracked(draft);
-    const citation = citationOf(attachment.filename);
-    const at = text.indexOf(citation);
-    pool.update((current) => current.filter((a) => a.id !== attachment.id));
-    if (at === -1) return;
-    const end = text.charCodeAt(at + citation.length) === 32 ? at + citation.length + 1 : at + citation.length;
-    replaceRange(at, end, "");
-  };
+  const removeAttachment = (attachment: Attachment) =>
+    edit(() => {
+      pool.update((current) => current.filter((a) => a.id !== attachment.id));
+      const text = untracked(draft);
+      const citation = citationOf(attachment.filename);
+      const at = text.indexOf(citation);
+      if (at === -1) return "done";
+      const end = text.charCodeAt(at + citation.length) === 32 ? at + citation.length + 1 : at + citation.length;
+      input?.setSelection(at, end);
+      input?.insertText("");
+      return "changes";
+    });
 
   const onPaste = (event: PasteEvent) => {
     notice.set(event.tooLarge.length > 0 ? `${event.tooLarge[0].name} is too large to attach` : null);
@@ -316,26 +317,23 @@ export function Composer(props: ComposerProps) {
   const acceptOffer = () => {
     const current = untracked(offer);
     offer.set(null);
-    if (!current || untracked(draft).slice(current.from, current.to) !== current.text) return;
-    const lines = current.text.split("\n").length;
-    const [filename] = assignFilenames(
-      [{ name: "pasted-text.txt" }],
-      untracked(pool).map((a) => a.filename),
-    );
-    pool.update((all) => [
-      ...all,
-      {
-        id: nextId++,
-        filename,
-        mimeType: "text/plain",
-        size: current.text.length,
-        source: "large-paste",
-        text: current.text,
-      },
-    ]);
-    replaceRange(current.from, current.to, citationOf(filename));
-    input?.focus();
-    notice.set(`${lines} lines attached as ${filename}`);
+    if (!current) return;
+    edit(() => {
+      if (untracked(draft).slice(current.from, current.to) !== current.text) return "done";
+      const [filename] = assignFilenames(
+        [{ name: "pasted-text.txt" }],
+        untracked(pool).map((a) => a.filename),
+      );
+      pool.update((all) => [
+        ...all,
+        { id: nextId++, filename, mimeType: "text/plain", size: current.text.length, source: "large-paste", text: current.text },
+      ]);
+      input?.focus();
+      input?.setSelection(current.from, current.to);
+      input?.insertText(citationOf(filename));
+      notice.set(`${current.text.split("\n").length} lines attached as ${filename}`);
+      return "changes";
+    });
   };
 
   const send = () =>
