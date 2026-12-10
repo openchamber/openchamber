@@ -4,6 +4,7 @@ import { DiffCountFixture } from "./diff-count";
 import { DropdownMenuFixture } from "./dropdown-menu";
 import { DropdownTriggerFixture } from "./dropdown-trigger";
 import { InputFixture } from "./input";
+import { JsonTreeFixture } from "./json-tree";
 import { MatchHighlightFixture } from "./match-highlight";
 import { MobileSheetListFixture } from "./mobile-sheet-list";
 import { NumberInputFixture, NumberInputMobileFixture } from "./number-input";
@@ -15,6 +16,7 @@ export const fixtures = new Map([
   ["dropdown-menu", DropdownMenuFixture],
   ["dropdown-trigger", DropdownTriggerFixture],
   ["input", InputFixture],
+  ["json-tree", JsonTreeFixture],
   ["diff-count", DiffCountFixture],
   ["match-highlight", MatchHighlightFixture],
   ["openchamber-logo", OpenChamberLogoFixture],

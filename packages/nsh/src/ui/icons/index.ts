@@ -7,6 +7,7 @@ import icon_arrow_down_s from "./arrow-down-s.svg";
 import icon_arrow_left_s from "./arrow-left-s.svg";
 import icon_arrow_right_s from "./arrow-right-s.svg";
 import icon_arrow_up from "./arrow-up.svg";
+import icon_arrow_up_s from "./arrow-up-s.svg";
 import icon_bar_chart from "./bar-chart.svg";
 import icon_bar_chart_2 from "./bar-chart-2.svg";
 import icon_bar_chart_box from "./bar-chart-box.svg";
@@ -74,6 +75,7 @@ export const icons = {
   "arrow-left-s": icon_arrow_left_s,
   "arrow-right-s": icon_arrow_right_s,
   "arrow-up": icon_arrow_up,
+  "arrow-up-s": icon_arrow_up_s,
   "bar-chart": icon_bar_chart,
   "bar-chart-2": icon_bar_chart_2,
   "bar-chart-box": icon_bar_chart_box,

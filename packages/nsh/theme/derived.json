@@ -208,6 +208,11 @@
       "light": { "over": ["var(--interactive-hover)", "var(--interactive-hover)"] },
       "dark": "var(--interactive-hover)"
     },
+    "json-key-1": "color-mix(in oklch, var(--syntax-key) 85%, var(--syntax-string))",
+    "json-key-2": "color-mix(in oklch, var(--syntax-key) 70%, var(--syntax-number))",
+    "json-key-3": "color-mix(in oklch, var(--syntax-key) 55%, var(--syntax-function))",
+    "json-key-4": "color-mix(in oklch, var(--syntax-key) 40%, var(--syntax-type))",
+    "json-key-5": "color-mix(in oklch, var(--syntax-key) 30%, var(--syntax-keyword))",
     "composer-placeholder": "color-mix(in srgb, var(--surface-muted-foreground) 60%, transparent)",
     "field-bg": {
       "light": "var(--surface-elevated)",
