@@ -1,0 +1,38 @@
+--- a/crates/nsh-base/src/syntax.rs
++++ b/crates/nsh-base/src/syntax.rs
+@@ -51,19 +51,25 @@
+ 
+ #[cfg_attr(not(feature = "highlight"), allow(dead_code))]
+ impl Token {
+-    /// Allsum's reading palette (its `--hl-*` tokens), light and dark.
++    /// The theme's color for this kind of token (`syntax-comment`,
++    /// `syntax-keyword`, `syntax-string`, `syntax-number`, `syntax-title`,
++    /// `syntax-attr`, `syntax-built`, `syntax-deletion`), else Allsum's
++    /// reading palette (its `--hl-*` tokens), light and dark.
+     pub(crate) fn style(self) -> StyleRefinement {
+         let s = StyleRefinement::default();
+-        let color = AdaptiveColor::rgb;
++        let theme = crate::theme();
++        let color = |name: &str, light: u32, dark: u32| {
++            theme.color(name).unwrap_or_else(|| AdaptiveColor::rgb(light, dark))
++        };
+         match self {
+-            Self::Comment => s.text_color(color(0x6e7781, 0x7d7a72)).italic(),
+-            Self::Keyword => s.text_color(color(0x8250df, 0xc4a7ff)),
+-            Self::String => s.text_color(color(0x116329, 0x9fd68a)),
+-            Self::Number => s.text_color(color(0x953800, 0xf5b27a)),
+-            Self::Title => s.text_color(color(0x0550ae, 0x82b8ff)),
+-            Self::Attr => s.text_color(color(0x7d4e00, 0xf0c674)),
+-            Self::Built => s.text_color(color(0x0a7285, 0x6fd3d8)),
+-            Self::Deletion => s.text_color(color(0xcf222e, 0xf87171)),
++            Self::Comment => s.text_color(color("syntax-comment", 0x6e7781, 0x7d7a72)).italic(),
++            Self::Keyword => s.text_color(color("syntax-keyword", 0x8250df, 0xc4a7ff)),
++            Self::String => s.text_color(color("syntax-string", 0x116329, 0x9fd68a)),
++            Self::Number => s.text_color(color("syntax-number", 0x953800, 0xf5b27a)),
++            Self::Title => s.text_color(color("syntax-title", 0x0550ae, 0x82b8ff)),
++            Self::Attr => s.text_color(color("syntax-attr", 0x7d4e00, 0xf0c674)),
++            Self::Built => s.text_color(color("syntax-built", 0x0a7285, 0x6fd3d8)),
++            Self::Deletion => s.text_color(color("syntax-deletion", 0xcf222e, 0xf87171)),
+             Self::Bold => s.font_weight(FontWeight::BOLD),
+             Self::Italic => s.italic(),
+             Self::Operator | Self::Storage => s,
