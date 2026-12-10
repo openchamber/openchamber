@@ -48,6 +48,7 @@ import { focusChatInput } from '@/components/chat/composer/editor/dom';
 import { createComposerInputRedirect, type ComposerInputRedirect } from '@/components/chat/composer/editor/inputRedirect';
 import {
   addSelectionToChat,
+  addTerminalSelectionToChat,
   dismissActiveSelectionToolbar,
   getActiveSelectionToolbarVersion,
   hasActiveSelectionToolbar,
@@ -348,6 +349,17 @@ export const useKeyboardShortcuts = () => {
       const actionId = eventMatchesShortcut(event, getBinding('toggle_terminal')) ? 'toggle_terminal'
         : eventMatchesShortcut(event, getBinding('toggle_context_panel_expanded')) ? 'toggle_context_panel_expanded' : null;
       if (actionId && invokeRegistered(actionId, event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (
+        getTerminalFocusOwner(event.target) === 'main'
+        && event.target instanceof Element
+        && !isIMECompositionEvent(event)
+        && eventMatchesShortcut(event, getBinding('add_selection_to_chat'))
+        && addTerminalSelectionToChat(event.target)
+      ) {
         event.preventDefault();
         event.stopPropagation();
         return;

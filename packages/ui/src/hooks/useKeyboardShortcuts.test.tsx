@@ -318,6 +318,56 @@ test('Ctrl+L adds a selection outside chat and yields to a sequence without one'
   });
 });
 
+test('Ctrl+L attaches the focused terminal selection and leaves the key to the shell without one', async () => {
+  const { registerTerminalSelectionForChat } = await import('@/lib/addSelectionToChat');
+  const previousOverrides = useUIStore.getState().shortcutOverrides;
+  await withShortcutsMounted(async () => {
+    const terminal = document.createElement('div');
+    terminal.dataset.terminalOwner = 'main';
+    const input = document.createElement('textarea');
+    terminal.append(input);
+    document.body.append(terminal);
+    let selected = true;
+    let attached = 0;
+    const unregister = registerTerminalSelectionForChat((target) => {
+      if (!selected || !terminal.contains(target)) return false;
+      attached += 1;
+      return true;
+    });
+    const press = async (key = 'l', code = 'KeyL', shiftKey = false) => {
+      const event = new KeyboardEvent('keydown', {
+        key, code, ctrlKey: true, shiftKey, bubbles: true, cancelable: true,
+      });
+      await act(async () => { input.dispatchEvent(event); await Promise.resolve(); });
+      return event.defaultPrevented;
+    };
+
+    try {
+      input.focus();
+      expect(await press()).toBe(true);
+      expect(attached).toBe(1);
+
+      selected = false;
+      expect(await press()).toBe(false);
+      expect(attached).toBe(1);
+
+      selected = true;
+      useUIStore.setState({ shortcutOverrides: { ...previousOverrides, add_selection_to_chat: 'mod+shift+y' } });
+      expect(await press()).toBe(false);
+      expect(await press('Y', 'KeyY', true)).toBe(true);
+      expect(attached).toBe(2);
+      useUIStore.setState({ shortcutOverrides: previousOverrides });
+
+      terminal.dataset.terminalOwner = 'surface:guest';
+      expect(await press()).toBe(false);
+      expect(attached).toBe(2);
+    } finally {
+      unregister();
+      useUIStore.setState({ shortcutOverrides: previousOverrides });
+    }
+  });
+});
+
 test('double Escape stops a running chat only from its composer', async () => {
   await withShortcutsMounted(async (requests, waitForRequest) => {
     const column = document.createElement('div');
