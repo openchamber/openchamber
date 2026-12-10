@@ -443,7 +443,7 @@ NSH freezes the built-in prototypes. `Function.prototype.call` and `apply`, `Dat
 
 - `toLocale*String` cannot be replaced: they keep NSH's output (English for uk, ar, he, gl) where React writes the language's. Call the port's `Intl` (or `src/lib/i18n/intl`'s `formatNumberToLocaleString` and `dateTo*String`) instead.
 - `localeCompare` compares code units (`A B Z _x a b`) where Bun and browsers collate (`_x a A b B`); a sort through it orders differently.
-- An assignment that shadows a frozen property throws in strict code: `Object.assign(fn, { call })` in `@opencode/client`'s `make2` fails with `'call' is read-only`, so `lib/opencode/client.ts`, which builds its service when it loads, fails to load, and so does every module that imports it.
+- An assignment that shadows a frozen property throws in strict code. `@opencode/client` 2.4.6's `make2` does `Object.assign(makeRpc2(raw, events), raw.rpc)`, and `raw.rpc` has a `call`, so it failed with `'call' is read-only`, and with it `lib/opencode/client.ts`, which builds its service when it loads, and every module that imports it. The repository's patch of the package (`bun-patches/@opencode%2Fclient@2.4.6.patch`, `patchedDependencies`) defines those properties instead (`Object.defineProperties`), which every engine accepts; `tests/host/opencode-client.test.tsx` fails when a new version of the package needs the patch again.
 
 ### The route bridge
 
