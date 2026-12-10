@@ -3,12 +3,12 @@ import type { InputRef } from "nsh";
 import { Input, Popover, Select } from "nsh/base";
 
 import { Button } from "../button";
+import { DropdownTrigger } from "../dropdown-trigger/dropdown-trigger";
 import { Edge, TopLight } from "../edge";
 import { Icon } from "../icon";
 import { FieldEdges } from "../input/input";
 import { calendarPreferences } from "./calendar-preferences";
 import type { TimeFormatPreference, WeekStartPreference } from "./calendar-preferences";
-import { Trigger } from "./trigger";
 
 function parseISODateToLocal(value: string): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -283,7 +283,9 @@ export function TimePill(props: TimePillProps) {
         }}
         class={TIME_FIELD}
       />
-      <Text class="font-mono text-[14px] leading-[20px] text-muted-foreground">:</Text>
+      <Text testID={partID("colon")} class="font-mono text-[14px] leading-[20px] text-muted-foreground">
+        :
+      </Text>
       <Input
         testID={partID("minute")}
         ref={(ref) => {
@@ -345,7 +347,7 @@ export function TimePill(props: TimePillProps) {
           offset={4}
           trigger={
             <View testID={partID("period")} class="ms-1 h-6 min-h-6 flex-row items-center gap-1.5 rounded-[7px] ps-2 pe-1 text-[13.5px] leading-[20px] whitespace-nowrap hover:bg-time-period-bg-hover">
-              <Text class="text-foreground">{parts().meridiem === "PM" ? props.pmLabel : props.amLabel}</Text>
+              <Text testID={partID("period-value")} class="text-foreground">{parts().meridiem === "PM" ? props.pmLabel : props.amLabel}</Text>
               <Icon name="arrow-down-s" class="text-muted-foreground opacity-50" />
             </View>
           }
@@ -367,7 +369,7 @@ export function TimePill(props: TimePillProps) {
 }
 
 const POPUP =
-  "relative min-w-[128px] overflow-hidden rounded-[12px] bg-popover-glass backdrop-blur-[22px] dark:backdrop-blur-[26px] text-surface-elevated-foreground antialiased shadow-[0_1px_2px_-0.5px_rgba(0,0,0,0.08),0_4px_10px_-2px_rgba(0,0,0,0.11),0_14px_28px_-6px_rgba(0,0,0,0.12)] dark:shadow-[0_8px_16px_0_rgba(0,0,0,0.25),0_4px_8px_0_rgba(0,0,0,0.25)]";
+  "relative min-w-[128px] overflow-hidden rounded-[12px] bg-dropdown-popup-bg backdrop-blur-[22px] dark:backdrop-blur-[26px] text-surface-elevated-foreground antialiased shadow-[0_1px_2px_-0.5px_rgba(0,0,0,0.08),0_4px_10px_-2px_rgba(0,0,0,0.11),0_14px_28px_-6px_rgba(0,0,0,0.12)] dark:shadow-[0_8px_16px_0_rgba(0,0,0,0.25),0_4px_8px_0_rgba(0,0,0,0.25)]";
 
 function PopupEdges() {
   return (
@@ -470,13 +472,18 @@ export function DatePicker(props: DatePickerProps) {
       offset={6}
       margin={8}
       trigger={
-        <Trigger testID={props.testID} open={open()} disabled={props.disabled} label={props.ariaLabel} class="self-start">
+        <DropdownTrigger
+          testID={props.testID}
+          expanded={open()}
+          disabled={props.disabled}
+          accessibilityLabel={props.ariaLabel}
+          class="shrink-0 self-start antialiased"
+        >
           <View class="flex-row items-center gap-2">
             <Icon name="calendar" class="text-muted-foreground" />
-            <Text class="text-foreground">{formatDateLabel(props.value, props.placeholder, preferences().locale)}</Text>
+            <Text testID={partID("label")} class="text-foreground">{formatDateLabel(props.value, props.placeholder, preferences().locale)}</Text>
           </View>
-          <Icon name="arrow-down-s" class="text-muted-foreground" />
-        </Trigger>
+        </DropdownTrigger>
       }
     >
       <View testID={partID("popup")} role="dialog" class={`${POPUP} w-[288px] p-3`}>

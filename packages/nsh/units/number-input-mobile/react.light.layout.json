@@ -32,13 +32,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "100",
-      "textBounds": {
-        "x": 17,
-        "y": 17,
-        "width": 126,
-        "height": 30
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -223,13 +218,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "0",
-      "textBounds": {
-        "x": 17,
-        "y": 61,
-        "width": 126,
-        "height": 30
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -414,13 +404,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "200",
-      "textBounds": {
-        "x": 17,
-        "y": 105,
-        "width": 126,
-        "height": 30
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -605,13 +590,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "—",
-      "textBounds": {
-        "x": 17,
-        "y": 149,
-        "width": 126,
-        "height": 30
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -796,13 +776,8 @@
         "left": 0,
         "right": 0
       },
-      "text": "42",
-      "textBounds": {
-        "x": 17,
-        "y": 193,
-        "width": 126,
-        "height": 30
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
