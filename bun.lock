@@ -511,6 +511,7 @@
     "electron",
   ],
   "patchedDependencies": {
+    "@opencode/client@2.4.6": "bun-patches/@opencode%2Fclient@2.4.6.patch",
     "happy-dom@21.0.4": "bun-patches/happy-dom@21.0.4.patch",
     "zod@4.6.7": "bun-patches/zod@4.6.7.patch",
     "@codemirror/view@6.44.2": "bun-patches/@codemirror%2Fview@6.44.2.patch",
