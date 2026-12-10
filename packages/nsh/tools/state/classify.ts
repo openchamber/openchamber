@@ -42,6 +42,7 @@ type Facts = {
   domRefs: boolean;
   localDeps: string[];
   calledHooks: Set<string>;
+  contexts: Set<string>;
 };
 
 const isFile = (p: string) => {
@@ -85,7 +86,7 @@ function namedBindings(list: string | undefined): Array<{ imported: string; loca
 function facts(path: string): Facts {
   const text = readFileSync(path, "utf8");
   const js = transpilers[path.endsWith("x") ? "tsx" : "ts"].transformSync(text);
-  const result: Facts = { path, jsx: false, reactHooks: new Set(), reactOther: new Set(), zustand: new Set(), windowUse: false, domRefs: false, localDeps: [], calledHooks: new Set() };
+  const result: Facts = { path, jsx: false, reactHooks: new Set(), reactOther: new Set(), zustand: new Set(), windowUse: false, domRefs: false, localDeps: [], calledHooks: new Set(), contexts: new Set() };
   const reactNames = new Map<string, string>();
   const reactNamespaces = new Set<string>();
   const localHookImports = new Map<string, string>();
@@ -138,6 +139,7 @@ function facts(path: string): Facts {
   for (const namespace of reactNamespaces) {
     for (const match of js.matchAll(new RegExp(`(?<![.\\w$])${namespace}\\.([A-Za-z_$][\\w$]*)`, "g"))) classifyReact(match[1]);
   }
+  for (const match of js.matchAll(/\buseContext\(\s*([A-Za-z_$][\w$]*)/g)) result.contexts.add(match[1]);
   for (const [local, dep] of localHookImports) {
     if (new RegExp(`(?<![.\\w$])${local.replace(/\$/g, "\\$")}\\s*\\(`).test(js)) {
       result.localDeps.push(dep);
@@ -171,6 +173,14 @@ function definingModule(path: string, name: string, seen = new Set<string>()): s
 
 const DOM_TYPES = /\b(HTML\w*Element|SVG\w*Element|Element|Node|DOMRect|ResizeObserver|IntersectionObserver|MutationObserver)\b(?!\s*[:(])/;
 const DOM_CALLS = /\.current\??\.(scroll\w*|getBoundingClientRect|getClientRects|focus|blur|select|addEventListener|removeEventListener|querySelector\w*|style|offset\w+|client\w+|contains|closest|setPointerCapture|releasePointerCapture|parentElement|firstElementChild|children|dataset|classList|setAttribute|getAttribute|animate|matches)\b/;
+// Contexts packages/ui provides once, at the app's root (App.tsx, main.tsx, apps/*), with no usable default: a hook that reads one throws or reads nothing unless NSH provides it to every hook (useHook's provideToEveryHook). The bridge named is the NSH module that does.
+const APP_CONTEXTS = new Map<string, string | null>([
+  ["I18nContext", "src/state/i18n-bridge.ts"],
+  ["SyncContext", "src/state/sync-bridge.ts"],
+  ["SyncRuntimeContext", "src/state/sync-bridge.ts"],
+  ["RuntimeAPIContext", null],
+  ["ThemeSystemContext", null],
+]);
 const LAYER_UNSUPPORTED = new Set(["lazy", "Suspense", "use", "createPortal", "flushSync", "useOptimistic", "useActionState"]);
 
 type Verdict = "covered" | "judgement" | "hand";
@@ -212,6 +222,8 @@ function layerVerdict(f: Facts): Judged {
   if (f.jsx) return { verdict: "hand", why: "renders: JSX" };
   if (unsupported.length > 0) return { verdict: "hand", why: `layer does not do: ${unsupported.join(" ")}` };
   if (f.domRefs) return { verdict: "hand", why: "reads DOM elements (refs, observers, element types)" };
+  const unprovided = [...f.contexts].filter((name) => APP_CONTEXTS.has(name) && APP_CONTEXTS.get(name) === null);
+  if (unprovided.length > 0) return { verdict: "judgement", why: `reads ${unprovided.join(" ")}, an app-level context NSH does not provide yet` };
   if (f.windowUse) {
     const mapped = windowMap.get(relative(repo, f.path));
     if (!mapped) return { verdict: "judgement", why: "browser globals (window, document): needs a host adapter" };

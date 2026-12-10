@@ -90,6 +90,12 @@ const hostProofImports = new Map<string, readonly string[]>([
   ["tests/gates/stores-useProjectsStore-vscodeAddProject.test.tsx", ["@/stores/useProjectsStore.vscodeAddProject.test"]],
   ["tests/gates/stores-useSnippetsStore.test.tsx", ["@/stores/useSnippetsStore.test"]],
   ["tests/gates/sync-use-sync.test.tsx", ["@/sync/use-sync.test"]],
+  ["tests/gates/bridges-app.tsx", [
+    "@/components/session/sidebar/sessions/useZoneProjectNames",
+    "@/hooks/useAgentStatusLabel",
+    "@/lib/i18n",
+    "@/sync/sync-context",
+  ]],
   ["tests/hooks/pilot/branch-diff-scope.test.tsx", ["@/components/views/branchDiffScope.test"]],
   ["tests/hooks/pilot/use-existing-repository-summary.test.tsx", ["@/components/session/useExistingRepositorySummary.test"]],
   ["tests/hooks/pilot/use-git-operation-recovery.test.tsx", ["@/components/views/git/useGitOperationRecovery.test"]],
