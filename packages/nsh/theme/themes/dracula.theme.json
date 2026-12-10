@@ -259,7 +259,14 @@
       "dropdown-popup-bg": "#edefe980",
       "dropdown-item-destructive-hover": "#b114451a",
       "error-summary-hover": "#00000008",
-      "tile-inset": "#3333330f"
+      "tile-inset": "#3333330f",
+      "debug-panel-bg": "#f9f9f4f0",
+      "debug-card-bg": "#f2f4ef8c",
+      "debug-empty-bg": "#f4f4ed73",
+      "debug-session-bg": "#f4f4ee59",
+      "debug-session-current-bg": "#dfdfdb38",
+      "debug-entry-bg": "#eeefe9e0",
+      "debug-chart-fill": "#376fa62e"
     },
     "dark": {
       "accent": "#1b1d26ff",
@@ -520,7 +527,14 @@
       "dropdown-popup-bg": "#1d212885",
       "dropdown-item-destructive-hover": "#ff555533",
       "error-summary-hover": "#ffffff0b",
-      "tile-inset": "#e8e8e80b"
+      "tile-inset": "#e8e8e80b",
+      "debug-panel-bg": "#151720f0",
+      "debug-card-bg": "#12121b8c",
+      "debug-empty-bg": "#12121b73",
+      "debug-session-bg": "#11111a59",
+      "debug-session-current-bg": "#49505723",
+      "debug-entry-bg": "#1c2029e0",
+      "debug-chart-fill": "#8be9ff2e"
     }
   }
 }

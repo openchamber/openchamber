@@ -6,6 +6,7 @@ import { DropdownMenuFixture } from "./dropdown-menu";
 import { DropdownTriggerFixture } from "./dropdown-trigger";
 import { ErrorBoundaryDetailsFixture, ErrorBoundaryFixture } from "./error-boundary";
 import { HelpDialogFixture } from "./help-dialog";
+import { MemoryDebugFixture, MemoryDebugRequestsFixture, MemoryDebugStreamingFixture } from "./memory-debug";
 import { InputFixture } from "./input";
 import { MatchHighlightFixture } from "./match-highlight";
 import { MobileSheetListFixture } from "./mobile-sheet-list";
@@ -34,6 +35,9 @@ export const fixtures = new Map([
   ["error-boundary-details", ErrorBoundaryDetailsFixture],
   ["heap-snapshot", HeapSnapshotFixture],
   ["help-dialog", HelpDialogFixture],
+  ["memory-debug", MemoryDebugFixture],
+  ["memory-debug-streaming", MemoryDebugStreamingFixture],
+  ["memory-debug-requests", MemoryDebugRequestsFixture],
   ["status-dialog", StatusDialogFixture],
   ["status-dialog-empty", StatusDialogEmptyFixture],
 ]);

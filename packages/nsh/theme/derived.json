@@ -320,6 +320,13 @@
     "tile-inset": {
       "light": "color-mix(in srgb, var(--foreground) 6%, transparent)",
       "dark": "color-mix(in srgb, var(--foreground) 4.5%, transparent)"
-    }
+    },
+    "debug-panel-bg": "color-mix(in srgb, var(--surface-background) 94%, transparent)",
+    "debug-card-bg": "color-mix(in srgb, var(--surface-muted) 55%, transparent)",
+    "debug-empty-bg": "color-mix(in srgb, var(--surface-muted) 45%, transparent)",
+    "debug-session-bg": "color-mix(in srgb, var(--surface-muted) 35%, transparent)",
+    "debug-session-current-bg": "color-mix(in srgb, var(--interactive-selection) 22%, transparent)",
+    "debug-entry-bg": "color-mix(in srgb, var(--surface-elevated) 88%, transparent)",
+    "debug-chart-fill": "color-mix(in srgb, var(--status-info) 18%, transparent)"
   }
 }
