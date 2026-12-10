@@ -1,0 +1,125 @@
+import "../../src/host/install";
+
+import { Pressable, Storage, Text, View, mount, signal } from "nsh";
+import type { SessionRow, SessionsByDirectory } from "openchamber-native";
+
+import { useAgentStatusLabel } from "@/hooks/useAgentStatusLabel";
+import { useI18n } from "@/lib/i18n";
+import { useZoneProjectNames } from "@/components/session/sidebar/sessions/useZoneProjectNames";
+import { useSession, useSessions, useSessionStatus } from "@/sync/sync-context";
+import { useHook } from "../../src/state/hooks/use-hook";
+import { bridgeI18n } from "../../src/state/i18n-bridge";
+import { bridgeSettings } from "../../src/state/settings-bridge";
+import { bridgeSync } from "../../src/state/sync-bridge";
+import { setLocale, t as nativeT } from "../../src/lib/i18n";
+import { RUNS_KEY } from "./bridges-keys";
+
+const runs: Record<string, number> = {};
+const requests: string[] = [];
+
+function ran(name: string) {
+  runs[name] = (runs[name] ?? 0) + 1;
+  void Storage.setItem(RUNS_KEY, JSON.stringify({ runs, requests }));
+}
+
+const DIRECTORY = "/work/app";
+
+const row = (id: string, title: string, busy = false): SessionRow => ({
+  id,
+  title,
+  updated: 1_700_000_000_000,
+  busy,
+  parentId: null,
+  projectId: "project-app",
+  directory: DIRECTORY,
+  created: 1_699_000_000_000,
+  idle: null,
+  viewed: null,
+  archived: null,
+  agent: "build",
+  cost: 0,
+});
+
+const sessions = signal<SessionsByDirectory>({ entries: [{ directory: DIRECTORY, items: [row("s1", "First"), row("s2", "Second")], cursor: null }] });
+const directory = signal(DIRECTORY);
+const settingsRevision = signal(0);
+let projectCount = 1;
+
+const project = (index: number) => ({ id: `p${index}`, path: `/work/p${index}`, addedAt: index, lastOpenedAt: index });
+
+// The route bridge carries packages/ui's relative requests to the server; here a stand-in answers the one route the settings read uses, so the read is packages/ui's own code end to end.
+globalThis.fetch = async (input: string | URL | Request) => {
+  const url = String(input instanceof Request ? input.url : input);
+  requests.push(url.replace(/^https?:\/\/[^/]+/, ""));
+  ran("request");
+  if (url.includes("/api/config/settings")) {
+    return new Response(JSON.stringify({ projects: Array.from({ length: projectCount }, (_, index) => project(index + 1)), activeProjectId: "p1" }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }
+  return new Response("{}", { status: 404, headers: { "content-type": "application/json" } });
+};
+
+const loads = signal<string[]>([]);
+
+bridgeI18n();
+bridgeSync({ sessions, directory, load: async (target) => void loads.update((list) => [...list, target]) });
+bridgeSettings(settingsRevision);
+
+function Show(props: { id: string; read: () => string }) {
+  return <Text testID={props.id}>{props.read()}</Text>;
+}
+
+function Hosts() {
+  const title = useHook(() => {
+    ran("i18n-t");
+    return useI18n().t("common.language.english");
+  });
+  const status = useHook(() => {
+    ran("i18n-status");
+    return useAgentStatusLabel({ key: "chat.agentStatus.thinking" }) ?? "";
+  });
+  const count = useHook(() => {
+    ran("sync-list");
+    return useSessions(DIRECTORY).length;
+  });
+  const busy = useHook(() => {
+    ran("sync-status");
+    return useSessionStatus("s1", DIRECTORY)?.type ?? "none";
+  });
+  const second = useHook(() => {
+    ran("sync-session");
+    return useSession("s2", DIRECTORY)?.title ?? "none";
+  });
+  const zones = useHook(() => {
+    ran("projects");
+    return useZoneProjectNames();
+  });
+  return (
+    <View>
+      <Show id="title" read={title} />
+      <Show id="status" read={status} />
+      <Show id="count" read={() => String(count())} />
+      <Show id="busy" read={busy} />
+      <Show id="second" read={second} />
+      <Show id="zones" read={() => String(zones())} />
+    </View>
+  );
+}
+
+const replace = (items: SessionRow[]) => sessions.set({ entries: [{ directory: DIRECTORY, items, cursor: null }] });
+
+mount(() => (
+  <View>
+    <Hosts />
+    <Pressable testID="locale-uk" onPress={() => void setLocale("uk")}><Text>uk</Text></Pressable>
+    <Pressable testID="busy-s1" onPress={() => replace([row("s1", "First", true), row("s2", "Second")])}><Text>busy</Text></Pressable>
+    <Pressable testID="rename-s2" onPress={() => replace([row("s1", "First"), row("s2", "Renamed")])}><Text>rename</Text></Pressable>
+    <Pressable testID="add-s3" onPress={() => replace([row("s1", "First"), row("s2", "Second"), row("s3", "Third")])}><Text>add</Text></Pressable>
+    <Pressable testID="same" onPress={() => replace([row("s1", "First"), row("s2", "Second")])}><Text>same</Text></Pressable>
+    <Pressable testID="settings-changed" onPress={() => { projectCount = 2; settingsRevision.update((value) => value + 1); }}><Text>settings</Text></Pressable>
+    <Text testID="loads">{() => loads().join(",")}</Text>
+    <Text testID="native-title">{() => nativeT("common.language.english")}</Text>
+  </View>
+));
