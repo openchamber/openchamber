@@ -599,13 +599,34 @@ React's App gives packages/ui's hooks a few providers at its root. `bridgePackag
 | `useI18n` (`I18nContext`), `useI18nStore` | NSH's locale and catalog, formatted by packages/ui's `formatMessage` | `src/state/i18n-bridge.ts` |
 | `useSyncRuntime`, `useSyncSystem`, every hook over them (`useSessions`, `useSession`, `useSessionStatus`, `useDirectorySync`) | packages/ui's own `ChildStoreManager`, filled from `Workspace.sessions()` per directory; a directory a hook asks for is loaded by `Workspace.loadSessions` | `src/state/sync-bridge.ts` |
 | `useProjectsStore` after a settings read | packages/ui's own settings read (`loadDesktopSettings`) handed to `synchronizeFromSettings`, at start and when the native settings or project signals change | `src/state/settings-bridge.ts` |
-| `useRuntimeAPIs` (`RuntimeAPIContext`, `runtimeAPIRegistry`) | packages/web's `createWebAPIs()`, with NSH's notifications and no clipboard or theme-file picker | `src/state/runtime-apis-bridge.ts` |
+| `useRuntimeAPIs` (`RuntimeAPIContext`, `runtimeAPIRegistry`) | packages/web's `createWebAPIs()`, with NSH's notifications (`Notifications`) and theme-file picking (`Picker.pickFiles`, the picker the composer's attachments use) | `src/state/runtime-apis-bridge.ts` |
 
 Every request these make is a relative fetch, which the route bridge sends through the native connection; JS names no host. A session's record comes from opencode-kit's parsed session (`SessionRow`), which has no token counts: they are zero, and packages/ui reads all-zero tokens as no usage known. A session object is kept while its row is unchanged and its busy state lives only in `session_status`, so a session that went busy reruns only its status readers.
 
 `tests/gates/bridges.test.tsx` hosts real packages/ui hooks behind each gate (`useI18n`, `useAgentStatusLabel`, `useSessions`, `useSessionStatus`, `useSession`, `useZoneProjectNames`, `useComposerGitStatus` with `useGitStore`, `useIsVSCodeRuntime`) and counts what reruns: a language switch reruns only the i18n readers, a session going busy only its status reader, a renamed session the list and that session's readers, the same rows nothing, a settings change only the projects reader. `tests/gates/*.test.tsx` run packages/ui's own tests of the modules behind the gates unchanged; those that replace modules (`mock.module`) or import a JSX component stay on Bun.
 
 `packages/web/src/api` is checked against declarations `scripts/nsh` writes into `.nsh/web-api` (`tools/web-api/tsconfig.json`), as packages/ui's are.
+
+### Which runtime NSH says it is
+
+packages/ui decides "desktop", "mobile" and "VS Code" in two places. `RuntimeAPIs.runtime` is one; React's desktop (Electron) and mobile (Capacitor) apps both get it from `createWebAPIs()`, so both answer `platform: 'web'`, `isDesktop: false`. The other is a global on `window` each shell injects: Electron's bridge `window.__OPENCHAMBER_DESKTOP__` and `__OPENCHAMBER_PLATFORM__` behind `isDesktopShell()`, Capacitor's `window.Capacitor` behind `isCapacitorApp()`, and the window's size and pointer behind `useDeviceInfo()`. NSH has no `window` (giving it one sends every `typeof window` check down the browser path), so every check of the second kind answers "plain browser" in NSH today, on the desktop and on the phone.
+
+| Check | What it gates | React desktop | React mobile | NSH desktop | NSH phone |
+|---|---|---|---|---|---|
+| `runtime.platform`, `isWebRuntime()` (8 sites) | update channel when no shell is detected, passkey and PWA settings (all also require no desktop shell or Capacitor), touch terminal input, browser-client file actions | `web` | `web` | `web` (label `nsh-desktop`) | `web` (label `nsh-mobile`) |
+| `runtime.isDesktop` (4 sites) | image opening in the file viewer, file reads in the OpenCode client | false | false | false | false |
+| `runtime.isVSCode`, `isVSCodeRuntime()` (346 sites) | VS Code webview behavior | false | false | false | false |
+| `isDesktopShell()` (126 sites, 69 files), `isElectronShell()` (32, 14), `canUseElectronDesktopIPC()` (29, 13), `isDesktopLocalOriginActive()` (60, 32), `isBrowserClientRuntime()` (4) | window controls and title bar, tray, app menu and its shortcuts, updater, launch at login, keep awake, mini chat and context windows, host switcher and remote hosts, local server service, open in app and reveal in Finder, desktop deep links (session, tracker item, workflow run), desktop sign-in token, diagnostics export, LAN address | true | false | **false: owed** | false |
+| `isCapacitorApp()` (93 sites, 44 files), `isMobileSurfaceRuntime()` (44, 36) | mobile app layout and navigation, keyboard handling, screen keep-awake, push registration | false | true | false | **false: owed** |
+| `useDeviceInfo()` (76 sites, 71 files) | mobile and tablet layouts by window width, touch input | by window | by window | desktop default | **desktop default: owed** |
+| `runtime.clipboard` (`clipboard.selection`) | the terminal's select-to-copy and middle-click paste through Linux's primary selection | Linux only | none | **none: owed on Linux** (NSH's clipboard has no primary selection) | none, as React |
+
+Owed, with what a user of the NSH app sees until it lands:
+
+- **Desktop shell (Electron bridge), 59 IPC commands** (`invokeDesktop`: window state, close, minimize, maximize, drag, pin, fullscreen; tray and app menu; updater check, channel, download and install; launch at login, keep awake, minimize to tray; mini chat and context windows; local server service status, restart and stop; open path, reveal path, open in app, installed apps; pending session, tracker and workflow links; diagnostics; LAN address; markdown save) and the bridge's `openDialog` (2 sites) and `pathForFile` (1). Every packages/ui hook behind `isDesktopShell()` takes its browser branch in NSH: no desktop settings page, tray, updater or deep links through packages/ui. NSH's own shell has native counterparts for several of these (windows, menus, notifications, the picker), so the bridge is an NSH object answering these commands, found by these checks through a host seam instead of `window`.
+- **Mobile identity, 137 sites (44 files read `isCapacitorApp`, 36 `isMobileSurfaceRuntime`)** (`isCapacitorApp`, `isMobileSurfaceRuntime`): the phone build gets the browser's layout decisions from packages/ui hooks.
+- **Device info, 71 files**: `useDeviceInfo()` reads the window's width, so packages/ui hooks see a 1024-pixel desktop on every NSH build until the window-property seam gives them NSH's window size and pointer.
+- **Linux primary selection**: the terminal loses select-to-copy and middle-click paste on Linux; macOS and Windows match React.
 
 ### Why the storage mirror's wait is in the host install
 

@@ -1,9 +1,9 @@
 import { computed, effect, untracked, type Accessor } from "nsh";
-import type { DirectorySessions, SessionRow, SessionsByDirectory } from "openchamber-native";
+import type { DirectorySessions, SessionRow, Sessions, SessionsByDirectory } from "openchamber-native";
 
 import type { Session, SessionStatus } from "@/lib/opencode/model";
 import { opencodeClient } from "@/lib/opencode/client";
-import { ChildStoreManager } from "@/sync/child-store";
+import { ChildStoreManager, type DirectoryStore } from "@/sync/child-store";
 import { SessionMessageLoader } from "@/sync/session-message-loader";
 import { SyncContext, SyncRuntimeContext, type SyncRuntime, type SyncSystem } from "@/sync/sync-runtime-context";
 import { provide, provideToEveryHook } from "./hooks/use-hook";
@@ -11,6 +11,7 @@ import { getRuntimeKey } from "./runtime-switch";
 
 export type SyncSource = {
   sessions: Accessor<SessionsByDirectory>;
+  live: Accessor<Sessions>;
   load: (directory: string) => Promise<void>;
   directory: Accessor<string>;
 };
@@ -53,37 +54,53 @@ function toSession(row: SessionRow, directory: string): Session {
   return session;
 }
 
-type MirroredDirectory = { rows: Map<string, Mirrored>; session: Session[]; status: Record<string, SessionStatus> };
+type MirroredDirectory = { rows: Map<string, Mirrored>; status: Map<string, SessionStatus> };
 
-function mirror(childStores: ChildStoreManager, entry: DirectorySessions, known: MirroredDirectory): void {
-  let listChanged = known.session.length !== entry.items.length;
-  let statusChanged = Object.keys(known.status).length !== entry.items.length;
-  const rows = new Map<string, Mirrored>();
-  const session: Session[] = [];
-  const status: Record<string, SessionStatus> = {};
-  entry.items.forEach((row, index) => {
+const byId = (left: SessionRow, right: SessionRow) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
+
+function withRow(existing: Session, fromRow: Session): Session {
+  return { ...existing, ...fromRow, tokens: existing.tokens, time: { ...existing.time, ...fromRow.time } };
+}
+
+function mirror(childStores: ChildStoreManager, entry: DirectorySessions, known: MirroredDirectory, liveBusy: ReadonlyMap<string, boolean>): void {
+  const rows = [...entry.items].sort(byId);
+  const nextRows = new Map<string, Mirrored>();
+  const changedRows = new Set<string>();
+  const changedStatus = new Map<string, SessionStatus>();
+  for (const row of rows) {
     const previous = known.rows.get(row.id);
     const mirrored = previous && sameRow(previous.row, row) ? previous : { row, session: toSession(row, entry.directory) };
-    if (known.session[index] !== mirrored.session) listChanged = true;
-    rows.set(row.id, mirrored);
-    session.push(mirrored.session);
-    status[row.id] = row.busy ? BUSY : IDLE;
-    if (known.status[row.id] !== status[row.id]) statusChanged = true;
-  });
-  known.rows = rows;
-  if (listChanged) known.session = session;
-  if (statusChanged) known.status = status;
+    if (mirrored !== previous) changedRows.add(row.id);
+    nextRows.set(row.id, mirrored);
+    const status = (liveBusy.get(row.id) ?? row.busy) ? BUSY : IDLE;
+    if (known.status.get(row.id) !== status) changedStatus.set(row.id, status);
+  }
+  const removed = [...known.rows.keys()].filter((id) => !nextRows.has(id));
   const store = childStores.ensureChild(entry.directory, { bootstrap: false });
   const state = store.getState();
-  if (state.session === known.session && state.session_status === known.status && state.status === "complete") return;
-  store.setState({
-    status: "complete",
-    session: known.session,
-    sessionTotal: known.session.length,
-    sessionListSource: "authoritative",
-    session_status: known.status,
-    sessionStatusReady: true,
-  });
+  const fresh = state.status !== "complete" || state.sessionListSource !== "authoritative";
+  known.rows = nextRows;
+  for (const id of removed) known.status.delete(id);
+  for (const [id, status] of changedStatus) known.status.set(id, status);
+  if (!fresh && changedRows.size === 0 && removed.length === 0 && changedStatus.size === 0) return;
+  const update: Partial<DirectoryStore> = {};
+  if (fresh || changedRows.size > 0 || removed.length > 0) {
+    const current = new Map(state.session.map((session) => [session.id, session]));
+    update.session = rows.map((row) => {
+      const mirrored = nextRows.get(row.id) ?? { row, session: toSession(row, entry.directory) };
+      const existing = current.get(row.id);
+      if (!existing) return mirrored.session;
+      return changedRows.has(row.id) ? withRow(existing, mirrored.session) : existing;
+    });
+    update.sessionTotal = rows.length;
+  }
+  if (fresh || changedStatus.size > 0 || removed.length > 0) {
+    const status = { ...state.session_status };
+    for (const id of removed) delete status[id];
+    for (const [id, next] of known.status) if (fresh || changedStatus.has(id)) status[id] = next;
+    update.session_status = status;
+  }
+  store.setState({ ...update, status: "complete", sessionListSource: "authoritative", sessionStatusReady: true });
 }
 
 export function bridgeSync(source: SyncSource): SyncRuntime {
@@ -112,14 +129,15 @@ export function bridgeSync(source: SyncSource): SyncRuntime {
   const mirrored = new Map<string, MirroredDirectory>();
   effect(() => {
     const { entries } = source.sessions();
+    const liveBusy = new Map(source.live().items.map((item) => [item.id, item.busy]));
     untracked(() => {
       for (const entry of entries) {
         let known = mirrored.get(entry.directory);
         if (!known) {
-          known = { rows: new Map(), session: [], status: {} };
+          known = { rows: new Map(), status: new Map() };
           mirrored.set(entry.directory, known);
         }
-        mirror(childStores, entry, known);
+        mirror(childStores, entry, known, liveBusy);
       }
     });
   });
