@@ -3,7 +3,7 @@ import { persist } from 'zustand/middleware';
 import { z } from 'zod';
 import type { RepositoryReferenceKind } from '@/lib/api/types';
 import { getRuntimeKey } from '@/lib/runtime-switch';
-import { createDeferredSafeJSONStorage } from './utils/safeStorage';
+import { createDeferredSafeJSONStorage } from '@/stores/utils/safeStorage';
 
 const SOURCE_BOARD_STORAGE_KEY = 'openchamber.source-board';
 

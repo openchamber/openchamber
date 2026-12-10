@@ -26,7 +26,7 @@ import {
   updateDesktopSettings,
   type SettingsSyncedDetail,
 } from './persistence';
-import { switchRuntimeEndpoint } from './runtime-switch';
+import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 
 type TestWindow = {
   __OPENCHAMBER_HOME__?: string;

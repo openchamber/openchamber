@@ -2,7 +2,7 @@
 import { z } from 'zod';
 
 import { runtimeFetch } from './runtime-fetch';
-import { getRuntimeKey } from './runtime-switch';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import { isVSCodeRuntime } from './desktop';
 import { opencodeClient } from './opencode/client';
 

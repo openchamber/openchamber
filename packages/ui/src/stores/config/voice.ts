@@ -1,6 +1,6 @@
 import { type ConfigSlice } from './types';
 import { EMPTY_VOICE_API_KEYS, updateVoiceApiKeys, migrateLegacyVoiceApiKeys, fetchVoiceApiKeys } from '@/lib/voiceKeysApi';
-import { getSafeStorage } from '../utils/safeStorage';
+import { getSafeStorage } from '@/stores/utils/safeStorage';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { updateDesktopSettings } from '@/lib/persistence';
 

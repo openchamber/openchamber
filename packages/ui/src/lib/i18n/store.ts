@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-import { captureRuntimeInstance } from '../runtime-switch';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { dict as enDict, type I18nKey } from './messages/en';
 import { DEFAULT_LOCALE, detectInitialLocale, type Locale, writeStoredLocale } from './runtime';
 import { formatTemplate, type I18nParams } from './format';

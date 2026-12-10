@@ -1,6 +1,6 @@
 import { isCapacitorApp } from './platform';
 import { getRuntimeExtraHeadersSync } from './runtime-auth';
-import { getRuntimeApiBaseUrl } from './runtime-switch';
+import { getRuntimeApiBaseUrl } from '@/lib/runtime-switch';
 import { isRelayModeActive } from './relay/runtime-tunnel';
 
 const androidShellBlocksPlainHttpMedia = (): boolean =>

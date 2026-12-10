@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 
 import { recordRuntimeRequestDirectory, wasDirectoryRequested } from './directoryRequests';
-import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from './runtime-switch';
+import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 
 const originalRuntime = getRuntimeKey();
 const originalBase = getRuntimeApiBaseUrl();

@@ -3,7 +3,7 @@ import type { Spy } from "bun:test"
 import { GitNetworkOperationRequestError } from "./api/types"
 import type { GitAPI, GitStatus } from "./api/types"
 import { generateCommitMessage, getGitStatus, resolveGitRepositoryPrefix, stageGitFile, stageGitFiles, unstageGitFile, unstageGitFiles } from "./gitApi"
-import { switchRuntimeEndpoint } from "./runtime-switch"
+import { switchRuntimeEndpoint } from "@/lib/runtime-switch"
 
 const status: GitStatus = {
   current: "main",

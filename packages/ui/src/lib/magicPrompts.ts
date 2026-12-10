@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { MagicPromptError, requestMagicPrompt as request } from './magicPromptRequest';
-import { getRuntimeKey } from './runtime-switch';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 
 export type MagicPromptId =
   | 'git.commit.generate.visible'

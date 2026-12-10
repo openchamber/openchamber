@@ -2,7 +2,7 @@ import { isServerOffline } from '@/lib/server-offline';
 import type { TerminalAPI } from './api/types';
 import { normalizeTerminalDirectory } from './pathNormalization';
 import { groupTerminalSessionsByDirectory, reconcileTerminalSessionAuthority } from './projectActionTerminal';
-import { getRuntimeKey, subscribeRuntimeEndpointChanged } from './runtime-switch';
+import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { subscribeOpenchamberEvents } from './openchamberEvents';
 
 type AuthorityResult = NonNullable<Awaited<ReturnType<typeof reconcileTerminalSessionAuthority>>>;

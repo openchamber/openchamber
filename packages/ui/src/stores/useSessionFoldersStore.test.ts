@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { directoryEnvironment } from './test-support/directoryEnvironment';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
-import { flushDeferredStorage } from './utils/safeStorage';
+import { flushDeferredStorage } from '@/stores/utils/safeStorage';
 
 const environment = directoryEnvironment({ fakeTimers: false });
 const browserWindow = window;

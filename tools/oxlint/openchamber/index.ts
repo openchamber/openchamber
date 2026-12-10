@@ -1,5 +1,6 @@
 import { eslintCompatPlugin } from "@oxlint/plugins";
 import { gatekeeperStandardLibraryRule } from "./rules/gatekeeper-standard-library.ts";
+import { hostSeamImportsRule } from "./rules/host-seam-imports.ts";
 
 import { noAppImportsInOpencodeRule } from "./rules/no-app-imports-in-opencode.ts";
 import { noCommentsRule } from "./rules/no-comments.ts";
@@ -31,6 +32,7 @@ const openchamberPlugin = eslintCompatPlugin({
   meta: { name: "openchamber" },
   rules: {
     "gatekeeper-standard-library": gatekeeperStandardLibraryRule,
+    "host-seam-imports": hostSeamImportsRule,
     "no-app-imports-in-opencode": noAppImportsInOpencodeRule,
     "no-comments": noCommentsRule,
     "no-cross-runtime-imports": noCrossRuntimeImportsRule,

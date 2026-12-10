@@ -6,7 +6,7 @@ import {
   subscribeRuntimeEndpointChanged,
   subscribeRuntimeEndpointWillChange,
   switchRuntimeEndpoint,
-} from './runtime-switch';
+} from '@/lib/runtime-switch';
 import { acquireRuntimeUrlAuthToken, clearRuntimeUrlAuthToken, mintGuestFrameUrlAuthToken, refreshRuntimeUrlAuthToken } from './runtime-auth';
 import { getRuntimeUrlResolver } from './runtime-url';
 import {

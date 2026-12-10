@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { opencodeClient } from './client';
-import { switchRuntimeEndpoint } from '../runtime-switch';
+import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 
 describe('provider catalog instance ownership', () => {
   let restore = () => {};

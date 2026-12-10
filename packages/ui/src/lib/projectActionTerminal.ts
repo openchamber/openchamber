@@ -1,5 +1,5 @@
 import { normalizeTerminalDirectory as normalizeDirectory } from './pathNormalization';
-import { getRuntimeKey } from './runtime-switch';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import type { CreateTerminalOptions, TerminalAPI, TerminalServerSession, TerminalSession, TerminalSessionPurpose } from './api/types';
 
 type TerminalActionMutationRevisions = ReadonlyMap<string, number>;

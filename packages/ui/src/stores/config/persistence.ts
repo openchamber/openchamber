@@ -1,5 +1,5 @@
 import { type ProviderWithModelList, type ConfigStore, type DirectoryScopedConfig } from './types';
-import { createDeferredSafeJSONStorage } from '../utils/safeStorage';
+import { createDeferredSafeJSONStorage } from '@/stores/utils/safeStorage';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { isRecord } from '@/lib/utils';
 import type { PersistOptions } from 'zustand/middleware';

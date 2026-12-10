@@ -18,7 +18,7 @@ import type {
 import { mapWithConcurrency } from '@/lib/concurrency';
 import { hasSameSourceControlReadContext } from '@/lib/source-control/identity';
 import { prVisualStateOf } from '@/lib/source-control/prVisualState';
-import { createDeferredSafeJSONStorage } from './utils/safeStorage';
+import { createDeferredSafeJSONStorage } from '@/stores/utils/safeStorage';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { trackedItemKey, type TrackedItemState, type TrackedThread } from '@/lib/trackedItems/model';
 

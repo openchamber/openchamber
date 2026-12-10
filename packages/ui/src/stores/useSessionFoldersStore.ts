@@ -2,7 +2,7 @@ import { isServerOffline } from '@/lib/server-offline';
 import { z } from 'zod';
 import { create } from 'zustand';
 import { devtools } from 'zustand/middleware';
-import { getDeferredSafeStorage, getSafeStorage } from './utils/safeStorage';
+import { getDeferredSafeStorage, getSafeStorage } from '@/stores/utils/safeStorage';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { getRuntimeKey } from '@/lib/runtime-switch';

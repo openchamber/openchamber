@@ -10,7 +10,7 @@ import { ChildStoreManager } from '@/sync/child-store';
 import { SessionMessageLoader, type SessionMessagePageSource } from '@/sync/session-message-loader';
 import { loadSessionTitleTurns } from '@/sync/session-title-context';
 import { cancelSessionTitleGeneration, generateAndSaveSessionTitle, runSessionTitleGeneration } from '@/sync/session-title-generation';
-import { getRuntimeKey } from './runtime-switch';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 
 type RecordEntry = { info: Message; parts: Part[] };
 const textPart = (text: string): TextPart => ({

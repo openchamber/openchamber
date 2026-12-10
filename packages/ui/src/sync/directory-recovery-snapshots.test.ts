@@ -13,7 +13,7 @@ import {
 } from "./directory-recovery-snapshots"
 import { ChildStoreManager } from "./child-store"
 import { createEventRoutingIndex, handleEvent } from "./sync-context"
-import { getRuntimeKey } from "../lib/runtime-switch"
+import { getRuntimeKey } from "@/lib/runtime-switch"
 import { replaceGlobalSessionStatusById } from "./global-session-status"
 import { trackPromptInFlight, withPromptsInFlight } from "./prompts-in-flight"
 import { resyncBlockingRequestsForDirectory } from "./blocking-request-recovery"

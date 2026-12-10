@@ -5,7 +5,7 @@ import type { DesktopSettings } from '@/lib/desktop';
 import type { GitWorktreeBootstrapStatus } from '@/lib/api/types';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { directoryEnvironment } from './test-support/directoryEnvironment';
-import { flushDeferredStorage } from './utils/safeStorage';
+import { flushDeferredStorage } from '@/stores/utils/safeStorage';
 
 const environment = directoryEnvironment({ home: '/workspace', fakeTimers: false });
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from '../runtime-switch';
+import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { DEFAULT_LOCALE, LOCALE_STORAGE_KEY, type Locale } from './runtime';
 import {
   resetI18nDictionaryCacheForTests,

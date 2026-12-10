@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { devtools, persist } from 'zustand/middleware';
 
-import { createDeferredSafeJSONStorage } from './utils/safeStorage';
+import { createDeferredSafeJSONStorage } from '@/stores/utils/safeStorage';
 import { rebaseMovedPath } from '@/lib/filePathMoves';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 

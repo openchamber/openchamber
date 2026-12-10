@@ -3,7 +3,7 @@ import { devtools, persist, type StorageValue } from 'zustand/middleware';
 import { z } from 'zod';
 import type { SyncEvent } from '@/lib/opencode/events';
 import { createInputHistoryIdentity, createInputHistorySubmission, useInputHistoryStore } from './useInputHistoryStore';
-import { createDeferredSafeJSONStorage } from './utils/safeStorage';
+import { createDeferredSafeJSONStorage } from '@/stores/utils/safeStorage';
 import type { AttachedFile } from './types/sessionTypes';
 import { toAttachedFile, toServerAttachment, type ServerQueueAttachmentInput } from './messageQueueAttachments';
 import { copyQueuedMentions, type QueuedMentions } from './messageQueueMentions';

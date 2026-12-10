@@ -8,7 +8,7 @@ import type { DesktopSettings } from '@/lib/desktop';
 import { type SettingsSyncedDetail, updateDesktopSettings } from '@/lib/persistence';
 import { createProjectIdFromPath } from '@/lib/projectId';
 import { parseNonEmptyTrimmedString } from '@/lib/settings/parsers';
-import { getDeferredSafeStorage } from './utils/safeStorage';
+import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
 import { useDirectoryStore } from './useDirectoryStore';
 import { streamDebugEnabled } from '@/stores/utils/streamDebug';
 import { COLOR_PRESETS } from '@/lib/colorPresets';

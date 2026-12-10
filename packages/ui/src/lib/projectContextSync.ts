@@ -1,7 +1,7 @@
 import { isServerOffline } from '@/lib/server-offline';
 import { subscribeOpenchamberEvents } from './openchamberEvents';
 import { resolveProjectContextId, type ProjectRef } from './projectContextApi';
-import { getRuntimeKey } from './runtime-switch';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useProjectContextStore } from '@/stores/useProjectContextStore';
 
 export const observeProjectContext = (

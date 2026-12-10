@@ -1,5 +1,5 @@
 
-import { captureRuntimeInstance, subscribeRuntimeEndpointWillChange } from './runtime-switch'
+import { captureRuntimeInstance, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch'
 
 type NetworkLane = {
   active: number

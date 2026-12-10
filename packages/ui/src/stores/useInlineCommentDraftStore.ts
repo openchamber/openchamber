@@ -5,7 +5,7 @@ import { sourceControlProviderIdSchema } from '@/lib/source-control/providers/de
 import { devtools, persist, type PersistStorage } from 'zustand/middleware';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { normalizePath } from '@/lib/pathNormalization';
-import { createDeferredSafeJSONStorage, flushDeferredStorage, getSafeStorage } from './utils/safeStorage';
+import { createDeferredSafeJSONStorage, flushDeferredStorage, getSafeStorage } from '@/stores/utils/safeStorage';
 import { chatQuoteAnchorSchema, type ChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
 import { diffCommentOriginSchema, type DiffCommentOrigin } from '@/lib/diffCommentOrigin';
 

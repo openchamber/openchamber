@@ -16,7 +16,7 @@ import {
 import { getAllSyncSessionMap } from "@/sync/sync-refs";
 import { runtimeFetch, type RuntimeFetchOptions } from "@/lib/runtime-fetch";
 import { isVSCodeRuntime } from "@/lib/desktop";
-import { createDeferredSafeJSONStorage } from "./utils/safeStorage";
+import { createDeferredSafeJSONStorage } from "@/stores/utils/safeStorage";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 import { useGlobalSessionsStore } from "./useGlobalSessionsStore";
 import { opencodeClient } from "@/lib/opencode/client";

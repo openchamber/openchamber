@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import { createRuntimeOpencodeClient, opencodeClient } from "./client"
 import { configureRuntimeUrlResolver, getRuntimeUrlResolver, setRuntimeUrlResolver } from "../runtime-url"
-import { captureRuntimeInstance, getRuntimeKey, switchRuntimeEndpoint } from "../runtime-switch"
+import { captureRuntimeInstance, getRuntimeKey, switchRuntimeEndpoint } from "@/lib/runtime-switch"
 
 const previous = getRuntimeUrlResolver()
 beforeEach(() => {

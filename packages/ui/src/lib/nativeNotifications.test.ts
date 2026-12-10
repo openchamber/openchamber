@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 
 import { clearNativeSessionNotifications, hasNativeSessionNotifications } from './nativeNotifications';
-import { switchRuntimeEndpoint } from './runtime-switch';
+import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 
 type Banner = { id: string; tag?: string; data: Record<string, string> };
 

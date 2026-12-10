@@ -1167,6 +1167,7 @@ These rules are important. Breaking them tends to reintroduce idle CPU churn, st
 8. File tree Git status should update only when the file tree is visible.
 9. Global session refresh must remain bounded and failure-isolated per directory.
 10. Global session cache must not drive live activity indicators or message-loading state.
+11. Import `runtime-switch` and `safeStorage` as `@/lib/runtime-switch` and `@/stores/utils/safeStorage`. The native shell (packages/nsh) runs these stores unchanged and replaces both modules through an alias on those specifiers; `safeStorage` takes its base storage from `globalThis.__OPENCHAMBER_HOST_STORAGE__` when the host sets one. The lint rule `openchamber/host-seam-imports` holds the import form.
 
 ### Configuration stores and the Settings directory
 

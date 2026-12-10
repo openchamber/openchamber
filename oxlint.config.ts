@@ -134,6 +134,7 @@ export default defineConfig({
         "openchamber/no-focus-within-reveal": "error",
         "openchamber/no-cross-runtime-imports": "error",
         "openchamber/no-space-directory-checks": "error",
+        "openchamber/host-seam-imports": "error",
       },
     },
   ],

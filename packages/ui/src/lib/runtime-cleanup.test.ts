@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { opencodeClient } from './opencode/client';
 import { captureChatDirectoryCleanup } from './chatDirectories';
 import { installRuntimeFetchBridge } from './runtime-fetch';
-import { getRuntimeKey, switchRuntimeEndpoint } from './runtime-switch';
+import { getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { adoptRelayTunnel } from './relay/runtime-tunnel';
 import type { RelayTunnelClient } from './relay/tunnel-client';
 

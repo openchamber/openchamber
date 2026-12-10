@@ -8,7 +8,7 @@ import {
   reviewedFilesScopeKey,
   type ReviewedFileFingerprint,
 } from '@/lib/reviewedFiles';
-import { createDeferredSafeJSONStorage } from './utils/safeStorage';
+import { createDeferredSafeJSONStorage } from '@/stores/utils/safeStorage';
 
 const REVIEWED_FILES_STORAGE_KEY = 'openchamber.reviewed-files.v1';
 const MAX_PERSISTED_SCOPES = 40;

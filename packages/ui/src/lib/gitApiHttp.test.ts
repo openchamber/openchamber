@@ -59,7 +59,7 @@ import {
   type GitNetworkOperationStep,
 } from './api/types';
 import { listGitDirectories } from './gitDirectories';
-import { switchRuntimeEndpoint } from './runtime-switch';
+import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 
 const diffsRequestSchema = z.object({ paths: z.array(z.string()), staged: z.boolean(), context: z.number().optional() });
 
@@ -193,7 +193,7 @@ describe('remote Fetch operation contract', () => {
 import type { GitStatus } from './api/types';
 import { sessionEvents } from './sessionEvents';
 import { gitPushScopeKey, subscribeGitPush } from './gitPushEvents';
-import { getRuntimeKey } from './runtime-switch';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import { GitPathUnavailableError } from './api/git-path-diff';
 
 type FetchCall = {

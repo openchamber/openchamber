@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 
-import { getRuntimeApiBaseUrl, getRuntimeKey, initializeRuntimeEndpoint, isTransientRuntimeKey } from './runtime-switch';
+import { getRuntimeApiBaseUrl, getRuntimeKey, initializeRuntimeEndpoint, isTransientRuntimeKey } from '@/lib/runtime-switch';
 
 /**
  * `getRuntimeKey` runs on store, event, and render paths, so its cost is

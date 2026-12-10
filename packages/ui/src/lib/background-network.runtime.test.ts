@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
-import { subscribeRuntimeEndpointChanged, switchRuntimeEndpoint } from './runtime-switch';
+import { subscribeRuntimeEndpointChanged, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 
 const previousWindow = globalThis.window;
 const previousCustomEvent = globalThis.CustomEvent;

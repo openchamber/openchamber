@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { GitStatus } from '../api/types';
 import { runtimeFetch } from '../runtime-fetch';
-import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from '../runtime-switch';
+import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { upstreamKeyOf } from '../locations/location';
 import { GIT_REPOSITORY_UNREADABLE, GitRepositoryUnreadableError } from '../gitRepositoryUnreadable';
 

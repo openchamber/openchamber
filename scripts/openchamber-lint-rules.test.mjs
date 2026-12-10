@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const RULES = ['gatekeeper-standard-library', 'no-app-imports-in-opencode', 'no-module-mocks-in-tests', 'no-real-waits-in-tests', 'no-source-text-in-tests', 'no-comments', 'no-cross-runtime-imports', 'no-effects-in-components', 'no-raw-fetch', 'no-timers', 'no-wire-client-imports', 'no-valueof-type-escape', 'origin-check-awaited'];
+const RULES = ['gatekeeper-standard-library', 'host-seam-imports', 'no-app-imports-in-opencode', 'no-module-mocks-in-tests', 'no-real-waits-in-tests', 'no-source-text-in-tests', 'no-comments', 'no-cross-runtime-imports', 'no-effects-in-components', 'no-raw-fetch', 'no-timers', 'no-wire-client-imports', 'no-valueof-type-escape', 'origin-check-awaited'];
 
 const FILES = {
   'packages/web/server/lib/type-escape.ts': [
@@ -165,6 +165,15 @@ const FILES = {
     "import fs from 'node:fs';",
     "await fs.promises.readFile('packages/ui/src/thing.ts', 'utf8');",
   ],
+  'packages/ui/src/stores/useSeamUser.ts': [
+    "import { getRuntimeKey } from '../lib/runtime-switch';",
+    "import { getSafeStorage } from './utils/safeStorage';",
+    "import { captureRuntimeInstance } from '@/lib/runtime-switch';",
+    "export { flushDeferredStorage } from './utils/safeStorage.ts';",
+    "export const load = () => import('../lib/runtime-switch');",
+    "import { other } from './utils/otherStorage';",
+    'export const used = [getRuntimeKey, getSafeStorage, captureRuntimeInstance, other];',
+  ],
   'packages/ui/src/lib/timing/frame.ts': ['export const nextFrame = (run: () => void) => requestAnimationFrame(run);'],
   'packages/ui/src/lib/opencode/client.ts': ["export type { Session } from '@opencode/client';"],
   'packages/ui/src/lib/runtime-fetch.ts': ['export const runtimeFetch = (route: string) => fetch(route);'],
@@ -243,6 +252,10 @@ test('a product component takes no effect, timer, bare fetch, wire type or runti
   assert.deepEqual(linesOf(panel, 'no-effects-in-components'), [13, 14]);
   assert.deepEqual(linesOf(panel, 'no-timers'), [15, 16]);
   assert.deepEqual(linesOf(panel, 'no-raw-fetch'), [17]);
+});
+
+test('the host seams are imported through the alias the native shell replaces', () => {
+  assert.deepEqual(linesOf('packages/ui/src/stores/useSeamUser.ts', 'host-seam-imports'), [1, 2, 4, 5]);
 });
 
 test('object valueOf cannot hide an unchecked field shape behind its return type', () => {

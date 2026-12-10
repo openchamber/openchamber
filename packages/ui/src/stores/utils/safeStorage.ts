@@ -223,7 +223,17 @@ const createDeferredStorage = (storage: Storage): Storage => {
     return deferred;
 };
 
+type HostStorage = Partial<Record<'localStorage' | 'sessionStorage', Storage>>;
+
+declare global {
+    var __OPENCHAMBER_HOST_STORAGE__: HostStorage | undefined;
+}
+
 const getWindowStorage = (key: 'localStorage' | 'sessionStorage'): Storage | null => {
+    const host = globalThis.__OPENCHAMBER_HOST_STORAGE__;
+    if (host) {
+        return host[key] ?? null;
+    }
     if (typeof window === 'undefined') {
         return null;
     }

@@ -11,7 +11,7 @@ import {
   updateConfigUpdateMessage,
 } from "@/lib/configUpdate";
 import { waitForOpenCodeConnection } from "@/stores/waitForOpenCodeConnection";
-import { createDeferredSafeJSONStorage } from "./utils/safeStorage";
+import { createDeferredSafeJSONStorage } from "@/stores/utils/safeStorage";
 import { useConfigStore, invalidateConfigCatalogsForReload } from "@/stores/useConfigStore";
 import { invalidateCommandsLoadCache, useCommandsStore } from "@/stores/useCommandsStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";

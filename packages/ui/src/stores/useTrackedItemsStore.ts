@@ -5,7 +5,7 @@ import type { DiscussionLiveSummary, IssueLiveSummary, TrackerLiveSummary } from
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { z } from 'zod';
 import { trackedItemKey, trackedItemRecordSchema, type TrackedItem, type TrackedItemState, type TrackedThread, type TrackedWorkItem } from '@/lib/trackedItems/model';
-import { createDeferredSafeJSONStorage } from './utils/safeStorage';
+import { createDeferredSafeJSONStorage } from '@/stores/utils/safeStorage';
 import { getLinkedChangeRequestVisualSummary } from './linkedChangeRequestSummary';
 import type { PrVisualSummary } from './useGitHubPrStatusStore';
 

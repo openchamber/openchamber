@@ -5,7 +5,7 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { normalizePath } from '@/lib/pathNormalization';
 import { getPinnedSessionKey, isSessionPinnedInMetadata } from '@/lib/sessionPins';
 import { useGlobalSessionsStore } from './useGlobalSessionsStore';
-import { getDeferredSafeStorage } from './utils/safeStorage';
+import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
 
 type SessionPinnedStore = { ids: Set<string> };
 

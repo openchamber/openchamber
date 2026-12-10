@@ -1,4 +1,4 @@
-import { createDeferredSafeJSONStorage, getSafeStorage, type DeferredPersistStorage } from '../utils/safeStorage';
+import { createDeferredSafeJSONStorage, getSafeStorage, type DeferredPersistStorage } from '@/stores/utils/safeStorage';
 import { contextWindowOwnerId } from '@/lib/contextWindow/role';
 import { createContextWindowUIStorage } from '@/lib/contextWindow/storage';
 import type { ContextWindowRecord } from '@/lib/contextWindow/layoutState';

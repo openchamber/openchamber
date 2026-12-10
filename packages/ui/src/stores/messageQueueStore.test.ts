@@ -181,7 +181,7 @@ describe("a session that moves", () => {
 describe("VS Code panels sharing one storage", () => {
   const STORAGE_KEY = "message-queue-store"
   const storedContents = async () => {
-    const { flushDeferredStorage, getSafeStorage } = await import("./utils/safeStorage")
+    const { flushDeferredStorage, getSafeStorage } = await import("@/stores/utils/safeStorage")
     flushDeferredStorage()
     const raw = getSafeStorage().getItem(STORAGE_KEY)
     const queues = migrateMessageQueueState(raw === null ? {} : JSON.parse(raw).state, 3).queuedMessages ?? {}
@@ -189,7 +189,7 @@ describe("VS Code panels sharing one storage", () => {
   }
 
   test("a panel's save keeps the queues another panel saved, and its own removals still land", async () => {
-    const { getSafeStorage } = await import("./utils/safeStorage")
+    const { getSafeStorage } = await import("@/stores/utils/safeStorage")
     const here = createMessageQueueTarget("session-1", "/repo", "local")!
     const other = createMessageQueueTarget("session-2", "/repo", "local")!
     const store = useMessageQueueStore.getState()
@@ -211,7 +211,7 @@ describe("VS Code panels sharing one storage", () => {
   })
 
   test("a queue another panel stored broken does not stop this panel's saves", async () => {
-    const { getSafeStorage } = await import("./utils/safeStorage")
+    const { getSafeStorage } = await import("@/stores/utils/safeStorage")
     const here = createMessageQueueTarget("session-1", "/repo", "local")!
     getSafeStorage().setItem(STORAGE_KEY, JSON.stringify({ state: { queuedMessages: { broken: null } }, version: 3 }))
 

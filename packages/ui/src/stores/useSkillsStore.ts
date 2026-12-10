@@ -9,7 +9,7 @@ import {
   updateConfigUpdateMessage,
 } from "@/lib/configUpdate";
 import { waitForOpenCodeConnection } from "@/stores/waitForOpenCodeConnection";
-import { createDeferredSafeJSONStorage } from "./utils/safeStorage";
+import { createDeferredSafeJSONStorage } from "@/stores/utils/safeStorage";
 import { runtimeFetch } from "@/lib/runtime-fetch";
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { runBackgroundNetworkTask } from "@/lib/background-network";

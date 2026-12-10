@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 const importSafeStorage = async () => {
-    return await import(`./safeStorage.ts?test=${Date.now()}-${Math.random()}`) as typeof import('./safeStorage');
+    return await import(`./safeStorage.ts?test=${Date.now()}-${Math.random()}`) as typeof import('@/stores/utils/safeStorage');
 };
 
 const createFakeStorage = (): Storage => {

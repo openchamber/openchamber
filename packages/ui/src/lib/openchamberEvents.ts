@@ -6,7 +6,7 @@ import { useAuthSessionStore, waitForAuthSession } from './runtime-auth-expiry';
 import { getRuntimeExtraHeadersSync } from './runtime-auth';
 import { isCapacitorApp } from './platform';
 import { isRelayModeActive } from './relay/runtime-tunnel';
-import { subscribeRuntimeEndpointChanged } from './runtime-switch';
+import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { isDesktopShell, isVSCodeRuntime } from './desktop';
 import { buildControlStreamQuery, controlStreamSilenceLimitMs } from './controlStreamHeartbeat';
 import { canDriveBrowserPage } from './browser/hostCapability';

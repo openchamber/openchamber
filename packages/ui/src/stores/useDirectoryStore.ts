@@ -9,7 +9,7 @@ import { updateDesktopSettings } from '@/lib/persistence';
 import { getChatsRoot, resolveChatsRootDirectory } from '@/lib/chatDirectories';
 import { useFileSearchStore } from '@/stores/useFileSearchStore';
 import { streamDebugEnabled } from '@/stores/utils/streamDebug';
-import { getDeferredSafeStorage } from './utils/safeStorage';
+import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
 
 interface DirectoryStore {
 

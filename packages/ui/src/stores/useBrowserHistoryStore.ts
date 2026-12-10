@@ -8,7 +8,7 @@ import {
   forgetVisit,
   type BrowserHistoryEntry,
 } from '@/lib/browser/history';
-import { createDeferredSafeJSONStorage } from './utils/safeStorage';
+import { createDeferredSafeJSONStorage } from '@/stores/utils/safeStorage';
 
 const MAX_PROJECTS = 20;
 

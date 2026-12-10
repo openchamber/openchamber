@@ -1,7 +1,7 @@
 import { getActiveRelayTunnel } from './relay/runtime-tunnel';
 import { buildRuntimeAuthHeaders } from './runtime-auth';
 import { addRuntimeProxyHeaders, fetchBypassingRuntimeBridge, sanitizeHeadersForBrowser } from './runtime-fetch';
-import { getRuntimeApiBaseUrl, getRuntimeKey, subscribeRuntimeEndpointChanged } from './runtime-switch';
+import { getRuntimeApiBaseUrl, getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { getRuntimeUrlResolver } from './runtime-url';
 
 type CleanupTransport = { fetch: typeof globalThis.fetch; baseUrl: string };

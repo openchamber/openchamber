@@ -1,6 +1,6 @@
 
 import type { IntegrationInfo } from "@opencode/client"
-import { getRuntimeKey } from "../runtime-switch"
+import { getRuntimeKey } from "@/lib/runtime-switch"
 import { normalizeOpencodeError, opencodeClient, type OpenCodeClient } from "./client"
 import { requireLocationPlugins } from "./location-plugins"
 import { listWebSearchProviders } from "./websearch"

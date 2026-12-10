@@ -321,7 +321,7 @@ describe('openchamber events', () => {
 
   test('a connected control SSE stream clears delivered queues without reconnecting or polling', async () => {
     const { subscribeMessageQueueSync } = await import('@/sync/message-queue-sync');
-    const { getRuntimeKey } = await import('./runtime-switch');
+    const { getRuntimeKey } = await import('@/lib/runtime-switch');
     const { useMessageQueueStore, createMessageQueueTarget, getMessageQueueKey } = await import('@/stores/messageQueueStore');
     const runtimeKey = getRuntimeKey();
     const target = createMessageQueueTarget('session-sse', '/repo', runtimeKey);
@@ -548,7 +548,7 @@ describe('openchamber events', () => {
   test("a machine's control reconnect re-reads that machine's queue, and nothing else", async () => {
     const { useMessageQueueStore } = await import('@/stores/messageQueueStore');
     const { subscribeMessageQueueSync } = await import('@/sync/message-queue-sync');
-    const { getRuntimeKey } = await import('./runtime-switch');
+    const { getRuntimeKey } = await import('@/lib/runtime-switch');
     const store = useMessageQueueStore.getState();
     const refreshed: string[] = [];
     useMessageQueueStore.setState({ refreshUpstreamQueue: async (owner) => { refreshed.push(owner); }, resync: async () => undefined });

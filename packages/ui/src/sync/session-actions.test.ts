@@ -978,7 +978,7 @@ describe("confirmed session removal", () => {
     const source = createStore({}, {
       session: [{ id: "session-a", directory: "/test/project", time: { created: 1 } } as Session],
     })
-    const { getRuntimeKey, switchRuntimeEndpoint } = await import("../lib/runtime-switch")
+    const { getRuntimeKey, switchRuntimeEndpoint } = await import("@/lib/runtime-switch")
     switchRuntimeEndpoint({ apiBaseUrl: "http://delete-scope.test", runtimeKey: "delete-scope" })
     const { deleteSession, setActionRefs } = await import("./session-actions")
     setActionRefs(createChildStores([["/test/project", source]]), () => "/test/project")
@@ -995,7 +995,7 @@ describe("confirmed session removal", () => {
     const source = createStore({}, {
       session: [{ id: "session-a", directory: "/test/project", time: { created: 1 } } as Session],
     })
-    const { switchRuntimeEndpoint } = await import("../lib/runtime-switch")
+    const { switchRuntimeEndpoint } = await import("@/lib/runtime-switch")
     switchRuntimeEndpoint({ apiBaseUrl: "http://delete-runtime-a.test", runtimeKey: "delete-runtime-a" })
     beforeSessionDeleteResolve = () => {
       switchRuntimeEndpoint({ apiBaseUrl: "http://delete-runtime-b.test", runtimeKey: "delete-runtime-b" })
@@ -1016,7 +1016,7 @@ describe("confirmed session removal", () => {
     const source = createStore({}, {
       session: [{ id: "session-a", directory: "/test/project", time: { created: 1 } } as Session],
     })
-    const { switchRuntimeEndpoint } = await import("../lib/runtime-switch")
+    const { switchRuntimeEndpoint } = await import("@/lib/runtime-switch")
     switchRuntimeEndpoint({ apiBaseUrl: "http://delete-404-a.test", runtimeKey: "delete-404-a" })
     beforeSessionDeleteResolve = () => {
       switchRuntimeEndpoint({ apiBaseUrl: "http://delete-404-b.test", runtimeKey: "delete-404-b" })
@@ -1054,7 +1054,7 @@ describe("confirmed session removal", () => {
         { id: "session-c", directory: "/test/project", time: { created: 1 } } as Session,
       ],
     })
-    const { switchRuntimeEndpoint } = await import("../lib/runtime-switch")
+    const { switchRuntimeEndpoint } = await import("@/lib/runtime-switch")
     switchRuntimeEndpoint({ apiBaseUrl: "http://delete-batch-a.test", runtimeKey: "delete-batch-a" })
     let releaseLater = () => {}
     const later = new Promise<void>((resolve) => { releaseLater = resolve })
@@ -1168,7 +1168,7 @@ describe("confirmed session removal", () => {
     const source = createStore({}, {
       session: [{ id: "session-a", directory: "/test/project", time: { created: 1 } } as Session],
     })
-    const { getRuntimeKey, switchRuntimeEndpoint } = await import("../lib/runtime-switch")
+    const { getRuntimeKey, switchRuntimeEndpoint } = await import("@/lib/runtime-switch")
     switchRuntimeEndpoint({ apiBaseUrl: "http://archive-runtime-a.test", runtimeKey: "archive-runtime-a" })
     beforeArchiveRouteResolve = () => {
       switchRuntimeEndpoint({ apiBaseUrl: "http://archive-runtime-b.test", runtimeKey: "archive-runtime-b" })
@@ -1200,7 +1200,7 @@ describe("confirmed session removal", () => {
         { id: "session-b", directory: "/test/project", time: { created: 1 } } as Session,
       ],
     })
-    const { switchRuntimeEndpoint } = await import("../lib/runtime-switch")
+    const { switchRuntimeEndpoint } = await import("@/lib/runtime-switch")
     switchRuntimeEndpoint({ apiBaseUrl: "http://archive-batch-a.test", runtimeKey: "archive-batch-a" })
     beforeArchiveRouteResolve = () => {
       switchRuntimeEndpoint({ apiBaseUrl: "http://archive-batch-b.test", runtimeKey: "archive-batch-b" })
@@ -1235,7 +1235,7 @@ describe("confirmed session removal", () => {
         { id: "session-b", directory: "/test/project", time: { created: 1 } } as Session,
       ],
     })
-    const { getRuntimeKey } = await import("../lib/runtime-switch")
+    const { getRuntimeKey } = await import("@/lib/runtime-switch")
     const { archiveSessions, setActionRefs } = await import("./session-actions")
     setActionRefs(createChildStores([["/test/project", source]]), () => "/test/project")
 
@@ -1389,7 +1389,7 @@ describe("archiving a batch through the server", () => {
       body: { archived: [archivedSession("session-a")], failedIds: [] },
     }
     const source = createStore({}, { session: [liveSession("session-a")] })
-    const { getRuntimeKey, switchRuntimeEndpoint } = await import("../lib/runtime-switch")
+    const { getRuntimeKey, switchRuntimeEndpoint } = await import("@/lib/runtime-switch")
     switchRuntimeEndpoint({ apiBaseUrl: "http://archive-bulk-a.test", runtimeKey: "archive-bulk-a" })
     const capturedRuntimeKey = getRuntimeKey()
     const { archiveSessions, setActionRefs } = await import("./session-actions")
@@ -1778,7 +1778,7 @@ describe("session restore (unarchive)", () => {
   test("a runtime switch during the status read keeps a confirmed restore in restoredIds", async () => {
     unarchiveBatchResponse = { status: 200, body: { restored: [restored("session-a", "/test/project")], failedIds: [] } }
     const source = createStore({}, { sessionStatusReady: true, sessionStatusInvalidated: { "session-a": true } })
-    const { switchRuntimeEndpoint } = await import("../lib/runtime-switch")
+    const { switchRuntimeEndpoint } = await import("@/lib/runtime-switch")
     const { takeSessionActionFailure } = await import("./session-action-failures")
     const { unarchiveSessions, setActionRefs } = await import("./session-actions")
     setActionRefs(createChildStores([["/test/project", source]]), () => "/test/project")
@@ -1876,7 +1876,7 @@ describe("session restore (unarchive)", () => {
   test("rejects a restore response that arrives after a runtime switch", async () => {
     unarchiveBatchResponse = { status: 200, body: { restored: [restored("session-a", "/test/project")], failedIds: [] } }
     const source = createStore({}, { session: [] })
-    const { getRuntimeKey, switchRuntimeEndpoint } = await import("../lib/runtime-switch")
+    const { getRuntimeKey, switchRuntimeEndpoint } = await import("@/lib/runtime-switch")
     switchRuntimeEndpoint({ apiBaseUrl: "http://restore-runtime-a.test", runtimeKey: "restore-runtime-a" })
     beforeArchiveRouteResolve = () => {
       switchRuntimeEndpoint({ apiBaseUrl: "http://restore-runtime-b.test", runtimeKey: "restore-runtime-b" })
@@ -1905,7 +1905,7 @@ describe("session restore (unarchive)", () => {
       },
     }
     const source = createStore({}, { session: [] })
-    const { switchRuntimeEndpoint } = await import("../lib/runtime-switch")
+    const { switchRuntimeEndpoint } = await import("@/lib/runtime-switch")
     switchRuntimeEndpoint({ apiBaseUrl: "http://restore-batch-a.test", runtimeKey: "restore-batch-a" })
     let requests = 0
     beforeArchiveRouteResolve = () => {
@@ -2390,7 +2390,7 @@ describe("optimisticSend target directory", () => {
     const targetStore = createStore({})
     const childStores = createChildStores([["/target/project", targetStore]])
     let appendCalls = 0
-    const { switchRuntimeEndpoint } = await import("../lib/runtime-switch")
+    const { switchRuntimeEndpoint } = await import("@/lib/runtime-switch")
     switchRuntimeEndpoint({ apiBaseUrl: "http://runtime-b.test", runtimeKey: "runtime-b" })
 
     const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
@@ -2420,7 +2420,7 @@ describe("optimisticSend target directory", () => {
     let optimisticAdd: OptimisticAddCall | null = null
     let optimisticRemove: OptimisticRemoveCall | null = null
     let finalSendCalled = false
-    const { getRuntimeKey, switchRuntimeEndpoint } = await import("../lib/runtime-switch")
+    const { getRuntimeKey, switchRuntimeEndpoint } = await import("@/lib/runtime-switch")
     switchRuntimeEndpoint({ apiBaseUrl: "http://runtime-a.test", runtimeKey: "runtime-a" })
 
     const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
@@ -5729,7 +5729,7 @@ describe("dismissOpenFormsForSession", () => {
   })
 
   test("a runtime switch during a read stops the dismissal: nothing is removed or cancelled, on either runtime", async () => {
-    const { switchRuntimeEndpoint } = await import("../lib/runtime-switch")
+    const { switchRuntimeEndpoint } = await import("@/lib/runtime-switch")
     for (const outcome of ["failed", "completed"] as const) {
       replyCalls.length = 0
       resetRecoverableQuestions()
@@ -5760,7 +5760,7 @@ describe("dismissOpenFormsForSession", () => {
   })
 
   test("a read from before a switch away and back is not shared: the send reads again on its own runtime", async () => {
-    const { switchRuntimeEndpoint } = await import("../lib/runtime-switch")
+    const { switchRuntimeEndpoint } = await import("@/lib/runtime-switch")
     switchRuntimeEndpoint({ apiBaseUrl: "http://forms-a.test", runtimeKey: "forms-aba-a" })
     const form = buildLinkedForm("q-aba", "session-a")
     const oldStore = createStore({}, { session: [sessionFixture("session-a")], form: { "session-a": [form] } })

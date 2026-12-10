@@ -3,7 +3,7 @@ import type { Spy } from 'bun:test';
 import type { JsonValue } from '@openchamber/sdk';
 
 import { getDefaultMagicPromptTemplate, loadMagicPrompts, resolveMagicPromptTemplate } from './magicPrompts';
-import { switchRuntimeEndpoint } from './runtime-switch';
+import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 
 type Call = { url: URL; headers: Headers };
 

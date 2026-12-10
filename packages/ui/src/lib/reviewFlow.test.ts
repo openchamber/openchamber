@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { switchRuntimeEndpoint } from './runtime-switch';
+import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { opencodeClient } from './opencode/client';
 import type { Session } from './opencode/model';
 import { useConfigStore } from '@/stores/useConfigStore';
