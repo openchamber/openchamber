@@ -1,7 +1,7 @@
 import { computed, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
-import { getLongErrorPreview } from "../../../ui/src/components/chat/longErrorPreview";
+import { getLongErrorPreview } from "@/components/chat/longErrorPreview";
 import { t } from "../lib/i18n";
 import { ScrollableOverlay } from "./scrollable-overlay";
 
