@@ -60,6 +60,14 @@ globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => 
   if (!url.includes("/api/")) return nativeFetch(input, init);
   requests.push(url.replace(/^https?:\/\/[^/]+/, ""));
   ran("request");
+  if (url.includes("/api/git/project")) {
+    // SAFETY: packages/ui's project overview read posts a JSON body with the directories it asks about.
+    const { directories } = JSON.parse(String(init?.body ?? "{}")) as { directories?: string[] };
+    return new Response(JSON.stringify({ projects: (directories ?? []).map((directory) => ({ directory, isGitRepository: true, root: directory, worktrees: [] })) }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }
   if (url.includes("/api/git/status")) {
     return new Response(JSON.stringify({ current: "main", tracking: null, ahead: 0, behind: 0, files: [], isClean: true }), {
       status: 200,
