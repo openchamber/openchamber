@@ -29,7 +29,8 @@ function aborted(signal: AbortSignal) {
 async function bridged(path: string, input: FetchInput, init: RequestInit | undefined): Promise<Response> {
   const target = new URL(path, PARSE_BASE);
   const request = input instanceof Request ? new Request(input, init) : new Request(target, init);
-  const signal = init?.signal ?? (input instanceof Request ? input.signal : null);
+  const initNamesSignal = init !== undefined && "signal" in init;
+  const signal = initNamesSignal ? (init.signal ?? null) : input instanceof Request ? input.signal : null;
   if (signal?.aborted) throw aborted(signal);
   const method = request.method.toUpperCase();
   const bytes = method === "GET" || method === "HEAD" ? null : new Uint8Array(await request.arrayBuffer());
