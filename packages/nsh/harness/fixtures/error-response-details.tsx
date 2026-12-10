@@ -22,7 +22,7 @@ function ResponseCase(props: { state: ErrorResponseDetailsState; interactive: bo
         thumbTestID={scrollTop === undefined ? undefined : `${id}-thumb`}
         body={body()}
         defaultOpen={!props.interactive && clicks === 1}
-        initialScrollOffset={props.interactive ? undefined : scrollTop}
+        scrollRef={props.interactive || !scrollTop ? undefined : (scroll) => setTimeout(() => scroll.scrollTo({ y: scrollTop, animated: false }), 0)}
       />
       {props.interactive && updatedBody !== undefined ? (
         <Button

@@ -1,0 +1,5 @@
+#response-long-top-thumb: x +3 px
+#response-long-top-thumb: w -6 px
+#response-long-scrolled-thumb: x +3 px
+#response-long-scrolled-thumb: w -6 px
+4 hints; matched 26 of 26 controls and 12 of 12 texts

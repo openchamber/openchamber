@@ -1,4 +1,5 @@
 import { Scroll, signal, Text, View } from "nsh";
+import type { ScrollRef } from "nsh";
 
 import { t } from "../lib/i18n";
 import { OverlayScroll } from "./overlay-scrollbar/overlay-scrollbar";
@@ -7,7 +8,7 @@ type ErrorResponseDetailsProps = {
   body: string;
   class?: string;
   defaultOpen?: boolean;
-  initialScrollOffset?: number;
+  scrollRef?: (scroll: ScrollRef) => void;
   testID?: string;
   thumbTestID?: string;
 };
@@ -45,8 +46,11 @@ export function ErrorResponseDetails(props: ErrorResponseDetailsProps) {
           renderTarget={(bindings) => (
             <Scroll
               {...bindings}
+              ref={(scroll) => {
+                bindings.ref(scroll);
+                props.scrollRef?.(scroll);
+              }}
               testID={partID("body")}
-              contentOffset={props.initialScrollOffset === undefined ? undefined : { y: props.initialScrollOffset }}
               class="mr-[6px] min-h-0 max-h-60 shrink"
               contentClass="px-2 py-1"
             >
