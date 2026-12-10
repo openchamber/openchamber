@@ -79,6 +79,25 @@ describe("Composer with input methods (macOS)", () => {
     await app.waitUntil(() => app.value(INPUT) === "");
   });
 
+  test("a paste while composing commits the composition, then pastes", async () => {
+    const app = await openOnMac();
+    if (!app) return;
+    await app.type(INPUT, "say ");
+    await compose(app, [mark("ni hao")]);
+    await app.paste(INPUT, { text: " and more" });
+    await app.waitUntil(() => app.value(INPUT) === "say ni hao and more");
+    expect(compositions(app).at(-1)).toBe(null);
+  });
+
+  test("an image pasted while composing is cited after the composition", async () => {
+    const app = await openOnMac();
+    if (!app) return;
+    await compose(app, [mark("かんじ")]);
+    await app.paste(INPUT, { files: ["tests/fixtures/shot.png"] });
+    await app.waitUntil(() => app.value(INPUT) === "かんじ [image.png] ");
+    expect(app.shows("id:attachment-image.png")).toBe(true);
+  });
+
   test("suggestions hide while composing and come back after", async () => {
     const app = await openOnMac();
     if (!app) return;

@@ -18,6 +18,7 @@
     }
   },
   "capabilities": {
-    "picker": true
+    "picker": true,
+    "windows": true
   }
 }

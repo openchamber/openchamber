@@ -2,10 +2,12 @@ import { host, mount, Text, View } from "nsh";
 
 import { ButtonFixture } from "./fixtures/button";
 import { ComposerFixture } from "./fixtures/composer";
+import { SelectionFixture } from "./fixtures/selection";
 
 const fixtures = new Map([
   ["button", ButtonFixture],
   ["composer", ComposerFixture],
+  ["selection", SelectionFixture],
 ]);
 
 function Harness() {

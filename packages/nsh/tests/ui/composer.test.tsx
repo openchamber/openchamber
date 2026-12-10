@@ -122,6 +122,19 @@ describe("Composer", () => {
     expect(app.value(INPUT)).toBe("/review ");
   });
 
+  test("a narrower query highlights its best match again", async () => {
+    const app = await openUnit("composer");
+    await app.type(INPUT, "/");
+    for (let step = 0; step < 5; step += 1) await app.keyboard.press("down");
+    await app.type(INPUT, "rev");
+    expect(app.accessibility("id:suggestion-review")?.selected).toBe(true);
+    await app.keyboard.press("enter");
+    expect(app.shows("id:suggestions")).toBe(false);
+    expect(sent(app)).toEqual([]);
+    if (headless(app)) return;
+    expect(app.value(INPUT)).toBe("/review ");
+  });
+
   test("a / later in the text opens nothing", async () => {
     const app = await openUnit("composer");
     await app.type(INPUT, "see a/b");
