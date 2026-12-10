@@ -1,23 +1,6 @@
 {
   "allowances": [
     {
-      "from": "src/chat/contracts/directory-action.ts",
-      "hot": "sync/optimistic.ts",
-      "chain": [
-        "stores/useTerminalStore.ts",
-        "lib/api/types.ts",
-        "lib/settings/registry.ts",
-        "stores/messageQueueStore.ts",
-        "lib/messages/contextParts.ts",
-        "lib/leadReturn.ts",
-        "components/chat/lib/runningStep.ts",
-        "components/chat/lib/timelineRoles.ts",
-        "sync/optimistic.ts"
-      ],
-      "reason": "The indicator reads project-action terminal tabs and reconciles terminal snapshots on native terminal invalidation. It never applies optimistic transcript changes.",
-      "proof": "tools/hot-idle/proofs/live.prove.ts"
-    },
-    {
       "from": "src/chat/contracts/permission.ts",
       "hot": "sync/eviction.ts",
       "chain": [
@@ -26,7 +9,7 @@
         "lib/spaces/spaces-store.ts",
         "lib/spaces/space-drafts.ts",
         "sync/session-ui-store.ts",
-        "sync/sync-refs.ts",
+        "sync/sync-context.tsx",
         "sync/child-store.ts",
         "sync/eviction.ts"
       ],
@@ -54,10 +37,10 @@
       "chain": [
         "stores/useDirectoryStore.ts",
         "lib/opencode/client.ts",
-        "lib/messages/contextParts.ts",
-        "lib/leadReturn.ts",
-        "components/chat/lib/runningStep.ts",
-        "components/chat/lib/timelineRoles.ts",
+        "lib/spaces/spaces-store.ts",
+        "lib/spaces/space-drafts.ts",
+        "sync/session-ui-store.ts",
+        "sync/session-actions.ts",
         "sync/optimistic.ts"
       ],
       "reason": "The permission actions read shortcut overrides and the home directory for display. Permission replies use the native session route, independently of transcript event processing.",
@@ -113,7 +96,7 @@
       "hot": "sync/eviction.ts",
       "chain": [
         "sync/session-ui-store.ts",
-        "sync/sync-refs.ts",
+        "sync/sync-context.tsx",
         "sync/child-store.ts",
         "sync/eviction.ts"
       ],

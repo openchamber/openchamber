@@ -2883,6 +2883,12 @@
       ],
       "cases": 16
     },
+    "lib/pathNormalization.ts": {
+      "tests": [
+        "lib/pathNormalization.test.ts"
+      ],
+      "cases": 23
+    },
     "lib/permissionSafetyHold.ts": {
       "tests": [
         "lib/permissionSafetyHold.test.ts"
