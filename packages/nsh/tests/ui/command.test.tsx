@@ -46,6 +46,26 @@ describe("Command scoring", () => {
 });
 
 describe("Command", () => {
+  test("End and Home move the highlight, arrows stop at either edge", async () => {
+    const app = await openUnit("command");
+    await app.keyboard.press("tab");
+    await app.keyboard.press("end");
+    await app.keyboard.press("down");
+    await app.keyboard.press("return");
+    expect(probeCount(app, "palette:select:theme-dark")).toBe(1);
+    await app.keyboard.press("home");
+    await app.keyboard.press("up");
+    await app.keyboard.press("return");
+    expect(probeCount(app, "palette:select:new-session")).toBe(1);
+  });
+
+  test("Escape preserves the search text", async () => {
+    const app = await openUnit("command");
+    await app.type(SEARCH, "folder");
+    await app.keyboard.press("escape");
+    expect(app.shows("id:palette-open-project")).toBe(true);
+    expect(app.shows("id:palette-new-session")).toBe(false);
+  });
   test("the first item is highlighted at the start", async () => {
     const app = await openUnit("command");
     expect(app.viewStyle("id:palette-new-session")?.backgroundColor).toBe(

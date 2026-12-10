@@ -35,6 +35,8 @@ describe("Checkbox", () => {
   test("Tab reaches the box and Space toggles it", async () => {
     const app = await openUnit("checkbox");
     await app.keyboard.press("tab");
+    await app.keyboard.press("return");
+    expect(app.accessibility("id:unchecked")?.checked).toBe("false");
     await app.keyboard.press("space");
     expect(probeCount(app, "unchecked:on")).toBe(1);
     expect(app.accessibility("id:unchecked")?.checked).toBe("true");

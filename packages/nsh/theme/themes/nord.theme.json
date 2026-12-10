@@ -266,6 +266,7 @@
       "dropdown-popup-bg": "#e5e7ed80",
       "dropdown-item-destructive-hover": "#9d1d3b1a",
       "error-summary-hover": "#00000008",
+      "oc-tile": "#1a33330a",
       "tile-inset": "#2222330f"
     },
     "dark": {
@@ -534,6 +535,7 @@
       "dropdown-popup-bg": "#262c3885",
       "dropdown-item-destructive-hover": "#cd7d8733",
       "error-summary-hover": "#ffffff0a",
+      "oc-tile": "#ffffff08",
       "tile-inset": "#ffffff0b"
     }
   }

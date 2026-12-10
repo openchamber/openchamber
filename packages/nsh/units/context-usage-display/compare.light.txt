@@ -1,0 +1,18 @@
+text "9.3%": missing in NSH (reference at 16,16, 59.078125×18)
+text "9.3": not in the reference (NSH at 38,16)
+text "%": not in the reference (NSH at 64,16)
+text "105.0%": x +42 px
+text "105.0%": w -41.89 px
+text "105.0%": font 12.5 instead of 16
+text "105.0%": weight 500 instead of 400
+text "105.0%": line height 18 instead of 24
+text "—": x +20 px
+text "—": w -19.62 px
+text "—": font 12 instead of 16
+text "—": weight 500 instead of 400
+text "—": line height 17 instead of 24
+#pressed: radius 6 6 6 6 instead of 0 0 0 0
+text "80.0%": missing in NSH (reference at 16,105, 61.125×30)
+text "80.0": not in the reference (NSH at 24,111)
+text "%": not in the reference (NSH at 58,111)
+17 hints; matched 4 of 4 controls and 2 of 4 texts

@@ -1,4 +1,4 @@
-import { View } from "nsh";
+import { cleanup, keymap, View } from "nsh";
 import { Checkbox as BaseCheckbox } from "nsh/base";
 
 import { Icon } from "./icon";
@@ -19,7 +19,14 @@ const BOX =
 
 export function Checkbox(props: CheckboxProps) {
   const on = () => props.checked || props.indeterminate === true;
+  let unbind: (() => void) | undefined;
+  const release = () => { unbind?.(); unbind = undefined; };
+  cleanup(release);
   return (
+    <View class="self-center shrink-0" onFocusIn={() => {
+      release();
+      unbind = keymap.bind("enter", () => {}, { forFocus: true, when: "always", overFocused: true });
+    }} onFocusOut={release}>
     <BaseCheckbox
       testID={props.testID}
       checked={props.checked}
@@ -35,5 +42,6 @@ export function Checkbox(props: CheckboxProps) {
         </View>
       }
     />
+    </View>
   );
 }

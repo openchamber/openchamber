@@ -1,0 +1,266 @@
+{
+  "nodes": [
+    {
+      "background": null,
+      "bounds": {
+        "height": 800.0,
+        "width": 1280.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 2,
+      "kind": "Modal",
+      "opacity": 1.0,
+      "parent": 1,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#fdfcfaff",
+      "bounds": {
+        "height": 800.0,
+        "width": 1280.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 4,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 2,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#fdfcfaff",
+      "bounds": {
+        "height": 192.0,
+        "width": 240.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 6,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 4,
+      "radius": 0.0,
+      "testID": "fixture"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 64.0,
+        "width": 64.0,
+        "x": 64.0,
+        "y": 64.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 8,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 0.0,
+      "testID": "logo"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 64.0,
+        "width": 64.0,
+        "x": 64.0,
+        "y": 64.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 10,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 8,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 64.0,
+        "width": 64.0,
+        "x": 64.0,
+        "y": 64.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 12,
+      "kind": "Image",
+      "opacity": 1.0,
+      "parent": 10,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 64.0,
+        "width": 64.0,
+        "x": 64.0,
+        "y": 64.0
+      },
+      "effectiveOpacity": 0.2199999988079071,
+      "hidden": false,
+      "id": 14,
+      "kind": "Image",
+      "opacity": 0.2199999988079071,
+      "parent": 10,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 64.0,
+        "width": 64.0,
+        "x": 64.0,
+        "y": 64.0
+      },
+      "effectiveOpacity": 0.27000001072883606,
+      "hidden": false,
+      "id": 16,
+      "kind": "Image",
+      "opacity": 0.27000001072883606,
+      "parent": 10,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 64.0,
+        "width": 64.0,
+        "x": 64.0,
+        "y": 64.0
+      },
+      "effectiveOpacity": 0.8500000238418579,
+      "hidden": false,
+      "id": 18,
+      "kind": "Image",
+      "opacity": 0.8500000238418579,
+      "parent": 10,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 32.0,
+        "x": 144.0,
+        "y": 64.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 20,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 0.0,
+      "testID": "logo-small"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 32.0,
+        "x": 144.0,
+        "y": 64.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 22,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 20,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 32.0,
+        "x": 144.0,
+        "y": 64.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 24,
+      "kind": "Image",
+      "opacity": 1.0,
+      "parent": 22,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 32.0,
+        "x": 144.0,
+        "y": 64.0
+      },
+      "effectiveOpacity": 0.2199999988079071,
+      "hidden": false,
+      "id": 26,
+      "kind": "Image",
+      "opacity": 0.2199999988079071,
+      "parent": 22,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 32.0,
+        "x": 144.0,
+        "y": 64.0
+      },
+      "effectiveOpacity": 0.27000001072883606,
+      "hidden": false,
+      "id": 28,
+      "kind": "Image",
+      "opacity": 0.27000001072883606,
+      "parent": 22,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 32.0,
+        "x": 144.0,
+        "y": 64.0
+      },
+      "effectiveOpacity": 0.8500000238418579,
+      "hidden": false,
+      "id": 30,
+      "kind": "Image",
+      "opacity": 0.8500000238418579,
+      "parent": 22,
+      "radius": 0.0,
+      "testID": null
+    }
+  ],
+  "scheme": "light",
+  "source": "nsh",
+  "unit": "about-logo",
+  "viewport": {
+    "height": 800.0,
+    "width": 1280.0
+  }
+}

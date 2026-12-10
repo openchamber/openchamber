@@ -4,8 +4,8 @@
 #
 #   OPENCHAMBER_NSH_HOME  where the pinned CLI, NSH's home and the shared
 #                         Cargo target live (default: ~/.openchamber-nsh)
-#   CARGO_TARGET_DIR      overrides the shared target (default:
-#                         $OPENCHAMBER_NSH_HOME/target)
+#   CARGO_BUILD_BUILD_DIR  shared dependencies (default: $OPENCHAMBER_NSH_HOME/target)
+#   CARGO_TARGET_DIR       runnable hosts (default: this package's .nsh/target)
 set -eu
 
 NSH_PINNED_VERSION=0.9.0
@@ -29,8 +29,10 @@ fi
 # NSH's own home (installed nshm, shared nshm builds, the TypeScript it
 # downloads) stays apart from a global ~/.nsh another project may use.
 export NSH_HOME="$home/home"
-# One Cargo target for every checkout and worktree of this repository on
-# the machine: a new worktree compiles only its own crates and links.
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$home/target}"
+# Reuse dependency artifacts without sharing the named host executables.
+# NSH opens that path again for each window; another worktree's build
+# would otherwise replace the executable in the middle of a test run.
+export CARGO_BUILD_BUILD_DIR="${CARGO_BUILD_BUILD_DIR:-$home/target}"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$package/.nsh/target}"
 
 exec "$bin" "$@"

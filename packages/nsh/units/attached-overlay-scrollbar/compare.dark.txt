@@ -1,0 +1,100 @@
+text "Header": middle y +4 px
+text "Header": w +154.97 px
+text "Header": font 14 instead of 16
+text "Header": color #000000ff instead of #ebe7dcff
+text "Line 1": w +166.44 px
+text "Line 1": font 14 instead of 16
+text "Line 1": color #000000ff instead of #ebe7dcff
+#thumb: h +112 px
+#thumb: opacity 1 instead of 0.8
+#thumb: no background; reference has #8580742e
+#thumb: radius 0 0 0 0 instead of 9999 9999 9999 9999
+#bar: not in the reference (NSH at 214,56)
+text "Line 2": w +164.2 px
+text "Line 2": font 14 instead of 16
+text "Line 2": color #000000ff instead of #ebe7dcff
+text "Line 3": w +163.83 px
+text "Line 3": font 14 instead of 16
+text "Line 3": color #000000ff instead of #ebe7dcff
+text "Line 4": w +163.56 px
+text "Line 4": font 14 instead of 16
+text "Line 4": color #000000ff instead of #ebe7dcff
+text "Line 5": w +163.97 px
+text "Line 5": font 14 instead of 16
+text "Line 5": color #000000ff instead of #ebe7dcff
+text "Line 6": w +163.67 px
+text "Line 6": font 14 instead of 16
+text "Line 6": color #000000ff instead of #ebe7dcff
+text "Line 7": w +164.75 px
+text "Line 7": font 14 instead of 16
+text "Line 7": color #000000ff instead of #ebe7dcff
+text "Line 8": w +163.64 px
+text "Line 8": font 14 instead of 16
+text "Line 8": color #000000ff instead of #ebe7dcff
+text "Line 9": w +163.67 px
+text "Line 9": font 14 instead of 16
+text "Line 9": color #000000ff instead of #ebe7dcff
+text "Line 10": w +156.67 px
+text "Line 10": font 14 instead of 16
+text "Line 10": color #000000ff instead of #ebe7dcff
+text "Line 11": w +159.33 px
+text "Line 11": font 14 instead of 16
+text "Line 11": color #000000ff instead of #ebe7dcff
+text "Line 12": w +157.09 px
+text "Line 12": font 14 instead of 16
+text "Line 12": color #000000ff instead of #ebe7dcff
+text "Line 13": w +156.72 px
+text "Line 13": font 14 instead of 16
+text "Line 13": color #000000ff instead of #ebe7dcff
+text "Line 14": w +156.45 px
+text "Line 14": font 14 instead of 16
+text "Line 14": color #000000ff instead of #ebe7dcff
+text "Line 15": w +156.86 px
+text "Line 15": font 14 instead of 16
+text "Line 15": color #000000ff instead of #ebe7dcff
+text "Line 16": w +156.56 px
+text "Line 16": font 14 instead of 16
+text "Line 16": color #000000ff instead of #ebe7dcff
+text "Line 17": w +157.64 px
+text "Line 17": font 14 instead of 16
+text "Line 17": color #000000ff instead of #ebe7dcff
+text "Line 18": w +156.53 px
+text "Line 18": font 14 instead of 16
+text "Line 18": color #000000ff instead of #ebe7dcff
+text "Line 19": w +156.56 px
+text "Line 19": font 14 instead of 16
+text "Line 19": color #000000ff instead of #ebe7dcff
+text "Line 20": w +154.44 px
+text "Line 20": font 14 instead of 16
+text "Line 20": color #000000ff instead of #ebe7dcff
+text "Line 21": w +157.09 px
+text "Line 21": font 14 instead of 16
+text "Line 21": color #000000ff instead of #ebe7dcff
+text "Line 22": w +154.86 px
+text "Line 22": font 14 instead of 16
+text "Line 22": color #000000ff instead of #ebe7dcff
+text "Line 23": w +154.48 px
+text "Line 23": font 14 instead of 16
+text "Line 23": color #000000ff instead of #ebe7dcff
+text "Line 24": w +154.45 px
+text "Line 24": font 14 instead of 16
+text "Line 24": color #000000ff instead of #ebe7dcff
+text "Line 25": w +154.63 px
+text "Line 25": font 14 instead of 16
+text "Line 25": color #000000ff instead of #ebe7dcff
+text "Line 26": w +154.33 px
+text "Line 26": font 14 instead of 16
+text "Line 26": color #000000ff instead of #ebe7dcff
+text "Line 27": w +155.41 px
+text "Line 27": font 14 instead of 16
+text "Line 27": color #000000ff instead of #ebe7dcff
+text "Line 28": w +154.3 px
+text "Line 28": font 14 instead of 16
+text "Line 28": color #000000ff instead of #ebe7dcff
+text "Line 29": w +154.33 px
+text "Line 29": font 14 instead of 16
+text "Line 29": color #000000ff instead of #ebe7dcff
+text "Line 30": w +154.06 px
+text "Line 30": font 14 instead of 16
+text "Line 30": color #000000ff instead of #ebe7dcff
+99 hints; matched 33 of 33 controls and 31 of 31 texts

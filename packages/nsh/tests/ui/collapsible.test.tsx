@@ -21,6 +21,7 @@ describe("Collapsible", () => {
     expect(app.shows("id:closed-content")).toBe(true);
     expect(app.accessibility("id:closed-trigger")?.expanded).toBe(true);
     await app.press("id:closed-trigger");
+    await app.waitUntil(() => !app.shows("id:closed-content"));
     expect(app.shows("id:closed-content")).toBe(false);
     expect(probeCount(app, "closed:open")).toBe(1);
     expect(probeCount(app, "closed:close")).toBe(1);

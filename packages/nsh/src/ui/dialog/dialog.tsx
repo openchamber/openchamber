@@ -1,5 +1,5 @@
 import { context, effect, signal, Text, View } from "nsh";
-import type { JSX } from "nsh";
+import type { JSX, ViewProps } from "nsh";
 import { Dialog as BaseDialog } from "nsh/base";
 
 import { Button } from "../button";
@@ -67,6 +67,7 @@ export type DialogContentProps = {
   backdropTestID?: string;
   class?: string;
   layerClass?: string;
+  layerStyle?: ViewProps["style"];
   backdropClass?: string;
 };
 
@@ -120,6 +121,7 @@ export function DialogContent(props: DialogContentProps) {
       backdropStyle={BACKDROP_STYLE}
       backdropTestID={props.backdropTestID}
       class={layerClass()}
+      style={props.layerStyle}
     >
       <View testID={props.testID} class={popupClass()}>
         <SurfaceContext.Provider value={surface}>{props.children}</SurfaceContext.Provider>

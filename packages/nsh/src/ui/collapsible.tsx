@@ -1,4 +1,4 @@
-import { context, createMotion, signal, Text, View } from "nsh";
+import { context, createAnimatedValue, effect, reduceMotion, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Collapsible as BaseCollapsible } from "nsh/base";
 
@@ -76,18 +76,28 @@ export type CollapsibleContentProps = {
 
 export function CollapsibleContent(props: CollapsibleContentProps) {
   const state = CollapsibleContext();
+  const open = () => state?.open() ?? true;
+  const mounted = signal(open());
+  const opacity = createAnimatedValue(open() ? 1 : 0);
+  effect(() => {
+    const next = open();
+    if (reduceMotion()) {
+      opacity.set(Number(next));
+      mounted.set(next);
+      return;
+    }
+    if (next) mounted.set(true);
+    let current = true;
+    void opacity.timing(Number(next), { duration: 100, easing: "easeOut" }).then(({ finished }) => {
+      if (current && finished && !next) mounted.set(false);
+    });
+    return () => { current = false; };
+  });
   return (
-    <If when={state?.open() ?? true}>
-      <CollapsiblePanel {...props} />
+    <If when={mounted()}>
+      <View testID={props.testID} class={props.class} style={{ opacity }} accessibilityElementsHidden={!open()}>
+        {props.children}
+      </View>
     </If>
-  );
-}
-
-function CollapsiblePanel(props: CollapsibleContentProps) {
-  const fade = createMotion({ enter: "fadeIn", duration: 100, easing: "easeOut" });
-  return (
-    <View testID={props.testID} class={props.class} style={fade.style}>
-      {props.children}
-    </View>
   );
 }

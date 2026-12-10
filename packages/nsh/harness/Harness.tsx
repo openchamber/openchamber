@@ -1,4 +1,11 @@
 import { host, mount, Text, View } from "nsh";
+import { AboutLogoFixture } from "./fixtures/about-logo";
+import { AboutDialogFailureFixture, AboutDialogFixture } from "./fixtures/about-dialog";
+import { AttachedOverlayScrollbarFixture } from "./fixtures/attached-overlay-scrollbar";
+import { ContextUsageDisplayFixture } from "./fixtures/context-usage-display";
+import { ActionToolbarFixture } from "./fixtures/action-toolbar";
+import { CodeMirrorEditorFixture } from "./fixtures/code-mirror-editor";
+import { CommandPaletteFixture } from "./fixtures/command-palette";
 
 import { BusyDotsFixture } from "./fixtures/busy-dots";
 import { ButtonFixture } from "./fixtures/button";
@@ -42,6 +49,14 @@ import { SwitchFixture } from "./fixtures/switch";
 import { TooltipFixture } from "./fixtures/tooltip";
 
 const fixtures = new Map([
+  ["about-logo", AboutLogoFixture],
+  ["about-dialog", AboutDialogFixture],
+  ["about-dialog-unavailable", AboutDialogFailureFixture],
+  ["attached-overlay-scrollbar", AttachedOverlayScrollbarFixture],
+  ["context-usage-display", ContextUsageDisplayFixture],
+  ["action-toolbar", ActionToolbarFixture],
+  ["code-mirror-editor", CodeMirrorEditorFixture],
+  ["command-palette", CommandPaletteFixture],
   ["busy-dots", BusyDotsFixture],
   ["button", ButtonFixture],
   ["card", CardFixture],

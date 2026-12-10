@@ -44,6 +44,7 @@
   "file-edit",
   "flow-chart",
   "folder",
+  "flashlight",
   "folder-add",
   "folders",
   "git-branch",
@@ -92,5 +93,6 @@
   "terminal-box",
   "text",
   "twitter-xfill",
-  "window"
+  "window",
+  "worktree"
 ]

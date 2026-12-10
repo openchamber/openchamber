@@ -1,3 +1,10 @@
+import { AboutLogoFixture } from "./about-logo";
+import { AboutDialogFixture } from "./about-dialog";
+import { AttachedOverlayScrollbarFixture } from "./attached-overlay-scrollbar";
+import { ContextUsageDisplayFixture } from "./context-usage-display";
+import { ActionToolbarFixture } from "./action-toolbar";
+import { CodeMirrorEditorFixture } from "./code-mirror-editor";
+import { CommandPaletteFixture } from "./command-palette";
 import { BusyDotsFixture } from "./busy-dots";
 import { ButtonFixture } from "./button";
 import { CardFixture } from "./card";
@@ -37,6 +44,13 @@ import { SwitchFixture } from "./switch";
 import { TooltipFixture } from "./tooltip";
 
 export const fixtures = new Map([
+  ["about-logo", AboutLogoFixture],
+  ["about-dialog", AboutDialogFixture],
+  ["attached-overlay-scrollbar", AttachedOverlayScrollbarFixture],
+  ["context-usage-display", ContextUsageDisplayFixture],
+  ["action-toolbar", ActionToolbarFixture],
+  ["code-mirror-editor", CodeMirrorEditorFixture],
+  ["command-palette", CommandPaletteFixture],
   ["busy-dots", BusyDotsFixture],
   ["button", ButtonFixture],
   ["card", CardFixture],

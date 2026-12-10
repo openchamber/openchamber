@@ -43,6 +43,7 @@ import icon_file_copy from "./file-copy.svg";
 import icon_file_edit from "./file-edit.svg";
 import icon_flow_chart from "./flow-chart.svg";
 import icon_folder from "./folder.svg";
+import icon_flashlight from "./flashlight.svg";
 import icon_folder_add from "./folder-add.svg";
 import icon_folders from "./folders.svg";
 import icon_git_branch from "./git-branch.svg";
@@ -92,6 +93,7 @@ import icon_terminal_box from "./terminal-box.svg";
 import icon_text from "./text.svg";
 import icon_twitter_xfill from "./twitter-xfill.svg";
 import icon_window from "./window.svg";
+import icon_worktree from "./worktree.svg";
 
 export const icons = {
   "add": icon_add,
@@ -139,6 +141,7 @@ export const icons = {
   "file-edit": icon_file_edit,
   "flow-chart": icon_flow_chart,
   "folder": icon_folder,
+  "flashlight": icon_flashlight,
   "folder-add": icon_folder_add,
   "folders": icon_folders,
   "git-branch": icon_git_branch,
@@ -188,6 +191,7 @@ export const icons = {
   "text": icon_text,
   "twitter-xfill": icon_twitter_xfill,
   "window": icon_window,
+  "worktree": icon_worktree,
 };
 
 export type IconName = keyof typeof icons;

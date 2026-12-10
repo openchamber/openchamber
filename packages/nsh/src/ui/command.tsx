@@ -1,4 +1,4 @@
-import { signal, Text, View } from "nsh";
+import { cleanup, keymap, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Command as BaseCommand } from "nsh/base";
 import type { CommandRef } from "nsh/base";
@@ -27,6 +27,7 @@ export type CommandProps = {
   onHighlightChange?: (id: string | null) => void;
   onCancel?: () => void;
   shouldFilter?: boolean;
+  loop?: boolean;
   autoFocus?: boolean;
   leading?: JSX.Element;
   trailing?: JSX.Element;
@@ -46,10 +47,35 @@ export function Command(props: CommandProps) {
   const query = () => props.query ?? own();
   const byId = () => new Map(props.items.map((item) => [item.id, item]));
   const shown = () => (props.shouldFilter === false ? props.items : filterAndSort(props.items, query()));
+  let host: CommandRef | undefined;
+  let highlighted: string | null = null;
+  let bindings: (() => void)[] = [];
+  const release = () => { bindings.splice(0).forEach(remove => remove()); };
+  cleanup(release);
+  const navigate = (key: "home" | "end" | "up" | "down") => {
+    const rows = shown().filter(item => !item.disabled);
+    if (!rows.length) return;
+    const last = rows.length - 1;
+    const index = rows.findIndex(item => item.id === highlighted);
+    const adjacent = index + (key === "down" ? 1 : -1);
+    const target = key === "home" ? 0 : key === "end" ? last
+      : props.loop && index >= 0 ? (adjacent + rows.length) % rows.length
+      : Math.min(last, Math.max(0, adjacent));
+    host?.highlight(rows[target].id);
+  };
+  const bind = () => {
+    if (bindings.length) return;
+    const options = { when: "always", forFocus: true, overFocused: true, repeat: true } as const;
+    for (const key of ["up", "down", "home", "end"] as const) {
+      bindings.push(keymap.bind(key, () => navigate(key), options));
+    }
+    bindings.push(keymap.bind("escape", () => props.onCancel?.(), options));
+  };
   const rowID = (id: string) => (props.testID ? `${props.testID}-${id}` : undefined);
   return (
+    <View class="w-full h-full min-h-0 flex-1" onFocusIn={bind} onFocusOut={release}>
     <BaseCommand
-      ref={props.ref}
+      ref={node => { host = node; props.ref?.(node); }}
       testID={props.testID ? `${props.testID}-root` : undefined}
       items={shown().map((item) => ({
         id: item.id,
@@ -68,7 +94,10 @@ export function Command(props: CommandProps) {
         props.onQueryChange?.(next);
       }}
       onSelect={({ id }) => props.onSelect?.(id)}
-      onHighlightChange={({ highlighted }) => props.onHighlightChange?.(highlighted)}
+      onHighlightChange={event => {
+        highlighted = event.highlighted;
+        props.onHighlightChange?.(highlighted);
+      }}
       onCancel={() => props.onCancel?.()}
       class={`h-full w-full flex-1 flex-col overflow-hidden rounded-[12px] text-surface-elevated-foreground ${props.class ?? ""}`}
       searchBarClass="h-8 flex-row items-center gap-2 border-b border-border px-3"
@@ -118,5 +147,6 @@ export function Command(props: CommandProps) {
         );
       }}
     />
+    </View>
   );
 }

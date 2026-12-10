@@ -1,0 +1,11 @@
+text "Read only": not in the reference (NSH at 9,4)
+text "Detach": not in the reference (NSH at 84,4)
+text "Insert": not in the reference (NSH at 144,4)
+#editor: background #120f0eff; reference has none
+text "1": not in the reference (NSH at 12,24)
+text "const label = 'OpenChamber';": not in the reference (NSH at 37,24)
+text "9123const label = 'OpenChamber';console…": missing in NSH (reference at 9.17,25, 236.984375×55.375)
+text "2": not in the reference (NSH at 12,48)
+text "console.log(label);": not in the reference (NSH at 37,48)
+text "3": not in the reference (NSH at 12,72)
+10 hints; matched 1 of 1 controls and 0 of 1 texts
