@@ -11,5 +11,8 @@
   },
   "dependencies": {
     "openchamber-native": { "path": "ext/openchamber-native" }
+  },
+  "tailwind": {
+    "radius": { "sm": 4, "md": 7, "lg": 9, "xl": 12, "2xl": 16 }
   }
 }
