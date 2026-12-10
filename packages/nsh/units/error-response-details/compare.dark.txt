@@ -1,0 +1,18 @@
+#response-json-frame: background #0e0c0b4d instead of #0d0d0a4d
+text "{ "error": { "code": 429, "message": "R…": w +74.59 px
+#response-raw-frame: background #0e0c0b4d instead of #0d0d0a4d
+text "503 Service Unavailable Retry-After: 30…": w +157.38 px
+#response-long-top-frame: background #0e0c0b4d instead of #0d0d0a4d
+#response-long-scrolled-frame: background #0e0c0b4d instead of #0d0d0a4d
+#response-long-top-thumb: h +137.3 px
+#response-long-top-thumb: opacity 1 instead of 0.8
+#response-long-top-thumb: no background; reference has #8580742e
+#response-long-top-thumb: radius 0 0 0 0 instead of 9999 9999 9999 9999
+#response-long-scrolled-thumb: y -34 px
+#response-long-scrolled-thumb: h +137.3 px
+#response-long-scrolled-thumb: opacity 1 instead of 0.8
+#response-long-scrolled-thumb: no background; reference has #8580742e
+#response-long-scrolled-thumb: radius 0 0 0 0 instead of 9999 9999 9999 9999
+#response-updated-frame: background #0e0c0b4d instead of #0d0d0a4d
+text "504 Gateway Timeout The upstream reques…": w +119.75 px
+17 hints; matched 26 of 26 controls and 12 of 12 texts
