@@ -1,6 +1,7 @@
 import { createStore, type Mutate, type StateCreator, type StoreApi, type StoreMutatorIdentifier } from "zustand/vanilla";
 
 import { track } from "./bind";
+import { currentFiber, useExternalSlot } from "./hooks/fiber";
 
 export * from "zustand/vanilla";
 
@@ -21,6 +22,7 @@ type Create = {
 export function useStore<S extends ReadonlyStoreApi<unknown>>(api: S): ExtractState<S>;
 export function useStore<S extends ReadonlyStoreApi<unknown>, U>(api: S, selector: (state: ExtractState<S>) => U): U;
 export function useStore<T, U>(api: ReadonlyStoreApi<T>, selector?: (state: T) => U): T | U {
+  if (currentFiber()) return useExternalSlot(api.subscribe, () => (selector ? selector(api.getState()) : api.getState()));
   const state = track(api);
   return selector ? selector(state) : state;
 }

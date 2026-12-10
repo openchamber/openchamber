@@ -36,8 +36,8 @@ It is not a Bun workspace and has no `package.json`, on purpose: `nsh` bundles, 
 | `scripts/` | `nsh` (the pinned CLI), `setup.sh`, `worktree.sh`, `snapshot.sh`, `layout-dump.sh`; `data-stand.mjs` and `data-proof.sh` for live data ([DATA.md](DATA.md)) |
 | `patches/nsh/` | Ordered NSH patches and the base Cargo resolver configuration; the wrapper restores `.cargo/config.toml` from them |
 | `src/chat`, `src/layout`, `src/stores`, `src/sources` | The chat window: the transcript, sidebar and composer, the screen's stores, and where the transcript's data comes from (*The transcript*, below) |
-| `src/state` | The binding of packages/ui's Zustand stores and hooks to NSH signals, and the host modules the shared stores run on (*App state*, below) |
-| `tests/state`, `tools/state` | The binding's behavior and reactivity tests, the packages/ui store tests run unchanged (`tests/state/pilot`), and the host-seam codemod and the class c classifier |
+| `src/state` | The binding of packages/ui's Zustand stores and hooks to NSH signals, and the host modules the shared stores run on (*App state*, below); `src/state/hooks` is the React hooks layer (*Hooks*, below) |
+| `tests/state`, `tests/hooks`, `tools/state`, `tools/hooks` | The binding's and the hooks layer's behavior and reactivity tests, the packages/ui store and hook tests run unchanged (`tests/*/pilot`), the host-seam codemod, the class c classifier and the hooks layer's differential run under Bun |
 | `tools/record-transcript`, `tools/perf-transcript` | The transcript fixtures' recorder and the transcript's perf series (*The transcript*, below) |
 | `tests/fixtures/transcript-small` | The last three turns of the recorded session and the first four seconds of its stream, for the behavior tests |
 
@@ -325,7 +325,7 @@ packages/ui keeps its app state in Zustand stores and reads it through React hoo
 |---|---|
 | Subscribe | `track(store)` reads `store.getState()` and makes the reading scope depend on the store: a computed, an effect or a JSX expression runs again after any `setState` of that store. Each store gets one version signal (`src/state/bind.ts`), made on the first read and subscribed once with `store.subscribe`; it lives as long as the store. |
 | Selector | `select(store, selector, equals = Object.is)` is an `Accessor` of the selected value. Every change of the store runs the selector again, as Zustand's React binding does; while `equals` says the value is the same, the accessor keeps its previous value and nothing that reads it runs. `useShallow(selector)` and `shallow` (`zustand/shallow`) work as in React: pass `shallow` as `equals`, or a `useShallow` selector made once. |
-| Hooks | A store's bound hook (`useStore(selector)`), `useStore(api, selector)` and every packages/ui hook built only on them are reactive functions in NSH: they return the current value and track the store, so they are called inside a reactive scope, `memo(() => useShownLeadAvatar(id, stored))`, `computed` or a JSX expression. Called in a component's body, which runs once, they return a value that never updates. `react` is aliased to `src/state/react.ts`: `useMemo` and `useCallback` run their function (memoizing is the computed's job), `createContext` keeps its default; a lifecycle hook (`useState`, `useEffect`, `useRef`, `useContext`, `useSyncExternalStore`, ...) throws an error that names the hook, because it needs a native port. |
+| Hooks | A store's bound hook (`useStore(selector)`), `useStore(api, selector)` and every packages/ui hook built only on them are reactive functions in NSH: called inside a reactive scope (`memo(() => useShownLeadAvatar(id, stored))`, `computed`, a JSX expression) they return the current value and track the store; called in a component's body, which runs once, they read once. Any other packages/ui hook, one that keeps state or runs effects, runs under `useHook` (*Hooks*, below). `useMemo` and `useCallback` called outside `useHook` run their function. |
 | Snapshot | `snapshot(store)` (or `store.getState()`) reads without tracking: event handlers, actions and code that decides once. Selectors never run in a handler. |
 | Lifecycle | `select`, `selectIn` and `memo` belong to the component or effect that creates them and go with it. The store's subscription belongs to the store, so a store nobody references any more is collected with its listener. A store created per directory or session is owned by its registry, never by a binding. |
 | Cancellation | A binding only reads, so it has nothing to cancel. An async store action guards its own completion as it does in React (`captureRuntimeInstance`, generation tokens, its own `AbortController`). Async work a component starts goes through NSH's `resource`, whose `AbortSignal` ends with the owner or the next load. |
@@ -338,7 +338,7 @@ packages/ui keeps its app state in Zustand stores and reads it through React hoo
 |---|---|
 | `zustand`, `zustand/shallow`, `zustand/react/shallow` | `src/state/zustand.ts`, `zustand-shallow.ts` over Zustand's vanilla store |
 | `zustand/middleware` | `src/state/zustand-middleware.ts`: Zustand's middleware; `persist` without a `storage` of its own uses the host `localStorage`, where Zustand's default reads `window.localStorage` |
-| `react` | `src/state/react.ts`: the reactive-function subset above |
+| `react`, `react-dom`, `react-dom/client`, `react-dom/server` | `src/state/hooks/`: the hooks layer (*Hooks*, below) |
 | `@/lib/runtime-switch` | `src/state/runtime-switch.ts` |
 | `@/stores/utils/safeStorage` | `src/state/safe-storage.ts`: packages/ui's own module over `src/state/storage.ts` |
 | `bun:test` | `tests/support/bun-test.ts`: `nsh/test` under Bun's names, so a packages/ui test file runs unchanged |
@@ -394,10 +394,6 @@ Zustand's vanilla store is 25 lines of plain JavaScript, and it runs in QuickJS 
 
 The bound hook keeps React's signature (`useStore(selector)` returns the value) and tracks the store in the scope that calls it. The other way, a hook returning an `Accessor`, gives the same reactivity, but every hook in packages/ui that combines a store value with other values would need rewriting to read through accessors, and its type would no longer match the React app's. Returning the value lets those hooks run unchanged inside a computed; the cost is that a hook called outside a reactive scope reads once, which the rule *call it in a reactive scope* covers.
 
-### Why `useMemo` and `useCallback` run their function and the other hooks throw
-
-Inside a reactive function the enclosing computed already decides when the work runs again, so `useMemo(fn)` is `fn()` and `useCallback(fn)` is `fn`, the same values React returns on a first render. `useState`, `useRef` and the effect hooks keep state or run work across renders, which a reactive function does not have; giving them a stand-in would compile and then behave differently, so they throw with the hook's name, and the classifier counts their modules as hand work.
-
 ### Why NSH checks packages/ui against declarations and not its sources
 
 Checked from source under NSH's library, every shared module that mentions a browser global is an error, though the same code is correct where it runs in the browser and guarded where it runs here. Giving NSH's checker the DOM types instead would let NSH's own code use `window` and `document`, which do not exist at run time. The declarations packages/ui's build already writes carry exactly what NSH consumes, its exported types, and `skipLibCheck` leaves their DOM references to packages/ui's checker.
@@ -442,6 +438,68 @@ On the 448 own test files of the class b modules (`d1726db391`'s ledger) Bun pas
 ### Why the adapters are globals and not aliased modules
 
 The modules read `localStorage`, `navigator.platform` and `Intl` as globals, often behind a `typeof` guard, and their tests replace the same globals. A global behaves as the browser's does for both, and one install covers every module; an alias works only for an import, which these modules do not have.
+
+## Hooks
+
+packages/ui's custom hooks run unchanged in NSH under `useHook(() => useSomething(a(), b()))` (`src/state/hooks/use-hook.ts`), which returns an `Accessor` of what the hook returns. `react` and `react-dom` are aliased to `src/state/hooks`, a React hooks runtime of our own: the hook's module, its imports from `react` and the hooks it calls are packages/ui's code.
+
+### The contract
+
+| React | Under `useHook` |
+|---|---|
+| Render | The hook runs inside a computed, so a signal it reads (an argument such as `a()`, `getRuntimeKey()`) makes it run again, as new props do. Its own state, a store slice that changed or a context it reads make it run again too. The accessor keeps its value while the result is `Object.is` equal, so views that read it run only when it changed. |
+| `useState`, `useReducer` | React's queue: updates apply at the next render, a setter keeps its identity, an update that leaves the state equal schedules nothing, a set during render renders again at once (25 rounds at most). Updates in one turn of the event loop render once: they coalesce into one microtask. |
+| `useEffect`, `useLayoutEffect`, `useInsertionEffect` | Deps compared with `Object.is`; cleanups before the next run and on dispose. Layout effects run synchronously after the render commits, passive effects in a microtask after it. |
+| `useRef`, `useMemo`, `useCallback`, `useId`, `useImperativeHandle`, `useEffectEvent`, `useDebugValue` | As React. `useId` strings are unique and stable per host, but not React's position-based strings. |
+| `useSyncExternalStore`, Zustand's `useStore` | Subscribes after commit, resubscribes when `subscribe` changes, renders again only when the snapshot changed (`Object.is`). A store's bound hook takes this path inside `useHook`, so a hook renders only when its selected slice changed, as with React. |
+| `useContext`, `createContext`, `use(context)` | The second argument of `useHook` lists `[context, accessor]` pairs; a context not listed gives its default. |
+| `useDeferredValue` | First the previous value, then a second render with the new one, as React does without concurrency. |
+| `useTransition`, `startTransition` | Run at once; `isPending` is always `false`. |
+| Lifetime | The host belongs to the component or effect that called `useHook`; when that goes, every cleanup runs, layout effects first. |
+
+`useHook` costs nothing where it is not used: nothing in the chat window imports `src/state/hooks`, and the transcript's streamed text goes through Rust signals that no hook reads.
+
+### What the layer does not do
+
+- `lazy`, `Suspense`, `use(promise)`, `useOptimistic`, `useActionState`: no suspension. A hook that needs them is hand work.
+- Rendering. `react-dom/client` renders elements into whatever DOM a test supplies (happy-dom under Bun), with native listeners per element and only the event-name mapping React's props need (`onChange`, `onFocus`/`onBlur` as `focusin`/`focusout`, `onDoubleClick`). It has no synthetic event system (no `mouseenter` emulation, no delegation, no `stopPropagation` across portals), and it mutates host nodes during render where React waits for commit. It exists so packages/ui's hook tests run against the layer; NSH views come from NSH components, never from these elements.
+- `memo` does not bail out and there is no `StrictMode` double render, so a test that counts renders under `memo` can count more.
+- A hook that reads `window`, `document` or DOM elements through its refs runs only where those exist. In NSH that is host-adapter or hand work (*Which modules the layer carries*).
+
+### Proof
+
+`bun tools/hooks/differential.ts <classes.tsv> <out.tsv>` (from `packages/nsh`) runs every test file of the class c modules the binding left as judgement or hand work, each in its own `bun test` process, once on React and once with `tools/hooks/bun-preload.ts` swapping `react` and `react-dom` for the layer. On `d1726db391`, 230 files pass on React and 227 of them pass on the layer, unchanged. The three that do not: `nativeMarkdown.parity` compares `useId` strings in the rendered markup, `useScrollDismissedTooltip` opens a Base UI tooltip through React's synthetic `mouseenter`, `chunkLoadRecovery` loads a part through `lazy`. They run under Bun because NSH cannot compile them: NSH's JSX transform rejects lowercase tags (`<span>`) in any bundled file and calls a component as soon as its element is written, and happy-dom imports Node's `vm`, `http` and `child_process`.
+
+In NSH (`tests/hooks`), the hook tests without JSX or happy-dom run unchanged: `useProviderLogo`, `useExistingRepositorySummary`, `branchDiffScope`, and `useGitOperationRecovery`, whose two tests that switch the runtime by dispatching `window` events fail here, as the runtime-switch port has no `window`. `tests/hooks/use-hook.test.tsx` hosts real packages/ui hooks in an app with 20 hosts of `useExistingRepositorySummary` (a timer, an async read, cancellation on a changed argument and on a runtime switch), `useSessionRowMenuState` and `useShownLeadAvatar`, and counts what runs:
+
+| Change | Hook renders | View bindings |
+|---|---|---|
+| One host's read answers | that host | that host |
+| One host's argument changes | that host (and its new read) | none until it answers |
+| The answer for the old argument arrives | none | none |
+| An answer after a runtime switch | none | none |
+| A hook's own setter | that hook | its own |
+| A Zustand change outside the hook's selector | none | none |
+| 1000 streamed updates of signals and a store no hook reads, in one press | none | the stream's text |
+
+### Why our own runtime and not React's
+
+React itself loads in QuickJS, but its only renderer here, react-dom, reads the global `window` on every update (`window.event`), and giving NSH a `window` would send every packages/ui module that checks `typeof window` down its browser path. A renderer without a DOM, `react-reconciler`, is not a dependency of the repository. The layer's semantics are pinned by packages/ui's own hook tests, run against React and against the layer in the same process setup.
+
+### Which modules the layer carries
+
+`bun tools/state/classify.ts <ledger.tsv> <out.tsv> --layer` sorts the class c modules again with the layer in place: covered when their own React is hooks the layer runs and they read no `window`, `document` or DOM element, and every hook they call or re-export is covered too.
+
+On the ledger of `d1726db391` (`~/Documents/openchamber-nsh-hooks-classes.tsv` has the list, with the reason per module), by the binding's earlier verdict:
+
+| Binding verdict | Modules | Covered with the layer | Judgement | Hand work |
+|---|---:|---:|---:|---:|
+| Hand work | 616 | 221 | 237 | 158 |
+| Author judgement | 202 | 77 | 109 | 16 |
+| Covered | 367 | 318 | 33 | 16 |
+| Total | 1185 | 616 | 379 | 190 |
+
+Judgement is now a dependency: 147 modules read `window` or `document` and need a host adapter, 232 call or re-export a hook that is not covered yet. The second group waits on a few modules: `lib/i18n/context.tsx` (91 callers), `sync/sync-context.tsx` (49), `stores/useProjectsStore.ts` (30), `stores/useGitStore.ts` (10), each of which reads browser globals. Hand work is 182 modules that read DOM elements (a ref's node, an observer, an element type) and 8 that need `lazy`, `Suspense`, `use(promise)`, a portal or `flushSync`. 49 modules the binding counted as covered read `window` or DOM elements of their own, which the binding's count left out.
 
 ## What to expect from NSH
 

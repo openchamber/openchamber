@@ -5,7 +5,8 @@ const repo = resolve(import.meta.dir, "../../../..");
 const ui = resolve(repo, "packages/ui/src");
 const ledgerPath = process.argv[2];
 const outPath = process.argv[3];
-if (!ledgerPath || !outPath) throw new Error("usage: bun tools/state/classify.ts <ledger.tsv> <out.tsv>");
+if (!ledgerPath || !outPath) throw new Error("usage: bun tools/state/classify.ts <ledger.tsv> <out.tsv> [--layer]");
+const layer = process.argv.includes("--layer");
 
 const REACTIVE_FUNCTION_HOOKS = new Set(["useMemo", "useCallback", "useDebugValue"]);
 const EXTERNAL_STORE_HOOKS = new Set(["useSyncExternalStore"]);
@@ -36,6 +37,7 @@ type Facts = {
   reactOther: Set<string>;
   zustand: Set<string>;
   windowUse: boolean;
+  domRefs: boolean;
   localDeps: string[];
   calledHooks: Set<string>;
 };
@@ -81,7 +83,7 @@ function namedBindings(list: string | undefined): Array<{ imported: string; loca
 function facts(path: string): Facts {
   const text = readFileSync(path, "utf8");
   const js = transpilers[path.endsWith("x") ? "tsx" : "ts"].transformSync(text);
-  const result: Facts = { path, jsx: false, reactHooks: new Set(), reactOther: new Set(), zustand: new Set(), windowUse: false, localDeps: [], calledHooks: new Set() };
+  const result: Facts = { path, jsx: false, reactHooks: new Set(), reactOther: new Set(), zustand: new Set(), windowUse: false, domRefs: false, localDeps: [], calledHooks: new Set() };
   const reactNames = new Map<string, string>();
   const reactNamespaces = new Set<string>();
   const localHookImports = new Map<string, string>();
@@ -113,6 +115,7 @@ function facts(path: string): Facts {
   }
   result.jsx = /\bjsxDEV\(|\bjsx\(|\bjsxs\(|\b_jsx\w*\(/.test(js);
   result.windowUse = /(?<![.\w$])(window|document)\b/.test(js.replace(/typeof\s+(window|document)/g, ""));
+  result.domRefs = DOM_TYPES.test(text) || DOM_CALLS.test(js);
   const classifyReact = (api: string) => {
     if (REACTIVE_FUNCTION_HOOKS.has(api) || EXTERNAL_STORE_HOOKS.has(api) || LIFECYCLE_HOOKS.has(api) || CONTEXT_APIS.has(api)) result.reactHooks.add(api);
     else if (RENDER_APIS.has(api)) result.reactOther.add(api);
@@ -128,6 +131,10 @@ function facts(path: string): Facts {
   }
   return result;
 }
+
+const DOM_TYPES = /\b(HTML\w*Element|SVG\w*Element|Element|Node|DOMRect|ResizeObserver|IntersectionObserver|MutationObserver)\b(?!\s*[:(])/;
+const DOM_CALLS = /\.current\??\.(scroll\w*|getBoundingClientRect|getClientRects|focus|blur|select|addEventListener|removeEventListener|querySelector\w*|style|offset\w+|client\w+|contains|closest|setPointerCapture|releasePointerCapture|parentElement|firstElementChild|children|dataset|classList|setAttribute|getAttribute|animate|matches)\b/;
+const LAYER_UNSUPPORTED = new Set(["lazy", "Suspense", "use", "createPortal", "flushSync", "useOptimistic", "useActionState"]);
 
 type Verdict = "covered" | "judgement" | "hand";
 
@@ -151,7 +158,18 @@ const factsOf = (path: string) => {
   return known;
 };
 
+function layerVerdict(f: Facts): Judged {
+  const unsupported = [...f.reactHooks, ...f.reactOther].filter((api) => LAYER_UNSUPPORTED.has(api));
+  if (f.jsx) return { verdict: "hand", why: "renders: JSX" };
+  if (unsupported.length > 0) return { verdict: "hand", why: `layer does not do: ${unsupported.join(" ")}` };
+  if (f.domRefs) return { verdict: "hand", why: "reads DOM elements (refs, observers, element types)" };
+  if (f.windowUse) return { verdict: "judgement", why: "browser globals (window, document): needs a host adapter" };
+  const hooks = [...f.reactHooks];
+  return { verdict: "covered", why: hooks.length > 0 ? `hooks layer: ${hooks.join(" ")}` : f.zustand.size > 0 ? `zustand ${[...f.zustand].join(" ")}` : "no React or store binding of its own" };
+}
+
 function ownVerdict(f: Facts): Judged {
+  if (layer) return layerVerdict(f);
   const hooks = [...f.reactHooks];
   const lifecycle = hooks.filter((hook) => LIFECYCLE_HOOKS.has(hook));
   const context = hooks.filter((hook) => CONTEXT_APIS.has(hook));
@@ -188,7 +206,7 @@ function verdictOf(path: string, stack = new Set<string>()): Judged {
   return worst;
 }
 
-const lines = ["source_path\tbinding_verdict\twhy\tzustand_imports\treact_hooks\twindow_or_document"];
+const lines = ["source_path\tbinding_verdict\twhy\tzustand_imports\treact_hooks\twindow_or_document\tdom_elements"];
 const counts = { covered: 0, judgement: 0, hand: 0 };
 let zustandDirect = 0;
 for (const path of cPaths) {
@@ -196,7 +214,7 @@ for (const path of cPaths) {
   const { verdict, why } = verdictOf(path);
   counts[verdict] += 1;
   if (f.zustand.size > 0) zustandDirect += 1;
-  lines.push([relative(repo, path), verdict, why, [...f.zustand].join(" "), [...f.reactHooks].join(" "), f.windowUse ? "yes" : ""].join("\t"));
+  lines.push([relative(repo, path), verdict, why, [...f.zustand].join(" "), [...f.reactHooks].join(" "), f.windowUse ? "yes" : "", f.domRefs ? "yes" : ""].join("\t"));
 }
 writeFileSync(outPath, lines.join("\n") + "\n");
 console.log(JSON.stringify({ total: cPaths.length, ...counts, zustandDirect }));

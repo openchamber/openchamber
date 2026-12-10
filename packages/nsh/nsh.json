@@ -32,7 +32,10 @@
       "zustand$": "./src/state/zustand.ts",
       "zustand/middleware$": "./src/state/zustand-middleware.ts",
       "zustand-vendor/middleware$": "../../node_modules/zustand/esm/middleware.mjs",
-      "react$": "./src/state/react.ts",
+      "react$": "./src/state/hooks/react.ts",
+      "react-dom$": "./src/state/hooks/react-dom.ts",
+      "react-dom/client$": "./src/state/hooks/react-dom-client.ts",
+      "react-dom/server$": "./src/state/hooks/react-dom-server.ts",
       "bun:test": "./tests/support/bun-test.ts"
     }
   },
