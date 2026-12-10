@@ -1,0 +1,710 @@
+{
+  "source": "nsh",
+  "unit": "mcp-runtime-status-badge",
+  "scheme": "light",
+  "viewport": {
+    "width": 1280.0,
+    "height": 800.0
+  },
+  "nodes": [
+    {
+      "id": 2,
+      "parent": 1,
+      "kind": "Modal",
+      "testID": null,
+      "bounds": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 1280.0,
+        "height": 800.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 4,
+      "parent": 2,
+      "kind": "View",
+      "testID": null,
+      "bounds": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 1280.0,
+        "height": 800.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": "#fdfcfaff",
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 6,
+      "parent": 4,
+      "kind": "View",
+      "testID": "fixture",
+      "bounds": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 174.0,
+        "height": 428.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": "#fdfcfaff",
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 8,
+      "parent": 6,
+      "kind": "View",
+      "testID": "compact-connected-row",
+      "bounds": {
+        "x": 16.0,
+        "y": 16.0,
+        "width": 73.0,
+        "height": 24.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 10,
+      "parent": 8,
+      "kind": "View",
+      "testID": "compact-connected",
+      "bounds": {
+        "x": 16.0,
+        "y": 21.0,
+        "width": 73.0,
+        "height": 17.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 12,
+      "parent": 10,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 16.0,
+        "y": 21.0,
+        "width": 73.0,
+        "height": 17.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "● Connected",
+        "color": "#517734ff",
+        "fontSize": 12.0,
+        "fontWeight": 500,
+        "lineHeight": 17.0
+      }
+    },
+    {
+      "id": 16,
+      "parent": 6,
+      "kind": "View",
+      "testID": "compact-failed-row",
+      "bounds": {
+        "x": 16.0,
+        "y": 52.0,
+        "width": 53.0,
+        "height": 24.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 18,
+      "parent": 16,
+      "kind": "View",
+      "testID": "compact-failed",
+      "bounds": {
+        "x": 16.0,
+        "y": 57.0,
+        "width": 53.0,
+        "height": 17.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 20,
+      "parent": 18,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 16.0,
+        "y": 57.0,
+        "width": 53.0,
+        "height": 17.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "● Failed",
+        "color": "#b7493fff",
+        "fontSize": 12.0,
+        "fontWeight": 500,
+        "lineHeight": 17.0
+      }
+    },
+    {
+      "id": 24,
+      "parent": 6,
+      "kind": "View",
+      "testID": "compact-needs-auth-row",
+      "bounds": {
+        "x": 16.0,
+        "y": 88.0,
+        "width": 80.0,
+        "height": 24.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 26,
+      "parent": 24,
+      "kind": "View",
+      "testID": "compact-needs-auth",
+      "bounds": {
+        "x": 16.0,
+        "y": 93.0,
+        "width": 80.0,
+        "height": 17.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 28,
+      "parent": 26,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 16.0,
+        "y": 93.0,
+        "width": 80.0,
+        "height": 17.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "● Needs auth",
+        "color": "#886914ff",
+        "fontSize": 12.0,
+        "fontWeight": 500,
+        "lineHeight": 17.0
+      }
+    },
+    {
+      "id": 32,
+      "parent": 6,
+      "kind": "View",
+      "testID": "compact-blocked-row",
+      "bounds": {
+        "x": 16.0,
+        "y": 124.0,
+        "width": 126.0,
+        "height": 24.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 34,
+      "parent": 32,
+      "kind": "View",
+      "testID": "compact-blocked",
+      "bounds": {
+        "x": 16.0,
+        "y": 129.0,
+        "width": 126.0,
+        "height": 17.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 36,
+      "parent": 34,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 16.0,
+        "y": 129.0,
+        "width": 126.0,
+        "height": 17.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "● Blocked by policy",
+        "color": "#886914ff",
+        "fontSize": 12.0,
+        "fontWeight": 500,
+        "lineHeight": 17.0
+      }
+    },
+    {
+      "id": 40,
+      "parent": 6,
+      "kind": "View",
+      "testID": "compact-unknown-row",
+      "bounds": {
+        "x": 16.0,
+        "y": 160.0,
+        "width": 60.0,
+        "height": 24.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 42,
+      "parent": 40,
+      "kind": "View",
+      "testID": "compact-unknown",
+      "bounds": {
+        "x": 16.0,
+        "y": 165.0,
+        "width": 60.0,
+        "height": 17.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 44,
+      "parent": 42,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 16.0,
+        "y": 165.0,
+        "width": 60.0,
+        "height": 17.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "● unknown",
+        "color": "#696960ff",
+        "fontSize": 12.0,
+        "fontWeight": 500,
+        "lineHeight": 17.0
+      }
+    },
+    {
+      "id": 48,
+      "parent": 6,
+      "kind": "View",
+      "testID": "compact-disabled-row",
+      "bounds": {
+        "x": 16.0,
+        "y": 196.0,
+        "width": 0.0,
+        "height": 0.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 50,
+      "parent": 6,
+      "kind": "View",
+      "testID": "compact-no-status-row",
+      "bounds": {
+        "x": 16.0,
+        "y": 208.0,
+        "width": 0.0,
+        "height": 0.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 52,
+      "parent": 6,
+      "kind": "View",
+      "testID": "pill-connected-row",
+      "bounds": {
+        "x": 16.0,
+        "y": 220.0,
+        "width": 89.0,
+        "height": 24.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 54,
+      "parent": 52,
+      "kind": "View",
+      "testID": "pill-connected",
+      "bounds": {
+        "x": 16.0,
+        "y": 223.0,
+        "width": 89.0,
+        "height": 21.0
+      },
+      "hidden": false,
+      "radius": 9999.0,
+      "background": "#4e76311a",
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 56,
+      "parent": 54,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 24.0,
+        "y": 225.0,
+        "width": 73.0,
+        "height": 17.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "● Connected",
+        "color": "#517734ff",
+        "fontSize": 12.0,
+        "fontWeight": 500,
+        "lineHeight": 17.0
+      }
+    },
+    {
+      "id": 60,
+      "parent": 6,
+      "kind": "View",
+      "testID": "pill-failed-row",
+      "bounds": {
+        "x": 16.0,
+        "y": 256.0,
+        "width": 69.0,
+        "height": 24.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 62,
+      "parent": 60,
+      "kind": "View",
+      "testID": "pill-failed",
+      "bounds": {
+        "x": 16.0,
+        "y": 259.0,
+        "width": 69.0,
+        "height": 21.0
+      },
+      "hidden": false,
+      "radius": 9999.0,
+      "background": "#ba453b1a",
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 64,
+      "parent": 62,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 24.0,
+        "y": 261.0,
+        "width": 53.0,
+        "height": 17.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "● Failed",
+        "color": "#b7493fff",
+        "fontSize": 12.0,
+        "fontWeight": 500,
+        "lineHeight": 17.0
+      }
+    },
+    {
+      "id": 68,
+      "parent": 6,
+      "kind": "View",
+      "testID": "pill-needs-auth-row",
+      "bounds": {
+        "x": 16.0,
+        "y": 292.0,
+        "width": 96.0,
+        "height": 24.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 70,
+      "parent": 68,
+      "kind": "View",
+      "testID": "pill-needs-auth",
+      "bounds": {
+        "x": 16.0,
+        "y": 295.0,
+        "width": 96.0,
+        "height": 21.0
+      },
+      "hidden": false,
+      "radius": 9999.0,
+      "background": "#896c141a",
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 72,
+      "parent": 70,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 24.0,
+        "y": 297.0,
+        "width": 80.0,
+        "height": 17.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "● Needs auth",
+        "color": "#886914ff",
+        "fontSize": 12.0,
+        "fontWeight": 500,
+        "lineHeight": 17.0
+      }
+    },
+    {
+      "id": 76,
+      "parent": 6,
+      "kind": "View",
+      "testID": "pill-blocked-row",
+      "bounds": {
+        "x": 16.0,
+        "y": 328.0,
+        "width": 142.0,
+        "height": 24.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 78,
+      "parent": 76,
+      "kind": "View",
+      "testID": "pill-blocked",
+      "bounds": {
+        "x": 16.0,
+        "y": 331.0,
+        "width": 142.0,
+        "height": 21.0
+      },
+      "hidden": false,
+      "radius": 9999.0,
+      "background": "#896c141a",
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 80,
+      "parent": 78,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 24.0,
+        "y": 333.0,
+        "width": 126.0,
+        "height": 17.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "● Blocked by policy",
+        "color": "#886914ff",
+        "fontSize": 12.0,
+        "fontWeight": 500,
+        "lineHeight": 17.0
+      }
+    },
+    {
+      "id": 84,
+      "parent": 6,
+      "kind": "View",
+      "testID": "pill-unknown-row",
+      "bounds": {
+        "x": 16.0,
+        "y": 364.0,
+        "width": 76.0,
+        "height": 24.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 86,
+      "parent": 84,
+      "kind": "View",
+      "testID": "pill-unknown",
+      "bounds": {
+        "x": 16.0,
+        "y": 367.0,
+        "width": 76.0,
+        "height": 21.0
+      },
+      "hidden": false,
+      "radius": 9999.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 88,
+      "parent": 86,
+      "kind": "Text",
+      "testID": null,
+      "bounds": {
+        "x": 24.0,
+        "y": 369.0,
+        "width": 60.0,
+        "height": 17.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0,
+      "text": {
+        "text": "● unknown",
+        "color": "#696960ff",
+        "fontSize": 12.0,
+        "fontWeight": 500,
+        "lineHeight": 17.0
+      }
+    },
+    {
+      "id": 92,
+      "parent": 6,
+      "kind": "View",
+      "testID": "pill-disabled-row",
+      "bounds": {
+        "x": 16.0,
+        "y": 400.0,
+        "width": 0.0,
+        "height": 0.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    },
+    {
+      "id": 94,
+      "parent": 6,
+      "kind": "View",
+      "testID": "pill-no-status-row",
+      "bounds": {
+        "x": 16.0,
+        "y": 412.0,
+        "width": 0.0,
+        "height": 0.0
+      },
+      "hidden": false,
+      "radius": 0.0,
+      "background": null,
+      "opacity": 1.0,
+      "effectiveOpacity": 1.0
+    }
+  ]
+}

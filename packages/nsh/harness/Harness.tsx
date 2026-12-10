@@ -32,6 +32,7 @@ import { JsonTreeBehaviorFixture, JsonTreeFixture } from "./fixtures/json-tree";
 import { KeepAliveFixture } from "./fixtures/keep-alive";
 import { LevitatingLogoFixture, LevitatingLogoMotionFixture } from "./fixtures/levitating-logo";
 import { MatchHighlightFixture } from "./fixtures/match-highlight";
+import { McpRuntimeStatusBadgeFixture } from "./fixtures/mcp-runtime-status-badge";
 import { MemoryDebugCopyFailsFixture, MemoryDebugFixture, MemoryDebugRequestsFixture, MemoryDebugStreamingFixture } from "./fixtures/memory-debug";
 import { MobileHeaderFixture } from "./fixtures/mobile-header";
 import { MobileOverlayPanelFixture } from "./fixtures/mobile-overlay-panel";
@@ -113,6 +114,7 @@ const fixtures = new Map([
   ["levitating-logo", LevitatingLogoFixture],
   ["levitating-logo-motion", LevitatingLogoMotionFixture],
   ["match-highlight", MatchHighlightFixture],
+  ["mcp-runtime-status-badge", McpRuntimeStatusBadgeFixture],
   ["memory-debug", MemoryDebugFixture],
   ["memory-debug-copy-fails", MemoryDebugCopyFailsFixture],
   ["memory-debug-requests", MemoryDebugRequestsFixture],

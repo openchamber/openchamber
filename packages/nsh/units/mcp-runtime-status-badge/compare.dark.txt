@@ -1,0 +1,29 @@
+#compact-connected-row: w +1.94 px
+#compact-connected: w +1.94 px
+#compact-failed-row: w +9.31 px
+#compact-failed: w +9.31 px
+text "● Failed": w +9.31 px
+#compact-needs-auth-row: w +4.81 px
+#compact-needs-auth: w +4.81 px
+text "● Needs auth": w +4.81 px
+#compact-blocked-row: w +18.94 px
+#compact-blocked: w +18.94 px
+text "● Blocked by policy": w +18.94 px
+#compact-unknown-row: w -2.91 px
+#compact-unknown: w -2.91 px
+text "● unknown": w -2.91 px
+#pill-connected-row: w +1.94 px
+#pill-connected: w +1.94 px
+#pill-failed-row: w +9.31 px
+#pill-failed: w +9.31 px
+text "● Failed": w +9.31 px
+#pill-needs-auth-row: w +4.81 px
+#pill-needs-auth: w +4.81 px
+text "● Needs auth": w +4.81 px
+#pill-blocked-row: w +18.94 px
+#pill-blocked: w +18.94 px
+text "● Blocked by policy": w +18.94 px
+#pill-unknown-row: w -2.91 px
+#pill-unknown: w -2.91 px
+text "● unknown": w -2.91 px
+28 hints; matched 24 of 24 controls and 10 of 10 texts
