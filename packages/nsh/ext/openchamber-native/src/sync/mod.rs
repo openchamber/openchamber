@@ -13,6 +13,7 @@
 //!   stream to the view with no QuickJS in between.
 
 mod attachments;
+mod permissions;
 pub(crate) mod live;
 mod rows;
 mod text;
@@ -222,6 +223,16 @@ impl Data {
         open(id);
     }
 
+    /// Pending permission requests and active replies for the open session.
+    pub fn permissions(_cx: &mut ModuleCx) -> Signal<permissions::PermissionAsks> {
+        global()
+    }
+
+    /// Replies to an outstanding request in the open session.
+    pub async fn respond_permission(session: String, id: String, reply: String) -> Result<(), String> {
+        permissions::respond(session, id, reply).await
+    }
+
     /// Sends `text` and its `attachments` to session `session` as a prompt,
     /// waiting for the server to accept it; an error means it did not.
     pub async fn prompt(session: String, text: String, attachments: Vec<PromptAttachment>) -> Result<(), String> {
@@ -297,6 +308,7 @@ fn open(id: String) {
         store.requests.send(Request::Session(id.clone())).is_ok()
     });
     global::<TranscriptState>().set(TranscriptState { session: id, rows: Vec::new(), loaded: false });
+    permissions::refresh(true);
     if sent == Some(false) {
         fail("the connection is closed");
     }
@@ -446,6 +458,7 @@ impl Drain {
                 if matches!(incoming, Incoming::Reconnected) {
                     self.relist = true;
                     reread_open_session();
+                    permissions::refresh(false);
                 }
             }
             Incoming::StreamDown(e) | Incoming::Unanswered(e) => {
@@ -491,6 +504,7 @@ impl Drain {
     }
 
     fn event(&mut self, ty: &str, data: &Value) {
+        permissions::event(ty, data);
         if matches!(ty, "session.execution.started" | "session.inbox.delivered") {
             reread_open_session();
         }

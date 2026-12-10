@@ -1,0 +1,28 @@
+import { z } from 'zod';
+import type { TerminalServerSession } from './api/types';
+import { directoryKeyOn, locationOf } from './locations/location';
+
+export const terminalModeSchema = z.enum(['interactive', 'command']);
+export const terminalSessionPurposeSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('terminal') }),
+  z.object({ type: z.literal('project-action'), actionId: z.string(), executionId: z.string(), agentSessionId: z.string().optional() }),
+]);
+const entrySchema = z.object({
+  sessionId: z.string(),
+  cwd: z.string(),
+  status: z.enum(['running', 'exited']),
+  createdAt: z.number().nullable().optional().transform((value) => value ?? null),
+  mode: terminalModeSchema.optional(),
+  purpose: terminalSessionPurposeSchema.optional(),
+});
+const listSchema = z.object({ sessions: z.array(z.unknown()) });
+
+export function parseTerminalSessionList(payload: unknown, cwd: string): TerminalServerSession[] {
+  const list = listSchema.safeParse(payload);
+  if (!list.success) throw new Error('Failed to list terminal sessions');
+  const location = locationOf(cwd);
+  return list.data.sessions.flatMap(entry => {
+    const session = entrySchema.safeParse(entry).data;
+    return session ? [{ ...session, cwd: directoryKeyOn(location, session.cwd) }] : [];
+  });
+}

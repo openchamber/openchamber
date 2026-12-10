@@ -44,6 +44,26 @@ const users = (rows: Row[]) => rows.flatMap((row) => (row.kind === "user" ? [row
 const texts = (rows: Row[]) => rows.flatMap((row) => (row.kind === "text" ? [row] : []));
 const fold = (rows: Row[]) => rows.find((row) => row.kind === "fold");
 
+test("a mention reveals its exact message after the target session's history arrives", () => {
+  const live = source([]);
+  const store = createTranscriptStore(live);
+  store.load();
+  expect(store.revealMessage("first-answer")).toBe(false);
+  const target = part("first-tool", "first-answer", "tool", "bash");
+  live.emit([{ kind: "replace", messages: [
+    user("first-question"), assistant("first-answer", [target]),
+    assistant("final-answer", [part("final-text", "final-answer")]), user("last-question"),
+  ] }]);
+  expect(fold(store.rows())?.open).toBe(false);
+  expect(store.revealMessage("first-answer")).toBe(true);
+  const request = store.scrollRequest();
+  if (!request || !("index" in request)) throw new Error("no scroll to a message");
+  const row = store.rows()[request.index];
+  expect(row.kind === "tool" && row.partId).toBe("first-tool");
+  expect(store.revealMessage("last-question")).toBe(true);
+  expect(store.scrollRequest()).toEqual({ index: store.rows().findIndex((item) => item.kind === "user" && item.messageId === "last-question") });
+});
+
 test("a page read rebuilds the rows in its order and keeps selection and folds", () => {
   const u1 = user("u1");
   const a1 = assistant("a1", [part("a1:tool:0", "a1", "tool", "bash"), part("a1:text:1", "a1")]);

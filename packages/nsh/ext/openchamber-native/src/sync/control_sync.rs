@@ -19,6 +19,7 @@ impl Drop for CancelAttempt {
 
 #[derive(Default)]
 struct Dirty {
+    terminals: bool,
     ready: bool,
     settings: bool,
     sessions_without_directory: bool,
@@ -29,6 +30,7 @@ struct Dirty {
 impl Dirty {
     fn take(&mut self, event: ControlEvent) {
         match event.kind.as_str() {
+            "openchamber:terminal-sessions-changed" => self.terminals = true,
             "openchamber:event-stream-ready" => self.ready = true,
             "openchamber:settings-changed" => self.settings = true,
             "openchamber:session-created" | "openchamber:session-archived" => {
@@ -48,6 +50,9 @@ impl Dirty {
     }
 
     async fn refresh(self) {
+        if self.ready || self.terminals {
+            super::workspace::invalidate_terminals();
+        }
         let (sessions, git) = workspace::loaded_directories();
         let selected = with_store(|store| store.project.clone());
         let all_sessions = self.ready || self.sessions_without_directory;
@@ -90,6 +95,7 @@ pub(super) async fn follow(server: Server) {
                 match event.kind.as_str() {
                     "openchamber:event-stream-ready"
                     | "openchamber:settings-changed"
+                    | "openchamber:terminal-sessions-changed"
                     | "openchamber:session-created"
                     | "openchamber:session-archived"
                     | "openchamber:worktree-changed" => send.blocking_send(event).is_ok(),

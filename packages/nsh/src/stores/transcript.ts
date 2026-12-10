@@ -158,6 +158,25 @@ export function createTranscriptStore(source: TranscriptSource) {
     select: (text: string) => selection.set(text),
     scrollToRow: (index: number) => scrollRequest.set({ index }),
     scrollToEnd: () => scrollRequest.set({ end: true }),
+    revealMessage(id: string): boolean {
+      const at = index.get(id);
+      if (at === undefined) return false;
+      const message = messages[at];
+      const parts = new Set(message.parts.map((part) => part.id));
+      const locate = () => rows().findIndex((row) =>
+        row.kind === "user" ? row.messageId === id :
+        ("partId" in row && parts.has(row.partId)) || row.key === `f:${id}`);
+      let row = locate();
+      if (row < 0) {
+        const turn = turns.find((item) => item.assistant.some((assistant) => assistant.id === id));
+        if (!turn) return false;
+        this.openTurn(turn.id);
+        row = locate();
+      }
+      if (row < 0) return false;
+      scrollRequest.set({ index: row });
+      return true;
+    },
     isOpen: (key: string) => open().has(key),
     open: openSnapshot,
     follow: followChanges,

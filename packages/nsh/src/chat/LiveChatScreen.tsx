@@ -9,6 +9,9 @@ import { Composer } from "../ui/composer/Composer";
 import type { ComposerApi } from "../ui/composer/Composer";
 import { Transcript } from "./Transcript";
 import { createLiveDrafts } from "./live-drafts";
+import { followDirectoryActions } from "./contracts/directory-action";
+import { LiveChatContracts, liveChatContracts } from "./contracts/live";
+import { mentionNavigation } from "./contracts/navigation";
 
 export function LiveChatScreen() {
   const drafts = createLiveDrafts();
@@ -36,13 +39,17 @@ export function LiveChatScreen() {
     show(id, drafts.draft(id));
   });
   cleanup(() => transcript.dispose());
+  const openSession = mentionNavigation(sessions, transcript);
+  const contracts = liveChatContracts(openSession);
+  followDirectoryActions();
 
   const projectName = () => status().project.split(/[\\/]/).filter(Boolean).pop() ?? status().project;
   const now = Date.now();
 
   return (
+    <LiveChatContracts.Provider value={contracts}>
     <View class="flex-1 flex-row bg-background">
-      <Sidebar store={sessions} project={projectName()} now={now} />
+      <Sidebar store={{ ...sessions, select: openSession }} project={projectName()} now={now} />
       <View class="flex-1">
         <View class="h-12 flex-row items-center border-b border-border px-4">
           <Text class="text-[14px] font-medium text-foreground whitespace-nowrap">{transcript.session()?.title ?? ""}</Text>
@@ -96,5 +103,6 @@ export function LiveChatScreen() {
         </View>
       </View>
     </View>
+    </LiveChatContracts.Provider>
   );
 }

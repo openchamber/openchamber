@@ -8,7 +8,8 @@ import { getRuntimeUrlResolver } from './runtime-url';
 import { clearRuntimeUrlAuthToken, hasSameOriginTunnelSession, refreshRuntimeUrlAuthToken } from './runtime-auth';
 import { isTerminalShell } from './terminalShell';
 import { getClientPlatform } from './platform';
-import { directoryKeyOn, locationOf, machinePathOf, upstreamKeyOf, upstreamRootDirectory, type UpstreamKey } from './locations/location';
+import { locationOf, machinePathOf, upstreamKeyOf, upstreamRootDirectory, type UpstreamKey } from './locations/location';
+import { parseTerminalSessionList, terminalModeSchema, terminalSessionPurposeSchema } from './terminalSessionList';
 import { traitsOf } from './locations/traits';
 import { z } from 'zod';
 
@@ -48,7 +49,6 @@ const SOCKET_OPEN = 1;
 const IDLE_SOCKET_GRACE_MS = 15_000;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-const terminalModeSchema = z.enum(['interactive', 'command']);
 const terminalStatusSchema = z.enum(['running', 'exited', 'error']);
 const terminalRuntimeSchema = z.enum(['node', 'bun']);
 type TerminalSessionPurposeInput =
@@ -64,23 +64,11 @@ type TerminalSessionInput = {
   mode?: 'interactive' | 'command';
   purpose?: TerminalSessionPurposeInput;
 } | null | undefined;
-const terminalSessionPurposeSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('terminal') }),
-  z.object({ type: z.literal('project-action'), actionId: z.string(), executionId: z.string(), agentSessionId: z.string().optional() }),
-]);
 const terminalSessionSchema = z.object({
   sessionId: z.string(),
   cols: z.number(),
   rows: z.number(),
   status: terminalStatusSchema,
-  mode: terminalModeSchema.optional(),
-  purpose: terminalSessionPurposeSchema.optional(),
-});
-const terminalServerSessionSchema = z.object({
-  sessionId: z.string(),
-  cwd: z.string(),
-  status: z.enum(['running', 'exited']),
-  createdAt: z.number().nullable().optional().transform((value) => value ?? null),
   mode: terminalModeSchema.optional(),
   purpose: terminalSessionPurposeSchema.optional(),
 });
@@ -240,7 +228,6 @@ const createProjectionHistory = (value: string): ProjectionHistory => {
   return history;
 };
 
-const terminalSessionListSchema = z.object({ sessions: z.array(z.unknown()) });
 
 export const parseTerminalSessionPurpose = (value: TerminalSessionPurposeInput): TerminalSessionPurpose | undefined => {
   return terminalSessionPurposeSchema.safeParse(value).data;
@@ -625,16 +612,7 @@ export async function listTerminalSessions(cwd: string): Promise<TerminalServerS
   const response = await runtimeFetch(`/api/terminal/sessions?cwd=${encodeURIComponent(cwd)}`, { directory: cwd });
   if (!response.ok) throw await responseError(response, 'Failed to list terminal sessions');
   const payload: unknown = await response.json().catch(() => null);
-  const rawSessions = terminalSessionListSchema.safeParse(payload).data?.sessions;
-  if (!Array.isArray(rawSessions)) throw new Error('Failed to list terminal sessions');
-  const parsed: TerminalServerSession[] = [];
-  for (const entry of rawSessions) {
-    const session = terminalServerSessionSchema.safeParse(entry).data;
-    if (session) {
-      parsed.push({ ...session, cwd: directoryKeyOn(locationOf(cwd), session.cwd) });
-    }
-  }
-  return parsed;
+  return parseTerminalSessionList(payload, cwd);
 }
 export async function touchTerminalSessions(sessionIds: string[], directory?: string | null): Promise<void> {
   if (sessionIds.length === 0) return;

@@ -1,3 +1,4 @@
+import "./src/host/install";
 import { host, mount, platform, Storage, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Data, Native, Perf } from "openchamber-native";

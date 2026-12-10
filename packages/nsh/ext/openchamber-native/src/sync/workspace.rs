@@ -18,6 +18,7 @@ pub struct Projects {
 }
 
 #[derive(Clone, Debug, PartialEq, JsObject, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProjectRow {
     /// Stable project identifier.
     pub id: String,
@@ -25,6 +26,23 @@ pub struct ProjectRow {
     pub path: String,
     /// The label set in settings, when present.
     pub label: Option<String>,
+    /// Configured project glyph.
+    pub icon: Option<String>,
+    /// Configured glyph color.
+    pub color: Option<String>,
+    /// Background behind a custom icon.
+    pub icon_background: Option<String>,
+    /// Image metadata from the hub.
+    pub icon_image: Option<ProjectImage>,
+}
+
+#[derive(Clone, Debug, PartialEq, JsObject, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectImage {
+    /// Content type stored with the project.
+    pub mime: String,
+    /// Cache revision of the image.
+    pub updated_at: f64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, JsObject, serde::Deserialize)]
@@ -151,8 +169,43 @@ fn upsert<T: PartialEq>(entries: &mut Vec<T>, same_key: impl Fn(&T) -> bool, nex
 #[module]
 pub struct Workspace;
 
+pub(super) fn invalidate_terminals() {
+    global::<TerminalRevision>().update(|state| state.revision += 1);
+}
+
+#[derive(Clone, Default, PartialEq, JsObject)]
+pub struct TerminalRevision {
+    /// Advances on a control-stream ready or terminal lifecycle notification.
+    pub revision: u32,
+}
+
 #[module]
 impl Workspace {
+    /// Reads a registered project's current icon with the connected hub's credentials.
+    pub async fn project_image(id: String, theme: String, color: String) -> Result<String, String> {
+        let image = global::<Projects>().with_untracked(|projects| {
+            projects.items.iter().find(|project| project.id == id)?.icon_image.clone()
+        }).ok_or("no project image")?;
+        let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
+        let path = format!("/api/projects/{}/icon?v={}&theme={}&iconColor={}",
+            super::encode(&id), image.updated_at, super::encode(&theme), super::encode(&color));
+        off_thread(move || server.get_bytes(&path)
+            .map(|bytes| opencode_kit::client::data_url(&image.mime, &bytes))
+            .map_err(|error| error.to_string())).await?
+    }
+    /// Invalidation, never terminal output or a persisted activity estimate.
+    pub fn terminal_revision(_cx: &mut ModuleCx) -> Signal<TerminalRevision> { global() }
+
+    /// The terminal authority for this hub; parsed by the shared terminal list reader.
+    pub async fn terminal_sessions() -> Result<String, String> {
+        let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
+        off_thread(move || {
+            let mut query = Query::default();
+            query.push("cwd", "");
+            Client::from_hub(server).get_terminal_sessions(&query)
+                .map(|response| response.to_string()).map_err(|error| error.to_string())
+        }).await?
+    }
     /// Projects registered in the hub's OpenChamber settings.
     pub fn projects(_cx: &mut ModuleCx) -> Signal<Projects> {
         global()
