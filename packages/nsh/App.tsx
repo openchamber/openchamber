@@ -1,19 +1,21 @@
-import { host, mount, Storage, Text, View } from "nsh";
+import { host, mount, platform, Storage, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Data, Native, Perf } from "openchamber-native";
 
 import { ChatScreen } from "./src/chat/ChatScreen";
 import { direction, initializeLocale } from "./src/lib/i18n";
+import { MobileChat } from "./src/mobile/MobileChat";
 import { SELECTION_KEY } from "./src/perf/selection-probe";
 import { DataScreen } from "./src/session/session-screen";
 import { fixtureSource } from "./src/sources/transcript-source";
 
 const fixtures = host.params.fixtures ? String(host.params.fixtures) : undefined;
 const perf = Perf.flags();
+const phone = platform.os === "ios" || platform.os === "android" || host.params.layout === "phone";
 const replay = fixtures !== undefined || perf.marks || perf.scrollLog || perf.autoSendMs != null;
 const onSelection = host.params.selectionProbe ? (text: string) => void Storage.setItem(SELECTION_KEY, text) : undefined;
 
-if (!replay) Data.connect();
+if (!phone && !replay) Data.connect();
 void initializeLocale();
 
 function Shell() {
@@ -30,7 +32,9 @@ function Shell() {
 
 mount(() => (
   <Window id="main" title="OpenChamber">
-    {() => replay ? (
+    {() => phone ? (
+      <MobileChat source={fixtureSource({ dir: fixtures })} />
+    ) : replay ? (
       <View style={{ direction: direction() }} class="flex-1">
         <ChatScreen source={fixtureSource({ dir: fixtures })} onSelection={onSelection} />
       </View>

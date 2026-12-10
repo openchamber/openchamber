@@ -1,0 +1,79 @@
+{
+  "device": "104C5D67-3C98-4515-B8DB-8A9644013FD1",
+  "bundleId": "dev.openchamber.nsh",
+  "startedAt": "2026-12-10T01:19:34.205Z",
+  "phases": {
+    "start": [
+      {
+        "pid": 70003,
+        "mountedMs": 4009,
+        "layoutMs": 4052,
+        "footprintMb": 66,
+        "rssMb": 255.3
+      },
+      {
+        "pid": 70277,
+        "mountedMs": 1158,
+        "layoutMs": 1186,
+        "footprintMb": 73,
+        "rssMb": 202.5
+      },
+      {
+        "pid": 70757,
+        "mountedMs": 965,
+        "layoutMs": 998,
+        "footprintMb": 73,
+        "rssMb": 213.8
+      }
+    ],
+    "idle": {
+      "cpu": {
+        "mean": 0.2,
+        "median": 0,
+        "max": 1,
+        "samples": [
+          0,
+          1,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "footprintMb": 73,
+      "rssMb": 155.6
+    },
+    "stream": {
+      "commandToIdleCpuPercent": 3.1,
+      "footprintMb": 101,
+      "streamMs": 24991
+    }
+  },
+  "marks": [
+    "mounted rows=800",
+    "keyboard 0",
+    "idle",
+    "layout",
+    "scroll 0 78237",
+    "command send",
+    "busy",
+    "scroll 112 78317",
+    "idle",
+    "command model",
+    "command close",
+    "drawer closed 363ms",
+    "command drawer",
+    "drawer open 382ms",
+    "command close",
+    "drawer closed 350ms",
+    "command model",
+    "command close",
+    "drawer closed 389ms",
+    "command focus",
+    "command blur"
+  ]
+}

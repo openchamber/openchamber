@@ -2,7 +2,7 @@
 //! [`TranscriptSource`]; the recorded fixtures are one, the live data layer
 //! (OpenCode through the OpenChamber server) is the next.
 
-use std::{fs, path::PathBuf, rc::Rc, time::Duration};
+use std::{borrow::Cow, fs, path::PathBuf, rc::Rc, time::Duration};
 
 use nsh_core::prelude::*;
 use serde_json::Value;
@@ -54,7 +54,7 @@ pub trait TranscriptSource {
 /// The recorded fixtures (`tools/record-transcript`): `session.json` is the
 /// history, `stream.jsonl` a recorded turn replayed at its recorded pace.
 pub struct FixtureSource {
-    dir: PathBuf,
+    dir: Option<PathBuf>,
     /// Replay speed: 1 is as recorded.
     pub speed: f64,
     /// When set, each text delta longer than this many characters is cut
@@ -65,17 +65,22 @@ pub struct FixtureSource {
 }
 
 impl FixtureSource {
-    pub fn new(dir: impl Into<PathBuf>) -> Self {
+    pub fn new(dir: Option<PathBuf>) -> Self {
         let split = std::env::var("OPENCHAMBER_NSH_DELTA_CHARS").ok().and_then(|value| value.parse().ok()).filter(|&n| n > 0);
-        FixtureSource { dir: dir.into(), speed: 1.0, split }
+        FixtureSource { dir, speed: 1.0, split }
+    }
+
+    fn read(&self, name: &str, bundled: &'static str) -> Result<Cow<'static, str>, String> {
+        let Some(dir) = &self.dir else { return Ok(Cow::Borrowed(bundled)) };
+        let path = dir.join(name);
+        fs::read_to_string(&path).map(Cow::Owned).map_err(|error| format!("{}: {error}", path.display()))
     }
 
     fn stream(&self) -> Result<Vec<(f64, Event)>, String> {
-        let path = self.dir.join("stream.jsonl");
-        let text = fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let text = self.read("stream.jsonl", include_str!("../../../../tests/fixtures/transcript-small/stream.jsonl"))?;
         let mut events = Vec::new();
         for line in text.lines().filter(|line| !line.trim().is_empty()) {
-            let entry: Value = serde_json::from_str(line).map_err(|error| format!("{}: {error}", path.display()))?;
+            let entry: Value = serde_json::from_str(line).map_err(|error| format!("stream.jsonl: {error}"))?;
             let t = entry.get("t").and_then(Value::as_f64).unwrap_or(0.0);
             if let Some(event) = entry.get("event").and_then(event_from_json) {
                 events.push((t, event));
@@ -127,9 +132,8 @@ pub fn snapshot_from_json(value: &Value) -> Result<Snapshot, String> {
 
 impl TranscriptSource for FixtureSource {
     fn load(&self) -> Result<Snapshot, String> {
-        let path = self.dir.join("session.json");
-        let text = fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let value: Value = serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
+        let text = self.read("session.json", include_str!("../../../../tests/fixtures/transcript-small/session.json"))?;
+        let value: Value = serde_json::from_str(&text).map_err(|error| format!("session.json: {error}"))?;
         snapshot_from_json(&value)
     }
 

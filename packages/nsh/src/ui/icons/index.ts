@@ -70,6 +70,7 @@ import icon_notification_3 from "./notification-3.svg";
 import icon_palette from "./palette.svg";
 import icon_panel_card from "./panel-card.svg";
 import icon_panel_left from "./panel-left.svg";
+import icon_pencil_ruler_2 from "./pencil-ruler-2.svg";
 import icon_pie_chart from "./pie-chart.svg";
 import icon_play from "./play.svg";
 import icon_plug from "./plug.svg";
@@ -169,6 +170,7 @@ export const icons = {
   "palette": icon_palette,
   "panel-card": icon_panel_card,
   "panel-left": icon_panel_left,
+  "pencil-ruler-2": icon_pencil_ruler_2,
   "pie-chart": icon_pie_chart,
   "play": icon_play,
   "plug": icon_plug,

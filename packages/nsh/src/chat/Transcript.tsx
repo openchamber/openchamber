@@ -16,7 +16,7 @@ const asFooter = (row: Row) => (row.kind === "footer" ? row : null);
 
 const TAIL_RESERVE = 208;
 
-export function Transcript(props: { store: TranscriptStore }) {
+export function Transcript(props: { store: TranscriptStore; topInset?: number; tailReserve?: number; gutter?: string }) {
   const store = props.store;
   let list: ListRef | undefined;
   effect(() => {
@@ -62,11 +62,11 @@ export function Transcript(props: { store: TranscriptStore }) {
       scrollEventThrottle={flags.scrollLog ? 100 : undefined}
       testID="transcript"
       class="flex-1"
-      contentStyle={{ paddingTop: 48, paddingBottom: TAIL_RESERVE }}
+      contentStyle={{ paddingTop: props.topInset ?? 48, paddingBottom: props.tailReserve ?? TAIL_RESERVE }}
     >
       {(row: () => Row) => (
         <View class="w-full items-center bg-background">
-          <View class="w-full max-w-[768px] px-6">
+          <View class={`w-full max-w-[768px] ${props.gutter ?? "px-6"}`}>
             <If when={asUser(row())}>{(r) => <UserRow row={r} />}</If>
             <If when={asFold(row())}>{(r) => <FoldRow row={r} onToggle={() => store.toggle(r())} />}</If>
             <If when={asGroup(row())}>{(r) => <GroupRow row={r} onToggle={() => store.toggle(r())} />}</If>

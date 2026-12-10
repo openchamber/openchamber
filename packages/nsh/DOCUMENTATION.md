@@ -14,6 +14,7 @@ It is not a Bun workspace and has no `package.json`, on purpose: `nsh` bundles, 
 | `src/ui/icons/` | Remix icons as SVG files, written by `tools/icons.mjs` from packages/ui's sprite for the names in `names.json` |
 | `src/screens/` | Whole screens on static fixture content (`fixture.ts`): the chat with the sidebar, the draft screen, Settings |
 | `src/session/` | The session screen: a project's sessions and the open session's transcript, from `Data` |
+| `src/mobile/` | The phone replay screen and its LAN pairing check; see [phone gate evidence](units/mobile/README.md) |
 | `src/lib/` | Ported logic. `src/lib/i18n` is the language runtime and `t()`, `src/lib/i18n/intl` the number and date formatting (*Translations and formatting*) |
 | `locales/`, `src/lib/i18n/catalogs/` | The app's translations, English bundled and the other languages fetched on demand, generated from packages/ui and not committed (*Translations and formatting*) |
 | `ext/openchamber-native` | Our Rust crate (`#[native_module("openchamber-native")]`); `src/sync` runs opencode-kit against an OpenChamber server ([DATA.md](DATA.md)) |
@@ -278,7 +279,7 @@ document attribute for Chromium's compositor and has no native counterpart.
 |---|---|
 | Date picker, time pill, number input | Use platform locale and clock preferences. The numeric field commits or restores the draft on blur; its phone variant keeps the touch controls. |
 | Dialog, HelpDialog, OpenCodeStatusDialog, OpenCodeHeapSnapshot | The same dialog hosts the shortcuts list, the diagnostics report and the heap snapshot controls. The host supplies diagnostics, copy and snapshot actions. |
-| DropdownMenu and DropdownTrigger | The native menu owns the popup; the app adds disabled-reason groups and Ctrl+N/P navigation within the focused menu level. The focused controlled submenu takes its entry keys before the native binding so it can move focus into an already-open popup. |
+| DropdownMenu and DropdownTrigger | The native menu owns the popup; the app adds disabled-reason groups and Ctrl+N/P navigation within the focused menu level. The focused controlled submenu takes its entry keys before the native binding and moves focus once the first enabled child has mounted. |
 | Input, DiffCount and MatchHighlight | The text field uses native editing. Colored counts and matched ranges use styled text runs. |
 | ErrorBoundary | Retrying recreates the failed subtree. The native stack can be copied; there is no React component stack. |
 | FileContentSearchPalette | The host supplies search and open callbacks. An old result remains visible during a new search in the same directory. Changing directory invalidates the old selection. |

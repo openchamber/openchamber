@@ -1,0 +1,7 @@
+Starting: Intent { cmp=dev.openchamber.nsh/com.longbridge.nsh.AppActivity }
+Status: ok
+LaunchState: COLD
+Activity: dev.openchamber.nsh/com.longbridge.nsh.AppActivity
+TotalTime: 2004
+WaitTime: 2016
+Complete

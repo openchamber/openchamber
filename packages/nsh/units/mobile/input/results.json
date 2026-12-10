@@ -1,0 +1,92 @@
+{
+  "device": "104C5D67-3C98-4515-B8DB-8A9644013FD1",
+  "bundleId": "dev.openchamber.nsh",
+  "startedAt": "2026-12-10T01:21:22.354Z",
+  "phases": {
+    "scroll": {
+      "cpu": {
+        "mean": 0.3,
+        "median": 0,
+        "max": 1.5,
+        "samples": [
+          0,
+          0.9,
+          0,
+          0,
+          0,
+          1.5,
+          0,
+          0,
+          0.6
+        ]
+      },
+      "positions": [
+        "78177",
+        "78134",
+        "78090",
+        "78046",
+        "78003",
+        "77959",
+        "77915",
+        "77949",
+        "77993",
+        "78036",
+        "78080",
+        "78124",
+        "78167",
+        "78211",
+        "78239",
+        "78238"
+      ],
+      "footprintMb": 72
+    },
+    "drawer": {
+      "edgeSwipeOpened": true,
+      "mark": "drawer open 364ms",
+      "edgeSwipeClosed": true
+    },
+    "keyboard": {
+      "shownAfterMs": 3281,
+      "height": 328,
+      "hiddenAfterMs": 484
+    }
+  },
+  "marks": [
+    "mounted rows=800",
+    "keyboard 0",
+    "idle",
+    "layout",
+    "scroll 0 76249",
+    "scroll 2016 78177",
+    "scroll 2059 78134",
+    "scroll 2103 78090",
+    "scroll 2147 78046",
+    "scroll 2190 78003",
+    "scroll 2234 77959",
+    "scroll 2278 77915",
+    "scroll 2312 77949",
+    "scroll 2356 77993",
+    "scroll 2399 78036",
+    "scroll 2443 78080",
+    "scroll 2487 78124",
+    "scroll 2530 78167",
+    "scroll 2574 78211",
+    "scroll 2602 78239",
+    "scroll 2603 78238",
+    "scroll 2619 78222",
+    "command end",
+    "drawer open 364ms",
+    "drawer closed 357ms",
+    "command drawer",
+    "drawer open 350ms",
+    "command close",
+    "drawer closed 349ms",
+    "command focus",
+    "keyboard 328",
+    "scroll 2943 78544",
+    "keyboard 0",
+    "scroll 3266 78221",
+    "command blur",
+    "keyboard 0"
+  ]
+}

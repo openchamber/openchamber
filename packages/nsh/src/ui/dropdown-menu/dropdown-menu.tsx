@@ -1,4 +1,4 @@
-import { cleanup, context, effect, keymap, signal, Text, View } from "nsh";
+import { cleanup, context, effect, keymap, signal, Text, untracked, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { Menu, MenuItem, MenuSeparator, Submenu } from "nsh/base";
 import type { Align, OpenChangeReason, Placement } from "nsh/base";
@@ -30,6 +30,7 @@ async function inScreenOrder(entries: readonly Entry[]) {
 function createRegistry() {
   const entries: Entry[] = [];
   const focused = signal<Entry | null>(null);
+  const mounted = signal(0);
   let levels = 0;
   let queue: Promise<void> = Promise.resolve();
   return {
@@ -49,10 +50,18 @@ function createRegistry() {
         nextNavigableItem(ordered, focused(), key, 0)?.node?.focus();
       });
     },
-    async focusFirst(level: number) {
+    mountEntry(entry: Entry, node: ViewRef) {
+      entry.node = node;
+      mounted.set(untracked(mounted) + 1);
+    },
+    focusFirst(level: number) {
+      mounted();
       const available = entries.filter((entry) => entry.level === level && entry.node && !entry.disabled());
-      const ordered = await inScreenOrder(available);
-      (ordered[0] ?? available[0])?.node?.focus();
+      if (available.length === 0) return false;
+      void inScreenOrder(available).then((ordered) => {
+        (ordered[0] ?? available[0])?.node?.focus();
+      });
+      return true;
     },
   };
 }
@@ -70,7 +79,7 @@ function useEntry(disabled: () => boolean) {
   return {
     hasFocus: () => registry?.focused() === entry,
     ref: (node: ViewRef) => {
-      entry.node = node;
+      registry?.mountEntry(entry, node);
     },
     rowRef: (node: ViewRef) => {
       entry.row = node;
@@ -300,19 +309,14 @@ export function DropdownMenuSub(props: DropdownMenuSubProps) {
   effect(() => {
     if (props.open === undefined || disabled() || !tracked.hasFocus()) return;
     const enter = () => {
-      if (props.open) {
-        void registry?.focusFirst(level);
-        return;
-      }
       enterRequested.set(true);
-      props.onOpenChange?.(true);
+      if (!props.open) props.onOpenChange?.(true);
     };
     return keymap.bind({ right: enter, enter, space: enter }, { forFocus: true, overFocused: true });
   });
   effect(() => {
     if (!enterRequested() || !props.open) return;
-    enterRequested.set(false);
-    if (tracked.hasFocus()) void registry?.focusFirst(level);
+    if (!tracked.hasFocus() || registry?.focusFirst(level)) enterRequested.set(false);
   });
   return (
     <View ref={tracked.rowRef}>

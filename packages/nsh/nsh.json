@@ -18,8 +18,24 @@
     }
   },
   "capabilities": {
+    "network": {
+      "http": [
+        { "host": "*", "schemes": ["http", "https"], "methods": ["GET"], "paths": ["/health", "/auth/session", "/api/session"] },
+        { "host": "*", "schemes": ["http", "https"], "methods": ["POST"], "paths": ["/api/client-auth/pairing/redeem"] }
+      ]
+    },
     "picker": true,
     "windows": true
+  },
+  "schemes": ["openchamber"],
+  "ios": {
+    "infoPlist": {
+      "NSAppTransportSecurity": {
+        "NSAllowsLocalNetworking": true
+      },
+      "NSLocalNetworkUsageDescription": "OpenChamber connects to OpenChamber servers on your local network.",
+      "NSCameraUsageDescription": "OpenChamber uses the camera to scan pairing QR codes and take photos to attach to chats."
+    }
   },
   "tailwind": {
     "radius": { "sm": 4, "md": 7, "lg": 9, "xl": 12, "2xl": 16 }
