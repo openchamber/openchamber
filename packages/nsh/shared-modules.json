@@ -2523,6 +2523,12 @@
       ],
       "cases": 1
     },
+    "lib/locations/matchSidebarHubProject.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/locations/matchSidebarHubProject.cases.js"
+      ],
+      "cases": 2
+    },
     "lib/markdownText.ts": {
       "tests": [
         "lib/markdownText.test.ts"
@@ -2924,6 +2930,12 @@
         "lib/projectActions.test.ts"
       ],
       "cases": 3
+    },
+    "lib/projectGlyphs.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/projectGlyphs.cases.js"
+      ],
+      "cases": 2
     },
     "lib/projectId.ts": {
       "tests": [

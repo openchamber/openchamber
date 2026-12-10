@@ -1,3 +1,4 @@
+import { matchSidebarHubProject } from '@/lib/locations/matchSidebarHubProject';
 import type { NodeMark } from '@/lib/locations/nodes-store';
 import { normalizePath } from '@/lib/pathNormalization';
 import { createProjectIdFromPath } from '@/lib/projectId';
@@ -12,13 +13,7 @@ type MachineProjectEntry = {
   label: string;
 };
 
-export const matchSidebarHubProject = (project: NodeMark['projects'][number], hubRoots: ReadonlySet<string>): string | null => {
-  for (const directory of [project.hubProjectDirectory, ...project.hubProjectDirectories]) {
-    const root = normalizePath(directory);
-    if (root && hubRoots.has(root)) return root;
-  }
-  return null;
-};
+export { matchSidebarHubProject };
 
 const sortedNodes = (nodes: ReadonlyMap<string, NodeMark>): NodeMark[] => (
   Array.from(nodes.values()).sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id))
