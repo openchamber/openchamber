@@ -24,9 +24,19 @@ questionsRows.forEach((row, index) => {
   });
 });
 
+const valuesJsonDrops = [undefined, () => [], Symbol("questions")];
+
 questionListRows.forEach((row, index) => {
-  test(`question list ${index} matches React for ${"value" in row ? JSON.stringify(row.value) : "a missing value"}`, () => {
-    expect(JSON.stringify(parseQuestionList(row.value))).toBe(JSON.stringify(row.result));
+  if ("value" in row) {
+    test(`question list ${index} matches React for ${JSON.stringify(row.value)}`, () => {
+      expect(JSON.stringify(parseQuestionList(row.value))).toBe(JSON.stringify(row.result));
+    });
+    return;
+  }
+  test(`question list ${index} matches React for a value JSON cannot carry`, () => {
+    for (const value of valuesJsonDrops) {
+      expect(JSON.stringify(Reflect.apply(parseQuestionList, undefined, [value]))).toBe(JSON.stringify(row.result));
+    }
   });
 });
 
@@ -52,6 +62,9 @@ test("an asked question keeps a given header key, undefined when malformed, and 
   });
   expect(questions.map((question) => Object.prototype.hasOwnProperty.call(question, "header"))).toEqual([false, true, true]);
   expect(questions.map((question) => question.header)).toEqual([undefined, undefined, ""]);
+  const [explicit] = Reflect.apply(askedQuestions, undefined, [{ questions: [{ question: "c", header: undefined }] }]);
+  expect(Object.prototype.hasOwnProperty.call(explicit, "header")).toBe(true);
+  expect(explicit.header).toBe(undefined);
 });
 
 test("recorded answers with holes fall back to the reply text", () => {
@@ -67,6 +80,7 @@ test("one question object follows Zod's plain record rules", () => {
   const inherited = { __proto__: {}, question: "Q" };
   expect(JSON.stringify(parseQuestionList(inherited))).toBe(JSON.stringify({ success: true, data: [{ question: "Q" }] }));
   expect(JSON.stringify(askedQuestions({ questions: inherited }))).toBe(JSON.stringify([{ question: "Q", options: [] }]));
+  expect(Reflect.apply(parseQuestionList, undefined, [{ question: "Q", constructor: Date }]).success).toBe(false);
   expect(parseQuestionList({ question: "Q", [Symbol("key")]: 1 }).success).toBe(false);
   const hidden = { question: "Q" };
   Object.defineProperty(hidden, Symbol("key"), { value: 1, enumerable: false });
