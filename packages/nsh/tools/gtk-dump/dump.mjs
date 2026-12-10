@@ -4,8 +4,19 @@ import path from "node:path";
 const args = (() => {
   const out = { scheme: "both", width: 1280, height: 800 };
   const argv = process.argv.slice(2);
+  const flags = new Set(["text-lines"]);
+  out["text-lines"] = true;
   for (let index = 0; index < argv.length; index += 1) {
     const name = argv[index].replace(/^--/, "");
+    if (name === "no-text-lines") {
+      out["text-lines"] = false;
+      continue;
+    }
+    if (flags.has(name)) {
+      out[name] = !/^(0|false|no)$/.test(argv[index + 1] ?? "") || argv[index + 1] === undefined;
+      if (argv[index + 1] !== undefined && !argv[index + 1].startsWith("--")) index += 1;
+      continue;
+    }
     out[name] = argv[index + 1];
     index += 1;
   }
@@ -35,6 +46,7 @@ async function session(scheme) {
   const pending = new Map();
   const ready = Promise.withResolvers();
   let socket;
+  let closed = false;
   let sequence = 0;
   const send = (message) => socket.send(JSON.stringify(message));
   const step = async (name, params = {}) => {
@@ -76,6 +88,7 @@ async function session(scheme) {
         }
       },
       close() {
+        closed = true;
         for (const waiting of pending.values()) waiting.reject(new Error("GTK host disconnected"));
       },
     },
@@ -89,7 +102,7 @@ async function session(scheme) {
     stderr: "inherit",
   });
   const close = async () => {
-    await step("quit").catch(() => {});
+    if (!closed) await Promise.race([step("quit").catch(() => {}), Bun.sleep(3000)]);
     server.stop(true);
     host.kill();
     await host.exited;
