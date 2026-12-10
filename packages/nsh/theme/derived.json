@@ -218,6 +218,7 @@
         "var(--interactive-hover)",
         "var(--surface-elevated)"
       ]
-    }
+    },
+    "match-mark": "color-mix(in oklab, var(--primary) 25%, transparent)"
   }
 }

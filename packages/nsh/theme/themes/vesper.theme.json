@@ -245,7 +245,8 @@
       "select-trigger": "#f1f1f1ff",
       "composer-placeholder": "#5c5c5c99",
       "field-bg": "#e7e7e7ff",
-      "field-bg-hover": "#dededeff"
+      "field-bg-hover": "#dededeff",
+      "match-mark": "#8b5c3440"
     },
     "dark": {
       "accent": "#151515ff",
@@ -492,7 +493,8 @@
       "select-trigger": "#191919ff",
       "composer-placeholder": "#85858599",
       "field-bg": "#141414ff",
-      "field-bg-hover": "#272727ff"
+      "field-bg-hover": "#272727ff",
+      "match-mark": "#ffc79740"
     }
   }
 }
