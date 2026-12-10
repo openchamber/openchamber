@@ -16,14 +16,27 @@ export function parseQuestionOutput(output: string): QuestionAnswer[] | null {
   return pairs.length > 0 ? pairs : null;
 }
 
-function isStringList(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === "string");
+function stringList(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const list: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") return null;
+    list.push(item);
+  }
+  return list;
 }
 
 function recordedAnswers(metadata: unknown): string[][] | null {
   if (typeof metadata !== "object" || metadata === null || Array.isArray(metadata)) return null;
   const answers = "answers" in metadata ? metadata.answers : undefined;
-  return Array.isArray(answers) && answers.every(isStringList) ? answers : null;
+  if (!Array.isArray(answers)) return null;
+  const recorded: string[][] = [];
+  for (const answer of answers) {
+    const list = stringList(answer);
+    if (!list) return null;
+    recorded.push(list);
+  }
+  return recorded;
 }
 
 function answerText(answer: readonly string[], unansweredLabel: string): string {

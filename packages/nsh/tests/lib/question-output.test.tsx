@@ -54,7 +54,41 @@ parsedRows.forEach((row, index) => {
   });
 });
 
-test("an asked question keeps no header key when the header is missing or malformed", () => {
-  const questions = askedQuestions({ questions: [{ question: "a" }, { question: "b", header: 1 }, { question: "c", header: "" }] });
-  expect(questions.map((question) => "header" in question)).toEqual([false, false, true]);
+test("an asked question keeps a given header key, undefined when malformed, and omits a missing one", () => {
+  const questions = askedQuestions({
+    questions: [
+      { question: "a" },
+      { question: "b", header: 1 },
+      { question: "c", header: undefined },
+      { question: "d", header: "" },
+    ],
+  });
+  expect(questions.map((question) => Object.prototype.hasOwnProperty.call(question, "header"))).toEqual([false, true, true, true]);
+  expect(questions.map((question) => question.header)).toEqual([undefined, undefined, undefined, ""]);
+});
+
+test("recorded answers with holes fall back to the reply text", () => {
+  const output = "User has answered your questions: \"Q\"=\"Yes\". You can now continue with the user's answers in mind.";
+  const input = { questions: [{ question: "Q" }] };
+  for (const answers of [new Array(1), [new Array(1)]]) {
+    expect(json(questionAnswersForCall({ answers }, input, output, "Unanswered"))).toBe(json([{ question: "Q", answer: "Yes" }]));
+  }
+});
+
+test("one question object follows Zod's plain record rules", () => {
+  const inherited: { question: string } = Object.assign(Object.create({}), { question: "Q" });
+  expect(json(parseQuestionList(inherited))).toBe(json({ success: true, data: [{ question: "Q" }] }));
+  expect(json(askedQuestions({ questions: inherited }))).toBe(json([{ question: "Q", options: [] }]));
+  expect(parseQuestionList({ question: "Q", constructor: Date }).success).toBe(false);
+  expect(parseQuestionList({ question: "Q", [Symbol("key")]: 1 }).success).toBe(false);
+  const hidden = { question: "Q" };
+  Object.defineProperty(hidden, Symbol("key"), { value: 1, enumerable: false });
+  expect(parseQuestionList(hidden).success).toBe(true);
+});
+
+test("questions sent as JSON text with a non-finite number are rejected, a direct list is not", () => {
+  expect(json(askedQuestions({ questions: "[{\"question\":\"Q\",\"extra\":1e400}]" }))).toBe("[]");
+  expect(parseQuestionList("1e400").success).toBe(false);
+  expect(json(askedQuestions({ questions: [{ question: "Q", extra: Number.POSITIVE_INFINITY }] })))
+    .toBe(json([{ question: "Q", options: [] }]));
 });

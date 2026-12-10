@@ -2,7 +2,7 @@ export type AskedOption = { label: string };
 
 export type AskedQuestion = {
   question: string;
-  header?: string;
+  header?: string | undefined;
   options: AskedOption[];
 };
 
@@ -16,32 +16,63 @@ function isObject(value: unknown): value is JsonObject {
 
 function isPlainObject(value: unknown): value is JsonObject {
   if (!isObject(value)) return false;
-  const prototype: unknown = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
+  const constructor: unknown = value.constructor;
+  if (typeof constructor !== "function") return true;
+  const prototype: unknown = constructor.prototype;
+  return isObject(prototype) && Object.prototype.hasOwnProperty.call(prototype, "isPrototypeOf");
+}
+
+function recordCopy(value: JsonObject): JsonObject | null {
+  const copy: JsonObject = {};
+  for (const key of Reflect.ownKeys(value)) {
+    if (key === "__proto__" || !Object.prototype.propertyIsEnumerable.call(value, key)) continue;
+    if (typeof key !== "string") return null;
+    copy[key] = value[key];
+  }
+  return copy;
+}
+
+const notJson = Symbol("not JSON");
+
+function jsonValue(value: unknown): unknown {
+  if (typeof value === "string" || typeof value === "boolean" || value === null) return value;
+  if (typeof value === "number") return Number.isFinite(value) ? value : notJson;
+  if (Array.isArray(value)) {
+    const items: unknown[] = [];
+    for (const item of value) {
+      const parsed = jsonValue(item);
+      if (parsed === notJson) return notJson;
+      items.push(parsed);
+    }
+    return items;
+  }
+  if (!isPlainObject(value)) return notJson;
+  const record = recordCopy(value);
+  if (!record) return notJson;
+  for (const key of Object.keys(record)) {
+    const parsed = jsonValue(record[key]);
+    if (parsed === notJson) return notJson;
+    record[key] = parsed;
+  }
+  return record;
 }
 
 function decodeJsonText(value: unknown): unknown {
   if (typeof value !== "string") return value;
   try {
-    return JSON.parse(value);
+    const parsed = jsonValue(JSON.parse(value));
+    return parsed === notJson ? value : parsed;
   } catch {
     return value;
   }
 }
 
-function recordCopy(value: JsonObject): JsonObject {
-  const copy: JsonObject = {};
-  for (const key of Object.keys(value)) {
-    if (key !== "__proto__") copy[key] = value[key];
-  }
-  return copy;
-}
-
 export function parseQuestionList(value: unknown): QuestionListResult {
   const decoded = decodeJsonText(value);
   if (Array.isArray(decoded)) return { success: true, data: [...decoded] };
-  if (isPlainObject(decoded)) return { success: true, data: [recordCopy(decoded)] };
-  return { success: false };
+  if (!isPlainObject(decoded)) return { success: false };
+  const record = recordCopy(decoded);
+  return record ? { success: true, data: [record] } : { success: false };
 }
 
 function askedOptions(value: unknown): AskedOption[] {
@@ -55,9 +86,8 @@ function askedQuestion(item: unknown): AskedQuestion | null {
   if (!isObject(item)) return null;
   const question = typeof item.question === "string" ? item.question : "";
   const options = askedOptions(item.options);
-  return typeof item.header === "string"
-    ? { question, header: item.header, options }
-    : { question, options };
+  if (!("header" in item)) return { question, options };
+  return { question, header: typeof item.header === "string" ? item.header : undefined, options };
 }
 
 export function askedQuestions(input: unknown): AskedQuestion[] {
