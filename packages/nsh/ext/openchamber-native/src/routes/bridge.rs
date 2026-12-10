@@ -33,6 +33,11 @@ pub struct Routes;
 
 #[module]
 impl Routes {
+    /// The base of the connection that would receive a bridged request.
+    pub fn connected_base() -> Option<String> {
+        crate::sync::hub().map(|server| server.base)
+    }
+
     /// Sends one request to the connected OpenChamber server. `path` is the
     /// route with its query (`/api/config?directory=…`), never a URL; the
     /// connection's credential goes with it, and of `headers` only the
@@ -41,10 +46,13 @@ impl Routes {
     /// status is an answer; it rejects before `Data.connect`, for a method
     /// other than GET, HEAD, POST, PUT, PATCH and DELETE, for a path that is
     /// not one, and when the transport fails.
-    pub async fn request(method: String, path: String, headers: Vec<RouteHeader>, body: Option<Vec<u8>>) -> Result<RouteAnswer, String> {
+    pub async fn request(method: String, path: String, headers: Vec<RouteHeader>, body: Option<Vec<u8>>, expected_base: Option<String>) -> Result<RouteAnswer, String> {
         let method = route_method(&method)?;
         let path = route_path(&path)?.to_owned();
         let server = crate::sync::hub().ok_or("not connected")?;
+        if expected_base.as_deref().is_some_and(|base| base != server.base) {
+            return Err("The native connection changed before the request was sent".into());
+        }
         let headers = forwarded_headers(headers);
         crate::sync::off_thread(move || forward(&server, method, &path, &headers, body.as_deref())).await?
     }

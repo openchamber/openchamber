@@ -144,6 +144,35 @@ describe("packages/ui hooks behind the i18n, sync, projects and runtime API gate
     expect(directories).toEqual(["/work/app"]);
   });
 
+  test("a switch cannot send either form of a request to the old native connection", async () => {
+    const requests: string[] = [];
+    const app = await openApp({ "openchamber-native": {
+      "Routes.connectedBase": () => "https://old.example/",
+      "Routes.request": (method: string, path: string) => {
+        requests.push(`${method} ${path}`);
+        return { status: 200, headers: [], body: [] };
+      },
+    } });
+    await app.press("id:probe-route");
+    await app.waitUntil(() => Boolean(text(app, "route-probe")));
+    expect(text(app, "route-probe")).toBe("rejected,rejected");
+    expect(requests).toEqual(["GET /api/route-probe"]);
+  });
+
+  test("an abort while preparing the body does not send it to the server", async () => {
+    const requests: string[] = [];
+    const app = await openApp({ "openchamber-native": {
+      "Routes.request": (_method: string, path: string) => {
+        requests.push(path);
+        return { status: 200, headers: [], body: [] };
+      },
+    } });
+    await app.press("id:probe-abort");
+    await app.waitUntil(() => Boolean(text(app, "route-probe")));
+    expect(text(app, "route-probe")).toBe("AbortError");
+    expect(requests).toEqual([]);
+  });
+
   test("switching to a runtime with its own saved theme adopts that runtime's preferences", async () => {
     const app = await openApp();
     expect(text(app, "theme")).toBe("system:openchamber-light");

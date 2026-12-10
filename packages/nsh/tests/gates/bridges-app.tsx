@@ -89,6 +89,24 @@ globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => 
 
 const loads = signal<string[]>([]);
 const reads = signal("");
+const routeProbe = signal("");
+
+async function probeRoute() {
+  switchRuntimeEndpoint({ apiBaseUrl: "https://old.example" });
+  await nativeFetch("/api/route-probe");
+  switchRuntimeEndpoint({ apiBaseUrl: "https://new.example" });
+  const input = new URL("/api/route-probe", location.origin);
+  const attempts = [nativeFetch("/api/route-probe"), nativeFetch(input)];
+  const result = await Promise.allSettled(attempts);
+  routeProbe.set(result.map(({ status }) => status).join(","));
+}
+
+async function probeAbort() {
+  const controller = new AbortController();
+  const sent = nativeFetch("/api/abort-probe", { method: "POST", body: "payload", signal: controller.signal });
+  controller.abort();
+  await sent.then(() => routeProbe.set("sent"), (error: Error) => routeProbe.set(error.name));
+}
 
 bridgeI18n();
 bridgeRuntimeAPIs();
@@ -181,6 +199,9 @@ mount(() => (
     <Button id="load-s1" onPress={() => void runtime.messageLoader.loadComplete({ directory: DIRECTORY, sessionID: "s1" }).then(() => reads.set("complete"), (error: Error) => reads.set(`failed: ${error.message}`))} />
     <Text testID="message-read">{() => reads()}</Text>
     <Text testID="location-origin">{() => location.origin}</Text>
+    <Text testID="route-probe">{routeProbe()}</Text>
+    <Button id="probe-route" onPress={() => void probeRoute().catch((error: Error) => routeProbe.set(error.message))} />
+    <Button id="probe-abort" onPress={() => void probeAbort()} />
     <Button id="switch-runtime" onPress={() => {
       writeThemePreferencesForRuntime("http://runtime-b.example", { themeMode: "dark", lightThemeId: "openchamber-light", darkThemeId: "openchamber-dark" });
       switchRuntimeEndpoint({ apiBaseUrl: "http://runtime-b.example", runtimeKey: "http://runtime-b.example" });
