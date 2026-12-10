@@ -1,3 +1,147 @@
 {
-  "allowances": []
+  "allowances": [
+    {
+      "from": "src/state/settings-bridge.ts",
+      "hot": "sync/eviction.ts",
+      "chain": [
+        "stores/useProjectsStore.ts",
+        "sync/session-ui-store.ts",
+        "sync/sync-context.tsx",
+        "sync/child-store.ts",
+        "sync/eviction.ts"
+      ],
+      "reason": "reads settings on start and when the native settings or project signals change (control stream ready frames), then calls useProjectsStore.synchronizeFromSettings; never per event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "from": "src/state/settings-bridge.ts",
+      "hot": "sync/message-ordering.ts",
+      "chain": [
+        "stores/useProjectsStore.ts",
+        "sync/session-ui-store.ts",
+        "sync/session-actions.ts",
+        "sync/message-ordering.ts"
+      ],
+      "reason": "reads settings on start and when the native settings or project signals change (control stream ready frames), then calls useProjectsStore.synchronizeFromSettings; never per event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "from": "src/state/settings-bridge.ts",
+      "hot": "sync/optimistic.ts",
+      "chain": [
+        "stores/useProjectsStore.ts",
+        "sync/session-ui-store.ts",
+        "sync/session-actions.ts",
+        "sync/optimistic.ts"
+      ],
+      "reason": "reads settings on start and when the native settings or project signals change (control stream ready frames), then calls useProjectsStore.synchronizeFromSettings; never per event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "from": "src/state/settings-bridge.ts",
+      "hot": "sync/sanitize.ts",
+      "chain": [
+        "stores/useProjectsStore.ts",
+        "sync/session-ui-store.ts",
+        "stores/useGlobalSessionsStore.ts",
+        "stores/globalSessions.ts",
+        "sync/sanitize.ts"
+      ],
+      "reason": "reads settings on start and when the native settings or project signals change (control stream ready frames), then calls useProjectsStore.synchronizeFromSettings; never per event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "from": "src/state/settings-bridge.ts",
+      "hot": "sync/session-cache.ts",
+      "chain": [
+        "stores/useProjectsStore.ts",
+        "sync/session-ui-store.ts",
+        "sync/session-actions.ts",
+        "sync/session-cache.ts"
+      ],
+      "reason": "reads settings on start and when the native settings or project signals change (control stream ready frames), then calls useProjectsStore.synchronizeFromSettings; never per event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "from": "src/state/settings-bridge.ts",
+      "hot": "sync/session-event-freshness.ts",
+      "chain": [
+        "stores/useProjectsStore.ts",
+        "sync/session-ui-store.ts",
+        "sync/sync-context.tsx",
+        "sync/event-reducer.ts",
+        "sync/session-event-freshness.ts"
+      ],
+      "reason": "reads settings on start and when the native settings or project signals change (control stream ready frames), then calls useProjectsStore.synchronizeFromSettings; never per event",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "from": "src/state/sync-bridge.ts",
+      "hot": "sync/eviction.ts",
+      "chain": [
+        "sync/child-store.ts",
+        "sync/eviction.ts"
+      ],
+      "reason": "mirrors the native Workspace session lists into ChildStoreManager on list changes (create, archive, reconnect) and live busy flips; message events are applied in Rust and never reach these modules",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "from": "src/state/sync-bridge.ts",
+      "hot": "sync/message-ordering.ts",
+      "chain": [
+        "sync/session-message-loader.ts",
+        "sync/message-ordering.ts"
+      ],
+      "reason": "mirrors the native Workspace session lists into ChildStoreManager on list changes (create, archive, reconnect) and live busy flips; message events are applied in Rust and never reach these modules",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "from": "src/state/sync-bridge.ts",
+      "hot": "sync/optimistic.ts",
+      "chain": [
+        "sync/session-message-loader.ts",
+        "sync/optimistic.ts"
+      ],
+      "reason": "mirrors the native Workspace session lists into ChildStoreManager on list changes (create, archive, reconnect) and live busy flips; message events are applied in Rust and never reach these modules",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "from": "src/state/sync-bridge.ts",
+      "hot": "sync/sanitize.ts",
+      "chain": [
+        "lib/opencode/client.ts",
+        "lib/spaces/spaces-store.ts",
+        "stores/useGlobalSessionsStore.ts",
+        "stores/globalSessions.ts",
+        "sync/sanitize.ts"
+      ],
+      "reason": "mirrors the native Workspace session lists into ChildStoreManager on list changes (create, archive, reconnect) and live busy flips; message events are applied in Rust and never reach these modules",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "from": "src/state/sync-bridge.ts",
+      "hot": "sync/session-cache.ts",
+      "chain": [
+        "sync/session-message-loader.ts",
+        "sync/session-cache.ts"
+      ],
+      "reason": "mirrors the native Workspace session lists into ChildStoreManager on list changes (create, archive, reconnect) and live busy flips; message events are applied in Rust and never reach these modules",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
+      "from": "src/state/sync-bridge.ts",
+      "hot": "sync/session-event-freshness.ts",
+      "chain": [
+        "lib/opencode/client.ts",
+        "lib/spaces/spaces-store.ts",
+        "lib/spaces/space-drafts.ts",
+        "sync/session-ui-store.ts",
+        "sync/sync-context.tsx",
+        "sync/event-reducer.ts",
+        "sync/session-event-freshness.ts"
+      ],
+      "reason": "mirrors the native Workspace session lists into ChildStoreManager on list changes (create, archive, reconnect) and live busy flips; message events are applied in Rust and never reach these modules",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    }
+  ]
 }
