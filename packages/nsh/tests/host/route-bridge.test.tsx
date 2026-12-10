@@ -6,7 +6,7 @@ type Call = { method: string; path: string; headers: Header[]; body: Record<stri
 
 const json = (text: string) => [...new TextEncoder().encode(text)];
 
-test("packages/ui's fetch of a server path goes to the route bridge, anything else to the network", async () => {
+test("packages/ui's fetch of a server path, or of a URL or Request on the page's own origin, goes to the route bridge; anything else to the network", async () => {
   const calls: Call[] = [];
   const request = (method: string, path: string, headers: Header[], body: Call["body"]) => {
     calls.push({ method, path, headers, body });
@@ -26,10 +26,21 @@ test("packages/ui's fetch of a server path goes to the route bridge, anything el
   expect(results.binary).toBe("0,128,255");
   expect(results.missing).toBe("404 false");
   expect(results.aborted).toMatch(/^error AbortError/);
+  expect(results.absolute).toBe("404");
+  expect(results.request).toBe('200 {"ok":true}');
   expect(results.elsewhere).toBe("200 outside");
 
-  expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual(["GET /api/config/settings?directory=%2Frepo", "PATCH /api/session/abc", "GET /api/binary", "GET /api/missing"]);
+  expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual([
+    "GET /api/config/settings?directory=%2Frepo",
+    "PATCH /api/session/abc",
+    "GET /api/binary",
+    "GET /api/missing",
+    "GET /api/session/abc/message?directory=%2Frepo",
+    "PATCH /api/session/abc",
+  ]);
   expect(calls[0].headers).toContainEqual({ name: "x-opencode-directory", value: "/repo" });
   expect(Object.values(calls[1].body ?? {})).toEqual(json('{"title":"Renamed"}'));
+  expect(calls[4].headers).toContainEqual({ name: "x-opencode-directory", value: "/repo" });
+  expect(Object.values(calls[5].body ?? {})).toEqual(json('{"title":"From a Request"}'));
   expect(app.requests().map((request) => request.url)).toEqual(["https://example.test/health"]);
 });

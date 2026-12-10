@@ -8,6 +8,7 @@ async function step(name: string, run: () => Promise<string>) {
 }
 
 async function exercise() {
+  Object.defineProperty(globalThis, "location", { value: { origin: "http://nsh.invalid" }, configurable: true });
   await step("read", async () => {
     const response = await fetch("/api/config/settings?directory=%2Frepo", { headers: { "x-opencode-directory": "/repo", authorization: "Bearer from-js" } });
     return `${response.status} ${response.headers.get("content-type")} ${JSON.stringify(await response.json())}`;
@@ -29,6 +30,14 @@ async function exercise() {
     controller.abort();
     await fetch("/api/config", { signal: controller.signal });
     return "sent";
+  });
+  await step("absolute", async () => {
+    const response = await fetch("http://nsh.invalid/api/session/abc/message?directory=%2Frepo", { headers: { "x-opencode-directory": "/repo" } });
+    return `${response.status}`;
+  });
+  await step("request", async () => {
+    const response = await fetch(new Request("http://nsh.invalid/api/session/abc", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "From a Request" }) }));
+    return `${response.status} ${await response.text()}`;
   });
   await step("elsewhere", async () => {
     const response = await fetch("https://example.test/health");
