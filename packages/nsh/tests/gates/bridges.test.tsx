@@ -72,6 +72,28 @@ describe("packages/ui hooks behind the i18n, sync, projects and runtime API gate
     expect(text(app, "count")).toBe("3");
   });
 
+  test("a turn starting in the live list reruns only the status reader, though the workspace list did not change", async () => {
+    const app = await openApp();
+    expect(await step(app, "live-busy-s1")).toEqual(["sync-status"]);
+    expect(text(app, "busy")).toBe("busy");
+  });
+
+  test("rows in another order rerun nothing: the store keeps sessions sorted by id, as packages/ui's bootstrap does", async () => {
+    const app = await openApp();
+    expect(await step(app, "reversed")).toEqual([]);
+  });
+
+  test("a session record packages/ui fetched keeps its fields when the native list changes around it", async () => {
+    const app = await openApp();
+    await step(app, "enrich-s2");
+    expect(text(app, "tokens")).toBe("42");
+    await step(app, "add-s3");
+    expect(text(app, "tokens")).toBe("42");
+    await step(app, "rename-s2");
+    expect(text(app, "tokens")).toBe("42");
+    expect(text(app, "second")).toBe("Renamed");
+  });
+
   test("the same rows again rerun nothing", async () => {
     const app = await openApp();
     expect(await step(app, "same")).toEqual([]);
