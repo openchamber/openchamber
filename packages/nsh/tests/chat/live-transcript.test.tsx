@@ -164,6 +164,10 @@ test("a new turn and a part change splice only what they changed", () => {
   expect(store.sticky()).toEqual([0, before.length]);
 
   live.emit([{ kind: "part", part: { ...part("a2:tool:0", "a2", "tool", "bash"), status: "running" } }]);
+  expect(store.list()).toBe(after);
+
+  live.emit([{ kind: "busy", busy: true }]);
   expect(store.list().spliceFrom?.(after)?.[0]).toBeGreaterThanOrEqual(before.length);
   expect(store.list().spliceFrom?.(before)).toBe(undefined);
+  expect(store.rows()[0]).toBe(kept);
 });

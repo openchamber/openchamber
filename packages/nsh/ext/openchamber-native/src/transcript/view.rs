@@ -104,7 +104,7 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
         if signals.live.get() && variant().as_ref() == "assistant" {
             let committed = committed_len(&text);
             if committed < text.len() {
-                return Some(SharedString::from(&text[..committed]));
+                return Some(SharedString::from(text[..committed].to_owned()));
             }
         }
         Some(text)
