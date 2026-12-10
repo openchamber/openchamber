@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenChamber on NSH: p–z primitives</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; color: #262521; background: #fdfcfa; margin: 24px; }
+  h2 { margin-top: 32px; }
+  h3 { text-transform: capitalize; }
+  .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  figure { margin: 0; }
+  img { display: block; max-width: 100%; border: 1px solid #e6e2de; }
+  pre { overflow-x: auto; }
+  @media (max-width: 600px) { .pair { grid-template-columns: 1fr; } }
+</style>
+<h1>OpenChamber on NSH: p–z primitives</h1>
+<p><a href="screens.html">Screen comparisons</a> · <a href="primitives-c.md">Verification and known differences</a></p>
+
+  <section id="pause-clock">
+    <h2>pause-clock</h2>
+    
+      <h3>light</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><p>No capture.</p></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      
+    
+      <h3>dark</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><p>No capture.</p></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      
+    
+  </section>
+  <section id="provider-logo">
+    <h2>provider-logo</h2>
+    
+      <h3>light</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="provider-logo/react.light.png"><img src="provider-logo/react.light.png" alt="provider-logo, light, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>#logo-tint: no background; reference has #b35017ff
+1 hints; matched 5 of 5 controls and 0 of 0 texts
+</pre></details>
+    
+      <h3>dark</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="provider-logo/react.dark.png"><img src="provider-logo/react.dark.png" alt="provider-logo, dark, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>#logo-tint: no background; reference has #da7c47ff
+1 hints; matched 5 of 5 controls and 0 of 0 texts
+</pre></details>
+    
+  </section>
+  <section id="radio">
+    <h2>radio</h2>
+    
+      <h3>light</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="radio/react.light.png"><img src="radio/react.light.png" alt="radio, light, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>0 hints; matched 4 of 4 controls and 0 of 0 texts
+</pre></details>
+    
+      <h3>dark</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="radio/react.dark.png"><img src="radio/react.dark.png" alt="radio, dark, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>0 hints; matched 4 of 4 controls and 0 of 0 texts
+</pre></details>
+    
+  </section>
+  <section id="resizable-sidebar-column">
+    <h2>resizable-sidebar-column</h2>
+    
+      <h3>light</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="resizable-sidebar-column/react.light.png"><img src="resizable-sidebar-column/react.light.png" alt="resizable-sidebar-column, light, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>0 hints; matched 6 of 6 controls and 4 of 4 texts
+</pre></details>
+    
+      <h3>dark</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="resizable-sidebar-column/react.dark.png"><img src="resizable-sidebar-column/react.dark.png" alt="resizable-sidebar-column, dark, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>0 hints; matched 6 of 6 controls and 4 of 4 texts
+</pre></details>
+    
+  </section>
+  <section id="row-tooltip">
+    <h2>row-tooltip</h2>
+    
+      <h3>light</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="row-tooltip/react.light.png"><img src="row-tooltip/react.light.png" alt="row-tooltip, light, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>0 hints; matched 6 of 6 controls and 6 of 6 texts
+</pre></details>
+    
+      <h3>dark</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="row-tooltip/react.dark.png"><img src="row-tooltip/react.dark.png" alt="row-tooltip, dark, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>0 hints; matched 6 of 6 controls and 6 of 6 texts
+</pre></details>
+    
+  </section>
+  <section id="scrollable-overlay">
+    <h2>scrollable-overlay</h2>
+    
+      <h3>light</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="scrollable-overlay/react.light.png"><img src="scrollable-overlay/react.light.png" alt="scrollable-overlay, light, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>0 hints; matched 61 of 61 controls and 51 of 51 texts
+</pre></details>
+    
+      <h3>dark</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="scrollable-overlay/react.dark.png"><img src="scrollable-overlay/react.dark.png" alt="scrollable-overlay, dark, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>0 hints; matched 61 of 61 controls and 51 of 51 texts
+</pre></details>
+    
+  </section>
+  <section id="select">
+    <h2>select</h2>
+    
+      <h3>light</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="select/react.light.png"><img src="select/react.light.png" alt="select, light, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>0 hints; matched 13 of 13 controls and 12 of 12 texts
+</pre></details>
+    
+      <h3>dark</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="select/react.dark.png"><img src="select/react.dark.png" alt="select, dark, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>0 hints; matched 13 of 13 controls and 12 of 12 texts
+</pre></details>
+    
+  </section>
+  <section id="skeleton">
+    <h2>skeleton</h2>
+    
+      <h3>light</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="skeleton/react.light.png"><img src="skeleton/react.light.png" alt="skeleton, light, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>0 hints; matched 3 of 3 controls and 0 of 0 texts
+</pre></details>
+    
+      <h3>dark</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="skeleton/react.dark.png"><img src="skeleton/react.dark.png" alt="skeleton, dark, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>0 hints; matched 3 of 3 controls and 0 of 0 texts
+</pre></details>
+    
+  </section>
+  <section id="sonner">
+    <h2>sonner</h2>
+    
+      <h3>light</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="sonner/react.light.png"><img src="sonner/react.light.png" alt="sonner, light, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>#toast-default-cancel: x -1.11 px
+text "Keep": x -1.11 px
+2 hints; matched 28 of 28 controls and 12 of 12 texts
+</pre></details>
+    
+      <h3>dark</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="sonner/react.dark.png"><img src="sonner/react.dark.png" alt="sonner, dark, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>#toast-default-cancel: x -1.11 px
+text "Keep": x -1.11 px
+2 hints; matched 28 of 28 controls and 12 of 12 texts
+</pre></details>
+    
+  </section>
+  <section id="spinner">
+    <h2>spinner</h2>
+    
+      <h3>light</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="spinner/react.light.png"><img src="spinner/react.light.png" alt="spinner, light, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>0 hints; matched 4 of 4 controls and 0 of 0 texts
+</pre></details>
+    
+      <h3>dark</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="spinner/react.dark.png"><img src="spinner/react.dark.png" alt="spinner, dark, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>0 hints; matched 4 of 4 controls and 0 of 0 texts
+</pre></details>
+    
+  </section>
+  <section id="status-image">
+    <h2>status-image</h2>
+    
+      <h3>light</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="status-image/react.light.png"><img src="status-image/react.light.png" alt="status-image, light, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>#image-thumb-ready-img: opacity 0 instead of 1
+#image-thumb-failed-failed: missing in NSH (reference at 96,16, 64×64)
+#image-thumb-failed-img: not in the reference (NSH at 96,16)
+#image-large-failed-img: not in the reference (NSH at 176,16)
+text "Image couldn't load": missing in NSH (reference at 240.41,109, 127.171875×17)
+#image-large-failed-retry: missing in NSH (reference at 263.86,140, 80.265625×28)
+text "Retry": missing in NSH (reference at 301.86,146, 34.265625×16)
+7 hints; matched 4 of 6 controls and 0 of 2 texts
+</pre></details>
+    
+      <h3>dark</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="status-image/react.dark.png"><img src="status-image/react.dark.png" alt="status-image, dark, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>#image-thumb-ready-img: opacity 0 instead of 1
+#image-thumb-failed-failed: missing in NSH (reference at 96,16, 64×64)
+#image-thumb-failed-img: not in the reference (NSH at 96,16)
+#image-large-failed-img: not in the reference (NSH at 176,16)
+text "Image couldn't load": missing in NSH (reference at 240.41,109, 127.171875×17)
+#image-large-failed-retry: missing in NSH (reference at 263.86,140, 80.265625×28)
+text "Retry": missing in NSH (reference at 301.86,146, 34.265625×16)
+7 hints; matched 4 of 6 controls and 0 of 2 texts
+</pre></details>
+    
+  </section>
+  <section id="switch">
+    <h2>switch</h2>
+    
+      <h3>light</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="switch/react.light.png"><img src="switch/react.light.png" alt="switch, light, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>#switch-default-on-thumb: x -16 px
+#switch-default-on-disabled-thumb: x -16 px
+#switch-default-loading-thumb: x -16 px
+#switch-default-loading-spinner: x -16 px
+#switch-sm-on-thumb: x -12 px
+#switch-sm-on-disabled-thumb: x -12 px
+#switch-sm-loading-thumb: x -12 px
+#switch-sm-loading-spinner: x -12 px
+#switch-rtl-on-thumb: x +16 px
+#switch-rtl-sm-on-thumb: x +12 px
+10 hints; matched 28 of 28 controls and 0 of 0 texts
+</pre></details>
+    
+      <h3>dark</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="switch/react.dark.png"><img src="switch/react.dark.png" alt="switch, dark, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>#switch-default-on-thumb: x -16 px
+#switch-default-on-disabled-thumb: x -16 px
+#switch-default-loading-thumb: x -16 px
+#switch-default-loading-spinner: x -16 px
+#switch-sm-on-thumb: x -12 px
+#switch-sm-on-disabled-thumb: x -12 px
+#switch-sm-loading-thumb: x -12 px
+#switch-sm-loading-spinner: x -12 px
+#switch-rtl-on-thumb: x +16 px
+#switch-rtl-sm-on-thumb: x +12 px
+10 hints; matched 28 of 28 controls and 0 of 0 texts
+</pre></details>
+    
+  </section>
+  <section id="text">
+    <h2>text</h2>
+    
+      <h3>light</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="text/react.light.png"><img src="text/react.light.png" alt="text, light, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>0 hints; matched 4 of 4 controls and 4 of 4 texts
+</pre></details>
+    
+      <h3>dark</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="text/react.dark.png"><img src="text/react.dark.png" alt="text, dark, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>0 hints; matched 4 of 4 controls and 4 of 4 texts
+</pre></details>
+    
+  </section>
+  <section id="textarea">
+    <h2>textarea</h2>
+    
+      <h3>light</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="textarea/react.light.png"><img src="textarea/react.light.png" alt="textarea, light, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>0 hints; matched 13 of 13 controls and 0 of 0 texts
+</pre></details>
+    
+      <h3>dark</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="textarea/react.dark.png"><img src="textarea/react.dark.png" alt="textarea, dark, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>0 hints; matched 13 of 13 controls and 0 of 0 texts
+</pre></details>
+    
+  </section>
+  <section id="tooltip">
+    <h2>tooltip</h2>
+    
+      <h3>light</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="tooltip/react.light.png"><img src="tooltip/react.light.png" alt="tooltip, light, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>0 hints; matched 9 of 9 controls and 9 of 9 texts
+</pre></details>
+    
+      <h3>dark</h3>
+      <div class="pair"><figure><figcaption>React</figcaption><a href="tooltip/react.dark.png"><img src="tooltip/react.dark.png" alt="tooltip, dark, React"></a></figure><figure><figcaption>NSH on macOS</figcaption><p>No capture.</p></figure></div>
+      <details><summary>Layout comparison</summary><pre>0 hints; matched 9 of 9 controls and 9 of 9 texts
+</pre></details>
+    
+  </section>
+</html>

@@ -1,0 +1,8 @@
+#image-thumb-ready-img: opacity 0 instead of 1
+#image-thumb-failed-failed: missing in NSH (reference at 96,16, 64×64)
+#image-thumb-failed-img: not in the reference (NSH at 96,16)
+#image-large-failed-img: not in the reference (NSH at 176,16)
+text "Image couldn't load": missing in NSH (reference at 240.41,109, 127.171875×17)
+#image-large-failed-retry: missing in NSH (reference at 263.86,140, 80.265625×28)
+text "Retry": missing in NSH (reference at 301.86,146, 34.265625×16)
+7 hints; matched 4 of 6 controls and 0 of 2 texts

@@ -1,0 +1,12 @@
+diff --git a/crates/nsh-base/src/listbox.rs b/crates/nsh-base/src/listbox.rs
+--- a/crates/nsh-base/src/listbox.rs
++++ b/crates/nsh-base/src/listbox.rs
+@@ -946,6 +946,8 @@
+             let moves = [
+                 ("up", Move::Previous, when),
+                 ("down", Move::Next, when),
++                ("ctrl+p", Move::Previous, When::Always),
++                ("ctrl+n", Move::Next, When::Always),
+                 ("home", Move::First, When::NotEditing),
+                 ("end", Move::Last, When::NotEditing),
+             ];

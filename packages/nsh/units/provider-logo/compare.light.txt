@@ -1,0 +1,2 @@
+#logo-tint: no background; reference has #b35017ff
+1 hints; matched 5 of 5 controls and 0 of 0 texts

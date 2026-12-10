@@ -1,0 +1,3 @@
+#toast-default-cancel: x -1.11 px
+text "Keep": x -1.11 px
+2 hints; matched 28 of 28 controls and 12 of 12 texts
