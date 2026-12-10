@@ -1,0 +1,15 @@
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -6001,6 +6001,12 @@
+   /** Whether `el` has a bar: a scroll view along one axis with its
+    * indicator, on either axis, unless a built-in bar of the app's takes
+    * its place. */
+   barShown(el) {
++    if (this.desktopUI && el._kind === "scroll" && el.dataset.testid === "transcript") {
++      const indicator = el._indicator && !el._replaced && !this.zooms(el) && el._behavior?.enabled !== false;
++      el.style.scrollbarWidth = indicator ? "thin" : "";
++      return false;
++    }
++
+     return this.desktopUI && el._kind === "scroll" && !this.zooms(el) && el._behavior?.enabled !== false && !!(el._indicator && !el._replaced);
+   }
