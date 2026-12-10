@@ -193,7 +193,7 @@ export function OverlayScroll(props: OverlayScrollProps) {
           minThumbLength={props.minThumbSize ?? 32}
           class={vertical() ? "h-full w-2.5 items-center" : "w-full h-2.5 items-center"}
           thumbClass={thumbClass()}
-          testID={props.thumbTestID}
+          thumbTestID={props.thumbTestID}
         />
       </View>
     </View>

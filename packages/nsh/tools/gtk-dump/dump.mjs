@@ -198,6 +198,33 @@ async function widen(step, id, start, end, content, line) {
 
 const extentOf = (lines) => lines.reduce((box, line) => union(box, line.box), null);
 
+const contentArea = (font) => {
+  const ascent = Math.round(font.ascent);
+  let descent = Math.round(font.descent);
+  if (descent < font.descent) descent += 1;
+  return { ascent, descent };
+};
+
+async function textLines(step, id) {
+  if (!args["text-lines"]) return null;
+  const lines = await step("scene", { query: { query: "text_lines", id } });
+  return Array.isArray(lines) ? lines : null;
+}
+
+function inlineBox(box, lines, start, end) {
+  if (!lines) return box;
+  const covered = lines.filter((line) => line.start < end && start < line.end && line.runs.length);
+  if (!covered.length) return box;
+  let top = Infinity;
+  let bottom = -Infinity;
+  for (const line of covered) {
+    const { ascent, descent } = contentArea(line.runs[0]);
+    top = Math.min(top, line.baseline - ascent);
+    bottom = Math.max(bottom, line.baseline + descent);
+  }
+  return { x: box.x, y: top, width: box.width, height: bottom - top };
+}
+
 async function fragments(step, reference, measured) {
   if (!reference) return [];
   const present = new Set(measured.map((node) => node.testID).filter(Boolean));
@@ -213,9 +240,10 @@ async function fragments(step, reference, measured) {
       const at = node.text.text.indexOf(target, from);
       if (at < 0 || node.text.text === target) continue;
       cursors.set(node.id, at + target.length);
-      const lines = await rangeLines(step, node.id, at, at + target.length, node.text.text);
-      const box = extentOf(lines);
-      if (!box) break;
+      const ranges = await rangeLines(step, node.id, at, at + target.length, node.text.text);
+      const extent = extentOf(ranges);
+      if (!extent) break;
+      const box = inlineBox(extent, node.textLines, at, at + target.length);
       found.push({ id: `${node.id}:${at}`, parent: node.id, kind: "Fragment", testID: fragment.testID, bounds: box, textBounds: box,
         hidden: false, background: null, opacity: 1, effectiveOpacity: node.effectiveOpacity, radius: 0,
         text: { ...node.text, text: target } });
@@ -260,6 +288,8 @@ async function dump(scheme) {
             const lines = await rangeLines(step, node.id, 0, length, content);
             const extent = extentOf(lines);
             if (extent) result.textBounds = extent;
+            const laid = await textLines(step, node.id);
+            if (laid) result.textLines = laid;
           }
         }
         nodes.push(result);
@@ -268,10 +298,18 @@ async function dump(scheme) {
       }
     }
     const reference = args.reference ? JSON.parse(fs.readFileSync(args.reference.replace("{scheme}", scheme), "utf8")) : null;
-    nodes.push(...await fragments(step, reference, nodes));
+    const split = await fragments(step, reference, nodes);
+    const holders = new Set(split.map((fragment) => fragment.parent));
+    for (const node of nodes) {
+      if (!holders.has(node.id)) continue;
+      node.fragmented = node.text.text;
+      delete node.text;
+      delete node.textBounds;
+    }
+    nodes.push(...split);
     fs.writeFileSync(path.join(run.capture, "gtk.png"), Buffer.from(await step("screenshot"), "base64"));
     const expected = Object.values(texts).sort();
-    const actual = nodes.flatMap((node) => (node.text && node.kind !== "Fragment" ? [node.text.text] : [])).sort();
+    const actual = nodes.flatMap((node) => (node.fragmented ? [node.fragmented] : node.text && node.kind !== "Fragment" ? [node.text.text] : [])).sort();
     const missing = unavailable.filter((node) => node.testID || node.content !== undefined);
     if (missing.length || JSON.stringify(expected) !== JSON.stringify(actual)) {
       fs.writeFileSync(path.join(run.capture, "unavailable.json"), JSON.stringify({ missing, expected, actual }, null, 2));
