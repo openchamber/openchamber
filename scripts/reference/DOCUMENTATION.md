@@ -106,6 +106,8 @@ text "Build" [ModelControls ModelControls.tsx]: color #8a8a8aff not from token -
 4 hints; matched 8 of 9 controls and 4 of 4 texts
 ```
 
+`--skip <test-id regex>` omits nodes with matching test IDs on both sides. Use it for known native parts that cannot be tagged, and check their behavior separately.
+
 A label names the nearest owner outside the shared primitives (`components/ui`), the component a writer ports, and the primitive it went through. Both files may be this tool's trees or packages/nsh's unit dumps as they are: the React one (`units/<unit>/react.*.layout.json`) and the NSH one (`tools/layout-dump`); the comparer converts them (`normalizeTree`). The NSH dump has no borders or padding, so those are not compared against it. Nodes are matched in tree order by `testID`, else by role and name (controls), and separately by text (texts), so a button and the label inside it are each compared once. Positions are taken from each tree's root, or from the crop's box for a crop, so a component rendered alone on the NSH side compares with its crop; `--absolute` compares window positions. `--json` prints the hints with their kind and position.
 
 | What | Allowed difference |

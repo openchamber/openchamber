@@ -1,0 +1,90 @@
+{
+  "title": "OpenChamber controls, D to O",
+  "intro": "React fixtures and macOS windows in both appearances. The reference comparer matches controls and text. KeepAlive has behavior tests only: it retains a child's state across navigation and has no appearance of its own.",
+  "units": [
+    { "id": "date-time", "title": "Date picker and time pill" },
+    { "id": "date-time-open", "title": "Open calendar" },
+    { "id": "dialog", "title": "Dialog" },
+    { "id": "dialog-full", "title": "Full-size dialog", "snapshot": "dialog" },
+    { "id": "diff-count", "title": "Diff count" },
+    { "id": "dropdown-menu", "title": "Dropdown and submenu", "skip": "^menu-(sub-)?content$" },
+    { "id": "dropdown-trigger", "title": "Dropdown trigger" },
+    { "id": "error-boundary", "title": "Error boundary" },
+    { "id": "error-boundary-details", "title": "Expanded error details", "snapshot": "error-boundary" },
+    { "id": "file-search", "title": "Find in files: empty", "snapshot": "file-content-search" },
+    { "id": "file-search-busy", "title": "Find in files: searching", "snapshot": "file-content-search" },
+    { "id": "file-search-results", "title": "Find in files: results", "snapshot": "file-content-search" },
+    { "id": "fireworks-confetti", "title": "Confetti burst", "snapshot": "fireworks" },
+    { "id": "fireworks-ghost", "title": "Halloween fireworks", "snapshot": "fireworks" },
+    { "id": "fireworks-holiday", "title": "Holiday ornaments", "snapshot": "fireworks" },
+    { "id": "fireworks-salute", "title": "Fireworks salute", "snapshot": "fireworks" },
+    { "id": "heap-snapshot", "title": "Heap snapshot", "snapshot": "opencode-status" },
+    { "id": "help-dialog", "title": "Keyboard shortcuts" },
+    { "id": "input", "title": "Text input" },
+    { "id": "json-tree", "title": "JSON tree viewer" },
+    { "id": "levitating-logo", "title": "Levitating logo" },
+    { "id": "match-highlight", "title": "Search match highlighting" },
+    { "id": "memory-debug", "title": "Debug panel: memory" },
+    { "id": "memory-debug-streaming", "title": "Debug panel: streaming", "snapshot": "memory-debug" },
+    { "id": "memory-debug-requests", "title": "Debug panel: requests", "snapshot": "memory-debug" },
+    { "id": "mobile-header", "title": "Mobile header" },
+    { "id": "mobile-overlay-panel", "title": "Mobile overlay panel" },
+    { "id": "mobile-sheet-list", "title": "Mobile sheet list" },
+    { "id": "number-input", "title": "Number input" },
+    { "id": "number-input-mobile", "title": "Mobile number input" },
+    { "id": "openchamber-logo", "title": "OpenChamber logo" },
+    { "id": "overlay-scrollbar", "title": "Overlay scrollbar", "skip": "-thumb$" },
+    { "id": "status-dialog", "title": "Diagnostics dialog", "snapshot": "opencode-status" },
+    { "id": "status-dialog-empty", "title": "Empty diagnostics dialog", "snapshot": "opencode-status" }
+  ],
+  "items": [
+    {
+      "title": "Debug panel capture height",
+      "what": "The bottom 148 points of the 1100-point debug fixture are outside the captured macOS window. Its three tab layouts are compared at the full fixture height in the headless tests.",
+      "cause": "AppKit limited the 480-point-wide capture window to 952 points tall on this display. The React screenshot includes the full fixture bounds.",
+      "crops": [{ "unit": "memory-debug-requests", "scheme": "dark", "rect": [14, 848, 446, 96], "zoom": 1 }]
+    },
+    {
+      "title": "Diagnostics button positions",
+      "what": "The copy button in the diagnostics dialog and the written-path button in the snapshot row start 1 to 1.4 points farther left.",
+      "cause": "The native layout rounds the widths of the preceding controls to whole points.",
+      "crops": [{ "unit": "heap-snapshot", "scheme": "light", "rect": [270, 90, 110, 42], "zoom": 3 }]
+    },
+    {
+      "title": "Streaming metrics copy hint",
+      "what": "The layout comparer measures a wider text box for the streaming export hint in NSH.",
+      "cause": "The native label reports its allocated width; the browser also reports the inline text extent.",
+      "crops": [{ "unit": "memory-debug-streaming", "scheme": "dark", "rect": [32, 198, 418, 62], "zoom": 2 }]
+    },
+    {
+      "title": "Diff count spacing",
+      "what": "At the largest text size the paired counts extend about 1.2 points farther.",
+      "cause": "The native text uses a space between colored runs. React separates the two spans with a four-pixel gap.",
+      "crops": [{ "unit": "diff-count", "scheme": "light", "rect": [12, 12, 66, 30], "zoom": 4 }]
+    },
+    {
+      "title": "Search result file icons",
+      "what": "The palette uses the same file icon for all extensions. Partial-result notes sit below the list in its footer.",
+      "cause": "The extension-specific web sprite is not bundled in the native app. The native command list has no trailing text slot.",
+      "crops": [{ "unit": "file-search-results", "scheme": "light", "rect": [284, 131, 220, 44], "zoom": 2 }]
+    },
+    {
+      "title": "Expanded error details",
+      "what": "The native trace does not include React's component stack.",
+      "cause": "The error boundary receives the thrown value and the native JavaScript stack.",
+      "crops": [{ "unit": "error-boundary-details", "scheme": "dark", "rect": [132, 345, 360, 120], "zoom": 2 }]
+    },
+    {
+      "title": "Dropdown submenu position",
+      "what": "The submenu items start 4 points higher in the macOS window.",
+      "cause": "The native menu aligns its popup to the trigger differently from Radix.",
+      "crops": [{ "unit": "dropdown-menu", "scheme": "dark", "rect": [155, 302, 260, 78], "zoom": 2 }]
+    },
+    {
+      "title": "JSON rows",
+      "what": "Long rows are wider, and content extending beyond the right edge cannot be scrolled sideways.",
+      "cause": "The native monospace face is SF Mono while Chromium resolves Menlo. The native scroll view scrolls one axis.",
+      "crops": [{ "unit": "json-tree", "scheme": "light", "rect": [12, 12, 460, 76], "zoom": 2 }]
+    }
+  ]
+}

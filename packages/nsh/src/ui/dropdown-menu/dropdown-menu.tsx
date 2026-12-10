@@ -1,0 +1,338 @@
+import { cleanup, context, effect, keymap, signal, Text, View } from "nsh";
+import type { JSX, ViewRef } from "nsh";
+import { Menu, MenuItem, MenuSeparator, Submenu } from "nsh/base";
+import type { Align, OpenChangeReason, Placement } from "nsh/base";
+
+import { Icon } from "../icon";
+import type { IconName } from "../icon";
+import { DROPDOWN_NAVIGATION_KEYS, nextNavigableItem } from "./dropdown-navigation";
+import type { DropdownNavigationKey } from "./dropdown-navigation";
+import { useMenuDisabledReason } from "./menu-availability";
+import { useMenuWindowDismiss } from "./menu-window-dismiss";
+
+export type DropdownOpenChangeReason = OpenChangeReason | "windowBlur";
+
+type Entry = {
+  level: number;
+  disabled: () => boolean;
+  node: ViewRef | null;
+  row: ViewRef | null;
+};
+
+async function inScreenOrder(entries: readonly Entry[]) {
+  const placed = await Promise.all(entries.map(async (entry) => ({ entry, at: await entry.row?.measure() })));
+  return placed
+    .filter((item) => item.at)
+    .sort((a, b) => (a.at?.pagePosition.y ?? 0) - (b.at?.pagePosition.y ?? 0))
+    .map((item) => item.entry);
+}
+
+function createRegistry() {
+  const entries: Entry[] = [];
+  const focused = signal<Entry | null>(null);
+  let levels = 0;
+  let queue: Promise<void> = Promise.resolve();
+  return {
+    focused,
+    nextLevel: () => ++levels,
+    add(entry: Entry) {
+      entries.push(entry);
+      return () => {
+        const at = entries.indexOf(entry);
+        if (at >= 0) entries.splice(at, 1);
+        if (focused() === entry) focused.set(null);
+      };
+    },
+    move(key: DropdownNavigationKey) {
+      queue = queue.then(async () => {
+        const ordered = await inScreenOrder(entries);
+        nextNavigableItem(ordered, focused(), key, 0)?.node?.focus();
+      });
+    },
+    async focusFirst(level: number) {
+      const ordered = await inScreenOrder(entries.filter((entry) => entry.level === level));
+      ordered.find((entry) => !entry.disabled())?.node?.focus();
+    },
+  };
+}
+
+type Registry = ReturnType<typeof createRegistry>;
+
+const MenuRegistry = context<Registry | null>(null);
+const MenuLevel = context<number>(0);
+
+function useEntry(disabled: () => boolean) {
+  const registry = MenuRegistry();
+  const entry: Entry = { level: MenuLevel(), disabled, node: null, row: null };
+  const remove = registry?.add(entry);
+  if (remove) cleanup(remove);
+  return {
+    hasFocus: () => registry?.focused() === entry,
+    ref: (node: ViewRef) => {
+      entry.node = node;
+    },
+    rowRef: (node: ViewRef) => {
+      entry.row = node;
+    },
+    onFocusIn: () => registry?.focused.set(entry),
+    onFocusOut: () => {
+      if (registry?.focused() === entry) registry.focused.set(null);
+    },
+  };
+}
+
+export const DROPDOWN_MENU_POPUP_CLASS =
+  "min-w-[8rem] rounded-xl p-[3.5px] border-[0.5px] border-oc-elevation-ring bg-dropdown-popup-bg text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] shadow-[0_1px_2px_-0.5px_rgba(0,0,0,0.08),0_4px_10px_-2px_rgba(0,0,0,0.11),0_14px_28px_-6px_rgba(0,0,0,0.12)] dark:shadow-[0_0_0_0.5px_rgba(0,0,0,0.55),0_8px_16px_0_rgba(0,0,0,0.25),0_4px_8px_0_rgba(0,0,0,0.25)] transition duration-[251ms] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-opacity";
+
+export const DROPDOWN_MENU_POPUP_STARTING_CLASS = "opacity-0 scale-95";
+export const DROPDOWN_MENU_POPUP_ENDING_CLASS = "opacity-0 scale-95 duration-[110ms] ease-in";
+
+const POPUP_STYLE = { maskImage: "linear-gradient(#000, #000)" };
+
+const ORIGIN = {
+  bottom: { start: "origin-top-left rtl:origin-top-right", center: "origin-top", end: "origin-top-right rtl:origin-top-left" },
+  top: { start: "origin-bottom-left rtl:origin-bottom-right", center: "origin-bottom", end: "origin-bottom-right rtl:origin-bottom-left" },
+  right: { start: "origin-top-left", center: "origin-left", end: "origin-bottom-left" },
+  left: { start: "origin-top-right", center: "origin-right", end: "origin-bottom-right" },
+} satisfies Record<Placement, Record<Align, string>>;
+
+const ROW = "relative flex-row gap-2 rounded-[9px] text-[13.5px] leading-[20px] hover:bg-interactive-hover focus:bg-interactive-hover";
+
+export const DROPDOWN_MENU_ITEM_CLASS = `group ${ROW} items-center px-2 py-1 disabled:bg-transparent disabled:opacity-50 data-destructive:text-destructive data-destructive:hover:bg-dropdown-item-destructive-hover data-destructive:focus:bg-dropdown-item-destructive-hover`;
+
+const CHECKABLE_ITEM_CLASS = `group ${ROW} items-start py-1 ps-2 pe-8 disabled:bg-transparent disabled:opacity-50`;
+
+export const DROPDOWN_MENU_SUB_TRIGGER_CLASS = `${ROW} items-center px-2 py-1`;
+
+export type DropdownMenuProps = {
+  trigger: JSX.Element;
+  open?: boolean;
+  defaultOpen?: boolean;
+  onOpenChange?: (open: boolean, reason: DropdownOpenChangeReason) => void;
+  side?: Placement;
+  align?: Align;
+  sideOffset?: number;
+  contentClass?: string;
+  testID?: string;
+  children?: JSX.Element;
+};
+
+export function DropdownMenu(props: DropdownMenuProps) {
+  const own = signal(props.defaultOpen ?? false);
+  const isOpen = () => props.open ?? own();
+  const change = (open: boolean, reason: DropdownOpenChangeReason) => {
+    props.onOpenChange?.(open, reason);
+    if (props.open === undefined) own.set(open);
+  };
+  const registry = createRegistry();
+  useMenuWindowDismiss(isOpen, () => change(false, "windowBlur"));
+  effect(() => {
+    if (!isOpen()) return;
+    const bindings = Object.fromEntries(
+      Object.entries(DROPDOWN_NAVIGATION_KEYS).map(([keystroke, key]) => [keystroke, () => registry.move(key)]),
+    );
+    return keymap.bind(bindings, { when: "always" });
+  });
+  const side = () => props.side ?? "bottom";
+  const align = () => props.align ?? "start";
+  return (
+    <Menu
+      testID={props.testID}
+      open={isOpen()}
+      onOpenChange={({ open, reason }) => change(open, reason)}
+      presentation="popover"
+      placement={side()}
+      align={align()}
+      offset={props.sideOffset ?? 4}
+      popupClass={[DROPDOWN_MENU_POPUP_CLASS, ORIGIN[side()][align()], props.contentClass].filter(Boolean).join(" ")}
+      popupStyle={POPUP_STYLE}
+      popupStartingClass={DROPDOWN_MENU_POPUP_STARTING_CLASS}
+      popupEndingClass={DROPDOWN_MENU_POPUP_ENDING_CLASS}
+      trigger={props.trigger}
+    >
+      <MenuRegistry.Provider value={registry}>
+        <MenuLevel.Provider value={0}>{props.children}</MenuLevel.Provider>
+      </MenuRegistry.Provider>
+    </Menu>
+  );
+}
+
+export function DropdownMenuLabel(props: { label: string; inset?: boolean; testID?: string }) {
+  return (
+    <View testID={props.testID} class={`items-start px-2 py-1 ${props.inset ? "ps-8" : ""}`}>
+      <Text class="text-[13.5px] leading-[20px] font-medium text-muted-foreground">{props.label}</Text>
+    </View>
+  );
+}
+
+export type DropdownMenuItemProps = {
+  label?: string;
+  icon?: IconName;
+  children?: JSX.Element;
+  variant?: "default" | "destructive";
+  inset?: boolean;
+  disabled?: boolean;
+  closeOnSelect?: boolean;
+  onSelect?: () => void;
+  accessibilityLabel?: string;
+  testID?: string;
+  class?: string;
+};
+
+export function DropdownMenuItem(props: DropdownMenuItemProps) {
+  const reason = useMenuDisabledReason();
+  const disabled = () => Boolean(reason()) || props.disabled === true;
+  const tracked = useEntry(disabled);
+  return (
+    <View ref={tracked.rowRef} onFocusIn={tracked.onFocusIn} onFocusOut={tracked.onFocusOut}>
+      <MenuItem
+        ref={tracked.ref}
+        testID={props.testID}
+        disabled={disabled()}
+        destructive={props.variant === "destructive"}
+        closeOnSelect={props.closeOnSelect}
+        onSelect={props.onSelect}
+        accessibilityLabel={props.accessibilityLabel}
+        class={[DROPDOWN_MENU_ITEM_CLASS, props.inset ? "ps-8" : "", props.class].filter(Boolean).join(" ")}
+      >
+        {props.icon ? <Icon name={props.icon} class="size-3.5 text-muted-foreground group-data-destructive:text-destructive" /> : null}
+        {props.label === undefined ? props.children : <Text>{props.label}</Text>}
+      </MenuItem>
+    </View>
+  );
+}
+
+function CheckMark() {
+  return (
+    <View class="pointer-events-none absolute end-2 top-1 size-3.5 items-center justify-center opacity-0 group-checked:opacity-100">
+      <Icon name="check" class="size-3 text-foreground" />
+    </View>
+  );
+}
+
+type CheckableProps = {
+  label: string;
+  disabled?: boolean;
+  closeOnSelect?: boolean;
+  testID?: string;
+  class?: string;
+};
+
+function CheckableItem(props: CheckableProps & { role: "menuitemcheckbox" | "menuitemradio"; checked: boolean; onSelect: () => void }) {
+  const reason = useMenuDisabledReason();
+  const disabled = () => Boolean(reason()) || props.disabled === true;
+  const tracked = useEntry(disabled);
+  return (
+    <View ref={tracked.rowRef} onFocusIn={tracked.onFocusIn} onFocusOut={tracked.onFocusOut}>
+      <MenuItem
+        ref={tracked.ref}
+        testID={props.testID}
+        role={props.role}
+        checked={props.checked}
+        disabled={disabled()}
+        closeOnSelect={props.closeOnSelect ?? false}
+        onSelect={props.onSelect}
+        class={[CHECKABLE_ITEM_CLASS, props.class].filter(Boolean).join(" ")}
+      >
+        <Text>{props.label}</Text>
+        <CheckMark />
+      </MenuItem>
+    </View>
+  );
+}
+
+export function DropdownMenuCheckboxItem(props: CheckableProps & { checked: boolean; onCheckedChange?: (checked: boolean) => void }) {
+  return (
+    <CheckableItem
+      {...props}
+      role="menuitemcheckbox"
+      checked={props.checked}
+      onSelect={() => props.onCheckedChange?.(!props.checked)}
+    />
+  );
+}
+
+type RadioGroupValue = { value: () => string | null; select: (value: string) => void };
+
+const RadioGroup = context<RadioGroupValue | null>(null);
+
+export function DropdownMenuRadioGroup(props: { value: string | null; onValueChange?: (value: string) => void; children?: JSX.Element }) {
+  return (
+    <RadioGroup.Provider value={{ value: () => props.value, select: (value) => props.onValueChange?.(value) }}>
+      {props.children}
+    </RadioGroup.Provider>
+  );
+}
+
+export function DropdownMenuRadioItem(props: CheckableProps & { value: string }) {
+  const group = RadioGroup();
+  return (
+    <CheckableItem
+      {...props}
+      role="menuitemradio"
+      checked={group?.value() === props.value}
+      onSelect={() => group?.select(props.value)}
+    />
+  );
+}
+
+export function DropdownMenuSeparator(props: { testID?: string }) {
+  return <MenuSeparator testID={props.testID} class="-mx-1 my-0.5 h-px bg-border" />;
+}
+
+export type DropdownMenuSubProps = {
+  label: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  disabled?: boolean;
+  testID?: string;
+  children?: JSX.Element;
+};
+
+export function DropdownMenuSub(props: DropdownMenuSubProps) {
+  const registry = MenuRegistry();
+  const reason = useMenuDisabledReason();
+  const disabled = () => Boolean(reason()) || props.disabled === true;
+  const tracked = useEntry(disabled);
+  const level = registry?.nextLevel() ?? 0;
+  const enterRequested = signal(false);
+  effect(() => {
+    if (props.open === undefined || disabled() || !tracked.hasFocus()) return;
+    const enter = () => {
+      enterRequested.set(true);
+      if (!props.open) props.onOpenChange?.(true);
+    };
+    return keymap.bind({ right: enter, enter, space: enter }, { forFocus: true });
+  });
+  effect(() => {
+    if (!enterRequested()) return;
+    enterRequested.set(false);
+    if (props.open && tracked.hasFocus()) void registry?.focusFirst(level);
+  });
+  return (
+    <View ref={tracked.rowRef}>
+      <Submenu
+        open={props.open}
+        offset={-4}
+        disabled={disabled()}
+        onOpenChange={({ open }) => props.onOpenChange?.(open)}
+        trigger={
+          <View
+            ref={tracked.ref}
+            testID={props.testID}
+            onFocus={tracked.onFocusIn}
+            onBlur={tracked.onFocusOut}
+            class={DROPDOWN_MENU_SUB_TRIGGER_CLASS}
+          >
+            <Text>{props.label}</Text>
+            <Icon name="arrow-right-s" class="ms-auto size-3.5 text-muted-foreground rtl:-scale-x-100" />
+          </View>
+        }
+      >
+        <MenuLevel.Provider value={level}>
+          {props.children}
+        </MenuLevel.Provider>
+      </Submenu>
+    </View>
+  );
+}

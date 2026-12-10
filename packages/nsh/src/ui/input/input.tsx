@@ -1,0 +1,93 @@
+import { context, effect, keymap, signal, View } from "nsh";
+import { Input as BaseInput } from "nsh/base";
+
+import { Edge, TopLight } from "../edge";
+
+export type InputSize = "default" | "compact";
+export const InputEscapeAction = context<(() => void) | null>(null);
+
+export type InputProps = {
+  value?: string;
+  placeholder?: string;
+  size?: InputSize;
+  disabled?: boolean;
+  invalid?: boolean;
+  bare?: boolean;
+  label?: string;
+  autoFocus?: boolean;
+  onChange?: (value: string) => void;
+  onSubmit?: (value: string) => void;
+  onFocus?: () => void;
+  onBlur?: () => void;
+  testID?: string;
+  class?: string;
+  inputClass?: string;
+};
+
+const SIZE = {
+  default: "h-8",
+  compact: "h-7",
+} satisfies Record<InputSize, string>;
+
+export const FIELD_SURFACE =
+  "group relative rounded-[7px] bg-field-bg text-surface-elevated-foreground shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)] hover:bg-field-bg-hover focus-within:hover:bg-field-bg";
+
+export function fieldEdgeClass(invalid: boolean | undefined) {
+  return invalid
+    ? "border border-status-error"
+    : "border-foreground/16 dark:border-foreground/14 group-focus-within:border group-focus-within:border-foreground/26";
+}
+
+export function FieldEdges(props: { radius: number; invalid?: boolean }) {
+  return (
+    <>
+      <Edge radius={props.radius} class={fieldEdgeClass(props.invalid)} />
+      <TopLight radius={props.radius} class="hidden dark:flex h-[0.5px] bg-foreground/8" />
+    </>
+  );
+}
+
+export function Input(props: InputProps) {
+  const escapeAction = InputEscapeAction();
+  const focused = signal(false);
+  const composing = signal(false);
+  if (escapeAction) {
+    effect(() => {
+      if (focused() && !composing()) return keymap.bind("escape", escapeAction, { when: "always" });
+    });
+  }
+  const classes = () =>
+    [props.bare ? "" : FIELD_SURFACE, "w-full min-w-0 flex-row items-center px-2.5", SIZE[props.size ?? "default"], props.disabled ? "opacity-50" : "", props.class]
+      .filter(Boolean)
+      .join(" ");
+  return (
+    <View testID={props.testID} class={classes()}>
+      {props.bare ? null : <FieldEdges radius={7} invalid={props.invalid} />}
+      <BaseInput
+        value={props.value ?? ""}
+        placeholder={props.placeholder}
+        readonly={props.disabled}
+        disabled={props.disabled}
+        autoFocus={props.autoFocus}
+        autoCapitalize="none"
+        autoCorrect={false}
+        autoComplete="off"
+        accessibilityLabel={props.label ?? props.placeholder}
+        accessibilityState={{ disabled: props.disabled === true, invalid: props.invalid === true }}
+        onChange={({ value }) => props.onChange?.(value)}
+        onSubmit={({ text }) => props.onSubmit?.(text)}
+        onFocus={() => {
+          focused.set(true);
+          props.onFocus?.();
+        }}
+        onBlur={() => {
+          focused.set(false);
+          composing.set(false);
+          props.onBlur?.();
+        }}
+        onCompositionChange={({ composing: active }) => composing.set(active)}
+        class={`h-[21px] flex-1 bg-transparent text-[14px] text-foreground placeholder:text-muted-foreground selection:bg-interactive-selection ${props.inputClass ?? ""}`}
+      />
+    </View>
+  );
+}

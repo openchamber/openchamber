@@ -1,0 +1,1691 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OpenChamber controls, D to O</title>
+<style>
+  body { margin: 24px; font: 14px/1.5 -apple-system, system-ui, sans-serif; color: #262521; background: #fdfcfa; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 32px 0 4px; }
+  h2 small { font-weight: 400; color: #696960; margin-left: 8px; }
+  .intro { max-width: 960px; color: #46463f; }
+  .verdict { margin: 0 0 8px; font-size: 12px; color: #46463f; }
+  nav { columns: 3; font-size: 13px; max-width: 960px; }
+  .frames { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+  .frames figure { margin: 0; }
+  .frames figcaption { font-size: 12px; color: #696960; }
+  .frames img { max-width: 100%; display: block; border: 1px solid #e6e2de; }
+  pre { font-size: 12px; background: #f3f2f0; padding: 12px; overflow-x: auto; }
+  .difference { border-top: 1px solid #e6e2de; padding: 12px 0; }
+  .difference h3 { margin: 0 0 4px; font-size: 15px; }
+  .difference p { margin: 4px 0; max-width: 960px; }
+  .cause { color: #46463f; }
+  .crops { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 8px; }
+  .crop-pair { display: flex; flex-direction: column; gap: 4px; }
+  .crop-pair span { font-size: 12px; color: #696960; }
+  .crop { image-rendering: pixelated; background-repeat: no-repeat; border: 1px solid #e6e2de; }
+  .crop + .crop { border-color: #b35017; }
+  .missing { display: grid; place-items: center; font-size: 12px; color: #696960; }
+</style>
+</head>
+<body>
+<h1>OpenChamber controls, D to O</h1>
+<p class="intro">React fixtures and macOS windows in both appearances. The reference comparer matches controls and text. KeepAlive has behavior tests only: it retains a child's state across navigation and has no appearance of its own.</p>
+<nav><div><a href="#date-time-light">Date picker and time pill</a></div><div><a href="#date-time-open-light">Open calendar</a></div><div><a href="#dialog-light">Dialog</a></div><div><a href="#dialog-full-light">Full-size dialog</a></div><div><a href="#diff-count-light">Diff count</a></div><div><a href="#dropdown-menu-light">Dropdown and submenu</a></div><div><a href="#dropdown-trigger-light">Dropdown trigger</a></div><div><a href="#error-boundary-light">Error boundary</a></div><div><a href="#error-boundary-details-light">Expanded error details</a></div><div><a href="#file-search-light">Find in files: empty</a></div><div><a href="#file-search-busy-light">Find in files: searching</a></div><div><a href="#file-search-results-light">Find in files: results</a></div><div><a href="#fireworks-confetti-light">Confetti burst</a></div><div><a href="#fireworks-ghost-light">Halloween fireworks</a></div><div><a href="#fireworks-holiday-light">Holiday ornaments</a></div><div><a href="#fireworks-salute-light">Fireworks salute</a></div><div><a href="#heap-snapshot-light">Heap snapshot</a></div><div><a href="#help-dialog-light">Keyboard shortcuts</a></div><div><a href="#input-light">Text input</a></div><div><a href="#json-tree-light">JSON tree viewer</a></div><div><a href="#levitating-logo-light">Levitating logo</a></div><div><a href="#match-highlight-light">Search match highlighting</a></div><div><a href="#memory-debug-light">Debug panel: memory</a></div><div><a href="#memory-debug-streaming-light">Debug panel: streaming</a></div><div><a href="#memory-debug-requests-light">Debug panel: requests</a></div><div><a href="#mobile-header-light">Mobile header</a></div><div><a href="#mobile-overlay-panel-light">Mobile overlay panel</a></div><div><a href="#mobile-sheet-list-light">Mobile sheet list</a></div><div><a href="#number-input-light">Number input</a></div><div><a href="#number-input-mobile-light">Mobile number input</a></div><div><a href="#openchamber-logo-light">OpenChamber logo</a></div><div><a href="#overlay-scrollbar-light">Overlay scrollbar</a></div><div><a href="#status-dialog-light">Diagnostics dialog</a></div><div><a href="#status-dialog-empty-light">Empty diagnostics dialog</a></div></nav>
+<p><a href="#differences">Remaining visible differences</a> &middot; <a href="screens.html">The screens</a></p>
+<section class="pair" id="date-time-light">
+  <h2>Date picker and time pill, light <small>date-time</small></h2>
+  <p class="verdict">ref.mjs compare: 1 hints; matched 16 of 16 controls and 6 of 6 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="date-time/react.light.png" alt="React date-time light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="date-time/macos.light.png" alt="NSH date-time light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>#time-12h: w +1.41 px
+1 hints; matched 16 of 16 controls and 6 of 6 texts</pre></details>
+</section>
+<section class="pair" id="date-time-dark">
+  <h2>Date picker and time pill, dark <small>date-time</small></h2>
+  <p class="verdict">ref.mjs compare: 1 hints; matched 16 of 16 controls and 6 of 6 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="date-time/react.dark.png" alt="React date-time dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="date-time/macos.dark.png" alt="NSH date-time dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>#time-12h: w +1.41 px
+1 hints; matched 16 of 16 controls and 6 of 6 texts</pre></details>
+</section>
+<section class="pair" id="date-time-open-light">
+  <h2>Open calendar, light <small>date-time-open</small></h2>
+  <p class="verdict">ref.mjs compare: 0 hints; matched 57 of 57 controls and 53 of 53 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="date-time-open/react.light.png" alt="React date-time-open light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="date-time-open/macos.light.png" alt="NSH date-time-open light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>0 hints; matched 57 of 57 controls and 53 of 53 texts</pre></details>
+</section>
+<section class="pair" id="date-time-open-dark">
+  <h2>Open calendar, dark <small>date-time-open</small></h2>
+  <p class="verdict">ref.mjs compare: 0 hints; matched 57 of 57 controls and 53 of 53 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="date-time-open/react.dark.png" alt="React date-time-open dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="date-time-open/macos.dark.png" alt="NSH date-time-open dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>0 hints; matched 57 of 57 controls and 53 of 53 texts</pre></details>
+</section>
+<section class="pair" id="dialog-light">
+  <h2>Dialog, light <small>dialog</small></h2>
+  <p class="verdict">ref.mjs compare: 0 hints; matched 10 of 10 controls and 5 of 5 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="dialog/react.light.png" alt="React dialog light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="dialog/macos.light.png" alt="NSH dialog light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>0 hints; matched 10 of 10 controls and 5 of 5 texts</pre></details>
+</section>
+<section class="pair" id="dialog-dark">
+  <h2>Dialog, dark <small>dialog</small></h2>
+  <p class="verdict">ref.mjs compare: 0 hints; matched 10 of 10 controls and 5 of 5 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="dialog/react.dark.png" alt="React dialog dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="dialog/macos.dark.png" alt="NSH dialog dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>0 hints; matched 10 of 10 controls and 5 of 5 texts</pre></details>
+</section>
+<section class="pair" id="dialog-full-light">
+  <h2>Full-size dialog, light <small>dialog-full</small></h2>
+  <p class="verdict">ref.mjs compare: 0 hints; matched 10 of 10 controls and 5 of 5 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="dialog-full/react.light.png" alt="React dialog-full light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="dialog-full/macos.light.png" alt="NSH dialog-full light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>0 hints; matched 10 of 10 controls and 5 of 5 texts</pre></details>
+</section>
+<section class="pair" id="dialog-full-dark">
+  <h2>Full-size dialog, dark <small>dialog-full</small></h2>
+  <p class="verdict">ref.mjs compare: 0 hints; matched 10 of 10 controls and 5 of 5 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="dialog-full/react.dark.png" alt="React dialog-full dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="dialog-full/macos.dark.png" alt="NSH dialog-full dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>0 hints; matched 10 of 10 controls and 5 of 5 texts</pre></details>
+</section>
+<section class="pair" id="diff-count-light">
+  <h2>Diff count, light <small>diff-count</small></h2>
+  <p class="verdict">ref.mjs compare: 7 hints; matched 7 of 7 controls and 0 of 0 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="diff-count/react.light.png" alt="React diff-count light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="diff-count/macos.light.png" alt="NSH diff-count light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>#diff-both: w +1.17 px
+text "+12 −3": not in the reference (NSH at 16,16)
+text "+148 −1024": not in the reference (NSH at 16,52)
+text "+7 −0": not in the reference (NSH at 16,82)
+text "+0 −0": not in the reference (NSH at 16,111)
+text "+42": not in the reference (NSH at 16,147)
+text "−9": not in the reference (NSH at 16,177)
+7 hints; matched 7 of 7 controls and 0 of 0 texts</pre></details>
+</section>
+<section class="pair" id="diff-count-dark">
+  <h2>Diff count, dark <small>diff-count</small></h2>
+  <p class="verdict">ref.mjs compare: 7 hints; matched 7 of 7 controls and 0 of 0 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="diff-count/react.dark.png" alt="React diff-count dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="diff-count/macos.dark.png" alt="NSH diff-count dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>#diff-both: w +1.17 px
+text "+12 −3": not in the reference (NSH at 16,16)
+text "+148 −1024": not in the reference (NSH at 16,52)
+text "+7 −0": not in the reference (NSH at 16,82)
+text "+0 −0": not in the reference (NSH at 16,111)
+text "+42": not in the reference (NSH at 16,147)
+text "−9": not in the reference (NSH at 16,177)
+7 hints; matched 7 of 7 controls and 0 of 0 texts</pre></details>
+</section>
+<section class="pair" id="dropdown-menu-light">
+  <h2>Dropdown and submenu, light <small>dropdown-menu</small></h2>
+  <p class="verdict">ref.mjs compare: 14 hints; matched 19 of 19 controls and 7 of 7 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="dropdown-menu/react.light.png" alt="React dropdown-menu light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="dropdown-menu/macos.light.png" alt="NSH dropdown-menu light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "Options": not in the reference (NSH at 26,20)
+text "Rename": not in the reference (NSH at 50,84)
+text "Show sidebar": not in the reference (NSH at 28,173)
+text "Show tokens": not in the reference (NSH at 28,201)
+text "Name": not in the reference (NSH at 28,257)
+text "Date": not in the reference (NSH at 28,285)
+text "Move to": not in the reference (NSH at 28,318)
+#menu-sub-item: y -4 px
+text "openchamber": middle y -4 px
+text "Connect a provider first": not in the reference (NSH at 28,346)
+#menu-sub-item-2: y -4 px
+text "opencode": middle y -4 px
+text "Export": not in the reference (NSH at 28,400)
+text "Delete": not in the reference (NSH at 50,433)
+14 hints; matched 19 of 19 controls and 7 of 7 texts</pre></details>
+</section>
+<section class="pair" id="dropdown-menu-dark">
+  <h2>Dropdown and submenu, dark <small>dropdown-menu</small></h2>
+  <p class="verdict">ref.mjs compare: 14 hints; matched 19 of 19 controls and 7 of 7 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="dropdown-menu/react.dark.png" alt="React dropdown-menu dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="dropdown-menu/macos.dark.png" alt="NSH dropdown-menu dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "Options": not in the reference (NSH at 26,20)
+text "Rename": not in the reference (NSH at 50,84)
+text "Show sidebar": not in the reference (NSH at 28,173)
+text "Show tokens": not in the reference (NSH at 28,201)
+text "Name": not in the reference (NSH at 28,257)
+text "Date": not in the reference (NSH at 28,285)
+text "Move to": not in the reference (NSH at 28,318)
+#menu-sub-item: y -4 px
+text "openchamber": middle y -4 px
+text "Connect a provider first": not in the reference (NSH at 28,346)
+#menu-sub-item-2: y -4 px
+text "opencode": middle y -4 px
+text "Export": not in the reference (NSH at 28,400)
+text "Delete": not in the reference (NSH at 50,433)
+14 hints; matched 19 of 19 controls and 7 of 7 texts</pre></details>
+</section>
+<section class="pair" id="dropdown-trigger-light">
+  <h2>Dropdown trigger, light <small>dropdown-trigger</small></h2>
+  <p class="verdict">ref.mjs compare: 8 hints; matched 8 of 8 controls and 0 of 0 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="dropdown-trigger/react.light.png" alt="React dropdown-trigger light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="dropdown-trigger/macos.light.png" alt="NSH dropdown-trigger light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "Weekly": not in the reference (NSH at 26,20)
+text "Weekly": not in the reference (NSH at 28,62)
+text "Weekly": not in the reference (NSH at 28,112)
+text "Weekly": not in the reference (NSH at 26,160)
+text "Pick a day": not in the reference (NSH at 26,200)
+text "Weekly": not in the reference (NSH at 26,240)
+text "Claude Sonnet": not in the reference (NSH at 22,280)
+text "Claude Sonnet": not in the reference (NSH at 22,324)
+8 hints; matched 8 of 8 controls and 0 of 0 texts</pre></details>
+</section>
+<section class="pair" id="dropdown-trigger-dark">
+  <h2>Dropdown trigger, dark <small>dropdown-trigger</small></h2>
+  <p class="verdict">ref.mjs compare: 8 hints; matched 8 of 8 controls and 0 of 0 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="dropdown-trigger/react.dark.png" alt="React dropdown-trigger dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="dropdown-trigger/macos.dark.png" alt="NSH dropdown-trigger dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "Weekly": not in the reference (NSH at 26,20)
+text "Weekly": not in the reference (NSH at 28,62)
+text "Weekly": not in the reference (NSH at 28,112)
+text "Weekly": not in the reference (NSH at 26,160)
+text "Pick a day": not in the reference (NSH at 26,200)
+text "Weekly": not in the reference (NSH at 26,240)
+text "Claude Sonnet": not in the reference (NSH at 22,280)
+text "Claude Sonnet": not in the reference (NSH at 22,324)
+8 hints; matched 8 of 8 controls and 0 of 0 texts</pre></details>
+</section>
+<section class="pair" id="error-boundary-light">
+  <h2>Error boundary, light <small>error-boundary</small></h2>
+  <p class="verdict">ref.mjs compare: 2 hints; matched 10 of 10 controls and 3 of 3 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="error-boundary/react.light.png" alt="React error-boundary light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="error-boundary/macos.light.png" alt="NSH error-boundary light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "Something went wrong": not in the reference (NSH at 247,305)
+text "Try again": not in the reference (NSH at 204,471)
+2 hints; matched 10 of 10 controls and 3 of 3 texts</pre></details>
+</section>
+<section class="pair" id="error-boundary-dark">
+  <h2>Error boundary, dark <small>error-boundary</small></h2>
+  <p class="verdict">ref.mjs compare: 2 hints; matched 10 of 10 controls and 3 of 3 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="error-boundary/react.dark.png" alt="React error-boundary dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="error-boundary/macos.dark.png" alt="NSH error-boundary dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "Something went wrong": not in the reference (NSH at 247,305)
+text "Try again": not in the reference (NSH at 204,471)
+2 hints; matched 10 of 10 controls and 3 of 3 texts</pre></details>
+</section>
+<section class="pair" id="error-boundary-details-light">
+  <h2>Expanded error details, light <small>error-boundary-details</small></h2>
+  <p class="verdict">ref.mjs compare: 4 hints; matched 11 of 11 controls and 3 of 4 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="error-boundary-details/react.light.png" alt="React error-boundary-details light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="error-boundary-details/macos.light.png" alt="NSH error-boundary-details light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "Something went wrong": not in the reference (NSH at 247,205)
+text "Error: Cannot read properties of undefi…": not in the reference (NSH at 133,345)
+text "Error: Cannot read properties of undefi…": missing in NSH (reference at 133,346, 1271.53125×350)
+text "Try again": not in the reference (NSH at 204,571)
+4 hints; matched 11 of 11 controls and 3 of 4 texts</pre></details>
+</section>
+<section class="pair" id="error-boundary-details-dark">
+  <h2>Expanded error details, dark <small>error-boundary-details</small></h2>
+  <p class="verdict">ref.mjs compare: 4 hints; matched 11 of 11 controls and 3 of 4 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="error-boundary-details/react.dark.png" alt="React error-boundary-details dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="error-boundary-details/macos.dark.png" alt="NSH error-boundary-details dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "Something went wrong": not in the reference (NSH at 247,205)
+text "Error: Cannot read properties of undefi…": not in the reference (NSH at 133,345)
+text "Error: Cannot read properties of undefi…": missing in NSH (reference at 133,346, 1271.53125×350)
+text "Try again": not in the reference (NSH at 204,571)
+4 hints; matched 11 of 11 controls and 3 of 4 texts</pre></details>
+</section>
+<section class="pair" id="file-search-light">
+  <h2>Find in files: empty, light <small>file-search</small></h2>
+  <p class="verdict">ref.mjs compare: 3 hints; matched 5 of 5 controls and 1 of 1 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="file-search/react.light.png" alt="React file-search light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="file-search/macos.light.png" alt="NSH file-search light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "↑↓ to navigate": not in the reference (NSH at 744,575)
+text "↵ to open": not in the reference (NSH at 845,575)
+text "esc to close": not in the reference (NSH at 920,575)
+3 hints; matched 5 of 5 controls and 1 of 1 texts</pre></details>
+</section>
+<section class="pair" id="file-search-dark">
+  <h2>Find in files: empty, dark <small>file-search</small></h2>
+  <p class="verdict">ref.mjs compare: 3 hints; matched 5 of 5 controls and 1 of 1 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="file-search/react.dark.png" alt="React file-search dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="file-search/macos.dark.png" alt="NSH file-search dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "↑↓ to navigate": not in the reference (NSH at 744,575)
+text "↵ to open": not in the reference (NSH at 845,575)
+text "esc to close": not in the reference (NSH at 920,575)
+3 hints; matched 5 of 5 controls and 1 of 1 texts</pre></details>
+</section>
+<section class="pair" id="file-search-busy-light">
+  <h2>Find in files: searching, light <small>file-search-busy</small></h2>
+  <p class="verdict">ref.mjs compare: 3 hints; matched 5 of 5 controls and 1 of 1 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="file-search-busy/react.light.png" alt="React file-search-busy light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="file-search-busy/macos.light.png" alt="NSH file-search-busy light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "↑↓ to navigate": not in the reference (NSH at 744,575)
+text "↵ to open": not in the reference (NSH at 845,575)
+text "esc to close": not in the reference (NSH at 920,575)
+3 hints; matched 5 of 5 controls and 1 of 1 texts</pre></details>
+</section>
+<section class="pair" id="file-search-busy-dark">
+  <h2>Find in files: searching, dark <small>file-search-busy</small></h2>
+  <p class="verdict">ref.mjs compare: 3 hints; matched 5 of 5 controls and 1 of 1 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="file-search-busy/react.dark.png" alt="React file-search-busy dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="file-search-busy/macos.dark.png" alt="NSH file-search-busy dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "↑↓ to navigate": not in the reference (NSH at 744,575)
+text "↵ to open": not in the reference (NSH at 845,575)
+text "esc to close": not in the reference (NSH at 920,575)
+3 hints; matched 5 of 5 controls and 1 of 1 texts</pre></details>
+</section>
+<section class="pair" id="file-search-results-light">
+  <h2>Find in files: results, light <small>file-search-results</small></h2>
+  <p class="verdict">ref.mjs compare: 14 hints; matched 8 of 8 controls and 1 of 1 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="file-search-results/react.light.png" alt="React file-search-results light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="file-search-results/macos.light.png" alt="NSH file-search-results light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "a.ts": not in the reference (NSH at 308,134)
+text "‎src‎": not in the reference (NSH at 336,135)
+text "3": not in the reference (NSH at 978,135)
+text "needle = true;": not in the reference (NSH at 288,154)
+text "a.ts": not in the reference (NSH at 308,183)
+text "‎src‎": not in the reference (NSH at 336,184)
+text "7": not in the reference (NSH at 978,184)
+text "…if (needle) return;": not in the reference (NSH at 288,203)
+text "b.ts": not in the reference (NSH at 308,232)
+text "12": not in the reference (NSH at 970,233)
+text "needle();": not in the reference (NSH at 288,252)
+text "↑↓ to navigate": not in the reference (NSH at 744,575)
+text "↵ to open": not in the reference (NSH at 845,575)
+text "esc to close": not in the reference (NSH at 920,575)
+14 hints; matched 8 of 8 controls and 1 of 1 texts</pre></details>
+</section>
+<section class="pair" id="file-search-results-dark">
+  <h2>Find in files: results, dark <small>file-search-results</small></h2>
+  <p class="verdict">ref.mjs compare: 14 hints; matched 8 of 8 controls and 1 of 1 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="file-search-results/react.dark.png" alt="React file-search-results dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="file-search-results/macos.dark.png" alt="NSH file-search-results dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "a.ts": not in the reference (NSH at 308,134)
+text "‎src‎": not in the reference (NSH at 336,135)
+text "3": not in the reference (NSH at 978,135)
+text "needle = true;": not in the reference (NSH at 288,154)
+text "a.ts": not in the reference (NSH at 308,183)
+text "‎src‎": not in the reference (NSH at 336,184)
+text "7": not in the reference (NSH at 978,184)
+text "…if (needle) return;": not in the reference (NSH at 288,203)
+text "b.ts": not in the reference (NSH at 308,232)
+text "12": not in the reference (NSH at 970,233)
+text "needle();": not in the reference (NSH at 288,252)
+text "↑↓ to navigate": not in the reference (NSH at 744,575)
+text "↵ to open": not in the reference (NSH at 845,575)
+text "esc to close": not in the reference (NSH at 920,575)
+14 hints; matched 8 of 8 controls and 1 of 1 texts</pre></details>
+</section>
+<section class="pair" id="fireworks-confetti-light">
+  <h2>Confetti burst, light <small>fireworks-confetti</small></h2>
+  <p class="verdict">ref.mjs compare: 0 hints; matched 1 of 1 controls and 0 of 0 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="fireworks-confetti/react.light.png" alt="React fireworks-confetti light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="fireworks-confetti/macos.light.png" alt="NSH fireworks-confetti light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>0 hints; matched 1 of 1 controls and 0 of 0 texts</pre></details>
+</section>
+<section class="pair" id="fireworks-confetti-dark">
+  <h2>Confetti burst, dark <small>fireworks-confetti</small></h2>
+  <p class="verdict">ref.mjs compare: 0 hints; matched 1 of 1 controls and 0 of 0 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="fireworks-confetti/react.dark.png" alt="React fireworks-confetti dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="fireworks-confetti/macos.dark.png" alt="NSH fireworks-confetti dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>0 hints; matched 1 of 1 controls and 0 of 0 texts</pre></details>
+</section>
+<section class="pair" id="fireworks-ghost-light">
+  <h2>Halloween fireworks, light <small>fireworks-ghost</small></h2>
+  <p class="verdict">ref.mjs compare: 0 hints; matched 1 of 1 controls and 0 of 0 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="fireworks-ghost/react.light.png" alt="React fireworks-ghost light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="fireworks-ghost/macos.light.png" alt="NSH fireworks-ghost light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>0 hints; matched 1 of 1 controls and 0 of 0 texts</pre></details>
+</section>
+<section class="pair" id="fireworks-ghost-dark">
+  <h2>Halloween fireworks, dark <small>fireworks-ghost</small></h2>
+  <p class="verdict">ref.mjs compare: 0 hints; matched 1 of 1 controls and 0 of 0 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="fireworks-ghost/react.dark.png" alt="React fireworks-ghost dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="fireworks-ghost/macos.dark.png" alt="NSH fireworks-ghost dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>0 hints; matched 1 of 1 controls and 0 of 0 texts</pre></details>
+</section>
+<section class="pair" id="fireworks-holiday-light">
+  <h2>Holiday ornaments, light <small>fireworks-holiday</small></h2>
+  <p class="verdict">ref.mjs compare: 0 hints; matched 1 of 1 controls and 0 of 0 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="fireworks-holiday/react.light.png" alt="React fireworks-holiday light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="fireworks-holiday/macos.light.png" alt="NSH fireworks-holiday light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>0 hints; matched 1 of 1 controls and 0 of 0 texts</pre></details>
+</section>
+<section class="pair" id="fireworks-holiday-dark">
+  <h2>Holiday ornaments, dark <small>fireworks-holiday</small></h2>
+  <p class="verdict">ref.mjs compare: 0 hints; matched 1 of 1 controls and 0 of 0 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="fireworks-holiday/react.dark.png" alt="React fireworks-holiday dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="fireworks-holiday/macos.dark.png" alt="NSH fireworks-holiday dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>0 hints; matched 1 of 1 controls and 0 of 0 texts</pre></details>
+</section>
+<section class="pair" id="fireworks-salute-light">
+  <h2>Fireworks salute, light <small>fireworks-salute</small></h2>
+  <p class="verdict">ref.mjs compare: 0 hints; matched 1 of 1 controls and 0 of 0 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="fireworks-salute/react.light.png" alt="React fireworks-salute light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="fireworks-salute/macos.light.png" alt="NSH fireworks-salute light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>0 hints; matched 1 of 1 controls and 0 of 0 texts</pre></details>
+</section>
+<section class="pair" id="fireworks-salute-dark">
+  <h2>Fireworks salute, dark <small>fireworks-salute</small></h2>
+  <p class="verdict">ref.mjs compare: 0 hints; matched 1 of 1 controls and 0 of 0 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="fireworks-salute/react.dark.png" alt="React fireworks-salute dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="fireworks-salute/macos.dark.png" alt="NSH fireworks-salute dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>0 hints; matched 1 of 1 controls and 0 of 0 texts</pre></details>
+</section>
+<section class="pair" id="heap-snapshot-light">
+  <h2>Heap snapshot, light <small>heap-snapshot</small></h2>
+  <p class="verdict">ref.mjs compare: 6 hints; matched 13 of 13 controls and 9 of 9 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="heap-snapshot/react.light.png" alt="React heap-snapshot light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="heap-snapshot/macos.light.png" alt="NSH heap-snapshot light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "For memory reports. The file can hold A…": w -204.73 px
+#heap-written-path: x -1.38 px
+#heap-written-status: w -1.37 px
+text "Saved to /Users/me/.local/share/opencod…": w -246.42 px
+text "Copy path": x -1.38 px
+text "OpenCode couldn't write the snapshot.": w +120.31 px
+6 hints; matched 13 of 13 controls and 9 of 9 texts</pre></details>
+</section>
+<section class="pair" id="heap-snapshot-dark">
+  <h2>Heap snapshot, dark <small>heap-snapshot</small></h2>
+  <p class="verdict">ref.mjs compare: 6 hints; matched 13 of 13 controls and 9 of 9 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="heap-snapshot/react.dark.png" alt="React heap-snapshot dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="heap-snapshot/macos.dark.png" alt="NSH heap-snapshot dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "For memory reports. The file can hold A…": w -204.73 px
+#heap-written-path: x -1.38 px
+#heap-written-status: w -1.37 px
+text "Saved to /Users/me/.local/share/opencod…": w -246.42 px
+text "Copy path": x -1.38 px
+text "OpenCode couldn't write the snapshot.": w +120.31 px
+6 hints; matched 13 of 13 controls and 9 of 9 texts</pre></details>
+</section>
+<section class="pair" id="help-dialog-light">
+  <h2>Keyboard shortcuts, light <small>help-dialog</small></h2>
+  <p class="verdict">ref.mjs compare: 5 hints; matched 107 of 107 controls and 68 of 68 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="help-dialog/react.light.png" alt="React help-dialog light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="help-dialog/macos.light.png" alt="NSH help-dialog light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "Keyboard shortcuts": not in the reference (NSH at 112,39)
+text "Create a new lead, or switch the open d…": w +43.14 px
+text "• Use the command palette (⌘ + P) to qu…": w +136.83 px
+text "• The 5 most recent sessions appear in …": w +154.64 px
+text "• Two-step shortcuts: press the first c…": w +42.97 px
+5 hints; matched 107 of 107 controls and 68 of 68 texts</pre></details>
+</section>
+<section class="pair" id="help-dialog-dark">
+  <h2>Keyboard shortcuts, dark <small>help-dialog</small></h2>
+  <p class="verdict">ref.mjs compare: 5 hints; matched 107 of 107 controls and 68 of 68 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="help-dialog/react.dark.png" alt="React help-dialog dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="help-dialog/macos.dark.png" alt="NSH help-dialog dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "Keyboard shortcuts": not in the reference (NSH at 112,39)
+text "Create a new lead, or switch the open d…": w +43.14 px
+text "• Use the command palette (⌘ + P) to qu…": w +136.83 px
+text "• The 5 most recent sessions appear in …": w +154.64 px
+text "• Two-step shortcuts: press the first c…": w +42.97 px
+5 hints; matched 107 of 107 controls and 68 of 68 texts</pre></details>
+</section>
+<section class="pair" id="input-light">
+  <h2>Text input, light <small>input</small></h2>
+  <p class="verdict">ref.mjs compare: 0 hints; matched 7 of 7 controls and 0 of 0 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="input/react.light.png" alt="React input light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="input/macos.light.png" alt="NSH input light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>0 hints; matched 7 of 7 controls and 0 of 0 texts</pre></details>
+</section>
+<section class="pair" id="input-dark">
+  <h2>Text input, dark <small>input</small></h2>
+  <p class="verdict">ref.mjs compare: 0 hints; matched 7 of 7 controls and 0 of 0 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="input/react.dark.png" alt="React input dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="input/macos.dark.png" alt="NSH input dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>0 hints; matched 7 of 7 controls and 0 of 0 texts</pre></details>
+</section>
+<section class="pair" id="json-tree-light">
+  <h2>JSON tree viewer, light <small>json-tree</small></h2>
+  <p class="verdict">ref.mjs compare: 183 hints; matched 184 of 184 controls and 108 of 108 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="json-tree/react.light.png" alt="React json-tree light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="json-tree/macos.light.png" alt="NSH json-tree light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>#json-sample-expand: w -3.73 px
+#json-sample-collapse: x -3.73 px
+#json-sample-collapse: w -4 px
+#json-deep-expand: w -3.73 px
+#json-deep-collapse: x -3.73 px
+#json-deep-collapse: w -4 px
+text "Expand All": not in the reference (NSH at 46,24)
+text "Collapse All": not in the reference (NSH at 139,24)
+text "Expand All": not in the reference (NSH at 422,24)
+text "Collapse All": not in the reference (NSH at 515,24)
+#json-sample-key-1: w +1.64 px
+#json-sample-colon-1: x +1.64 px
+#json-sample-value-1: x +2.41 px
+#json-sample-value-1: w +3.08 px
+#json-deep-key-1: w +1.31 px
+#json-deep-colon-1: x +1.31 px
+#json-deep-value-1: x +2.08 px
+text ""name"": w +1.64 px
+text ":": x +1.64 px
+text ""openchamber"": x +2.41 px
+text ""a"": w +1.31 px
+text ":": x +1.31 px
+text "{": x +2.08 px
+#json-sample-key-2: w +1.97 px
+#json-sample-colon-2: x +1.97 px
+#json-sample-value-2: x +2.73 px
+#json-deep-key-2: w +1.31 px
+#json-deep-colon-2: x +1.31 px
+#json-deep-value-2: x +2.08 px
+text ":": x +1.97 px
+text "3": x +2.73 px
+text ""b"": w +1.31 px
+text ":": x +1.31 px
+text "{": x +2.08 px
+#json-sample-key-3: w +1.97 px
+#json-sample-colon-3: x +1.97 px
+#json-sample-value-3: x +2.73 px
+#json-sample-value-3: w +1.09 px
+#json-deep-key-3: w +1.31 px
+#json-deep-colon-3: x +1.31 px
+#json-deep-value-3: x +2.08 px
+text ":": x +1.97 px
+text "true": x +2.73 px
+text "true": w +1.09 px
+text ""c"": w +1.31 px
+text ":": x +1.31 px
+text "{": x +2.08 px
+#json-sample-key-4: w +2.75 px
+#json-sample-colon-4: x +2.75 px
+#json-sample-value-4: x +3.52 px
+#json-sample-value-4: w +1.09 px
+#json-deep-key-4: w +1.31 px
+#json-deep-colon-4: x +1.31 px
+#json-deep-value-4: x +2.08 px
+text ""homepage"": w +2.75 px
+text ":": x +2.75 px
+text "null": x +3.52 px
+text "null": w +1.09 px
+text ""d"": w +1.31 px
+text ":": x +1.31 px
+text "{": x +2.08 px
+#json-sample-key-5: w +3.08 px
+#json-sample-colon-5: x +3.08 px
+#json-sample-value-5: x +3.84 px
+#json-sample-value-5: w +12.06 px
+#json-deep-key-5: w +1.31 px
+#json-deep-colon-5: x +1.31 px
+#json-deep-value-5: x +2.08 px
+text ":": x +3.08 px
+text ""A desktop and web interface for OpenCo…": x +3.84 px
+text ""e"": w +1.31 px
+text ":": x +1.31 px
+text "{": x +2.08 px
+#json-sample-key-6: w +1.64 px
+#json-sample-colon-6: x +1.64 px
+#json-sample-value-6: x +2.41 px
+#json-deep-key-6: w +1.31 px
+#json-deep-colon-6: x +1.31 px
+#json-deep-value-6: x +2.08 px
+text ""tags"": w +1.64 px
+text ":": x +1.64 px
+text "[": x +2.41 px
+text ""f"": w +1.31 px
+text ":": x +1.31 px
+text "{": x +2.08 px
+#json-sample-value-7: x +1.53 px
+#json-sample-value-7: w +1.09 px
+#json-deep-key-7: w +1.31 px
+#json-deep-colon-7: x +1.31 px
+#json-deep-value-7: x +2.08 px
+text ""ui"": x +1.53 px
+text ""ui"": w +1.09 px
+text ""g"": w +1.31 px
+text ":": x +1.31 px
+text "1": x +2.08 px
+#json-sample-value-8: x +1.53 px
+#json-sample-value-8: w +1.42 px
+text ""agent"": x +1.53 px
+#json-sample-value-9: x +1.53 px
+#json-sample-value-9: w +1.97 px
+text ""desktop"": x +1.53 px
+#json-sample-value-10: x +1.53 px
+#json-sample-value-10: w +1.88 px
+text ""web"": x +1.53 px
+text ""web"": w +1.88 px
+#json-sample-key-12: w +1.42 px
+#json-sample-colon-12: x +1.42 px
+#json-sample-value-12: x +2.19 px
+text ":": x +1.42 px
+text "[": x +2.19 px
+#json-sample-value-13: x +1.53 px
+#json-sample-value-13: w +1.09 px
+text "4096": x +1.53 px
+text "4096": w +1.09 px
+#json-sample-value-14: x +1.53 px
+#json-sample-value-14: w +1.09 px
+text "4097": x +1.53 px
+text "4097": w +1.09 px
+#json-sample-key-16: w +1.97 px
+#json-sample-colon-16: x +1.97 px
+#json-sample-value-16: x +2.73 px
+text ":": x +1.97 px
+text "{": x +2.73 px
+#json-sample-key-17: w +1.88 px
+#json-sample-colon-17: x +1.87 px
+#json-sample-value-17: x +2.64 px
+#json-sample-value-17: w +1.64 px
+text ""dev"": w +1.88 px
+text ":": x +1.87 px
+text ""vite"": x +2.64 px
+text ""vite"": w +1.64 px
+#json-sample-key-18: w +1.42 px
+#json-sample-colon-18: x +1.42 px
+#json-sample-value-18: x +2.19 px
+#json-sample-value-18: w +6.81 px
+text ":": x +1.42 px
+text "{ "target": ..., "minify": ... }": x +2.19 px
+#json-sample-key-19: w +1.42 px
+#json-sample-colon-19: x +1.42 px
+#json-sample-value-19: x +2.19 px
+text ":": x +1.42 px
+text "{}": x +2.19 px
+#json-sample-key-20: w +2.2 px
+#json-sample-colon-20: x +2.2 px
+#json-sample-value-20: x +2.97 px
+#json-sample-value-20: w +1.97 px
+text ""matrix"": w +2.2 px
+text ":": x +2.2 px
+text "[1, 2, 3]": x +2.97 px
+#json-sample-key-21: w +1.64 px
+#json-sample-colon-21: x +1.64 px
+#json-sample-value-21: x +2.41 px
+#json-sample-value-21: w +1.97 px
+text ""many"": w +1.64 px
+text ":": x +1.64 px
+text "[5 items]": x +2.41 px
+#json-sample-key-23: w +1.64 px
+#json-sample-colon-23: x +1.64 px
+#json-sample-value-23: x +2.41 px
+text ""list"": w +1.64 px
+text ":": x +1.64 px
+text "[]": x +2.41 px
+#json-jsonc-expand: w -3.73 px
+#json-jsonc-collapse: x -3.73 px
+#json-jsonc-collapse: w -4 px
+text "Expand All": not in the reference (NSH at 46,704)
+text "Collapse All": not in the reference (NSH at 139,704)
+text "Invalid JSON": w +231.67 px
+text "Empty JSON content": w +195.95 px
+#json-jsonc-key-1: w +1.97 px
+#json-jsonc-colon-1: x +1.97 px
+#json-jsonc-value-1: x +2.73 px
+#json-jsonc-value-1: w +1.09 px
+text ":": x +1.97 px
+text "true": x +2.73 px
+text "true": w +1.09 px
+#json-jsonc-key-2: w +1.42 px
+#json-jsonc-colon-2: x +1.42 px
+#json-jsonc-value-2: x +2.19 px
+text ":": x +1.42 px
+text "[": x +2.19 px
+#json-jsonc-value-3: x +1.53 px
+text "1": x +1.53 px
+183 hints; matched 184 of 184 controls and 108 of 108 texts</pre></details>
+</section>
+<section class="pair" id="json-tree-dark">
+  <h2>JSON tree viewer, dark <small>json-tree</small></h2>
+  <p class="verdict">ref.mjs compare: 183 hints; matched 184 of 184 controls and 108 of 108 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="json-tree/react.dark.png" alt="React json-tree dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="json-tree/macos.dark.png" alt="NSH json-tree dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>#json-sample-expand: w -3.73 px
+#json-sample-collapse: x -3.73 px
+#json-sample-collapse: w -4 px
+#json-deep-expand: w -3.73 px
+#json-deep-collapse: x -3.73 px
+#json-deep-collapse: w -4 px
+text "Expand All": not in the reference (NSH at 46,24)
+text "Collapse All": not in the reference (NSH at 139,24)
+text "Expand All": not in the reference (NSH at 422,24)
+text "Collapse All": not in the reference (NSH at 515,24)
+#json-sample-key-1: w +1.64 px
+#json-sample-colon-1: x +1.64 px
+#json-sample-value-1: x +2.41 px
+#json-sample-value-1: w +3.08 px
+#json-deep-key-1: w +1.31 px
+#json-deep-colon-1: x +1.31 px
+#json-deep-value-1: x +2.08 px
+text ""name"": w +1.64 px
+text ":": x +1.64 px
+text ""openchamber"": x +2.41 px
+text ""a"": w +1.31 px
+text ":": x +1.31 px
+text "{": x +2.08 px
+#json-sample-key-2: w +1.97 px
+#json-sample-colon-2: x +1.97 px
+#json-sample-value-2: x +2.73 px
+#json-deep-key-2: w +1.31 px
+#json-deep-colon-2: x +1.31 px
+#json-deep-value-2: x +2.08 px
+text ":": x +1.97 px
+text "3": x +2.73 px
+text ""b"": w +1.31 px
+text ":": x +1.31 px
+text "{": x +2.08 px
+#json-sample-key-3: w +1.97 px
+#json-sample-colon-3: x +1.97 px
+#json-sample-value-3: x +2.73 px
+#json-sample-value-3: w +1.09 px
+#json-deep-key-3: w +1.31 px
+#json-deep-colon-3: x +1.31 px
+#json-deep-value-3: x +2.08 px
+text ":": x +1.97 px
+text "true": x +2.73 px
+text "true": w +1.09 px
+text ""c"": w +1.31 px
+text ":": x +1.31 px
+text "{": x +2.08 px
+#json-sample-key-4: w +2.75 px
+#json-sample-colon-4: x +2.75 px
+#json-sample-value-4: x +3.52 px
+#json-sample-value-4: w +1.09 px
+#json-deep-key-4: w +1.31 px
+#json-deep-colon-4: x +1.31 px
+#json-deep-value-4: x +2.08 px
+text ""homepage"": w +2.75 px
+text ":": x +2.75 px
+text "null": x +3.52 px
+text "null": w +1.09 px
+text ""d"": w +1.31 px
+text ":": x +1.31 px
+text "{": x +2.08 px
+#json-sample-key-5: w +3.08 px
+#json-sample-colon-5: x +3.08 px
+#json-sample-value-5: x +3.84 px
+#json-sample-value-5: w +12.06 px
+#json-deep-key-5: w +1.31 px
+#json-deep-colon-5: x +1.31 px
+#json-deep-value-5: x +2.08 px
+text ":": x +3.08 px
+text ""A desktop and web interface for OpenCo…": x +3.84 px
+text ""e"": w +1.31 px
+text ":": x +1.31 px
+text "{": x +2.08 px
+#json-sample-key-6: w +1.64 px
+#json-sample-colon-6: x +1.64 px
+#json-sample-value-6: x +2.41 px
+#json-deep-key-6: w +1.31 px
+#json-deep-colon-6: x +1.31 px
+#json-deep-value-6: x +2.08 px
+text ""tags"": w +1.64 px
+text ":": x +1.64 px
+text "[": x +2.41 px
+text ""f"": w +1.31 px
+text ":": x +1.31 px
+text "{": x +2.08 px
+#json-sample-value-7: x +1.53 px
+#json-sample-value-7: w +1.09 px
+#json-deep-key-7: w +1.31 px
+#json-deep-colon-7: x +1.31 px
+#json-deep-value-7: x +2.08 px
+text ""ui"": x +1.53 px
+text ""ui"": w +1.09 px
+text ""g"": w +1.31 px
+text ":": x +1.31 px
+text "1": x +2.08 px
+#json-sample-value-8: x +1.53 px
+#json-sample-value-8: w +1.42 px
+text ""agent"": x +1.53 px
+#json-sample-value-9: x +1.53 px
+#json-sample-value-9: w +1.97 px
+text ""desktop"": x +1.53 px
+#json-sample-value-10: x +1.53 px
+#json-sample-value-10: w +1.88 px
+text ""web"": x +1.53 px
+text ""web"": w +1.88 px
+#json-sample-key-12: w +1.42 px
+#json-sample-colon-12: x +1.42 px
+#json-sample-value-12: x +2.19 px
+text ":": x +1.42 px
+text "[": x +2.19 px
+#json-sample-value-13: x +1.53 px
+#json-sample-value-13: w +1.09 px
+text "4096": x +1.53 px
+text "4096": w +1.09 px
+#json-sample-value-14: x +1.53 px
+#json-sample-value-14: w +1.09 px
+text "4097": x +1.53 px
+text "4097": w +1.09 px
+#json-sample-key-16: w +1.97 px
+#json-sample-colon-16: x +1.97 px
+#json-sample-value-16: x +2.73 px
+text ":": x +1.97 px
+text "{": x +2.73 px
+#json-sample-key-17: w +1.88 px
+#json-sample-colon-17: x +1.87 px
+#json-sample-value-17: x +2.64 px
+#json-sample-value-17: w +1.64 px
+text ""dev"": w +1.88 px
+text ":": x +1.87 px
+text ""vite"": x +2.64 px
+text ""vite"": w +1.64 px
+#json-sample-key-18: w +1.42 px
+#json-sample-colon-18: x +1.42 px
+#json-sample-value-18: x +2.19 px
+#json-sample-value-18: w +6.81 px
+text ":": x +1.42 px
+text "{ "target": ..., "minify": ... }": x +2.19 px
+#json-sample-key-19: w +1.42 px
+#json-sample-colon-19: x +1.42 px
+#json-sample-value-19: x +2.19 px
+text ":": x +1.42 px
+text "{}": x +2.19 px
+#json-sample-key-20: w +2.2 px
+#json-sample-colon-20: x +2.2 px
+#json-sample-value-20: x +2.97 px
+#json-sample-value-20: w +1.97 px
+text ""matrix"": w +2.2 px
+text ":": x +2.2 px
+text "[1, 2, 3]": x +2.97 px
+#json-sample-key-21: w +1.64 px
+#json-sample-colon-21: x +1.64 px
+#json-sample-value-21: x +2.41 px
+#json-sample-value-21: w +1.97 px
+text ""many"": w +1.64 px
+text ":": x +1.64 px
+text "[5 items]": x +2.41 px
+#json-sample-key-23: w +1.64 px
+#json-sample-colon-23: x +1.64 px
+#json-sample-value-23: x +2.41 px
+text ""list"": w +1.64 px
+text ":": x +1.64 px
+text "[]": x +2.41 px
+#json-jsonc-expand: w -3.73 px
+#json-jsonc-collapse: x -3.73 px
+#json-jsonc-collapse: w -4 px
+text "Expand All": not in the reference (NSH at 46,704)
+text "Collapse All": not in the reference (NSH at 139,704)
+text "Invalid JSON": w +231.67 px
+text "Empty JSON content": w +195.95 px
+#json-jsonc-key-1: w +1.97 px
+#json-jsonc-colon-1: x +1.97 px
+#json-jsonc-value-1: x +2.73 px
+#json-jsonc-value-1: w +1.09 px
+text ":": x +1.97 px
+text "true": x +2.73 px
+text "true": w +1.09 px
+#json-jsonc-key-2: w +1.42 px
+#json-jsonc-colon-2: x +1.42 px
+#json-jsonc-value-2: x +2.19 px
+text ":": x +1.42 px
+text "[": x +2.19 px
+#json-jsonc-value-3: x +1.53 px
+text "1": x +1.53 px
+183 hints; matched 184 of 184 controls and 108 of 108 texts</pre></details>
+</section>
+<section class="pair" id="levitating-logo-light">
+  <h2>Levitating logo, light <small>levitating-logo</small></h2>
+  <p class="verdict">ref.mjs compare: 0 hints; matched 1 of 1 controls and 0 of 0 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="levitating-logo/react.light.png" alt="React levitating-logo light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="levitating-logo/macos.light.png" alt="NSH levitating-logo light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>0 hints; matched 1 of 1 controls and 0 of 0 texts</pre></details>
+</section>
+<section class="pair" id="levitating-logo-dark">
+  <h2>Levitating logo, dark <small>levitating-logo</small></h2>
+  <p class="verdict">ref.mjs compare: 0 hints; matched 1 of 1 controls and 0 of 0 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="levitating-logo/react.dark.png" alt="React levitating-logo dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="levitating-logo/macos.dark.png" alt="NSH levitating-logo dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>0 hints; matched 1 of 1 controls and 0 of 0 texts</pre></details>
+</section>
+<section class="pair" id="match-highlight-light">
+  <h2>Search match highlighting, light <small>match-highlight</small></h2>
+  <p class="verdict">ref.mjs compare: 0 hints; matched 5 of 5 controls and 5 of 5 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="match-highlight/react.light.png" alt="React match-highlight light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="match-highlight/macos.light.png" alt="NSH match-highlight light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>0 hints; matched 5 of 5 controls and 5 of 5 texts</pre></details>
+</section>
+<section class="pair" id="match-highlight-dark">
+  <h2>Search match highlighting, dark <small>match-highlight</small></h2>
+  <p class="verdict">ref.mjs compare: 0 hints; matched 5 of 5 controls and 5 of 5 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="match-highlight/react.dark.png" alt="React match-highlight dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="match-highlight/macos.dark.png" alt="NSH match-highlight dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>0 hints; matched 5 of 5 controls and 5 of 5 texts</pre></details>
+</section>
+<section class="pair" id="memory-debug-light">
+  <h2>Debug panel: memory, light <small>memory-debug</small></h2>
+  <p class="verdict">ref.mjs compare: 17 hints; matched 27 of 27 controls and 17 of 17 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="memory-debug/react.light.png" alt="React memory-debug light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="memory-debug/macos.light.png" alt="NSH memory-debug light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "Viewport Window": not in the reference (NSH at 33,781)
+text "120 messages": not in the reference (NSH at 363,781)
+text "Zombie Timeout": not in the reference (NSH at 33,803)
+text "10 minutes": not in the reference (NSH at 383,803)
+text "GitHub Total Requests": not in the reference (NSH at 33,825)
+text "17": not in the reference (NSH at 434,825)
+text "Sessions in Memory": not in the reference (NSH at 33,864)
+text "U 20 / A 22": not in the reference (NSH at 283,892)
+text "42 msgs": not in the reference (NSH at 376,892)
+text "!": not in the reference (NSH at 202,926)
+text "U 6 / A 6": not in the reference (NSH at 298,926)
+text "12 msgs": not in the reference (NSH at 376,926)
+text "U 1 / A 2": not in the reference (NSH at 282,960)
+text "3 msgs": not in the reference (NSH at 360,960)
+text "+5": not in the reference (NSH at 415,960)
+text "U 0 / A 0": not in the reference (NSH at 306,994)
+text "0 msgs": not in the reference (NSH at 384,994)
+17 hints; matched 27 of 27 controls and 17 of 17 texts</pre></details>
+</section>
+<section class="pair" id="memory-debug-dark">
+  <h2>Debug panel: memory, dark <small>memory-debug</small></h2>
+  <p class="verdict">ref.mjs compare: 17 hints; matched 27 of 27 controls and 17 of 17 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="memory-debug/react.dark.png" alt="React memory-debug dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="memory-debug/macos.dark.png" alt="NSH memory-debug dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "Viewport Window": not in the reference (NSH at 33,781)
+text "120 messages": not in the reference (NSH at 363,781)
+text "Zombie Timeout": not in the reference (NSH at 33,803)
+text "10 minutes": not in the reference (NSH at 383,803)
+text "GitHub Total Requests": not in the reference (NSH at 33,825)
+text "17": not in the reference (NSH at 434,825)
+text "Sessions in Memory": not in the reference (NSH at 33,864)
+text "U 20 / A 22": not in the reference (NSH at 283,892)
+text "42 msgs": not in the reference (NSH at 376,892)
+text "!": not in the reference (NSH at 202,926)
+text "U 6 / A 6": not in the reference (NSH at 298,926)
+text "12 msgs": not in the reference (NSH at 376,926)
+text "U 1 / A 2": not in the reference (NSH at 282,960)
+text "3 msgs": not in the reference (NSH at 360,960)
+text "+5": not in the reference (NSH at 415,960)
+text "U 0 / A 0": not in the reference (NSH at 306,994)
+text "0 msgs": not in the reference (NSH at 384,994)
+17 hints; matched 27 of 27 controls and 17 of 17 texts</pre></details>
+</section>
+<section class="pair" id="memory-debug-streaming-light">
+  <h2>Debug panel: streaming, light <small>memory-debug-streaming</small></h2>
+  <p class="verdict">ref.mjs compare: 33 hints; matched 65 of 65 controls and 41 of 41 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="memory-debug-streaming/react.light.png" alt="React memory-debug-streaming light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="memory-debug-streaming/macos.light.png" alt="NSH memory-debug-streaming light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "Copy exports both UI and VS Code stream…": w +32.78 px
+text "UI Streaming Metrics": not in the reference (NSH at 33,550)
+text "1.1s": not in the reference (NSH at 425,551)
+text "count 48": not in the reference (NSH at 42,672)
+text "avg 2.01": not in the reference (NSH at 141,672)
+text "max 6.25": not in the reference (NSH at 239,672)
+text "total 96.5": not in the reference (NSH at 338,672)
+text "count 31": not in the reference (NSH at 42,734)
+text "avg 2.266": not in the reference (NSH at 141,734)
+text "max 5.5": not in the reference (NSH at 239,734)
+text "total 70.25": not in the reference (NSH at 338,734)
+text "count 120": not in the reference (NSH at 42,796)
+text "avg 0.5": not in the reference (NSH at 141,796)
+text "max 2.5": not in the reference (NSH at 239,796)
+text "total 60": not in the reference (NSH at 338,796)
+text "count 64": not in the reference (NSH at 42,858)
+text "avg 0.648": not in the reference (NSH at 141,858)
+text "max 3": not in the reference (NSH at 239,858)
+text "total 41.5": not in the reference (NSH at 338,858)
+text "VS Code Bridge Metrics": not in the reference (NSH at 33,918)
+text "1.1s": not in the reference (NSH at 425,919)
+text "count 12": not in the reference (NSH at 42,920)
+text "avg 0.375": not in the reference (NSH at 141,920)
+text "max 0.75": not in the reference (NSH at 239,920)
+text "total 4.5": not in the reference (NSH at 338,920)
+text "count 3": not in the reference (NSH at 42,1000)
+text "avg 0.417": not in the reference (NSH at 141,1000)
+text "max 0.5": not in the reference (NSH at 239,1000)
+text "total 1.25": not in the reference (NSH at 338,1000)
+text "count 22": not in the reference (NSH at 42,1040)
+text "avg 0.398": not in the reference (NSH at 141,1040)
+text "max 1.25": not in the reference (NSH at 239,1040)
+text "total 8.75": not in the reference (NSH at 338,1040)
+33 hints; matched 65 of 65 controls and 41 of 41 texts</pre></details>
+</section>
+<section class="pair" id="memory-debug-streaming-dark">
+  <h2>Debug panel: streaming, dark <small>memory-debug-streaming</small></h2>
+  <p class="verdict">ref.mjs compare: 33 hints; matched 65 of 65 controls and 41 of 41 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="memory-debug-streaming/react.dark.png" alt="React memory-debug-streaming dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="memory-debug-streaming/macos.dark.png" alt="NSH memory-debug-streaming dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "Copy exports both UI and VS Code stream…": w +32.78 px
+text "UI Streaming Metrics": not in the reference (NSH at 33,550)
+text "1.1s": not in the reference (NSH at 425,551)
+text "count 48": not in the reference (NSH at 42,672)
+text "avg 2.01": not in the reference (NSH at 141,672)
+text "max 6.25": not in the reference (NSH at 239,672)
+text "total 96.5": not in the reference (NSH at 338,672)
+text "count 31": not in the reference (NSH at 42,734)
+text "avg 2.266": not in the reference (NSH at 141,734)
+text "max 5.5": not in the reference (NSH at 239,734)
+text "total 70.25": not in the reference (NSH at 338,734)
+text "count 120": not in the reference (NSH at 42,796)
+text "avg 0.5": not in the reference (NSH at 141,796)
+text "max 2.5": not in the reference (NSH at 239,796)
+text "total 60": not in the reference (NSH at 338,796)
+text "count 64": not in the reference (NSH at 42,858)
+text "avg 0.648": not in the reference (NSH at 141,858)
+text "max 3": not in the reference (NSH at 239,858)
+text "total 41.5": not in the reference (NSH at 338,858)
+text "VS Code Bridge Metrics": not in the reference (NSH at 33,918)
+text "1.1s": not in the reference (NSH at 425,919)
+text "count 12": not in the reference (NSH at 42,920)
+text "avg 0.375": not in the reference (NSH at 141,920)
+text "max 0.75": not in the reference (NSH at 239,920)
+text "total 4.5": not in the reference (NSH at 338,920)
+text "count 3": not in the reference (NSH at 42,1000)
+text "avg 0.417": not in the reference (NSH at 141,1000)
+text "max 0.5": not in the reference (NSH at 239,1000)
+text "total 1.25": not in the reference (NSH at 338,1000)
+text "count 22": not in the reference (NSH at 42,1040)
+text "avg 0.398": not in the reference (NSH at 141,1040)
+text "max 1.25": not in the reference (NSH at 239,1040)
+text "total 8.75": not in the reference (NSH at 338,1040)
+33 hints; matched 65 of 65 controls and 41 of 41 texts</pre></details>
+</section>
+<section class="pair" id="memory-debug-requests-light">
+  <h2>Debug panel: requests, light <small>memory-debug-requests</small></h2>
+  <p class="verdict">ref.mjs compare: 19 hints; matched 13 of 13 controls and 7 of 7 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="memory-debug-requests/react.light.png" alt="React memory-debug-requests light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="memory-debug-requests/macos.light.png" alt="NSH memory-debug-requests light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "1.1s": not in the reference (NSH at 252,815)
+text "In flight": not in the reference (NSH at 33,853)
+text "3": not in the reference (NSH at 390,853)
+text "· Peak": not in the reference (NSH at 398,853)
+text "9": not in the reference (NSH at 438,853)
+text "8": not in the reference (NSH at 33,877)
+text "Duration": not in the reference (NSH at 33,939)
+text "2.14 s": not in the reference (NSH at 409,939)
+text "1.22 s": not in the reference (NSH at 33,963)
+text "p50": not in the reference (NSH at 45,1025)
+text "0.00 s": not in the reference (NSH at 73,1025)
+text "p90": not in the reference (NSH at 135,1025)
+text "0.00 s": not in the reference (NSH at 163,1025)
+text "p99": not in the reference (NSH at 225,1025)
+text "0.00 s": not in the reference (NSH at 253,1025)
+text "max": not in the reference (NSH at 315,1025)
+text "0.00 s": not in the reference (NSH at 344,1025)
+text "last 300s": not in the reference (NSH at 33,1049)
+text "now": not in the reference (NSH at 422,1049)
+19 hints; matched 13 of 13 controls and 7 of 7 texts</pre></details>
+</section>
+<section class="pair" id="memory-debug-requests-dark">
+  <h2>Debug panel: requests, dark <small>memory-debug-requests</small></h2>
+  <p class="verdict">ref.mjs compare: 19 hints; matched 13 of 13 controls and 7 of 7 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="memory-debug-requests/react.dark.png" alt="React memory-debug-requests dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="memory-debug-requests/macos.dark.png" alt="NSH memory-debug-requests dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "1.1s": not in the reference (NSH at 252,815)
+text "In flight": not in the reference (NSH at 33,853)
+text "3": not in the reference (NSH at 390,853)
+text "· Peak": not in the reference (NSH at 398,853)
+text "9": not in the reference (NSH at 438,853)
+text "8": not in the reference (NSH at 33,877)
+text "Duration": not in the reference (NSH at 33,939)
+text "2.14 s": not in the reference (NSH at 409,939)
+text "1.22 s": not in the reference (NSH at 33,963)
+text "p50": not in the reference (NSH at 45,1025)
+text "0.00 s": not in the reference (NSH at 73,1025)
+text "p90": not in the reference (NSH at 135,1025)
+text "0.00 s": not in the reference (NSH at 163,1025)
+text "p99": not in the reference (NSH at 225,1025)
+text "0.00 s": not in the reference (NSH at 253,1025)
+text "max": not in the reference (NSH at 315,1025)
+text "0.00 s": not in the reference (NSH at 344,1025)
+text "last 300s": not in the reference (NSH at 33,1049)
+text "now": not in the reference (NSH at 422,1049)
+19 hints; matched 13 of 13 controls and 7 of 7 texts</pre></details>
+</section>
+<section class="pair" id="mobile-header-light">
+  <h2>Mobile header, light <small>mobile-header</small></h2>
+  <p class="verdict">ref.mjs compare: 1 hints; matched 4 of 4 controls and 1 of 1 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="mobile-header/react.light.png" alt="React mobile-header light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="mobile-header/macos.light.png" alt="NSH mobile-header light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "Session title": w +167.84 px
+1 hints; matched 4 of 4 controls and 1 of 1 texts</pre></details>
+</section>
+<section class="pair" id="mobile-header-dark">
+  <h2>Mobile header, dark <small>mobile-header</small></h2>
+  <p class="verdict">ref.mjs compare: 1 hints; matched 4 of 4 controls and 1 of 1 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="mobile-header/react.dark.png" alt="React mobile-header dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="mobile-header/macos.dark.png" alt="NSH mobile-header dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "Session title": w +167.84 px
+1 hints; matched 4 of 4 controls and 1 of 1 texts</pre></details>
+</section>
+<section class="pair" id="mobile-overlay-panel-light">
+  <h2>Mobile overlay panel, light <small>mobile-overlay-panel</small></h2>
+  <p class="verdict">ref.mjs compare: 13 hints; matched 13 of 13 controls and 1 of 1 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="mobile-overlay-panel/react.light.png" alt="React mobile-overlay-panel light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="mobile-overlay-panel/macos.light.png" alt="NSH mobile-overlay-panel light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>#reopen: not in the reference (NSH at 0,0)
+#panel-close: radius 10 10 10 10 instead of 9 9 9 9
+text "Claude Opus 5.5": not in the reference (NSH at 401,599)
+text "Anthropic": not in the reference (NSH at 790,599)
+text "GPT 6.2": not in the reference (NSH at 401,630)
+text "OpenAI": not in the reference (NSH at 829,630)
+text "DeepSeek V4.1 Flash": not in the reference (NSH at 401,661)
+text "OpenCode Go": not in the reference (NSH at 790,661)
+text "GLM 5.3 Flash": not in the reference (NSH at 401,692)
+text "Z.ai": not in the reference (NSH at 851,692)
+text "Muse Spark 1.3": not in the reference (NSH at 401,723)
+text "OpenCode Go": not in the reference (NSH at 790,723)
+text "Manage providers": not in the reference (NSH at 583,768)
+13 hints; matched 13 of 13 controls and 1 of 1 texts</pre></details>
+</section>
+<section class="pair" id="mobile-overlay-panel-dark">
+  <h2>Mobile overlay panel, dark <small>mobile-overlay-panel</small></h2>
+  <p class="verdict">ref.mjs compare: 13 hints; matched 13 of 13 controls and 1 of 1 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="mobile-overlay-panel/react.dark.png" alt="React mobile-overlay-panel dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="mobile-overlay-panel/macos.dark.png" alt="NSH mobile-overlay-panel dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>#reopen: not in the reference (NSH at 0,0)
+#panel-close: radius 10 10 10 10 instead of 9 9 9 9
+text "Claude Opus 5.5": not in the reference (NSH at 401,599)
+text "Anthropic": not in the reference (NSH at 790,599)
+text "GPT 6.2": not in the reference (NSH at 401,630)
+text "OpenAI": not in the reference (NSH at 829,630)
+text "DeepSeek V4.1 Flash": not in the reference (NSH at 401,661)
+text "OpenCode Go": not in the reference (NSH at 790,661)
+text "GLM 5.3 Flash": not in the reference (NSH at 401,692)
+text "Z.ai": not in the reference (NSH at 851,692)
+text "Muse Spark 1.3": not in the reference (NSH at 401,723)
+text "OpenCode Go": not in the reference (NSH at 790,723)
+text "Manage providers": not in the reference (NSH at 583,768)
+13 hints; matched 13 of 13 controls and 1 of 1 texts</pre></details>
+</section>
+<section class="pair" id="mobile-sheet-list-light">
+  <h2>Mobile sheet list, light <small>mobile-sheet-list</small></h2>
+  <p class="verdict">ref.mjs compare: 12 hints; matched 19 of 19 controls and 0 of 0 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="mobile-sheet-list/react.light.png" alt="React mobile-sheet-list light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="mobile-sheet-list/macos.light.png" alt="NSH mobile-sheet-list light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "PROJECTS": not in the reference (NSH at 32,67)
+text "3": not in the reference (NSH at 320,67)
+text "openchamber": not in the reference (NSH at 58,97)
+text "openchamber-nsh": not in the reference (NSH at 58,128)
+text "port/nsh": not in the reference (NSH at 58,159)
+text "2 days ago": not in the reference (NSH at 264,159)
+text "ACTIONS": not in the reference (NSH at 32,197)
+text "Settings": not in the reference (NSH at 58,227)
+text "Disabled action": not in the reference (NSH at 58,258)
+text "Delete session": not in the reference (NSH at 58,289)
+text "A very long row label that has to trunc…": not in the reference (NSH at 58,320)
+text "meta": not in the reference (NSH at 298,320)
+12 hints; matched 19 of 19 controls and 0 of 0 texts</pre></details>
+</section>
+<section class="pair" id="mobile-sheet-list-dark">
+  <h2>Mobile sheet list, dark <small>mobile-sheet-list</small></h2>
+  <p class="verdict">ref.mjs compare: 12 hints; matched 19 of 19 controls and 0 of 0 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="mobile-sheet-list/react.dark.png" alt="React mobile-sheet-list dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="mobile-sheet-list/macos.dark.png" alt="NSH mobile-sheet-list dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "PROJECTS": not in the reference (NSH at 32,67)
+text "3": not in the reference (NSH at 320,67)
+text "openchamber": not in the reference (NSH at 58,97)
+text "openchamber-nsh": not in the reference (NSH at 58,128)
+text "port/nsh": not in the reference (NSH at 58,159)
+text "2 days ago": not in the reference (NSH at 264,159)
+text "ACTIONS": not in the reference (NSH at 32,197)
+text "Settings": not in the reference (NSH at 58,227)
+text "Disabled action": not in the reference (NSH at 58,258)
+text "Delete session": not in the reference (NSH at 58,289)
+text "A very long row label that has to trunc…": not in the reference (NSH at 58,320)
+text "meta": not in the reference (NSH at 298,320)
+12 hints; matched 19 of 19 controls and 0 of 0 texts</pre></details>
+</section>
+<section class="pair" id="number-input-light">
+  <h2>Number input, light <small>number-input</small></h2>
+  <p class="verdict">ref.mjs compare: 0 hints; matched 24 of 24 controls and 0 of 0 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="number-input/react.light.png" alt="React number-input light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="number-input/macos.light.png" alt="NSH number-input light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>0 hints; matched 24 of 24 controls and 0 of 0 texts</pre></details>
+</section>
+<section class="pair" id="number-input-dark">
+  <h2>Number input, dark <small>number-input</small></h2>
+  <p class="verdict">ref.mjs compare: 0 hints; matched 24 of 24 controls and 0 of 0 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="number-input/react.dark.png" alt="React number-input dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="number-input/macos.dark.png" alt="NSH number-input dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>0 hints; matched 24 of 24 controls and 0 of 0 texts</pre></details>
+</section>
+<section class="pair" id="number-input-mobile-light">
+  <h2>Mobile number input, light <small>number-input-mobile</small></h2>
+  <p class="verdict">ref.mjs compare: 0 hints; matched 20 of 20 controls and 5 of 5 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="number-input-mobile/react.light.png" alt="React number-input-mobile light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="number-input-mobile/macos.light.png" alt="NSH number-input-mobile light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>0 hints; matched 20 of 20 controls and 5 of 5 texts</pre></details>
+</section>
+<section class="pair" id="number-input-mobile-dark">
+  <h2>Mobile number input, dark <small>number-input-mobile</small></h2>
+  <p class="verdict">ref.mjs compare: 0 hints; matched 20 of 20 controls and 5 of 5 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="number-input-mobile/react.dark.png" alt="React number-input-mobile dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="number-input-mobile/macos.dark.png" alt="NSH number-input-mobile dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>0 hints; matched 20 of 20 controls and 5 of 5 texts</pre></details>
+</section>
+<section class="pair" id="openchamber-logo-light">
+  <h2>OpenChamber logo, light <small>openchamber-logo</small></h2>
+  <p class="verdict">ref.mjs compare: 4 hints; matched 4 of 4 controls and 0 of 0 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="openchamber-logo/react.light.png" alt="React openchamber-logo light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="openchamber-logo/macos.light.png" alt="NSH openchamber-logo light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>#logo-default-art: not in the reference (NSH at 16,16)
+#logo-default-art-tier-0: not in the reference (NSH at 16,16)
+#logo-default-art-tier-1: not in the reference (NSH at 16,16)
+#logo-default-art-tier-2: not in the reference (NSH at 16,16)
+4 hints; matched 4 of 4 controls and 0 of 0 texts</pre></details>
+</section>
+<section class="pair" id="openchamber-logo-dark">
+  <h2>OpenChamber logo, dark <small>openchamber-logo</small></h2>
+  <p class="verdict">ref.mjs compare: 4 hints; matched 4 of 4 controls and 0 of 0 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="openchamber-logo/react.dark.png" alt="React openchamber-logo dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="openchamber-logo/macos.dark.png" alt="NSH openchamber-logo dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>#logo-default-art: not in the reference (NSH at 16,16)
+#logo-default-art-tier-0: not in the reference (NSH at 16,16)
+#logo-default-art-tier-1: not in the reference (NSH at 16,16)
+#logo-default-art-tier-2: not in the reference (NSH at 16,16)
+4 hints; matched 4 of 4 controls and 0 of 0 texts</pre></details>
+</section>
+<section class="pair" id="overlay-scrollbar-light">
+  <h2>Overlay scrollbar, light <small>overlay-scrollbar</small></h2>
+  <p class="verdict">ref.mjs compare: 129 hints; matched 5 of 5 controls and 0 of 0 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="overlay-scrollbar/react.light.png" alt="React overlay-scrollbar light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="overlay-scrollbar/macos.light.png" alt="NSH overlay-scrollbar light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "Row 1": not in the reference (NSH at 24,16)
+text "Row 1": not in the reference (NSH at 240,16)
+text "Row 1": not in the reference (NSH at 456,16)
+text "Row 1": not in the reference (NSH at 672,16)
+#scroll-long-bar: not in the reference (NSH at 206,24)
+#scroll-short-bar: not in the reference (NSH at 422,24)
+#scroll-fits-bar: not in the reference (NSH at 854,24)
+text "Row 2": not in the reference (NSH at 24,40)
+text "Row 2": not in the reference (NSH at 240,40)
+text "Row 2": not in the reference (NSH at 456,40)
+text "Row 2": not in the reference (NSH at 672,40)
+#scroll-reserved-bar: not in the reference (NSH at 638,56)
+text "Row 3": not in the reference (NSH at 24,64)
+text "Row 3": not in the reference (NSH at 240,64)
+text "Row 3": not in the reference (NSH at 456,64)
+text "Row 3": not in the reference (NSH at 672,64)
+text "Row 4": not in the reference (NSH at 24,88)
+text "Row 4": not in the reference (NSH at 240,88)
+text "Row 4": not in the reference (NSH at 456,88)
+text "Row 4": not in the reference (NSH at 672,88)
+text "Row 5": not in the reference (NSH at 24,112)
+text "Row 5": not in the reference (NSH at 240,112)
+text "Row 5": not in the reference (NSH at 456,112)
+text "Row 5": not in the reference (NSH at 672,112)
+text "Row 6": not in the reference (NSH at 24,136)
+text "Row 6": not in the reference (NSH at 240,136)
+text "Row 6": not in the reference (NSH at 456,136)
+text "Row 7": not in the reference (NSH at 24,160)
+text "Row 7": not in the reference (NSH at 240,160)
+text "Row 7": not in the reference (NSH at 456,160)
+text "Row 8": not in the reference (NSH at 24,184)
+text "Row 8": not in the reference (NSH at 240,184)
+text "Row 8": not in the reference (NSH at 456,184)
+text "Row 9": not in the reference (NSH at 24,208)
+text "Row 9": not in the reference (NSH at 240,208)
+text "Row 9": not in the reference (NSH at 456,208)
+text "Row 1": not in the reference (NSH at 24,232)
+text "Row 10": not in the reference (NSH at 24,232)
+text "Row 2": not in the reference (NSH at 72,232)
+text "Row 3": not in the reference (NSH at 120,232)
+text "Row 4": not in the reference (NSH at 168,232)
+text "Row 5": not in the reference (NSH at 216,232)
+text "Row 6": not in the reference (NSH at 264,232)
+text "Row 7": not in the reference (NSH at 312,232)
+text "Row 8": not in the reference (NSH at 360,232)
+text "Row 9": not in the reference (NSH at 408,232)
+text "Row 10": not in the reference (NSH at 456,232)
+text "Row 10": not in the reference (NSH at 456,232)
+text "Row 11": not in the reference (NSH at 504,232)
+text "Row 12": not in the reference (NSH at 552,232)
+text "Row 13": not in the reference (NSH at 600,232)
+text "Row 14": not in the reference (NSH at 648,232)
+text "Row 15": not in the reference (NSH at 696,232)
+text "Row 16": not in the reference (NSH at 744,232)
+text "Row 17": not in the reference (NSH at 792,232)
+text "Row 18": not in the reference (NSH at 840,232)
+text "Row 19": not in the reference (NSH at 888,232)
+text "Row 20": not in the reference (NSH at 936,232)
+text "Row 21": not in the reference (NSH at 984,232)
+text "Row 22": not in the reference (NSH at 1032,232)
+text "Row 23": not in the reference (NSH at 1080,232)
+text "Row 24": not in the reference (NSH at 1128,232)
+text "Row 25": not in the reference (NSH at 1176,232)
+text "Row 26": not in the reference (NSH at 1224,232)
+text "Row 27": not in the reference (NSH at 1272,232)
+text "Row 28": not in the reference (NSH at 1320,232)
+text "Row 29": not in the reference (NSH at 1368,232)
+text "Row 30": not in the reference (NSH at 1416,232)
+text "Row 11": not in the reference (NSH at 24,256)
+text "Row 11": not in the reference (NSH at 456,256)
+text "Row 12": not in the reference (NSH at 24,280)
+text "Row 12": not in the reference (NSH at 456,280)
+#scroll-wide-bar: not in the reference (NSH at 24,286)
+text "Row 13": not in the reference (NSH at 24,304)
+text "Row 13": not in the reference (NSH at 456,304)
+text "Row 14": not in the reference (NSH at 24,328)
+text "Row 14": not in the reference (NSH at 456,328)
+text "Row 15": not in the reference (NSH at 24,352)
+text "Row 15": not in the reference (NSH at 456,352)
+text "Row 16": not in the reference (NSH at 24,376)
+text "Row 16": not in the reference (NSH at 456,376)
+text "Row 17": not in the reference (NSH at 24,400)
+text "Row 17": not in the reference (NSH at 456,400)
+text "Row 18": not in the reference (NSH at 24,424)
+text "Row 18": not in the reference (NSH at 456,424)
+text "Row 19": not in the reference (NSH at 24,448)
+text "Row 19": not in the reference (NSH at 456,448)
+text "Row 20": not in the reference (NSH at 24,472)
+text "Row 20": not in the reference (NSH at 456,472)
+text "Row 21": not in the reference (NSH at 24,496)
+text "Row 21": not in the reference (NSH at 456,496)
+text "Row 22": not in the reference (NSH at 24,520)
+text "Row 22": not in the reference (NSH at 456,520)
+text "Row 23": not in the reference (NSH at 24,544)
+text "Row 23": not in the reference (NSH at 456,544)
+text "Row 24": not in the reference (NSH at 24,568)
+text "Row 24": not in the reference (NSH at 456,568)
+text "Row 25": not in the reference (NSH at 24,592)
+text "Row 25": not in the reference (NSH at 456,592)
+text "Row 26": not in the reference (NSH at 24,616)
+text "Row 26": not in the reference (NSH at 456,616)
+text "Row 27": not in the reference (NSH at 24,640)
+text "Row 27": not in the reference (NSH at 456,640)
+text "Row 28": not in the reference (NSH at 24,664)
+text "Row 28": not in the reference (NSH at 456,664)
+text "Row 29": not in the reference (NSH at 24,688)
+text "Row 29": not in the reference (NSH at 456,688)
+text "Row 30": not in the reference (NSH at 24,712)
+text "Row 30": not in the reference (NSH at 456,712)
+text "Row 31": not in the reference (NSH at 24,736)
+text "Row 31": not in the reference (NSH at 456,736)
+text "Row 32": not in the reference (NSH at 24,760)
+text "Row 32": not in the reference (NSH at 456,760)
+text "Row 33": not in the reference (NSH at 24,784)
+text "Row 33": not in the reference (NSH at 456,784)
+text "Row 34": not in the reference (NSH at 24,808)
+text "Row 34": not in the reference (NSH at 456,808)
+text "Row 35": not in the reference (NSH at 24,832)
+text "Row 35": not in the reference (NSH at 456,832)
+text "Row 36": not in the reference (NSH at 24,856)
+text "Row 36": not in the reference (NSH at 456,856)
+text "Row 37": not in the reference (NSH at 24,880)
+text "Row 37": not in the reference (NSH at 456,880)
+text "Row 38": not in the reference (NSH at 24,904)
+text "Row 38": not in the reference (NSH at 456,904)
+text "Row 39": not in the reference (NSH at 24,928)
+text "Row 39": not in the reference (NSH at 456,928)
+text "Row 40": not in the reference (NSH at 24,952)
+text "Row 40": not in the reference (NSH at 456,952)
+129 hints; matched 5 of 5 controls and 0 of 0 texts</pre></details>
+</section>
+<section class="pair" id="overlay-scrollbar-dark">
+  <h2>Overlay scrollbar, dark <small>overlay-scrollbar</small></h2>
+  <p class="verdict">ref.mjs compare: 129 hints; matched 5 of 5 controls and 0 of 0 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="overlay-scrollbar/react.dark.png" alt="React overlay-scrollbar dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="overlay-scrollbar/macos.dark.png" alt="NSH overlay-scrollbar dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "Row 1": not in the reference (NSH at 24,16)
+text "Row 1": not in the reference (NSH at 240,16)
+text "Row 1": not in the reference (NSH at 456,16)
+text "Row 1": not in the reference (NSH at 672,16)
+#scroll-long-bar: not in the reference (NSH at 206,24)
+#scroll-short-bar: not in the reference (NSH at 422,24)
+#scroll-fits-bar: not in the reference (NSH at 854,24)
+text "Row 2": not in the reference (NSH at 24,40)
+text "Row 2": not in the reference (NSH at 240,40)
+text "Row 2": not in the reference (NSH at 456,40)
+text "Row 2": not in the reference (NSH at 672,40)
+#scroll-reserved-bar: not in the reference (NSH at 638,56)
+text "Row 3": not in the reference (NSH at 24,64)
+text "Row 3": not in the reference (NSH at 240,64)
+text "Row 3": not in the reference (NSH at 456,64)
+text "Row 3": not in the reference (NSH at 672,64)
+text "Row 4": not in the reference (NSH at 24,88)
+text "Row 4": not in the reference (NSH at 240,88)
+text "Row 4": not in the reference (NSH at 456,88)
+text "Row 4": not in the reference (NSH at 672,88)
+text "Row 5": not in the reference (NSH at 24,112)
+text "Row 5": not in the reference (NSH at 240,112)
+text "Row 5": not in the reference (NSH at 456,112)
+text "Row 5": not in the reference (NSH at 672,112)
+text "Row 6": not in the reference (NSH at 24,136)
+text "Row 6": not in the reference (NSH at 240,136)
+text "Row 6": not in the reference (NSH at 456,136)
+text "Row 7": not in the reference (NSH at 24,160)
+text "Row 7": not in the reference (NSH at 240,160)
+text "Row 7": not in the reference (NSH at 456,160)
+text "Row 8": not in the reference (NSH at 24,184)
+text "Row 8": not in the reference (NSH at 240,184)
+text "Row 8": not in the reference (NSH at 456,184)
+text "Row 9": not in the reference (NSH at 24,208)
+text "Row 9": not in the reference (NSH at 240,208)
+text "Row 9": not in the reference (NSH at 456,208)
+text "Row 1": not in the reference (NSH at 24,232)
+text "Row 10": not in the reference (NSH at 24,232)
+text "Row 2": not in the reference (NSH at 72,232)
+text "Row 3": not in the reference (NSH at 120,232)
+text "Row 4": not in the reference (NSH at 168,232)
+text "Row 5": not in the reference (NSH at 216,232)
+text "Row 6": not in the reference (NSH at 264,232)
+text "Row 7": not in the reference (NSH at 312,232)
+text "Row 8": not in the reference (NSH at 360,232)
+text "Row 9": not in the reference (NSH at 408,232)
+text "Row 10": not in the reference (NSH at 456,232)
+text "Row 10": not in the reference (NSH at 456,232)
+text "Row 11": not in the reference (NSH at 504,232)
+text "Row 12": not in the reference (NSH at 552,232)
+text "Row 13": not in the reference (NSH at 600,232)
+text "Row 14": not in the reference (NSH at 648,232)
+text "Row 15": not in the reference (NSH at 696,232)
+text "Row 16": not in the reference (NSH at 744,232)
+text "Row 17": not in the reference (NSH at 792,232)
+text "Row 18": not in the reference (NSH at 840,232)
+text "Row 19": not in the reference (NSH at 888,232)
+text "Row 20": not in the reference (NSH at 936,232)
+text "Row 21": not in the reference (NSH at 984,232)
+text "Row 22": not in the reference (NSH at 1032,232)
+text "Row 23": not in the reference (NSH at 1080,232)
+text "Row 24": not in the reference (NSH at 1128,232)
+text "Row 25": not in the reference (NSH at 1176,232)
+text "Row 26": not in the reference (NSH at 1224,232)
+text "Row 27": not in the reference (NSH at 1272,232)
+text "Row 28": not in the reference (NSH at 1320,232)
+text "Row 29": not in the reference (NSH at 1368,232)
+text "Row 30": not in the reference (NSH at 1416,232)
+text "Row 11": not in the reference (NSH at 24,256)
+text "Row 11": not in the reference (NSH at 456,256)
+text "Row 12": not in the reference (NSH at 24,280)
+text "Row 12": not in the reference (NSH at 456,280)
+#scroll-wide-bar: not in the reference (NSH at 24,286)
+text "Row 13": not in the reference (NSH at 24,304)
+text "Row 13": not in the reference (NSH at 456,304)
+text "Row 14": not in the reference (NSH at 24,328)
+text "Row 14": not in the reference (NSH at 456,328)
+text "Row 15": not in the reference (NSH at 24,352)
+text "Row 15": not in the reference (NSH at 456,352)
+text "Row 16": not in the reference (NSH at 24,376)
+text "Row 16": not in the reference (NSH at 456,376)
+text "Row 17": not in the reference (NSH at 24,400)
+text "Row 17": not in the reference (NSH at 456,400)
+text "Row 18": not in the reference (NSH at 24,424)
+text "Row 18": not in the reference (NSH at 456,424)
+text "Row 19": not in the reference (NSH at 24,448)
+text "Row 19": not in the reference (NSH at 456,448)
+text "Row 20": not in the reference (NSH at 24,472)
+text "Row 20": not in the reference (NSH at 456,472)
+text "Row 21": not in the reference (NSH at 24,496)
+text "Row 21": not in the reference (NSH at 456,496)
+text "Row 22": not in the reference (NSH at 24,520)
+text "Row 22": not in the reference (NSH at 456,520)
+text "Row 23": not in the reference (NSH at 24,544)
+text "Row 23": not in the reference (NSH at 456,544)
+text "Row 24": not in the reference (NSH at 24,568)
+text "Row 24": not in the reference (NSH at 456,568)
+text "Row 25": not in the reference (NSH at 24,592)
+text "Row 25": not in the reference (NSH at 456,592)
+text "Row 26": not in the reference (NSH at 24,616)
+text "Row 26": not in the reference (NSH at 456,616)
+text "Row 27": not in the reference (NSH at 24,640)
+text "Row 27": not in the reference (NSH at 456,640)
+text "Row 28": not in the reference (NSH at 24,664)
+text "Row 28": not in the reference (NSH at 456,664)
+text "Row 29": not in the reference (NSH at 24,688)
+text "Row 29": not in the reference (NSH at 456,688)
+text "Row 30": not in the reference (NSH at 24,712)
+text "Row 30": not in the reference (NSH at 456,712)
+text "Row 31": not in the reference (NSH at 24,736)
+text "Row 31": not in the reference (NSH at 456,736)
+text "Row 32": not in the reference (NSH at 24,760)
+text "Row 32": not in the reference (NSH at 456,760)
+text "Row 33": not in the reference (NSH at 24,784)
+text "Row 33": not in the reference (NSH at 456,784)
+text "Row 34": not in the reference (NSH at 24,808)
+text "Row 34": not in the reference (NSH at 456,808)
+text "Row 35": not in the reference (NSH at 24,832)
+text "Row 35": not in the reference (NSH at 456,832)
+text "Row 36": not in the reference (NSH at 24,856)
+text "Row 36": not in the reference (NSH at 456,856)
+text "Row 37": not in the reference (NSH at 24,880)
+text "Row 37": not in the reference (NSH at 456,880)
+text "Row 38": not in the reference (NSH at 24,904)
+text "Row 38": not in the reference (NSH at 456,904)
+text "Row 39": not in the reference (NSH at 24,928)
+text "Row 39": not in the reference (NSH at 456,928)
+text "Row 40": not in the reference (NSH at 24,952)
+text "Row 40": not in the reference (NSH at 456,952)
+129 hints; matched 5 of 5 controls and 0 of 0 texts</pre></details>
+</section>
+<section class="pair" id="status-dialog-light">
+  <h2>Diagnostics dialog, light <small>status-dialog</small></h2>
+  <p class="verdict">ref.mjs compare: 7 hints; matched 7 of 7 controls and 3 of 3 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="status-dialog/react.light.png" alt="React status-dialog light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="status-dialog/macos.light.png" alt="NSH status-dialog light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "Diagnostic timeline": not in the reference (NSH at 84,185)
+text "Local events in time order. Private log…": not in the reference (NSH at 84,207)
+#status-copy: x -1.02 px
+text "Copy": x -1.02 px
+text "09:41:02.118 server started OpenCode 1.…": w +146.06 px
+text "Save OpenCode memory snapshot": not in the reference (NSH at 484,431)
+text "For memory reports. The file can hold A…": not in the reference (NSH at 84,432)
+7 hints; matched 7 of 7 controls and 3 of 3 texts</pre></details>
+</section>
+<section class="pair" id="status-dialog-dark">
+  <h2>Diagnostics dialog, dark <small>status-dialog</small></h2>
+  <p class="verdict">ref.mjs compare: 7 hints; matched 7 of 7 controls and 3 of 3 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="status-dialog/react.dark.png" alt="React status-dialog dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="status-dialog/macos.dark.png" alt="NSH status-dialog dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "Diagnostic timeline": not in the reference (NSH at 84,185)
+text "Local events in time order. Private log…": not in the reference (NSH at 84,207)
+#status-copy: x -1.02 px
+text "Copy": x -1.02 px
+text "09:41:02.118 server started OpenCode 1.…": w +146.06 px
+text "Save OpenCode memory snapshot": not in the reference (NSH at 484,431)
+text "For memory reports. The file can hold A…": not in the reference (NSH at 84,432)
+7 hints; matched 7 of 7 controls and 3 of 3 texts</pre></details>
+</section>
+<section class="pair" id="status-dialog-empty-light">
+  <h2>Empty diagnostics dialog, light <small>status-dialog-empty</small></h2>
+  <p class="verdict">ref.mjs compare: 7 hints; matched 7 of 7 controls and 3 of 3 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="status-dialog-empty/react.light.png" alt="React status-dialog-empty light"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="status-dialog-empty/macos.light.png" alt="NSH status-dialog-empty light"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "Diagnostic timeline": not in the reference (NSH at 84,221)
+text "Local events in time order. Private log…": not in the reference (NSH at 84,243)
+#status-copy: x -1.02 px
+text "Copy": x -1.02 px
+text "No data.": w +536.2 px
+text "Save OpenCode memory snapshot": not in the reference (NSH at 484,395)
+text "For memory reports. The file can hold A…": not in the reference (NSH at 84,396)
+7 hints; matched 7 of 7 controls and 3 of 3 texts</pre></details>
+</section>
+<section class="pair" id="status-dialog-empty-dark">
+  <h2>Empty diagnostics dialog, dark <small>status-dialog-empty</small></h2>
+  <p class="verdict">ref.mjs compare: 7 hints; matched 7 of 7 controls and 3 of 3 texts</p>
+  <div class="frames">
+    <figure><figcaption>React</figcaption><img src="status-dialog-empty/react.dark.png" alt="React status-dialog-empty dark"></figure>
+    <figure><figcaption>NSH, macOS window</figcaption><img src="status-dialog-empty/macos.dark.png" alt="NSH status-dialog-empty dark"></figure>
+  </div>
+  <details><summary>Comparer output</summary><pre>text "Diagnostic timeline": not in the reference (NSH at 84,221)
+text "Local events in time order. Private log…": not in the reference (NSH at 84,243)
+#status-copy: x -1.02 px
+text "Copy": x -1.02 px
+text "No data.": w +536.2 px
+text "Save OpenCode memory snapshot": not in the reference (NSH at 484,395)
+text "For memory reports. The file can hold A…": not in the reference (NSH at 84,396)
+7 hints; matched 7 of 7 controls and 3 of 3 texts</pre></details>
+</section>
+<h2 id="differences">Remaining visible differences</h2>
+<p class="intro">Each crop shows React first, NSH second (orange frame), zoomed. </p>
+<article class="difference">
+  <h3>Debug panel capture height</h3>
+  <p>The bottom 148 points of the 1100-point debug fixture are outside the captured macOS window. Its three tab layouts are compared at the full fixture height in the headless tests.</p>
+  <p class="cause"><b>Cause:</b> AppKit limited the 480-point-wide capture window to 952 points tall on this display. The React screenshot includes the full fixture bounds.</p>
+
+  <div class="crops"><div class="crop-pair"><span>memory-debug-requests, dark</span><div class="crop" style="width:446px;height:96px;background-image:url('memory-debug-requests/react.dark.png');background-size:480px 1100px;background-position:-14px -848px"></div><div class="crop" style="width:446px;height:96px;background-image:url('memory-debug-requests/macos.dark.png');background-size:480px 952px;background-position:-14px -848px"></div></div></div>
+</article>
+<article class="difference">
+  <h3>Diagnostics button positions</h3>
+  <p>The copy button in the diagnostics dialog and the written-path button in the snapshot row start 1 to 1.4 points farther left.</p>
+  <p class="cause"><b>Cause:</b> The native layout rounds the widths of the preceding controls to whole points.</p>
+
+  <div class="crops"><div class="crop-pair"><span>heap-snapshot, light</span><div class="crop" style="width:330px;height:126px;background-image:url('heap-snapshot/react.light.png');background-size:1896px 540px;background-position:-810px -270px"></div><div class="crop" style="width:330px;height:126px;background-image:url('heap-snapshot/macos.light.png');background-size:1896px 540px;background-position:-810px -270px"></div></div></div>
+</article>
+<article class="difference">
+  <h3>Streaming metrics copy hint</h3>
+  <p>The layout comparer measures a wider text box for the streaming export hint in NSH.</p>
+  <p class="cause"><b>Cause:</b> The native label reports its allocated width; the browser also reports the inline text extent.</p>
+
+  <div class="crops"><div class="crop-pair"><span>memory-debug-streaming, dark</span><div class="crop" style="width:836px;height:124px;background-image:url('memory-debug-streaming/react.dark.png');background-size:960px 2200px;background-position:-64px -396px"></div><div class="crop" style="width:836px;height:124px;background-image:url('memory-debug-streaming/macos.dark.png');background-size:960px 1904px;background-position:-64px -396px"></div></div></div>
+</article>
+<article class="difference">
+  <h3>Diff count spacing</h3>
+  <p>At the largest text size the paired counts extend about 1.2 points farther.</p>
+  <p class="cause"><b>Cause:</b> The native text uses a space between colored runs. React separates the two spans with a four-pixel gap.</p>
+
+  <div class="crops"><div class="crop-pair"><span>diff-count, light</span><div class="crop" style="width:264px;height:120px;background-image:url('diff-count/react.light.png');background-size:426px 892px;background-position:-48px -48px"></div><div class="crop" style="width:264px;height:120px;background-image:url('diff-count/macos.light.png');background-size:425.99999999999994px 887.8317757009345px;background-position:-48px -48px"></div></div></div>
+</article>
+<article class="difference">
+  <h3>Search result file icons</h3>
+  <p>The palette uses the same file icon for all extensions. Partial-result notes sit below the list in its footer.</p>
+  <p class="cause"><b>Cause:</b> The extension-specific web sprite is not bundled in the native app. The native command list has no trailing text slot.</p>
+
+  <div class="crops"><div class="crop-pair"><span>file-search-results, light</span><div class="crop" style="width:440px;height:88px;background-image:url('file-search-results/react.light.png');background-size:2560px 1600px;background-position:-568px -262px"></div><div class="crop" style="width:440px;height:88px;background-image:url('file-search-results/macos.light.png');background-size:2560px 1600px;background-position:-568px -262px"></div></div></div>
+</article>
+<article class="difference">
+  <h3>Expanded error details</h3>
+  <p>The native trace does not include React's component stack.</p>
+  <p class="cause"><b>Cause:</b> The error boundary receives the thrown value and the native JavaScript stack.</p>
+
+  <div class="crops"><div class="crop-pair"><span>error-boundary-details, dark</span><div class="crop" style="width:720px;height:240px;background-image:url('error-boundary-details/react.dark.png');background-size:1280px 1600px;background-position:-264px -690px"></div><div class="crop" style="width:720px;height:240px;background-image:url('error-boundary-details/macos.dark.png');background-size:1280px 1600px;background-position:-264px -690px"></div></div></div>
+</article>
+<article class="difference">
+  <h3>Dropdown submenu position</h3>
+  <p>The submenu items start 4 points higher in the macOS window.</p>
+  <p class="cause"><b>Cause:</b> The native menu aligns its popup to the trigger differently from Radix.</p>
+
+  <div class="crops"><div class="crop-pair"><span>dropdown-menu, dark</span><div class="crop" style="width:520px;height:156px;background-image:url('dropdown-menu/react.dark.png');background-size:960px 1200px;background-position:-310px -604px"></div><div class="crop" style="width:520px;height:156px;background-image:url('dropdown-menu/macos.dark.png');background-size:960px 1200px;background-position:-310px -604px"></div></div></div>
+</article>
+<article class="difference">
+  <h3>JSON rows</h3>
+  <p>Long rows are wider, and content extending beyond the right edge cannot be scrolled sideways.</p>
+  <p class="cause"><b>Cause:</b> The native monospace face is SF Mono while Chromium resolves Menlo. The native scroll view scrolls one axis.</p>
+
+  <div class="crops"><div class="crop-pair"><span>json-tree, light</span><div class="crop" style="width:920px;height:152px;background-image:url('json-tree/react.light.png');background-size:1568px 1824px;background-position:-24px -24px"></div><div class="crop" style="width:920px;height:152px;background-image:url('json-tree/macos.light.png');background-size:1568px 1824px;background-position:-24px -24px"></div></div></div>
+</article>
+</body>
+</html>

@@ -1,0 +1,2558 @@
+{
+  "nodes": [
+    {
+      "background": null,
+      "bounds": {
+        "height": 800.0,
+        "width": 1280.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 2,
+      "kind": "Modal",
+      "opacity": 1.0,
+      "parent": 1,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#fdfcfaff",
+      "bounds": {
+        "height": 800.0,
+        "width": 1280.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 4,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 2,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#fdfcfaff",
+      "bounds": {
+        "height": 420.0,
+        "width": 320.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 6,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 4,
+      "radius": 0.0,
+      "testID": "fixture"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 28.0,
+        "width": 151.0,
+        "x": 16.0,
+        "y": 16.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 8,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 28.0,
+        "width": 151.0,
+        "x": 16.0,
+        "y": 16.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 10,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 8,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#e9e8e6ff",
+      "bounds": {
+        "height": 28.0,
+        "width": 151.0,
+        "x": 16.0,
+        "y": 16.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 12,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 10,
+      "radius": 7.0,
+      "testID": "date-open"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 28.0,
+        "width": 151.0,
+        "x": 16.0,
+        "y": 16.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 16,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 12,
+      "radius": 7.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 0.0,
+        "width": 0.0,
+        "x": 16.0,
+        "y": 16.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": true,
+      "id": 18,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 12,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 109.0,
+        "x": 26.0,
+        "y": 20.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 20,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 12,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 16.0,
+        "width": 16.0,
+        "x": 26.0,
+        "y": 22.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 26,
+      "kind": "Image",
+      "opacity": 1.0,
+      "parent": 20,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 85.0,
+        "x": 50.0,
+        "y": 20.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 22,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 20,
+      "radius": 0.0,
+      "testID": "date-open-label",
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "Mar 24, 2026"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 16.0,
+        "width": 16.0,
+        "x": 141.0,
+        "y": 22.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 14,
+      "kind": "Image",
+      "opacity": 1.0,
+      "parent": 12,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 346.0,
+        "width": 288.0,
+        "x": 16.0,
+        "y": 50.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 5,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 2,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#f3f1ef80",
+      "bounds": {
+        "height": 346.0,
+        "width": 288.0,
+        "x": 16.0,
+        "y": 50.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 28,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 5,
+      "radius": 12.0,
+      "testID": "date-open-popup"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 347.0,
+        "width": 289.0,
+        "x": 16.0,
+        "y": 50.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 356,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 28,
+      "radius": 12.5,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 0.0,
+        "width": 0.0,
+        "x": 16.0,
+        "y": 50.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": true,
+      "id": 358,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 28,
+      "radius": 12.0,
+      "testID": null
+    },
+    {
+      "background": "#ffffffb3",
+      "bounds": {
+        "height": 1.0,
+        "width": 264.0,
+        "x": 28.0,
+        "y": 50.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 360,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 28,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 264.0,
+        "x": 28.0,
+        "y": 62.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 30,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 28,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 32.0,
+        "x": 28.0,
+        "y": 62.0
+      },
+      "effectiveOpacity": 0.4000000059604645,
+      "hidden": false,
+      "id": 32,
+      "kind": "View",
+      "opacity": 0.4000000059604645,
+      "parent": 30,
+      "radius": 7.0,
+      "testID": "date-open-previous"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 16.0,
+        "width": 16.0,
+        "x": 36.0,
+        "y": 70.0
+      },
+      "effectiveOpacity": 0.4000000059604645,
+      "hidden": false,
+      "id": 34,
+      "kind": "Image",
+      "opacity": 1.0,
+      "parent": 32,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 76.0,
+        "x": 122.0,
+        "y": 68.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 36,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 30,
+      "radius": 0.0,
+      "testID": "date-open-month",
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "March 2026"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 32.0,
+        "x": 260.0,
+        "y": 62.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 40,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 30,
+      "radius": 7.0,
+      "testID": "date-open-next"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 16.0,
+        "width": 16.0,
+        "x": 268.0,
+        "y": 70.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 42,
+      "kind": "Image",
+      "opacity": 1.0,
+      "parent": 40,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 25.0,
+        "width": 264.0,
+        "x": 28.0,
+        "y": 102.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 44,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 28,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 25.0,
+        "width": 33.0,
+        "x": 32.0,
+        "y": 102.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 46,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 44,
+      "radius": 0.0,
+      "testID": "date-open-weekday-0"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 17.0,
+        "width": 22.0,
+        "x": 38.0,
+        "y": 106.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 48,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 46,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#696960ff",
+        "fontSize": 12.0,
+        "fontWeight": 400,
+        "lineHeight": 17.0,
+        "text": "Sun"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 25.0,
+        "width": 33.0,
+        "x": 69.0,
+        "y": 102.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 52,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 44,
+      "radius": 0.0,
+      "testID": "date-open-weekday-1"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 17.0,
+        "width": 25.0,
+        "x": 73.0,
+        "y": 106.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 54,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 52,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#696960ff",
+        "fontSize": 12.0,
+        "fontWeight": 400,
+        "lineHeight": 17.0,
+        "text": "Mon"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 25.0,
+        "width": 33.0,
+        "x": 106.0,
+        "y": 102.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 58,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 44,
+      "radius": 0.0,
+      "testID": "date-open-weekday-2"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 17.0,
+        "width": 21.0,
+        "x": 112.0,
+        "y": 106.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 60,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 58,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#696960ff",
+        "fontSize": 12.0,
+        "fontWeight": 400,
+        "lineHeight": 17.0,
+        "text": "Tue"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 25.0,
+        "width": 34.0,
+        "x": 143.0,
+        "y": 102.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 64,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 44,
+      "radius": 0.0,
+      "testID": "date-open-weekday-3"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 17.0,
+        "width": 26.0,
+        "x": 147.0,
+        "y": 106.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 66,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 64,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#696960ff",
+        "fontSize": 12.0,
+        "fontWeight": 400,
+        "lineHeight": 17.0,
+        "text": "Wed"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 25.0,
+        "width": 33.0,
+        "x": 181.0,
+        "y": 102.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 70,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 44,
+      "radius": 0.0,
+      "testID": "date-open-weekday-4"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 17.0,
+        "width": 22.0,
+        "x": 186.0,
+        "y": 106.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 72,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 70,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#696960ff",
+        "fontSize": 12.0,
+        "fontWeight": 400,
+        "lineHeight": 17.0,
+        "text": "Thu"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 25.0,
+        "width": 33.0,
+        "x": 218.0,
+        "y": 102.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 76,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 44,
+      "radius": 0.0,
+      "testID": "date-open-weekday-5"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 17.0,
+        "width": 15.0,
+        "x": 227.0,
+        "y": 106.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 78,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 76,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#696960ff",
+        "fontSize": 12.0,
+        "fontWeight": 400,
+        "lineHeight": 17.0,
+        "text": "Fri"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 25.0,
+        "width": 33.0,
+        "x": 255.0,
+        "y": 102.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 82,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 44,
+      "radius": 0.0,
+      "testID": "date-open-weekday-6"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 17.0,
+        "width": 19.0,
+        "x": 262.0,
+        "y": 106.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 84,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 82,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#696960ff",
+        "fontSize": 12.0,
+        "fontWeight": 400,
+        "lineHeight": 17.0,
+        "text": "Sat"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 212.0,
+        "width": 264.0,
+        "x": 28.0,
+        "y": 131.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 88,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 28,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 28.0,
+        "y": 131.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 90,
+      "kind": "View",
+      "opacity": 0.44999998807907104,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-01"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 7.0,
+        "x": 42.0,
+        "y": 137.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 92,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 90,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69695f66",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "1"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 35.0,
+        "x": 66.0,
+        "y": 131.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 96,
+      "kind": "View",
+      "opacity": 0.44999998807907104,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-02"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 9.0,
+        "x": 79.0,
+        "y": 137.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 98,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 96,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69695f66",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "2"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 105.0,
+        "y": 131.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 102,
+      "kind": "View",
+      "opacity": 0.44999998807907104,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-03"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 9.0,
+        "x": 117.0,
+        "y": 137.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 104,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 102,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69695f66",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "3"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 143.0,
+        "y": 131.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 108,
+      "kind": "View",
+      "opacity": 0.44999998807907104,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-04"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 9.0,
+        "x": 156.0,
+        "y": 137.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 110,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 108,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69695f66",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "4"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 181.0,
+        "y": 131.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 114,
+      "kind": "View",
+      "opacity": 0.44999998807907104,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-05"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 9.0,
+        "x": 194.0,
+        "y": 137.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 116,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 114,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69695f66",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "5"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 35.0,
+        "x": 219.0,
+        "y": 131.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 120,
+      "kind": "View",
+      "opacity": 0.44999998807907104,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-06"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 9.0,
+        "x": 232.0,
+        "y": 137.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 122,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 120,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69695f66",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "6"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 258.0,
+        "y": 131.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 126,
+      "kind": "View",
+      "opacity": 0.44999998807907104,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-07"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 8.0,
+        "x": 271.0,
+        "y": 137.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 128,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 126,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69695f66",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "7"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 28.0,
+        "y": 167.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 132,
+      "kind": "View",
+      "opacity": 0.44999998807907104,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-08"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 9.0,
+        "x": 41.0,
+        "y": 173.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 134,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 132,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69695f66",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "8"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 35.0,
+        "x": 66.0,
+        "y": 167.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 138,
+      "kind": "View",
+      "opacity": 0.44999998807907104,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-09"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 9.0,
+        "x": 79.0,
+        "y": 173.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 140,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 138,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69695f66",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "9"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 105.0,
+        "y": 167.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 144,
+      "kind": "View",
+      "opacity": 0.44999998807907104,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-10"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 15.0,
+        "x": 114.0,
+        "y": 173.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 146,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 144,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69695f66",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "10"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 143.0,
+        "y": 167.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 150,
+      "kind": "View",
+      "opacity": 0.44999998807907104,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-11"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 13.0,
+        "x": 154.0,
+        "y": 173.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 152,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 150,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69695f66",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "11"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 181.0,
+        "y": 167.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 156,
+      "kind": "View",
+      "opacity": 0.44999998807907104,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-12"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 15.0,
+        "x": 191.0,
+        "y": 173.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 158,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 156,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69695f66",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "12"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 35.0,
+        "x": 219.0,
+        "y": 167.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 162,
+      "kind": "View",
+      "opacity": 0.44999998807907104,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-13"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 15.0,
+        "x": 229.0,
+        "y": 173.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 164,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 162,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69695f66",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "13"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 258.0,
+        "y": 167.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 168,
+      "kind": "View",
+      "opacity": 0.44999998807907104,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-14"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 15.0,
+        "x": 267.0,
+        "y": 173.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 170,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 168,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69695f66",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "14"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 28.0,
+        "y": 203.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 174,
+      "kind": "View",
+      "opacity": 0.44999998807907104,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-15"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 15.0,
+        "x": 38.0,
+        "y": 209.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 176,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 174,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69695f66",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "15"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 35.0,
+        "x": 66.0,
+        "y": 203.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 180,
+      "kind": "View",
+      "opacity": 0.44999998807907104,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-16"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 15.0,
+        "x": 76.0,
+        "y": 209.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 182,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 180,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69695f66",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "16"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 105.0,
+        "y": 203.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 186,
+      "kind": "View",
+      "opacity": 0.44999998807907104,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-17"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 14.0,
+        "x": 115.0,
+        "y": 209.0
+      },
+      "effectiveOpacity": 0.44999998807907104,
+      "hidden": false,
+      "id": 188,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 186,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69695f66",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "17"
+      }
+    },
+    {
+      "background": "#28282020",
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 143.0,
+        "y": 203.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 192,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-18"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 143.0,
+        "y": 203.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 198,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 192,
+      "radius": 7.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 15.0,
+        "x": 153.0,
+        "y": 209.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 194,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 192,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "18"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 181.0,
+        "y": 203.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 200,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-19"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 15.0,
+        "x": 191.0,
+        "y": 209.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 202,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 200,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "19"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 35.0,
+        "x": 219.0,
+        "y": 203.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 206,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-20"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 17.0,
+        "x": 228.0,
+        "y": 209.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 208,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 206,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "20"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 258.0,
+        "y": 203.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 212,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-21"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 15.0,
+        "x": 267.0,
+        "y": 209.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 214,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 212,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "21"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 28.0,
+        "y": 239.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 218,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-22"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 17.0,
+        "x": 37.0,
+        "y": 245.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 220,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 218,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "22"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 35.0,
+        "x": 66.0,
+        "y": 239.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 224,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-23"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 17.0,
+        "x": 75.0,
+        "y": 245.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 226,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 224,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "23"
+      }
+    },
+    {
+      "background": "#28282020",
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 105.0,
+        "y": 239.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 230,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-24"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 17.0,
+        "x": 113.0,
+        "y": 245.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 232,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 230,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "24"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 143.0,
+        "y": 239.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 236,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-25"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 17.0,
+        "x": 152.0,
+        "y": 245.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 238,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 236,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "25"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 181.0,
+        "y": 239.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 242,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-26"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 17.0,
+        "x": 190.0,
+        "y": 245.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 244,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 242,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "26"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 35.0,
+        "x": 219.0,
+        "y": 239.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 248,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-27"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 16.0,
+        "x": 229.0,
+        "y": 245.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 250,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 248,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "27"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 258.0,
+        "y": 239.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 254,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-28"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 17.0,
+        "x": 266.0,
+        "y": 245.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 256,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 254,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "28"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 28.0,
+        "y": 275.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 260,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-29"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 17.0,
+        "x": 37.0,
+        "y": 281.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 262,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 260,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "29"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 35.0,
+        "x": 66.0,
+        "y": 275.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 266,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-30"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 17.0,
+        "x": 75.0,
+        "y": 281.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 268,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 266,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "30"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 105.0,
+        "y": 275.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 272,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-03-31"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 15.0,
+        "x": 114.0,
+        "y": 281.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 274,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 272,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "31"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 143.0,
+        "y": 275.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 278,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-04-01"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 7.0,
+        "x": 157.0,
+        "y": 281.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 280,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 278,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69696199",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "1"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 181.0,
+        "y": 275.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 284,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-04-02"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 9.0,
+        "x": 194.0,
+        "y": 281.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 286,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 284,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69696199",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "2"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 35.0,
+        "x": 219.0,
+        "y": 275.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 290,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-04-03"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 9.0,
+        "x": 232.0,
+        "y": 281.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 292,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 290,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69696199",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "3"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 258.0,
+        "y": 275.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 296,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-04-04"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 9.0,
+        "x": 270.0,
+        "y": 281.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 298,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 296,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69696199",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "4"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 28.0,
+        "y": 311.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 302,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-04-05"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 9.0,
+        "x": 41.0,
+        "y": 317.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 304,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 302,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69696199",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "5"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 35.0,
+        "x": 66.0,
+        "y": 311.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 308,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-04-06"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 9.0,
+        "x": 79.0,
+        "y": 317.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 310,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 308,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69696199",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "6"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 105.0,
+        "y": 311.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 314,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-04-07"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 8.0,
+        "x": 118.0,
+        "y": 317.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 316,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 314,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69696199",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "7"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 143.0,
+        "y": 311.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 320,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-04-08"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 9.0,
+        "x": 156.0,
+        "y": 317.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 322,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 320,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69696199",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "8"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 181.0,
+        "y": 311.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 326,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-04-09"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 9.0,
+        "x": 194.0,
+        "y": 317.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 328,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 326,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69696199",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "9"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 35.0,
+        "x": 219.0,
+        "y": 311.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 332,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-04-10"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 15.0,
+        "x": 229.0,
+        "y": 317.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 334,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 332,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69696199",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "10"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 32.0,
+        "width": 34.0,
+        "x": 258.0,
+        "y": 311.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 338,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 7.0,
+      "testID": "date-open-day-2026-04-11"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 13.0,
+        "x": 268.0,
+        "y": 317.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 340,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 338,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#69696199",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20.0,
+        "text": "11"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 33.0,
+        "width": 264.0,
+        "x": 28.0,
+        "y": 351.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 344,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 28,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 17.0,
+        "width": 21.0,
+        "x": 28.0,
+        "y": 364.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 346,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 344,
+      "radius": 0.0,
+      "testID": "date-open-weekday",
+      "text": {
+        "color": "#696960ff",
+        "fontSize": 12.0,
+        "fontWeight": 400,
+        "lineHeight": 17.0,
+        "text": "Tue"
+      }
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 24.0,
+        "width": 99.0,
+        "x": 193.0,
+        "y": 360.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 350,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 344,
+      "radius": 5.0,
+      "testID": "date-open-today"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 17.0,
+        "width": 83.0,
+        "x": 201.0,
+        "y": 364.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 352,
+      "kind": "Text",
+      "opacity": 1.0,
+      "parent": 350,
+      "radius": 0.0,
+      "testID": null,
+      "text": {
+        "color": "#262521ff",
+        "fontSize": 12.0,
+        "fontWeight": 500,
+        "lineHeight": 17.0,
+        "text": "Jump to today"
+      }
+    }
+  ],
+  "scheme": "light",
+  "source": "nsh",
+  "unit": "date-time-open",
+  "viewport": {
+    "height": 800.0,
+    "width": 1280.0
+  }
+}

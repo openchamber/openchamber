@@ -77,7 +77,7 @@ const fileName = (file) => file?.split("/").pop() ?? null
 const rootOf = (tree) => tree.nodes.find((node) => node.parent === null || node.parent === undefined) ?? null
 
 /** Comparable facets of a tree's nodes: controls (by testID or role and name) and texts. */
-const facets = (tree, absolute, widthPx) => {
+const facets = (tree, absolute, widthPx, skip) => {
   const root = rootOf(tree)
   const [ox, oy] = absolute ? [0, 0] : (tree.crop?.bounds ?? root?.bounds ?? [0, 0])
   const owners = new Map((tree.owners ?? []).map((owner) => [owner.id, owner]))
@@ -87,6 +87,7 @@ const facets = (tree, absolute, widthPx) => {
   for (const node of tree.nodes) {
     // The fixture is the origin of a unit's dumps, not one of its nodes.
     if (node === root || node.testID === "fixture") continue
+    if (node.testID && skip?.test(node.testID)) continue
     // The nearest owner outside the shared primitives (components/ui) is the one a writer ports.
     const chain = (node.chain ?? (node.owner === undefined ? [] : [node.owner])).map((id) => owners.get(id)).filter(Boolean)
     const author = chain.find((owner) => !owner.file?.includes("/components/ui/")) ?? chain[0]
@@ -232,12 +233,12 @@ const compareText = (reference, nsh) => {
  * reference does not have. Positions are relative to each tree's root (the
  * crop for a crop) unless `absolute`.
  */
-export const compareTrees = (referenceTree, nshTree, { absolute = false, widthPx = TOLERANCE.boxPx } = {}) => {
+export const compareTrees = (referenceTree, nshTree, { absolute = false, widthPx = TOLERANCE.boxPx, skip } = {}) => {
   const reference = normalizeTree(referenceTree)
   const nsh = normalizeTree(nshTree)
   const unreported = new Set([...(reference.unreported ?? []), ...(nsh.unreported ?? [])])
-  const left = facets(reference, absolute, widthPx)
-  const right = facets(nsh, absolute, widthPx)
+  const left = facets(reference, absolute, widthPx, skip)
+  const right = facets(nsh, absolute, widthPx, skip)
   const controls = pair(left.controls, right.controls)
   const texts = pair(left.texts, right.texts)
   const hints = []
