@@ -1,0 +1,4059 @@
+{
+  "source": "nsh-gtk",
+  "unit": "error-response-details",
+  "scheme": "light",
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "nodes": [
+    {
+      "id": 2,
+      "kind": "Modal",
+      "parent": 1,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 4,
+      "kind": "View",
+      "parent": 2,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#fdfcfaff",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 6,
+      "kind": "View",
+      "parent": 4,
+      "testID": "fixture",
+      "radius": 0,
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 768,
+        "height": 678,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 0,
+        "y": 0,
+        "width": 768,
+        "height": 678,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#fdfcfaff",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 8,
+      "kind": "View",
+      "parent": 6,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 16,
+        "width": 360,
+        "height": 26,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 16,
+        "width": 360,
+        "height": 26,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 10,
+      "kind": "View",
+      "parent": 8,
+      "testID": "response-closed",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 16,
+        "width": 360,
+        "height": 26,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 16,
+        "width": 360,
+        "height": 26,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 12,
+      "kind": "View",
+      "parent": 10,
+      "testID": "response-closed-trigger",
+      "radius": 5,
+      "bounds": {
+        "x": 8,
+        "y": 18,
+        "width": 142,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 8,
+        "y": 18,
+        "width": 142,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 14,
+      "kind": "Text",
+      "parent": 12,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 21,
+        "width": 126,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 21,
+        "width": 126,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "Show response details",
+        "color": "#934113ff",
+        "fontSize": 12,
+        "fontWeight": 500,
+        "lineHeight": 17
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 21,
+          "x": 16,
+          "y": 21,
+          "width": 125.6494140625,
+          "height": 17,
+          "baseline": 34.15625,
+          "runs": [
+            {
+              "x": 16,
+              "end": 141.6494140625,
+              "baseline": 34.15625,
+              "font": "Noto Sans 12px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 12.828125,
+              "descent": 3.515625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 16,
+        "y": 21,
+        "width": 125.6494140625,
+        "height": 17
+      }
+    },
+    {
+      "id": 18,
+      "kind": "View",
+      "parent": 6,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 392,
+        "y": 16,
+        "width": 360,
+        "height": 164,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 392,
+        "y": 16,
+        "width": 360,
+        "height": 164,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 20,
+      "kind": "View",
+      "parent": 18,
+      "testID": "response-json",
+      "radius": 0,
+      "bounds": {
+        "x": 392,
+        "y": 16,
+        "width": 360,
+        "height": 164,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 392,
+        "y": 16,
+        "width": 360,
+        "height": 164,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 22,
+      "kind": "View",
+      "parent": 20,
+      "testID": "response-json-trigger",
+      "radius": 5,
+      "bounds": {
+        "x": 384,
+        "y": 18,
+        "width": 138,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 384,
+        "y": 18,
+        "width": 138,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 24,
+      "kind": "Text",
+      "parent": 22,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 392,
+        "y": 21,
+        "width": 122,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 392,
+        "y": 21,
+        "width": 122,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "Hide response details",
+        "color": "#934113ff",
+        "fontSize": 12,
+        "fontWeight": 500,
+        "lineHeight": 17
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 21,
+          "x": 392,
+          "y": 21,
+          "width": 121.3291015625,
+          "height": 17,
+          "baseline": 34.15625,
+          "runs": [
+            {
+              "x": 392,
+              "end": 513.3291015625,
+              "baseline": 34.15625,
+              "font": "Noto Sans 12px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 12.828125,
+              "descent": 3.515625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 392,
+        "y": 21,
+        "width": 121.3291015625,
+        "height": 17
+      }
+    },
+    {
+      "id": 28,
+      "kind": "View",
+      "parent": 20,
+      "testID": "response-json-frame",
+      "radius": 7,
+      "bounds": {
+        "x": 392,
+        "y": 46,
+        "width": 360,
+        "height": 134,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 392,
+        "y": 46,
+        "width": 360,
+        "height": 134,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#f7f6f44d",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 34,
+      "kind": "Scroll",
+      "parent": 28,
+      "testID": "response-json-body",
+      "radius": 0,
+      "bounds": {
+        "x": 392,
+        "y": 46,
+        "width": 354,
+        "height": 134,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 392,
+        "y": 46,
+        "width": 354,
+        "height": 134,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 36,
+      "kind": "View",
+      "parent": 34,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 392,
+        "y": 46,
+        "width": 354,
+        "height": 134,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 392,
+        "y": 46,
+        "width": 354,
+        "height": 134,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 38,
+      "kind": "Text",
+      "parent": 36,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 400,
+        "y": 50,
+        "width": 338,
+        "height": 126,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 400,
+        "y": 50,
+        "width": 338,
+        "height": 126,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "{\n  \"error\": {\n    \"code\": 429,\n    \"message\": \"Rate limit reached\"\n  },\n  \"retryAfter\": 30\n}",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 1,
+          "x": 400,
+          "y": 50,
+          "width": 7.525390625,
+          "height": 18,
+          "baseline": 63.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 407.525390625,
+              "baseline": 63.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 2,
+          "end": 14,
+          "x": 400,
+          "y": 68,
+          "width": 90.3046875,
+          "height": 18,
+          "baseline": 81.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 490.3046875,
+              "baseline": 81.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 15,
+          "end": 31,
+          "x": 400,
+          "y": 86,
+          "width": 120.40625,
+          "height": 18,
+          "baseline": 99.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 520.40625,
+              "baseline": 99.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 32,
+          "end": 67,
+          "x": 400,
+          "y": 104,
+          "width": 263.388671875,
+          "height": 18,
+          "baseline": 117.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 663.388671875,
+              "baseline": 117.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 68,
+          "end": 72,
+          "x": 400,
+          "y": 122,
+          "width": 30.1015625,
+          "height": 18,
+          "baseline": 135.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 430.1015625,
+              "baseline": 135.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 73,
+          "end": 91,
+          "x": 400,
+          "y": 140,
+          "width": 135.45703125,
+          "height": 18,
+          "baseline": 153.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 535.45703125,
+              "baseline": 153.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 92,
+          "end": 93,
+          "x": 400,
+          "y": 158,
+          "width": 7.525390625,
+          "height": 18,
+          "baseline": 171.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 407.525390625,
+              "baseline": 171.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 400,
+        "y": 50,
+        "width": 263.388671875,
+        "height": 126
+      }
+    },
+    {
+      "id": 30,
+      "kind": "View",
+      "parent": 28,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 742,
+        "y": 54,
+        "width": 10,
+        "height": 118,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 742,
+        "y": 54,
+        "width": 10,
+        "height": 118,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 32,
+      "kind": "View",
+      "parent": 30,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 742,
+        "y": 54,
+        "width": 10,
+        "height": 118,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 742,
+        "y": 54,
+        "width": 10,
+        "height": 118,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 42,
+      "kind": "View",
+      "parent": 6,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 196,
+        "width": 360,
+        "height": 25,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 196,
+        "width": 360,
+        "height": 25,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 44,
+      "kind": "View",
+      "parent": 42,
+      "testID": "response-reclosed",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 196,
+        "width": 360,
+        "height": 25,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 196,
+        "width": 360,
+        "height": 25,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 46,
+      "kind": "View",
+      "parent": 44,
+      "testID": "response-reclosed-trigger",
+      "radius": 5,
+      "bounds": {
+        "x": 8,
+        "y": 197,
+        "width": 142,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 8,
+        "y": 197,
+        "width": 142,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 48,
+      "kind": "Text",
+      "parent": 46,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 201,
+        "width": 126,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 201,
+        "width": 126,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "Show response details",
+        "color": "#934113ff",
+        "fontSize": 12,
+        "fontWeight": 500,
+        "lineHeight": 17
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 21,
+          "x": 16,
+          "y": 201,
+          "width": 125.6494140625,
+          "height": 17,
+          "baseline": 214.15625,
+          "runs": [
+            {
+              "x": 16,
+              "end": 141.6494140625,
+              "baseline": 214.15625,
+              "font": "Noto Sans 12px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 12.828125,
+              "descent": 3.515625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 16,
+        "y": 201,
+        "width": 125.6494140625,
+        "height": 17
+      }
+    },
+    {
+      "id": 52,
+      "kind": "View",
+      "parent": 6,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 392,
+        "y": 196,
+        "width": 360,
+        "height": 91,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 392,
+        "y": 196,
+        "width": 360,
+        "height": 91,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 54,
+      "kind": "View",
+      "parent": 52,
+      "testID": "response-raw",
+      "radius": 0,
+      "bounds": {
+        "x": 392,
+        "y": 196,
+        "width": 360,
+        "height": 91,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 392,
+        "y": 196,
+        "width": 360,
+        "height": 91,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 56,
+      "kind": "View",
+      "parent": 54,
+      "testID": "response-raw-trigger",
+      "radius": 5,
+      "bounds": {
+        "x": 384,
+        "y": 197,
+        "width": 138,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 384,
+        "y": 197,
+        "width": 138,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 58,
+      "kind": "Text",
+      "parent": 56,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 392,
+        "y": 201,
+        "width": 122,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 392,
+        "y": 201,
+        "width": 122,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "Hide response details",
+        "color": "#934113ff",
+        "fontSize": 12,
+        "fontWeight": 500,
+        "lineHeight": 17
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 21,
+          "x": 392,
+          "y": 201,
+          "width": 121.3291015625,
+          "height": 17,
+          "baseline": 214.15625,
+          "runs": [
+            {
+              "x": 392,
+              "end": 513.3291015625,
+              "baseline": 214.15625,
+              "font": "Noto Sans 12px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 12.828125,
+              "descent": 3.515625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 392,
+        "y": 201,
+        "width": 121.3291015625,
+        "height": 17
+      }
+    },
+    {
+      "id": 62,
+      "kind": "View",
+      "parent": 54,
+      "testID": "response-raw-frame",
+      "radius": 7,
+      "bounds": {
+        "x": 392,
+        "y": 225,
+        "width": 360,
+        "height": 62,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 392,
+        "y": 225,
+        "width": 360,
+        "height": 62,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#f7f6f44d",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 68,
+      "kind": "Scroll",
+      "parent": 62,
+      "testID": "response-raw-body",
+      "radius": 0,
+      "bounds": {
+        "x": 392,
+        "y": 225,
+        "width": 354,
+        "height": 62,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 392,
+        "y": 225,
+        "width": 354,
+        "height": 62,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 70,
+      "kind": "View",
+      "parent": 68,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 392,
+        "y": 225,
+        "width": 354,
+        "height": 62,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 392,
+        "y": 225,
+        "width": 354,
+        "height": 62,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 72,
+      "kind": "Text",
+      "parent": 70,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 400,
+        "y": 229,
+        "width": 338,
+        "height": 54,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 400,
+        "y": 229,
+        "width": 338,
+        "height": 54,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "503 Service Unavailable\n\nRetry-After:  30 seconds",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 23,
+          "x": 400,
+          "y": 229,
+          "width": 173.083984375,
+          "height": 18,
+          "baseline": 242.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 573.083984375,
+              "baseline": 242.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 24,
+          "end": 24,
+          "x": 400,
+          "y": 247,
+          "width": 0,
+          "height": 18,
+          "baseline": 260.3271484375,
+          "runs": []
+        },
+        {
+          "start": 25,
+          "end": 49,
+          "x": 400,
+          "y": 265,
+          "width": 180.609375,
+          "height": 18,
+          "baseline": 278.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 580.609375,
+              "baseline": 278.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 400,
+        "y": 229,
+        "width": 180.609375,
+        "height": 54
+      }
+    },
+    {
+      "id": 64,
+      "kind": "View",
+      "parent": 62,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 742,
+        "y": 233,
+        "width": 10,
+        "height": 46,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 742,
+        "y": 233,
+        "width": 10,
+        "height": 46,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 66,
+      "kind": "View",
+      "parent": 64,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 742,
+        "y": 233,
+        "width": 10,
+        "height": 46,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 742,
+        "y": 233,
+        "width": 10,
+        "height": 46,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 76,
+      "kind": "View",
+      "parent": 6,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 303,
+        "width": 360,
+        "height": 270,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 303,
+        "width": 360,
+        "height": 270,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 78,
+      "kind": "View",
+      "parent": 76,
+      "testID": "response-long-top",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 303,
+        "width": 360,
+        "height": 270,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 303,
+        "width": 360,
+        "height": 270,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 80,
+      "kind": "View",
+      "parent": 78,
+      "testID": "response-long-top-trigger",
+      "radius": 5,
+      "bounds": {
+        "x": 8,
+        "y": 305,
+        "width": 138,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 8,
+        "y": 305,
+        "width": 138,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 82,
+      "kind": "Text",
+      "parent": 80,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 308,
+        "width": 122,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 308,
+        "width": 122,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "Hide response details",
+        "color": "#934113ff",
+        "fontSize": 12,
+        "fontWeight": 500,
+        "lineHeight": 17
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 21,
+          "x": 16,
+          "y": 308,
+          "width": 121.3291015625,
+          "height": 17,
+          "baseline": 321.15625,
+          "runs": [
+            {
+              "x": 16,
+              "end": 137.3291015625,
+              "baseline": 321.15625,
+              "font": "Noto Sans 12px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 12.828125,
+              "descent": 3.515625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 16,
+        "y": 308,
+        "width": 121.3291015625,
+        "height": 17
+      }
+    },
+    {
+      "id": 86,
+      "kind": "View",
+      "parent": 78,
+      "testID": "response-long-top-frame",
+      "radius": 7,
+      "bounds": {
+        "x": 16,
+        "y": 333,
+        "width": 360,
+        "height": 240,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 333,
+        "width": 360,
+        "height": 240,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#f7f6f44d",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 92,
+      "kind": "Scroll",
+      "parent": 86,
+      "testID": "response-long-top-body",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 333,
+        "width": 354,
+        "height": 240,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 333,
+        "width": 354,
+        "height": 240,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 94,
+      "kind": "View",
+      "parent": 92,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 333,
+        "width": 354,
+        "height": 620,
+        "hidden": false,
+        "clipped": true
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 333,
+        "width": 354,
+        "height": 620,
+        "hidden": false,
+        "clipped": true
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 96,
+      "kind": "Text",
+      "parent": 94,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 24,
+        "y": 337,
+        "width": 338,
+        "height": 612,
+        "hidden": false,
+        "clipped": true
+      },
+      "laidOut": {
+        "x": 24,
+        "y": 337,
+        "width": 338,
+        "height": 612,
+        "hidden": false,
+        "clipped": true
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "502 Bad Gateway\nResponse ID: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nAttempt 01: upstream did not respond\nAttempt 02: upstream did not respond\nAttempt 03: upstream did not respond\nAttempt 04: upstream did not respond\nAttempt 05: upstream did not respond\nAttempt 06: upstream did not respond\nAttempt 07: upstream did not respond\nAttempt 08: upstream did not respond\nAttempt 09: upstream did not respond\nAttempt 10: upstream did not respond\nAttempt 11: upstream did not respond\nAttempt 12: upstream did not respond\nAttempt 13: upstream did not respond\nAttempt 14: upstream did not respond\nAttempt 15: upstream did not respond\nAttempt 16: upstream did not respond\nAttempt 17: upstream did not respond\nAttempt 18: upstream did not respond\nAttempt 19: upstream did not respond\nAttempt 20: upstream did not respond\nAttempt 21: upstream did not respond\nAttempt 22: upstream did not respond\nAttempt 23: upstream did not respond\nAttempt 24: upstream did not respond\nAttempt 25: upstream did not respond\nAttempt 26: upstream did not respond\nAttempt 27: upstream did not respond\nAttempt 28: upstream did not respond\nEnd of response",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 15,
+          "x": 24,
+          "y": 337,
+          "width": 112.880859375,
+          "height": 18,
+          "baseline": 350.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 136.880859375,
+              "baseline": 350.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 16,
+          "end": 29,
+          "x": 24,
+          "y": 355,
+          "width": 90.3046875,
+          "height": 18,
+          "baseline": 368.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 114.3046875,
+              "baseline": 368.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 29,
+          "end": 73,
+          "x": 24,
+          "y": 373,
+          "width": 331.1171875,
+          "height": 18,
+          "baseline": 386.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 355.1171875,
+              "baseline": 386.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 73,
+          "end": 117,
+          "x": 24,
+          "y": 391,
+          "width": 331.1171875,
+          "height": 18,
+          "baseline": 404.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 355.1171875,
+              "baseline": 404.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 117,
+          "end": 157,
+          "x": 24,
+          "y": 409,
+          "width": 301.015625,
+          "height": 18,
+          "baseline": 422.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 325.015625,
+              "baseline": 422.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 158,
+          "end": 194,
+          "x": 24,
+          "y": 427,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 440.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 440.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 195,
+          "end": 231,
+          "x": 24,
+          "y": 445,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 458.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 458.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 232,
+          "end": 268,
+          "x": 24,
+          "y": 463,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 476.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 476.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 269,
+          "end": 305,
+          "x": 24,
+          "y": 481,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 494.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 494.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 306,
+          "end": 342,
+          "x": 24,
+          "y": 499,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 512.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 512.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 343,
+          "end": 379,
+          "x": 24,
+          "y": 517,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 530.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 530.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 380,
+          "end": 416,
+          "x": 24,
+          "y": 535,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 548.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 548.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 417,
+          "end": 453,
+          "x": 24,
+          "y": 553,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 566.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 566.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 454,
+          "end": 490,
+          "x": 24,
+          "y": 571,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 584.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 584.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 491,
+          "end": 527,
+          "x": 24,
+          "y": 589,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 602.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 602.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 528,
+          "end": 564,
+          "x": 24,
+          "y": 607,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 620.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 620.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 565,
+          "end": 601,
+          "x": 24,
+          "y": 625,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 638.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 638.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 602,
+          "end": 638,
+          "x": 24,
+          "y": 643,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 656.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 656.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 639,
+          "end": 675,
+          "x": 24,
+          "y": 661,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 674.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 674.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 676,
+          "end": 712,
+          "x": 24,
+          "y": 679,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 692.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 692.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 713,
+          "end": 749,
+          "x": 24,
+          "y": 697,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 710.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 710.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 750,
+          "end": 786,
+          "x": 24,
+          "y": 715,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 728.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 728.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 787,
+          "end": 823,
+          "x": 24,
+          "y": 733,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 746.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 746.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 824,
+          "end": 860,
+          "x": 24,
+          "y": 751,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 764.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 764.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 861,
+          "end": 897,
+          "x": 24,
+          "y": 769,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 782.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 782.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 898,
+          "end": 934,
+          "x": 24,
+          "y": 787,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 800.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 800.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 935,
+          "end": 971,
+          "x": 24,
+          "y": 805,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 818.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 818.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 972,
+          "end": 1008,
+          "x": 24,
+          "y": 823,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 836.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 836.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 1009,
+          "end": 1045,
+          "x": 24,
+          "y": 841,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 854.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 854.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 1046,
+          "end": 1082,
+          "x": 24,
+          "y": 859,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 872.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 872.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 1083,
+          "end": 1119,
+          "x": 24,
+          "y": 877,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 890.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 890.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 1120,
+          "end": 1156,
+          "x": 24,
+          "y": 895,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 908.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 908.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 1157,
+          "end": 1193,
+          "x": 24,
+          "y": 913,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 926.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 294.9140625,
+              "baseline": 926.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 1194,
+          "end": 1209,
+          "x": 24,
+          "y": 931,
+          "width": 112.880859375,
+          "height": 18,
+          "baseline": 944.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 136.880859375,
+              "baseline": 944.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 24,
+        "y": 337,
+        "width": 331.1171875,
+        "height": 612
+      }
+    },
+    {
+      "id": 88,
+      "kind": "View",
+      "parent": 86,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 366,
+        "y": 341,
+        "width": 10,
+        "height": 224,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 366,
+        "y": 341,
+        "width": 10,
+        "height": 224,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 90,
+      "kind": "View",
+      "parent": 88,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 366,
+        "y": 341,
+        "width": 10,
+        "height": 224,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 366,
+        "y": 341,
+        "width": 10,
+        "height": 224,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 100,
+      "kind": "View",
+      "parent": 6,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 392,
+        "y": 303,
+        "width": 360,
+        "height": 270,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 392,
+        "y": 303,
+        "width": 360,
+        "height": 270,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 102,
+      "kind": "View",
+      "parent": 100,
+      "testID": "response-long-scrolled",
+      "radius": 0,
+      "bounds": {
+        "x": 392,
+        "y": 303,
+        "width": 360,
+        "height": 270,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 392,
+        "y": 303,
+        "width": 360,
+        "height": 270,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 104,
+      "kind": "View",
+      "parent": 102,
+      "testID": "response-long-scrolled-trigger",
+      "radius": 5,
+      "bounds": {
+        "x": 384,
+        "y": 305,
+        "width": 138,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 384,
+        "y": 305,
+        "width": 138,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 106,
+      "kind": "Text",
+      "parent": 104,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 392,
+        "y": 308,
+        "width": 122,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 392,
+        "y": 308,
+        "width": 122,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "Hide response details",
+        "color": "#934113ff",
+        "fontSize": 12,
+        "fontWeight": 500,
+        "lineHeight": 17
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 21,
+          "x": 392,
+          "y": 308,
+          "width": 121.3291015625,
+          "height": 17,
+          "baseline": 321.15625,
+          "runs": [
+            {
+              "x": 392,
+              "end": 513.3291015625,
+              "baseline": 321.15625,
+              "font": "Noto Sans 12px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 12.828125,
+              "descent": 3.515625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 392,
+        "y": 308,
+        "width": 121.3291015625,
+        "height": 17
+      }
+    },
+    {
+      "id": 110,
+      "kind": "View",
+      "parent": 102,
+      "testID": "response-long-scrolled-frame",
+      "radius": 7,
+      "bounds": {
+        "x": 392,
+        "y": 333,
+        "width": 360,
+        "height": 240,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 392,
+        "y": 333,
+        "width": 360,
+        "height": 240,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#f7f6f44d",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 116,
+      "kind": "Scroll",
+      "parent": 110,
+      "testID": "response-long-scrolled-body",
+      "radius": 0,
+      "bounds": {
+        "x": 392,
+        "y": 333,
+        "width": 354,
+        "height": 240,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 392,
+        "y": 333,
+        "width": 354,
+        "height": 240,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 118,
+      "kind": "View",
+      "parent": 116,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 392,
+        "y": 237,
+        "width": 354,
+        "height": 620,
+        "hidden": false,
+        "clipped": true
+      },
+      "laidOut": {
+        "x": 392,
+        "y": 237,
+        "width": 354,
+        "height": 620,
+        "hidden": false,
+        "clipped": true
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 120,
+      "kind": "Text",
+      "parent": 118,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 400,
+        "y": 241,
+        "width": 338,
+        "height": 612,
+        "hidden": false,
+        "clipped": true
+      },
+      "laidOut": {
+        "x": 400,
+        "y": 241,
+        "width": 338,
+        "height": 612,
+        "hidden": false,
+        "clipped": true
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "502 Bad Gateway\nResponse ID: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nAttempt 01: upstream did not respond\nAttempt 02: upstream did not respond\nAttempt 03: upstream did not respond\nAttempt 04: upstream did not respond\nAttempt 05: upstream did not respond\nAttempt 06: upstream did not respond\nAttempt 07: upstream did not respond\nAttempt 08: upstream did not respond\nAttempt 09: upstream did not respond\nAttempt 10: upstream did not respond\nAttempt 11: upstream did not respond\nAttempt 12: upstream did not respond\nAttempt 13: upstream did not respond\nAttempt 14: upstream did not respond\nAttempt 15: upstream did not respond\nAttempt 16: upstream did not respond\nAttempt 17: upstream did not respond\nAttempt 18: upstream did not respond\nAttempt 19: upstream did not respond\nAttempt 20: upstream did not respond\nAttempt 21: upstream did not respond\nAttempt 22: upstream did not respond\nAttempt 23: upstream did not respond\nAttempt 24: upstream did not respond\nAttempt 25: upstream did not respond\nAttempt 26: upstream did not respond\nAttempt 27: upstream did not respond\nAttempt 28: upstream did not respond\nEnd of response",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 15,
+          "x": 400,
+          "y": 241,
+          "width": 112.880859375,
+          "height": 18,
+          "baseline": 254.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 512.880859375,
+              "baseline": 254.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 16,
+          "end": 29,
+          "x": 400,
+          "y": 259,
+          "width": 90.3046875,
+          "height": 18,
+          "baseline": 272.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 490.3046875,
+              "baseline": 272.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 29,
+          "end": 73,
+          "x": 400,
+          "y": 277,
+          "width": 331.1171875,
+          "height": 18,
+          "baseline": 290.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 731.1171875,
+              "baseline": 290.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 73,
+          "end": 117,
+          "x": 400,
+          "y": 295,
+          "width": 331.1171875,
+          "height": 18,
+          "baseline": 308.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 731.1171875,
+              "baseline": 308.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 117,
+          "end": 157,
+          "x": 400,
+          "y": 313,
+          "width": 301.015625,
+          "height": 18,
+          "baseline": 326.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 701.015625,
+              "baseline": 326.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 158,
+          "end": 194,
+          "x": 400,
+          "y": 331,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 344.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 344.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 195,
+          "end": 231,
+          "x": 400,
+          "y": 349,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 362.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 362.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 232,
+          "end": 268,
+          "x": 400,
+          "y": 367,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 380.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 380.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 269,
+          "end": 305,
+          "x": 400,
+          "y": 385,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 398.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 398.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 306,
+          "end": 342,
+          "x": 400,
+          "y": 403,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 416.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 416.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 343,
+          "end": 379,
+          "x": 400,
+          "y": 421,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 434.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 434.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 380,
+          "end": 416,
+          "x": 400,
+          "y": 439,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 452.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 452.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 417,
+          "end": 453,
+          "x": 400,
+          "y": 457,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 470.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 470.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 454,
+          "end": 490,
+          "x": 400,
+          "y": 475,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 488.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 488.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 491,
+          "end": 527,
+          "x": 400,
+          "y": 493,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 506.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 506.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 528,
+          "end": 564,
+          "x": 400,
+          "y": 511,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 524.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 524.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 565,
+          "end": 601,
+          "x": 400,
+          "y": 529,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 542.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 542.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 602,
+          "end": 638,
+          "x": 400,
+          "y": 547,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 560.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 560.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 639,
+          "end": 675,
+          "x": 400,
+          "y": 565,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 578.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 578.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 676,
+          "end": 712,
+          "x": 400,
+          "y": 583,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 596.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 596.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 713,
+          "end": 749,
+          "x": 400,
+          "y": 601,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 614.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 614.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 750,
+          "end": 786,
+          "x": 400,
+          "y": 619,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 632.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 632.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 787,
+          "end": 823,
+          "x": 400,
+          "y": 637,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 650.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 650.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 824,
+          "end": 860,
+          "x": 400,
+          "y": 655,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 668.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 668.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 861,
+          "end": 897,
+          "x": 400,
+          "y": 673,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 686.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 686.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 898,
+          "end": 934,
+          "x": 400,
+          "y": 691,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 704.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 704.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 935,
+          "end": 971,
+          "x": 400,
+          "y": 709,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 722.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 722.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 972,
+          "end": 1008,
+          "x": 400,
+          "y": 727,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 740.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 740.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 1009,
+          "end": 1045,
+          "x": 400,
+          "y": 745,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 758.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 758.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 1046,
+          "end": 1082,
+          "x": 400,
+          "y": 763,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 776.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 776.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 1083,
+          "end": 1119,
+          "x": 400,
+          "y": 781,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 794.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 794.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 1120,
+          "end": 1156,
+          "x": 400,
+          "y": 799,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 812.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 812.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 1157,
+          "end": 1193,
+          "x": 400,
+          "y": 817,
+          "width": 270.9140625,
+          "height": 18,
+          "baseline": 830.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 670.9140625,
+              "baseline": 830.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 1194,
+          "end": 1209,
+          "x": 400,
+          "y": 835,
+          "width": 112.880859375,
+          "height": 18,
+          "baseline": 848.3271484375,
+          "runs": [
+            {
+              "x": 400,
+              "end": 512.880859375,
+              "baseline": 848.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 400,
+        "y": 241,
+        "width": 331.1171875,
+        "height": 612
+      }
+    },
+    {
+      "id": 112,
+      "kind": "View",
+      "parent": 110,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 742,
+        "y": 341,
+        "width": 10,
+        "height": 224,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 742,
+        "y": 341,
+        "width": 10,
+        "height": 224,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 114,
+      "kind": "View",
+      "parent": 112,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 742,
+        "y": 341,
+        "width": 10,
+        "height": 224,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 742,
+        "y": 341,
+        "width": 10,
+        "height": 224,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 124,
+      "kind": "View",
+      "parent": 6,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 589,
+        "width": 360,
+        "height": 73,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 589,
+        "width": 360,
+        "height": 73,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 126,
+      "kind": "View",
+      "parent": 124,
+      "testID": "response-updated",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 589,
+        "width": 360,
+        "height": 73,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 589,
+        "width": 360,
+        "height": 73,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 128,
+      "kind": "View",
+      "parent": 126,
+      "testID": "response-updated-trigger",
+      "radius": 5,
+      "bounds": {
+        "x": 8,
+        "y": 590,
+        "width": 138,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 8,
+        "y": 590,
+        "width": 138,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 130,
+      "kind": "Text",
+      "parent": 128,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 594,
+        "width": 122,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 594,
+        "width": 122,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "Hide response details",
+        "color": "#934113ff",
+        "fontSize": 12,
+        "fontWeight": 500,
+        "lineHeight": 17
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 21,
+          "x": 16,
+          "y": 594,
+          "width": 121.3291015625,
+          "height": 17,
+          "baseline": 607.15625,
+          "runs": [
+            {
+              "x": 16,
+              "end": 137.3291015625,
+              "baseline": 607.15625,
+              "font": "Noto Sans 12px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 12.828125,
+              "descent": 3.515625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 16,
+        "y": 594,
+        "width": 121.3291015625,
+        "height": 17
+      }
+    },
+    {
+      "id": 134,
+      "kind": "View",
+      "parent": 126,
+      "testID": "response-updated-frame",
+      "radius": 7,
+      "bounds": {
+        "x": 16,
+        "y": 618,
+        "width": 360,
+        "height": 44,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 618,
+        "width": 360,
+        "height": 44,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#f7f6f44d",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 140,
+      "kind": "Scroll",
+      "parent": 134,
+      "testID": "response-updated-body",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 618,
+        "width": 354,
+        "height": 44,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 618,
+        "width": 354,
+        "height": 44,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 142,
+      "kind": "View",
+      "parent": 140,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 618,
+        "width": 354,
+        "height": 44,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 618,
+        "width": 354,
+        "height": 44,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 144,
+      "kind": "Text",
+      "parent": 142,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 24,
+        "y": 622,
+        "width": 338,
+        "height": 36,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 24,
+        "y": 622,
+        "width": 338,
+        "height": 36,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "504 Gateway Timeout\nThe upstream request expired.",
+        "color": "#696960ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 19,
+          "x": 24,
+          "y": 622,
+          "width": 142.982421875,
+          "height": 18,
+          "baseline": 635.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 166.982421875,
+              "baseline": 635.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        },
+        {
+          "start": 20,
+          "end": 49,
+          "x": 24,
+          "y": 640,
+          "width": 218.236328125,
+          "height": 18,
+          "baseline": 653.3271484375,
+          "runs": [
+            {
+              "x": 24,
+              "end": 242.236328125,
+              "baseline": 653.3271484375,
+              "font": "DejaVu Sans Mono 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 24,
+        "y": 622,
+        "width": 218.236328125,
+        "height": 36
+      }
+    },
+    {
+      "id": 136,
+      "kind": "View",
+      "parent": 134,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 366,
+        "y": 626,
+        "width": 10,
+        "height": 28,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 366,
+        "y": 626,
+        "width": 10,
+        "height": 28,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 138,
+      "kind": "View",
+      "parent": 136,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 366,
+        "y": 626,
+        "width": 10,
+        "height": 28,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 366,
+        "y": 626,
+        "width": 10,
+        "height": 28,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 5,
+      "kind": "View",
+      "parent": 138,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 379,
+        "y": 626,
+        "width": 4,
+        "height": 28,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 369,
+        "y": 626,
+        "width": 4,
+        "height": 28,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 7,
+      "kind": "View",
+      "parent": 5,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 379,
+        "y": 626,
+        "width": 4,
+        "height": 28,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 369,
+        "y": 626,
+        "width": 4,
+        "height": 28,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 9,
+      "kind": "View",
+      "parent": 7,
+      "testID": null,
+      "radius": 9999,
+      "bounds": {
+        "x": 379,
+        "y": 626,
+        "width": 4,
+        "height": 28,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 369,
+        "y": 626,
+        "width": 4,
+        "height": 28,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#432c272e",
+      "opacity": 0.800000011920929,
+      "effectiveOpacity": 0.800000011920929
+    },
+    {
+      "id": 11,
+      "kind": "View",
+      "parent": 114,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 745,
+        "y": 341,
+        "width": 4,
+        "height": 224,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 745,
+        "y": 341,
+        "width": 4,
+        "height": 224,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 13,
+      "kind": "View",
+      "parent": 11,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 745.00390625,
+        "y": 375.6838684082031,
+        "width": 4,
+        "height": 86,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 745,
+        "y": 341,
+        "width": 4,
+        "height": 86,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 15,
+      "kind": "View",
+      "parent": 13,
+      "testID": "response-long-scrolled-thumb",
+      "radius": 9999,
+      "bounds": {
+        "x": 745.00390625,
+        "y": 375.6838684082031,
+        "width": 4,
+        "height": 86,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 745,
+        "y": 341,
+        "width": 4,
+        "height": 86,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#432c272e",
+      "opacity": 0.800000011920929,
+      "effectiveOpacity": 0.800000011920929
+    },
+    {
+      "id": 17,
+      "kind": "View",
+      "parent": 90,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 369,
+        "y": 341,
+        "width": 4,
+        "height": 224,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 369,
+        "y": 341,
+        "width": 4,
+        "height": 224,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 19,
+      "kind": "View",
+      "parent": 17,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 369,
+        "y": 341,
+        "width": 4,
+        "height": 86,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 369,
+        "y": 341,
+        "width": 4,
+        "height": 86,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 21,
+      "kind": "View",
+      "parent": 19,
+      "testID": "response-long-top-thumb",
+      "radius": 9999,
+      "bounds": {
+        "x": 369,
+        "y": 341,
+        "width": 4,
+        "height": 86,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 369,
+        "y": 341,
+        "width": 4,
+        "height": 86,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#432c272e",
+      "opacity": 0.800000011920929,
+      "effectiveOpacity": 0.800000011920929
+    },
+    {
+      "id": 23,
+      "kind": "View",
+      "parent": 66,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 755,
+        "y": 233,
+        "width": 4,
+        "height": 46,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 745,
+        "y": 233,
+        "width": 4,
+        "height": 46,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 25,
+      "kind": "View",
+      "parent": 23,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 755,
+        "y": 233,
+        "width": 4,
+        "height": 46,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 745,
+        "y": 233,
+        "width": 4,
+        "height": 46,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 27,
+      "kind": "View",
+      "parent": 25,
+      "testID": null,
+      "radius": 9999,
+      "bounds": {
+        "x": 755,
+        "y": 233,
+        "width": 4,
+        "height": 46,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 745,
+        "y": 233,
+        "width": 4,
+        "height": 46,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#432c272e",
+      "opacity": 0.800000011920929,
+      "effectiveOpacity": 0.800000011920929
+    },
+    {
+      "id": 29,
+      "kind": "View",
+      "parent": 32,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 755,
+        "y": 54,
+        "width": 4,
+        "height": 118,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 745,
+        "y": 54,
+        "width": 4,
+        "height": 118,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 31,
+      "kind": "View",
+      "parent": 29,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 755,
+        "y": 54,
+        "width": 4,
+        "height": 118,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 745,
+        "y": 54,
+        "width": 4,
+        "height": 118,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 33,
+      "kind": "View",
+      "parent": 31,
+      "testID": null,
+      "radius": 9999,
+      "bounds": {
+        "x": 755,
+        "y": 54,
+        "width": 4,
+        "height": 118,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 745,
+        "y": 54,
+        "width": 4,
+        "height": 118,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#432c272e",
+      "opacity": 0.800000011920929,
+      "effectiveOpacity": 0.800000011920929
+    }
+  ]
+}

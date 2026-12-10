@@ -1,0 +1,1136 @@
+{
+  "source": "nsh-gtk",
+  "unit": "tool-block-line",
+  "scheme": "light",
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "nodes": [
+    {
+      "id": 2,
+      "kind": "Modal",
+      "parent": 1,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 4,
+      "kind": "View",
+      "parent": 2,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#fdfcfaff",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 6,
+      "kind": "View",
+      "parent": 4,
+      "testID": "fixture",
+      "radius": 0,
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 280,
+        "height": 318,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 0,
+        "y": 0,
+        "width": 280,
+        "height": 318,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#fdfcfaff",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 8,
+      "kind": "View",
+      "parent": 6,
+      "testID": "line-default-frame",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 16,
+        "width": 248,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 16,
+        "width": 248,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 10,
+      "kind": "View",
+      "parent": 8,
+      "testID": "line-default-strip",
+      "radius": 0,
+      "bounds": {
+        "x": 10,
+        "y": 16,
+        "width": 12,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 10,
+        "y": 16,
+        "width": 12,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 12,
+      "kind": "View",
+      "parent": 10,
+      "testID": "line-default-stroke",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 16,
+        "width": 1,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 16,
+        "width": 1,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#d7d5d073",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 14,
+      "kind": "View",
+      "parent": 6,
+      "testID": "line-offset-ltr-frame",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 52,
+        "width": 248,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 52,
+        "width": 248,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 16,
+      "kind": "View",
+      "parent": 14,
+      "testID": "line-offset-ltr-strip",
+      "radius": 0,
+      "bounds": {
+        "x": 10,
+        "y": 53,
+        "width": 12,
+        "height": 19,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 10,
+        "y": 53,
+        "width": 12,
+        "height": 19,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 18,
+      "kind": "View",
+      "parent": 16,
+      "testID": "line-offset-ltr-stroke",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 53,
+        "width": 1,
+        "height": 19,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 53,
+        "width": 1,
+        "height": 19,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#d7d5d073",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 20,
+      "kind": "View",
+      "parent": 6,
+      "testID": "line-offset-rtl-frame",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 88,
+        "width": 248,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 88,
+        "width": 248,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 22,
+      "kind": "View",
+      "parent": 20,
+      "testID": "line-offset-rtl-strip",
+      "radius": 0,
+      "bounds": {
+        "x": 258,
+        "y": 89,
+        "width": 12,
+        "height": 19,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 258,
+        "y": 89,
+        "width": 12,
+        "height": 19,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 24,
+      "kind": "View",
+      "parent": 22,
+      "testID": "line-offset-rtl-stroke",
+      "radius": 0,
+      "bounds": {
+        "x": 263,
+        "y": 89,
+        "width": 1,
+        "height": 19,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 263,
+        "y": 89,
+        "width": 1,
+        "height": 19,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#d7d5d073",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 26,
+      "kind": "View",
+      "parent": 6,
+      "testID": "body-ltr-frame",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 124,
+        "width": 248,
+        "height": 30,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 124,
+        "width": 248,
+        "height": 30,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 28,
+      "kind": "View",
+      "parent": 26,
+      "testID": "body-ltr-body",
+      "radius": 0,
+      "bounds": {
+        "x": 24,
+        "y": 124,
+        "width": 240,
+        "height": 30,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 24,
+        "y": 124,
+        "width": 240,
+        "height": 30,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 30,
+      "kind": "View",
+      "parent": 28,
+      "testID": "body-ltr-strip",
+      "radius": 0,
+      "bounds": {
+        "x": 18,
+        "y": 124,
+        "width": 12,
+        "height": 30,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 18,
+        "y": 124,
+        "width": 12,
+        "height": 30,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 32,
+      "kind": "View",
+      "parent": 30,
+      "testID": "body-ltr-stroke",
+      "radius": 0,
+      "bounds": {
+        "x": 24,
+        "y": 124,
+        "width": 1,
+        "height": 30,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 24,
+        "y": 124,
+        "width": 1,
+        "height": 30,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#d7d5d073",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 34,
+      "kind": "Text",
+      "parent": 28,
+      "testID": "body-ltr-text",
+      "radius": 0,
+      "bounds": {
+        "x": 36,
+        "y": 128,
+        "width": 228,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 36,
+        "y": 128,
+        "width": 228,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "Read 3 files.",
+        "color": "#262521ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 13,
+          "x": 36,
+          "y": 128,
+          "width": 70.3125,
+          "height": 18,
+          "baseline": 141.849609375,
+          "runs": [
+            {
+              "x": 36,
+              "end": 106.3125,
+              "baseline": 141.849609375,
+              "font": "Noto Sans 12.5px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 13.3623046875,
+              "descent": 3.662109375,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 36,
+        "y": 128,
+        "width": 70.3125,
+        "height": 18
+      }
+    },
+    {
+      "id": 38,
+      "kind": "View",
+      "parent": 6,
+      "testID": "body-rtl-frame",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 166,
+        "width": 248,
+        "height": 30,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 166,
+        "width": 248,
+        "height": 30,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 40,
+      "kind": "View",
+      "parent": 38,
+      "testID": "body-rtl-body",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 166,
+        "width": 240,
+        "height": 30,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 166,
+        "width": 240,
+        "height": 30,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 42,
+      "kind": "View",
+      "parent": 40,
+      "testID": "body-rtl-strip",
+      "radius": 0,
+      "bounds": {
+        "x": 250,
+        "y": 166,
+        "width": 12,
+        "height": 30,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 250,
+        "y": 166,
+        "width": 12,
+        "height": 30,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 44,
+      "kind": "View",
+      "parent": 42,
+      "testID": "body-rtl-stroke",
+      "radius": 0,
+      "bounds": {
+        "x": 255,
+        "y": 166,
+        "width": 1,
+        "height": 30,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 255,
+        "y": 166,
+        "width": 1,
+        "height": 30,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#d7d5d073",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 46,
+      "kind": "Text",
+      "parent": 40,
+      "testID": "body-rtl-text",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 170,
+        "width": 228,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 170,
+        "width": 228,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "تم العثور على ملفين.",
+        "color": "#262521ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 20,
+          "x": 134.2666015625,
+          "y": 170,
+          "width": 109.7333984375,
+          "height": 18,
+          "baseline": 183.849609375,
+          "runs": [
+            {
+              "x": 134.2666015625,
+              "end": 244,
+              "baseline": 183.849609375,
+              "font": "DejaVu Sans 12.5px\n/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+              "ascent": 11.6025390625,
+              "descent": 2.9482421875,
+              "rtl": true,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 134.2666015625,
+        "y": 170,
+        "width": 109.7333984375,
+        "height": 18
+      }
+    },
+    {
+      "id": 50,
+      "kind": "View",
+      "parent": 6,
+      "testID": "details-open-frame",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 208,
+        "width": 248,
+        "height": 52,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 208,
+        "width": 248,
+        "height": 52,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 72,
+      "kind": "View",
+      "parent": 6,
+      "testID": "details-closed-frame",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 272,
+        "width": 248,
+        "height": 30,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 272,
+        "width": 248,
+        "height": 30,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 86,
+      "kind": "View",
+      "parent": 72,
+      "testID": "details-closed-summary",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 272,
+        "width": 248,
+        "height": 30,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 272,
+        "width": 248,
+        "height": 30,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 92,
+      "kind": "Canvas",
+      "parent": 86,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 278,
+        "width": 13,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 278,
+        "width": 13,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 88,
+      "kind": "Text",
+      "parent": 86,
+      "testID": "details-closed-label",
+      "radius": 0,
+      "bounds": {
+        "x": 29,
+        "y": 278,
+        "width": 73,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 29,
+        "y": 278,
+        "width": 73,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "File changes",
+        "color": "#262521ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 12,
+          "x": 29,
+          "y": 278,
+          "width": 72.4228515625,
+          "height": 18,
+          "baseline": 291.849609375,
+          "runs": [
+            {
+              "x": 29,
+              "end": 101.4228515625,
+              "baseline": 291.849609375,
+              "font": "Noto Sans 12.5px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 13.3623046875,
+              "descent": 3.662109375,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 29,
+        "y": 278,
+        "width": 72.4228515625,
+        "height": 18
+      }
+    },
+    {
+      "id": 64,
+      "kind": "View",
+      "parent": 50,
+      "testID": "details-open-summary",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 208,
+        "width": 248,
+        "height": 30,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 208,
+        "width": 248,
+        "height": 30,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 70,
+      "kind": "Canvas",
+      "parent": 64,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 214,
+        "width": 13,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 214,
+        "width": 13,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 66,
+      "kind": "Text",
+      "parent": 64,
+      "testID": "details-open-label",
+      "radius": 0,
+      "bounds": {
+        "x": 29,
+        "y": 214,
+        "width": 83,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 29,
+        "y": 214,
+        "width": 83,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "Search results",
+        "color": "#262521ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 14,
+          "x": 29,
+          "y": 214,
+          "width": 82.2099609375,
+          "height": 18,
+          "baseline": 227.849609375,
+          "runs": [
+            {
+              "x": 29,
+              "end": 111.2099609375,
+              "baseline": 227.849609375,
+              "font": "Noto Sans 12.5px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 13.3623046875,
+              "descent": 3.662109375,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 29,
+        "y": 214,
+        "width": 82.2099609375,
+        "height": 18
+      }
+    },
+    {
+      "id": 52,
+      "kind": "View",
+      "parent": 50,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 20,
+        "y": 238,
+        "width": 244,
+        "height": 22,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 20,
+        "y": 238,
+        "width": 244,
+        "height": 22,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 54,
+      "kind": "View",
+      "parent": 52,
+      "testID": "details-open-panel",
+      "radius": 0,
+      "bounds": {
+        "x": 20,
+        "y": 238,
+        "width": 244,
+        "height": 22,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 20,
+        "y": 238,
+        "width": 244,
+        "height": 22,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 60,
+      "kind": "View",
+      "parent": 54,
+      "testID": "details-open-strip",
+      "radius": 0,
+      "bounds": {
+        "x": 14,
+        "y": 238,
+        "width": 12,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 14,
+        "y": 238,
+        "width": 12,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 62,
+      "kind": "View",
+      "parent": 60,
+      "testID": "details-open-stroke",
+      "radius": 0,
+      "bounds": {
+        "x": 20,
+        "y": 238,
+        "width": 1,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 20,
+        "y": 238,
+        "width": 1,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#d7d5d073",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 56,
+      "kind": "Text",
+      "parent": 54,
+      "testID": "details-open-text",
+      "radius": 0,
+      "bounds": {
+        "x": 32,
+        "y": 238,
+        "width": 232,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 32,
+        "y": 238,
+        "width": 232,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "Found 3 matches.",
+        "color": "#262521ff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 16,
+          "x": 32,
+          "y": 238,
+          "width": 104.1611328125,
+          "height": 18,
+          "baseline": 251.849609375,
+          "runs": [
+            {
+              "x": 32,
+              "end": 136.1611328125,
+              "baseline": 251.849609375,
+              "font": "Noto Sans 12.5px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 13.3623046875,
+              "descent": 3.662109375,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 32,
+        "y": 238,
+        "width": 104.1611328125,
+        "height": 18
+      }
+    }
+  ]
+}

@@ -6,6 +6,7 @@ import { AttachedOverlayScrollbarFixture } from "./fixtures/attached-overlay-scr
 import { BusyDotsFixture } from "./fixtures/busy-dots";
 import { ButtonFixture } from "./fixtures/button";
 import { CardFixture } from "./fixtures/card";
+import { ChangedPathLabelFixture } from "./fixtures/changed-path-label";
 import { CheckboxFixture } from "./fixtures/checkbox";
 import { CodeMirrorEditorFixture } from "./fixtures/code-mirror-editor";
 import { CollapsibleFixture } from "./fixtures/collapsible";
@@ -23,6 +24,7 @@ import { DiffCountFixture } from "./fixtures/diff-count";
 import { DropdownMenuFixture, DropdownMenuKeyboardFixture, DropdownMenuLongFixture } from "./fixtures/dropdown-menu";
 import { DropdownTriggerFixture } from "./fixtures/dropdown-trigger";
 import { ErrorBoundaryDetailsFixture, ErrorBoundaryFixture } from "./fixtures/error-boundary";
+import { ErrorResponseDetailsFixture } from "./fixtures/error-response-details";
 import { FileContentSearchFixture } from "./fixtures/file-content-search";
 import { FireworksTriggerFixture, fireworksFixtures } from "./fixtures/fireworks";
 import { HelpDialogFixture } from "./fixtures/help-dialog";
@@ -32,6 +34,7 @@ import { InputFixture } from "./fixtures/input";
 import { JsonTreeBehaviorFixture, JsonTreeFixture } from "./fixtures/json-tree";
 import { KeepAliveFixture } from "./fixtures/keep-alive";
 import { LevitatingLogoFixture, LevitatingLogoMotionFixture } from "./fixtures/levitating-logo";
+import { LongErrorTextFixture } from "./fixtures/long-error-text";
 import { MatchHighlightFixture } from "./fixtures/match-highlight";
 import { McpRuntimeStatusBadgeFixture } from "./fixtures/mcp-runtime-status-badge";
 import { MemoryDebugCopyFailsFixture, MemoryDebugFixture, MemoryDebugRequestsFixture, MemoryDebugStreamingFixture } from "./fixtures/memory-debug";
@@ -43,6 +46,7 @@ import { OpenChamberLogoFixture } from "./fixtures/openchamber-logo";
 import { HeapSnapshotFixture, HeapSnapshotLocalFixture, StatusDialogEmptyFixture, StatusDialogFixture } from "./fixtures/opencode-status";
 import { OverlayScrollbarFixture, OverlayScrollbarLiveFixture } from "./fixtures/overlay-scrollbar";
 import { PauseClockFixture } from "./fixtures/pause-clock";
+import { PlainDiffFallbackFixture } from "./fixtures/plain-diff-fallback";
 import { ProviderLogoFixture } from "./fixtures/provider-logo";
 import { RadioFixture } from "./fixtures/radio";
 import { ResizableSidebarColumnFixture } from "./fixtures/resizable-sidebar-column";
@@ -63,6 +67,8 @@ import { StatusImageFixture } from "./fixtures/status-image";
 import { SwitchFixture } from "./fixtures/switch";
 import { TextFixture } from "./fixtures/text";
 import { TextareaFixture } from "./fixtures/textarea";
+import { ToolBlockLineFixture } from "./fixtures/tool-block-line";
+import { ToolScrollableSectionFixture } from "./fixtures/tool-scrollable-section";
 import { TooltipFixture } from "./fixtures/tooltip";
 import { UpdateDialogFixture } from "./fixtures/update-dialog";
 
@@ -76,6 +82,7 @@ const fixtures = new Map([
   ["busy-dots", BusyDotsFixture],
   ["button", ButtonFixture],
   ["card", CardFixture],
+  ["changed-path-label", ChangedPathLabelFixture],
   ["chat", ChatFixture],
   ["checkbox", CheckboxFixture],
   ["code-mirror-editor", CodeMirrorEditorFixture],
@@ -102,6 +109,7 @@ const fixtures = new Map([
   ["dropdown-trigger", DropdownTriggerFixture],
   ["error-boundary", ErrorBoundaryFixture],
   ["error-boundary-details", ErrorBoundaryDetailsFixture],
+  ["error-response-details", ErrorResponseDetailsFixture],
   ["file-search", FileContentSearchFixture],
   ["file-search-busy", FileContentSearchFixture],
   ["file-search-results", FileContentSearchFixture],
@@ -117,6 +125,7 @@ const fixtures = new Map([
   ["keep-alive", KeepAliveFixture],
   ["levitating-logo", LevitatingLogoFixture],
   ["levitating-logo-motion", LevitatingLogoMotionFixture],
+  ["long-error-text", LongErrorTextFixture],
   ["match-highlight", MatchHighlightFixture],
   ["mcp-runtime-status-badge", McpRuntimeStatusBadgeFixture],
   ["memory-debug", MemoryDebugFixture],
@@ -133,6 +142,7 @@ const fixtures = new Map([
   ["overlay-scrollbar", OverlayScrollbarFixture],
   ["overlay-scrollbar-live", OverlayScrollbarLiveFixture],
   ["pause-clock", PauseClockFixture],
+  ["plain-diff-fallback", PlainDiffFallbackFixture],
   ["provider-logo", ProviderLogoFixture],
   ["radio", RadioFixture],
   ["resizable-sidebar-column", ResizableSidebarColumnFixture],
@@ -155,6 +165,8 @@ const fixtures = new Map([
   ["switch", SwitchFixture],
   ["text", TextFixture],
   ["textarea", TextareaFixture],
+  ["tool-block-line", ToolBlockLineFixture],
+  ["tool-scrollable-section", ToolScrollableSectionFixture],
   ["tooltip", TooltipFixture],
   ["update-dialog", UpdateDialogFixture],
 ]);

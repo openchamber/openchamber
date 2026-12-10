@@ -5,6 +5,7 @@ import { AttachedOverlayScrollbarFixture } from "./attached-overlay-scrollbar";
 import { BusyDotsFixture } from "./busy-dots";
 import { ButtonFixture } from "./button";
 import { CardFixture } from "./card";
+import { ChangedPathLabelFixture } from "./changed-path-label";
 import { CheckboxFixture } from "./checkbox";
 import { CodeMirrorEditorFixture } from "./code-mirror-editor";
 import { CollapsibleFixture } from "./collapsible";
@@ -21,6 +22,7 @@ import { DiffCountFixture } from "./diff-count";
 import { DropdownMenuFixture } from "./dropdown-menu";
 import { DropdownTriggerFixture } from "./dropdown-trigger";
 import { ErrorBoundaryDetailsFixture, ErrorBoundaryFixture } from "./error-boundary";
+import { ErrorResponseDetailsFixture } from "./error-response-details";
 import { FileSearchBusyFixture, FileSearchFixture, FileSearchResultsFixture } from "./file-content-search";
 import { fireworksFixtures } from "./fireworks";
 import { HelpDialogFixture } from "./help-dialog";
@@ -28,6 +30,7 @@ import { HydrationSkeletonFixture } from "./hydration-skeleton";
 import { InputFixture } from "./input";
 import { JsonTreeFixture } from "./json-tree";
 import { LevitatingLogoFixture } from "./levitating-logo";
+import { LongErrorTextFixture } from "./long-error-text";
 import { MatchHighlightFixture } from "./match-highlight";
 import { McpRuntimeStatusBadgeFixture } from "./mcp-runtime-status-badge";
 import { MemoryDebugFixture, MemoryDebugRequestsFixture, MemoryDebugStreamingFixture } from "./memory-debug";
@@ -39,6 +42,7 @@ import { OpenChamberLogoFixture } from "./openchamber-logo";
 import { HeapSnapshotFixture, StatusDialogEmptyFixture, StatusDialogFixture } from "./opencode-status";
 import { OverlayScrollbarFixture } from "./overlay-scrollbar";
 import { PauseClockFixture } from "./pause-clock";
+import { PlainDiffFallbackFixture } from "./plain-diff-fallback";
 import { ProviderLogoFixture } from "./provider-logo";
 import { RadioFixture } from "./radio";
 import { ResizableSidebarColumnFixture } from "./resizable-sidebar-column";
@@ -57,6 +61,8 @@ import { StatusImageFixture } from "./status-image";
 import { SwitchFixture } from "./switch";
 import { TextFixture } from "./text";
 import { TextareaFixture } from "./textarea";
+import { ToolBlockLineFixture } from "./tool-block-line";
+import { ToolScrollableSectionFixture } from "./tool-scrollable-section";
 import { TooltipFixture } from "./tooltip";
 import { UpdateDialogFixture } from "./update-dialog";
 
@@ -69,6 +75,7 @@ export const fixtures = new Map([
   ["busy-dots", BusyDotsFixture],
   ["button", ButtonFixture],
   ["card", CardFixture],
+  ["changed-path-label", ChangedPathLabelFixture],
   ["checkbox", CheckboxFixture],
   ["code-mirror-editor", CodeMirrorEditorFixture],
   ["collapsible", CollapsibleFixture],
@@ -88,6 +95,7 @@ export const fixtures = new Map([
   ["dropdown-trigger", DropdownTriggerFixture],
   ["error-boundary", ErrorBoundaryFixture],
   ["error-boundary-details", ErrorBoundaryDetailsFixture],
+  ["error-response-details", ErrorResponseDetailsFixture],
   ["file-search", FileSearchFixture],
   ["file-search-busy", FileSearchBusyFixture],
   ["file-search-results", FileSearchResultsFixture],
@@ -97,6 +105,7 @@ export const fixtures = new Map([
   ["input", InputFixture],
   ["json-tree", JsonTreeFixture],
   ["levitating-logo", LevitatingLogoFixture],
+  ["long-error-text", LongErrorTextFixture],
   ["match-highlight", MatchHighlightFixture],
   ["mcp-runtime-status-badge", McpRuntimeStatusBadgeFixture],
   ["memory-debug", MemoryDebugFixture],
@@ -110,6 +119,7 @@ export const fixtures = new Map([
   ["openchamber-logo", OpenChamberLogoFixture],
   ["overlay-scrollbar", OverlayScrollbarFixture],
   ["pause-clock", PauseClockFixture],
+  ["plain-diff-fallback", PlainDiffFallbackFixture],
   ["provider-logo", ProviderLogoFixture],
   ["radio", RadioFixture],
   ["resizable-sidebar-column", ResizableSidebarColumnFixture],
@@ -130,6 +140,8 @@ export const fixtures = new Map([
   ["switch", SwitchFixture],
   ["text", TextFixture],
   ["textarea", TextareaFixture],
+  ["tool-block-line", ToolBlockLineFixture],
+  ["tool-scrollable-section", ToolScrollableSectionFixture],
   ["tooltip", TooltipFixture],
   ["update-dialog", UpdateDialogFixture],
 ]);

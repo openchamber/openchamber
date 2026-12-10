@@ -1,0 +1,805 @@
+{
+  "source": "react",
+  "unit": "long-error-text",
+  "scheme": "dark",
+  "scale": 2,
+  "root": {
+    "width": 1244,
+    "height": 825,
+    "background": "#120f0eff",
+    "color": "#ebe7dcff"
+  },
+  "nodes": [
+    {
+      "testID": "short-text",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 32,
+        "y": 20,
+        "width": 364,
+        "height": 18
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 22,
+        "right": 0
+      },
+      "text": "Model unavailable",
+      "textBounds": {
+        "x": 54,
+        "y": 20,
+        "width": 107.375,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "chars-1000-text",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 440,
+        "y": 20,
+        "width": 364,
+        "height": 342
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 22,
+        "right": 0
+      },
+      "text": "The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provi.",
+      "textBounds": {
+        "x": 462,
+        "y": 20,
+        "width": 339.015625,
+        "height": 341
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "chars-1001-expanded-viewport",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 848,
+        "y": 16,
+        "width": 358,
+        "height": 346
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "chars-1001-expanded-text",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 848,
+        "y": 20,
+        "width": 358,
+        "height": 342
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 22,
+        "right": 0
+      },
+      "text": "The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provi.!",
+      "textBounds": {
+        "x": 870,
+        "y": 20,
+        "width": 329.390625,
+        "height": 341
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "chars-1001-expanded-toggle",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 862,
+        "y": 363.5,
+        "width": 70.9375,
+        "height": 24
+      },
+      "background": null,
+      "color": "#e2996fff",
+      "border": null,
+      "opacity": 1,
+      "radius": 5,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": "Show less",
+      "textBounds": {
+        "x": 870,
+        "y": 367,
+        "width": 54.9375,
+        "height": 17
+      },
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "chars-1001-collapsed-viewport",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 32,
+        "y": 399.5,
+        "width": 358,
+        "height": 148
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "chars-1001-collapsed-text",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 32,
+        "y": 403.5,
+        "width": 358,
+        "height": 144
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 22,
+        "right": 0
+      },
+      "text": "The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the requ…",
+      "textBounds": {
+        "x": 54,
+        "y": 403.5,
+        "width": 323.453125,
+        "height": 143
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "chars-1001-collapsed-toggle",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 46,
+        "y": 549,
+        "width": 99.09375,
+        "height": 24
+      },
+      "background": null,
+      "color": "#e2996fff",
+      "border": null,
+      "opacity": 1,
+      "radius": 5,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": "Show full error",
+      "textBounds": {
+        "x": 54,
+        "y": 552.5,
+        "width": 83.09375,
+        "height": 17
+      },
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "unicode-cut-viewport",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 440,
+        "y": 399.5,
+        "width": 358,
+        "height": 148
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "unicode-cut-text",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 440,
+        "y": 403.5,
+        "width": 358,
+        "height": 144
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 22,
+        "right": 0
+      },
+      "text": "The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the request. The provider could not complete the req…",
+      "textBounds": {
+        "x": 462,
+        "y": 403.5,
+        "width": 323.453125,
+        "height": 143
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "unicode-cut-toggle",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 454,
+        "y": 549,
+        "width": 99.09375,
+        "height": 24
+      },
+      "background": null,
+      "color": "#e2996fff",
+      "border": null,
+      "opacity": 1,
+      "radius": 5,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": "Show full error",
+      "textBounds": {
+        "x": 462,
+        "y": 552.5,
+        "width": 83.09375,
+        "height": 17
+      },
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "six-lines-viewport",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 32,
+        "y": 628.25,
+        "width": 358,
+        "height": 112
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "six-lines-text",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 32,
+        "y": 632.25,
+        "width": 358,
+        "height": 108
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 22,
+        "right": 0
+      },
+      "text": "Failure 1: The provider could not complete the request.\nFailure 2: The provider could not complete the request.\nFailure 3: The provider could not complete the request.\nFailure 4: The provider could not complete the request.\nFailure 5: The provider could not complete the request.\nFailure 6: The provider could not complete the request.…",
+      "textBounds": {
+        "x": 54,
+        "y": 632.25,
+        "width": 331.484375,
+        "height": 107
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "six-lines-toggle",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 46,
+        "y": 741.75,
+        "width": 99.09375,
+        "height": 24
+      },
+      "background": null,
+      "color": "#e2996fff",
+      "border": null,
+      "opacity": 1,
+      "radius": 5,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": "Show full error",
+      "textBounds": {
+        "x": 54,
+        "y": 745.25,
+        "width": 83.09375,
+        "height": 17
+      },
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "scroll-cap-viewport",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 848,
+        "y": 399.5,
+        "width": 358,
+        "height": 384
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "scroll-cap-text",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 848,
+        "y": 403.5,
+        "width": 358,
+        "height": 3600
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 22,
+        "right": 0
+      },
+      "text": "Failure 1: The provider could not complete the request.\nFailure 2: The provider could not complete the request.\nFailure 3: The provider could not complete the request.\nFailure 4: The provider could not complete the request.\nFailure 5: The provider could not complete the request.\nFailure 6: The provider could not complete the request.\nFailure 7: The provider could not complete the request.\nFailure 8: The provider could not complete the request.\nFailure 9: The provider could not complete the request.\nFailure 10: The provider could not complete the request.\nFailure 11: The provider could not complete the request.\nFailure 12: The provider could not complete the request.\nFailure 13: The provider could not complete the request.\nFailure 14: The provider could not complete the request.\nFailure 15: The provider could not complete the request.\nFailure 16: The provider could not complete the request.\nFailure 17: The provider could not complete the request.\nFailure 18: The provider could not complete the request.\nFailure 19: The provider could not complete the request.\nFailure 20: The provider could not complete the request.\nFailure 21: The provider could not complete the request.\nFailure 22: The provider could not complete the request.\nFailure 23: The provider could not complete the request.\nFailure 24: The provider could not complete the request.\nFailure 25: The provider could not complete the request.\nFailure 26: The provider could not complete the request.\nFailure 27: The provider could not complete the request.\nFailure 28: The provider could not complete the request.\nFailure 29: The provider could not complete the request.\nFailure 30: The provider could not complete the request.\nFailure 31: The provider could not complete the request.\nFailure 32: The provider could not complete the request.\nFailure 33: The provider could not complete the request.\nFailure 34: The provider could not complete the request.\nFailure 35: The provider could not complete the request.\nFailure 36: The provider could not complete the request.\nFailure 37: The provider could not complete the request.\nFailure 38: The provider could not complete the request.\nFailure 39: The provider could not complete the request.\nFailure 40: The provider could not complete the request.\nFailure 41: The provider could not complete the request.\nFailure 42: The provider could not complete the request.\nFailure 43: The provider could not complete the request.\nFailure 44: The provider could not complete the request.\nFailure 45: The provider could not complete the request.\nFailure 46: The provider could not complete the request.\nFailure 47: The provider could not complete the request.\nFailure 48: The provider could not complete the request.\nFailure 49: The provider could not complete the request.\nFailure 50: The provider could not complete the request.\nFailure 51: The provider could not complete the request.\nFailure 52: The provider could not complete the request.\nFailure 53: The provider could not complete the request.\nFailure 54: The provider could not complete the request.\nFailure 55: The provider could not complete the request.\nFailure 56: The provider could not complete the request.\nFailure 57: The provider could not complete the request.\nFailure 58: The provider could not complete the request.\nFailure 59: The provider could not complete the request.\nFailure 60: The provider could not complete the request.\nFailure 61: The provider could not complete the request.\nFailure 62: The provider could not complete the request.\nFailure 63: The provider could not complete the request.\nFailure 64: The provider could not complete the request.\nFailure 65: The provider could not complete the request.\nFailure 66: The provider could not complete the request.\nFailure 67: The provider could not complete the request.\nFailure 68: The provider could not complete the request.\nFailure 69: The provider could not complete the request.\nFailure 70: The provider could not complete the request.\nFailure 71: The provider could not complete the request.\nFailure 72: The provider could not complete the request.\nFailure 73: The provider could not complete the request.\nFailure 74: The provider could not complete the request.\nFailure 75: The provider could not complete the request.\nFailure 76: The provider could not complete the request.\nFailure 77: The provider could not complete the request.\nFailure 78: The provider could not complete the request.\nFailure 79: The provider could not complete the request.\nFailure 80: The provider could not complete the request.\nFailure 81: The provider could not complete the request.\nFailure 82: The provider could not complete the request.\nFailure 83: The provider could not complete the request.\nFailure 84: The provider could not complete the request.\nFailure 85: The provider could not complete the request.\nFailure 86: The provider could not complete the request.\nFailure 87: The provider could not complete the request.\nFailure 88: The provider could not complete the request.\nFailure 89: The provider could not complete the request.\nFailure 90: The provider could not complete the request.\nFailure 91: The provider could not complete the request.\nFailure 92: The provider could not complete the request.\nFailure 93: The provider could not complete the request.\nFailure 94: The provider could not complete the request.\nFailure 95: The provider could not complete the request.\nFailure 96: The provider could not complete the request.\nFailure 97: The provider could not complete the request.\nFailure 98: The provider could not complete the request.\nFailure 99: The provider could not complete the request.\nFailure 100: The provider could not complete the request.\nFailure 101: The provider could not complete the request.\nFailure 102: The provider could not complete the request.\nFailure 103: The provider could not complete the request.\nFailure 104: The provider could not complete the request.\nFailure 105: The provider could not complete the request.\nFailure 106: The provider could not complete the request.\nFailure 107: The provider could not complete the request.\nFailure 108: The provider could not complete the request.\nFailure 109: The provider could not complete the request.\nFailure 110: The provider could not complete the request.\nFailure 111: The provider could not complete the request.\nFailure 112: The provider could not complete the request.\nFailure 113: The provider could not complete the request.\nFailure 114: The provider could not complete the request.\nFailure 115: The provider could not complete the request.\nFailure 116: The provider could not complete the request.\nFailure 117: The provider could not complete the request.\nFailure 118: The provider could not complete the request.\nFailure 119: The provider could not complete the request.\nFailure 120: The provider could not complete the request.\nFailure 121: The provider could not complete the request.\nFailure 122: The provider could not complete the request.\nFailure 123: The provider could not complete the request.\nFailure 124: The provider could not complete the request.\nFailure 125: The provider could not complete the request.\nFailure 126: The provider could not complete the request.\nFailure 127: The provider could not complete the request.\nFailure 128: The provider could not complete the request.\nFailure 129: The provider could not complete the request.\nFailure 130: The provider could not complete the request.\nFailure 131: The provider could not complete the request.\nFailure 132: The provider could not complete the request.\nFailure 133: The provider could not complete the request.\nFailure 134: The provider could not complete the request.\nFailure 135: The provider could not complete the request.\nFailure 136: The provider could not complete the request.\nFailure 137: The provider could not complete the request.\nFailure 138: The provider could not complete the request.\nFailure 139: The provider could not complete the request.\nFailure 140: The provider could not complete the request.\nFailure 141: The provider could not complete the request.\nFailure 142: The provider could not complete the request.\nFailure 143: The provider could not complete the request.\nFailure 144: The provider could not complete the request.\nFailure 145: The provider could not complete the request.\nFailure 146: The provider could not complete the request.\nFailure 147: The provider could not complete the request.\nFailure 148: The provider could not complete the request.\nFailure 149: The provider could not complete the request.\nFailure 150: The provider could not complete the request.\nFailure 151: The provider could not complete the request.\nFailure 152: The provider could not complete the request.\nFailure 153: The provider could not complete the request.\nFailure 154: The provider could not complete the request.\nFailure 155: The provider could not complete the request.\nFailure 156: The provider could not complete the request.\nFailure 157: The provider could not complete the request.\nFailure 158: The provider could not complete the request.\nFailure 159: The provider could not complete the request.\nFailure 160: The provider could not complete the request.\nFailure 161: The provider could not complete the request.\nFailure 162: The provider could not complete the request.\nFailure 163: The provider could not complete the request.\nFailure 164: The provider could not complete the request.\nFailure 165: The provider could not complete the request.\nFailure 166: The provider could not complete the request.\nFailure 167: The provider could not complete the request.\nFailure 168: The provider could not complete the request.\nFailure 169: The provider could not complete the request.\nFailure 170: The provider could not complete the request.\nFailure 171: The provider could not complete the request.\nFailure 172: The provider could not complete the request.\nFailure 173: The provider could not complete the request.\nFailure 174: The provider could not complete the request.\nFailure 175: The provider could not complete the request.\nFailure 176: The provider could not complete the request.\nFailure 177: The provider could not complete the request.\nFailure 178: The provider could not complete the request.\nFailure 179: The provider could not complete the request.\nFailure 180: The provider could not complete the request.\nFailure 181: The provider could not complete the request.\nFailure 182: The provider could not complete the request.\nFailure 183: The provider could not complete the request.\nFailure 184: The provider could not complete the request.\nFailure 185: The provider could not complete the request.\nFailure 186: The provider could not complete the request.\nFailure 187: The provider could not complete the request.\nFailure 188: The provider could not complete the request.\nFailure 189: The provider could not complete the request.\nFailure 190: The provider could not complete the request.\nFailure 191: The provider could not complete the request.\nFailure 192: The provider could not complete the request.\nFailure 193: The provider could not complete the request.\nFailure 194: The provider could not complete the request.\nFailure 195: The provider could not complete the request.\nFailure 196: The provider could not complete the request.\nFailure 197: The provider could not complete the request.\nFailure 198: The provider could not complete the request.\nFailure 199: The provider could not complete the request.\nFailure 200: The provider could not complete the request.",
+      "textBounds": {
+        "x": 870,
+        "y": 403.5,
+        "width": 335.890625,
+        "height": 3599
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "scroll-cap-toggle",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 862,
+        "y": 785,
+        "width": 70.9375,
+        "height": 24
+      },
+      "background": null,
+      "color": "#e2996fff",
+      "border": null,
+      "opacity": 1,
+      "radius": 5,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": "Show less",
+      "textBounds": {
+        "x": 870,
+        "y": 788.5,
+        "width": 54.9375,
+        "height": 17
+      },
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    }
+  ]
+}

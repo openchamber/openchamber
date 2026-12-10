@@ -1,0 +1,2 @@
+text "تم العثور على ملفين.": x -2.79 px
+1 hints; matched 29 of 29 controls and 5 of 5 texts

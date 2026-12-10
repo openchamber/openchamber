@@ -1,6 +1,6 @@
 # Candidates for the shared-ts sweep (README.md): a module under packages/ui/src, then the packages/ui tests linked to it.
 # The port ledger's class a at d1726db391 (runtime graph without React, DOM, browser globals or packages), less the wave-3 units
-# toolDiffPreview, permissionCardPatterns and longErrorPreview, plus the modules NSH had copied before it could import them.
+# toolDiffPreview and permissionCardPatterns, plus the modules NSH had copied before it could import them.
 packages/ui/src/components/chat/composer/input/createComposerSubmitErrorMessage.ts	none linked
 packages/ui/src/components/chat/engine/placeChildren.ts	packages/ui/src/components/chat/engine/placeChildren.test.ts
 packages/ui/src/components/chat/engine/rowHeightMemory.ts	none linked
@@ -108,6 +108,7 @@ packages/ui/src/components/chat/formSerializers.ts	packages/ui/src/components/ch
 packages/ui/src/components/chat/formTextareaSizing.ts	packages/ui/src/components/chat/__tests__/formTextareaSizing.test.ts
 packages/ui/src/components/chat/lib/holdPendingSynthetic.ts	packages/ui/src/components/chat/lib/holdPendingSynthetic.test.ts
 packages/ui/src/components/chat/lib/streamTextCommit.ts	packages/ui/src/components/chat/lib/streamTextCommit.test.ts
+packages/ui/src/components/chat/longErrorPreview.ts	none linked
 packages/ui/src/components/chat/machinePlaceLabel.ts	none linked
 packages/ui/src/components/chat/markdown/codeBlockHtml.ts	packages/ui/src/components/chat/markdown/codeBlockHtml.test.tsx
 packages/ui/src/components/chat/markdown/highlightResultCache.ts	packages/ui/src/components/chat/markdown/highlightResultCache.test.ts

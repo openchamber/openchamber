@@ -1,0 +1,1540 @@
+{
+  "source": "nsh-gtk",
+  "unit": "changed-path-label",
+  "scheme": "dark",
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "nodes": [
+    {
+      "id": 2,
+      "kind": "Modal",
+      "parent": 1,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 4,
+      "kind": "View",
+      "parent": 2,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#120f0eff",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 6,
+      "kind": "View",
+      "parent": 4,
+      "testID": "fixture",
+      "radius": 0,
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 272,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 272,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 8,
+      "kind": "View",
+      "parent": 6,
+      "testID": "basename-frame",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 16,
+        "width": 480,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 16,
+        "width": 480,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 10,
+      "kind": "Text",
+      "parent": 8,
+      "testID": "basename",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 16,
+        "width": 480,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 16,
+        "width": 480,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "README.md",
+        "color": "#ebe7dcff",
+        "fontSize": 16,
+        "fontWeight": 400,
+        "lineHeight": 24
+      },
+      "textLines": [
+        {
+          "start": 0,
+          "end": 9,
+          "x": 16,
+          "y": 16,
+          "width": 93.24609375,
+          "height": 24,
+          "baseline": 34.20703125,
+          "runs": [
+            {
+              "x": 16,
+              "end": 109.24609375,
+              "baseline": 34.20703125,
+              "font": "Noto Sans 16px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 17.103515625,
+              "descent": 4.6884765625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "textBounds": {
+        "x": 16,
+        "y": 16,
+        "width": 93.24609375,
+        "height": 24
+      }
+    },
+    {
+      "id": 20,
+      "kind": "View",
+      "parent": 6,
+      "testID": "directory-first-frame",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 52,
+        "width": 480,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 52,
+        "width": 480,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 22,
+      "kind": "View",
+      "parent": 20,
+      "testID": "directory-first",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 52,
+        "width": 480,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 52,
+        "width": 480,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "src/components/label.tsx",
+        "color": "#9a978dff",
+        "fontSize": 16,
+        "fontWeight": 400,
+        "lineHeight": 24
+      },
+      "textBounds": {
+        "x": 16,
+        "y": 52,
+        "width": 190.240234375,
+        "height": 24
+      },
+      "textParts": [
+        38,
+        30
+      ]
+    },
+    {
+      "id": 38,
+      "kind": "Text",
+      "parent": 22,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 52,
+        "width": 122,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 52,
+        "width": 122,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "textLines": [
+        {
+          "start": 0,
+          "end": 14,
+          "x": 16,
+          "y": 52,
+          "width": 121.6630859375,
+          "height": 24,
+          "baseline": 70.20703125,
+          "runs": [
+            {
+              "x": 16,
+              "end": 137.6630859375,
+              "baseline": 70.20703125,
+              "font": "Noto Sans 16px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 17.103515625,
+              "descent": 4.6884765625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "aggregated": "src/components"
+    },
+    {
+      "id": 30,
+      "kind": "Text",
+      "parent": 22,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 138,
+        "y": 52,
+        "width": 69,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 138,
+        "y": 52,
+        "width": 69,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "textLines": [
+        {
+          "start": 0,
+          "end": 10,
+          "x": 138,
+          "y": 52,
+          "width": 68.240234375,
+          "height": 24,
+          "baseline": 70.20703125,
+          "runs": [
+            {
+              "x": 138,
+              "end": 206.240234375,
+              "baseline": 70.20703125,
+              "font": "Noto Sans 16px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 17.103515625,
+              "descent": 4.6884765625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "aggregated": "/label.tsx"
+    },
+    {
+      "id": 42,
+      "kind": "View",
+      "parent": 6,
+      "testID": "name-first-frame",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 88,
+        "width": 480,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 88,
+        "width": 480,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 44,
+      "kind": "View",
+      "parent": 42,
+      "testID": "name-first",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 88,
+        "width": 480,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 88,
+        "width": 480,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "label.tsxsrc/components",
+        "color": "#ebe7dcff",
+        "fontSize": 16,
+        "fontWeight": 400,
+        "lineHeight": 24
+      },
+      "textBounds": {
+        "x": 16,
+        "y": 88,
+        "width": 162.24609375,
+        "height": 24
+      },
+      "textParts": [
+        52,
+        56
+      ]
+    },
+    {
+      "id": 52,
+      "kind": "Text",
+      "parent": 44,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 88,
+        "width": 63,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 88,
+        "width": 63,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "textLines": [
+        {
+          "start": 0,
+          "end": 9,
+          "x": 16,
+          "y": 88,
+          "width": 62.2880859375,
+          "height": 24,
+          "baseline": 106.20703125,
+          "runs": [
+            {
+              "x": 16,
+              "end": 78.2880859375,
+              "baseline": 106.20703125,
+              "font": "Noto Sans 16px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 17.103515625,
+              "descent": 4.6884765625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "aggregated": "label.tsx"
+    },
+    {
+      "id": 56,
+      "kind": "Text",
+      "parent": 44,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 87,
+        "y": 93,
+        "width": 92,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 87,
+        "y": 93,
+        "width": 92,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "textLines": [
+        {
+          "start": 0,
+          "end": 14,
+          "x": 87,
+          "y": 93,
+          "width": 91.24609375,
+          "height": 17,
+          "baseline": 106.15625,
+          "runs": [
+            {
+              "x": 87,
+              "end": 178.24609375,
+              "baseline": 106.15625,
+              "font": "Noto Sans 12px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 12.828125,
+              "descent": 3.515625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "aggregated": "src/components"
+    },
+    {
+      "id": 60,
+      "kind": "View",
+      "parent": 6,
+      "testID": "same-directory-rename-frame",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 124,
+        "width": 480,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 124,
+        "width": 480,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 62,
+      "kind": "View",
+      "parent": 60,
+      "testID": "same-directory-rename",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 124,
+        "width": 480,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 124,
+        "width": 480,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "src/components/old-label.tsx→label.tsx",
+        "color": "#9a978dff",
+        "fontSize": 16,
+        "fontWeight": 400,
+        "lineHeight": 24
+      },
+      "textBounds": {
+        "x": 16,
+        "y": 124,
+        "width": 319.2880859375,
+        "height": 24
+      },
+      "textParts": [
+        70,
+        74,
+        78
+      ]
+    },
+    {
+      "id": 70,
+      "kind": "Text",
+      "parent": 62,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 124,
+        "width": 219,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 124,
+        "width": 219,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "textLines": [
+        {
+          "start": 0,
+          "end": 28,
+          "x": 16,
+          "y": 124,
+          "width": 218.703125,
+          "height": 24,
+          "baseline": 142.20703125,
+          "runs": [
+            {
+              "x": 16,
+              "end": 234.703125,
+              "baseline": 142.20703125,
+              "font": "Noto Sans 16px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 17.103515625,
+              "descent": 4.6884765625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "aggregated": "src/components/old-label.tsx"
+    },
+    {
+      "id": 74,
+      "kind": "Text",
+      "parent": 62,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 243,
+        "y": 124,
+        "width": 22,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 243,
+        "y": 124,
+        "width": 22,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "textLines": [
+        {
+          "start": 0,
+          "end": 1,
+          "x": 247,
+          "y": 124,
+          "width": 13.40625,
+          "height": 24,
+          "baseline": 142.20703125,
+          "runs": [
+            {
+              "x": 247,
+              "end": 260.40625,
+              "baseline": 142.20703125,
+              "font": "DejaVu Sans 16px\n/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+              "ascent": 14.8515625,
+              "descent": 3.7734375,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "aggregated": "→"
+    },
+    {
+      "id": 78,
+      "kind": "Text",
+      "parent": 62,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 273,
+        "y": 124,
+        "width": 63,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 273,
+        "y": 124,
+        "width": 63,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "textLines": [
+        {
+          "start": 0,
+          "end": 9,
+          "x": 273,
+          "y": 124,
+          "width": 62.2880859375,
+          "height": 24,
+          "baseline": 142.20703125,
+          "runs": [
+            {
+              "x": 273,
+              "end": 335.2880859375,
+              "baseline": 142.20703125,
+              "font": "Noto Sans 16px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 17.103515625,
+              "descent": 4.6884765625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "aggregated": "label.tsx"
+    },
+    {
+      "id": 82,
+      "kind": "View",
+      "parent": 6,
+      "testID": "other-directory-rename-frame",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 160,
+        "width": 480,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 160,
+        "width": 480,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 84,
+      "kind": "View",
+      "parent": 82,
+      "testID": "other-directory-rename",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 160,
+        "width": 480,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 160,
+        "width": 480,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "src/legacy/old-label.tsx→label.tsxsrc/components",
+        "color": "#9a978dff",
+        "fontSize": 16,
+        "fontWeight": 400,
+        "lineHeight": 24
+      },
+      "textBounds": {
+        "x": 16,
+        "y": 160,
+        "width": 373.24609375,
+        "height": 24
+      },
+      "textParts": [
+        92,
+        96,
+        100,
+        104
+      ]
+    },
+    {
+      "id": 92,
+      "kind": "Text",
+      "parent": 84,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 160,
+        "width": 173,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 160,
+        "width": 173,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "textLines": [
+        {
+          "start": 0,
+          "end": 24,
+          "x": 16,
+          "y": 160,
+          "width": 172.431640625,
+          "height": 24,
+          "baseline": 178.20703125,
+          "runs": [
+            {
+              "x": 16,
+              "end": 188.431640625,
+              "baseline": 178.20703125,
+              "font": "Noto Sans 16px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 17.103515625,
+              "descent": 4.6884765625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "aggregated": "src/legacy/old-label.tsx"
+    },
+    {
+      "id": 96,
+      "kind": "Text",
+      "parent": 84,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 197,
+        "y": 160,
+        "width": 22,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 197,
+        "y": 160,
+        "width": 22,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "textLines": [
+        {
+          "start": 0,
+          "end": 1,
+          "x": 201,
+          "y": 160,
+          "width": 13.40625,
+          "height": 24,
+          "baseline": 178.20703125,
+          "runs": [
+            {
+              "x": 201,
+              "end": 214.40625,
+              "baseline": 178.20703125,
+              "font": "DejaVu Sans 16px\n/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+              "ascent": 14.8515625,
+              "descent": 3.7734375,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "aggregated": "→"
+    },
+    {
+      "id": 100,
+      "kind": "Text",
+      "parent": 84,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 227,
+        "y": 160,
+        "width": 63,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 227,
+        "y": 160,
+        "width": 63,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "textLines": [
+        {
+          "start": 0,
+          "end": 9,
+          "x": 227,
+          "y": 160,
+          "width": 62.2880859375,
+          "height": 24,
+          "baseline": 178.20703125,
+          "runs": [
+            {
+              "x": 227,
+              "end": 289.2880859375,
+              "baseline": 178.20703125,
+              "font": "Noto Sans 16px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 17.103515625,
+              "descent": 4.6884765625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "aggregated": "label.tsx"
+    },
+    {
+      "id": 104,
+      "kind": "Text",
+      "parent": 84,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 298,
+        "y": 165,
+        "width": 92,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 298,
+        "y": 165,
+        "width": 92,
+        "height": 17,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "textLines": [
+        {
+          "start": 0,
+          "end": 14,
+          "x": 298,
+          "y": 165,
+          "width": 91.24609375,
+          "height": 17,
+          "baseline": 178.15625,
+          "runs": [
+            {
+              "x": 298,
+              "end": 389.24609375,
+              "baseline": 178.15625,
+              "font": "Noto Sans 12px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 12.828125,
+              "descent": 3.515625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "aggregated": "src/components"
+    },
+    {
+      "id": 108,
+      "kind": "View",
+      "parent": 6,
+      "testID": "narrow-rename-frame",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 196,
+        "width": 240,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 196,
+        "width": 240,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 110,
+      "kind": "View",
+      "parent": 108,
+      "testID": "narrow-rename",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 196,
+        "width": 240,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 196,
+        "width": 240,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "packages/workspace/integrations/experimental/legacy-settings/old-config.ts→packages/workspace/integrations/production/runtime-settings/config.ts",
+        "color": "#9a978dff",
+        "fontSize": 16,
+        "fontWeight": 400,
+        "lineHeight": 24
+      },
+      "textBounds": {
+        "x": 16,
+        "y": 196,
+        "width": 239.3994140625,
+        "height": 24
+      },
+      "textParts": [
+        118,
+        122,
+        134,
+        126
+      ]
+    },
+    {
+      "id": 118,
+      "kind": "Text",
+      "parent": 110,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 196,
+        "width": 81,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 196,
+        "width": 81,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "textLines": [
+        {
+          "start": 0,
+          "end": 74,
+          "x": 16,
+          "y": 196,
+          "width": 80.7666015625,
+          "height": 24,
+          "baseline": 214.20703125,
+          "runs": [
+            {
+              "x": 16,
+              "end": 78.87890625,
+              "baseline": 214.20703125,
+              "font": "Noto Sans 16px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 17.103515625,
+              "descent": 4.6884765625,
+              "rtl": false,
+              "ellipsis": false
+            },
+            {
+              "x": 78.87890625,
+              "end": 96.7666015625,
+              "baseline": 214.20703125,
+              "font": "Noto Sans 16px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 17.103515625,
+              "descent": 4.6884765625,
+              "rtl": false,
+              "ellipsis": true
+            }
+          ]
+        }
+      ],
+      "aggregated": "packages/workspace/integrations/experimental/legacy-settings/old-config.ts"
+    },
+    {
+      "id": 122,
+      "kind": "Text",
+      "parent": 110,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 97,
+        "y": 196,
+        "width": 22,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 97,
+        "y": 196,
+        "width": 22,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "textLines": [
+        {
+          "start": 0,
+          "end": 1,
+          "x": 101,
+          "y": 196,
+          "width": 13.40625,
+          "height": 24,
+          "baseline": 214.20703125,
+          "runs": [
+            {
+              "x": 101,
+              "end": 114.40625,
+              "baseline": 214.20703125,
+              "font": "DejaVu Sans 16px\n/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+              "ascent": 14.8515625,
+              "descent": 3.7734375,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "aggregated": "→"
+    },
+    {
+      "id": 134,
+      "kind": "Text",
+      "parent": 110,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 119,
+        "y": 196,
+        "width": 66,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 119,
+        "y": 196,
+        "width": 66,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "textLines": [
+        {
+          "start": 0,
+          "end": 59,
+          "x": 119,
+          "y": 196,
+          "width": 66.2333984375,
+          "height": 24,
+          "baseline": 214.20703125,
+          "runs": [
+            {
+              "x": 119,
+              "end": 163.0146484375,
+              "baseline": 214.20703125,
+              "font": "Noto Sans 16px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 17.103515625,
+              "descent": 4.6884765625,
+              "rtl": false,
+              "ellipsis": false
+            },
+            {
+              "x": 163.0146484375,
+              "end": 185.2333984375,
+              "baseline": 214.20703125,
+              "font": "Noto Sans 16px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 17.103515625,
+              "descent": 4.6884765625,
+              "rtl": false,
+              "ellipsis": true
+            }
+          ]
+        }
+      ],
+      "aggregated": "packages/workspace/integrations/production/runtime-settings"
+    },
+    {
+      "id": 126,
+      "kind": "Text",
+      "parent": 110,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 185,
+        "y": 196,
+        "width": 71,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 185,
+        "y": 196,
+        "width": 71,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "textLines": [
+        {
+          "start": 0,
+          "end": 10,
+          "x": 185,
+          "y": 196,
+          "width": 70.3994140625,
+          "height": 24,
+          "baseline": 214.20703125,
+          "runs": [
+            {
+              "x": 185,
+              "end": 255.3994140625,
+              "baseline": 214.20703125,
+              "font": "Noto Sans 16px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 17.103515625,
+              "descent": 4.6884765625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "aggregated": "/config.ts"
+    },
+    {
+      "id": 138,
+      "kind": "View",
+      "parent": 6,
+      "testID": "mixed-direction-frame",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 232,
+        "width": 480,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 232,
+        "width": 480,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 140,
+      "kind": "View",
+      "parent": 138,
+      "testID": "mixed-direction",
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 232,
+        "width": 480,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 232,
+        "width": 480,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "مستندات/src/ملف-report.ts",
+        "color": "#9a978dff",
+        "fontSize": 16,
+        "fontWeight": 400,
+        "lineHeight": 24
+      },
+      "textBounds": {
+        "x": 16,
+        "y": 232,
+        "width": 194.5390625,
+        "height": 24
+      },
+      "textParts": [
+        156,
+        148
+      ]
+    },
+    {
+      "id": 156,
+      "kind": "Text",
+      "parent": 140,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 16,
+        "y": 232,
+        "width": 88,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 16,
+        "y": 232,
+        "width": 88,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "textLines": [
+        {
+          "start": 0,
+          "end": 11,
+          "x": 16,
+          "y": 232,
+          "width": 87.4287109375,
+          "height": 24,
+          "baseline": 250.20703125,
+          "runs": [
+            {
+              "x": 16,
+              "end": 37.6318359375,
+              "baseline": 250.20703125,
+              "font": "Noto Sans 16px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 17.103515625,
+              "descent": 4.6884765625,
+              "rtl": false,
+              "ellipsis": false
+            },
+            {
+              "x": 37.6318359375,
+              "end": 103.4287109375,
+              "baseline": 250.20703125,
+              "font": "DejaVu Sans 16px\n/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+              "ascent": 14.8515625,
+              "descent": 3.7734375,
+              "rtl": true,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "aggregated": "مستندات/src"
+    },
+    {
+      "id": 148,
+      "kind": "Text",
+      "parent": 140,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 104,
+        "y": 232,
+        "width": 107,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 104,
+        "y": 232,
+        "width": 107,
+        "height": 24,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "textLines": [
+        {
+          "start": 0,
+          "end": 14,
+          "x": 104,
+          "y": 232,
+          "width": 106.5390625,
+          "height": 24,
+          "baseline": 250.20703125,
+          "runs": [
+            {
+              "x": 104,
+              "end": 109.390625,
+              "baseline": 250.20703125,
+              "font": "DejaVu Sans 16px\n/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+              "ascent": 14.8515625,
+              "descent": 3.7734375,
+              "rtl": false,
+              "ellipsis": false
+            },
+            {
+              "x": 109.390625,
+              "end": 139.8203125,
+              "baseline": 250.20703125,
+              "font": "DejaVu Sans 16px\n/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+              "ascent": 14.8515625,
+              "descent": 3.7734375,
+              "rtl": true,
+              "ellipsis": false
+            },
+            {
+              "x": 139.8203125,
+              "end": 145.59375,
+              "baseline": 250.20703125,
+              "font": "DejaVu Sans 16px\n/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+              "ascent": 14.8515625,
+              "descent": 3.7734375,
+              "rtl": false,
+              "ellipsis": false
+            },
+            {
+              "x": 145.59375,
+              "end": 210.5390625,
+              "baseline": 250.20703125,
+              "font": "Noto Sans 16px\n/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+              "ascent": 17.103515625,
+              "descent": 4.6884765625,
+              "rtl": false,
+              "ellipsis": false
+            }
+          ]
+        }
+      ],
+      "aggregated": "/ملف-report.ts"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+[
+  {
+    "match": "^#response-long-(top|scrolled)-thumb: (x \\+3|w -6) px$",
+    "class": "B",
+    "reason": "React's thumb element is 10 px wide with 3 px transparent inline borders around its 4 px fill (.overlay-scrollbar__thumb: width 10px, border-inline-width 3px, background-clip padding-box); NSH's thumb view is the fill, so its box starts 3 px later and is 6 px narrower. The painted columns are the same: x 745-749 in linux.light.png and React's 742+3 to 752-3 for the scrolled case.",
+    "evidence": "packages/ui/src/index.css .overlay-scrollbar__thumb; column scan of linux.{light,dark}.png"
+  }
+]

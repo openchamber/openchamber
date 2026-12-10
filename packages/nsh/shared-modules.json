@@ -468,6 +468,12 @@
       ],
       "cases": 8
     },
+    "components/chat/longErrorPreview.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/chat/longErrorPreview.cases.js"
+      ],
+      "cases": 5
+    },
     "components/chat/machinePlaceLabel.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/components/chat/machinePlaceLabel.cases.js"

@@ -1,0 +1,1590 @@
+{
+  "baselinePairs": [
+    {
+      "variant": "react",
+      "round": 0,
+      "start": {
+        "readyMs": 2721,
+        "fcpMs": 1192,
+        "domContentLoadedMs": 504,
+        "loadMs": 529,
+        "transferredKb": 4989,
+        "decodedKb": 18072
+      },
+      "idleCpu": {
+        "browser": 2.4,
+        "renderer": 0.1,
+        "GPU": 0,
+        "network.mojom.NetworkService": 2,
+        "storage.mojom.StorageService": 0,
+        "total": 4.4
+      },
+      "idle": {
+        "pageRendererMb": 273,
+        "rendererMb": 392,
+        "gpuMb": 91,
+        "chromeMb": 589.4,
+        "jsHeapMb": 84.6,
+        "renderers": 7
+      },
+      "reactMessages": 910,
+      "scroller": {
+        "height": 459736,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41547,
+        "startPx": 440244,
+        "endPx": 440244,
+        "seconds": 15.032200000000005,
+        "frames": 902,
+        "maxFrameMs": 18.700000000000728,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 1,
+        "renderer": 13.6,
+        "GPU": 3.6,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "total": 18.2,
+        "movedPx": 41548,
+        "startPx": 440244,
+        "endPx": 440244,
+        "seconds": 15.033299999999995,
+        "frames": 900,
+        "maxFrameMs": 33.30000000000291,
+        "samplesOutsideTarget": 0
+      },
+      "pair": 2
+    },
+    {
+      "variant": "nsh",
+      "round": 0,
+      "start": {
+        "readyMs": 1313,
+        "fcpMs": null,
+        "domContentLoadedMs": 111,
+        "loadMs": 111,
+        "transferredKb": 3567,
+        "decodedKb": 12406
+      },
+      "idleCpu": {
+        "browser": 5,
+        "renderer": 0.1,
+        "GPU": 0,
+        "network.mojom.NetworkService": 3.7,
+        "storage.mojom.StorageService": 0,
+        "total": 8.8
+      },
+      "idle": {
+        "pageRendererMb": 226,
+        "rendererMb": 343,
+        "gpuMb": 85,
+        "chromeMb": 524.9,
+        "jsHeapMb": 7.9,
+        "renderers": 7
+      },
+      "scroller": {
+        "height": 78237,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41546,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.0331,
+        "frames": 892,
+        "maxFrameMs": 183.1999999999971,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 0.9,
+        "renderer": 11.2,
+        "GPU": 5,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "total": 17.2,
+        "movedPx": 41543,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.0325,
+        "frames": 902,
+        "maxFrameMs": 18.700000000004366,
+        "samplesOutsideTarget": 0
+      },
+      "pair": 2
+    },
+    {
+      "variant": "nsh",
+      "round": 0,
+      "start": {
+        "readyMs": 1150,
+        "fcpMs": null,
+        "domContentLoadedMs": 48,
+        "loadMs": 48,
+        "transferredKb": 3567,
+        "decodedKb": 12406
+      },
+      "idleCpu": {
+        "browser": 5.4,
+        "renderer": 0,
+        "GPU": 0,
+        "network.mojom.NetworkService": 5,
+        "storage.mojom.StorageService": 0,
+        "total": 10.4
+      },
+      "idle": {
+        "pageRendererMb": 222,
+        "rendererMb": 341,
+        "gpuMb": 84,
+        "chromeMb": 522.9,
+        "jsHeapMb": 7.9,
+        "renderers": 7
+      },
+      "scroller": {
+        "height": 78237,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41550,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.016599999999999,
+        "frames": 892,
+        "maxFrameMs": 166.70000000000073,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 1.1,
+        "renderer": 17.6,
+        "GPU": 6.9,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "total": 25.6,
+        "movedPx": 41539,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.0175,
+        "frames": 901,
+        "maxFrameMs": 18.80000000000291,
+        "samplesOutsideTarget": 0
+      },
+      "stream": {
+        "browser": 2.4,
+        "renderer": 10.9,
+        "GPU": 1.4,
+        "network.mojom.NetworkService": 0.5,
+        "storage.mojom.StorageService": 0,
+        "total": 15.3,
+        "finalLineVisible": true
+      },
+      "pair": 3
+    },
+    {
+      "variant": "react",
+      "round": 0,
+      "start": {
+        "readyMs": 2340,
+        "fcpMs": 1012,
+        "domContentLoadedMs": 401,
+        "loadMs": 421,
+        "transferredKb": 4902,
+        "decodedKb": 17938
+      },
+      "idleCpu": {
+        "browser": 4,
+        "renderer": 0.1,
+        "GPU": 0,
+        "network.mojom.NetworkService": 4.5,
+        "storage.mojom.StorageService": 0,
+        "total": 8.6
+      },
+      "idle": {
+        "pageRendererMb": 274,
+        "rendererMb": 391,
+        "gpuMb": 101,
+        "chromeMb": 600.2,
+        "jsHeapMb": 83.3,
+        "renderers": 7
+      },
+      "reactMessages": 910,
+      "scroller": {
+        "height": 459736,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41549,
+        "startPx": 440244,
+        "endPx": 440244,
+        "seconds": 15.032363999999998,
+        "frames": 901,
+        "maxFrameMs": 31.399999999997817,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 1,
+        "renderer": 16,
+        "GPU": 5.1,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "total": 22.1,
+        "movedPx": 41535,
+        "startPx": 440244,
+        "endPx": 440244,
+        "seconds": 15.034173999999998,
+        "frames": 901,
+        "maxFrameMs": 34.17399999999907,
+        "samplesOutsideTarget": 0
+      },
+      "stream": {
+        "browser": 2.4,
+        "renderer": 12.2,
+        "GPU": 1.2,
+        "network.mojom.NetworkService": 0.8,
+        "storage.mojom.StorageService": 0,
+        "total": 16.6,
+        "characters": 6973
+      },
+      "pair": 3
+    },
+    {
+      "variant": "react",
+      "round": 1,
+      "start": {
+        "readyMs": 1465,
+        "fcpMs": 1012,
+        "domContentLoadedMs": 382,
+        "loadMs": 418,
+        "transferredKb": 4638,
+        "decodedKb": 17655
+      },
+      "idleCpu": {
+        "browser": 0.4,
+        "renderer": 0.1,
+        "GPU": 0,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "total": 0.5
+      },
+      "idle": {
+        "pageRendererMb": 266,
+        "rendererMb": 383,
+        "gpuMb": 97,
+        "chromeMb": 580.3,
+        "jsHeapMb": 83.7,
+        "renderers": 7
+      },
+      "reactMessages": 910,
+      "scroller": {
+        "height": 459736,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41550,
+        "startPx": 440244,
+        "endPx": 440244,
+        "seconds": 15.031633999999999,
+        "frames": 901,
+        "maxFrameMs": 32.83400000000256,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 0.9,
+        "renderer": 14.3,
+        "GPU": 4.9,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "total": 20.1,
+        "movedPx": 41533,
+        "startPx": 440244,
+        "endPx": 440244,
+        "seconds": 15.032699999999997,
+        "frames": 902,
+        "maxFrameMs": 18.700000000004366,
+        "samplesOutsideTarget": 0
+      },
+      "stream": {
+        "browser": 4.3,
+        "renderer": 11.9,
+        "GPU": 1.3,
+        "network.mojom.NetworkService": 1.3,
+        "storage.mojom.StorageService": 0,
+        "total": 18.8,
+        "characters": 6973
+      },
+      "pair": 4
+    },
+    {
+      "variant": "nsh",
+      "round": 1,
+      "start": {
+        "readyMs": 1210,
+        "fcpMs": null,
+        "domContentLoadedMs": 43,
+        "loadMs": 43,
+        "transferredKb": 3567,
+        "decodedKb": 12406
+      },
+      "idleCpu": {
+        "browser": 4.8,
+        "renderer": 0.1,
+        "GPU": 0,
+        "network.mojom.NetworkService": 3.3,
+        "storage.mojom.StorageService": 0,
+        "total": 8.2
+      },
+      "idle": {
+        "pageRendererMb": 224,
+        "rendererMb": 341,
+        "gpuMb": 84,
+        "chromeMb": 521.9,
+        "jsHeapMb": 7.9,
+        "renderers": 7
+      },
+      "scroller": {
+        "height": 78237,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41549,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.033299999999999,
+        "frames": 893,
+        "maxFrameMs": 150,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 1.1,
+        "renderer": 17.2,
+        "GPU": 6.7,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "total": 25,
+        "movedPx": 41542,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.033199999999997,
+        "frames": 902,
+        "maxFrameMs": 18.700000000004366,
+        "samplesOutsideTarget": 0
+      },
+      "stream": {
+        "browser": 2.1,
+        "renderer": 7.5,
+        "GPU": 1.2,
+        "network.mojom.NetworkService": 0.4,
+        "storage.mojom.StorageService": 0,
+        "total": 11.3,
+        "finalLineVisible": true
+      },
+      "pair": 4
+    }
+  ],
+  "alternateScrollbarAB": [
+    {
+      "variant": "nsh",
+      "round": 0,
+      "start": {
+        "readyMs": 1149,
+        "fcpMs": null,
+        "domContentLoadedMs": 36,
+        "loadMs": 36,
+        "transferredKb": 3567,
+        "decodedKb": 12406
+      },
+      "scroller": {
+        "height": 78237,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41546,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.033199999999999,
+        "frames": 889,
+        "maxFrameMs": 216.60000000000036,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 1.5,
+        "renderer": 16.3,
+        "GPU": 6.4,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "total": 24.2,
+        "movedPx": 41550,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.015300000000003,
+        "frames": 901,
+        "maxFrameMs": 18.69999999999709,
+        "samplesOutsideTarget": 0
+      }
+    },
+    {
+      "variant": "nsh-alternative",
+      "round": 0,
+      "start": {
+        "readyMs": 1268,
+        "fcpMs": null,
+        "domContentLoadedMs": 42,
+        "loadMs": 42,
+        "transferredKb": 3567,
+        "decodedKb": 12407
+      },
+      "scroller": {
+        "height": 78237,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41544,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.033299999999999,
+        "frames": 893,
+        "maxFrameMs": 165.79999999999927,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 1.4,
+        "renderer": 11.7,
+        "GPU": 4.1,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "total": 17.2,
+        "movedPx": 41543,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.033300000000002,
+        "frames": 901,
+        "maxFrameMs": 33.400000000001455,
+        "samplesOutsideTarget": 0
+      }
+    },
+    {
+      "variant": "nsh-alternative",
+      "round": 1,
+      "start": {
+        "readyMs": 1206,
+        "fcpMs": null,
+        "domContentLoadedMs": 32,
+        "loadMs": 32,
+        "transferredKb": 3567,
+        "decodedKb": 12407
+      },
+      "scroller": {
+        "height": 78237,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41550,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.016614,
+        "frames": 892,
+        "maxFrameMs": 167.39999999999964,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 1.5,
+        "renderer": 13.1,
+        "GPU": 4.3,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "total": 19,
+        "movedPx": 41541,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.033236000000004,
+        "frames": 901,
+        "maxFrameMs": 33.33600000000297,
+        "samplesOutsideTarget": 0
+      }
+    },
+    {
+      "variant": "nsh",
+      "round": 1,
+      "start": {
+        "readyMs": 1193,
+        "fcpMs": null,
+        "domContentLoadedMs": 27,
+        "loadMs": 27,
+        "transferredKb": 3567,
+        "decodedKb": 12406
+      },
+      "scroller": {
+        "height": 78237,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41532,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.033199999999999,
+        "frames": 892,
+        "maxFrameMs": 166.70000000000073,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 1.3,
+        "renderer": 17.2,
+        "GPU": 6.7,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "total": 25.1,
+        "movedPx": 41532,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.033300000000002,
+        "frames": 902,
+        "maxFrameMs": 18.799999999999272,
+        "samplesOutsideTarget": 0
+      }
+    }
+  ],
+  "rejectedDirect": [
+    {
+      "variant": "nsh",
+      "round": 0,
+      "start": {
+        "readyMs": 1289,
+        "fcpMs": null,
+        "domContentLoadedMs": 70,
+        "loadMs": 70,
+        "transferredKb": 3567,
+        "decodedKb": 12407
+      },
+      "idleCpu": {
+        "browser": 4.8,
+        "renderer": 0.1,
+        "GPU": 0,
+        "network.mojom.NetworkService": 4.4,
+        "storage.mojom.StorageService": 0,
+        "total": 9.3
+      },
+      "idle": {
+        "pageRendererMb": 223,
+        "rendererMb": 342,
+        "gpuMb": 84,
+        "chromeMb": 522.9,
+        "jsHeapMb": 7.9,
+        "renderers": 7
+      },
+      "scroller": {
+        "height": 78237,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41528,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.016846000000001,
+        "frames": 891,
+        "maxFrameMs": 185.20000000000073,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 1.1,
+        "renderer": 8.8,
+        "GPU": 3.2,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "total": 13,
+        "movedPx": 41535,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.033299999999995,
+        "frames": 902,
+        "maxFrameMs": 18.80000000000291,
+        "samplesOutsideTarget": 0
+      },
+      "stream": {
+        "browser": 2.3,
+        "renderer": 9.6,
+        "GPU": 1.7,
+        "network.mojom.NetworkService": 0.5,
+        "storage.mojom.StorageService": 0,
+        "total": 14,
+        "finalLineVisible": true
+      },
+      "error": "Incomplete or unmatched strict pair"
+    },
+    {
+      "variant": "react",
+      "round": 0,
+      "error": "Error: Chrome lost foreground or physical input resumed\n    at requireFront (file:///private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-web-strict-data.RPlqV8/cpu.wmpvl2/measure.mjs:44:11)\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at async measureOnce (file:///private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-web-strict-data.RPlqV8/cpu.wmpvl2/measure.mjs:380:7)\n    at async file:///private/var/folders/qj/111rld857g37n8l57dq2808m0000gn/T/opencode/nsh-web-strict-data.RPlqV8/cpu.wmpvl2/measure.mjs:562:20"
+    }
+  ],
+  "instrumentedHeadlessScrollbarAB": [
+    {
+      "variant": "nsh",
+      "round": 0,
+      "start": {
+        "readyMs": 1112,
+        "fcpMs": null,
+        "domContentLoadedMs": 32,
+        "loadMs": 32,
+        "transferredKb": 3567,
+        "decodedKb": 12406
+      },
+      "scroller": {
+        "height": 78237,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41544,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.032699999999998,
+        "frames": 890,
+        "maxFrameMs": 216.60000000000036,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 15.7,
+        "renderer": 13.8,
+        "GPU": 4.9,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "tracing.mojom.TracingService": 14.4,
+        "total": 48.9,
+        "movedPx": 41544,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.032800000000003,
+        "frames": 902,
+        "maxFrameMs": 16.80000000000291,
+        "samplesOutsideTarget": 0
+      }
+    },
+    {
+      "variant": "nsh-alternative",
+      "round": 0,
+      "start": {
+        "readyMs": 1137,
+        "fcpMs": null,
+        "domContentLoadedMs": 32,
+        "loadMs": 32,
+        "transferredKb": 3567,
+        "decodedKb": 12407
+      },
+      "scroller": {
+        "height": 78237,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41544,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.032699999999998,
+        "frames": 890,
+        "maxFrameMs": 216.60000000000036,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 11.6,
+        "renderer": 12.3,
+        "GPU": 3.3,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "tracing.mojom.TracingService": 10.9,
+        "total": 38.2,
+        "movedPx": 41544,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.0327,
+        "frames": 901,
+        "maxFrameMs": 33.30000000000291,
+        "samplesOutsideTarget": 0
+      }
+    }
+  ],
+  "instrumentedHeadlessReactVsGuarded": [
+    {
+      "variant": "react",
+      "round": 0,
+      "start": {
+        "readyMs": 2041,
+        "fcpMs": 904,
+        "domContentLoadedMs": 335,
+        "loadMs": 349,
+        "transferredKb": 4749,
+        "decodedKb": 17807
+      },
+      "idleCpu": {
+        "browser": 4.4,
+        "renderer": 0.1,
+        "GPU": 0,
+        "network.mojom.NetworkService": 3.4,
+        "storage.mojom.StorageService": 0,
+        "total": 7.9
+      },
+      "idle": {
+        "pageRendererMb": 251,
+        "rendererMb": 351,
+        "gpuMb": 53,
+        "chromeMb": 496.4,
+        "jsHeapMb": 56.2,
+        "renderers": 7
+      },
+      "reactMessages": 910,
+      "scroller": {
+        "height": 459736,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41544,
+        "startPx": 440243,
+        "endPx": 440243,
+        "seconds": 15.032668000000001,
+        "frames": 902,
+        "maxFrameMs": 16.80000000000291,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 13.8,
+        "renderer": 18.5,
+        "GPU": 3.8,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "tracing.mojom.TracingService": 14,
+        "total": 50.1,
+        "movedPx": 41544,
+        "startPx": 440243,
+        "endPx": 440243,
+        "seconds": 15.032651999999995,
+        "frames": 902,
+        "maxFrameMs": 16.80000000000291,
+        "samplesOutsideTarget": 0
+      }
+    },
+    {
+      "variant": "nsh",
+      "round": 0,
+      "start": {
+        "readyMs": 452,
+        "fcpMs": null,
+        "domContentLoadedMs": 25,
+        "loadMs": 25,
+        "transferredKb": 2784,
+        "decodedKb": 12211
+      },
+      "idleCpu": {
+        "browser": 4.8,
+        "renderer": 0.1,
+        "GPU": 0,
+        "network.mojom.NetworkService": 3.7,
+        "storage.mojom.StorageService": 0,
+        "total": 8.6
+      },
+      "idle": {
+        "pageRendererMb": 207,
+        "rendererMb": 307,
+        "gpuMb": 44,
+        "chromeMb": 443.9,
+        "jsHeapMb": 7.9,
+        "renderers": 7
+      },
+      "scroller": {
+        "height": 78237,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41544,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.032795999999998,
+        "frames": 892,
+        "maxFrameMs": 183.20000000000073,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 11.7,
+        "renderer": 12.3,
+        "GPU": 3.4,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "tracing.mojom.TracingService": 11,
+        "total": 38.5,
+        "movedPx": 41544,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.032675999999999,
+        "frames": 902,
+        "maxFrameMs": 16.80000000000291,
+        "samplesOutsideTarget": 0
+      }
+    }
+  ],
+  "headedM5ReactVsGuarded": [
+    {
+      "variant": "nsh",
+      "round": 0,
+      "start": {
+        "readyMs": 1237,
+        "fcpMs": null,
+        "domContentLoadedMs": 70,
+        "loadMs": 70,
+        "transferredKb": 3567,
+        "decodedKb": 12407
+      },
+      "idleCpu": {
+        "browser": 4.2,
+        "renderer": 0.1,
+        "GPU": 0,
+        "network.mojom.NetworkService": 3.6,
+        "storage.mojom.StorageService": 0,
+        "total": 7.9
+      },
+      "idle": {
+        "pageRendererMb": 225,
+        "rendererMb": 342,
+        "gpuMb": 85,
+        "chromeMb": 528.8,
+        "jsHeapMb": 7.9,
+        "renderers": 7
+      },
+      "scroller": {
+        "height": 78237,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41539,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.033243999999998,
+        "frames": 893,
+        "maxFrameMs": 149,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 1.1,
+        "renderer": 12.2,
+        "GPU": 4.3,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "total": 17.6,
+        "movedPx": 41549,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.033269999999996,
+        "frames": 901,
+        "maxFrameMs": 33.36999999999534,
+        "samplesOutsideTarget": 0
+      },
+      "stream": {
+        "browser": 2.3,
+        "renderer": 9.5,
+        "GPU": 1.7,
+        "network.mojom.NetworkService": 0.5,
+        "storage.mojom.StorageService": 0,
+        "total": 14,
+        "finalLineVisible": true
+      },
+      "pair": 5
+    },
+    {
+      "variant": "react",
+      "round": 0,
+      "start": {
+        "readyMs": 2371,
+        "fcpMs": 1032,
+        "domContentLoadedMs": 414,
+        "loadMs": 434,
+        "transferredKb": 4750,
+        "decodedKb": 17806
+      },
+      "idleCpu": {
+        "browser": 4.2,
+        "renderer": 0.1,
+        "GPU": 0,
+        "network.mojom.NetworkService": 4.1,
+        "storage.mojom.StorageService": 0,
+        "total": 8.3
+      },
+      "idle": {
+        "pageRendererMb": 259,
+        "rendererMb": 376,
+        "gpuMb": 92,
+        "chromeMb": 569.4,
+        "jsHeapMb": 79.2,
+        "renderers": 7
+      },
+      "reactMessages": 910,
+      "scroller": {
+        "height": 459736,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41544,
+        "startPx": 440244,
+        "endPx": 440244,
+        "seconds": 15.032200000000001,
+        "frames": 902,
+        "maxFrameMs": 18.700000000000728,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 0.5,
+        "renderer": 13.8,
+        "GPU": 4.5,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "total": 18.8,
+        "movedPx": 41544,
+        "startPx": 440244,
+        "endPx": 440244,
+        "seconds": 15.033200000000004,
+        "frames": 901,
+        "maxFrameMs": 33.400000000001455,
+        "samplesOutsideTarget": 0
+      },
+      "stream": {
+        "browser": 2.2,
+        "renderer": 10.9,
+        "GPU": 1.2,
+        "network.mojom.NetworkService": 0.7,
+        "storage.mojom.StorageService": 0,
+        "total": 15.1,
+        "characters": 6973
+      },
+      "pair": 5
+    },
+    {
+      "variant": "react",
+      "round": 0,
+      "start": {
+        "readyMs": 2609,
+        "fcpMs": 1352,
+        "domContentLoadedMs": 557,
+        "loadMs": 610,
+        "transferredKb": 4919,
+        "decodedKb": 17959
+      },
+      "idleCpu": {
+        "browser": 2.8,
+        "renderer": 0,
+        "GPU": 0,
+        "network.mojom.NetworkService": 3,
+        "storage.mojom.StorageService": 0,
+        "total": 5.9
+      },
+      "idle": {
+        "pageRendererMb": 257,
+        "rendererMb": 377,
+        "gpuMb": 101,
+        "chromeMb": 585.4,
+        "jsHeapMb": 56.2,
+        "renderers": 7
+      },
+      "reactMessages": 910,
+      "scroller": {
+        "height": 459736,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41542,
+        "startPx": 440244,
+        "endPx": 440244,
+        "seconds": 15.033264000000003,
+        "frames": 902,
+        "maxFrameMs": 18.799999999999272,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 1.1,
+        "renderer": 14.7,
+        "GPU": 4.2,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "total": 19.9,
+        "movedPx": 41550,
+        "startPx": 440244,
+        "endPx": 440244,
+        "seconds": 15.032739999999999,
+        "frames": 900,
+        "maxFrameMs": 33.34000000000378,
+        "samplesOutsideTarget": 0
+      },
+      "stream": {
+        "browser": 2.4,
+        "renderer": 11.2,
+        "GPU": 1.3,
+        "network.mojom.NetworkService": 0.7,
+        "storage.mojom.StorageService": 0,
+        "total": 15.6,
+        "characters": 6973
+      },
+      "pair": 6
+    },
+    {
+      "variant": "nsh",
+      "round": 0,
+      "start": {
+        "readyMs": 1570,
+        "fcpMs": null,
+        "domContentLoadedMs": 36,
+        "loadMs": 36,
+        "transferredKb": 3567,
+        "decodedKb": 12407
+      },
+      "idleCpu": {
+        "browser": 7.2,
+        "renderer": 0.2,
+        "GPU": 0,
+        "network.mojom.NetworkService": 5.3,
+        "storage.mojom.StorageService": 0,
+        "total": 12.7
+      },
+      "idle": {
+        "pageRendererMb": 226,
+        "rendererMb": 343,
+        "gpuMb": 84,
+        "chromeMb": 526.9,
+        "jsHeapMb": 8,
+        "renderers": 7
+      },
+      "scroller": {
+        "height": 78237,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41459,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.031945999999996,
+        "frames": 887,
+        "maxFrameMs": 233.39999999999782,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 1,
+        "renderer": 9.8,
+        "GPU": 3.4,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "total": 14.2,
+        "movedPx": 41539,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.033270000000003,
+        "frames": 902,
+        "maxFrameMs": 18.700000000004366,
+        "samplesOutsideTarget": 0
+      },
+      "stream": {
+        "browser": 2.2,
+        "renderer": 8.5,
+        "GPU": 1.6,
+        "network.mojom.NetworkService": 0.4,
+        "storage.mojom.StorageService": 0,
+        "total": 12.7,
+        "finalLineVisible": true
+      },
+      "pair": 6
+    },
+    {
+      "variant": "nsh",
+      "round": 1,
+      "start": {
+        "readyMs": 1290,
+        "fcpMs": null,
+        "domContentLoadedMs": 55,
+        "loadMs": 55,
+        "transferredKb": 3567,
+        "decodedKb": 12407
+      },
+      "idleCpu": {
+        "browser": 4.6,
+        "renderer": 0.1,
+        "GPU": 0,
+        "network.mojom.NetworkService": 4.5,
+        "storage.mojom.StorageService": 0,
+        "total": 9.1
+      },
+      "idle": {
+        "pageRendererMb": 226,
+        "rendererMb": 343,
+        "gpuMb": 87,
+        "chromeMb": 527.9,
+        "jsHeapMb": 8.1,
+        "renderers": 7
+      },
+      "scroller": {
+        "height": 78237,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41550,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.033239999999997,
+        "frames": 889,
+        "maxFrameMs": 216.40000000000146,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 1.1,
+        "renderer": 11.3,
+        "GPU": 4,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "total": 16.4,
+        "movedPx": 41549,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.031900000000002,
+        "frames": 901,
+        "maxFrameMs": 33.299999999995634,
+        "samplesOutsideTarget": 0
+      },
+      "stream": {
+        "browser": 2.3,
+        "renderer": 8.7,
+        "GPU": 1.6,
+        "network.mojom.NetworkService": 0.4,
+        "storage.mojom.StorageService": 0,
+        "total": 13.1,
+        "finalLineVisible": true
+      },
+      "pair": 7
+    },
+    {
+      "variant": "react",
+      "round": 1,
+      "start": {
+        "readyMs": 1612,
+        "fcpMs": 1020,
+        "domContentLoadedMs": 407,
+        "loadMs": 429,
+        "transferredKb": 4639,
+        "decodedKb": 17656
+      },
+      "idleCpu": {
+        "browser": 0.4,
+        "renderer": 0.1,
+        "GPU": 0,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "total": 0.5
+      },
+      "idle": {
+        "pageRendererMb": 266,
+        "rendererMb": 383,
+        "gpuMb": 97,
+        "chromeMb": 581.3,
+        "jsHeapMb": 87.2,
+        "renderers": 7
+      },
+      "reactMessages": 910,
+      "scroller": {
+        "height": 459736,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41527,
+        "startPx": 440244,
+        "endPx": 440244,
+        "seconds": 15.033198000000004,
+        "frames": 901,
+        "maxFrameMs": 31.298000000002503,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 1,
+        "renderer": 14.2,
+        "GPU": 4.8,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "total": 20,
+        "movedPx": 41536,
+        "startPx": 440244,
+        "endPx": 440244,
+        "seconds": 15.015339999999997,
+        "frames": 899,
+        "maxFrameMs": 33.400000000001455,
+        "samplesOutsideTarget": 0
+      },
+      "stream": {
+        "browser": 4.5,
+        "renderer": 9.9,
+        "GPU": 1.2,
+        "network.mojom.NetworkService": 1.4,
+        "storage.mojom.StorageService": 0,
+        "total": 17,
+        "characters": 6973
+      },
+      "pair": 7
+    }
+  ],
+  "headedMac2ReactVsGuarded": [
+    {
+      "variant": "react",
+      "round": 0,
+      "start": {
+        "readyMs": 1089,
+        "fcpMs": 712,
+        "domContentLoadedMs": 259,
+        "loadMs": 288,
+        "transferredKb": 4430,
+        "decodedKb": 13654
+      },
+      "idleCpu": {
+        "browser": 6.4,
+        "renderer": 0.2,
+        "GPU": 0,
+        "network.mojom.NetworkService": 6.3,
+        "storage.mojom.StorageService": 0,
+        "total": 12.9
+      },
+      "idle": {
+        "pageRendererMb": 247,
+        "rendererMb": 364,
+        "gpuMb": 155,
+        "chromeMb": 628.3,
+        "jsHeapMb": 55.8,
+        "renderers": 7
+      },
+      "reactMessages": 910,
+      "scroller": {
+        "height": 459736,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41550,
+        "startPx": 440244,
+        "endPx": 440244,
+        "seconds": 15.016635999999998,
+        "frames": 900,
+        "maxFrameMs": 33.33599999999933,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 0.1,
+        "renderer": 19.2,
+        "GPU": 6.7,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "total": 25.9,
+        "movedPx": 41550,
+        "startPx": 440244,
+        "endPx": 440244,
+        "seconds": 15.033273999999997,
+        "frames": 901,
+        "maxFrameMs": 33.39999999999418,
+        "samplesOutsideTarget": 0
+      },
+      "stream": {
+        "browser": 2.5,
+        "renderer": 12.8,
+        "GPU": 1.3,
+        "network.mojom.NetworkService": 0.9,
+        "storage.mojom.StorageService": 0,
+        "total": 17.5,
+        "characters": 6973
+      },
+      "pair": 8
+    },
+    {
+      "variant": "nsh",
+      "round": 0,
+      "start": {
+        "readyMs": 756,
+        "fcpMs": null,
+        "domContentLoadedMs": 29,
+        "loadMs": 29,
+        "transferredKb": 3567,
+        "decodedKb": 12407
+      },
+      "idleCpu": {
+        "browser": 6.4,
+        "renderer": 0.1,
+        "GPU": 0,
+        "network.mojom.NetworkService": 6,
+        "storage.mojom.StorageService": 0,
+        "total": 12.4
+      },
+      "idle": {
+        "pageRendererMb": 220,
+        "rendererMb": 336,
+        "gpuMb": 100,
+        "chromeMb": 531.9,
+        "jsHeapMb": 7.8,
+        "renderers": 7
+      },
+      "scroller": {
+        "height": 78237,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41548,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.033298000000002,
+        "frames": 894,
+        "maxFrameMs": 133.3000000000029,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 0.1,
+        "renderer": 14.3,
+        "GPU": 5.6,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "total": 20.1,
+        "movedPx": 41550,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.033241999999998,
+        "frames": 902,
+        "maxFrameMs": 18.80000000000291,
+        "samplesOutsideTarget": 0
+      },
+      "stream": {
+        "browser": 2.1,
+        "renderer": 12.7,
+        "GPU": 2,
+        "network.mojom.NetworkService": 0.7,
+        "storage.mojom.StorageService": 0,
+        "total": 17.5,
+        "finalLineVisible": true
+      },
+      "pair": 8
+    },
+    {
+      "variant": "nsh",
+      "round": 1,
+      "start": {
+        "readyMs": 726,
+        "fcpMs": null,
+        "domContentLoadedMs": 24,
+        "loadMs": 24,
+        "transferredKb": 3567,
+        "decodedKb": 12407
+      },
+      "idleCpu": {
+        "browser": 6.6,
+        "renderer": 0.1,
+        "GPU": 0,
+        "network.mojom.NetworkService": 6.2,
+        "storage.mojom.StorageService": 0,
+        "total": 12.8
+      },
+      "idle": {
+        "pageRendererMb": 221,
+        "rendererMb": 340,
+        "gpuMb": 111,
+        "chromeMb": 544.9,
+        "jsHeapMb": 7.6,
+        "renderers": 7
+      },
+      "scroller": {
+        "height": 78237,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41549,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.033298000000002,
+        "frames": 893,
+        "maxFrameMs": 150,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 0.1,
+        "renderer": 13.9,
+        "GPU": 5.6,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "total": 19.6,
+        "movedPx": 41549,
+        "startPx": 62984,
+        "endPx": 62984,
+        "seconds": 15.016608,
+        "frames": 900,
+        "maxFrameMs": 33.307999999997264,
+        "samplesOutsideTarget": 0
+      },
+      "stream": {
+        "browser": 2,
+        "renderer": 12.3,
+        "GPU": 1.9,
+        "network.mojom.NetworkService": 0.5,
+        "storage.mojom.StorageService": 0,
+        "total": 16.7,
+        "finalLineVisible": true
+      },
+      "pair": 9
+    },
+    {
+      "variant": "react",
+      "round": 1,
+      "start": {
+        "readyMs": 1048,
+        "fcpMs": 652,
+        "domContentLoadedMs": 265,
+        "loadMs": 275,
+        "transferredKb": 4645,
+        "decodedKb": 17663
+      },
+      "idleCpu": {
+        "browser": 6.6,
+        "renderer": 0.1,
+        "GPU": 0,
+        "network.mojom.NetworkService": 6,
+        "storage.mojom.StorageService": 0,
+        "total": 12.7
+      },
+      "idle": {
+        "pageRendererMb": 263,
+        "rendererMb": 380,
+        "gpuMb": 123,
+        "chromeMb": 601.3,
+        "jsHeapMb": 70.5,
+        "renderers": 7
+      },
+      "reactMessages": 910,
+      "scroller": {
+        "height": 459736,
+        "client": 752,
+        "viewport": {
+          "width": 956,
+          "height": 756
+        }
+      },
+      "warmScroll": {
+        "movedPx": 41537,
+        "startPx": 440244,
+        "endPx": 440244,
+        "seconds": 15.016599999999999,
+        "frames": 899,
+        "maxFrameMs": 33.29999999999927,
+        "samplesOutsideTarget": 0
+      },
+      "scroll": {
+        "browser": 0,
+        "renderer": 17.7,
+        "GPU": 6.4,
+        "network.mojom.NetworkService": 0,
+        "storage.mojom.StorageService": 0,
+        "total": 24.1,
+        "movedPx": 41525,
+        "startPx": 440244,
+        "endPx": 440244,
+        "seconds": 15.018707999999998,
+        "frames": 899,
+        "maxFrameMs": 34.700000000004366,
+        "samplesOutsideTarget": 0
+      },
+      "stream": {
+        "browser": 2.3,
+        "renderer": 12.3,
+        "GPU": 1.3,
+        "network.mojom.NetworkService": 0.8,
+        "storage.mojom.StorageService": 0,
+        "total": 16.7,
+        "characters": 6973
+      },
+      "pair": 9
+    }
+  ]
+}
