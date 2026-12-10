@@ -6,6 +6,8 @@
     "or { \"light\": ..., \"dark\": ... } when the React rule differs by appearance (`dark:` classes, `.dark` rules)."
   ],
   "tokens": {
+    "radio-edge": "color-mix(in srgb, var(--foreground) 40%, var(--interactive-border))",
+    "radio-edge-checked": "color-mix(in srgb, var(--foreground) 60%, var(--interactive-border))",
     "btn-default-bg": {
       "light": "color-mix(in srgb, var(--primary-base) 10%, var(--background))",
       "dark": {

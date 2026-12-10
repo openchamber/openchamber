@@ -1,0 +1,861 @@
+{
+  "nodes": [
+    {
+      "background": null,
+      "bounds": {
+        "height": 800.0,
+        "width": 1280.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 2,
+      "kind": "Modal",
+      "opacity": 1.0,
+      "parent": 1,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#120f0eff",
+      "bounds": {
+        "height": 800.0,
+        "width": 1280.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 4,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 2,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#120f0eff",
+      "bounds": {
+        "height": 112.0,
+        "width": 276.0,
+        "x": 0.0,
+        "y": 0.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 6,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 4,
+      "radius": 0.0,
+      "testID": "fixture"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 244.0,
+        "x": 16.0,
+        "y": 16.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 8,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#242323bf",
+      "bounds": {
+        "height": 20.0,
+        "width": 36.0,
+        "x": 16.0,
+        "y": 16.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 10,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 8,
+      "radius": 9999.0,
+      "testID": "switch-default-off"
+    },
+    {
+      "background": "#9a978dff",
+      "bounds": {
+        "height": 16.0,
+        "width": 16.0,
+        "x": 18.0,
+        "y": 18.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 12,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 10,
+      "radius": 9999.0,
+      "testID": "switch-default-off-thumb"
+    },
+    {
+      "background": "#da7c47ff",
+      "bounds": {
+        "height": 20.0,
+        "width": 36.0,
+        "x": 68.0,
+        "y": 16.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 14,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 8,
+      "radius": 9999.0,
+      "testID": "switch-default-on"
+    },
+    {
+      "background": "#000000ff",
+      "bounds": {
+        "height": 16.0,
+        "width": 16.0,
+        "x": 70.0,
+        "y": 18.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 16,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 14,
+      "radius": 9999.0,
+      "testID": "switch-default-on-thumb"
+    },
+    {
+      "background": "#242323bf",
+      "bounds": {
+        "height": 20.0,
+        "width": 36.0,
+        "x": 120.0,
+        "y": 16.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 18,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 8,
+      "radius": 9999.0,
+      "testID": "switch-default-off-disabled"
+    },
+    {
+      "background": "#9a978dff",
+      "bounds": {
+        "height": 16.0,
+        "width": 16.0,
+        "x": 122.0,
+        "y": 18.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 20,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 18,
+      "radius": 9999.0,
+      "testID": "switch-default-off-disabled-thumb"
+    },
+    {
+      "background": "#da7c47ff",
+      "bounds": {
+        "height": 20.0,
+        "width": 36.0,
+        "x": 172.0,
+        "y": 16.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 22,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 8,
+      "radius": 9999.0,
+      "testID": "switch-default-on-disabled"
+    },
+    {
+      "background": "#000000ff",
+      "bounds": {
+        "height": 16.0,
+        "width": 16.0,
+        "x": 174.0,
+        "y": 18.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 24,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 22,
+      "radius": 9999.0,
+      "testID": "switch-default-on-disabled-thumb"
+    },
+    {
+      "background": "#da7c47ff",
+      "bounds": {
+        "height": 20.0,
+        "width": 36.0,
+        "x": 224.0,
+        "y": 16.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 26,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 8,
+      "radius": 9999.0,
+      "testID": "switch-default-loading"
+    },
+    {
+      "background": "#c67f13ff",
+      "bounds": {
+        "height": 16.0,
+        "width": 16.0,
+        "x": 226.0,
+        "y": 18.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 28,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 26,
+      "radius": 9999.0,
+      "testID": "switch-default-loading-thumb"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 228.0,
+        "y": 20.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 30,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 28,
+      "radius": 0.0,
+      "testID": "switch-default-loading-spinner"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 228.0,
+        "y": 20.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 32,
+      "kind": "Image",
+      "opacity": 1.0,
+      "parent": 30,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 228.0,
+        "y": 20.0
+      },
+      "effectiveOpacity": 0.2199999988079071,
+      "hidden": false,
+      "id": 34,
+      "kind": "Image",
+      "opacity": 0.2199999988079071,
+      "parent": 30,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 228.0,
+        "y": 20.0
+      },
+      "effectiveOpacity": 0.25999999046325684,
+      "hidden": false,
+      "id": 36,
+      "kind": "Image",
+      "opacity": 0.25999999046325684,
+      "parent": 30,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 228.0,
+        "y": 20.0
+      },
+      "effectiveOpacity": 0.3199999928474426,
+      "hidden": false,
+      "id": 38,
+      "kind": "Image",
+      "opacity": 0.3199999928474426,
+      "parent": 30,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 228.0,
+        "y": 20.0
+      },
+      "effectiveOpacity": 0.4000000059604645,
+      "hidden": false,
+      "id": 40,
+      "kind": "Image",
+      "opacity": 0.4000000059604645,
+      "parent": 30,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 228.0,
+        "y": 20.0
+      },
+      "effectiveOpacity": 0.5199999809265137,
+      "hidden": false,
+      "id": 42,
+      "kind": "Image",
+      "opacity": 0.5199999809265137,
+      "parent": 30,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 228.0,
+        "y": 20.0
+      },
+      "effectiveOpacity": 0.6600000262260437,
+      "hidden": false,
+      "id": 44,
+      "kind": "Image",
+      "opacity": 0.6600000262260437,
+      "parent": 30,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 228.0,
+        "y": 20.0
+      },
+      "effectiveOpacity": 0.8199999928474426,
+      "hidden": false,
+      "id": 46,
+      "kind": "Image",
+      "opacity": 0.8199999928474426,
+      "parent": 30,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 16.0,
+        "width": 244.0,
+        "x": 16.0,
+        "y": 48.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 48,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#242323bf",
+      "bounds": {
+        "height": 16.0,
+        "width": 28.0,
+        "x": 16.0,
+        "y": 48.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 50,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 48,
+      "radius": 9999.0,
+      "testID": "switch-sm-off"
+    },
+    {
+      "background": "#9a978dff",
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 18.0,
+        "y": 50.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 52,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 50,
+      "radius": 9999.0,
+      "testID": "switch-sm-off-thumb"
+    },
+    {
+      "background": "#da7c47ff",
+      "bounds": {
+        "height": 16.0,
+        "width": 28.0,
+        "x": 60.0,
+        "y": 48.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 54,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 48,
+      "radius": 9999.0,
+      "testID": "switch-sm-on"
+    },
+    {
+      "background": "#000000ff",
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 62.0,
+        "y": 50.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 56,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 54,
+      "radius": 9999.0,
+      "testID": "switch-sm-on-thumb"
+    },
+    {
+      "background": "#242323bf",
+      "bounds": {
+        "height": 16.0,
+        "width": 28.0,
+        "x": 104.0,
+        "y": 48.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 58,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 48,
+      "radius": 9999.0,
+      "testID": "switch-sm-off-disabled"
+    },
+    {
+      "background": "#9a978dff",
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 106.0,
+        "y": 50.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 60,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 58,
+      "radius": 9999.0,
+      "testID": "switch-sm-off-disabled-thumb"
+    },
+    {
+      "background": "#da7c47ff",
+      "bounds": {
+        "height": 16.0,
+        "width": 28.0,
+        "x": 148.0,
+        "y": 48.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 62,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 48,
+      "radius": 9999.0,
+      "testID": "switch-sm-on-disabled"
+    },
+    {
+      "background": "#000000ff",
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 150.0,
+        "y": 50.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 64,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 62,
+      "radius": 9999.0,
+      "testID": "switch-sm-on-disabled-thumb"
+    },
+    {
+      "background": "#da7c47ff",
+      "bounds": {
+        "height": 16.0,
+        "width": 28.0,
+        "x": 192.0,
+        "y": 48.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 66,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 48,
+      "radius": 9999.0,
+      "testID": "switch-sm-loading"
+    },
+    {
+      "background": "#c67f13ff",
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 194.0,
+        "y": 50.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 68,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 66,
+      "radius": 9999.0,
+      "testID": "switch-sm-loading-thumb"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 194.0,
+        "y": 50.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 70,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 68,
+      "radius": 0.0,
+      "testID": "switch-sm-loading-spinner"
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 194.0,
+        "y": 50.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 72,
+      "kind": "Image",
+      "opacity": 1.0,
+      "parent": 70,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 194.0,
+        "y": 50.0
+      },
+      "effectiveOpacity": 0.2199999988079071,
+      "hidden": false,
+      "id": 74,
+      "kind": "Image",
+      "opacity": 0.2199999988079071,
+      "parent": 70,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 194.0,
+        "y": 50.0
+      },
+      "effectiveOpacity": 0.25999999046325684,
+      "hidden": false,
+      "id": 76,
+      "kind": "Image",
+      "opacity": 0.25999999046325684,
+      "parent": 70,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 194.0,
+        "y": 50.0
+      },
+      "effectiveOpacity": 0.3199999928474426,
+      "hidden": false,
+      "id": 78,
+      "kind": "Image",
+      "opacity": 0.3199999928474426,
+      "parent": 70,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 194.0,
+        "y": 50.0
+      },
+      "effectiveOpacity": 0.4000000059604645,
+      "hidden": false,
+      "id": 80,
+      "kind": "Image",
+      "opacity": 0.4000000059604645,
+      "parent": 70,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 194.0,
+        "y": 50.0
+      },
+      "effectiveOpacity": 0.5199999809265137,
+      "hidden": false,
+      "id": 82,
+      "kind": "Image",
+      "opacity": 0.5199999809265137,
+      "parent": 70,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 194.0,
+        "y": 50.0
+      },
+      "effectiveOpacity": 0.6600000262260437,
+      "hidden": false,
+      "id": 84,
+      "kind": "Image",
+      "opacity": 0.6600000262260437,
+      "parent": 70,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 194.0,
+        "y": 50.0
+      },
+      "effectiveOpacity": 0.8199999928474426,
+      "hidden": false,
+      "id": 86,
+      "kind": "Image",
+      "opacity": 0.8199999928474426,
+      "parent": 70,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": null,
+      "bounds": {
+        "height": 20.0,
+        "width": 244.0,
+        "x": 16.0,
+        "y": 76.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 88,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 6,
+      "radius": 0.0,
+      "testID": null
+    },
+    {
+      "background": "#242323bf",
+      "bounds": {
+        "height": 20.0,
+        "width": 36.0,
+        "x": 224.0,
+        "y": 76.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 90,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 9999.0,
+      "testID": "switch-rtl-off"
+    },
+    {
+      "background": "#9a978dff",
+      "bounds": {
+        "height": 16.0,
+        "width": 16.0,
+        "x": 242.0,
+        "y": 78.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 92,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 90,
+      "radius": 9999.0,
+      "testID": "switch-rtl-off-thumb"
+    },
+    {
+      "background": "#da7c47ff",
+      "bounds": {
+        "height": 20.0,
+        "width": 36.0,
+        "x": 172.0,
+        "y": 76.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 94,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 9999.0,
+      "testID": "switch-rtl-on"
+    },
+    {
+      "background": "#000000ff",
+      "bounds": {
+        "height": 16.0,
+        "width": 16.0,
+        "x": 190.0,
+        "y": 78.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 96,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 94,
+      "radius": 9999.0,
+      "testID": "switch-rtl-on-thumb"
+    },
+    {
+      "background": "#da7c47ff",
+      "bounds": {
+        "height": 16.0,
+        "width": 28.0,
+        "x": 128.0,
+        "y": 78.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 98,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 88,
+      "radius": 9999.0,
+      "testID": "switch-rtl-sm-on"
+    },
+    {
+      "background": "#000000ff",
+      "bounds": {
+        "height": 12.0,
+        "width": 12.0,
+        "x": 142.0,
+        "y": 80.0
+      },
+      "effectiveOpacity": 1.0,
+      "hidden": false,
+      "id": 100,
+      "kind": "View",
+      "opacity": 1.0,
+      "parent": 98,
+      "radius": 9999.0,
+      "testID": "switch-rtl-sm-on-thumb"
+    }
+  ],
+  "scheme": "dark",
+  "source": "nsh",
+  "unit": "switch",
+  "viewport": {
+    "height": 800.0,
+    "width": 1280.0
+  }
+}

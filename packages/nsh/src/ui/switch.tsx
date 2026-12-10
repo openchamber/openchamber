@@ -1,22 +1,45 @@
-import { Switch as BaseSwitch } from "nsh/base";
+import { View } from "nsh";
+
+import { FOCUS_FILL } from "./focus";
+import { Spinner } from "./spinner";
+import type { SwitchSize } from "./switch.states";
 
 export type SwitchProps = {
   checked: boolean;
   label: string;
   onChange?: (checked: boolean) => void;
   disabled?: boolean;
+  loading?: boolean;
+  size?: SwitchSize;
+  class?: string;
+  testID?: string;
 };
 
+const SIZE = {
+  default: { track: "h-5 w-9", thumb: "size-4 group-checked:translate-x-4 rtl:group-checked:-translate-x-4" },
+  sm: { track: "h-4 w-7", thumb: "size-3 group-checked:translate-x-3 rtl:group-checked:-translate-x-3" },
+} satisfies Record<SwitchSize, { track: string; thumb: string }>;
+
 export function Switch(props: SwitchProps) {
+  const size = () => SIZE[props.size ?? "default"];
   return (
-    <BaseSwitch
-      checked={props.checked}
-      disabled={props.disabled}
+    <View
+      testID={props.testID}
+      role="switch"
       accessibilityLabel={props.label}
-      onChange={({ checked }) => props.onChange?.(checked)}
-      class="h-5 w-9 shrink-0 rounded-full bg-input p-0.5 shadow-[0_1px_2px_rgba(0,0,0,0.05)] checked:bg-primary disabled:opacity-50"
-      trackClass="flex-1"
-      thumbClass="size-4 rounded-full bg-muted-foreground shadow-[0_1px_2px_rgba(0,0,0,0.1)] transition-transform checked:translate-x-4 checked:bg-primary-foreground"
-    />
+      accessibilityState={{ checked: props.checked, disabled: props.disabled === true, busy: props.loading === true }}
+      disabled={props.disabled}
+      onPress={() => props.onChange?.(!props.checked)}
+      class={`group shrink-0 flex-row items-center rounded-full p-0.5 bg-interactive-border checked:bg-primary transition-colors ${FOCUS_FILL} ${size().track} ${props.class ?? ""}`}
+    >
+      <View
+        testID={props.testID ? `${props.testID}-thumb` : undefined}
+        class={`items-center justify-center rounded-full transition-transform ${size().thumb} ${
+          props.loading ? "bg-status-warning text-background" : "bg-muted-foreground group-checked:bg-primary-foreground"
+        }`}
+      >
+        {props.loading ? <Spinner class="size-3" testID={props.testID ? `${props.testID}-spinner` : undefined} /> : null}
+      </View>
+    </View>
   );
 }

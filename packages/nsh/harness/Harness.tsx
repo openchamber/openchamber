@@ -1,12 +1,22 @@
 import { host, mount, Text, View } from "nsh";
 
 import { ButtonFixture } from "./fixtures/button";
+import { PauseClockFixture } from "./fixtures/pause-clock";
+import { RadioFixture } from "./fixtures/radio";
+import { SkeletonFixture } from "./fixtures/skeleton";
+import { SpinnerFixture } from "./fixtures/spinner";
+import { SwitchFixture } from "./fixtures/switch";
 import { ChatFixture, SettingsFixture } from "./fixtures/screens";
 
 const fixtures = new Map([
   ["button", ButtonFixture],
   ["chat", ChatFixture],
   ["settings", SettingsFixture],
+  ["pause-clock", PauseClockFixture],
+  ["radio", RadioFixture],
+  ["skeleton", SkeletonFixture],
+  ["spinner", SpinnerFixture],
+  ["switch", SwitchFixture],
 ]);
 
 function Harness() {
