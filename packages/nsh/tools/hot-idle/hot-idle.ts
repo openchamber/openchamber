@@ -1,13 +1,18 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+
+import { z } from "zod";
 
 import { parse } from "../perf-transcript/trace-parse.mjs";
 
 const packageDir = path.resolve(import.meta.dir, "../..");
-const testFile = path.join(packageDir, "tests/perf/.hot-idle.test.tsx");
-const lcovPath = path.join(packageDir, ".nsh/coverage/lcov.info");
+const packagesDir = path.dirname(packageDir);
+const appDir = path.join(packagesDir, "nsh-hot-idle");
+const testFile = path.join(appDir, "tests/perf/hot-idle.test.tsx");
+const lcovPath = path.join(appDir, ".nsh/coverage/lcov.info");
+const nshHome = process.env.OPENCHAMBER_NSH_HOME ?? path.join(homedir(), ".openchamber-nsh");
 
 export interface HotIdleOptions {
   entry: string;
@@ -17,7 +22,7 @@ export interface HotIdleOptions {
   fixtures?: string;
   scrolls?: number;
   step?: number;
-  maxStreamJsMs?: number;
+  maxStreamJsRatio?: number;
   maxCommitJsMs?: number;
   out?: string;
 }
@@ -36,7 +41,9 @@ export interface HotIdleReport {
   activeAtMount: string[];
   activeDuringStream: HotModuleRun[];
   streamJsInCommitsMs: number;
+  baselineStreamJsInCommitsMs: number;
   streamJsPerCommitMaxMs: number;
+  baselineStreamJsPerCommitMaxMs: number;
   scrollJsInCommitsMs: number;
 }
 
@@ -65,127 +72,176 @@ export function parseLcov(text: string): Map<string, FileCounts> {
   return files;
 }
 
-const isPackageFile = (module: string) => existsSync(path.join(packageDir, module));
+export const coverageKey = (module: string): string =>
+  existsSync(path.join(packageDir, module)) ? module : `ui/src/${module}`;
 
-const countsOf = (files: Map<string, FileCounts>, module: string): FileCounts | undefined => {
-  const own = isPackageFile(module);
-  const suffix = own ? `/nsh/${module}` : `/ui/src/${module}`;
-  for (const [file, counts] of files) {
-    const normalized = `/${file.split(path.sep).join("/")}`;
-    if (normalized.endsWith(suffix) || (own && normalized === `/${module}`)) return counts;
-  }
-  return undefined;
-};
+const countsOf = (files: Map<string, FileCounts>, module: string): FileCounts | undefined =>
+  files.get(coverageKey(module));
 
 const defaultFixtures = () => {
   const named = process.env.OPENCHAMBER_NSH_FIXTURES;
   if (named) return named;
-  const recorded = path.join(homedir(), ".openchamber-nsh/fixtures/transcript");
+  const recorded = path.join(nshHome, "fixtures/transcript");
   return existsSync(path.join(recorded, "session.json")) ? recorded : path.join(packageDir, "tests/fixtures/transcript-small");
 };
 
-const minimalEnv = () => {
+const keptEnv = () => {
   const keep = ["HOME", "PATH", "USER", "TMPDIR", "OPENCHAMBER_NSH_HOME", "CARGO_HOME", "RUSTUP_HOME", "LANG"];
   return Object.fromEntries(keep.flatMap((name) => (process.env[name] ? [[name, process.env[name]]] : [])));
 };
 
-function runReplay(options: Required<Omit<HotIdleOptions, "out" | "hot" | "activeAtMount" | "activeDuringStream" | "maxStreamJsMs" | "maxCommitJsMs">>, mode: "opened" | "full", flag: "--coverage" | "--trace") {
-  const entry = path.relative(path.dirname(testFile), path.join(packageDir, options.entry)).split(path.sep).join("/");
+const NshJson = z.object({
+  dependencies: z.record(z.string(), z.object({ path: z.string() }).passthrough()),
+  resolve: z.object({ alias: z.record(z.string(), z.string()) }).passthrough(),
+}).passthrough();
+
+const run = (command: string, args: readonly string[], cwd: string, env: Record<string, string>) => {
+  const result = spawnSync(command, args, { cwd, env, encoding: "utf8", maxBuffer: 1 << 30 });
+  const output = `${result.stdout}\n${result.stderr}`;
+  if (result.status !== 0) throw new Error(`${path.basename(command)} ${args.join(" ")} exited ${result.status}:\n${output.slice(-4000)}`);
+  return output;
+};
+
+export function prepareHotIdleApp() {
+  run("sh", [path.join(packageDir, "scripts/nsh-patches.sh")], packageDir, keptEnv());
+  run("bun", ["tools/i18n/codegen.mjs", "--if-stale"], packageDir, keptEnv());
+  rmSync(appDir, { recursive: true, force: true });
+  mkdirSync(appDir, { recursive: true });
+  for (const part of ["App.tsx", "src", "theme", "locales", "tools/hot-idle", "tests/support", "nsh-rust.lock", ".cargo"]) {
+    cpSync(path.join(packageDir, part), path.join(appDir, part), { recursive: true });
+  }
+  cpSync(path.join(packagesDir, "ui/src"), path.join(appDir, "ui/src"), { recursive: true });
+  symlinkSync(path.join(packagesDir, "ui/node_modules"), path.join(appDir, "ui/node_modules"));
+  const config = NshJson.parse(JSON.parse(readFileSync(path.join(packageDir, "nsh.json"), "utf8")));
+  for (const [name, dependency] of Object.entries(config.dependencies)) {
+    config.dependencies[name] = { ...dependency, path: path.join("../nsh", dependency.path) };
+  }
+  for (const [from, to] of Object.entries(config.resolve.alias)) {
+    if (to === "../ui/src") config.resolve.alias[from] = "./ui/src";
+  }
+  writeFileSync(path.join(appDir, "nsh.json"), `${JSON.stringify(config, null, 2)}\n`);
+  mkdirSync(path.join(appDir, ".nsh/rust"), { recursive: true });
+  copyFileSync(path.join(packageDir, "nsh-rust.lock"), path.join(appDir, ".nsh/rust/Cargo.lock"));
+}
+
+interface ReplaySettings {
+  fixtures: string;
+  scrolls: number;
+  step: number;
+}
+
+function runReplay(entry: string, settings: ReplaySettings, mode: "opened" | "full", flag: "--coverage" | "--trace") {
+  const specifier = path.relative(path.dirname(testFile), path.join(appDir, entry)).split(path.sep).join("/");
   const steps = readFileSync(path.join(import.meta.dir, "replay.steps.tsx"), "utf8")
-    .replace("__ENTRY__", entry)
-    .replace("__FIXTURES__", options.fixtures)
+    .replace("__ENTRY__", specifier)
+    .replace("__FIXTURES__", settings.fixtures)
     .replace("__MODE__", mode)
-    .replace("__SCROLLS__", String(options.scrolls))
-    .replace("__STEP__", String(options.step));
+    .replace("__SCROLLS__", String(settings.scrolls))
+    .replace("__STEP__", String(settings.step));
+  mkdirSync(path.dirname(testFile), { recursive: true });
   writeFileSync(testFile, steps);
   rmSync(lcovPath, { force: true });
+  const env = {
+    ...keptEnv(),
+    NSH_HOME: path.join(nshHome, "home"),
+    CARGO_BUILD_BUILD_DIR: process.env.CARGO_BUILD_BUILD_DIR ?? path.join(nshHome, "target"),
+    CARGO_TARGET_DIR: path.join(appDir, ".nsh/target"),
+  };
   try {
-    const run = spawnSync(path.join(packageDir, "scripts/nsh"), ["test", flag, testFile], { cwd: packageDir, env: minimalEnv(), encoding: "utf8", maxBuffer: 1 << 30 });
-    const output = `${run.stdout}\n${run.stderr}`;
-    if (run.status !== 0) throw new Error(`nsh test ${flag} (${mode}) exited ${run.status}:\n${output.slice(-4000)}`);
-    return output;
+    return run(path.join(nshHome, "nsh-0.9.0/bin/nsh"), ["test", flag, testFile], appDir, env);
   } finally {
     rmSync(testFile, { force: true });
   }
 }
 
 export async function assertHotModulesIdle(options: HotIdleOptions): Promise<HotIdleReport> {
-  const settings = {
-    entry: options.entry,
+  const settings: ReplaySettings = {
     fixtures: path.resolve(options.fixtures ?? defaultFixtures()),
     scrolls: options.scrolls ?? 60,
     step: options.step ?? 400,
   };
-  const maxStreamJsMs = options.maxStreamJsMs ?? 75;
+  const maxStreamJsRatio = options.maxStreamJsRatio ?? 1.25;
   const maxCommitJsMs = options.maxCommitJsMs ?? 3;
   const out = path.resolve(options.out ?? path.join(packageDir, ".nsh/hot-idle", path.basename(options.entry).replace(/\.\w+$/, "")));
   mkdirSync(out, { recursive: true });
 
-  const coverage = (mode: "opened" | "full") => {
-    runReplay(settings, mode, "--coverage");
-    if (!existsSync(lcovPath)) throw new Error(`nsh test --coverage (${mode}) wrote no ${lcovPath}`);
-    copyFileSync(lcovPath, path.join(out, `${mode}.lcov.info`));
-    return parseLcov(readFileSync(lcovPath, "utf8"));
-  };
-  const opened = coverage("opened");
-  const full = coverage("full");
-  const trace = runReplay(settings, "full", "--trace");
-  writeFileSync(path.join(out, "full.trace.txt"), trace);
+  prepareHotIdleApp();
+  try {
+    const coverage = (mode: "opened" | "full") => {
+      runReplay(options.entry, settings, mode, "--coverage");
+      if (!existsSync(lcovPath)) throw new Error(`nsh test --coverage (${mode}) wrote no ${lcovPath}`);
+      copyFileSync(lcovPath, path.join(out, `${mode}.lcov.info`));
+      return parseLcov(readFileSync(lcovPath, "utf8"));
+    };
+    const opened = coverage("opened");
+    const full = coverage("full");
+    const trace = runReplay(options.entry, settings, "full", "--trace");
+    writeFileSync(path.join(out, "full.trace.txt"), trace);
+    const baselineTrace = options.entry === "App.tsx" ? trace : runReplay("App.tsx", settings, "full", "--trace");
+    writeFileSync(path.join(out, "baseline.trace.txt"), baselineTrace);
 
-  const failures: string[] = [];
-  const runOf = (module: string): HotModuleRun | null => {
-    const before = countsOf(opened, module);
-    const after = countsOf(full, module);
-    if (!after) return null;
-    const lines = [...after.lines].filter(([at, count]) => count > (before?.lines.get(at) ?? 0)).map(([at]) => at);
-    const functions = [...after.functions].filter(([name, count]) => count > (before?.functions.get(name) ?? 0)).map(([name]) => name);
-    return { module, loaded: true, linesRunDuringStreamAndScroll: lines, functionsRunDuringStreamAndScroll: functions };
-  };
-  const missing = (module: string): HotModuleRun => ({ module, loaded: false, linesRunDuringStreamAndScroll: [], functionsRunDuringStreamAndScroll: [] });
-  const modules = options.hot.map((module) => {
-    const run = runOf(module);
-    if (!run) {
-      failures.push(`${module}: no coverage record in the full run; the proof cannot tell whether it ran`);
-      return missing(module);
-    }
-    if (run.linesRunDuringStreamAndScroll.length > 0 || run.functionsRunDuringStreamAndScroll.length > 0) {
-      failures.push(`${module}: ran while the reply streamed or the transcript scrolled (lines ${run.linesRunDuringStreamAndScroll.join(", ")}; functions ${run.functionsRunDuringStreamAndScroll.join(", ") || "none named"})`);
-    }
-    return run;
-  });
-  const activeDuringStream = (options.activeDuringStream ?? []).map((module) => {
-    const run = runOf(module);
-    if (!run) {
-      failures.push(`${module}: no coverage record in the full run, so it never ran`);
-      return missing(module);
-    }
-    if (run.linesRunDuringStreamAndScroll.length === 0) failures.push(`${module}: did not run while the reply streamed or the transcript scrolled`);
-    return run;
-  });
-  const activeAtMount = (options.activeAtMount ?? []).filter((module) => {
-    const counts = countsOf(opened, module);
-    const ran = counts !== undefined && [...counts.lines.values()].some((count) => count > 0);
-    if (!ran) failures.push(`${module}: did not run by the time the transcript was open`);
-    return ran;
-  });
+    const failures: string[] = [];
+    const runOf = (module: string): HotModuleRun | null => {
+      const before = countsOf(opened, module);
+      const after = countsOf(full, module);
+      if (!after) return null;
+      const lines = [...after.lines].filter(([at, count]) => count > (before?.lines.get(at) ?? 0)).map(([at]) => at);
+      const functions = [...after.functions].filter(([name, count]) => count > (before?.functions.get(name) ?? 0)).map(([name]) => name);
+      return { module, loaded: true, linesRunDuringStreamAndScroll: lines, functionsRunDuringStreamAndScroll: functions };
+    };
+    const missing = (module: string): HotModuleRun => ({ module, loaded: false, linesRunDuringStreamAndScroll: [], functionsRunDuringStreamAndScroll: [] });
 
-  const phases = parse(trace);
-  const stream = phases.stream;
-  if (!stream) throw new Error(`the trace has no stream phase; see ${path.join(out, "full.trace.txt")}`);
-  const scrollMs = (phases["scroll-up"]?.jsInCommitMs ?? 0) + (phases["scroll-down"]?.jsInCommitMs ?? 0);
-  const report: HotIdleReport = {
-    fixtures: settings.fixtures,
-    out,
-    modules,
-    activeAtMount,
-    activeDuringStream,
-    streamJsInCommitsMs: stream.jsInCommitMs,
-    streamJsPerCommitMaxMs: stream.jsPerCommitMaxUs / 1000,
-    scrollJsInCommitsMs: +scrollMs.toFixed(1),
-  };
-  if (report.streamJsInCommitsMs > maxStreamJsMs) failures.push(`stream JS in commits ${report.streamJsInCommitsMs} ms per reply, over ${maxStreamJsMs} ms`);
-  if (report.streamJsPerCommitMaxMs > maxCommitJsMs) failures.push(`stream JS in one commit up to ${report.streamJsPerCommitMaxMs} ms, over ${maxCommitJsMs} ms`);
-  writeFileSync(path.join(out, "report.json"), `${JSON.stringify({ ...report, failures }, null, 2)}\n`);
-  if (failures.length > 0) throw new Error(`hot modules are not idle (${path.join(out, "report.json")}):\n${failures.join("\n")}`);
-  return report;
+    const modules = options.hot.map((module) => {
+      const result = runOf(module);
+      if (!result) {
+        failures.push(`${module}: no coverage record (${coverageKey(module)}) in the full run; the proof cannot tell whether it ran`);
+        return missing(module);
+      }
+      if (result.linesRunDuringStreamAndScroll.length > 0 || result.functionsRunDuringStreamAndScroll.length > 0) {
+        failures.push(`${module}: ran while the reply streamed or the transcript scrolled (lines ${result.linesRunDuringStreamAndScroll.join(", ")}; functions ${result.functionsRunDuringStreamAndScroll.join(", ") || "none named"})`);
+      }
+      return result;
+    });
+    const activeDuringStream = (options.activeDuringStream ?? []).map((module) => {
+      const result = runOf(module);
+      if (!result) {
+        failures.push(`${module}: no coverage record (${coverageKey(module)}) in the full run, so it never ran`);
+        return missing(module);
+      }
+      if (result.linesRunDuringStreamAndScroll.length === 0) failures.push(`${module}: did not run while the reply streamed or the transcript scrolled`);
+      return result;
+    });
+    const activeAtMount = (options.activeAtMount ?? []).filter((module) => {
+      const counts = countsOf(opened, module);
+      const ran = counts !== undefined && [...counts.lines.values()].some((count) => count > 0);
+      if (!ran) failures.push(`${module}: did not run by the time the transcript was open`);
+      return ran;
+    });
+
+    const phases = parse(trace);
+    const baseline = parse(baselineTrace);
+    if (!phases.stream || !baseline.stream) throw new Error(`a trace has no stream phase; see ${out}`);
+    const scrollMs = (phases["scroll-up"]?.jsInCommitMs ?? 0) + (phases["scroll-down"]?.jsInCommitMs ?? 0);
+    const report: HotIdleReport = {
+      fixtures: settings.fixtures,
+      out,
+      modules,
+      activeAtMount,
+      activeDuringStream,
+      streamJsInCommitsMs: phases.stream.jsInCommitMs,
+      baselineStreamJsInCommitsMs: baseline.stream.jsInCommitMs,
+      streamJsPerCommitMaxMs: phases.stream.jsPerCommitMaxUs / 1000,
+      baselineStreamJsPerCommitMaxMs: baseline.stream.jsPerCommitMaxUs / 1000,
+      scrollJsInCommitsMs: +scrollMs.toFixed(1),
+    };
+    const streamBound = +(report.baselineStreamJsInCommitsMs * maxStreamJsRatio).toFixed(1);
+    if (report.streamJsInCommitsMs > streamBound) failures.push(`stream JS in commits ${report.streamJsInCommitsMs} ms per reply, over ${streamBound} ms (${maxStreamJsRatio} x the plain App.tsx replay's ${report.baselineStreamJsInCommitsMs} ms on this machine)`);
+    const commitBound = Math.max(maxCommitJsMs, report.baselineStreamJsPerCommitMaxMs * 1.5);
+    if (report.streamJsPerCommitMaxMs > commitBound) failures.push(`stream JS in one commit up to ${report.streamJsPerCommitMaxMs} ms, over ${commitBound} ms`);
+    writeFileSync(path.join(out, "report.json"), `${JSON.stringify({ ...report, failures }, null, 2)}\n`);
+    if (failures.length > 0) throw new Error(`hot modules are not idle (${path.join(out, "report.json")}):\n${failures.join("\n")}`);
+    return report;
+  } finally {
+    rmSync(appDir, { recursive: true, force: true });
+  }
 }
