@@ -9,6 +9,8 @@ import { useComposerGitStatus } from "@/components/chat/composer/input/useCompos
 import { useIsVSCodeRuntime, useRuntimeAPIs } from "@/hooks/useRuntimeAPIs";
 import { useGitStore } from "@/stores/useGitStore";
 import { useThemeSystem } from "@/contexts/useThemeSystem";
+import { writeThemePreferencesForRuntime } from "@/contexts/theme-storage";
+import { switchRuntimeEndpoint } from "../../src/state/runtime-switch";
 import { useZoneProjectNames } from "@/components/session/sidebar/sessions/useZoneProjectNames";
 import { useSession, useSessions, useSessionStatus } from "@/sync/sync-context";
 import { useHook } from "../../src/state/hooks/use-hook";
@@ -184,6 +186,10 @@ mount(() => (
     <Button id="load-s1" onPress={() => void runtime.messageLoader.loadComplete({ directory: DIRECTORY, sessionID: "s1" }).catch((error: Error) => reads.set(`failed: ${error.message}`))} />
     <Text testID="message-read">{() => reads()}</Text>
     <Text testID="location-origin">{() => location.origin}</Text>
+    <Button id="switch-runtime" onPress={() => {
+      writeThemePreferencesForRuntime("http://runtime-b.example", { themeMode: "dark", lightThemeId: "openchamber-light", darkThemeId: "openchamber-dark" });
+      switchRuntimeEndpoint({ apiBaseUrl: "http://runtime-b.example", runtimeKey: "http://runtime-b.example" });
+    }} />
     <Button id="theme-dark" onPress={() => themeSystem.setThemeMode("dark")} />
     <Button id="enrich-s2" onPress={() => runtime.childStores.getChild(DIRECTORY)?.setState((state) => ({ session: state.session.map((session) => (session.id === "s2" ? { ...session, tokens: { ...session.tokens, input: 42 } } : session)) }))} />
     <Button id="archive-s2" onPress={() => replace([row("s1", "First"), row("s2", "Second", false, 1_700_000_500_000)])} />

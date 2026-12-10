@@ -1,13 +1,14 @@
 import { colorScheme, computed, effect, setColorScheme, setTheme as setNativeTheme, signal, untracked } from "nsh";
 import { z } from "zod";
 
-import { resolveThemePreferencesForRuntime, writeThemePreferencesForRuntime } from "@/contexts/theme-storage";
+import { adoptThemePreferencesForRuntime, resolveThemePreferencesForRuntime, resolveThemePreferencesFromSettingsSync, writeThemePreferencesForRuntime } from "@/contexts/theme-storage";
+import type { SettingsSyncedDetail } from "@/lib/persistence";
 import { ThemeSystemContext, type ThemeContextValue } from "@/contexts/theme-system-context";
 import { updateDesktopSettings } from "@/lib/persistence";
 import { getDefaultTheme, themes } from "@/lib/theme/themes";
 import type { Theme, ThemeMode } from "@/types/theme";
 import { provide, provideToEveryHook } from "./hooks/use-hook";
-import { getRuntimeKey } from "./runtime-switch";
+import { getRuntimeKey, subscribeRuntimeEndpointChanged } from "./runtime-switch";
 import { THEME_FILE_URLS } from "./theme-files.generated";
 
 type Preferences = { themeMode: ThemeMode; lightThemeId: string; darkThemeId: string };
@@ -62,6 +63,29 @@ export function bridgeThemes(): ThemeContextValue {
     });
   };
 
+  const adopt = (next: Preferences) => {
+    const drawn = {
+      themeMode: next.themeMode,
+      lightThemeId: byId(next.lightThemeId, "light")?.metadata.id ?? untracked(preferences).lightThemeId,
+      darkThemeId: byId(next.darkThemeId, "dark")?.metadata.id ?? untracked(preferences).darkThemeId,
+    };
+    const previous = untracked(preferences);
+    if (drawn.themeMode !== previous.themeMode || drawn.lightThemeId !== previous.lightThemeId || drawn.darkThemeId !== previous.darkThemeId) preferences.set(drawn);
+  };
+
+  subscribeRuntimeEndpointChanged((detail) => {
+    if (detail.runtimeKey === detail.previousRuntimeKey) return;
+    adopt(adoptThemePreferencesForRuntime(detail.runtimeKey, untracked(preferences)));
+  });
+
+  addEventListener("openchamber:settings-synced", (event) => {
+    if (!(event instanceof CustomEvent)) return;
+    // SAFETY: packages/ui's dispatchSettingsSynced is the only sender of this event and sends a SettingsSyncedDetail.
+    const detail = event.detail as SettingsSyncedDetail;
+    const next = resolveThemePreferencesFromSettingsSync(detail, untracked(preferences), { activeVariant: untracked(current).metadata.variant === "light" ? "light" : "dark" });
+    if (next) adopt(next);
+  });
+
   let shownFamily: string | null = null;
   let latest = 0;
   effect(() => {
@@ -69,8 +93,8 @@ export function bridgeThemes(): ThemeContextValue {
     const family = familyOf(current().metadata.id);
     untracked(() => {
       setColorScheme(themeMode);
-      if (family === shownFamily) return;
       const load = ++latest;
+      if (family === shownFamily) return;
       void loadFamily(family).then((theme) => {
         if (load !== latest) return;
         setNativeTheme(theme);

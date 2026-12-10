@@ -131,6 +131,13 @@ describe("packages/ui hooks behind the i18n, sync, projects and runtime API gate
     expect(JSON.parse(text(app, "message-read") ?? "{}")).toEqual({ origin, directory: "/work/app" });
   });
 
+  test("switching to a runtime with its own saved theme adopts that runtime's preferences", async () => {
+    const app = await openApp();
+    expect(text(app, "theme")).toBe("system:openchamber-light");
+    await step(app, "switch-runtime");
+    expect(text(app, "theme")).toBe("dark:openchamber-dark");
+  });
+
   test("the same rows again rerun nothing", async () => {
     const app = await openApp();
     expect(await step(app, "same")).toEqual([]);
