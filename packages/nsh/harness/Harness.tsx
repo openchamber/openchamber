@@ -7,6 +7,7 @@ import { DiffCountFixture } from "./fixtures/diff-count";
 import { DropdownMenuFixture, DropdownMenuLongFixture } from "./fixtures/dropdown-menu";
 import { DropdownTriggerFixture } from "./fixtures/dropdown-trigger";
 import { ErrorBoundaryDetailsFixture, ErrorBoundaryFixture } from "./fixtures/error-boundary";
+import { FileContentSearchFixture } from "./fixtures/file-content-search";
 import { HelpDialogFixture } from "./fixtures/help-dialog";
 import { MemoryDebugCopyFailsFixture, MemoryDebugFixture, MemoryDebugRequestsFixture, MemoryDebugStreamingFixture } from "./fixtures/memory-debug";
 import { InputFixture } from "./fixtures/input";
@@ -44,6 +45,9 @@ const fixtures = new Map([
   ["error-boundary-details", ErrorBoundaryDetailsFixture],
   ["heap-snapshot", HeapSnapshotFixture],
   ["help-dialog", HelpDialogFixture],
+  ["file-search", FileContentSearchFixture],
+  ["file-search-results", FileContentSearchFixture],
+  ["file-search-busy", FileContentSearchFixture],
   ["memory-debug", MemoryDebugFixture],
   ["memory-debug-streaming", MemoryDebugStreamingFixture],
   ["memory-debug-requests", MemoryDebugRequestsFixture],
