@@ -59,7 +59,9 @@ type MirroredDirectory = { rows: Map<string, Mirrored>; status: Map<string, Sess
 const byId = (left: SessionRow, right: SessionRow) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
 
 function withRow(existing: Session, fromRow: Session): Session {
-  return { ...existing, ...fromRow, tokens: existing.tokens, time: { ...existing.time, ...fromRow.time } };
+  const { parentID: _parent, agent: _agent, ...kept } = existing;
+  const { idle: _idle, viewed: _viewed, archived: _archived, ...keptTime } = existing.time;
+  return { ...kept, ...fromRow, tokens: existing.tokens, time: { ...keptTime, ...fromRow.time } };
 }
 
 function mirror(childStores: ChildStoreManager, entry: DirectorySessions, known: MirroredDirectory, liveBusy: ReadonlyMap<string, boolean>): void {
@@ -85,14 +87,17 @@ function mirror(childStores: ChildStoreManager, entry: DirectorySessions, known:
   if (!fresh && changedRows.size === 0 && removed.length === 0 && changedStatus.size === 0) return;
   const update: Partial<DirectoryStore> = {};
   if (fresh || changedRows.size > 0 || removed.length > 0) {
+    const gone = new Set(removed);
     const current = new Map(state.session.map((session) => [session.id, session]));
-    update.session = rows.map((row) => {
+    const listed = rows.map((row) => {
       const mirrored = nextRows.get(row.id) ?? { row, session: toSession(row, entry.directory) };
       const existing = current.get(row.id);
       if (!existing) return mirrored.session;
       return changedRows.has(row.id) ? withRow(existing, mirrored.session) : existing;
     });
-    update.sessionTotal = rows.length;
+    const fetchedElsewhere = state.session.filter((session) => !nextRows.has(session.id) && !gone.has(session.id));
+    update.session = [...listed, ...fetchedElsewhere].sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
+    update.sessionTotal = update.session.length;
   }
   if (fresh || changedStatus.size > 0 || removed.length > 0) {
     const status = { ...state.session_status };
