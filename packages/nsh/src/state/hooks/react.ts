@@ -19,129 +19,214 @@ import {
   useReducerSlot,
   useRefSlot,
   useStateSlot,
+  type ClassUpdater,
   type Context,
+  type Deps,
   type Element,
+  type ElementType,
+  type ForwardRefType,
+  type FunctionComponent,
+  type LazyType,
+  type MemoType,
+  type Node,
   type Props,
+  type Ref,
+  type RefObject,
+  type SetStateAction,
 } from "./fiber";
 import { act } from "./roots";
 
-type Deps = readonly unknown[] | undefined;
-type SetState<S> = (action: S | ((previous: S) => S)) => void;
+type EffectCallback = () => void | (() => void);
+
+export type ElementConfig = { key?: string | number | bigint | null; ref?: Ref } & Props;
 
 export const Fragment = FRAGMENT;
 export const StrictMode = FRAGMENT;
 export const Suspense = FRAGMENT;
-export const version = "19.2.4-nsh";
 export const Activity = ACTIVITY;
 export const Profiler = PROFILER;
+export const version = "19.2.4-nsh";
 
-export class Component<P = Props, S = unknown> {
+type StateUpdate<P, S> = Partial<S> | ((state: S, props: P) => Partial<S> | null) | null;
+
+type ComponentStatics<P, S> = {
+  getDerivedStateFromProps?(props: P, state: S): Partial<S> | null;
+  getDerivedStateFromError?(cause: unknown): Partial<S>;
+};
+
+export class Component<P extends Props = Props, S extends Props = Props> {
   static readonly isReactClass = true;
+  static defaultProps?: Props;
   props: P;
-  state: S = undefined as S;
-  context: unknown;
-  updater?: { enqueue(partial: unknown, callback?: () => void): void; force(): void };
+  declare state: S;
+  updater?: ClassUpdater;
+  #queue: Array<{ update: StateUpdate<P, S>; callback?: () => void }> = [];
+  #callbacks: Array<() => void> = [];
+  #previous: { props: P; state: S } | null = null;
+  #snapshot: Props | null | undefined = undefined;
+  #caught: Array<{ cause: unknown }> = [];
 
   constructor(props: P) {
     this.props = props;
   }
 
-  setState(partial: Partial<S> | ((state: S, props: P) => Partial<S> | null) | null, callback?: () => void): void {
-    this.updater?.enqueue(partial, callback);
+  componentDidMount?(): void;
+  componentDidUpdate?(previousProps: P, previousState: S, snapshot: Props | null | undefined): void;
+  getSnapshotBeforeUpdate?(previousProps: P, previousState: S): Props | null;
+  componentDidCatch?(cause: unknown, info: { componentStack: string }): void;
+
+  setState(update: StateUpdate<P, S>, callback?: () => void): void {
+    this.#queue.push({ update, callback });
+    this.updater?.schedule();
   }
 
   forceUpdate(): void {
-    this.updater?.force();
+    this.updater?.schedule();
   }
 
-  render(): unknown {
+  render(): Node {
     return null;
+  }
+
+  #statics(): ComponentStatics<P, S> {
+    // SAFETY: an instance's constructor is its component class, whose static lifecycle methods take this class's props and state.
+    return this.constructor as ComponentStatics<P, S>;
+  }
+
+  #merge(partial: Partial<S> | null): void {
+    if (partial !== null) this.state = { ...this.state, ...partial };
+  }
+
+  renderWith(props: Props, mounting: boolean): Node {
+    this.#previous = mounting ? null : { props: this.props, state: this.state };
+    // SAFETY: the fiber renders this instance with the props of the element that names this class, which are the class's props.
+    const next = props as P;
+    for (const { update, callback } of this.#queue.splice(0)) {
+      this.#merge(update instanceof Function ? update(this.state, next) : update);
+      if (callback) this.#callbacks.push(callback);
+    }
+    const derived = this.#statics().getDerivedStateFromProps?.(next, this.state);
+    if (derived) this.#merge(derived);
+    this.props = next;
+    return this.render();
+  }
+
+  canRecover(): boolean {
+    return this.#statics().getDerivedStateFromError !== undefined;
+  }
+
+  recover(cause: unknown): void {
+    const recovered = this.#statics().getDerivedStateFromError?.(cause);
+    if (recovered) this.#merge(recovered);
+    this.#caught.push({ cause });
+  }
+
+  snapshotBeforeUpdate(): void {
+    const previous = this.#previous;
+    this.#snapshot = previous && this.getSnapshotBeforeUpdate ? this.getSnapshotBeforeUpdate(previous.props, previous.state) : undefined;
+  }
+
+  afterCommit(mounting: boolean): void {
+    const previous = this.#previous;
+    if (mounting) this.componentDidMount?.();
+    else if (previous) this.componentDidUpdate?.(previous.props, previous.state, this.#snapshot);
+    for (const { cause } of this.#caught.splice(0)) this.componentDidCatch?.(cause, { componentStack: "" });
+    for (const callback of this.#callbacks.splice(0)) callback();
   }
 }
 
-Object.defineProperty(Component.prototype, "isReactComponent", { value: {} });
+export class PureComponent<P extends Props = Props, S extends Props = Props> extends Component<P, S> {}
 
-export class PureComponent<P = Props, S = unknown> extends Component<P, S> {}
-
-export function lazy<T>(load: () => Promise<{ default: T }>) {
-  const lazy = { $$typeof: LAZY, status: "pending" as "pending" | "done" | "failed", value: undefined as unknown };
+export function lazy(load: () => Promise<{ default: ElementType }>): LazyType {
+  const lazy: LazyType = { $$typeof: LAZY, status: "pending", value: null };
   load().then(
     (module) => {
       lazy.status = "done";
       lazy.value = module.default;
     },
-    (error) => {
+    () => {
       lazy.status = "failed";
-      lazy.value = error;
     },
   );
   return lazy;
 }
 
-export function createElement(type: unknown, config?: Record<string, unknown> | null, ...children: unknown[]): Element {
-  const props: Props = {};
-  let key: string | null = null;
-  let ref: unknown = null;
-  if (config) {
-    for (const [name, value] of Object.entries(config)) {
-      if (name === "key") key = value === undefined || value === null ? null : String(value);
-      else if (name === "ref") ref = value;
-      else props[name] = value;
-    }
-  }
-  if (children.length === 1) props.children = children[0];
-  else if (children.length > 1) props.children = children;
-  const defaults = (type as { defaultProps?: Props } | null)?.defaultProps;
-  if (defaults) for (const [name, value] of Object.entries(defaults)) if (props[name] === undefined) props[name] = value;
-  return { $$typeof: ELEMENT, type, key, ref, props };
+function defaultsOf(type: ElementType): Props | undefined {
+  return type instanceof Function && "defaultProps" in type && type.defaultProps instanceof Object ? type.defaultProps : undefined;
 }
 
-export function isValidElement(value: unknown): value is Element {
-  return typeof value === "object" && value !== null && (value as Element).$$typeof === ELEMENT;
+function withChildren(props: Props, children: Node[]): Props {
+  if (children.length === 0) return props;
+  return { ...props, children: children.length === 1 ? children[0] : children };
 }
 
-export function cloneElement(element: Element, config?: Record<string, unknown> | null, ...children: unknown[]): Element {
-  const merged = createElement(element.type, { key: element.key, ref: element.ref, ...element.props, ...config }, ...children);
-  if (children.length === 0) merged.props.children = config && "children" in config ? config.children : element.props.children;
-  return merged;
+function withDefaults(type: ElementType, props: Props): Props {
+  const defaults = defaultsOf(type);
+  if (!defaults) return props;
+  const own = new Map(Object.entries(props));
+  const missing = Object.entries(defaults).filter(([name]) => own.get(name) === undefined);
+  return missing.length === 0 ? props : { ...props, ...Object.fromEntries(missing) };
+}
+
+export function createElement(type: ElementType, config?: ElementConfig | null, ...children: Node[]): Element {
+  const { key = null, ref = null, ...rest } = config ?? {};
+  return { $$typeof: ELEMENT, type, key: key === null ? null : String(key), ref, props: withDefaults(type, withChildren(rest, children)) };
+}
+
+export function isValidElement(value: {} | null | undefined): value is Element {
+  return value instanceof Object && "$$typeof" in value && value.$$typeof === ELEMENT;
+}
+
+export function cloneElement(element: Element, config?: ElementConfig | null, ...children: Node[]): Element {
+  const { key = element.key, ref = element.ref, ...rest } = config ?? {};
+  const props = withChildren({ ...element.props, ...rest }, children);
+  return { $$typeof: ELEMENT, type: element.type, key: key === null ? null : String(key), ref, props };
 }
 
 export function createContext<T>(defaultValue: T): Context<T> {
-  const context = { $$typeof: CONTEXT, defaultValue } as Context<T>;
-  context.Provider = context;
-  context.Consumer = { $$typeof: CONSUMER, _context: context };
+  const context: Context<T> = {
+    $$typeof: CONTEXT,
+    defaultValue,
+    provided: [],
+    get Provider() {
+      return context;
+    },
+    Consumer: { $$typeof: CONSUMER, get context() {
+      return context;
+    } },
+  };
   return context;
 }
 
-export function forwardRef<P, R>(render: (props: P, ref: R) => unknown) {
+export function forwardRef(render: FunctionComponent): ForwardRefType {
   return { $$typeof: FORWARD_REF, render };
 }
 
-export function memo<C>(type: C) {
+export function memo(type: ElementType): MemoType {
   return { $$typeof: MEMO, type };
 }
 
-export function createRef<T>(): { current: T | null } {
+export function createRef<T>(): RefObject<T | null> {
   return { current: null };
 }
 
-export function useState<S>(initial: S | (() => S)): [S, SetState<S>] {
-  return useStateSlot(initial) as [S, SetState<S>];
+export function useState<S>(initial: S | (() => S)): [S, (action: SetStateAction<S>) => void] {
+  return useStateSlot(initial);
 }
 
 export function useReducer<S, A>(reducer: (state: S, action: A) => S, initialArg: S, init?: (arg: S) => S): [S, (action: A) => void] {
-  return useReducerSlot(reducer as (state: unknown, action: unknown) => unknown, () => (init ? init(initialArg) : initialArg)) as [S, (action: A) => void];
+  return useReducerSlot(reducer, () => (init ? init(initialArg) : initialArg));
 }
 
-export function useEffect(create: () => unknown, deps?: Deps): void {
+export function useEffect(create: EffectCallback, deps?: Deps): void {
   useEffectSlot("passive", create, deps);
 }
 
-export function useLayoutEffect(create: () => unknown, deps?: Deps): void {
+export function useLayoutEffect(create: EffectCallback, deps?: Deps): void {
   useEffectSlot("layout", create, deps);
 }
 
-export function useInsertionEffect(create: () => unknown, deps?: Deps): void {
+export function useInsertionEffect(create: EffectCallback, deps?: Deps): void {
   useEffectSlot("insertion", create, deps);
 }
 
@@ -153,28 +238,28 @@ export function useCallback<T>(callback: T, deps: Deps): T {
   return currentFiber() ? useMemoSlot(() => callback, deps) : callback;
 }
 
-export function useRef<T>(initial: T): { current: T } {
+export function useRef<T>(initial: T): RefObject<T> {
   return useRefSlot(initial);
 }
 
-export function useImperativeHandle<T>(ref: unknown, create: () => T, deps?: Deps): void {
+export function useImperativeHandle<T>(ref: Ref<T>, create: () => T, deps?: Deps): void {
   useEffectSlot(
     "layout",
     () => {
       const value = create();
-      if (typeof ref === "function") {
+      if (ref instanceof Function) {
         ref(value);
-        return () => ref(null);
-      }
-      if (ref && typeof ref === "object") {
-        (ref as { current: unknown }).current = value;
         return () => {
-          (ref as { current: unknown }).current = null;
+          ref(null);
         };
       }
-      return undefined;
+      if (!ref) return undefined;
+      ref.current = value;
+      return () => {
+        ref.current = null;
+      };
     },
-    deps === undefined ? undefined : [...deps, ref],
+    deps === undefined || deps === null ? undefined : [...deps, ref],
   );
 }
 
@@ -192,6 +277,10 @@ export function useId(): string {
 
 export function useDebugValue(): void {}
 
+export function startTransition(run: () => void): void {
+  run();
+}
+
 export function useTransition(): [boolean, (run: () => void) => void] {
   return [false, startTransition];
 }
@@ -204,37 +293,35 @@ export function useEffectEvent<A extends unknown[], R>(handler: (...args: A) => 
   return useEventSlot(handler);
 }
 
-export function startTransition(run: () => void): void {
-  run();
-}
-
 export function use<T>(usable: Context<T> | PromiseLike<T>): T {
-  if (typeof usable === "object" && usable !== null && (usable as Context<T>).$$typeof === CONTEXT) return readContext(usable as Context<T>);
+  if ("$$typeof" in usable && usable.$$typeof === CONTEXT) return readContext(usable);
   throw new Error("use(promise) suspends, which the NSH hooks layer does not do: await the promise in an effect");
 }
 
+function toArray(children: Node): Node[] {
+  const out: Node[] = [];
+  const walk = (value: Node) => {
+    if (value === null || value === undefined || value === true || value === false) return;
+    if (Array.isArray(value)) value.forEach(walk);
+    else out.push(value);
+  };
+  walk(children);
+  return out;
+}
+
 export const Children = {
-  toArray(children: unknown): unknown[] {
-    const out: unknown[] = [];
-    const walk = (value: unknown) => {
-      if (value === null || value === undefined || typeof value === "boolean") return;
-      if (Array.isArray(value)) value.forEach(walk);
-      else out.push(value);
-    };
-    walk(children);
-    return out;
+  toArray,
+  map<T>(children: Node, fn: (child: Node, index: number) => T): T[] {
+    return toArray(children).map(fn);
   },
-  map<T>(children: unknown, fn: (child: unknown, index: number) => T): T[] {
-    return Children.toArray(children).map(fn);
+  forEach(children: Node, fn: (child: Node, index: number) => void): void {
+    toArray(children).forEach(fn);
   },
-  forEach(children: unknown, fn: (child: unknown, index: number) => void): void {
-    Children.toArray(children).forEach(fn);
+  count(children: Node): number {
+    return toArray(children).length;
   },
-  count(children: unknown): number {
-    return Children.toArray(children).length;
-  },
-  only(children: unknown): unknown {
-    const all = Children.toArray(children);
+  only(children: Node): Node {
+    const all = toArray(children);
     if (all.length !== 1) throw new Error("React.Children.only expected to receive a single React element child.");
     return all[0];
   },

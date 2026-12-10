@@ -6,7 +6,7 @@ import * as reactDom from "../../src/state/hooks/react-dom";
 import * as reactDomClient from "../../src/state/hooks/react-dom-client";
 import * as reactDomServer from "../../src/state/hooks/react-dom-server";
 
-const layer: Record<string, Record<string, unknown>> = {
+const layer = {
   react,
   "react/jsx-runtime": jsxRuntime,
   "react/jsx-dev-runtime": jsxRuntime,

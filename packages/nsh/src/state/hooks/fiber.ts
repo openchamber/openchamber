@@ -1,126 +1,157 @@
-export const ELEMENT = Symbol.for("react.transitional.element");
-export const FRAGMENT = Symbol.for("react.fragment");
-export const CONTEXT = Symbol.for("react.context");
-export const CONSUMER = Symbol.for("react.consumer");
-export const FORWARD_REF = Symbol.for("react.forward_ref");
-export const MEMO = Symbol.for("react.memo");
-export const LAZY = Symbol.for("react.lazy");
-export const PORTAL = Symbol.for("react.portal");
-export const PORTAL_TYPE = { $$typeof: PORTAL };
-export const ACTIVITY = Symbol.for("react.activity");
-export const PROFILER = Symbol.for("react.profiler");
+export const ELEMENT: unique symbol = Symbol.for("react.transitional.element");
+export const FRAGMENT: unique symbol = Symbol.for("react.fragment");
+export const ACTIVITY: unique symbol = Symbol.for("react.activity");
+export const PROFILER: unique symbol = Symbol.for("react.profiler");
+export const CONTEXT: unique symbol = Symbol.for("react.context");
+export const CONSUMER: unique symbol = Symbol.for("react.consumer");
+export const FORWARD_REF: unique symbol = Symbol.for("react.forward_ref");
+export const MEMO: unique symbol = Symbol.for("react.memo");
+export const LAZY: unique symbol = Symbol.for("react.lazy");
+export const PORTAL: unique symbol = Symbol.for("react.portal");
 
-export type ClassInstance = {
-  props: Props;
-  state: unknown;
-  context?: unknown;
-  render(): unknown;
-  componentDidMount?(): void;
-  componentDidUpdate?(previousProps: Props, previousState: unknown, snapshot?: unknown): void;
-  getSnapshotBeforeUpdate?(previousProps: Props, previousState: unknown): unknown;
+export interface HostNode {
+  readonly nodeType?: number;
+}
+
+export type RefObject<T> = { current: T };
+export type RefCallback<T> = (value: T | null) => void | (() => void);
+export type Ref<T = HostNode> = RefObject<T | null> | RefCallback<T> | null | undefined;
+
+export type Node = Element | string | number | bigint | boolean | null | undefined | Iterable<Node>;
+
+export type ChildFunction = (value: never) => Node;
+
+export interface Props {
+  readonly children?: Node | ChildFunction;
+  readonly ref?: Ref;
+}
+
+export type ChildrenProps = Props;
+
+export type FunctionComponent = (props: Props, ref: Ref) => Node;
+
+export interface ClassUpdater {
+  schedule(): void;
+}
+
+export interface ClassInstance {
+  updater?: ClassUpdater;
+  renderWith(props: Props, mounting: boolean): Node;
+  canRecover(): boolean;
+  recover(cause: unknown): void;
+  snapshotBeforeUpdate(): void;
+  afterCommit(mounting: boolean): void;
   componentWillUnmount?(): void;
-  componentDidCatch?(error: unknown, info: { componentStack: string }): void;
-  updater?: { enqueue(partial: unknown, callback?: () => void): void; force(): void };
-};
+}
 
-type ClassType = (new (props: Props) => ClassInstance) & {
-  getDerivedStateFromError?(error: unknown): unknown;
-  getDerivedStateFromProps?(props: Props, state: unknown): unknown;
-  prototype: { isReactComponent?: unknown };
-};
-
-export type Props = Record<string, unknown> & { children?: unknown };
-
-export type Element = {
-  $$typeof: symbol;
-  type: unknown;
-  key: string | null;
-  ref: unknown;
-  props: Props;
-};
+export type ClassType = new (props: Props) => ClassInstance;
 
 export type Context<T> = {
-  $$typeof: symbol;
+  $$typeof: typeof CONTEXT;
   defaultValue: T;
+  provided: Array<() => T>;
   Provider: Context<T>;
-  Consumer: { $$typeof: symbol; _context: Context<T> };
+  Consumer: ConsumerType<T>;
   displayName?: string;
 };
 
-export type Component = (props: Props, ref?: unknown) => unknown;
+export type ConsumerType<T> = { $$typeof: typeof CONSUMER; context: Context<T> };
+export type ForwardRefType = { $$typeof: typeof FORWARD_REF; render: FunctionComponent };
+export type MemoType = { $$typeof: typeof MEMO; type: ElementType };
+export type LazyType = { $$typeof: typeof LAZY; status: "pending" | "done" | "failed"; value: ElementType | null };
+export type PortalType = { $$typeof: typeof PORTAL };
 
-type Deps = readonly unknown[] | undefined | null;
+export type ExoticType = Context<unknown> | ConsumerType<unknown> | ForwardRefType | MemoType | LazyType | PortalType;
 
-type Update = { action: unknown; hasEager: boolean; eager: unknown };
+export type ElementType = string | typeof FRAGMENT | typeof ACTIVITY | typeof PROFILER | FunctionComponent | ClassType | ExoticType;
 
-type StateSlot = { kind: "state"; state: unknown; queue: Update[]; reducer: (state: unknown, action: unknown) => unknown; dispatch: (action: unknown) => void };
-type EffectSlot = {
-  kind: "effect";
+export type Element = {
+  $$typeof: typeof ELEMENT;
+  type: ElementType;
+  key: string | null;
+  ref: Ref;
+  props: Props;
+};
+
+export const PORTAL_TYPE: PortalType = { $$typeof: PORTAL };
+
+type ConsumerProps<T> = { children: (value: T) => Node };
+type ActivityProps = ChildrenProps & { mode?: "visible" | "hidden" };
+type ProfilerProps = ChildrenProps & { id?: string; onRender?: (id: string | undefined, phase: "mount" | "update", actual: number, base: number, start: number, commit: number) => void };
+type PortalProps = ChildrenProps & { containerInfo: HostNode };
+
+export type Deps = readonly unknown[] | undefined | null;
+
+type Update<S, A> = { action: A; eager: { value: S } | null };
+
+type SlotKind = "state" | "effect" | "memo" | "ref" | "external" | "id" | "deferred" | "event";
+interface SlotRecord {
+  kind: SlotKind;
+}
+
+type StateSlot<S, A> = SlotRecord & { state: S; queue: Array<Update<S, A>>; reducer: (state: S, action: A) => S; dispatch: (action: A) => void };
+type EffectResult = void | (() => void);
+type EffectSlot = SlotRecord & {
   phase: "insertion" | "layout" | "passive";
-  create: () => unknown;
+  create: () => EffectResult;
   destroy: (() => void) | undefined;
   deps: Deps;
   pending: boolean;
 };
-type MemoSlot = { kind: "memo"; deps: Deps; value: unknown };
-type RefSlot = { kind: "ref"; ref: { current: unknown } };
-type ExternalSlot = {
-  kind: "external";
-  value: unknown;
-  getSnapshot: () => unknown;
+type MemoSlot<T> = SlotRecord & { deps: Deps; value: { held: T } | null };
+type RefSlot<T> = SlotRecord & { ref: RefObject<T> };
+type ExternalSlot<T> = SlotRecord & {
+  value: T;
+  getSnapshot: () => T;
   subscribe: (notify: () => void) => () => void;
   unsubscribe: (() => void) | undefined;
   subscribed: ((notify: () => void) => () => void) | undefined;
 };
-type IdSlot = { kind: "id"; id: string };
-type DeferredSlot = { kind: "deferred"; value: unknown; advance: boolean };
-type EventSlot = { kind: "event"; latest: (...args: unknown[]) => unknown; call: (...args: unknown[]) => unknown };
-type Slot = StateSlot | EffectSlot | MemoSlot | RefSlot | ExternalSlot | IdSlot | EventSlot | DeferredSlot;
+type IdSlot = SlotRecord & { id: string };
+type DeferredSlot<T> = SlotRecord & { value: T; advance: boolean };
+type EventSlot<A extends unknown[], R> = SlotRecord & { latest: (...args: A) => R; call: (...args: A) => R };
+
+const isEffect = (slot: SlotRecord): slot is EffectSlot => slot.kind === "effect";
+const isExternal = (slot: SlotRecord): slot is ExternalSlot<unknown> => slot.kind === "external";
 
 export type HostAdapter = {
-  createNode(type: string, fiber: Fiber): unknown;
-  createText(text: string): unknown;
-  setText(node: unknown, text: string): void;
-  setProps(node: unknown, type: string, next: Props, previous: Props | null): void;
-  place(parent: unknown, children: unknown[]): void;
-  remove(node: unknown): void;
+  createNode(type: string, fiber: Fiber): HostNode;
+  createText(text: string): HostNode;
+  setText(node: HostNode, text: string): void;
+  setProps(node: HostNode, type: string, next: Props, previous: Props | null): void;
+  place(parent: HostNode, children: HostNode[]): void;
+  remove(node: HostNode): void;
+  hide(node: HostNode, hidden: boolean): void;
 };
 
 export type FiberKind = "root" | "component" | "class" | "host" | "text" | "fragment" | "provider" | "consumer" | "portal" | "activity" | "profiler";
 
 export class Fiber {
   kind: FiberKind;
-  type: unknown;
+  type: ElementType | null;
   key: string | null;
   props: Props;
-  ref: unknown = null;
+  text = "";
+  ref: Ref = null;
   parent: Fiber | null;
   children: Fiber[] = [];
-  slots: Slot[] = [];
+  slots: SlotRecord[] = [];
   index = 0;
-  node: unknown = null;
+  node: HostNode | null = null;
   alive = true;
   dirty = false;
   renderPhaseUpdate = false;
   host: HostAdapter | null;
   request: ((fiber: Fiber) => void) | null = null;
-  output: unknown = undefined;
-  contexts: Map<Context<unknown>, () => unknown> | null = null;
   committedProps: Props | null = null;
   instance: ClassInstance | null = null;
-  classQueue: Array<{ partial: unknown; callback?: () => void }> = [];
   mounted = false;
-  previous: { props: Props; state: unknown } | null = null;
-  snapshot: unknown = undefined;
-  caught: unknown[] = [];
-  forceUpdate = false;
-  classCallbacks: Array<() => void> = [];
   deferAfterCommit = false;
-  attachedRef: unknown = null;
+  attachedRef: Ref = null;
   refCleanup: (() => void) | null = null;
   hidden = false;
 
-  constructor(kind: FiberKind, type: unknown, key: string | null, props: Props, parent: Fiber | null, host: HostAdapter | null) {
+  constructor(kind: FiberKind, type: ElementType | null, key: string | null, props: Props, parent: Fiber | null, host: HostAdapter | null) {
     this.kind = kind;
     this.type = type;
     this.key = key;
@@ -136,6 +167,12 @@ export class Fiber {
   }
 }
 
+export function childrenOf(props: Props): Node {
+  const children = props.children;
+  if (children instanceof Function) throw new Error("Functions are not valid as a React child.");
+  return children;
+}
+
 let current: Fiber | null = null;
 let idCounter = 0;
 
@@ -143,16 +180,23 @@ export function currentFiber(): Fiber | null {
   return current;
 }
 
-function nextSlot<S extends Slot>(make: () => S): S {
+function hostFiber(): Fiber {
   const fiber = current;
   if (!fiber) throw new Error("A React hook was called outside a component or useHook: call it inside a reactive function hosted by useHook (packages/nsh/DOCUMENTATION.md, Hooks)");
+  return fiber;
+}
+
+function nextSlot<S extends SlotRecord>(make: () => S): S {
+  const fiber = hostFiber();
   const at = fiber.index++;
-  let slot = fiber.slots[at];
-  if (!slot) {
-    slot = make();
-    fiber.slots[at] = slot;
+  const existing = fiber.slots[at];
+  if (existing) {
+    // SAFETY: hooks run in the same order on every render (React's rules of hooks), so the slot at this index was made by this same hook call with the same type.
+    return existing as S;
   }
-  return slot as S;
+  const made = make();
+  fiber.slots[at] = made;
+  return made;
 }
 
 const depsChanged = (previous: Deps, next: Deps) =>
@@ -161,29 +205,26 @@ const depsChanged = (previous: Deps, next: Deps) =>
 function schedule(fiber: Fiber) {
   if (!fiber.alive) return;
   fiber.dirty = true;
-  const root = fiber.rootOf();
-  root.request?.(fiber);
+  fiber.rootOf().request?.(fiber);
 }
 
-const basicReducer = (state: unknown, action: unknown) => (typeof action === "function" ? (action as (value: unknown) => unknown)(state) : action);
-
-export function useReducerSlot(reducer: (state: unknown, action: unknown) => unknown, initial: () => unknown): [unknown, (action: unknown) => void] {
-  const fiber = current as Fiber;
-  const slot = nextSlot<StateSlot>(() => {
-    const made: StateSlot = { kind: "state", state: initial(), queue: [], reducer, dispatch: () => undefined };
+export function useReducerSlot<S, A>(reducer: (state: S, action: A) => S, initial: () => S): [S, (action: A) => void] {
+  const fiber = hostFiber();
+  const slot = nextSlot(() => {
+    const made: StateSlot<S, A> = { kind: "state", state: initial(), queue: [], reducer, dispatch: () => undefined };
     made.dispatch = (action) => {
       if (!fiber.alive) return;
       if (current === fiber) {
-        made.queue.push({ action, hasEager: false, eager: undefined });
+        made.queue.push({ action, eager: null });
         fiber.renderPhaseUpdate = true;
         return;
       }
       if (made.queue.length === 0 && !fiber.dirty) {
         const eager = made.reducer(made.state, action);
         if (Object.is(eager, made.state)) return;
-        made.queue.push({ action, hasEager: true, eager });
+        made.queue.push({ action, eager: { value: eager } });
       } else {
-        made.queue.push({ action, hasEager: false, eager: undefined });
+        made.queue.push({ action, eager: null });
       }
       schedule(fiber);
     };
@@ -192,18 +233,22 @@ export function useReducerSlot(reducer: (state: unknown, action: unknown) => unk
   slot.reducer = reducer;
   if (slot.queue.length > 0) {
     let state = slot.state;
-    for (const update of slot.queue) state = update.hasEager ? update.eager : reducer(state, update.action);
+    for (const update of slot.queue) state = update.eager ? update.eager.value : reducer(state, update.action);
     slot.queue = [];
     slot.state = state;
   }
   return [slot.state, slot.dispatch];
 }
 
-export function useStateSlot(initial: unknown): [unknown, (action: unknown) => void] {
-  return useReducerSlot(basicReducer, () => (typeof initial === "function" ? (initial as () => unknown)() : initial));
+export type SetStateAction<S> = S | ((previous: S) => S);
+
+const applyAction = <S>(state: S, action: SetStateAction<S>): S => (action instanceof Function ? action(state) : action);
+
+export function useStateSlot<S>(initial: S | (() => S)): [S, (action: SetStateAction<S>) => void] {
+  return useReducerSlot<S, SetStateAction<S>>(applyAction, () => (initial instanceof Function ? initial() : initial));
 }
 
-export function useEffectSlot(phase: EffectSlot["phase"], create: () => unknown, deps: Deps) {
+export function useEffectSlot(phase: EffectSlot["phase"], create: () => EffectResult, deps: Deps) {
   const slot = nextSlot<EffectSlot>(() => ({ kind: "effect", phase, create, destroy: undefined, deps: undefined, pending: true }));
   if (slot.pending || depsChanged(slot.deps, deps)) {
     slot.create = create;
@@ -213,16 +258,16 @@ export function useEffectSlot(phase: EffectSlot["phase"], create: () => unknown,
 }
 
 export function useMemoSlot<T>(factory: () => T, deps: Deps): T {
-  const slot = nextSlot<MemoSlot>(() => ({ kind: "memo", deps: undefined, value: undefined }));
-  if (slot.deps === undefined || depsChanged(slot.deps, deps)) {
-    slot.value = factory();
+  const slot = nextSlot<MemoSlot<T>>(() => ({ kind: "memo", deps: undefined, value: null }));
+  if (!slot.value || depsChanged(slot.deps, deps)) {
+    slot.value = { held: factory() };
     slot.deps = deps ?? null;
   }
-  return slot.value as T;
+  return slot.value.held;
 }
 
-export function useRefSlot<T>(initial: T): { current: T } {
-  return nextSlot<RefSlot>(() => ({ kind: "ref", ref: { current: initial } })).ref as { current: T };
+export function useRefSlot<T>(initial: T): RefObject<T> {
+  return nextSlot<RefSlot<T>>(() => ({ kind: "ref", ref: { current: initial } })).ref;
 }
 
 export function useIdSlot(): string {
@@ -230,8 +275,8 @@ export function useIdSlot(): string {
 }
 
 export function useDeferredSlot<T>(value: T, initial?: T): T {
-  const fiber = current as Fiber;
-  const slot = nextSlot<DeferredSlot>(() => ({ kind: "deferred", value: initial === undefined ? value : initial, advance: initial !== undefined }));
+  const fiber = hostFiber();
+  const slot = nextSlot<DeferredSlot<T>>(() => ({ kind: "deferred", value: initial === undefined ? value : initial, advance: initial !== undefined }));
   if (slot.advance) {
     slot.advance = false;
     slot.value = value;
@@ -241,47 +286,47 @@ export function useDeferredSlot<T>(value: T, initial?: T): T {
     slot.advance = true;
     fiber.deferAfterCommit = true;
   }
-  return slot.value as T;
+  return slot.value;
 }
 
 export function useEventSlot<A extends unknown[], R>(handler: (...args: A) => R): (...args: A) => R {
-  const slot = nextSlot<EventSlot>(() => {
-    const made: EventSlot = { kind: "event", latest: handler as (...args: unknown[]) => unknown, call: (...args) => made.latest(...args) };
+  const slot = nextSlot<EventSlot<A, R>>(() => {
+    const made: EventSlot<A, R> = { kind: "event", latest: handler, call: (...args) => made.latest(...args) };
     return made;
   });
-  slot.latest = handler as (...args: unknown[]) => unknown;
-  return slot.call as (...args: A) => R;
+  slot.latest = handler;
+  return slot.call;
 }
 
 export function useExternalSlot<T>(subscribe: (notify: () => void) => () => void, getSnapshot: () => T): T {
-  const slot = nextSlot<ExternalSlot>(() => ({ kind: "external", value: undefined, getSnapshot, subscribe, unsubscribe: undefined, subscribed: undefined }));
+  const slot = nextSlot<ExternalSlot<T>>(() => ({ kind: "external", value: getSnapshot(), getSnapshot, subscribe, unsubscribe: undefined, subscribed: undefined }));
   slot.getSnapshot = getSnapshot;
   slot.subscribe = subscribe;
   slot.value = getSnapshot();
-  return slot.value as T;
+  return slot.value;
 }
 
 export function readContext<T>(context: Context<T>): T {
-  let fiber = current?.parent ?? null;
-  while (fiber) {
-    if (fiber.kind === "provider" && fiber.type === context) return fiber.props.value as T;
-    fiber = fiber.parent;
+  for (let fiber = current?.parent ?? null; fiber; fiber = fiber.parent) {
+    if (fiber.kind === "provider" && fiber.type === context) {
+      // SAFETY: a provider fiber's type is the context it provides, and its props are that context's provider props, whose value is a T.
+      return (fiber.props as { value: T }).value;
+    }
   }
-  const root = current?.rootOf();
-  const provided = root?.contexts?.get(context);
-  return provided ? (provided() as T) : context.defaultValue;
+  const provided = context.provided.at(-1);
+  return provided ? provided() : context.defaultValue;
 }
 
-export function renderComponent(fiber: Fiber): unknown {
+export function renderComponent(fiber: Fiber, component: FunctionComponent, props: Props): Node {
   const previous = current;
   let rounds = 0;
-  let output: unknown;
+  let output: Node;
   try {
     do {
       fiber.renderPhaseUpdate = false;
       fiber.index = 0;
       current = fiber;
-      output = (fiber.type as Component)(fiber.props, fiber.ref);
+      output = component(props, fiber.ref);
       if (++rounds > 25) throw new Error("Too many re-renders. React limits the number of renders to prevent an infinite loop.");
     } while (fiber.renderPhaseUpdate);
   } finally {
@@ -291,99 +336,108 @@ export function renderComponent(fiber: Fiber): unknown {
   return output;
 }
 
-function isElement(value: unknown): value is Element {
-  return typeof value === "object" && value !== null && (value as Element).$$typeof === ELEMENT;
+export function isElement(value: Node): value is Element {
+  return value instanceof Object && "$$typeof" in value && value.$$typeof === ELEMENT;
 }
 
 type Child = Element | string;
 
-function flatten(output: unknown, into: Child[] = []): Child[] {
-  if (output === null || output === undefined || typeof output === "boolean") return into;
-  if (Array.isArray(output)) {
-    for (const item of output) flatten(item, into);
-    return into;
-  }
-  if (typeof output === "string" || typeof output === "number" || typeof output === "bigint") {
-    into.push(String(output));
-    return into;
-  }
+function flatten(output: Node, into: Child[] = []): Child[] {
+  if (output === null || output === undefined || output === true || output === false) return into;
   if (isElement(output)) {
     into.push(output);
     return into;
   }
-  if (typeof output === "object" && Symbol.iterator in output) {
-    for (const item of output as Iterable<unknown>) flatten(item, into);
+  if (output instanceof Object) {
+    if (!(Symbol.iterator in output)) throw new Error(`Objects are not valid as a React child (found: ${Object.prototype.toString.call(output)}).`);
+    for (const item of output) flatten(item, into);
     return into;
   }
-  throw new Error(`Objects are not valid as a React child (found: ${Object.prototype.toString.call(output)}).`);
+  into.push(String(output));
+  return into;
 }
 
-function kindOf(type: unknown): FiberKind {
-  if (typeof type === "string") return "host";
-  if (typeof type === "function" && (type as ClassType).prototype?.isReactComponent) return "class";
+function isExotic(type: ElementType): type is ExoticType {
+  return type instanceof Object && "$$typeof" in type;
+}
+
+function isClass(type: FunctionComponent | ClassType): type is ClassType {
+  const prototype: Props | undefined = type.prototype;
+  return prototype !== undefined && "isReactComponent" in prototype;
+}
+
+function kindOf(type: ElementType): FiberKind {
   if (type === FRAGMENT) return "fragment";
   if (type === ACTIVITY) return "activity";
   if (type === PROFILER) return "profiler";
-  if (typeof type === "object" && type !== null) {
-    const tag = (type as { $$typeof?: symbol }).$$typeof;
-    if (tag === CONTEXT) return "provider";
-    if (tag === CONSUMER) return "consumer";
-    if (tag === PORTAL) return "portal";
+  if (type instanceof Function) return isClass(type) ? "class" : "component";
+  if (isExotic(type)) {
+    if (type.$$typeof === CONTEXT) return "provider";
+    if (type.$$typeof === CONSUMER) return "consumer";
+    if (type.$$typeof === PORTAL) return "portal";
+    return "component";
   }
-  return "component";
+  return "host";
 }
 
-function resolveType(type: unknown): { type: unknown; forward: boolean } {
-  if (typeof type === "object" && type !== null) {
-    const tag = (type as { $$typeof?: symbol }).$$typeof;
-    if (tag === MEMO) return resolveType((type as { type: unknown }).type);
-    if (tag === FORWARD_REF) return { type: (type as { render: unknown }).render, forward: true };
-    if (tag === LAZY) {
-      const lazy = type as { status: "pending" | "done" | "failed"; value: unknown };
-      if (lazy.status === "done") return resolveType(lazy.value);
+type ResolvedComponent = { component: FunctionComponent; forward: boolean };
+
+function resolveComponent(type: ElementType): ResolvedComponent {
+  if (type instanceof Function && !isClass(type)) return { component: type, forward: false };
+  if (isExotic(type)) {
+    if (type.$$typeof === MEMO) return resolveComponent(type.type);
+    if (type.$$typeof === FORWARD_REF) return { component: type.render, forward: true };
+    if (type.$$typeof === LAZY) {
+      if (type.status === "done" && type.value !== null) return resolveComponent(type.value);
       throw new Error("React.lazy needs Suspense, which the NSH hooks layer does not do: import the component directly");
     }
   }
-  return { type, forward: false };
+  throw new Error("This element type is not a function component");
+}
+
+function resolveClass(type: ElementType): ClassType {
+  if (type instanceof Function && isClass(type)) return type;
+  if (isExotic(type) && type.$$typeof === MEMO) return resolveClass(type.type);
+  throw new Error("This element type is not a class component");
 }
 
 export type Pass = { rendered: Fiber[]; removed: Fiber[]; toggled: Fiber[] };
 
 function sameSlot(fiber: Fiber, child: Child): boolean {
-  if (typeof child === "string") return fiber.kind === "text";
+  if (!isElement(child)) return fiber.kind === "text";
   return fiber.kind !== "text" && fiber.type === child.type && fiber.key === child.key;
 }
 
 function makeFiber(child: Child, parent: Fiber): Fiber {
-  if (typeof child === "string") {
-    const fiber = new Fiber("text", null, null, { children: child }, parent, parent.host);
+  if (!isElement(child)) {
+    const fiber = new Fiber("text", null, null, {}, parent, parent.host);
+    fiber.text = child;
     if (parent.host) fiber.node = parent.host.createText(child);
     return fiber;
   }
   const kind = kindOf(child.type);
   const fiber = new Fiber(kind, child.type, child.key, child.props, parent, parent.host);
   fiber.ref = child.ref;
-  if (kind === "host" && parent.host) fiber.node = parent.host.createNode(child.type as string, fiber);
+  if (kind === "host" && parent.host) fiber.node = parent.host.createNode(String(child.type), fiber);
   return fiber;
 }
 
-export function reconcile(parent: Fiber, output: unknown, pass: Pass) {
-  const unwrapped = isElement(output) && output.type === FRAGMENT && output.key === null ? output.props.children : output;
+export function reconcile(parent: Fiber, output: Node, pass: Pass) {
+  const unwrapped = isElement(output) && output.type === FRAGMENT && output.key === null ? childrenOf(output.props) : output;
   const items = flatten(unwrapped);
-  const previous = parent.children;
   const keyed = new Map<string, Fiber>();
-  for (const [at, fiber] of previous.entries()) keyed.set(fiber.key !== null ? `k:${fiber.key}` : `i:${at}`, fiber);
+  for (const [at, fiber] of parent.children.entries()) keyed.set(fiber.key !== null ? `k:${fiber.key}` : `i:${at}`, fiber);
   const next: Fiber[] = [];
   for (const [at, item] of items.entries()) {
-    const key = typeof item !== "string" && item.key !== null ? `k:${item.key}` : `i:${at}`;
+    const key = isElement(item) && item.key !== null ? `k:${item.key}` : `i:${at}`;
     const existing = keyed.get(key);
     let fiber: Fiber;
     if (existing && sameSlot(existing, item)) {
       keyed.delete(key);
       fiber = existing;
-      if (typeof item === "string") {
-        if (fiber.props.children !== item && fiber.host) fiber.host.setText(fiber.node, item);
-        fiber.props = { children: item };
+      if (!isElement(item)) {
+        if (fiber.text !== item && fiber.host && fiber.node) fiber.host.setText(fiber.node, item);
+        fiber.text = item;
       } else {
         fiber.props = item.props;
         fiber.ref = item.ref;
@@ -398,109 +452,77 @@ export function reconcile(parent: Fiber, output: unknown, pass: Pass) {
   for (const fiber of next) render(fiber, pass);
 }
 
+function renderConsumer<T>(consumer: ConsumerType<T>, props: Props): Node {
+  // SAFETY: only Consumer elements make consumer fibers, and their child is the render function ConsumerProps names for the consumer's context.
+  return (props as ConsumerProps<T>).children(readContext(consumer.context));
+}
+
+function profilerProps(fiber: Fiber): ProfilerProps {
+  // SAFETY: only Profiler elements make profiler fibers, and their props are ProfilerProps.
+  return fiber.props as ProfilerProps;
+}
+
 export function render(fiber: Fiber, pass: Pass) {
+  const type = fiber.type;
   switch (fiber.kind) {
     case "text":
+    case "root":
       return;
     case "component": {
-      const { type, forward } = resolveType(fiber.type);
-      const previousType = fiber.type;
-      fiber.type = type;
-      const props = fiber.props;
-      if (!forward && fiber.ref !== null && fiber.ref !== undefined) fiber.props = { ...props, ref: fiber.ref };
-      const output = renderComponent(fiber);
-      fiber.type = previousType;
-      fiber.props = props;
-      reconcile(fiber, output, pass);
+      if (type === null) return;
+      const { component, forward } = resolveComponent(type);
+      const props = !forward && fiber.ref ? { ...fiber.props, ref: fiber.ref } : fiber.props;
+      reconcile(fiber, renderComponent(fiber, component, props), pass);
       pass.rendered.push(fiber);
       return;
     }
     case "host": {
-      if (fiber.host) fiber.host.setProps(fiber.node, fiber.type as string, fiber.props, fiber.committedProps);
+      if (fiber.host && fiber.node) fiber.host.setProps(fiber.node, String(type), fiber.props, fiber.committedProps);
       fiber.committedProps = fiber.props;
-      reconcile(fiber, fiber.props.children, pass);
+      reconcile(fiber, childrenOf(fiber.props), pass);
       pass.rendered.push(fiber);
       return;
     }
-    case "class": {
+    case "class":
       renderClass(fiber, pass);
       return;
-    }
     case "activity": {
-      const hidden = fiber.props.mode === "hidden";
+      // SAFETY: only Activity elements make activity fibers, and their props are ActivityProps.
+      const hidden = (fiber.props as ActivityProps).mode === "hidden";
       const changed = hidden !== fiber.hidden;
       fiber.hidden = hidden;
-      reconcile(fiber, fiber.props.children, pass);
+      reconcile(fiber, childrenOf(fiber.props), pass);
       if (changed) pass.toggled.push(fiber);
       pass.rendered.push(fiber);
       return;
     }
-    case "portal": {
-      reconcile(fiber, fiber.props.children, pass);
-      return;
-    }
     case "consumer": {
-      const context = (fiber.type as { _context: Context<unknown> })._context;
+      if (type === null || !isExotic(type) || type.$$typeof !== CONSUMER) return;
       const previous = current;
       current = fiber;
-      const value = readContext(context);
+      const output = renderConsumer(type, fiber.props);
       current = previous;
-      reconcile(fiber, (fiber.props.children as (value: unknown) => unknown)(value), pass);
+      reconcile(fiber, output, pass);
       return;
     }
     default:
-      reconcile(fiber, fiber.props.children, pass);
+      reconcile(fiber, childrenOf(fiber.props), pass);
       return;
   }
 }
 
-function classUpdater(fiber: Fiber) {
-  return {
-    enqueue(partial: unknown, callback?: () => void) {
-      if (!fiber.alive) return;
-      fiber.classQueue.push({ partial, callback });
-      schedule(fiber);
-    },
-    force() {
-      fiber.forceUpdate = true;
-      schedule(fiber);
-    },
-  };
-}
-
-function applyClassQueue(fiber: Fiber, instance: ClassInstance): Array<() => void> {
-  const callbacks: Array<() => void> = [];
-  let state = instance.state;
-  for (const { partial, callback } of fiber.classQueue.splice(0)) {
-    const next = typeof partial === "function" ? (partial as (state: unknown, props: Props) => unknown)(state, fiber.props) : partial;
-    if (next !== null && next !== undefined) state = { ...(state as object), ...(next as object) };
-    if (callback) callbacks.push(callback);
-  }
-  instance.state = state;
-  return callbacks;
-}
-
 function renderClass(fiber: Fiber, pass: Pass) {
-  const type = fiber.type as ClassType;
+  if (fiber.type === null) return;
   let instance = fiber.instance;
+  const mounting = !instance;
   if (!instance) {
-    instance = new type(fiber.props);
-    instance.props = fiber.props;
-    instance.updater = classUpdater(fiber);
+    instance = new (resolveClass(fiber.type))(fiber.props);
+    instance.updater = { schedule: () => schedule(fiber) };
     fiber.instance = instance;
-    fiber.previous = null;
-  } else {
-    fiber.previous = { props: instance.props, state: instance.state };
   }
-  const callbacks = applyClassQueue(fiber, instance);
-  const derived = type.getDerivedStateFromProps?.(fiber.props, instance.state);
-  if (derived !== null && derived !== undefined) instance.state = { ...(instance.state as object), ...(derived as object) };
-  instance.props = fiber.props;
   fiber.dirty = false;
-  fiber.forceUpdate = false;
-  fiber.classCallbacks = callbacks;
-  const output = instance.render();
-  if (!type.getDerivedStateFromError) {
+  const output = instance.renderWith(fiber.props, mounting);
+  if (!instance.canRecover()) {
     reconcile(fiber, output, pass);
     pass.rendered.push(fiber);
     return;
@@ -509,14 +531,13 @@ function renderClass(fiber: Fiber, pass: Pass) {
   const removed = pass.removed.length;
   try {
     reconcile(fiber, output, pass);
-  } catch (error) {
+  } catch (cause) {
     pass.rendered.length = mark;
     pass.removed.length = removed;
     for (const child of fiber.children) unmount(child, pass);
     fiber.children = [];
-    instance.state = { ...(instance.state as object), ...(type.getDerivedStateFromError(error) as object) };
-    fiber.caught.push(error);
-    reconcile(fiber, instance.render(), pass);
+    instance.recover(cause);
+    reconcile(fiber, instance.renderWith(fiber.props, false), pass);
   }
   pass.rendered.push(fiber);
 }
@@ -528,19 +549,21 @@ export function unmount(fiber: Fiber, pass: Pass) {
   pass.removed.push(fiber);
 }
 
-export function hostNodes(fiber: Fiber, into: unknown[] = []): unknown[] {
+export function hostNodes(fiber: Fiber, into: HostNode[] = []): HostNode[] {
   for (const child of fiber.children) {
-    if (child.kind === "host" || child.kind === "text") into.push(child.node);
-    else if (child.kind !== "portal") hostNodes(child, into);
+    if (child.kind === "host" || child.kind === "text") {
+      if (child.node) into.push(child.node);
+    } else if (child.kind !== "portal") hostNodes(child, into);
   }
   return into;
 }
 
-function placeAll(fiber: Fiber, container: unknown) {
+function placeAll(fiber: Fiber, container: HostNode | null) {
   const host = fiber.host;
   if (!host) return;
-  const target = fiber.kind === "host" ? fiber.node : fiber.kind === "portal" ? fiber.props.containerInfo : container;
-  if (fiber.kind === "host" || fiber.kind === "root" || fiber.kind === "portal") host.place(target, hostNodes(fiber));
+  // SAFETY: only portal elements make portal fibers, and their props are PortalProps.
+  const target = fiber.kind === "host" ? fiber.node : fiber.kind === "portal" ? (fiber.props as PortalProps).containerInfo : container;
+  if (target && (fiber.kind === "host" || fiber.kind === "root" || fiber.kind === "portal")) host.place(target, hostNodes(fiber));
   for (const child of fiber.children) if (child.kind !== "text") placeAll(child, target);
 }
 
@@ -549,12 +572,11 @@ const pendingPassive: Array<() => void> = [];
 function detachRef(fiber: Fiber) {
   const ref = fiber.attachedRef;
   fiber.attachedRef = null;
-  if (fiber.refCleanup) {
-    const cleanup = fiber.refCleanup;
-    fiber.refCleanup = null;
-    cleanup();
-  } else if (typeof ref === "function") ref(null);
-  else if (ref && typeof ref === "object") (ref as { current: unknown }).current = null;
+  const cleanup = fiber.refCleanup;
+  fiber.refCleanup = null;
+  if (cleanup) cleanup();
+  else if (ref instanceof Function) ref(null);
+  else if (ref) ref.current = null;
 }
 
 function attachRef(fiber: Fiber) {
@@ -563,10 +585,10 @@ function attachRef(fiber: Fiber) {
   const ref = fiber.ref;
   if (!ref) return;
   fiber.attachedRef = ref;
-  if (typeof ref === "function") {
+  if (ref instanceof Function) {
     const cleanup = ref(fiber.node);
-    fiber.refCleanup = typeof cleanup === "function" ? (cleanup as () => void) : null;
-  } else if (typeof ref === "object") (ref as { current: unknown }).current = fiber.node;
+    fiber.refCleanup = cleanup instanceof Function ? cleanup : null;
+  } else ref.current = fiber.node;
 }
 
 function insideHidden(fiber: Fiber): boolean {
@@ -582,47 +604,34 @@ function subtree(fiber: Fiber, into: Fiber[] = []): Fiber[] {
   return into;
 }
 
-function setDisplay(fiber: Fiber, hidden: boolean) {
-  for (const node of hostNodes(fiber)) {
-    const style = (node as { style?: { setProperty?(name: string, value: string, priority?: string): void; removeProperty?(name: string): void } }).style;
-    if (!style) continue;
-    if (hidden) style.setProperty?.("display", "none", "important");
-    else style.removeProperty?.("display");
-  }
-}
+const effectsOf = (fiber: Fiber, phase: EffectSlot["phase"]) =>
+  fiber.slots.filter(isEffect).filter((slot) => slot.phase === phase);
 
-export function commit(root: Fiber, container: unknown, pass: Pass) {
-  for (const fiber of pass.rendered) {
-    if (fiber.kind === "class" && fiber.mounted && fiber.previous && fiber.instance?.getSnapshotBeforeUpdate) {
-      fiber.snapshot = fiber.instance.getSnapshotBeforeUpdate(fiber.previous.props, fiber.previous.state);
-    }
-  }
+export function commit(root: Fiber, container: HostNode | null, pass: Pass) {
+  for (const fiber of pass.rendered) if (fiber.kind === "class" && fiber.mounted) fiber.instance?.snapshotBeforeUpdate();
   pass.rendered = pass.rendered.filter((fiber) => !insideHidden(fiber) || fiber.kind === "host");
   const hiddenPassive: EffectSlot[] = [];
   for (const activity of pass.toggled) {
     const inner = subtree(activity);
     for (const fiber of inner) {
-      for (const slot of fiber.slots) {
-        if (slot.kind !== "effect") continue;
+      for (const slot of fiber.slots.filter(isEffect)) {
         slot.pending = true;
         if (!activity.hidden) continue;
         if (slot.phase === "passive") hiddenPassive.push(slot);
         else runDestroy(slot);
       }
     }
-    setDisplay(activity, activity.hidden);
+    if (root.host) for (const node of hostNodes(activity)) root.host.hide(node, activity.hidden);
     if (!activity.hidden) for (const fiber of inner) if (!pass.rendered.includes(fiber)) pass.rendered.push(fiber);
   }
   if (root.host) {
     for (const fiber of pass.removed) if ((fiber.kind === "host" || fiber.kind === "text") && fiber.node) root.host.remove(fiber.node);
     placeAll(root, container);
   }
-  const effectsOf = (fiber: Fiber, phase: EffectSlot["phase"]) =>
-    fiber.slots.filter((slot): slot is EffectSlot => slot.kind === "effect" && slot.phase === phase);
   for (const fiber of pass.removed) {
     if (fiber.kind === "host" && fiber.attachedRef) detachRef(fiber);
     for (const slot of [...effectsOf(fiber, "insertion"), ...effectsOf(fiber, "layout")]) runDestroy(slot);
-    for (const slot of fiber.slots) if (slot.kind === "external") slot.unsubscribe?.();
+    for (const slot of fiber.slots.filter(isExternal)) slot.unsubscribe?.();
   }
   const removedPassive = [...pass.removed.flatMap((fiber) => effectsOf(fiber, "passive")), ...hiddenPassive];
   for (const phase of ["insertion", "layout"] as const) {
@@ -633,14 +642,10 @@ export function commit(root: Fiber, container: unknown, pass: Pass) {
     }
   }
   for (const fiber of pass.rendered) {
-    if (fiber.kind !== "class" || !fiber.instance) continue;
     const instance = fiber.instance;
-    if (!fiber.mounted) {
-      fiber.mounted = true;
-      instance.componentDidMount?.();
-    } else if (fiber.previous) instance.componentDidUpdate?.(fiber.previous.props, fiber.previous.state, fiber.snapshot);
-    for (const error of fiber.caught.splice(0)) instance.componentDidCatch?.(error, { componentStack: "" });
-    for (const callback of fiber.classCallbacks.splice(0)) callback();
+    if (fiber.kind !== "class" || !instance) continue;
+    instance.afterCommit(!fiber.mounted);
+    fiber.mounted = true;
   }
   for (const fiber of pass.removed) if (fiber.kind === "class") fiber.instance?.componentWillUnmount?.();
   for (const fiber of pass.rendered) syncExternal(fiber);
@@ -649,7 +654,8 @@ export function commit(root: Fiber, container: unknown, pass: Pass) {
   for (const profiler of profiled) {
     const phase = profiler.mounted ? "update" : "mount";
     profiler.mounted = true;
-    (profiler.props.onRender as ((id: unknown, phase: string, actual: number, base: number, start: number, commit: number) => void) | undefined)?.(profiler.props.id, phase, 0, 0, 0, 0);
+    const props = profilerProps(profiler);
+    props.onRender?.(props.id, phase, 0, 0, 0, 0);
   }
   for (const fiber of pass.rendered) {
     if (!fiber.deferAfterCommit) continue;
@@ -668,8 +674,7 @@ export function commit(root: Fiber, container: unknown, pass: Pass) {
 }
 
 function syncExternal(fiber: Fiber) {
-  for (const slot of fiber.slots) {
-    if (slot.kind !== "external") continue;
+  for (const slot of fiber.slots.filter(isExternal)) {
     if (slot.subscribed !== slot.subscribe) {
       slot.unsubscribe?.();
       slot.subscribed = slot.subscribe;
@@ -690,7 +695,7 @@ function runDestroy(slot: EffectSlot) {
 function runCreate(slot: EffectSlot) {
   slot.pending = false;
   const made = slot.create();
-  slot.destroy = typeof made === "function" ? (made as () => void) : undefined;
+  slot.destroy = made instanceof Function ? made : undefined;
 }
 
 let passiveScheduled = false;

@@ -1,16 +1,14 @@
-import { ELEMENT, FRAGMENT, type Element, type Props } from "./fiber";
+import { ELEMENT, FRAGMENT, type Element, type ElementType } from "./fiber";
+import type { ElementConfig } from "./react";
 
 export const Fragment = FRAGMENT;
 
-export function jsx(type: unknown, config: Record<string, unknown>, maybeKey?: unknown): Element {
-  const props: Props = {};
-  let ref: unknown = null;
-  for (const [name, value] of Object.entries(config)) {
-    if (name === "ref") ref = value;
-    else if (name !== "key") props[name] = value;
-  }
-  const key = maybeKey !== undefined ? String(maybeKey) : "key" in config && config.key !== undefined ? String(config.key) : null;
-  return { $$typeof: ELEMENT, type, key, ref, props };
+export function jsx(type: ElementType, config: ElementConfig, maybeKey?: ElementConfig["key"]): Element {
+  const own: ElementConfig = Object.fromEntries(Object.entries(config));
+  const { key: _key, ref, ...props } = own;
+  const rawKey = maybeKey === undefined && "key" in config ? config.key : maybeKey;
+  const key = rawKey === undefined ? null : String(rawKey);
+  return { $$typeof: ELEMENT, type, key, ref: Object.hasOwn(own, "ref") ? ref : null, props };
 }
 
 export const jsxs = jsx;

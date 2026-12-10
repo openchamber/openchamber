@@ -1,14 +1,16 @@
-import { actScope, commit, enterAct, Fiber, flushPassive, inAct, leaveAct, reconcile, render, unmount, type HostAdapter, type Pass } from "./fiber";
+import { actScope, commit, enterAct, Fiber, flushPassive, inAct, leaveAct, reconcile, render, unmount, type HostAdapter, type HostNode, type Node, type Pass } from "./fiber";
 
-type Root = { fiber: Fiber; container: unknown; element: unknown; mounted: boolean };
+type Root = { fiber: Fiber; container: HostNode | null; element: Node; mounted: boolean };
 
 const roots = new Set<Root>();
-let worked = 0;
-const realImmediate: ((run: () => void) => unknown) | undefined = (globalThis as { setImmediate?: (run: () => void) => unknown }).setImmediate;
-const realTimeout = globalThis.setTimeout;
-const macrotask = () => new Promise<void>((resolve) => (realImmediate ? realImmediate(resolve) : realTimeout(resolve, 0)));
 const dirty = new Set<Root>();
 let flushScheduled = false;
+let worked = 0;
+
+const realTimeout = globalThis.setTimeout;
+const macrotask = () => new Promise<void>((resolve) => realTimeout(resolve, 0));
+
+const emptyPass = (): Pass => ({ rendered: [], removed: [], toggled: [] });
 
 function requestFlush() {
   if (flushScheduled || inAct()) return;
@@ -29,20 +31,15 @@ function topDirty(fiber: Fiber, into: Fiber[]) {
 }
 
 function renderRoot(root: Root) {
-  const pass: Pass = { rendered: [], removed: [], toggled: [] };
-  if (!root.mounted) {
+  const pass = emptyPass();
+  if (!root.mounted || root.fiber.dirty) {
     root.mounted = true;
     root.fiber.dirty = false;
     reconcile(root.fiber, root.element, pass);
   } else {
     const fibers: Fiber[] = [];
-    if (root.fiber.dirty) {
-      root.fiber.dirty = false;
-      reconcile(root.fiber, root.element, pass);
-    } else {
-      topDirty(root.fiber, fibers);
-      for (const fiber of fibers) render(fiber, pass);
-    }
+    topDirty(root.fiber, fibers);
+    for (const fiber of fibers) render(fiber, pass);
   }
   commit(root.fiber, root.container, pass);
 }
@@ -61,7 +58,7 @@ export function flushWork(): boolean {
   throw new Error("Maximum update depth exceeded.");
 }
 
-export function createHookRoot(container: unknown, host: HostAdapter | null) {
+export function createHookRoot(container: HostNode | null, host: HostAdapter | null) {
   const fiber = new Fiber("root", null, null, {}, null, host);
   const root: Root = { fiber, container, element: null, mounted: false };
   fiber.node = container;
@@ -71,14 +68,14 @@ export function createHookRoot(container: unknown, host: HostAdapter | null) {
   };
   roots.add(root);
   return {
-    render(element: unknown) {
+    render(element: Node) {
       root.element = element;
       fiber.dirty = true;
       dirty.add(root);
       requestFlush();
     },
     unmount() {
-      const pass: Pass = { rendered: [], removed: [], toggled: [] };
+      const pass = emptyPass();
       for (const child of fiber.children) unmount(child, pass);
       fiber.children = [];
       commit(fiber, container, pass);
@@ -88,11 +85,6 @@ export function createHookRoot(container: unknown, host: HostAdapter | null) {
     },
   };
 }
-
-type Thenable<T> = PromiseLike<T>;
-
-const isThenable = (value: unknown): value is Thenable<unknown> =>
-  typeof value === "object" && value !== null && typeof (value as { then?: unknown }).then === "function";
 
 async function settle() {
   flushWork();
@@ -104,37 +96,32 @@ async function settle() {
   }
 }
 
-export function act<T>(callback: () => T | Promise<T>): Thenable<T> {
+export function act<T>(callback: () => T | PromiseLike<T>): PromiseLike<T> {
   enterAct();
-  let result: T | Promise<T>;
+  let result: T | PromiseLike<T>;
   try {
     result = callback();
-  } catch (error) {
+  } catch (cause) {
     leaveAct();
     if (!inAct()) flushWork();
-    throw error;
+    throw cause;
   }
-  if (isThenable(result)) {
+  if (result instanceof Promise || (result instanceof Object && "then" in result && result.then instanceof Function)) {
     return Promise.resolve(result).then(
       async (value) => {
         leaveAct();
         if (!inAct()) await settle();
         return value;
       },
-      (error) => {
+      (cause) => {
         leaveAct();
-        throw error;
+        throw cause;
       },
     );
   }
   leaveAct();
   if (!inAct()) flushWork();
-  const value = result;
-  return {
-    then(onFulfilled, onRejected) {
-      return Promise.resolve(value).then(onFulfilled, onRejected);
-    },
-  };
+  return Promise.resolve(result);
 }
 
 export function flushSync<T>(run: () => T): T {
