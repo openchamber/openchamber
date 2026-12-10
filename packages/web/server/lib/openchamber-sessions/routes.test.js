@@ -142,7 +142,6 @@ vi.mock('../git/index.js', () => ({
   resolvePrimaryWorktreeRoot: (...args) => globalThis.__openchamberResolvePrimaryWorktreeRootMock(...args),
   // Only moving a session into a worktree reaches these; the route tests
   // inject their own through the service dependencies.
-  removeWorktree: vi.fn(),
   getBranches: vi.fn(),
   isExistingBranchAvailableLocally: vi.fn(async () => true),
   stashPush: vi.fn(),

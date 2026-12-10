@@ -1,9 +1,9 @@
 import path from 'node:path';
 import { asNonEmptyString } from '../shared/guards.js';
-import { OpenChamberControlError, asControlError } from '../openchamber-control/error.js';
+import { OpenChamberControlError, asControlError, controlErrorFields } from '../openchamber-control/error.js';
 import type { ControlErrorStash } from '../openchamber-control/error.js';
 import type { createWorktreeBootstrapStore } from '../git/worktree-bootstrap-storage.js';
-import type { removeWorktree as removeWorktreeDefault, stashPush as stashPushDefault, stashApply as stashApplyDefault, stashDrop as stashDropDefault } from '../git/service.js';
+import type { stashPush as stashPushDefault, stashApply as stashApplyDefault, stashDrop as stashDropDefault } from '../git/service.js';
 import type { createFeatureRoutesRuntime } from '../server-frame/feature-routes-runtime.js';
 import type { WorktreeSetup } from '../projects/contracts.js';
 import type { StartDirectoryResult } from './worktree-start-directory.js';
@@ -43,8 +43,7 @@ interface WorktreeMoverDependencies {
   createWorktree: (directory: string, input: WorktreeCreateInput, options: {
     bootstrapStore: BootstrapStore;
     hydrateCheckout: (input: { directory: string; parentRemoteName: string }) => ReturnType<HydrateCheckout>;
-  }) => Promise<SessionMoveWorktree & { branchCreated?: boolean }>;
-  removeWorktree: (directory: string, input: { directory: string; deleteLocalBranch: boolean; createdBranch?: string; cancelSetup: boolean }, options: { bootstrapStore: BootstrapStore }) => ReturnType<typeof removeWorktreeDefault>;
+  }) => Promise<SessionMoveWorktree>;
   waitForWorktreeReady: (directory: string) => Promise<{ setupStillRunning: boolean }>;
   resolveStartDirectory: (input: { sourceDirectory: string; worktreeRoot: string }) => Promise<StartDirectoryResult>;
   hydrateCheckout: HydrateCheckout;
@@ -68,6 +67,7 @@ export interface MoveWorktreeResult {
   worktree: SessionMoveWorktree & { existingBranch?: string; startRef?: string | null };
   changesMoved: boolean;
   carried: string[];
+  stashNotDropped?: string;
   startDirectoryFallback?: Exclude<StartDirectoryResult['fallback'], null>;
   untrustedSetupCommandsSkipped?: string[];
 }
@@ -78,7 +78,6 @@ const isCarryList = (value: unknown): value is string[] =>
 export const createSessionWorktreeMover = (dependencies: WorktreeMoverDependencies) => {
   const {
     createWorktree,
-    removeWorktree,
     waitForWorktreeReady,
     resolveStartDirectory,
     hydrateCheckout,
@@ -109,7 +108,7 @@ export const createSessionWorktreeMover = (dependencies: WorktreeMoverDependenci
     return 'HEAD';
   };
 
-  const waitingWorktrees = new Map<string, { worktree: SessionMoveWorktree; ownsBranch: boolean }>();
+  const waitingWorktrees = new Map<string, SessionMoveWorktree>();
 
   const findStash = async (directory: string, predicate: (entry: ControlErrorStash) => boolean) => (await listStashes(directory)).find(predicate) ?? null;
 
@@ -140,23 +139,13 @@ export const createSessionWorktreeMover = (dependencies: WorktreeMoverDependenci
   };
 
   const dropStash = async (directory: string, stash: ControlErrorStash) => {
-    const entry = await findStash(directory, (candidate) => candidate.hash === stash.hash);
-    if (entry) await stashDrop(directory, { ref: entry.ref });
+    try {
+      await stashDrop(directory, { ref: stash.hash });
+    } catch (error) {
+      if (controlErrorFields(error)?.code === 'STASH_NOT_LISTED') return;
+      throw error;
+    }
   };
-
-  const restoreChanges = async (source: string, stash: ControlErrorStash) => {
-    await stashApply(source, { ref: stash.hash });
-    await dropStash(source, stash);
-  };
-
-  const removeCreatedWorktree = (root: string, worktree: SessionMoveWorktree, ownsBranch: boolean) => removeWorktree(root, {
-    directory: worktree.path,
-    deleteLocalBranch: ownsBranch,
-    createdBranch: worktree.branch,
-    cancelSetup: true,
-  }, { bootstrapStore }).catch((error) => {
-    warn(`Failed to remove worktree ${worktree.path} after a failed session move:`, error);
-  });
 
   const move = async (input: MoveWorktreeInput): Promise<MoveWorktreeResult> => {
     const sessionId = asNonEmptyString(input?.sessionId);
@@ -197,22 +186,19 @@ export const createSessionWorktreeMover = (dependencies: WorktreeMoverDependenci
     if (setup.createCommand) worktreeInput.createCommand = setup.createCommand;
 
     let worktree: SessionMoveWorktree;
-    let ownsBranch: boolean;
     const waitingKey = JSON.stringify([sessionId, source, root, worktreeInput]);
     const waiting = waitingWorktrees.get(waitingKey);
     waitingWorktrees.delete(waitingKey);
-    const retained = waiting && await resolvePrimaryWorktreeRoot(waiting.worktree.path)
+    const retained = waiting && await resolvePrimaryWorktreeRoot(waiting.path)
       .then((found) => found?.root === root, () => false);
     if (retained) {
-      ({ worktree, ownsBranch } = waiting);
+      worktree = waiting;
     } else {
       try {
-        const created = await createWorktree(root, worktreeInput, {
+        worktree = await createWorktree(root, worktreeInput, {
           bootstrapStore,
           hydrateCheckout: ({ directory, parentRemoteName }) => hydrateCheckout({ directory, parentDirectory: root, parentRemoteName }),
         });
-        worktree = created;
-        ownsBranch = created.branchCreated === true;
       } catch (error) {
         throw asControlError(error, 'Failed to create the worktree');
       }
@@ -229,25 +215,33 @@ export const createSessionWorktreeMover = (dependencies: WorktreeMoverDependenci
         await moveSession(sessionId, start.directory);
       }
     } catch (error) {
-      const removal = retained ? Promise.resolve() : removeCreatedWorktree(root, worktree, ownsBranch);
       const failure = asControlError(error, 'Failed to move the session into the worktree');
+      const keptWorktree = `The worktree was kept at ${worktree.path} to preserve any files created there.`;
       const pending = stash ?? failure.stash ?? null;
+      let dropFailure: string | null = null;
       if (pending) {
         try {
-          await restoreChanges(source, pending);
+          await stashApply(source, { ref: pending.hash });
         } catch (restoreError) {
           throw new OpenChamberControlError(
-            `${failure.message}. The uncommitted changes are kept in git stash ${pending.hash} (${pending.message}); restoring them failed: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
+            `${failure.message}. ${keptWorktree} The uncommitted changes are kept in git stash ${pending.hash} (${pending.message}); restoring them failed: ${(restoreError instanceof Error ? restoreError.message : String(restoreError)).trim()}`,
             500,
           );
         }
+        dropFailure = await dropStash(source, pending).then(() => null, (error) => (error instanceof Error ? error.message : String(error)).trim());
       }
-      await removal;
+      if (pending && dropFailure) {
+        throw new OpenChamberControlError(
+          `${failure.message}. ${keptWorktree} The uncommitted changes are back in ${source}, but their stash ${pending.hash} (${pending.message}) could not be dropped: ${dropFailure}`,
+          failure.statusCode,
+        );
+      }
+      failure.message = `${failure.message}. ${keptWorktree}`;
       throw failure;
     }
 
     if (setupStillRunning) {
-      waitingWorktrees.set(waitingKey, { worktree, ownsBranch });
+      waitingWorktrees.set(waitingKey, worktree);
       throw new OpenChamberControlError(
         `The project's setup commands are still running in ${worktree.path}, so session ${sessionId} stayed in ${source} and no files were carried. Call session.moveToWorktree again with the same worktree to move in once they finish`,
         503,
@@ -255,9 +249,11 @@ export const createSessionWorktreeMover = (dependencies: WorktreeMoverDependenci
       );
     }
 
+    let stashNotDropped: string | undefined;
     if (stash) {
       await dropStash(root, stash).catch((error) => {
-        warn(`The moved changes are applied, but their stash ${stash.ref} could not be dropped:`, error);
+        warn(`The moved changes are applied, but their stash ${stash.hash} (${stash.message}) could not be dropped:`, error);
+        stashNotDropped = `The changes moved, but their stash ${stash.hash} (${stash.message}) could not be dropped: ${(error instanceof Error ? error.message : String(error)).trim()}`;
       });
     }
 
@@ -269,6 +265,7 @@ export const createSessionWorktreeMover = (dependencies: WorktreeMoverDependenci
       changesMoved: stash !== null,
       carried: paths,
     };
+    if (stashNotDropped) result.stashNotDropped = stashNotDropped;
     if (start.fallback) result.startDirectoryFallback = start.fallback;
     if (setup.untrustedSkipped.length > 0) result.untrustedSetupCommandsSkipped = setup.untrustedSkipped;
     return result;

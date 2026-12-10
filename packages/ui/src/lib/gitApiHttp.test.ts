@@ -874,12 +874,51 @@ describe('gitApiHttp post-mutation status invalidation (#2281)', () => {
     try {
       await expectStatusInvalidatedBy('/repo-2281-stash', () => stashGitChanges('/repo-2281-stash', { message: 'WIP' }));
       await expectStatusInvalidatedBy('/repo-2281-stash-apply', () => applyGitStash('/repo-2281-stash-apply', { ref: 'stash@{0}' }));
-      await expectStatusInvalidatedBy('/repo-2281-stash-pop', () => popGitStash('/repo-2281-stash-pop', { ref: 'stash@{0}' }));
-      await expectStatusInvalidatedBy('/repo-2281-stash-drop', () => dropGitStash('/repo-2281-stash-drop', { ref: 'stash@{0}' }));
+      await expectStatusInvalidatedBy('/repo-2281-stash-pop', () => popGitStash('/repo-2281-stash-pop', { ref: 'a'.repeat(40) }));
+      await expectStatusInvalidatedBy('/repo-2281-stash-drop', () => dropGitStash('/repo-2281-stash-drop', { ref: 'a'.repeat(40) }));
     } finally {
       restoreMocks();
     }
   });
+
+  for (const [action, mutate] of [['apply', applyGitStash], ['pop', popGitStash]] as const) {
+    for (const failure of ['transport rejection', 'server error', 'truncated success body']) {
+      test(`stash ${action} invalidates cached status after a ${failure} without retrying`, async () => {
+        installWindowMock();
+        try {
+          const directory = `/repo-stash-${action}-${failure}`;
+          await expectStatusInvalidatedBy(directory, async () => {
+            const statusFetch = globalThis.fetch;
+            let attempts = 0;
+            globalThis.fetch = async (input, init) => {
+              if (!String(input).startsWith(`/api/git/stash/${action}?`)) return statusFetch(input, init);
+              attempts += 1;
+              if (failure === 'transport rejection') throw new Error('Stash reply lost');
+              if (failure === 'truncated success body') {
+                let sentPrefix = false;
+                const body = new ReadableStream<Uint8Array>({
+                  pull(controller) {
+                    if (sentPrefix) {
+                      controller.error(new Error('Stash response body interrupted'));
+                      return;
+                    }
+                    controller.enqueue(new TextEncoder().encode('{"success":'));
+                    sentPrefix = true;
+                  },
+                });
+                return new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } });
+              }
+              return Response.json({ error: 'Stash operation failed' }, { status: 500 });
+            };
+            await expect(mutate(directory, { ref: 'a'.repeat(40) })).rejects.toThrow();
+            expect(attempts).toBe(1);
+          });
+        } finally {
+          restoreMocks();
+        }
+      });
+    }
+  }
 
   test('merge and rebase lifecycle mutations invalidate cached status', async () => {
     installWindowMock();

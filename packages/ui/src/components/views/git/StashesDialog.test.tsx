@@ -79,3 +79,84 @@ test('apply, pop and drop name the listed stash by its commit hash', async () =>
     await restoreDom();
   }
 });
+
+for (const scenario of [
+  {
+    name: 'several stashes are listed',
+    stashes: [
+      { ref: 'stash@{0}', hash: 'a'.repeat(40), message: 'On main: My stash', relativeTime: 'now' },
+      { ref: 'stash@{1}', hash: 'b'.repeat(40), message: 'On other: Other stash', relativeTime: 'now' },
+    ],
+    hashActions: { available: false, reason: 'multiple-stashes' },
+    note: 'Drop and Pop are unavailable while more than one stash is listed. Apply still restores the changes and keeps the stash.',
+  },
+  {
+    name: 'Git is older than 2.33.1',
+    stashes: [{ ref: 'stash@{0}', hash: 'a'.repeat(40), message: 'On main: My stash', relativeTime: 'now' }],
+    hashActions: { available: false, reason: 'git-too-old', version: '2.33.0' },
+    note: 'Drop and Pop need Git 2.33.1 or later; this Git is 2.33.0. Apply still restores the changes and keeps the stash.',
+  },
+  {
+    name: 'the Git version cannot be read',
+    stashes: [{ ref: 'stash@{0}', hash: 'a'.repeat(40), message: 'On main: My stash', relativeTime: 'now' }],
+    hashActions: { available: false, reason: 'git-version-unknown' },
+    note: 'Drop and Pop are unavailable because the Git version could not be read. Git 2.33.1 or later is needed; Apply still restores the changes and keeps the stash.',
+  },
+]) {
+  test(`disables Pop and Drop with a reason when ${scenario.name}, while Apply stays available`, async () => {
+    const restoreDom = installDom();
+    const calls: string[] = [];
+    const record = (kind: string) => async (_directory: string, { ref }: { ref: string }) => {
+      calls.push(`${kind}:${ref}`);
+      return { success: true, ref };
+    };
+    Object.defineProperty(window, '__OPENCHAMBER_RUNTIME_APIS__', {
+      value: {
+        git: {
+          listGitStashes: async () => ({ stashes: scenario.stashes, hashActions: scenario.hashActions }),
+          countGitStashFiles: async () => ({ counts: {} }),
+          applyGitStash: record('apply'),
+          popGitStash: record('pop'),
+          dropGitStash: record('drop'),
+        },
+      },
+    });
+    const confirmations: string[] = [];
+    Object.defineProperty(window, 'confirm', { configurable: true, value: (text: string) => { confirmations.push(text); return true; } });
+    const { createRoot } = await import('react-dom/client');
+    const { I18nProvider } = await import('@/lib/i18n');
+    const { StashesDialog } = await import('./StashesDialog');
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+
+    try {
+      await act(async () => root.render(
+        <I18nProvider>
+          <StashesDialog open onOpenChange={() => {}} directory="/repo" hasUncommittedChanges={false} uncommittedFileCount={0} />
+        </I18nProvider>
+      ));
+      const note = document.querySelector('[role="note"]');
+      expect(note?.textContent).toBe(scenario.note);
+      const applyButtons = document.querySelectorAll<HTMLButtonElement>('button[aria-label="Apply"]');
+      const popButtons = document.querySelectorAll<HTMLButtonElement>('button[aria-label="Pop"]');
+      const dropButtons = document.querySelectorAll<HTMLButtonElement>('button[aria-label="Drop"]');
+      expect(applyButtons).toHaveLength(scenario.stashes.length);
+      expect(popButtons).toHaveLength(scenario.stashes.length);
+      expect(dropButtons).toHaveLength(scenario.stashes.length);
+      for (const button of [...popButtons, ...dropButtons]) {
+        expect(button.disabled).toBe(true);
+        await act(async () => { button.click(); });
+      }
+      for (const button of applyButtons) {
+        expect(button.disabled).toBe(false);
+        await act(async () => { button.click(); });
+      }
+      expect(calls).toEqual(scenario.stashes.map((stash) => `apply:${stash.hash}`));
+      expect(confirmations).toEqual([]);
+    } finally {
+      await act(async () => root.unmount());
+      await restoreDom();
+    }
+  });
+}

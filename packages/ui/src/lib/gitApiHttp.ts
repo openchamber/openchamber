@@ -62,6 +62,8 @@ import type {
   ResetToCommitResponse,
 } from './api/types';
 import { GitNetworkOperationRequestError, GitWorktreeRequestError } from './api/types';
+import { completeGitStashRequest } from './api/gitStashAppliedError';
+import type { GitStashHashActions } from './api/gitStash';
 import {
   gitIdentityMutationResultSchema,
   gitIdentityProfileSchema,
@@ -1958,7 +1960,7 @@ export async function cancelNetworkOperation(operationId: string, directory?: st
   return requestTrackedNetworkOperation(operationId, 'cancel', directory);
 }
 
-export async function listGitStashes(directory: string): Promise<{ stashes: GitStashEntry[] }> {
+export async function listGitStashes(directory: string): Promise<{ stashes: GitStashEntry[]; hashActions?: GitStashHashActions }> {
   const response = await runtimeFetch(buildUrl(`${API_BASE}/stashes`, directory));
   if (!response.ok) {
     const error = await response.json().catch(() => ({ error: response.statusText }));
@@ -1994,16 +1996,12 @@ export async function stashGitChanges(directory: string, options: { message?: st
 }
 
 const postStashRef = async (directory: string, path: string, options: { ref: string }): Promise<{ success: boolean; ref: string }> => {
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/${path}`, directory), {
+  const request = runtimeFetch(buildUrl(`${API_BASE}/${path}`, directory), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(options),
   });
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ error: response.statusText }));
-    throw new Error(error.error || `Failed to ${path}`);
-  }
-  return completeStatusMutation(directory, response);
+  return completeGitStashRequest<{ success: boolean; ref: string }>(request, directory, path, completeStatusMutation);
 };
 
 export const applyGitStash = (directory: string, options: { ref: string }) => postStashRef(directory, 'stash/apply', options);

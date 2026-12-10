@@ -308,7 +308,7 @@ export async function handleStandardGitBridgeMessage(message: BridgeMessageInput
       const { directory } = (payload || {}) as { directory?: string };
       const dirError = requireDirectory(id, type, directory);
       if (dirError) return dirError;
-      return { id, type, success: true, data: { stashes: await gitService.listGitStashes(directory!) } };
+      return { id, type, success: true, data: await gitService.listGitStashes(directory!) };
     }
 
     case 'api:git/stashes/file-counts': {
@@ -331,12 +331,11 @@ export async function handleStandardGitBridgeMessage(message: BridgeMessageInput
       const { directory, ref } = (payload || {}) as { directory?: string; ref?: string };
       const dirError = requireDirectory(id, type, directory);
       if (dirError) return dirError;
-      const stashRef = ref || 'stash@{0}';
       const data = type === 'api:git/stash/apply'
-        ? await gitService.applyGitStash(directory!, { ref: stashRef })
+        ? await gitService.applyGitStash(directory!, { ref })
         : type === 'api:git/stash/pop'
-          ? await gitService.popGitStash(directory!, { ref: stashRef })
-          : await gitService.dropGitStash(directory!, { ref: stashRef });
+          ? await gitService.popGitStash(directory!, { ref })
+          : await gitService.dropGitStash(directory!, { ref });
       return { id, type, success: true, data };
     }
 
