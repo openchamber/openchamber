@@ -2211,6 +2211,12 @@
       ],
       "cases": 28
     },
+    "lib/externalUrlSafety.ts": {
+      "tests": [
+        "lib/url.test.ts"
+      ],
+      "cases": 19
+    },
     "lib/fileContentInvalidation.ts": {
       "tests": [
         "lib/fileContentInvalidation.test.ts"
