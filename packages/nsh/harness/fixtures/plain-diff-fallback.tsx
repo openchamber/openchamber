@@ -8,12 +8,12 @@ import {
 import { ScrollableOverlay } from "../../src/ui/scrollable-overlay";
 import { probe } from "../probe";
 
-const measuredLines: Record<string, readonly [number, number]> = {
-  "plain-diff-short": [1, 6],
-  "plain-diff-wrapped": [1, 5],
-  "plain-diff-scrollable": [7, 34],
-  "plain-diff-capped": [1975, 2001],
-};
+const measuredLines = new Map([
+  ["plain-diff-short", [1, 6]],
+  ["plain-diff-wrapped", [1, 5]],
+  ["plain-diff-scrollable", [7, 34]],
+  ["plain-diff-capped", [1975, 2001]],
+] satisfies [string, [number, number]][]);
 
 const SCROLLER_HEIGHT = 480;
 const CAPPED_SCROLL_OFFSET = 35_554;
@@ -51,7 +51,7 @@ export function PlainDiffFallbackFixture() {
   return (
     <View testID="fixture" class="self-start flex-row items-start gap-4 bg-background p-4 text-foreground">
       {states.map(({ id, diff, scroll }) => {
-        const preview = <PlainDiffFallback testID={id} diff={diff} measuredLines={measuredLines[id]} />;
+        const preview = <PlainDiffFallback testID={id} diff={diff} measuredLines={measuredLines.get(id)} />;
         return (
           <View style={{ width: PLAIN_DIFF_FALLBACK_WIDTH, height: scroll === undefined ? undefined : SCROLLER_HEIGHT }}>
             {scroll === undefined ? preview : (

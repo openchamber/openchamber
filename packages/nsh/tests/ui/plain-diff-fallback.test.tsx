@@ -47,8 +47,10 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
     for (const node of reference.nodes) {
       const selector = `id:${node.testID}`;
       if (node.textBounds) {
-        expect(texts).toContain(node.text?.replace(/\n$/, ""));
-        expect(app.spanStyle(selector)).toMatchObject({
+        if (node.text == null) throw new Error(`Missing reference text for ${selector}`);
+        const text = node.text.replace(/\n$/, "");
+        expect(texts).toContain(text);
+        expect(app.spanStyle(`${selector} >> text:${text}`)).toMatchObject({
           color: node.color,
           fontSize: node.font.size,
           fontWeight: node.font.weight,
