@@ -37,7 +37,6 @@ const contextValue = computed<I18nContextValue>(() => {
   };
 });
 
-/** Gives packages/ui's hooks NSH's language: useI18n reads a context value made from NSH's locale and catalog, formatted as packages/ui's I18nProvider formats it, and useI18nStore follows the same locale and dictionary. */
 export function bridgeI18n(): void {
   provideToEveryHook(provide(I18nContext, contextValue));
   effect(() => {

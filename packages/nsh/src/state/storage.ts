@@ -39,7 +39,6 @@ const entries = new Map<string, string>();
 
 const report = (reason: Error) => console.error("Failed to persist storage value", reason);
 
-/** The app's storage as packages/ui reads it: synchronous, over a copy of NSH's storage that writes through. The copy is filled by `storageReady`, which the app's entry awaits (src/host/install.ts) before packages/ui modules run. This module itself awaits nothing: packages/ui's modules import each other in cycles, and QuickJS never finishes evaluating a cycle that contains a module waiting on a top-level await, with no error. */
 export const localStorage: SyncStorage = memoryStorage(entries, {
   set: (key, value) => void NativeStorage.setItem(key, value).catch(report),
   remove: (key) => void NativeStorage.removeItem(key).catch(report),
@@ -48,7 +47,6 @@ export const localStorage: SyncStorage = memoryStorage(entries, {
 
 let state: MirrorState = { durable: true };
 
-/** Whether writes reach NSH's storage: false when reading it failed, so the copy holds only this run's values. */
 export const localStorageState = (): MirrorState => state;
 
 async function loadMirror(): Promise<void> {
