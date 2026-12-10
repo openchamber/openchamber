@@ -31,6 +31,7 @@ pub fn tree<E: TextEngine>(screen: &Screen, engine: &E, width: f32, height: f32)
     json!({
         "format": "oc-layout/1",
         "source": "nsh",
+        "unreported": ["border", "padding"],
         "viewport": { "width": width, "height": height, "dpr": 2 },
         "nodes": nodes,
     })
