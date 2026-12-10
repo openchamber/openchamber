@@ -49,6 +49,10 @@ function createRegistry() {
         nextNavigableItem(ordered, focused(), key, 0)?.node?.focus();
       });
     },
+    async focusFirst(level: number) {
+      const ordered = await inScreenOrder(entries.filter((entry) => entry.level === level));
+      ordered.find((entry) => !entry.disabled())?.node?.focus();
+    },
   };
 }
 
@@ -63,6 +67,7 @@ function useEntry(disabled: () => boolean) {
   const remove = registry?.add(entry);
   if (remove) cleanup(remove);
   return {
+    hasFocus: () => registry?.focused() === entry,
     ref: (node: ViewRef) => {
       entry.node = node;
     },
@@ -290,6 +295,20 @@ export function DropdownMenuSub(props: DropdownMenuSubProps) {
   const disabled = () => Boolean(reason()) || props.disabled === true;
   const tracked = useEntry(disabled);
   const level = registry?.nextLevel() ?? 0;
+  const enterRequested = signal(false);
+  effect(() => {
+    if (props.open === undefined || disabled() || !tracked.hasFocus()) return;
+    const enter = () => {
+      enterRequested.set(true);
+      if (!props.open) props.onOpenChange?.(true);
+    };
+    return keymap.bind({ right: enter, enter, space: enter }, { forFocus: true });
+  });
+  effect(() => {
+    if (!enterRequested()) return;
+    enterRequested.set(false);
+    if (props.open && tracked.hasFocus()) void registry?.focusFirst(level);
+  });
   return (
     <View ref={tracked.rowRef}>
       <Submenu

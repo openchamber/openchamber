@@ -19,13 +19,11 @@ function freezeToday() {
   if (Date !== RealDate) return;
   const [year, month, day] = FIXED_TODAY.split("-").map(Number);
   const fixed = new RealDate(year, month - 1, day, 12).getTime();
-  globalThis.Date = new Proxy(RealDate, {
+  const fixtureDate = Object.defineProperties(RealDate.bind(undefined), Object.getOwnPropertyDescriptors(RealDate));
+  fixtureDate.now = () => fixed;
+  globalThis.Date = new Proxy(fixtureDate, {
     construct(target, args) {
       return Reflect.construct(target, args.length > 0 ? args : [fixed]);
-    },
-    get(target, property, receiver) {
-      if (property === "now") return () => fixed;
-      return Reflect.get(target, property, receiver);
     },
   });
   useUIStore.setState({ weekStartPreference: "sunday" });
@@ -109,8 +107,8 @@ export function DateTimeFixture() {
 
 function tagPopup(fixture: HTMLElement, popup: HTMLElement, id: string) {
   popup.setAttribute("data-testid", `${id}-popup`);
-  const [header, weekdays, days, footer] = [...popup.children] as HTMLElement[];
-  const [previous, month, next] = [...header.children] as HTMLElement[];
+  const [header, weekdays, days, footer] = popup.children;
+  const [previous, month, next] = header.children;
   previous.setAttribute("data-testid", `${id}-previous`);
   month.setAttribute("data-testid", `${id}-month`);
   next.setAttribute("data-testid", `${id}-next`);
@@ -124,7 +122,7 @@ function tagPopup(fixture: HTMLElement, popup: HTMLElement, id: string) {
     const iso = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
     cell.setAttribute("data-testid", `${id}-day-${iso}`);
   });
-  const [weekday, today] = [...footer.children] as HTMLElement[];
+  const [weekday, today] = footer.children;
   weekday.setAttribute("data-testid", `${id}-weekday`);
   today.setAttribute("data-testid", `${id}-today`);
   const positioner = popup.parentElement;

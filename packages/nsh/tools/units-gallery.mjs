@@ -1,13 +1,7 @@
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-
-// Writes units/<name>.html: each unit's React capture next to its NSH window
-// shot, light and dark, with both tree comparers' summaries, and the
-// remaining visible differences from units/<name>.differences.json.
-//
-//   node tools/units-gallery.mjs primitives-b [--reference-cli <ref.mjs>]
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
@@ -30,12 +24,10 @@ const pngSize = (file) => {
 };
 
 const run = (command, commandArgs) => {
-  try {
-    return execFileSync(command, commandArgs, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  } catch (error) {
-    if (typeof error.stdout === "string" && error.stdout) return error.stdout;
-    throw error;
-  }
+  const result = spawnSync(command, commandArgs, { cwd: root, encoding: "utf8" });
+  if (result.error) throw result.error;
+  if (result.status === 0 || (result.status === 1 && result.stdout && !result.stderr)) return result.stdout;
+  throw new Error(result.stderr || `Comparison exited with ${result.signal ?? result.status}`);
 };
 
 const summaries = (unit, scheme) => {

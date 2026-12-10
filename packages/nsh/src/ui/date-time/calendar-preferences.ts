@@ -20,13 +20,13 @@ const WEEKDAY_INDEXES = [0, 1, 2, 3, 4, 5, 6];
 
 function localeWeekStart(): number {
   const firstDay = localeSettings().firstDayOfWeek;
-  return typeof firstDay === "number" ? firstDay % 7 : 1;
+  return (firstDay ?? 1) % 7;
 }
 
 function localeUses24Hour(locale: string): boolean {
   try {
     const options = new Intl.DateTimeFormat(locale, { hour: "numeric" }).resolvedOptions();
-    if (typeof options.hour12 === "boolean") return !options.hour12;
+    if (options.hour12 !== undefined) return !options.hour12;
     return options.hourCycle === "h23" || options.hourCycle === "h24";
   } catch {
     return true;

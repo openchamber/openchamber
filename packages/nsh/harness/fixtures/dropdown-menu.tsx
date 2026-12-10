@@ -15,7 +15,7 @@ import { MenuAvailability } from "../../src/ui/dropdown-menu/menu-availability";
 import { DropdownTrigger } from "../../src/ui/dropdown-trigger/dropdown-trigger";
 import { probe } from "../probe";
 
-export function DropdownMenuFixture() {
+function MenuFixture(props: { captureSubmenu: boolean }) {
   const checked = signal<Record<string, boolean>>(Object.fromEntries(f.checkboxes.map((item) => [item.id, item.checked])));
   const radio = signal<string>(f.radioValue);
   const sub = signal(true);
@@ -60,8 +60,8 @@ export function DropdownMenuFixture() {
         <DropdownMenuSub
           testID={f.sub.trigger.id}
           label={f.sub.trigger.label}
-          open={sub()}
-          onOpenChange={(open) => sub.set(open)}
+          open={props.captureSubmenu ? sub() : undefined}
+          onOpenChange={props.captureSubmenu ? (open) => sub.set(open) : undefined}
         >
           {f.sub.items.map((item) => (
             <DropdownMenuItem testID={item.id} label={item.label} onSelect={probe(`select:${item.id}`)} />
@@ -87,6 +87,14 @@ export function DropdownMenuFixture() {
       <View accessibilityLabel="Outside" onPress={probe("outside")} class="absolute bottom-0 end-0 size-10" />
     </View>
   );
+}
+
+export function DropdownMenuFixture() {
+  return <MenuFixture captureSubmenu />;
+}
+
+export function DropdownMenuKeyboardFixture() {
+  return <MenuFixture captureSubmenu={false} />;
 }
 
 export function DropdownMenuLongFixture() {

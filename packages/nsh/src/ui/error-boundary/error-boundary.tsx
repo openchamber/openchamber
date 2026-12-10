@@ -31,13 +31,14 @@ export type ErrorBoundaryProps = {
   testIDs?: ErrorFallbackIDs;
 };
 
-export function errorText(error: unknown) {
+function errorText({ error }: Pick<FallbackProps, "error">) {
   return error === undefined || error === null ? errorBoundaryStrings.unknownError : String(error);
 }
 
-export function errorPayload(error: unknown) {
+function errorPayload(props: Pick<FallbackProps, "error">) {
+  const { error } = props;
   const stack = error instanceof Error && error.stack ? `\n\nStack:\n${error.stack}` : "";
-  return `${errorText(error)}${stack}`;
+  return `${errorText(props)}${stack}`;
 }
 
 async function copyToClipboard(payload: string) {
@@ -71,7 +72,7 @@ function Details(props: { error: unknown; defaultOpen?: boolean; testIDs?: Error
         <Scroll testID={props.testIDs?.trace} class="mt-2 max-h-48" style={{ direction: "ltr" }}>
           <Scroll horizontal>
             <View class="whitespace-nowrap">
-              <Text class="select-text">{errorText(props.error)}</Text>
+              <Text class="select-text">{errorText(props)}</Text>
             </View>
           </Scroll>
         </Scroll>
@@ -86,7 +87,7 @@ export function ErrorFallback(props: FallbackProps) {
   cleanup(() => clearTimeout(timer));
   console.error("Error caught by boundary:", props.error);
   const copy = async () => {
-    const ok = await (props.onCopy ?? copyToClipboard)(errorPayload(props.error));
+    const ok = await (props.onCopy ?? copyToClipboard)(errorPayload(props));
     if (ok === false) return;
     copied.set(true);
     clearTimeout(timer);

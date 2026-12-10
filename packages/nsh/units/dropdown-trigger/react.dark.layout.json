@@ -29,13 +29,8 @@
         "left": 10,
         "right": 10
       },
-      "text": "Weekly",
-      "textBounds": {
-        "x": 26,
-        "y": 20,
-        "width": 67.234375,
-        "height": 20
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 13.5,
         "weight": 400,
@@ -77,13 +72,8 @@
         "left": 12,
         "right": 12
       },
-      "text": "Weekly",
-      "textBounds": {
-        "x": 28,
-        "y": 62,
-        "width": 67.234375,
-        "height": 20
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 13.5,
         "weight": 400,
@@ -125,13 +115,8 @@
         "left": 12,
         "right": 12
       },
-      "text": "Weekly",
-      "textBounds": {
-        "x": 28,
-        "y": 112,
-        "width": 67.234375,
-        "height": 20
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 13.5,
         "weight": 400,
@@ -173,13 +158,8 @@
         "left": 10,
         "right": 10
       },
-      "text": "Weekly",
-      "textBounds": {
-        "x": 26,
-        "y": 160,
-        "width": 67.234375,
-        "height": 20
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 13.5,
         "weight": 400,
@@ -221,13 +201,8 @@
         "left": 10,
         "right": 10
       },
-      "text": "Pick a day",
-      "textBounds": {
-        "x": 26,
-        "y": 200,
-        "width": 85.53125,
-        "height": 20
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 13.5,
         "weight": 400,
@@ -269,13 +244,8 @@
         "left": 10,
         "right": 10
       },
-      "text": "Weekly",
-      "textBounds": {
-        "x": 26,
-        "y": 240,
-        "width": 67.234375,
-        "height": 20
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 13.5,
         "weight": 400,
@@ -317,13 +287,8 @@
         "left": 6,
         "right": 6
       },
-      "text": "Claude Sonnet",
-      "textBounds": {
-        "x": 22,
-        "y": 280,
-        "width": 128.34375,
-        "height": 24
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -365,13 +330,8 @@
         "left": 6,
         "right": 6
       },
-      "text": "Claude Sonnet",
-      "textBounds": {
-        "x": 22,
-        "y": 324,
-        "width": 128.34375,
-        "height": 24
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,

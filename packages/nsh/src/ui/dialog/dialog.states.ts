@@ -13,7 +13,7 @@ export type DialogState = {
 
 export const DIALOG_FRAME = { width: 640, height: 480 };
 
-export const dialogStates: Record<DialogState["unit"], DialogState> = {
+export const dialogStates = {
   dialog: {
     unit: "dialog",
     trigger: "Rename",
@@ -38,7 +38,7 @@ export const dialogStates: Record<DialogState["unit"], DialogState> = {
     showCloseButton: false,
     autoFocusField: false,
   },
-};
+} satisfies Record<DialogState["unit"], DialogState>;
 
 export const dialogTestIds = {
   trigger: "dialog-trigger",

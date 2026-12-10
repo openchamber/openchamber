@@ -30,15 +30,16 @@ async function opacity(app: Awaited<ReturnType<typeof openUnit>>, id: string) {
 describe("OverlayScrollbar", () => {
   for (const scheme of ["light", "dark"] as const) {
     test(`the laid-out thumbs have React's length and place, the fill inside its 3-point hit borders (${scheme})`, () => {
-      const fixture = nsh[scheme].nodes.find((node) => node.testID === "fixture") as DumpNode;
+      const fixture = nsh[scheme].nodes.find((node) => node.testID === "fixture");
+      if (!fixture) throw new Error(`Missing fixture in ${scheme} layout`);
       for (const expected of react[scheme].nodes.filter((node) => node.testID.endsWith("-thumb"))) {
         const id = expected.testID.replace(/-thumb$/, "");
-        const thumb = thumbOf(nsh[scheme].nodes as DumpNode[], `${id}-bar`);
+        const thumb = thumbOf(nsh[scheme].nodes, `${id}-bar`);
         if (expected.bounds.width === 0) continue;
         const horizontal = expected.bounds.height < expected.bounds.width;
         const box = thumb ? { ...thumb.bounds, x: thumb.bounds.x - fixture.bounds.x, y: thumb.bounds.y - fixture.bounds.y } : null;
-        const along = horizontal ? ["x", "width"] : ["y", "height"];
-        for (const key of along as ("x" | "y" | "width" | "height")[]) {
+        const along = horizontal ? (["x", "width"] as const) : (["y", "height"] as const);
+        for (const key of along) {
           expect({ id, key, close: Math.abs((box?.[key] ?? -99) - expected.bounds[key]) <= 1 }).toEqual({ id, key, close: true });
         }
         const across = horizontal ? (["y", "height"] as const) : (["x", "width"] as const);

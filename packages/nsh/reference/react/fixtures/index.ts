@@ -8,6 +8,8 @@ import { ErrorBoundaryDetailsFixture, ErrorBoundaryFixture } from "./error-bound
 import { HelpDialogFixture } from "./help-dialog";
 import { InputFixture } from "./input";
 import { JsonTreeFixture } from "./json-tree";
+import { fireworksFixtures } from "./fireworks";
+import { LevitatingLogoFixture } from "./levitating-logo";
 import { MatchHighlightFixture } from "./match-highlight";
 import { MobileHeaderFixture } from "./mobile-header";
 import { MobileOverlayPanelFixture } from "./mobile-overlay-panel";
@@ -23,6 +25,8 @@ export const fixtures = new Map([
   ["dropdown-trigger", DropdownTriggerFixture],
   ["input", InputFixture],
   ["json-tree", JsonTreeFixture],
+  ...fireworksFixtures,
+  ["levitating-logo", LevitatingLogoFixture],
   ["diff-count", DiffCountFixture],
   ["match-highlight", MatchHighlightFixture],
   ["openchamber-logo", OpenChamberLogoFixture],

@@ -1,10 +1,11 @@
 
+type JsonValue = null | string | number | boolean | JsonValue[] | { [key: string]: JsonValue };
 type JsonTreeNodeType = "object" | "array" | "string" | "number" | "boolean" | "null";
 
 export interface JsonTreeNode {
   id: string;
   key: string;
-  value: unknown;
+  value: JsonValue;
   type: JsonTreeNodeType;
   depth: number;
   children?: JsonTreeNode[];
@@ -29,14 +30,12 @@ const DEFAULT_OPTIONS: Required<JsonTreeOptions> = {
   initiallyExpandedDepth: 2,
 };
 
-function getType(value: unknown): JsonTreeNodeType {
+function getType(value: JsonValue): JsonTreeNodeType {
   if (value === null) return "null";
   if (Array.isArray(value)) return "array";
-  if (typeof value === "object") return "object";
-  if (typeof value === "string") return "string";
-  if (typeof value === "number") return "number";
-  if (typeof value === "boolean") return "boolean";
-  return "null";
+  if (value instanceof Object) return "object";
+  if (value === true || value === false) return "boolean";
+  return value.constructor === String ? "string" : "number";
 }
 
 function getNodePath(pathSegments: string[]): string {
@@ -55,7 +54,7 @@ function getNodePath(pathSegments: string[]): string {
 let nodeCount = 0;
 
 function buildTreeNode(
-  value: unknown,
+  value: JsonValue,
   key: string,
   path: string[],
   depth: number,
@@ -78,22 +77,16 @@ function buildTreeNode(
     isExpandable,
   };
 
-  if (isExpandable && depth < options.maxDepth) {
-    const entries = type === "array"
-      ? (value as unknown[]).map((v, i) => [String(i), v] as const)
-      : Object.entries(value as Record<string, unknown>);
-
-    node.childCount = entries.length;
+  if (value instanceof Object) {
+    node.childCount = Array.isArray(value) ? value.length : Object.keys(value).length;
+    if (depth >= options.maxDepth) return node;
     node.children = [];
-    for (const [childKey, childValue] of entries) {
+    for (const [childKey, childValue] of Object.entries<JsonValue>(value)) {
+      if (nodeCount >= options.maxNodes) break;
       const childPath = [...path, childKey];
       const child = buildTreeNode(childValue, childKey, childPath, depth + 1, options);
       if (child) node.children.push(child);
     }
-  } else if (isExpandable) {
-    node.childCount = type === "array"
-      ? (value as unknown[]).length
-      : Object.keys(value as Record<string, unknown>).length;
   }
 
   return node;

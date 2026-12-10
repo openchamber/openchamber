@@ -46,7 +46,7 @@ function valueColor(node: JsonTreeNode): string {
 function formatValuePreview(node: JsonTreeNode): string {
   switch (node.type) {
     case "string": {
-      const text = node.value as string;
+      const text = String(node.value);
       return text.length > 60 ? `"${text.slice(0, 57)}..."` : `"${text}"`;
     }
     case "number":
@@ -77,7 +77,7 @@ function collapsedPreview(node: JsonTreeNode): string {
   return formatValuePreview(node);
 }
 
-function rowValue(row: FlatJsonNode): { text: string; class: string } {
+function rowValue(row: FlatJsonNode) {
   const node = row.node;
   if (row.kind === "close") return { text: node.type === "object" ? "}" : "]", class: "text-syntax-foreground" };
   if (!node.isExpandable) return { text: formatValuePreview(node), class: valueColor(node) };

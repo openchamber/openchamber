@@ -29,13 +29,8 @@
         "left": 10,
         "right": 10
       },
-      "text": "Options",
-      "textBounds": {
-        "x": 26,
-        "y": 20,
-        "width": 71.03125,
-        "height": 20
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 13.5,
         "weight": 400,
@@ -77,13 +72,8 @@
         "left": 4,
         "right": 4
       },
-      "text": "SessionRenameDuplicateArchiveShow sidebarShow tokensSort byNameDateMove toConnect a provider firstShareExportDelete",
-      "textBounds": {
-        "x": 16,
-        "y": 48,
-        "width": 162.359375,
-        "height": 409
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,
@@ -173,13 +163,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Rename",
-      "textBounds": {
-        "x": 28,
-        "y": 86,
-        "width": 72.453125,
-        "height": 16
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 13.5,
         "weight": 400,
@@ -360,13 +345,8 @@
         "left": 8,
         "right": 32
       },
-      "text": "Show sidebar",
-      "textBounds": {
-        "x": 28,
-        "y": 173,
-        "width": 138.359375,
-        "height": 18
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 13.5,
         "weight": 400,
@@ -408,13 +388,8 @@
         "left": 8,
         "right": 32
       },
-      "text": "Show tokens",
-      "textBounds": {
-        "x": 28,
-        "y": 201,
-        "width": 138.359375,
-        "height": 18
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 13.5,
         "weight": 400,
@@ -504,13 +479,8 @@
         "left": 8,
         "right": 32
       },
-      "text": "Name",
-      "textBounds": {
-        "x": 28,
-        "y": 257,
-        "width": 138.359375,
-        "height": 18
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 13.5,
         "weight": 400,
@@ -552,13 +522,8 @@
         "left": 8,
         "right": 32
       },
-      "text": "Date",
-      "textBounds": {
-        "x": 28,
-        "y": 285,
-        "width": 138.359375,
-        "height": 18
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 13.5,
         "weight": 400,
@@ -643,13 +608,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Move to",
-      "textBounds": {
-        "x": 28,
-        "y": 320,
-        "width": 138.359375,
-        "height": 16
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 13.5,
         "weight": 400,
@@ -739,13 +699,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Export",
-      "textBounds": {
-        "x": 28,
-        "y": 402,
-        "width": 138.359375,
-        "height": 16
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 13.5,
         "weight": 400,
@@ -830,13 +785,8 @@
         "left": 8,
         "right": 8
       },
-      "text": "Delete",
-      "textBounds": {
-        "x": 28,
-        "y": 435,
-        "width": 62.5,
-        "height": 16
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 13.5,
         "weight": 400,
@@ -878,13 +828,8 @@
         "left": 4,
         "right": 4
       },
-      "text": "openchamberopencode",
-      "textBounds": {
-        "x": 178.5,
-        "y": 318,
-        "width": 120,
-        "height": 56
-      },
+      "text": null,
+      "textBounds": null,
       "font": {
         "size": 16,
         "weight": 400,

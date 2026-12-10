@@ -57,7 +57,7 @@ export function DropdownTrigger(props: DropdownTriggerProps) {
       testID={props.testID}
       role={props.role ?? "button"}
       accessibilityLabel={props.accessibilityLabel}
-      accessibilityState={{ disabled: props.disabled === true, ...(props.expanded === undefined ? {} : { expanded: props.expanded }) }}
+      accessibilityState={{ disabled: props.disabled === true, expanded: props.expanded }}
       disabled={props.disabled}
       onPress={props.onPress}
       class={classes()}

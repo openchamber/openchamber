@@ -6,7 +6,27 @@ import { getDefaultTheme } from "@/lib/theme/themes";
 import { logoStates } from "../../../src/ui/openchamber-logo/openchamber-logo.art";
 
 const dark = new URLSearchParams(location.search).get("scheme") === "dark";
-const theme = { currentTheme: getDefaultTheme(dark) } as ThemeContextValue;
+const lightTheme = getDefaultTheme(false);
+const darkTheme = getDefaultTheme(true);
+const currentTheme = dark ? darkTheme : lightTheme;
+const theme: ThemeContextValue = {
+  currentTheme,
+  availableThemes: [lightTheme, darkTheme],
+  customThemeIds: [],
+  setTheme: () => {},
+  customThemesLoading: false,
+  reloadCustomThemes: async () => {},
+  importTheme: async () => currentTheme,
+  deleteImportedTheme: async () => {},
+  isSystemPreference: false,
+  setSystemPreference: () => {},
+  themeMode: dark ? "dark" : "light",
+  setThemeMode: () => {},
+  lightThemeId: lightTheme.metadata.id,
+  darkThemeId: darkTheme.metadata.id,
+  setLightThemePreference: () => {},
+  setDarkThemePreference: () => {},
+};
 
 export function OpenChamberLogoFixture() {
   return (

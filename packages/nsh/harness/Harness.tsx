@@ -5,12 +5,15 @@ import { DateTimeClockFixture, DateTimeFixture, DateTimeOpenFixture } from "./fi
 import { DialogFixture, DialogFullFixture, DialogRtlFixture, DialogSheetFixture } from "./fixtures/dialog";
 import { DiffCountFixture } from "./fixtures/diff-count";
 import { DropdownMenuFixture, DropdownMenuLongFixture } from "./fixtures/dropdown-menu";
+import { DropdownMenuKeyboardFixture } from "./fixtures/dropdown-menu";
 import { DropdownTriggerFixture } from "./fixtures/dropdown-trigger";
 import { ErrorBoundaryDetailsFixture, ErrorBoundaryFixture } from "./fixtures/error-boundary";
 import { HelpDialogFixture } from "./fixtures/help-dialog";
 import { InputFixture } from "./fixtures/input";
 import { JsonTreeBehaviorFixture, JsonTreeFixture } from "./fixtures/json-tree";
 import { KeepAliveFixture } from "./fixtures/keep-alive";
+import { fireworksFixtures, FireworksTriggerFixture } from "./fixtures/fireworks";
+import { LevitatingLogoFixture, LevitatingLogoMotionFixture } from "./fixtures/levitating-logo";
 import { MatchHighlightFixture } from "./fixtures/match-highlight";
 import { MobileHeaderFixture } from "./fixtures/mobile-header";
 import { MobileOverlayPanelFixture } from "./fixtures/mobile-overlay-panel";
@@ -24,11 +27,16 @@ import { ChatFixture, SettingsFixture } from "./fixtures/screens";
 const fixtures = new Map([
   ["button", ButtonFixture],
   ["dropdown-menu", DropdownMenuFixture],
+  ["dropdown-menu-keyboard", DropdownMenuKeyboardFixture],
   ["dropdown-menu-long", DropdownMenuLongFixture],
   ["dropdown-trigger", DropdownTriggerFixture],
   ["input", InputFixture],
   ["json-tree", JsonTreeFixture],
   ["json-tree-behavior", JsonTreeBehaviorFixture],
+  ...fireworksFixtures,
+  ["fireworks-trigger", FireworksTriggerFixture],
+  ["levitating-logo", LevitatingLogoFixture],
+  ["levitating-logo-motion", LevitatingLogoMotionFixture],
   ["diff-count", DiffCountFixture],
   ["match-highlight", MatchHighlightFixture],
   ["openchamber-logo", OpenChamberLogoFixture],

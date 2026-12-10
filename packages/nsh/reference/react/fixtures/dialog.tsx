@@ -28,7 +28,7 @@ function DialogFrame({ state }: { state: DialogState }) {
                 data-testid={ids.popup}
                 fullWindow={state.fullWindow}
                 showCloseButton={state.showCloseButton}
-                backdropProps={{ "data-testid": ids.backdrop } as Record<string, string>}
+                backdropProps={{ render: <div data-testid={ids.backdrop} /> }}
               >
                 <DialogHeader data-testid={ids.header}>
                   <DialogTitle data-testid={ids.title}>{state.title}</DialogTitle>
