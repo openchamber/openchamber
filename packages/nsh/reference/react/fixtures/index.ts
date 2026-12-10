@@ -9,6 +9,7 @@ import { SkeletonFixture } from "./skeleton";
 import { SpinnerFixture } from "./spinner";
 import { StatusImageFixture } from "./status-image";
 import { SwitchFixture } from "./switch";
+import { TextFixture } from "./text";
 import { TooltipFixture } from "./tooltip";
 
 export const fixtures = new Map([
@@ -23,5 +24,6 @@ export const fixtures = new Map([
   ["spinner", SpinnerFixture],
   ["status-image", StatusImageFixture],
   ["switch", SwitchFixture],
+  ["text", TextFixture],
   ["tooltip", TooltipFixture],
 ]);
