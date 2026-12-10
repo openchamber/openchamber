@@ -659,7 +659,7 @@ packages/ui decides layout, lifecycle and platform from `window`, `document` and
 | `document.visibilityState`, `document.hidden`, `document.hasFocus()` | `lifecycle()`: `background` is hidden, `active` is focused | `visibilitychange`, `freeze`, `resume`; `focus`, `blur`; `pagehide`, `pageshow` |
 | `navigator.onLine` (host adapters) | `network()` | `online`, `offline` |
 | the system waking | `wakeCount()` | `openchamber:system-resume`, as Electron sends it |
-| `location`, `history` | an in-app history starting at `/`, on the server's origin (`getRuntimeApiBaseUrl()`); `assign`/`replace` of the app's own origin move it, another origin opens outside through `openUrl`; `reload` restarts the desktop app (`Application.restart()`) | `popstate`, `hashchange` |
+| `location`, `history` | an in-app history starting at `/`, on the server's origin (`getRuntimeApiBaseUrl()`; `http://nsh.invalid` until one is set, a reserved name that is never a real host); `assign`/`replace` of the app's own origin move it, another origin opens outside through `openUrl`; `reload` restarts the desktop app (`Application.restart()`) | `popstate`, `hashchange` |
 | `window.open`, `focus`, `close` | `openUrl`; the desktop window's `focus`/`close` | |
 | `requestIdleCallback` | a timer of at most 50 ms | |
 | `document.documentElement`, `document.body` | element stand-ins that keep attributes, classes, `lang`, `dir` and style properties; NSH does not draw from them | |
@@ -669,7 +669,8 @@ The desktop shell's own globals (`__OPENCHAMBER_DESKTOP__`, `__OPENCHAMBER_ELECT
 
 What the seam does not answer, and what a user of the NSH app sees until something does:
 
-- **DOM**: `document.createElement` and the other node builders, `document.body.appendChild`, `getComputedStyle`, `document.fonts` throw a plain error naming the call; queries (`querySelector`, `getElementById`, `getSelection`) find nothing. Paths that build DOM (download links, measuring text) stay hand work.
+- **DOM**: `document.createElement` and `createElementNS` give inert element stand-ins (attributes, classes, style, children accepted and kept, nothing drawn), so a library that injects a `<style>` when it loads (sonner) loads; `createRange`, `createTreeWalker`, `getComputedStyle`, `document.fonts` and measuring a node are absent or throw, and queries (`querySelector`, `getElementById`, `getSelection`) find nothing. Paths that build DOM to show or measure it (download links, text measurement) do nothing visible and stay hand work.
+- **External links**: `location.assign`, `replace` and `window.open` to another origin go to `openUrl`, which the app's `nsh.json` does not grant yet, so they are refused with a warning; granting `openUrl` is a capability decision for the app.
 - **Focus**: `document.activeElement` is always `null`, so packages/ui code that asks which input is focused (whether the soft keyboard is up for a tablet relayout, whether to swallow a shortcut while typing) sees none.
 - **Input events on `window` and `document`**: `keydown`, `keyup`, pointer, mouse, `click`, `scroll`, `wheel`, `selectionchange`, `focusin`/`focusout`, `paste` never fire: NSH delivers input to its views, not to a global target. packages/ui's window-level keyboard shortcuts (27 listeners) and outside-click dismissal do not run.
 - **`beforeunload`** never fires; NSH's `quitRequest` is the desktop counterpart, not wired.

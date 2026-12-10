@@ -63,12 +63,14 @@ describe("packages/ui code on NSH's window seam", () => {
     expect(await changed(app, () => app.setNetworkState({ kind: "wifi" }))).toEqual(["returns"]);
   });
 
-  test("navigation stays in the app for its own paths, opens other origins outside, and back pops", async () => {
+  test("navigation stays in the app for its own paths, leaves it alone for other origins (handed to openUrl), and back pops", async () => {
     const app = await openApp();
     await app.press("id:navigate");
     expect(read(app).log).toContain("popstate:/session/42");
+    const before = read(app).log.length;
     await app.press("id:external");
-    expect(app.openedUrls()).toContain("https://example.com/docs");
+    expect(read(app).log.length).toBe(before);
+    expect(text(app, "origin")).not.toBe("https://example.com");
     await app.press("id:back");
     expect(read(app).log).toContain("popstate:/");
   });

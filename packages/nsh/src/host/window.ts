@@ -21,6 +21,10 @@ const phone = platform.os === "ios" || platform.os === "android";
 
 const touch = platform.idiom === "phone" || platform.idiom === "pad";
 
+const openOutside = (url: string) => {
+  void openUrl(url).catch((error: Error) => console.warn(`could not open ${url}: ${error.message}`));
+};
+
 function noDom(name: string): never {
   throw new Error(`${name}: NSH has no DOM; a packages/ui path that builds or measures DOM nodes is hand work there`);
 }
@@ -188,12 +192,12 @@ const hostLocation = {
   assign(url: string) {
     const target = new URL(url, currentUrl());
     if (sameApp(target)) navigateInApp(target.href, "push");
-    else void openUrl(target.href);
+    else openOutside(target.href);
   },
   replace(url: string) {
     const target = new URL(url, currentUrl());
     if (sameApp(target)) navigateInApp(target.href, "replace");
-    else void openUrl(target.href);
+    else openOutside(target.href);
   },
   reload,
   toString() { return currentUrl().href; },
@@ -279,9 +283,12 @@ function elementStub(tag: string) {
     },
     matches: () => false,
     contains: () => false,
-    appendChild: () => noDom(`${tag}.appendChild`),
-    removeChild: () => noDom(`${tag}.removeChild`),
-    append: () => noDom(`${tag}.append`),
+    textContent: "",
+    children: [],
+    appendChild: <Child>(child: Child) => child,
+    removeChild: <Child>(child: Child) => child,
+    append: () => undefined,
+    remove: () => undefined,
     querySelector: () => null,
     querySelectorAll: () => [],
     addEventListener: () => undefined,
@@ -310,9 +317,9 @@ const hostDocument = Object.assign(Object.defineProperties(documentEvents, {
   head: elementStub("head"),
   title: "",
   referrer: "",
-  createElement: (tag: string) => noDom(`document.createElement("${tag}")`),
-  createElementNS: () => noDom("document.createElementNS"),
-  createTextNode: () => noDom("document.createTextNode"),
+  createElement: (tag: string) => elementStub(tag),
+  createElementNS: (_namespace: string, tag: string) => elementStub(tag),
+  createTextNode: (text: string) => ({ nodeType: 3, textContent: text }),
   createRange: () => noDom("document.createRange"),
   createTreeWalker: () => noDom("document.createTreeWalker"),
   getElementById: () => null,
@@ -349,7 +356,7 @@ const windowProperties = {
   matchMedia: { value: matchMedia, writable: true },
   open: {
     value: (url?: string | URL) => {
-      if (url) void openUrl(String(new URL(String(url), currentUrl())));
+      if (url) openOutside(String(new URL(String(url), currentUrl())));
       return null;
     },
     writable: true,

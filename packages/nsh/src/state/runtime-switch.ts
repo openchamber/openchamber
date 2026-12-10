@@ -14,6 +14,7 @@ type RuntimeEvent = { readonly detail?: RuntimeEndpointChangedDetail };
 
 type HostWindow = {
   __OPENCHAMBER_API_BASE_URL__?: string;
+  __OPENCHAMBER_LOCAL_ORIGIN__?: string;
   addEventListener(type: string, listener: (event: RuntimeEvent) => void): void;
   removeEventListener(type: string, listener: (event: RuntimeEvent) => void): void;
   dispatchEvent(event: CustomEvent<RuntimeEndpointChangedDetail>): boolean;
@@ -57,7 +58,21 @@ export const getRuntimeApiBaseUrl = (): string => endpoint().apiBaseUrl || injec
 
 export const isSshForwardedRuntime = (): boolean => activeSshForwarded ?? false;
 
-export const getRuntimeKey = (): string => endpoint().runtimeKey || normalizeRuntimeUrlKey(getRuntimeApiBaseUrl());
+const sameOrigin = (left: string, right: string): boolean => {
+  if (!left || !right) return false;
+  try {
+    return new URL(left).origin === new URL(right).origin;
+  } catch {
+    return false;
+  }
+};
+
+export const getRuntimeKey = (): string => {
+  const { runtimeKey } = endpoint();
+  if (runtimeKey) return runtimeKey;
+  const apiBaseUrl = getRuntimeApiBaseUrl();
+  return sameOrigin(apiBaseUrl, hostWindow()?.__OPENCHAMBER_LOCAL_ORIGIN__?.trim() ?? "") ? "local" : normalizeRuntimeUrlKey(apiBaseUrl);
+};
 
 export const captureRuntimeInstance = (): (() => boolean) => {
   const generation = instanceGeneration;
