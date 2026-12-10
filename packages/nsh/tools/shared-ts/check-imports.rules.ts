@@ -99,6 +99,28 @@ describe("hot modules reached from shipped code", () => {
     ]);
   });
 
+  test("an erased type-only import is no reach, a value import beside it is", () => {
+    const typeOnly = tree({
+      ...ui,
+      "ui/src/stores/store.ts": `import type { Apply } from "../sync/loader";\nexport type { Loaded } from "../sync/loader";\nexport const store: Apply | null = null;\n`,
+      ...bridge,
+    });
+    expect(checkImports({ ...typeOnly, registry, allowances: [] })).toEqual([]);
+    const mixed = tree({
+      ...ui,
+      "ui/src/stores/store.ts": `import type { Apply } from "../sync/loader";\nimport { type Shape, apply } from "../sync/loader";\nexport const store: Apply | Shape = apply;\n`,
+      ...bridge,
+    });
+    expect(checkImports({ ...mixed, registry, allowances: [] })).toEqual([expect.stringContaining("reaches sync/optimistic.ts")]);
+  });
+
+  test("a type-only import in shipped code is still admitted by the registry", () => {
+    const dirs = tree({ ...ui, "nsh/src/state/bridge.ts": `import type { Loader } from "@/sync/loader";\nexport const bridged: Loader | null = null;\n` });
+    expect(checkImports({ ...dirs, registry, allowances: [] })).toEqual([
+      expect.stringContaining("sync/loader.ts is not in shared-modules.json"),
+    ]);
+  });
+
   test("tests may reach hot modules", () => {
     const dirs = tree({ ...ui, "nsh/tests/state/bridge.test.tsx": bridge["nsh/src/state/bridge.ts"] });
     expect(checkImports({ ...dirs, registry, allowances: [] })).toEqual([]);
