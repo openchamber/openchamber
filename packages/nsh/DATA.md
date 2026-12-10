@@ -69,7 +69,7 @@ Speed is the limit, not compatibility: 16 times slower than Bun for string-heavy
 ## What embedding opencode-kit costs
 
 - **Build**: opencode-kit brings rune-core and rune-text (text shaping: parley, skrifa, ICU segmenters) for one helper, `rune_text::compare_names`, plus tungstenite and ureq. After adding it, the first `nsh test` rebuilt our crate and the headless runner in 3 min 46 s and the first `--target macos` the development host in 3 min 23 s (shared target, other heavy runs queued behind); after that a worktree relinks in seconds again. A release build of the crate for `wasm32-unknown-unknown` took 127 s in a target of its own. `serde_json`'s `preserve_order` and `raw_value`, which opencode-kit turns on, now apply to NSH's crates too (feature unification), so their objects keep insertion order.
-- **Patches**: Rune's `parley_engine` (a feature crates.io's lacks) comes through `.cargo/config.toml`, because nsh's generated workspaces drop a crate's `[patch]`. Moving the opencode-kit pin means moving that rev to the `rune` rev opencode-rune pins.
+- **Patches**: Rune's `parley_engine` (a feature crates.io's lacks) is pinned in `patches/nsh/cargo-config.toml`. The wrapper copies it into `.cargo/config.toml` with the local NSH overrides, because the generated workspaces do not inherit a crate's `[patch]`. Moving the opencode-kit pin means moving that rev to the Rune rev opencode-rune pins.
 - **Versions**: ureq is held at 3.5.2 in the crate's lock, as NSH's; ureq 3.6 switches its rustls to aws-lc, which brought a C build (aws-lc-sys) and broke net-trust's ring provider.
 
 ## Proof

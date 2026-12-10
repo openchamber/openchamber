@@ -1,7 +1,7 @@
 import { expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
-import { PROBE_KEY } from "../../harness/fixtures/composer";
+import { DECORATIONS_KEY, PROBE_KEY } from "../../harness/fixtures/composer";
 import { headless, openUnit } from "../../tests/helpers/open-unit";
 
 const INPUT = "id:composer-input";
@@ -79,4 +79,79 @@ test("a composition in progress", async () => {
   await app.type(INPUT, "日本語で ");
   await compose(app, [{ kind: "mark", text: "かんじ", selStart: 3, selLen: 0 }]);
   await shoot(app, "composing.light");
+});
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`chips and colors in the text, ${scheme}`, async () => {
+    const app = await openUnit("composer", {
+      colorScheme: scheme, ...FORM, height: 192,
+    }, { history: "none", decorations: "record" });
+    if (headless(app)) return;
+    await app.type(INPUT, "Look at @retr");
+    await app.keyboard.press("down");
+    await app.keyboard.press("enter");
+    await app.paste(INPUT, { files: ["tests/fixtures/shot.png"] });
+    await app.type(INPUT, "with $openchamber-extensions and `retry()` **now**");
+    await app.keyboard.press("shift+enter");
+    await app.type(INPUT, "See [docs](https://example.com) or ~src/api/retry.ts");
+    await app.waitUntil(() => JSON.parse(app.storage()[DECORATIONS_KEY] ?? "[]").some(
+      (range: { start: number; end: number; color?: string }) =>
+        range.color && (app.value(INPUT) ?? "").slice(range.start, range.end) === "~src/api/retry.ts",
+    ));
+    await app.wait(120);
+    await shoot(app, `chips.${scheme}`);
+  });
+
+  test(`picked file mention, ${scheme}`, async () => {
+    const app = await openUnit("composer", { colorScheme: scheme, ...FORM });
+    if (headless(app)) return;
+    await app.type(INPUT, "Look at @retr");
+    await app.keyboard.press("down");
+    await app.keyboard.press("enter");
+    await shoot(app, `reference-mention.${scheme}`);
+  });
+
+  test(`attached file, ${scheme}`, async () => {
+    const app = await openUnit("composer", { colorScheme: scheme, ...FORM, height: 172 });
+    if (headless(app)) return;
+    await app.dropFiles("id:composer-box", ["file:///tmp/notes.txt"]);
+    await app.waitFor("id:attachment-notes.txt");
+    await app.type(INPUT, "read this");
+    await shoot(app, `reference-attachment.${scheme}`);
+  });
+
+  test(`picked skill, ${scheme}`, async () => {
+    const app = await openUnit("composer", { colorScheme: scheme, ...FORM });
+    if (headless(app)) return;
+    await app.type(INPUT, "Use $opencham");
+    await app.keyboard.press("enter");
+    await shoot(app, `reference-skill.${scheme}`);
+  });
+
+  test(`first prompt recalled, ${scheme}`, async () => {
+    const app = await openUnit("composer", { colorScheme: scheme, ...FORM });
+    if (headless(app)) return;
+    await app.keyboard.press("up");
+    await app.keyboard.press("up");
+    await shoot(app, `reference-history.${scheme}`);
+  });
+
+  test(`empty expanded editor, ${scheme}`, async () => {
+    const app = await openUnit("composer", { colorScheme: scheme, width: 806, height: 852 });
+    if (headless(app)) return;
+    await app.keyboard.press("mod+shift+e");
+    await shoot(app, `reference-expanded.${scheme}`);
+  });
+}
+
+test("the expanded editor", async () => {
+  const app = await openUnit("composer", { colorScheme: "light", width: 806, height: 600 });
+  await app.keyboard.press("mod+shift+e");
+  await app.type(INPUT, "Plan the cache layer:");
+  await app.keyboard.press("enter");
+  await app.type(INPUT, "1. read path");
+  await app.keyboard.press("enter");
+  await app.type(INPUT, "2. write path");
+  await app.wait(120);
+  await shoot(app, "expanded.light");
 });

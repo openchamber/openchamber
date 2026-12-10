@@ -27,3 +27,25 @@ export const transcriptLines: readonly string[] = [
   "Готово. withRetry тепер зупиняється, щойно запит скасовано, і пауза між повторами переривається разом з ним.",
   "src/api/retry.ts (+12 −2): кидаємо AbortError далі, sleep слухає сигнал, backoff з розкидом.",
 ];
+
+export const fixtureSkills = [
+  { name: "openchamber-extensions", description: "Build an extension for OpenChamber" },
+  { name: "release-notes", description: "Write the release notes" },
+];
+
+export const fixtureSnippets = [
+  { name: "review", description: "Review the working tree and list risks" },
+  { name: "tests", description: "Add the tests this change needs" },
+];
+
+export const fixtureAgents = [
+  { name: "build", description: "The default agent" },
+  { name: "plan", description: "Plans without changing files" },
+];
+
+export const fixtureSessions = [
+  { id: "ses_retryfix01", title: "Retry fix" },
+  { id: "ses_cachelayer2", title: "Cache layer cleanup" },
+];
+
+export const fixtureHistory = ["First prompt in history", "Second prompt in history"];

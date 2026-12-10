@@ -1,6 +1,8 @@
-import { effect, keymap, Overlay, Picker, platform, signal, Text, untracked, View } from "nsh";
+import { computed, effect, keymap, Overlay, Picker, platform, signal, Text, untracked, View } from "nsh";
 import type { Bounds, InputRef, KeyEvent, PasteEvent } from "nsh";
 import { Input } from "nsh/base";
+import type { InputDecoration } from "nsh/base";
+import { ComposerLanguage } from "openchamber-native";
 
 import { Icon } from "../icon";
 import type { IconName } from "../icon";
@@ -14,13 +16,16 @@ import {
   pathOfFileUri,
 } from "./attachments";
 import type { Attachment, IncomingFile } from "./attachments";
+import { decorationsFor } from "./decorations";
+import { DraftHistory } from "./history";
 import { isLargePaste } from "./largePaste";
-import { suggestionsFor } from "./suggestions";
-import type { CommandEntry, Suggestion } from "./suggestions";
+import { sessionLink, suggestionsFor } from "./suggestions";
+import type { CommandEntry, NamedEntry, SessionEntry, Suggestion } from "./suggestions";
 import { resolveTrigger } from "./triggers";
 import type { Trigger } from "./triggers";
 
 export const COMPOSER_LINE_HEIGHT = 21;
+export const COMPOSER_FONT_SIZE = 14;
 export const COMPOSER_MAX_LINES = 8;
 const COMMIT_WAIT_MS = 300;
 const COMMIT_SETTLE_MS = 50;
@@ -48,6 +53,13 @@ export type ComposerProps = {
   placeholder?: string;
   files?: readonly string[];
   commands?: readonly CommandEntry[];
+  skills?: readonly NamedEntry[];
+  snippets?: readonly NamedEntry[];
+  agents?: readonly NamedEntry[];
+  sessions?: readonly SessionEntry[];
+  history?: readonly string[];
+  onExpandedChange?: (expanded: boolean) => void;
+  onDecorations?: (decorations: InputDecoration[]) => void;
   enterToSend?: boolean;
   sendDisabled?: boolean;
   autoFocus?: boolean;
@@ -83,7 +95,12 @@ const SUGGESTION_ICON = {
   file: "file-text",
   folder: "folder",
   command: "slash-commands-2",
-} satisfies Record<Suggestion["kind"], IconName>;
+  skill: "book-open",
+  snippet: "file-text",
+  agent: "robot-2",
+  session: "chat-3",
+  emoji: null,
+} satisfies Record<Suggestion["kind"], IconName | null>;
 
 const TINT = {
   muted: "text-surface-muted-foreground",
@@ -114,11 +131,12 @@ function SuggestionRow(props: { item: Suggestion; selected: boolean; onPick: () 
       testID={`suggestion-${props.item.key}`}
       role="option"
       accessibilityState={{ selected: props.selected }}
+      focusable={false}
       onPress={props.onPick}
       onMouseEnter={props.onHover}
       class={`h-8 flex-row items-center gap-2 rounded-[6px] px-2 ${props.selected ? "bg-interactive-selection" : ""}`}
     >
-      <Icon name={icon} class={TINT.muted} />
+      {icon ? <Icon name={icon} class={TINT.muted} /> : null}
       <Text class="shrink-0 text-[13px] leading-[18px] text-popover-foreground whitespace-nowrap">{props.item.label}</Text>
       {props.item.detail ? (
         <Text class="shrink text-[12px] leading-[18px] text-surface-muted-foreground whitespace-nowrap overflow-hidden">
@@ -143,6 +161,13 @@ export function Composer(props: ComposerProps) {
   const offer = signal<PasteOffer | null>(null);
   const notice = signal<string | null>(null);
   const dragging = signal(false);
+  const expanded = signal(false);
+  const mentions = signal<string[]>([]);
+  const sessionLinks = signal<{ link: string; title: string }[]>([]);
+  const decorations = signal<InputDecoration[]>([]);
+  const history = new DraftHistory(props.history ?? []);
+  let plainPrefix = "";
+  let programmatic = false;
   let selection = { start: draft().length, end: draft().length };
   let nextId = 1;
   let edits: Edit[] = [];
@@ -153,13 +178,54 @@ export function Composer(props: ComposerProps) {
   const suggestions = () => {
     const current = trigger();
     if (!current || dismissed() || composing()) return [];
-    return suggestionsFor(current, { files: props.files ?? [], commands: props.commands ?? [] });
+    return suggestionsFor(current, {
+      files: props.files ?? [],
+      commands: props.commands ?? [],
+      skills: props.skills ?? [],
+      snippets: props.snippets ?? [],
+      agents: props.agents ?? [],
+      sessions: props.sessions ?? [],
+    });
   };
   const open = () => focused() && suggestions().length > 0;
   const cited = () => citationsIn(draft(), pool());
   const canSend = () => !props.sendDisabled && (draft().trim().length > 0 || cited().length > 0);
   const editorHeight = () =>
     Math.min(Math.max(textHeight(), COMPOSER_LINE_HEIGHT), COMPOSER_LINE_HEIGHT * COMPOSER_MAX_LINES);
+
+  const decorate = (text: string, typingEnd: number | null) => {
+    const scanFrom = text.startsWith(plainPrefix) ? Math.max(0, plainPrefix.length - 1) : 0;
+    if (!/[@`\[*_!#>~$¥￥＄+/-]|[0-9][.)]/.test(text.slice(scanFrom))) {
+      plainPrefix = text;
+      if (untracked(decorations).length > 0) {
+        decorations.set([]);
+        props.onDecorations?.([]);
+      }
+      return;
+    }
+    plainPrefix = "";
+    const reading = ComposerLanguage.read(text, {
+      shell: false,
+      agents: (props.agents ?? []).map((a) => a.name.toLowerCase()),
+      mentions: untracked(mentions),
+      commands: (props.commands ?? []).map((c) => c.name.toLowerCase()),
+      skills: (props.skills ?? []).map((s) => s.name.toLowerCase()),
+      snippets: (props.snippets ?? []).map((s) => s.name.toLowerCase()),
+      attachments: untracked(pool).map((a) => a.filename),
+      sessions: untracked(sessionLinks),
+      typingEnd: typingEnd ?? undefined,
+    });
+    const list = decorationsFor(reading, text, { fontSize: COMPOSER_FONT_SIZE });
+    decorations.set(list);
+    props.onDecorations?.(list);
+  };
+
+  effect(() => {
+    mentions();
+    pool();
+    sessionLinks();
+    decorate(untracked(draft), null);
+  });
 
   const updateTrigger = () => {
     if (selection.start !== selection.end) {
@@ -207,6 +273,7 @@ export function Composer(props: ComposerProps) {
 
   const insertAtCaret = (text: string) =>
     edit(() => {
+      programmatic = true;
       input?.insertText(text);
       return "changes";
     });
@@ -216,6 +283,12 @@ export function Composer(props: ComposerProps) {
     edit(() => {
       const current = untracked(trigger);
       if (!current) return "done";
+      if (item.confirms && !untracked(mentions).includes(item.confirms)) {
+        mentions.update((all) => [...all, item.confirms!]);
+      }
+      const session = item.session;
+      if (session) sessionLinks.update((all) => [...all, { link: sessionLink(session.id), title: session.title }]);
+      programmatic = true;
       input?.setSelection(current.start, current.end);
       input?.insertText(`${item.insert} `);
       return "changes";
@@ -243,6 +316,7 @@ export function Composer(props: ComposerProps) {
       const before = untracked(draft).slice(0, selection.start);
       const lead = before.length > 0 && !/\s$/.test(before) ? " " : "";
       input?.focus();
+      programmatic = true;
       input?.insertText(`${lead}${added.map((a) => citationOf(a.filename)).join(" ")} `);
       return "changes";
     });
@@ -267,6 +341,7 @@ export function Composer(props: ComposerProps) {
       const at = text.indexOf(citation);
       if (at === -1) return "done";
       const end = text.charCodeAt(at + citation.length) === 32 ? at + citation.length + 1 : at + citation.length;
+      programmatic = true;
       input?.setSelection(at, end);
       input?.insertText("");
       return "changes";
@@ -295,6 +370,7 @@ export function Composer(props: ComposerProps) {
     const text = event.text;
     edit(() => {
       pendingPaste = isLargePaste(text) ? { text, before: untracked(draft), at: selection.start } : null;
+      programmatic = true;
       input?.insertText(text);
       return "changes";
     });
@@ -325,6 +401,7 @@ export function Composer(props: ComposerProps) {
         { id: nextId++, filename, mimeType: "text/plain", size: current.text.length, source: "large-paste", text: current.text },
       ]);
       input?.focus();
+      programmatic = true;
       input?.setSelection(current.from, current.to);
       input?.insertText(citationOf(filename));
       notice.set(`${current.text.split("\n").length} lines attached as ${filename}`);
@@ -341,6 +418,7 @@ export function Composer(props: ComposerProps) {
   const sendNow = () => {
     if (!untracked(canSend)) return;
     const message = { text: untracked(draft), attachments: untracked(cited) };
+    history.sent(message);
     draft.set("");
     input?.commitComposition();
     pool.set([]);
@@ -348,8 +426,44 @@ export function Composer(props: ComposerProps) {
     notice.set(null);
     trigger.set(null);
     selection = { start: 0, end: 0 };
+    decorate("", null);
+    if (untracked(expanded)) setExpanded(false);
     props.onSend?.(message);
   };
+
+  const setExpanded = (next: boolean) => {
+    expanded.set(next);
+    props.onExpandedChange?.(next);
+    input?.focus();
+  };
+
+  const recall = (step: -1 | 1) => {
+    const recalled = history.step(step, { text: untracked(draft), attachments: untracked(pool) });
+    if (!recalled) return;
+    const { text, attachments } = recalled;
+    draft.set(text);
+    pool.set(attachments);
+    selection = { start: text.length, end: text.length };
+    input?.setSelection(text.length);
+    decorate(text, null);
+  };
+
+  const canRecall = computed(() => focused() && !open() && !composing() && history.canStep(draft()));
+
+  effect(() => {
+    if (!canRecall()) return;
+    return keymap.bind({ up: () => recall(-1), down: () => recall(1) }, { when: "always" });
+  });
+
+  effect(() => {
+    if (!focused()) return;
+    return keymap.bind("mod+shift+e", () => setExpanded(!untracked(expanded)), { when: "always" });
+  });
+
+  effect(() => {
+    if (!expanded() || open()) return;
+    return keymap.bind("escape", () => setExpanded(false), { when: "always" });
+  });
 
   const highlightedItem = () => {
     const items = untracked(suggestions);
@@ -390,14 +504,17 @@ export function Composer(props: ComposerProps) {
       return true;
     },
     insertText: insertAtCaret,
-    setText: (text) => draft.set(text),
+    setText: (text) => {
+      draft.set(text);
+      decorate(text, null);
+    },
     text: () => untracked(draft),
   });
 
   const dictation = props.dictation;
 
   return (
-    <View testID={props.testID ?? "composer"} class="w-full max-w-[720px] self-center">
+    <View testID={props.testID ?? "composer"} class={`w-full max-w-[720px] self-center ${expanded() ? "flex-1" : ""}`}>
       <If when={open() ? caret() : null}>
         {(anchor) => (
           <Overlay anchor={anchor()} placement="top" align="start" offset={6}>
@@ -422,7 +539,8 @@ export function Composer(props: ComposerProps) {
       </If>
       <View
         testID="composer-box"
-        class={`rounded-[12px] bg-oc-composer-background ${dragging() ? DRAG_RING : RAISED}`}
+        accessibilityState={{ expanded: expanded() }}
+        class={`rounded-[12px] bg-oc-composer-background ${dragging() ? DRAG_RING : RAISED} ${expanded() ? "flex-1" : ""}`}
         onFileDragEnter={() => dragging.set(true)}
         onFileDragLeave={() => dragging.set(false)}
         onFileDrop={(event) => {
@@ -469,24 +587,29 @@ export function Composer(props: ComposerProps) {
             </Each>
           </View>
         </If>
-        <View testID="chat-input" class="pt-4 pb-[15px] pl-[13px]">
+        <View testID="chat-input" class={`pt-4 pb-[15px] pl-[13px] ${expanded() ? "flex-1" : ""}`}>
           <Input
             ref={(ref) => (input = ref)}
             testID="composer-input"
             multiline
             value={draft()}
+            decorations={decorations()}
             placeholder={props.placeholder ?? "Plan, build, or ask. @ to mention, $ for skills, / for commands"}
             accessibilityLabel={props.placeholder ?? "Plan, build, or ask. @ to mention, $ for skills, / for commands"}
             autoFocus={props.autoFocus}
             autoCorrect={AUTO_CORRECT}
             autoCapitalize="none"
-            submitBehavior={props.enterToSend === false ? "newline" : "submit"}
+            submitBehavior={props.enterToSend === false || expanded() ? "newline" : "submit"}
             returnKeyType="send"
             pasteBehavior="report"
             pasteMaxSize={PICK_MAX_BYTES}
             scrollbar={textHeight() > editorHeight()}
             onChange={({ value }) => {
+              const inserted = value.length > untracked(draft).length;
               draft.set(value);
+              history.edited(value);
+              decorate(value, inserted && !programmatic ? selection.end : null);
+              programmatic = false;
               props.onDraftChange?.(value);
               if (waiting === "settle" || waiting === "change") waitFor(waiting, 0);
               dismissed.set(false);
@@ -512,7 +635,7 @@ export function Composer(props: ComposerProps) {
             onSubmit={() => send()}
             onPaste={onPaste}
             class="pr-3 text-[14px] leading-[21px] text-surface-foreground placeholder:text-surface-muted-foreground/60 caret-surface-foreground"
-            style={{ height: editorHeight() }}
+            style={expanded() ? { flexGrow: 1 } : { height: editorHeight() }}
           />
         </View>
         <If when={offer()}>

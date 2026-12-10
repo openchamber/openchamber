@@ -4,17 +4,28 @@ import type { ImeStep } from "openchamber-native";
 
 import { Composer } from "../../src/ui/composer/Composer";
 import type { ComposerApi, ComposerMessage } from "../../src/ui/composer/Composer";
-import { fixtureCommands, fixtureFiles, transcriptLines } from "../../src/ui/composer/composer.states";
+import {
+  fixtureAgents,
+  fixtureCommands,
+  fixtureFiles,
+  fixtureHistory,
+  fixtureSessions,
+  fixtureSkills,
+  fixtureSnippets,
+  transcriptLines,
+} from "../../src/ui/composer/composer.states";
 
 export const SENT_KEY = "__sent__";
 export const PROBE_KEY = "__text_probe__";
 export const COMPOSITION_KEY = "__composition__";
+export const DECORATIONS_KEY = "__decorations__";
 
 type Arrival = { at: number; length: number };
 
 export function ComposerFixture() {
   const sent: ComposerMessage[] = [];
   const dictating = signal(false);
+  const expanded = signal(false);
   const compositions: (string | null)[] = [];
   let arrivals: Arrival[] = [];
   let dictationInsert: ((text: string) => void) | undefined;
@@ -65,7 +76,7 @@ export function ComposerFixture() {
 
   return (
     <View testID="fixture" class="w-full flex-1 bg-background" onKeyDown={(event) => api?.redirectKey(event)}>
-      <View class="flex-1 min-h-0 overflow-hidden">
+      <View class={expanded() ? "h-0 overflow-hidden" : "flex-1 min-h-0 overflow-hidden"}>
         <View testID="transcript" selectable class="gap-4 px-10 pt-8">
           {transcriptLines.map((line, index) => (
             <Text testID={`line-${index}`} class="text-[14px] leading-[23px] text-foreground select-text">
@@ -74,10 +85,21 @@ export function ComposerFixture() {
           ))}
         </View>
       </View>
-      <View class="w-full px-10 pb-4">
+      <View class={`w-full px-10 pb-4 ${expanded() ? "flex-1 pt-6" : ""}`}>
         <Composer
           files={fixtureFiles}
           commands={fixtureCommands}
+          skills={fixtureSkills}
+          snippets={fixtureSnippets}
+          agents={fixtureAgents}
+          sessions={fixtureSessions}
+          history={host.params.history === "none" ? [] : fixtureHistory}
+          onExpandedChange={(next) => expanded.set(next)}
+          onDecorations={
+            host.params.decorations === "record"
+              ? (list) => void Storage.setItem(DECORATIONS_KEY, JSON.stringify(list))
+              : undefined
+          }
           autoFocus
           onSend={record}
           onReady={(ready) => (api = ready)}

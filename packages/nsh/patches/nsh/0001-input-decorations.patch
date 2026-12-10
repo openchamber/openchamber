@@ -1,0 +1,1447 @@
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index 6c63e63..fcec320 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -169,6 +169,8 @@ mod dirty {
+     /// Measure an input whose view is not made yet
+     /// ([`super::Core::measure_input`]).
+     pub(super) const INPUT_MEASURE: u32 = 1 << 21;
++    /// Emit [`crate::MountItem::InputDecorations`].
++    pub(super) const INPUT_DECORATIONS: u32 = 1 << 22;
+ }
+ 
+ /// A layout root other than the surface's: screens, modals and header
+@@ -516,6 +518,8 @@ struct InputState {
+     /// a composition that wraps a line grows the input as the text it
+     /// commits will; the value and `onChangeText` stay as they are.
+     composing: Option<String>,
++    /// `decorations`, as JS set them.
++    decorations: Arc<[crate::InputDecoration]>,
+     /// Everything but the text style, which comes from the node's style.
+     config: InputConfig,
+     /// Last content box sent to the platform.
+@@ -8659,6 +8663,14 @@ impl<M: TextEngine> Core<M> {
+                     }
+                 }
+             }
++            Prop::Decorations(list) => {
++                if let Some(input) = node.input.as_mut()
++                    && input.decorations != list
++                {
++                    input.decorations = list;
++                    flags |= dirty::INPUT_DECORATIONS;
++                }
++            }
+             Prop::DefaultValue(value) => {
+                 if let Some(input) = node.input.as_mut()
+                     && !input.value_set
+@@ -11269,6 +11281,9 @@ impl<M: TextEngine> Core<M> {
+             if !input.value.is_empty() {
+                 flags |= dirty::INPUT_VALUE;
+             }
++            if !input.decorations.is_empty() {
++                flags |= dirty::INPUT_DECORATIONS;
++            }
+         }
+         if let Some(component) = node.rare.as_deref_mut().and_then(|r| r.component.as_mut()) {
+             // The new component gets every property, and its slots' names.
+@@ -11678,6 +11693,12 @@ impl<M: TextEngine> Core<M> {
+                         count: input.count,
+                     });
+                 }
++                if flags & dirty::INPUT_DECORATIONS != 0 {
++                    self.mount.push(MountItem::InputDecorations {
++                        id,
++                        decorations: input.decorations.clone(),
++                    });
++                }
+             }
+             if flags & dirty::TEXT_MOUNT != 0 {
+                 self.queue_text(key);
+diff --git a/crates/nsh-core/src/js/host.rs b/crates/nsh-core/src/js/host.rs
+index ac9686d..d96dd8a 100644
+--- a/crates/nsh-core/src/js/host.rs
++++ b/crates/nsh-core/src/js/host.rs
+@@ -702,6 +702,47 @@ export interface CaretEvent {
+   pageBounds: Bounds;
+ }
+ 
++/** A range of an input's text drawn in a style of its own (`decorations`): syntax colors, a mention or a file shown as a chip. The text, its value and what is copied stay as typed. Offsets are UTF-16 units. Drawn by multiline inputs on macOS; elsewhere the text shows undecorated for now. */
++export interface InputDecoration {
++  start: number;
++  end: number;
++  /** The text's color. */
++  color?: ColorValue;
++  /** A fill behind the range. */
++  backgroundColor?: ColorValue;
++  /** A hairline around the fill. */
++  borderColor?: ColorValue;
++  /** The fill's corners, in points. */
++  borderRadius?: number;
++  /** The fill's height in points, centered on its line (0: the line's). */
++  height?: number;
++  fontWeight?: number | "normal" | "bold";
++  fontStyle?: "normal" | "italic";
++  /** The font's size times this. */
++  fontScale?: number;
++  /** Room after the range's last character, in points. */
++  spaceAfter?: number;
++  /** An SVG document drawn in the fill, `iconInset` points from its start, tinted with `iconColor` (else `color`). */
++  icon?: string;
++  iconColor?: ColorValue;
++  iconInset?: number;
++  iconSize?: number;
++  /** Text drawn in the fill in place of the range's own, which then takes no room (a session named by its title). */
++  label?: string;
++  /** Where the label starts in the fill, in points. */
++  labelInset?: number;
++  underline?: boolean;
++  strikethrough?: boolean;
++  /** Not drawn, keeps its room. */
++  hidden?: boolean;
++  /** Not drawn, takes no room. */
++  collapsed?: boolean;
++  /** The caret steps over it as over one character; an edit that reaches into it replaces all of it. */
++  atomic?: boolean;
++  /** The fill spans its lines' whole width (a fenced code block). */
++  block?: boolean;
++}
++
+ /** One end of a selection across a list's items: `onSelectionChange`'s `anchor` and `focus`. */
+ export interface TextSelectionEndpoint {
+   /** The item's key, as the list names it (`keyExtractor`, else the item's `key` or `id`, else its index). */
+diff --git a/crates/nsh-core/src/js/host_values.rs b/crates/nsh-core/src/js/host_values.rs
+index 5283448..70766e5 100644
+--- a/crates/nsh-core/src/js/host_values.rs
++++ b/crates/nsh-core/src/js/host_values.rs
+@@ -791,6 +791,83 @@ pub(crate) fn selection<I: HostInput>(input: &I, _: &mut HostCx) -> Option<Prop>
+     ))
+ }
+ 
++/// `decorations`: `[{ start, end, color, backgroundColor, borderColor,
++/// borderRadius, height, fontWeight, fontStyle, fontScale, spaceAfter, icon,
++/// iconColor, iconInset, iconSize, label, labelInset, underline,
++/// strikethrough, hidden,
++/// collapsed, atomic, block }]`,
++/// sorted by `start`; an entry without a range, or with an empty one, is
++/// left out.
++pub(crate) fn decorations<I: HostInput>(input: &I, _: &mut HostCx) -> Option<Prop> {
++    if input.is_nullish() {
++        return Some(Prop::Decorations(std::sync::Arc::from([])));
++    }
++    input.as_list()?;
++    let mut list: Vec<crate::InputDecoration> =
++        input.items().iter().filter_map(decoration).collect();
++    list.sort_by_key(|d| d.start);
++    Some(Prop::Decorations(list.into()))
++}
++
++fn decoration<I: HostInput>(item: &I) -> Option<crate::InputDecoration> {
++    let number = |key| item.field(key).and_then(|v| v.as_number());
++    let flag = |key| item.field(key).is_some_and(|v| v.truthy());
++    let color = |key| {
++        item.field(key)
++            .and_then(|v| v.as_string())
++            .and_then(|s| crate::Color::parse(&s))
++    };
++    let start = number("start")?.max(0.0) as u32;
++    let end = number("end")?.max(0.0) as u32;
++    if end <= start {
++        return None;
++    }
++    let weight = item.field("fontWeight").and_then(|v| {
++        v.as_number().or_else(|| {
++            v.as_string().and_then(|s| match s.as_str() {
++                "normal" => Some(400.0),
++                "bold" => Some(700.0),
++                other => other.parse().ok(),
++            })
++        })
++    });
++    let mut d = crate::InputDecoration::default();
++    d.start = start;
++    d.end = end;
++    d.color = color("color");
++    d.background = color("backgroundColor");
++    d.border = color("borderColor");
++    d.radius = number("borderRadius").unwrap_or(0.0).max(0.0) as f32;
++    d.height = number("height").unwrap_or(0.0).max(0.0) as f32;
++    d.weight = weight.map(|w| w.clamp(100.0, 900.0) as u16);
++    d.font_scale = number("fontScale").unwrap_or(0.0).max(0.0) as f32;
++    d.space_after = number("spaceAfter").unwrap_or(0.0) as f32;
++    d.icon = item
++        .field("icon")
++        .and_then(|v| v.as_string())
++        .filter(|s| !s.is_empty())
++        .map(std::sync::Arc::from);
++    d.icon_color = color("iconColor");
++    d.icon_inset = number("iconInset").unwrap_or(0.0) as f32;
++    d.icon_size = number("iconSize").unwrap_or(0.0).max(0.0) as f32;
++    d.label = item
++        .field("label")
++        .and_then(|v| v.as_string())
++        .map(std::sync::Arc::from);
++    d.label_inset = number("labelInset").unwrap_or(0.0).max(0.0) as f32;
++    d.italic = item
++        .field("fontStyle")
++        .and_then(|v| v.as_string())
++        .is_some_and(|s| s == "italic");
++    d.underline = flag("underline");
++    d.strikethrough = flag("strikethrough");
++    d.hidden = flag("hidden");
++    d.collapsed = flag("collapsed");
++    d.atomic = flag("atomic");
++    d.block = flag("block");
++    Some(d)
++}
++
+ /// `pan`: `{ x, y }` animated values.
+ pub(crate) fn pan<I: HostInput>(input: &I, _: &mut HostCx) -> Option<Prop> {
+     let axis = |key| input.field(key).and_then(|v| v.animated_node());
+diff --git a/crates/nsh-core/src/lib.rs b/crates/nsh-core/src/lib.rs
+index 2452ff3..0debd2c 100644
+--- a/crates/nsh-core/src/lib.rs
++++ b/crates/nsh-core/src/lib.rs
+@@ -145,7 +145,7 @@ pub use crate::{
+     image::ImageData,
+     keyboard::{KeyCapture, KeyEvent},
+     mount::{
+-        AudioSession, ImageOptions, InputConfig, ModalConfig, MountBatch, MountItem,
++        AudioSession, ImageOptions, InputConfig, InputDecoration, ModalConfig, MountBatch, MountItem,
+         NO_NATIVE_HEADER, NativeProps, NavShader, ScreenConfig, ScrollBehavior, StickyCell,
+         VideoProps, ViewKind, WebProps,
+     },
+diff --git a/crates/nsh-core/src/mount.rs b/crates/nsh-core/src/mount.rs
+index d7eb1a0..5f904d7 100644
+--- a/crates/nsh-core/src/mount.rs
++++ b/crates/nsh-core/src/mount.rs
+@@ -635,6 +635,69 @@ impl ModalConfig {
+     pub const LANDSCAPE_RIGHT: u8 = 8;
+ }
+ 
++/// A range of a text input's text drawn in a style of its own
++/// (`decorations`): the app's syntax colors, a mention or a file reference
++/// shown as a chip. Decorations change only how the text looks; the text,
++/// the value JS reads and what is sent stay as typed. Offsets are UTF-16
++/// units of the text, as `onSelectionChange` reports them.
++#[derive(Debug, Clone, PartialEq, Default)]
++#[non_exhaustive]
++pub struct InputDecoration {
++    /// Where the range starts.
++    pub start: u32,
++    /// Where it ends (exclusive).
++    pub end: u32,
++    /// The text's color.
++    pub color: Option<Color>,
++    /// A fill behind the range's text.
++    pub background: Option<Color>,
++    /// A hairline around the fill.
++    pub border: Option<Color>,
++    /// The corners of the fill, in points: a chip's pill.
++    pub radius: f32,
++    /// The fill's height in points, centered on its line; 0 is the line's.
++    pub height: f32,
++    /// The weight of the font (100 to 900); `None` keeps the input's.
++    pub weight: Option<u16>,
++    /// The font's size times this (a chip's smaller label); 0 keeps it.
++    pub font_scale: f32,
++    /// Room after the range's last character, in points (kerning).
++    pub space_after: f32,
++    /// An icon drawn in the fill, `icon_inset` points from its start: an
++    /// SVG document, tinted with `icon_color` (else `color`).
++    pub icon: Option<std::sync::Arc<str>>,
++    /// The icon's tint.
++    pub icon_color: Option<Color>,
++    /// Where the icon starts in the fill, in points.
++    pub icon_inset: f32,
++    /// The icon's side, in points.
++    pub icon_size: f32,
++    /// Text drawn in the fill in place of the range's own, which takes no
++    /// room then (a chip naming a session by its title, a file by its
++    /// name): in `color`, at `font_scale`, `label_inset` points from the
++    /// fill's start, with `space_after` points after it.
++    pub label: Option<std::sync::Arc<str>>,
++    /// Where the label starts in the fill, in points.
++    pub label_inset: f32,
++    /// Slanted.
++    pub italic: bool,
++    /// Underlined.
++    pub underline: bool,
++    /// Struck through.
++    pub strikethrough: bool,
++    /// The text is not drawn but keeps its room.
++    pub hidden: bool,
++    /// The text is not drawn and takes no room (a chip's `@`, folders or
++    /// brackets); it is still in the text, and atomic with what is shown.
++    pub collapsed: bool,
++    /// The caret steps over the range as over one character and a deletion
++    /// that reaches into it takes all of it (a chip).
++    pub atomic: bool,
++    /// The fill spans the whole width of the lines the range is on (a
++    /// fenced code block) instead of its text alone.
++    pub block: bool,
++}
++
+ /// Everything about a text input except its text.
+ #[derive(Debug, Clone, PartialEq)]
+ pub struct InputConfig {
+@@ -1118,6 +1181,14 @@ pub enum MountItem {
+         /// it if the user typed since (see [`crate::EventPayload::Text`]).
+         count: u32,
+     },
++    /// The decorations of an input's text (`decorations`), all of them,
++    /// sorted by `start`. A platform that draws none ignores it.
++    InputDecorations {
++        /// Input view.
++        id: NodeId,
++        /// The ranges and their styles.
++        decorations: std::sync::Arc<[InputDecoration]>,
++    },
+     /// Where the text of an input goes (inside padding and border).
+     InputContent {
+         /// Input view.
+@@ -1205,6 +1276,7 @@ impl MountItem {
+             | M::ViewProps { id, .. }
+             | M::Input { id, .. }
+             | M::InputValue { id, .. }
++            | M::InputDecorations { id, .. }
+             | M::NativeProps { id, .. }
+             | M::Component { id, .. }
+             | M::ComponentProps { id, .. } => Some(*id),
+diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
+index c1d8952..a0eeea2 100644
+--- a/crates/nsh-core/src/ops.rs
++++ b/crates/nsh-core/src/ops.rs
+@@ -3879,6 +3879,11 @@ pub enum Prop {
+     /// `defaultValue`: the initial text.
+     #[prop(js = "defaultValue", once, on = INPUT)]
+     DefaultValue(String),
++    /// `decorations`: ranges of the text drawn in styles of their own
++    /// (colors, a fill, a chip's pill, a weight), which change how the text
++    /// looks and never the text itself ([`crate::InputDecoration`]).
++    #[prop(js = "decorations", on = INPUT, with = crate::js::host_values::decorations, reset = Prop::Decorations(std::sync::Arc::from([])), ts = "InputDecoration[]")]
++    Decorations(std::sync::Arc<[crate::InputDecoration]>),
+     /// `placeholder`: shown while the input is empty.
+     #[prop(js = "placeholder", on = INPUT, shared)]
+     Placeholder(String),
+diff --git a/crates/nsh-platform-android/src/encode.rs b/crates/nsh-platform-android/src/encode.rs
+index c187238..c4cd059 100644
+--- a/crates/nsh-platform-android/src/encode.rs
++++ b/crates/nsh-platform-android/src/encode.rs
+@@ -537,6 +537,9 @@ pub(crate) fn encode(batch: MountBatch, web_generation: u64) -> Encoded {
+                 e.int(id as i32);
+                 input(&mut e, &config);
+             }
++            // Not drawn on this platform yet: the text shows undecorated.
++            // docs/dev/input-decorations.md says how it will be.
++            MountItem::InputDecorations { .. } => {}
+             MountItem::InputValue { id, text, count } => {
+                 e.int(INPUT_VALUE);
+                 e.int(id as i32);
+diff --git a/crates/nsh-platform-ios/src/mount.rs b/crates/nsh-platform-ios/src/mount.rs
+index 0e2e02e..99ffba1 100644
+--- a/crates/nsh-platform-ios/src/mount.rs
++++ b/crates/nsh-platform-ios/src/mount.rs
+@@ -2188,6 +2188,9 @@ impl Mounter {
+                     input.set_accessory(accessory.as_deref(), false);
+                 }
+             }
++            // Not drawn on this platform yet: the text shows undecorated.
++            // docs/dev/input-decorations.md says how it will be.
++            MountItem::InputDecorations { .. } => {}
+             MountItem::InputValue { id, text, count } => {
+                 let stale = match self.slot_mut(id) {
+                     Some(Slot {
+diff --git a/crates/nsh-platform-linux/src/mount.rs b/crates/nsh-platform-linux/src/mount.rs
+index 611786d..59d1ade 100644
+--- a/crates/nsh-platform-linux/src/mount.rs
++++ b/crates/nsh-platform-linux/src/mount.rs
+@@ -416,6 +416,9 @@ impl Mounter {
+                     crate::text_input::config(surface, view, config);
+                 }
+             }
++            // Not drawn on this platform yet: the text shows undecorated.
++            // docs/dev/input-decorations.md says how it will be.
++            MountItem::InputDecorations { .. } => {}
+             MountItem::InputValue { id, text, count } => {
+                 let stale = self
+                     .get(*id)
+diff --git a/crates/nsh-platform-macos/src/lib.rs b/crates/nsh-platform-macos/src/lib.rs
+index d31ebba..8b186d9 100644
+--- a/crates/nsh-platform-macos/src/lib.rs
++++ b/crates/nsh-platform-macos/src/lib.rs
+@@ -66,6 +66,7 @@ mod surface;
+ mod synth;
+ mod system;
+ mod text;
++mod text_decorations;
+ mod text_input;
+ mod transition;
+ mod tray;
+diff --git a/crates/nsh-platform-macos/src/mount.rs b/crates/nsh-platform-macos/src/mount.rs
+index eb65bca..1addd49 100644
+--- a/crates/nsh-platform-macos/src/mount.rs
++++ b/crates/nsh-platform-macos/src/mount.rs
+@@ -813,6 +813,11 @@ impl Mounter {
+                     crate::text_input::config(surface, view, config);
+                 }
+             }
++            MountItem::InputDecorations { id, decorations } => {
++                if let Some(view) = self.get(*id) {
++                    crate::text_input::decorations(view, decorations.clone());
++                }
++            }
+             MountItem::InputValue { id, text, count } => {
+                 let stale = self
+                     .get(*id)
+diff --git a/crates/nsh-platform-macos/src/text_decorations.rs b/crates/nsh-platform-macos/src/text_decorations.rs
+new file mode 100644
+index 0000000..2768a07
+--- /dev/null
++++ b/crates/nsh-platform-macos/src/text_decorations.rs
+@@ -0,0 +1,695 @@
++//! Decorations of a multiline input's text (`decorations`,
++//! [`nsh_core::InputDecoration`]): ranges drawn in styles of their own
++//! without changing the text.
++//!
++//! - Colors, underlines, strikethroughs and hidden text are TextKit 2
++//!   rendering attributes, which the text layout manager draws and which
++//!   never enter the text storage: they take no undo step, never become
++//!   the attributes of typed text and cost nothing outside the fragments
++//!   shown. A validator applies them to each fragment as it is laid out,
++//!   from the list kept here, so a long text pays only for what shows.
++//! - A weight or a slant changes the glyphs' widths, which rendering
++//!   attributes cannot: those are font attributes of the text storage,
++//!   reset to the input's font where they were set before, and kept out
++//!   of the typing attributes (a letter typed after a bold word is not
++//!   bold).
++//! - Fills (a chip's pill, inline code, a fenced block's band) are drawn
++//!   by the text view under its text ([`draw_fills`]), from the segments
++//!   TextKit 2 laid the range out in.
++//! - Atomic ranges: the caret steps over them, a selection that cuts one
++//!   takes all of it, and an edit that reaches into one replaces all of
++//!   it ([`snap_selection`], [`atomic_edit`]).
++//!
++//! The list answers the text JS last read. Until the next one comes, an
++//! edit moves the decorations after it by its length and drops the ones it
++//! cuts ([`Decor::edited`]), so typing never repaints a color one letter
++//! off for a frame. Nothing changes while an input method composes: the
++//! marked text keeps the platform's look, and the list applies when the
++//! composition ends.
++
++use std::{
++    cell::{Cell, RefCell},
++    ptr::NonNull,
++    rc::Rc,
++    sync::Arc,
++};
++
++use block2::RcBlock;
++use nsh_core::InputDecoration;
++use objc2::{
++    AnyThread, ClassType, msg_send,
++    rc::Retained,
++    runtime::{AnyClass, AnyObject, Bool},
++};
++use objc2_app_kit::{
++    NSBezierPath, NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSImage,
++    NSKernAttributeName,
++    NSStrikethroughStyleAttributeName, NSTextInputClient, NSTextView,
++    NSUnderlineStyleAttributeName,
++};
++use objc2_core_foundation::{CGFloat, CGRect};
++use objc2_foundation::{NSNumber, NSPoint, NSRange, NSRect, NSSize, NSString};
++
++/// The input's own font and letter spacing, which a range gets back once
++/// no decoration styles it.
++pub(crate) struct Base {
++    pub(crate) font: Retained<NSFont>,
++    pub(crate) kern: Option<f64>,
++}
++
++/// An input's decorations, shared with its TextKit 2 validator.
++#[derive(Default)]
++pub(crate) struct Decor {
++    /// As JS sent them, moved by the edits made since.
++    list: Rc<RefCell<Arc<[InputDecoration]>>>,
++    /// The storage ranges given a font or a kern of a decoration's, reset
++    /// to the input's before the next list applies.
++    fonts: RefCell<Vec<NSRange>>,
++    /// The validator is installed on the view's text layout manager.
++    validating: Cell<bool>,
++    /// A list came while an input method composed.
++    pending: Cell<bool>,
++}
++
++impl Decor {
++    /// Whether any range is decorated.
++    pub(crate) fn is_empty(&self) -> bool {
++        self.list.borrow().is_empty()
++    }
++
++    pub(crate) fn has_styled_fonts(&self) -> bool {
++        !self.fonts.borrow().is_empty()
++    }
++
++    /// Whether a range is atomic.
++    fn has_atomic(&self) -> bool {
++        self.list.borrow().iter().any(|d| d.atomic)
++    }
++
++    /// Moves the decorations past an edit that replaced `range` with
++    /// `inserted` UTF-16 units: those after it shift, those it cuts go,
++    /// one it ends at or starts at keeps its extent.
++    pub(crate) fn edited(&self, range: NSRange, inserted: usize) {
++        let mut list = self.list.borrow_mut();
++        if list.is_empty() {
++            return;
++        }
++        let start = range.location as i64;
++        let end = (range.location + range.length) as i64;
++        let delta = inserted as i64 - range.length as i64;
++        let moved: Vec<InputDecoration> = list
++            .iter()
++            .filter_map(|d| {
++                let (s, e) = (i64::from(d.start), i64::from(d.end));
++                if e <= start {
++                    return Some(d.clone());
++                }
++                if s >= end {
++                    let mut d = d.clone();
++                    d.start = (s + delta).max(0) as u32;
++                    d.end = (e + delta).max(0) as u32;
++                    return Some(d);
++                }
++                None
++            })
++            .collect();
++        *list = moved.into();
++    }
++}
++
++/// Sets `list` as the input's decorations and shows them in `view`.
++pub(crate) fn set(view: &NSTextView, decor: &Decor, list: Arc<[InputDecoration]>, base: &Base) {
++    *decor.list.borrow_mut() = list;
++    apply(view, decor, base);
++}
++
++/// Shows the decorations kept in `decor` in `view` again: after a new
++/// list, a value from JS (which replaced the text's attributes) or the end
++/// of a composition.
++pub(crate) fn apply(view: &NSTextView, decor: &Decor, base: &Base) {
++    if view.hasMarkedText() {
++        decor.pending.set(true);
++        return;
++    }
++    decor.pending.set(false);
++    install_validator(view, decor);
++    apply_fonts(view, decor, base);
++    if let Some((manager, content)) = text_kit_2(view) {
++        // SAFETY: TextKit 2 objects of a text view, on the main thread.
++        unsafe {
++            let all: Retained<AnyObject> = msg_send![&*content, documentRange];
++            let _: () = msg_send![&*manager, invalidateRenderingAttributesForTextRange: &*all];
++        }
++    }
++    view.setNeedsDisplay(true);
++}
++
++/// Applies a list that came during a composition, once it ended.
++pub(crate) fn composition_ended(view: &NSTextView, decor: &Decor, base: &Base) {
++    if decor.pending.get() {
++        apply(view, decor, base);
++    }
++}
++
++/// The text view's TextKit 2 layout manager and content manager; `None`
++/// for a view on TextKit 1 (never asked for its layout manager, which would
++/// switch it).
++fn text_kit_2(view: &NSTextView) -> Option<(Retained<AnyObject>, Retained<AnyObject>)> {
++    // SAFETY: NSTextView's TextKit 2 accessors (macOS 12), on the main thread.
++    unsafe {
++        let manager: Option<Retained<AnyObject>> = msg_send![view, textLayoutManager];
++        let manager = manager?;
++        let content: Option<Retained<AnyObject>> = msg_send![&*manager, textContentManager];
++        Some((manager, content?))
++    }
++}
++
++/// UTF-16 offset of `location` in the document of `content`.
++///
++/// # Safety
++///
++/// `content` is a text content manager and `location` one of its
++/// locations, on the main thread.
++unsafe fn offset_of(content: &AnyObject, location: &AnyObject) -> usize {
++    // SAFETY: as the caller says.
++    unsafe {
++        let all: Retained<AnyObject> = msg_send![content, documentRange];
++        let start: Retained<AnyObject> = msg_send![&*all, location];
++        let offset: isize = msg_send![content, offsetFromLocation: &*start, toLocation: location];
++        offset.max(0) as usize
++    }
++}
++
++/// The text range of UTF-16 offsets `start..end` in `content`.
++///
++/// # Safety
++///
++/// `content` is a text content manager, on the main thread.
++unsafe fn text_range(content: &AnyObject, start: usize, end: usize) -> Option<Retained<AnyObject>> {
++    // SAFETY: as the caller says; NSTextRange's own initializer.
++    unsafe {
++        let all: Retained<AnyObject> = msg_send![content, documentRange];
++        let origin: Retained<AnyObject> = msg_send![&*all, location];
++        let from: Option<Retained<AnyObject>> =
++            msg_send![content, locationFromLocation: &*origin, withOffset: start as isize];
++        let to: Option<Retained<AnyObject>> =
++            msg_send![content, locationFromLocation: &*origin, withOffset: end as isize];
++        let (from, to) = (from?, to?);
++        let class = AnyClass::get(c"NSTextRange")?;
++        let range: *mut AnyObject = msg_send![class, alloc];
++        let range: *mut AnyObject = msg_send![range, initWithLocation: &*from, endLocation: &*to];
++        Retained::from_raw(range)
++    }
++}
++
++/// Installs, once per view, the validator that gives each fragment TextKit
++/// 2 lays out the rendering attributes of the decorations over it.
++fn install_validator(view: &NSTextView, decor: &Decor) {
++    if decor.validating.get() {
++        return;
++    }
++    let Some((manager, _)) = text_kit_2(view) else {
++        return;
++    };
++    let list = Rc::downgrade(&decor.list);
++    let block = RcBlock::new(move |manager: NonNull<AnyObject>, fragment: NonNull<AnyObject>| {
++        let Some(list) = list.upgrade() else {
++            return;
++        };
++        // SAFETY: TextKit 2 hands the validator its own manager and a
++        // fragment, on the main thread.
++        unsafe { validate(manager.as_ref(), fragment.as_ref(), &list.borrow()) };
++    });
++    // SAFETY: the property copies the block; on the main thread.
++    let _: () = unsafe { msg_send![&*manager, setRenderingAttributesValidator: &*block] };
++    decor.validating.set(true);
++}
++
++/// Sets the rendering attributes of `fragment` from `list`.
++///
++/// # Safety
++///
++/// TextKit 2 objects, on the main thread.
++unsafe fn validate(manager: &AnyObject, fragment: &AnyObject, list: &[InputDecoration]) {
++    // SAFETY: as the caller says.
++    unsafe {
++        let Some(content): Option<Retained<AnyObject>> = msg_send![manager, textContentManager]
++        else {
++            return;
++        };
++        let range: Retained<AnyObject> = msg_send![fragment, rangeInElement];
++        let from: Retained<AnyObject> = msg_send![&*range, location];
++        let to: Retained<AnyObject> = msg_send![&*range, endLocation];
++        let start = offset_of(&content, &from);
++        let end = offset_of(&content, &to);
++        let empty = objc2_foundation::NSDictionary::<NSString, AnyObject>::new();
++        let _: () = msg_send![manager, setRenderingAttributes: &*empty, forTextRange: &*range];
++        for d in list {
++            let (s, e) = (d.start as usize, d.end as usize);
++            if e <= start || s >= end {
++                continue;
++            }
++            let Some(sub) = text_range(&content, s.max(start), e.min(end)) else {
++                continue;
++            };
++            let color = if d.hidden || takes_no_room(d) {
++                Some(NSColor::clearColor())
++            } else {
++                d.color.map(crate::text_input::ns_color)
++            };
++            if let Some(color) = color {
++                let _: () = msg_send![manager, addRenderingAttribute: NSForegroundColorAttributeName, value: &*color, forTextRange: &*sub];
++            }
++            if d.underline {
++                let one = NSNumber::new_isize(1);
++                let _: () = msg_send![manager, addRenderingAttribute: NSUnderlineStyleAttributeName, value: &*one, forTextRange: &*sub];
++            }
++            if d.strikethrough {
++                let one = NSNumber::new_isize(1);
++                let _: () = msg_send![manager, addRenderingAttribute: NSStrikethroughStyleAttributeName, value: &*one, forTextRange: &*sub];
++            }
++        }
++    }
++}
++
++/// The font of `base` at decoration `d`'s weight and slant.
++fn font_for(base: &NSFont, d: &InputDecoration) -> Option<Retained<NSFont>> {
++    if d.weight.is_none() && !d.italic && d.font_scale <= 0.0 && !takes_no_room(d) {
++        return None;
++    }
++    styled_font(base, d, takes_no_room(d))
++}
++
++/// The range's own text takes no room: it is collapsed, or a label is
++/// drawn in its place.
++fn takes_no_room(d: &InputDecoration) -> bool {
++    d.collapsed || d.label.is_some()
++}
++
++/// The font of a label drawn in place of a range.
++fn label_font(base: &NSFont, d: &InputDecoration) -> Retained<NSFont> {
++    styled_font(base, d, false).unwrap_or_else(|| objc2::Message::retain(base))
++}
++
++fn styled_font(base: &NSFont, d: &InputDecoration, collapsed: bool) -> Option<Retained<NSFont>> {
++    // SAFETY: NSFontDescriptor's own methods, on the main thread.
++    unsafe {
++        let mut descriptor: Retained<AnyObject> = msg_send![base, fontDescriptor];
++        if let Some(weight) = d.weight {
++            // NSFontWeight: the appearance's weight, from -1 to 1.
++            let value = match weight {
++                0..=150 => -0.8,
++                151..=250 => -0.6,
++                251..=350 => -0.4,
++                351..=450 => 0.0,
++                451..=550 => 0.23,
++                551..=650 => 0.3,
++                651..=750 => 0.4,
++                751..=850 => 0.56,
++                _ => 0.62,
++            };
++            let number = NSNumber::new_f64(value);
++            let traits = objc2_foundation::NSDictionary::<NSString, AnyObject>::from_slices(
++                &[&*NSString::from_str("NSCTFontWeightTrait")],
++                &[&*number as &AnyObject],
++            );
++            let attributes = objc2_foundation::NSDictionary::<NSString, AnyObject>::from_slices(
++                &[&*NSString::from_str("NSCTFontTraitsAttribute")],
++                &[&*traits as &AnyObject],
++            );
++            descriptor = msg_send![&*descriptor, fontDescriptorByAddingAttributes: &*attributes];
++        }
++        if d.italic {
++            let traits: u32 = msg_send![&*descriptor, symbolicTraits];
++            let italic: Option<Retained<AnyObject>> =
++                msg_send![&*descriptor, fontDescriptorWithSymbolicTraits: traits | 1];
++            if let Some(italic) = italic {
++                descriptor = italic;
++            }
++        }
++        let size = if collapsed {
++            // Next to nothing wide; not zero, which the font system reads as
++            // "the default size".
++            0.01
++        } else if d.font_scale > 0.0 {
++            base.pointSize() * CGFloat::from(d.font_scale)
++        } else {
++            base.pointSize()
++        };
++        msg_send![NSFont::class(), fontWithDescriptor: &*descriptor, size: size]
++    }
++}
++
++/// Resets the fonts and kerning set for the last list and sets this
++/// list's.
++fn apply_fonts(view: &NSTextView, decor: &Decor, base: &Base) {
++    // SAFETY: the text view's own storage, on the main thread.
++    let Some(storage) = (unsafe { view.textStorage() }) else {
++        return;
++    };
++    let length = storage.length();
++    let clamp = |start: usize, end: usize| {
++        let (start, end) = (start.min(length), end.min(length));
++        (end > start).then(|| NSRange::new(start, end - start))
++    };
++    let list = decor.list.borrow().clone();
++    let mut fonts: Vec<(NSRange, Retained<NSFont>)> = Vec::new();
++    let mut kerns: Vec<(NSRange, f64)> = Vec::new();
++    for d in list.iter() {
++        if let Some(font) = font_for(&base.font, d)
++            && let Some(range) = clamp(d.start as usize, d.end as usize)
++        {
++            fonts.push((range, font));
++        }
++        let room = match &d.label {
++            Some(label) => label_room(label, &label_font(&base.font, d), d),
++            None => f64::from(d.space_after),
++        };
++        if room != 0.0
++            && let Some(range) = clamp(d.end as usize - 1, d.end as usize)
++        {
++            kerns.push((range, base.kern.unwrap_or(0.0) + room));
++        }
++    }
++    let old: Vec<NSRange> = decor.fonts.borrow_mut().drain(..).collect();
++    if old.is_empty() && fonts.is_empty() && kerns.is_empty() {
++        return;
++    }
++    storage.beginEditing();
++    for range in old {
++        let Some(range) = clamp(range.location, range.location + range.length) else {
++            continue;
++        };
++        // SAFETY: a range inside the storage; values of the keys' types.
++        unsafe {
++            storage.addAttribute_value_range(NSFontAttributeName, &*base.font, range);
++            match base.kern {
++                Some(kern) => storage.addAttribute_value_range(NSKernAttributeName, &*NSNumber::new_f64(kern), range),
++                None => storage.removeAttribute_range(NSKernAttributeName, range),
++            }
++        }
++    }
++    let mut touched = decor.fonts.borrow_mut();
++    for (range, font) in &fonts {
++        // SAFETY: a range inside the storage; a font value.
++        unsafe { storage.addAttribute_value_range(NSFontAttributeName, &**font, *range) };
++        touched.push(*range);
++    }
++    for (range, kern) in &kerns {
++        // SAFETY: a range inside the storage; a number value.
++        unsafe { storage.addAttribute_value_range(NSKernAttributeName, &*NSNumber::new_f64(*kern), *range) };
++        touched.push(*range);
++    }
++    drop(touched);
++    storage.endEditing();
++    keep_typing_font(view, base, decor);
++}
++
++/// Keeps the input's own font and kerning in the typing attributes while
++/// the storage holds those of decorations: text typed after a chip's label
++/// or a bold word is plain.
++pub(crate) fn keep_typing_font(view: &NSTextView, base: &Base, decor: &Decor) {
++    if decor.fonts.borrow().is_empty() {
++        return;
++    }
++    let attributes = view.typingAttributes();
++    let mutable = objc2_foundation::NSMutableDictionary::dictionaryWithDictionary(&attributes);
++    // SAFETY: values of the keys' types, on the main thread.
++    unsafe {
++        mutable.setObject_forKey(&*base.font as &AnyObject, objc2::runtime::ProtocolObject::from_ref(NSFontAttributeName));
++        match base.kern {
++            Some(kern) => mutable.setObject_forKey(
++                &*NSNumber::new_f64(kern) as &AnyObject,
++                objc2::runtime::ProtocolObject::from_ref(NSKernAttributeName),
++            ),
++            None => mutable.removeObjectForKey(NSKernAttributeName),
++        }
++        view.setTypingAttributes(&mutable);
++    }
++}
++
++/// The range a selection change to `proposed` should take: a caret inside
++/// an atomic range moves to its edge in the direction it was going (from
++/// `old`), and a selection that cuts one takes all of it.
++pub(crate) fn snap_selection(decor: &Decor, old: NSRange, proposed: NSRange) -> NSRange {
++    if !decor.has_atomic() {
++        return proposed;
++    }
++    let list = decor.list.borrow();
++    let mut start = proposed.location;
++    let mut end = proposed.location + proposed.length;
++    for d in list.iter().filter(|d| d.atomic) {
++        let (s, e) = (d.start as usize, d.end as usize);
++        if proposed.length == 0 {
++            if start > s && start < e {
++                let caret = if old.location <= s {
++                    e
++                } else if old.location >= e {
++                    s
++                } else if start - s < e - start {
++                    s
++                } else {
++                    e
++                };
++                return NSRange::new(caret, 0);
++            }
++            continue;
++        }
++        if start > s && start < e {
++            start = s;
++        }
++        if end > s && end < e {
++            end = e;
++        }
++    }
++    NSRange::new(start, end - start)
++}
++
++/// The range an edit of `range` must replace so that it cuts no atomic
++/// range: all of every atomic range it reaches into. `None` when it cuts
++/// none.
++pub(crate) fn atomic_edit(decor: &Decor, range: NSRange) -> Option<NSRange> {
++    if !decor.has_atomic() {
++        return None;
++    }
++    let list = decor.list.borrow();
++    let mut start = range.location;
++    let mut end = range.location + range.length;
++    let mut grown = false;
++    for d in list.iter().filter(|d| d.atomic) {
++        let (s, e) = (d.start as usize, d.end as usize);
++        let cuts = (start > s && start < e) || (end > s && end < e);
++        if cuts {
++            start = start.min(s);
++            end = end.max(e);
++            grown = true;
++        }
++    }
++    grown.then(|| NSRange::new(start, end - start))
++}
++
++/// Draws the fills of the decorations shown in `rect` under the text of
++/// `view`.
++pub(crate) fn draw_fills(
++    view: &NSTextView,
++    decor: &Decor,
++    rect: NSRect,
++    base_font: impl FnOnce() -> Retained<NSFont>,
++) {
++    let list = decor.list.borrow();
++    if !list.iter().any(|d| d.background.is_some() || d.border.is_some() || d.icon.is_some()) {
++        return;
++    }
++    let Some((manager, content)) = text_kit_2(view) else {
++        return;
++    };
++    let origin = view.textContainerOrigin();
++    let width = view.bounds().size.width;
++    let base_font = list.iter().any(|d| d.label.is_some()).then(base_font);
++    // SAFETY: TextKit 2 objects of the view, on the main thread.
++    let visible = unsafe { viewport_offsets(&manager, &content) };
++    for d in list.iter() {
++        if d.background.is_none() && d.border.is_none() && d.icon.is_none() {
++            continue;
++        }
++        if let Some((from, to)) = visible
++            && (d.end as usize <= from || d.start as usize >= to)
++        {
++            continue;
++        }
++        // SAFETY: as above.
++        let Some(range) = (unsafe { text_range(&content, d.start as usize, d.end as usize) }) else {
++            continue;
++        };
++        let mut frames: Vec<CGRect> = Vec::new();
++        {
++            let frames_cell = RefCell::new(&mut frames);
++            let block = RcBlock::new(
++                |_range: *mut AnyObject, frame: CGRect, _baseline: CGFloat, _container: *mut AnyObject| -> Bool {
++                    frames_cell.borrow_mut().push(frame);
++                    Bool::YES
++                },
++            );
++            // SAFETY: TextKit 2's own enumeration; the block lives across
++            // the call. Type 0 is the standard segments, options none.
++            let _: () = unsafe {
++                msg_send![&*manager, enumerateTextSegmentsInRange: &*range, type: 0isize, options: 0usize, usingBlock: &*block]
++            };
++        }
++        let mut first = true;
++        for frame in frames {
++            let is_first = std::mem::replace(&mut first, false);
++            let mut r = NSRect::new(
++                NSPoint::new(frame.origin.x + origin.x, frame.origin.y + origin.y),
++                NSSize::new(frame.size.width, frame.size.height),
++            );
++            if r.origin.y > rect.origin.y + rect.size.height || r.origin.y + r.size.height < rect.origin.y {
++                continue;
++            }
++            let label = d.label.as_deref().filter(|_| is_first);
++            let font = label.zip(base_font.as_deref()).map(|(_, base)| label_font(base, d));
++            if let (Some(label), Some(font)) = (label, &font) {
++                // TextKit's segment frame excludes the trailing kern used to reserve the label's width.
++                r.size.width = r.size.width.max(label_room(label, font, d));
++            }
++            if d.block {
++                r.origin.x = 0.0;
++                r.size.width = width;
++            }
++            if d.height > 0.0 && CGFloat::from(d.height) < r.size.height {
++                let height = CGFloat::from(d.height);
++                r.origin.y += (r.size.height - height) / 2.0;
++                r.size.height = height;
++            }
++            let radius = CGFloat::from(d.radius).min(r.size.height / 2.0);
++            if let Some(color) = d.background {
++                crate::text_input::ns_color(color).setFill();
++                NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(r, radius, radius).fill();
++            }
++            if let Some(color) = d.border {
++                crate::text_input::ns_color(color).setStroke();
++                let line = NSRect::new(
++                    NSPoint::new(r.origin.x + 0.5, r.origin.y + 0.5),
++                    NSSize::new((r.size.width - 1.0).max(0.0), (r.size.height - 1.0).max(0.0)),
++                );
++                let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(line, (radius - 0.5).max(0.0), (radius - 0.5).max(0.0));
++                path.setLineWidth(1.0);
++                path.stroke();
++            }
++            if let (Some(label), Some(font)) = (label, &font) {
++                draw_label(label, d, font, r);
++            }
++            if is_first
++                && let Some(svg) = &d.icon
++                && let Some(tint) = d.icon_color.or(d.color)
++            {
++                let side = if d.icon_size > 0.0 { CGFloat::from(d.icon_size) } else { r.size.height * 0.8 };
++                let at = NSRect::new(
++                    NSPoint::new(r.origin.x + CGFloat::from(d.icon_inset), r.origin.y + (r.size.height - side) / 2.0),
++                    NSSize::new(side, side),
++                );
++                if let Some(image) = icon(svg, tint) {
++                    image.drawInRect(at);
++                }
++            }
++        }
++    }
++}
++
++/// The UTF-16 offsets TextKit 2's viewport lays out now, when it says.
++///
++/// # Safety
++///
++/// TextKit 2 objects, on the main thread.
++unsafe fn viewport_offsets(manager: &AnyObject, content: &AnyObject) -> Option<(usize, usize)> {
++    // SAFETY: as the caller says.
++    unsafe {
++        let controller: Option<Retained<AnyObject>> = msg_send![manager, textViewportLayoutController];
++        let range: Option<Retained<AnyObject>> = msg_send![&*controller?, viewportRange];
++        let range = range?;
++        let from: Retained<AnyObject> = msg_send![&*range, location];
++        let to: Retained<AnyObject> = msg_send![&*range, endLocation];
++        Some((offset_of(content, &from), offset_of(content, &to)))
++    }
++}
++
++thread_local! {
++    /// Icons as tinted images, by their SVG and tint (main thread).
++    static ICONS: RefCell<std::collections::HashMap<(Arc<str>, u32), Option<Retained<NSImage>>>> =
++        RefCell::new(std::collections::HashMap::new());
++}
++
++/// The SVG `svg` as an image whose opaque shapes take `tint`, made once.
++fn icon(svg: &Arc<str>, tint: nsh_core::Color) -> Option<Retained<NSImage>> {
++    let (r, g, b, a) = tint.to_f64();
++    let key = ((r * 255.0) as u32) << 24 | ((g * 255.0) as u32) << 16 | ((b * 255.0) as u32) << 8 | (a * 255.0) as u32;
++    ICONS.with_borrow_mut(|icons| {
++        icons
++            .entry((svg.clone(), key))
++            .or_insert_with(|| tinted(svg, tint))
++            .clone()
++    })
++}
++
++fn tinted(svg: &str, tint: nsh_core::Color) -> Option<Retained<NSImage>> {
++    let data = objc2_foundation::NSData::with_bytes(svg.as_bytes());
++    let image = NSImage::initWithData(NSImage::alloc(), &data)?;
++    let size = image.size();
++    let color = crate::text_input::ns_color(tint);
++    let source = image.clone();
++    let handler = RcBlock::new(move |rect: NSRect| -> Bool {
++        source.drawInRect(rect);
++        color.set();
++        // NSCompositingOperationSourceAtop: the color only where the icon is.
++        objc2_app_kit::NSRectFillUsingOperation(rect, objc2_app_kit::NSCompositingOperation::SourceAtop);
++        Bool::YES
++    });
++    Some(NSImage::imageWithSize_flipped_drawingHandler(size, false, &handler))
++}
++
++/// The width of `label` set in `font`, in points.
++fn label_width(label: &str, font: &NSFont) -> f64 {
++    let text = label_string(label, font, None);
++    // SAFETY: NSAttributedString's drawing size (AppKit), on the main thread.
++    let size: NSSize = unsafe { msg_send![&*text, size] };
++    size.width
++}
++
++fn label_room(label: &str, font: &NSFont, d: &InputDecoration) -> f64 {
++    f64::from(d.label_inset) + label_width(label, font) + f64::from(d.space_after)
++}
++
++fn label_string(label: &str, font: &NSFont, color: Option<&NSColor>) -> Retained<objc2_foundation::NSAttributedString> {
++    let keys: Vec<&NSString> = match color {
++        Some(_) => vec![unsafe { NSFontAttributeName }, unsafe { NSForegroundColorAttributeName }],
++        None => vec![unsafe { NSFontAttributeName }],
++    };
++    let values: Vec<&AnyObject> = match color {
++        Some(color) => vec![font as &AnyObject, color as &AnyObject],
++        None => vec![font as &AnyObject],
++    };
++    let attributes = objc2_foundation::NSDictionary::<NSString, AnyObject>::from_slices(&keys, &values);
++    // SAFETY: a dictionary of text attributes.
++    unsafe {
++        objc2_foundation::NSAttributedString::initWithString_attributes(
++            objc2_foundation::NSAttributedString::alloc(),
++            &NSString::from_str(label),
++            Some(&attributes),
++        )
++    }
++}
++
++/// Draws `label` in fill `rect`, `d.label_inset` from its start, centered
++/// on its height.
++fn draw_label(label: &str, d: &InputDecoration, font: &NSFont, rect: NSRect) {
++    let color = d.color.map(crate::text_input::ns_color).unwrap_or_else(NSColor::textColor);
++    let text = label_string(label, font, Some(&color));
++    // SAFETY: NSAttributedString's drawing methods (AppKit), on the main thread.
++    let size: NSSize = unsafe { msg_send![&*text, size] };
++    let at = NSPoint::new(
++        rect.origin.x + CGFloat::from(d.label_inset),
++        rect.origin.y + (rect.size.height - size.height) / 2.0,
++    );
++    // SAFETY: as above, drawing into the current context.
++    let _: () = unsafe { msg_send![&*text, drawAtPoint: at] };
++}
+diff --git a/crates/nsh-platform-macos/src/text_input.rs b/crates/nsh-platform-macos/src/text_input.rs
+index c6bf889..24a4124 100644
+--- a/crates/nsh-platform-macos/src/text_input.rs
++++ b/crates/nsh-platform-macos/src/text_input.rs
+@@ -451,6 +451,8 @@ pub(crate) struct InputState {
+     key_mods: Cell<NSEventModifierFlags>,
+     /// The animated text color applied.
+     anim_color: Cell<Option<Color>>,
++    /// The decorations of its text (`decorations`).
++    decor: crate::text_decorations::Decor,
+     cx: Ctx,
+ }
+ 
+@@ -610,6 +612,9 @@ impl Ctx {
+                 input.editor.borrow().apply_spacing(spacing, &color, locale);
+             }
+             input.flush_pending_placeholder_if_empty();
++            if let Editor::Area { view, .. } = &*input.editor.borrow() {
++                crate::text_decorations::composition_ended(view, &input.decor, &input.decor_base());
++            }
+         }
+         // The core measures what the input shows meanwhile (the marked text
+         // is in the editor's text), so a composition that wraps a line
+@@ -1027,6 +1032,40 @@ impl Ctx {
+         }
+     }
+ 
++    /// An edit of `range` that cuts an atomic decoration: makes it as the
++    /// replacement of all of the decoration (a user edit, reported and
++    /// undone as one) and returns true, so the edit asked for never happens.
++    fn atomic_edit(&self, text_view: &NSTextView, range: NSRange, replacement: Option<&NSString>) -> bool {
++        let (Some(input), Some(replacement)) = (self.input.upgrade(), replacement) else {
++            return false;
++        };
++        if input.clipping.get() || input.applying.get() || text_view.hasMarkedText() {
++            return false;
++        }
++        let Some(whole) = crate::text_decorations::atomic_edit(&input.decor, range) else {
++            return false;
++        };
++        // The whole range, through the usual checks (maxLength, the key
++        // reported), as the user's edit.
++        // SAFETY: NSTextInputClient's own method, on the main thread.
++        unsafe { text_view.insertText_replacementRange(replacement, whole) };
++        true
++    }
++
++    /// Keeps the input's font in the typing attributes while decorations
++    /// set fonts of their own ([`crate::text_decorations::keep_typing_font`]).
++    fn keep_typing_font(&self) {
++        let Some(input) = self.input.upgrade() else {
++            return;
++        };
++        if !input.decor.has_styled_fonts() {
++            return;
++        }
++        if let Editor::Area { view, .. } = &*input.editor.borrow() {
++            crate::text_decorations::keep_typing_font(view, &input.decor_base(), &input.decor);
++        }
++    }
++
+     /// The editor `text_view` is about to replace `range` with
+     /// `replacement`: reports the key, keeps line breaks out of a single
+     /// line and clips the insertion to `maxLength`; false if it must not
+@@ -1773,6 +1812,16 @@ define_text_view!(
+     unsafe impl NSObjectProtocol for TextArea {}
+ 
+     impl TextArea {
++        /// The fills of the text's decorations, under its text.
++        #[unsafe(method(drawViewBackgroundInRect:))]
++        fn draw_background(&self, rect: NSRect) {
++            // SAFETY: NSTextView's own method.
++            let _: () = unsafe { msg_send![super(self), drawViewBackgroundInRect: rect] };
++            if let Some(input) = self.ivars().get().and_then(|cx| cx.input.upgrade()) {
++                crate::text_decorations::draw_fills(self, &input.decor, rect, || input.decor_base().font);
++            }
++        }
++
+         /// The wheel scrolls the text while it can move that way, as a web
+         /// textarea; a scroll of the surface under way, or one the text
+         /// cannot take, goes on around the input.
+@@ -3034,13 +3083,32 @@ define_class!(
+             range: NSRange,
+             replacement: Option<&NSString>,
+         ) -> bool {
+-            self.ivars().should_change(text_view, range, replacement)
++            let allowed = !self.ivars().atomic_edit(text_view, range, replacement)
++                && self.ivars().should_change(text_view, range, replacement);
++            if allowed
++                && let (Some(replacement), Some(input)) = (replacement, self.ivars().input.upgrade())
++                && !input.decor.is_empty()
++            {
++                input.decor.edited(range, replacement.length());
++            }
++            allowed
+         }
+ 
+         #[unsafe(method(textViewDidChangeSelection:))]
+         fn did_change_selection(&self, _notification: &NSNotification) {
+             self.ivars().composition_changed();
+             self.ivars().selection_changed();
++            self.ivars().keep_typing_font();
++        }
++
++        /// A caret stepping into an atomic decoration moves past it, and a
++        /// selection that cuts one takes all of it.
++        #[unsafe(method(textView:willChangeSelectionFromCharacterRange:toCharacterRange:))]
++        fn will_change_selection(&self, _text_view: &NSTextView, old: NSRange, proposed: NSRange) -> NSRange {
++            match self.ivars().input.upgrade() {
++                Some(input) => crate::text_decorations::snap_selection(&input.decor, old, proposed),
++                None => proposed,
++            }
+         }
+ 
+         #[unsafe(method(textView:doCommandBySelector:))]
+@@ -3051,6 +3119,28 @@ define_class!(
+ );
+ 
+ impl InputState {
++    /// The input's font and letter spacing, for its decorations.
++    fn decor_base(&self) -> crate::text_decorations::Base {
++        let config = self.config.borrow();
++        crate::text_decorations::Base {
++            font: crate::text::ns_font(&config.style),
++            kern: input_kern(&config.style).map(|k| f64::from(k.0)),
++        }
++    }
++
++    /// Shows the decorations again after the text or its attributes were
++    /// replaced (a value from JS, a new style) or a composition ended.
++    fn decorate_again(&self) {
++        let editor = self.editor.borrow().clone();
++        let Editor::Area { view, .. } = &editor else {
++            return;
++        };
++        if self.decor.is_empty() {
++            return;
++        }
++        crate::text_decorations::apply(view, &self.decor, &self.decor_base());
++    }
++
+     fn clear_undo(&self, editor: &Editor) {
+         let fallback = self.undo_manager.borrow().clone();
+         if let Some(manager) = editor.clear_undo(fallback.as_ref()) {
+@@ -3334,6 +3424,7 @@ pub(crate) fn create(surface: &Rc<Surface>, view: &NshView) {
+             restyling: Cell::new(false),
+             key_mods: Cell::new(NSEventModifierFlags::empty()),
+             anim_color: Cell::new(None),
++            decor: crate::text_decorations::Decor::default(),
+             cx,
+         }
+     });
+@@ -3845,6 +3936,8 @@ pub(crate) fn config(surface: &Rc<Surface>, view: &NshView, config: &InputConfig
+         }
+     }
+     input.update_placeholder();
++    // A new font or letter spacing went over the decorations' own.
++    input.decorate_again();
+     let first = !input.configured.replace(true);
+     if first && config.auto_focus {
+         auto_focus(surface, &input);
+@@ -5068,9 +5161,24 @@ pub(crate) fn value(view: &NshView, text: &str, count: u32) -> bool {
+     *input.pending_value.borrow_mut() = None;
+     let stale = count < input.count.get();
+     input.apply_value(text, count);
++    input.decorate_again();
+     stale
+ }
+ 
++/// `InputDecorations`: draws the ranges of a multiline input's text in
++/// their styles ([`crate::text_decorations`]). A single-line field shows
++/// its text undecorated.
++pub(crate) fn decorations(view: &NshView, list: std::sync::Arc<[nsh_core::InputDecoration]>) {
++    let Some(input) = view.state().input.clone() else {
++        return;
++    };
++    let editor = input.editor.borrow().clone();
++    let Editor::Area { view: text, .. } = &editor else {
++        return;
++    };
++    crate::text_decorations::set(text, &input.decor, list, &input.decor_base());
++}
++
+ /// The view's animated values changed (a frame of a native animation):
+ /// applies an animated text color to the editor.
+ pub(crate) fn animated(view: &NshView) {
+@@ -5344,7 +5452,7 @@ fn set_focused(surface: &Surface, view: &NshView, on: bool) {
+ }
+ 
+ /// `color` in sRGB.
+-fn ns_color(color: Color) -> Retained<NSColor> {
++pub(crate) fn ns_color(color: Color) -> Retained<NSColor> {
+     let (r, g, b, a) = color.to_f64();
+     NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, a)
+ }
+diff --git a/crates/nsh-platform-web/src/encode.rs b/crates/nsh-platform-web/src/encode.rs
+index ed00804..7e8c666 100644
+--- a/crates/nsh-platform-web/src/encode.rs
++++ b/crates/nsh-platform-web/src/encode.rs
+@@ -1513,6 +1513,9 @@ pub(crate) fn encode(out: &mut Out, item: &MountItem) {
+                 .class_arg(class)
+                 .end();
+         }
++        // Not drawn on the web yet: the text shows undecorated.
++        // docs/dev/input-decorations.md says how it will be.
++        MountItem::InputDecorations { .. } => {}
+         MountItem::InputValue { id, text, count } => {
+             out.item("iv").num(*id).str(text).num(*count).end();
+         }
+diff --git a/crates/nsh-platform-windows/src/mount.rs b/crates/nsh-platform-windows/src/mount.rs
+index f733857..5cd070d 100644
+--- a/crates/nsh-platform-windows/src/mount.rs
++++ b/crates/nsh-platform-windows/src/mount.rs
+@@ -411,6 +411,9 @@ impl Mounter {
+                     crate::text_input::config(surface, view, config);
+                 }
+             }
++            // Not drawn on this platform yet: the text shows undecorated.
++            // docs/dev/input-decorations.md says how it will be.
++            MountItem::InputDecorations { .. } => {}
+             MountItem::InputValue { id, text, count } => {
+                 if let Some(view) = &self.get(*id)
+                     && crate::text_input::value(view, text, *count)
+@@ -678,6 +681,7 @@ fn redrawn(item: &MountItem) -> Redraw {
+         | MountItem::ViewProps { id, .. }
+         | MountItem::Input { id, .. }
+         | MountItem::InputValue { id, .. }
++        | MountItem::InputDecorations { id, .. }
+         | MountItem::InputContent { id, .. }
+         | MountItem::ScreenConfig { id, .. }
+         | MountItem::ModalConfig { id, .. }
+diff --git a/crates/nsh-testing/src/screen.rs b/crates/nsh-testing/src/screen.rs
+index 53c2452..c6c5f97 100644
+--- a/crates/nsh-testing/src/screen.rs
++++ b/crates/nsh-testing/src/screen.rs
+@@ -599,6 +599,8 @@ pub(crate) struct Input {
+     /// The edits reported so far ([`nsh_core::EventPayload::Text`]).
+     pub(crate) count: u32,
+     pub(crate) config: Box<InputConfig>,
++    /// The decorations of its text (`decorations`), as the core sent them.
++    pub(crate) decorations: std::sync::Arc<[nsh_core::InputDecoration]>,
+     /// What an input method composes in it (`app.compose`), at the end of
+     /// its text: marked, not in `text` until it commits.
+     pub(crate) composition: Option<String>,
+@@ -854,6 +856,11 @@ impl Screen {
+                     input.content = Some(*content);
+                 }
+             }
++            MountItem::InputDecorations { id, decorations } => {
++                if let Some(input) = self.input_mut(*id) {
++                    input.decorations = decorations.clone();
++                }
++            }
+             MountItem::InputValue { id, text, count } => {
+                 // A value based on fewer edits than the user made is stale.
+                 if let Some(input) = self.input_mut(*id)
+diff --git a/docs/dev/input-decorations.md b/docs/dev/input-decorations.md
+new file mode 100644
+index 0000000..45c9278
+--- /dev/null
++++ b/docs/dev/input-decorations.md
+@@ -0,0 +1,88 @@
++# Input decorations
++
++Status: macOS implemented (`crates/nsh-platform-macos/src/text_decorations.rs`); the other platforms receive the
++decorations and draw the text undecorated, with the design below.
++
++`decorations` on `Input` (`Prop::Decorations`, [`nsh_core::InputDecoration`]) styles ranges of a text input's text
++without changing the text: syntax colors in a chat composer, a mention or an attached file shown as a chip. The text,
++the value JS reads, what is copied and what undo restores stay exactly what the user typed. Offsets are UTF-16 units,
++as `onSelectionChange` reports them.
++
++## Model
++
++The core keeps the list JS set (sorted by `start`) beside the input's value and sends it as
++`MountItem::InputDecorations` when it changes, after the value of the same commit, and again when the view is made
++again. A decoration is the union of what the platforms need to draw a code editor's colors and a chip:
++
++| Field | What it does |
++|---|---|
++| `color`, `underline`, `strikethrough`, `hidden` | Drawing only: never changes where text is |
++| `background`, `border`, `radius`, `height`, `block` | A fill behind the range (a pill, inline code's box, a fenced block's band) |
++| `weight`, `italic`, `font_scale` | Font of the range: changes the glyphs' widths |
++| `space_after` | Room after the range's last character (kerning) |
++| `collapsed`, `label`, `label_inset` | The range takes no room; a `label` is drawn in the fill in its place |
++| `icon`, `icon_color`, `icon_inset`, `icon_size` | An SVG drawn in the fill |
++| `atomic` | The caret steps over the range; an edit that reaches into it replaces all of it |
++
++The list answers the text JS last read. A platform moves it by each edit until the next list comes (ranges after the
++edit shift by its length, ranges it cuts go), so typing never repaints a style one character off. Nothing is applied
++over an input method's marked text; the list applies once the composition ends.
++
++## macOS (implemented)
++
++- Drawing attributes are TextKit 2 rendering attributes, set by a `renderingAttributesValidator` per laid-out fragment
++  from the list: they never enter the text storage, take no undo step, are never the attributes of typed text, and a
++  long text pays only for the fragments shown.
++- Font, kerning and "takes no room" are font and kern attributes of the text storage (a collapsed range gets a 0.01
++  point font), reset to the input's own where the previous list set them; the typing attributes keep the input's font
++  and kerning.
++- Fills, borders, icons and labels are drawn by the text view under its text (`drawViewBackgroundInRect:`), from the
++  segments `enumerateTextSegmentsInRange:` gives, limited to the viewport's range.
++- Atomic ranges: `textView:willChangeSelectionFromCharacterRange:toCharacterRange:` snaps the caret and selection;
++  `textView:shouldChangeTextInRange:replacementString:` turns an edit that cuts one into the replacement of all of it,
++  through `insertText:replacementRange:`, so it is one user edit (reported, undone as one).
++
++## iOS (designed)
++
++UITextView on TextKit 2 offers the same `NSTextLayoutManager` rendering attributes and validator, and the same text
++storage: the macOS module moves to `nsh-platform-apple` with the drawing done in the text view's
++`draw(_:)` underlay (a sublayer below `_UITextLayoutView` where `draw` is not called). Atomic ranges use
++`textViewDidChangeSelection` and `textView(_:shouldChangeTextIn:replacementText:)`.
++
++## Android (designed)
++
++`InputBox` (an `EditText`) takes the list as spans on its `Editable`: `ForegroundColorSpan`, `UnderlineSpan`,
++`StrikethroughSpan`, `StyleSpan` / `TypefaceSpan` for weight and slant, `RelativeSizeSpan` for `font_scale`, and a
++`ReplacementSpan` for a fill with a label or icon (it measures and draws the pill and takes the collapsed range's
++room), all `SPAN_EXCLUSIVE_EXCLUSIVE` and marked as NSH's so they are removed before the next list. Spans are not
++part of `getText().toString()`, so the value stays as typed. Atomic ranges: `onSelectionChanged` snaps, an
++`InputFilter` widens deletions. The encoder sends the list as one item of its own.
++
++## Windows (designed)
++
++The windowless RichEdit (TM_RICHTEXT, one format today) takes `CHARFORMAT2` per range through
++`EM_EXSETSEL` + `EM_SETCHARFORMAT` with `SCF_SELECTION` inside `EM_STOPGROUPTYPING` / undo suspension
++(`ITextDocument::Undo(tomSuspend)`), so formatting is no undo step: color, weight, italic, underline, strikeout,
++`yHeight` for `font_scale`, `sSpacing` for `space_after`, and `CFE_HIDDEN` for collapsed text. Fills, borders,
++icons and labels are drawn by the host with Direct2D before `TxDrawD2D`, from `ITextRange::GetPoint` rectangles.
++Atomic ranges: `EN_SELCHANGE` snaps (`EM_EXSETSEL`), `EN_PROTECTED` with `CFE_PROTECTED` on atomic ranges turns
++a cutting edit into the replacement of the whole range. The input's paragraph direction is unchanged by this.
++
++## Linux (designed)
++
++GtkTextView takes `GtkTextTag`s on its buffer (`foreground-rgba`, `weight`, `style`, `scale`, `underline`,
++`strikethrough`, `invisible` for collapsed text, `letter-spacing` for `space_after`), in a tag table NSH owns and
++clears before the next list; tags are not text. Fills, borders, icons and labels are drawn in a `snapshot` of the
++view below the text (`GtkTextView::snapshot_layer` with `GTK_TEXT_VIEW_LAYER_BELOW_TEXT`) from
++`gtk_text_view_get_iter_location`. Atomic ranges: `mark-set` on the insert mark snaps, `delete-range` widens.
++
++## Web (designed)
++
++The browser's `textarea` cannot style ranges. Colors come from the CSS Custom Highlight API (`CSS.highlights`,
++`::highlight()`), which styles ranges of the textarea's mirror without changing text where supported; fills, chips
++and collapsed ranges need a mirror `div` with the same text and metrics laid over a transparent textarea's text, as
++CodeMirror-less chat composers do. Until then the web draws the text undecorated.
++
++## Headless
++
++`nsh-testing`'s input model keeps the list (`Input::decorations`), so a step can be added to read it.

@@ -2894,8 +2894,6 @@ dependencies = [
 [[package]]
 name = "nsh-core"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d347b52ef47ca3de1bbc95f616f3409116e7bc710b8ad2bd2f6865f7e12d599f"
 dependencies = [
  "cap-std",
  "crc32fast",
@@ -3134,8 +3132,6 @@ dependencies = [
 [[package]]
 name = "nsh-platform-android"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e240772e6249019b0b6a900803326262e86dcabfe9c6616b2bfd1d7dbd3af55f"
 dependencies = [
  "jni 0.21.1",
  "jni 0.22.4",
@@ -3183,8 +3179,6 @@ dependencies = [
 [[package]]
 name = "nsh-platform-ios"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5c3830e58c3af4f202e429f36f591ec7bdced92b1aaba8752c3488c73ce13d3"
 dependencies = [
  "block2",
  "dispatch2",
@@ -3214,8 +3208,6 @@ dependencies = [
 [[package]]
 name = "nsh-platform-linux"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7bb86716ab993e9cfe562cfe9b3fcf135b80d16f7a0d7db8304ed9dda071d9b6"
 dependencies = [
  "crossbeam-channel",
  "gtk4",
@@ -3238,8 +3230,6 @@ dependencies = [
 [[package]]
 name = "nsh-platform-macos"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c227159a9ceec5acacb2e15b47e7dd87a8aa16650d73587be4f987dbaa2c8203"
 dependencies = [
  "block2",
  "crossbeam-channel",
@@ -3270,8 +3260,6 @@ dependencies = [
 [[package]]
 name = "nsh-platform-web"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6a552bd8c94ace431a73aa05b1914af0fe3b1012c8bad76aae225f5e95b117d"
 dependencies = [
  "brotli",
  "crc32c",
@@ -3298,8 +3286,6 @@ dependencies = [
 [[package]]
 name = "nsh-platform-windows"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc4854f4c7d23fa6d0633adafcb60abbeeb3c626470ae142f008a3dc2018c999"
 dependencies = [
  "crossbeam-channel",
  "image",
@@ -3322,8 +3308,6 @@ dependencies = [
 [[package]]
 name = "nsh-testing"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e834d0eda17583fe27dbd4aaee162104a3d513beb5887507eb2621645d5fcf1a"
 dependencies = [
  "base64 0.22.1",
  "crossbeam-channel",

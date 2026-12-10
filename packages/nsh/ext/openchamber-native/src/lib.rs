@@ -5,12 +5,16 @@
 
 use nsh_core::prelude::*;
 
+mod composer_language;
+mod emoji;
 pub mod perf;
 pub mod routes;
 mod sync;
 mod text_probe;
 pub mod transcript;
 
+pub use composer_language::{Chip, ComposerLanguage, LanguageContext, Reading, Segment, SessionLink};
+pub use emoji::{Emoji, EmojiMatch};
 pub use perf::Perf;
 pub use sync::{Data, MessageText, Workspace};
 pub use text_probe::{ImeStep, KeyTiming, TextProbe};
@@ -24,12 +28,15 @@ fn native(registry: &mut Registry) {
         .module::<Data>()
         .module::<Workspace>()
         .module::<TextProbe>()
+        .module::<ComposerLanguage>()
+        .module::<Emoji>()
         .module::<Perf>()
         .module::<Transcript>()
         .register::<MessageText>()
         .register::<PartText>()
         .register::<ToolDiff>()
         .register::<ToolOutput>();
+    registry.module::<routes::Pairing>().class::<routes::PairedHub>();
 }
 
 /// Facts about the native half of the app.

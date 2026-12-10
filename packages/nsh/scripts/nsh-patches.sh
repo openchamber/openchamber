@@ -1,0 +1,106 @@
+#!/bin/sh
+# Prepares the NSH crates this package builds with patches of its own
+# (patches/nsh) and points Cargo at them. scripts/nsh runs it before every
+# command; run it by hand only to see what it does.
+#
+#   packages/nsh/scripts/nsh-patches.sh
+#
+# The patched crates are the exact sources crates.io publishes for the
+# pinned version (the registry's copy, or a download checked against the
+# SHA-256 in patches/nsh/crates), with patches/nsh/series applied in order,
+# in $OPENCHAMBER_NSH_HOME/nsh-patched-<version>/<revision>. Worktrees on
+# the same patch revision use the same sources and artifacts. Different
+# revisions never replace a tree that another build might be reading.
+#
+# Cargo takes the tree through [patch.crates-io] in .cargo/config.toml of
+# this package (written here, ignored by Git): scripts/nsh runs nsh from the
+# package's directory, so every cargo nsh starts reads it.
+#
+# OPENCHAMBER_NSH_PATCH_WORK names a tree to use instead, laid out as
+# crates/<name> (the tree a patch is written in); nothing is generated then.
+set -eu
+
+package="$(cd "$(dirname "$0")/.." && pwd)"
+home="${OPENCHAMBER_NSH_HOME:-$HOME/.openchamber-nsh}"
+patches="$package/patches/nsh"
+version="$(sed -n 's/^NSH_PINNED_VERSION=//p' "$package/scripts/nsh")"
+tree="$home/nsh-patched-$version"
+config="$package/.cargo/config.toml"
+
+if [ -n "${OPENCHAMBER_NSH_PATCH_WORK:-}" ]; then
+  tree="$OPENCHAMBER_NSH_PATCH_WORK"
+else
+  revision="$(
+    {
+      shasum -a 256 < "$patches/crates"
+      shasum -a 256 < "$patches/series"
+      while read -r patch; do
+        [ -n "$patch" ] || continue
+        shasum -a 256 < "$patches/$patch"
+      done < "$patches/series"
+    } | shasum -a 256 | cut -d' ' -f1
+  )"
+  tree="$tree/$revision"
+  if [ ! -d "$tree" ]; then
+    mkdir -p "$(dirname "$tree")"
+    work="$(mktemp -d "$(dirname "$tree")/prepare.XXXXXX")"
+    trap 'rm -rf "$work"' EXIT
+    mkdir -p "$work/crates"
+    registry="$(ls -d "${CARGO_HOME:-$HOME/.cargo}"/registry/src/index.crates.io-* 2>/dev/null | head -1 || true)"
+    while read -r name sum; do
+      [ -n "$name" ] || continue
+      if [ -n "$registry" ] && [ -d "$registry/$name-$version" ]; then
+        cp -R "$registry/$name-$version" "$work/crates/$name"
+      else
+        crate="$work/$name.crate"
+        curl -fsSL "https://static.crates.io/crates/$name/$name-$version.crate" -o "$crate"
+        if [ "$(shasum -a 256 "$crate" | cut -d' ' -f1)" != "$sum" ]; then
+          echo "nsh-patches.sh: $name $version does not match its checksum" >&2
+          exit 1
+        fi
+        tar -xzf "$crate" -C "$work/crates"
+        mv "$work/crates/$name-$version" "$work/crates/$name"
+        rm "$crate"
+      fi
+      # The published lock is the crate's own; the app's workspace resolves.
+      rm -f "$work/crates/$name/Cargo.lock"
+    done < "$patches/crates"
+    while read -r patch; do
+      [ -n "$patch" ] || continue
+      (cd "$work" && git apply --whitespace=nowarn "$patches/$patch") || {
+        echo "nsh-patches.sh: $patch does not apply to NSH $version" >&2
+        exit 1
+      }
+    done < "$patches/series"
+    # Publish the whole directory in one rename. A concurrent publisher
+    # can win, but its non-empty directory cannot be replaced.
+    node -e '
+      const fs = require("node:fs");
+      const [, source, target] = process.argv;
+      try {
+        fs.renameSync(source, target);
+      } catch (error) {
+        if (!["EEXIST", "ENOTEMPTY"].includes(error.code)) throw error;
+      }
+    ' "$work" "$tree"
+    rm -rf "$work"
+    trap - EXIT
+  fi
+fi
+
+mkdir -p "$package/.cargo"
+next="$(mktemp "$config.XXXXXX")"
+trap 'rm -f "$next"' EXIT
+{
+  echo "# Written by scripts/nsh-patches.sh: NSH's crates with patches/nsh applied."
+  cat "$patches/cargo-config.toml"
+  while read -r name sum; do
+    [ -n "$name" ] || continue
+    echo "$name = { path = \"$tree/crates/$name\" }"
+  done < "$patches/crates"
+} > "$next"
+if cmp -s "$next" "$config"; then
+  rm "$next"
+else
+  mv "$next" "$config"
+fi

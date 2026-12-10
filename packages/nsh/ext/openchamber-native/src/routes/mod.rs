@@ -13,9 +13,11 @@ where
 
 mod control_events;
 mod generated;
+mod pairing;
 mod upload;
 pub use control_events::{ControlEvent, ControlEvents};
 pub use generated::*;
+pub use pairing::{PairedHub, Pairing};
 pub use upload::UploadReceipt;
 
 #[derive(Debug)]
@@ -27,7 +29,6 @@ pub enum Error {
     InvalidMachine,
     ControlStream(std::io::Error),
     ControlStatus(u16),
-    UploadTransport,
     UploadRefused { status: u16, reason: Option<String>, max_bytes: Option<u64> },
 }
 
@@ -41,7 +42,6 @@ impl fmt::Display for Error {
             Self::InvalidMachine => f.write_str("Invalid hub machine scope"),
             Self::ControlStream(error) => error.fmt(f),
             Self::ControlStatus(status) => write!(f, "OpenChamber control stream refused (HTTP {status})"),
-            Self::UploadTransport => f.write_str("Could not send the upload to OpenChamber"),
             Self::UploadRefused { status, .. } => write!(f, "OpenChamber refused the upload (HTTP {status})"),
         }
     }

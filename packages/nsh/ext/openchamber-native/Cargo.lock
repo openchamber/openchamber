@@ -2363,8 +2363,6 @@ dependencies = [
 [[package]]
 name = "nsh-core"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d347b52ef47ca3de1bbc95f616f3409116e7bc710b8ad2bd2f6865f7e12d599f"
 dependencies = [
  "cap-std",
  "crc32fast",
@@ -2531,8 +2529,6 @@ dependencies = [
 [[package]]
 name = "nsh-platform-macos"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c227159a9ceec5acacb2e15b47e7dd87a8aa16650d73587be4f987dbaa2c8203"
 dependencies = [
  "block2",
  "crossbeam-channel",
@@ -5929,3 +5925,27 @@ checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
 dependencies = [
  "zune-core",
 ]
+
+[[patch.unused]]
+name = "nsh-platform-android"
+version = "0.9.0"
+
+[[patch.unused]]
+name = "nsh-platform-ios"
+version = "0.9.0"
+
+[[patch.unused]]
+name = "nsh-platform-linux"
+version = "0.9.0"
+
+[[patch.unused]]
+name = "nsh-platform-web"
+version = "0.9.0"
+
+[[patch.unused]]
+name = "nsh-platform-windows"
+version = "0.9.0"
+
+[[patch.unused]]
+name = "nsh-testing"
+version = "0.9.0"

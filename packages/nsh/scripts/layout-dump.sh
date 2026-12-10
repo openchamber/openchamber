@@ -26,4 +26,4 @@ if [ ! -f "$bytecode" ]; then
   echo "layout-dump.sh: nsh build wrote no $bytecode" >&2
   exit 1
 fi
-CARGO_TARGET_DIR="$tools_target" cargo run --quiet --manifest-path "$here/tools/layout-dump/Cargo.toml" -- "$bytecode" "$unit" --scheme "$scheme" "$@"
+(cd "$here/tools/layout-dump" && CARGO_TARGET_DIR="$tools_target" cargo run --quiet -- "$bytecode" "$unit" --scheme "$scheme" "$@")

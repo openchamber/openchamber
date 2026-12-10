@@ -5,3 +5,8 @@ locales/
 tests/i18n/differential-sweep.test.tsx
 src/lib/i18n/catalog.generated.ts
 src/lib/i18n/catalogs/
+.cargo/
+!/ext/openchamber-native/data/
+/ext/openchamber-native/data/*
+!/ext/openchamber-native/data/gemoji.tsv
+!/ext/openchamber-native/data/gemoji.LICENSE

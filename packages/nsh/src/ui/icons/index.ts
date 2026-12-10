@@ -14,10 +14,12 @@ import icon_bar_chart from "./bar-chart.svg";
 import icon_bar_chart_2 from "./bar-chart-2.svg";
 import icon_bar_chart_box from "./bar-chart-box.svg";
 import icon_book_marked from "./book-marked.svg";
+import icon_book_open from "./book-open.svg";
 import icon_brain from "./brain.svg";
 import icon_brain_ai_3 from "./brain-ai-3.svg";
 import icon_calendar from "./calendar.svg";
 import icon_calendar_schedule from "./calendar-schedule.svg";
+import icon_chat_3 from "./chat-3.svg";
 import icon_chat_4 from "./chat-4.svg";
 import icon_chat_ai_3 from "./chat-ai-3.svg";
 import icon_chat_history from "./chat-history.svg";
@@ -45,9 +47,9 @@ import icon_file_copy from "./file-copy.svg";
 import icon_file_edit from "./file-edit.svg";
 import icon_file_forbid from "./file-forbid.svg";
 import icon_file_text from "./file-text.svg";
+import icon_flashlight from "./flashlight.svg";
 import icon_flow_chart from "./flow-chart.svg";
 import icon_folder from "./folder.svg";
-import icon_flashlight from "./flashlight.svg";
 import icon_folder_add from "./folder-add.svg";
 import icon_folders from "./folders.svg";
 import icon_git_branch from "./git-branch.svg";
@@ -83,6 +85,7 @@ import icon_puzzle from "./puzzle.svg";
 import icon_question from "./question.svg";
 import icon_refresh from "./refresh.svg";
 import icon_restart from "./restart.svg";
+import icon_robot_2 from "./robot-2.svg";
 import icon_route from "./route.svg";
 import icon_scan_2 from "./scan-2.svg";
 import icon_search from "./search.svg";
@@ -119,10 +122,12 @@ export const icons = {
   "bar-chart-2": icon_bar_chart_2,
   "bar-chart-box": icon_bar_chart_box,
   "book-marked": icon_book_marked,
+  "book-open": icon_book_open,
   "brain": icon_brain,
   "brain-ai-3": icon_brain_ai_3,
   "calendar": icon_calendar,
   "calendar-schedule": icon_calendar_schedule,
+  "chat-3": icon_chat_3,
   "chat-4": icon_chat_4,
   "chat-ai-3": icon_chat_ai_3,
   "chat-history": icon_chat_history,
@@ -150,9 +155,9 @@ export const icons = {
   "file-edit": icon_file_edit,
   "file-forbid": icon_file_forbid,
   "file-text": icon_file_text,
+  "flashlight": icon_flashlight,
   "flow-chart": icon_flow_chart,
   "folder": icon_folder,
-  "flashlight": icon_flashlight,
   "folder-add": icon_folder_add,
   "folders": icon_folders,
   "git-branch": icon_git_branch,
@@ -188,6 +193,7 @@ export const icons = {
   "question": icon_question,
   "refresh": icon_refresh,
   "restart": icon_restart,
+  "robot-2": icon_robot_2,
   "route": icon_route,
   "scan-2": icon_scan_2,
   "search": icon_search,

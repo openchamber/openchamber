@@ -239,6 +239,7 @@
       "dark": "var(--interactive-hover)"
     },
     "composer-placeholder": "color-mix(in srgb, var(--surface-muted-foreground) 60%, transparent)",
+    "composer-chip-background": "color-mix(in srgb, var(--background) 50%, transparent)",
     "field-bg": {
       "light": "var(--surface-elevated)",
       "dark": {

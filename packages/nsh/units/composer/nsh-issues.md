@@ -1,6 +1,7 @@
 # NSH 0.9.0 behaviors the composer works around
 
-Each item is ready to file upstream as written; none needs a local NSH patch for the composer to work.
+Each item is ready to file upstream as written. The composer works around these behaviors separately from its
+[inline input decorations patch](../../patches/nsh/0001-input-decorations.md).
 
 ## 1. macOS: `onChange` does not carry the text being composed
 
@@ -37,3 +38,11 @@ removed citation, a large paste turned into a file) or redirects typed keys can 
 `text_input.rs` sets `PFM_RTLPARA` for every paragraph from the app's layout direction, so a Hebrew or Arabic line
 in an English UI keeps a left-to-right base on Windows, while macOS gives each paragraph its natural direction.
 See `windows.md`, risk 4.
+
+## 5. macOS: syntax foreground colors can disappear after the text settles
+
+The composer reports the expected color ranges for a Markdown link, a `~path`, and numbered list markers.
+The AppKit capture can show those ranges in the default foreground after the last edit, even after waiting for
+the decoration update and the next frame. Chip fills, labels, code backgrounds, and font weights are visible
+in the same capture. Verify the macOS `renderingAttributesValidator` lifecycle before treating foreground colors
+as visually equivalent to the React composer.

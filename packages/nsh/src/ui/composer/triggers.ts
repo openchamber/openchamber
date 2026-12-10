@@ -1,4 +1,4 @@
-export type TriggerKind = "command" | "mention";
+export type TriggerKind = "command" | "skill" | "snippet" | "mention" | "emoji";
 
 export type Trigger = {
   kind: TriggerKind;
@@ -8,6 +8,11 @@ export type Trigger = {
 };
 
 const MAX_TOKEN = 256;
+
+const SIGILS = {
+  skill: ["$", "¥", "￥", "＄"],
+  snippet: ["#"],
+};
 
 const isSpace = (code: number) => code === 32 || code === 10 || code === 9 || code === 13 || code === 0xa0;
 
@@ -24,19 +29,33 @@ function commandTrigger(value: string, cursor: number): Trigger | null {
   return { kind: "command", query: value.slice(1, end), start: 0, end };
 }
 
-function mentionTrigger(value: string, cursor: number): Trigger | null {
+function inlineTrigger(value: string, cursor: number, sigils: readonly string[], kind: TriggerKind): Trigger | null {
   const floor = Math.max(0, cursor - MAX_TOKEN);
   for (let index = cursor - 1; index >= floor; index -= 1) {
     const code = value.charCodeAt(index);
     if (isSpace(code)) return null;
-    if (code !== 64) continue;
+    if (!sigils.includes(value[index])) continue;
     if (index > 0 && !isSpace(value.charCodeAt(index - 1))) return null;
-    return { kind: "mention", query: value.slice(index + 1, cursor), start: index, end: cursor };
+    return { kind, query: value.slice(index + 1, cursor), start: index, end: cursor };
   }
   return null;
 }
 
+const EMOJI_NAME = /^[a-z0-9_+-]{2,}$/i;
+
+function emojiTrigger(value: string, cursor: number): Trigger | null {
+  const found = inlineTrigger(value, cursor, [":"], "emoji");
+  if (!found || !EMOJI_NAME.test(found.query)) return null;
+  return { ...found, query: found.query.toLowerCase() };
+}
+
 export function resolveTrigger(value: string, cursor: number): Trigger | null {
   if (cursor < 0 || cursor > value.length) return null;
-  return commandTrigger(value, cursor) ?? mentionTrigger(value, cursor);
+  return (
+    commandTrigger(value, cursor) ??
+    inlineTrigger(value, cursor, SIGILS.skill, "skill") ??
+    inlineTrigger(value, cursor, SIGILS.snippet, "snippet") ??
+    inlineTrigger(value, cursor, ["@"], "mention") ??
+    emojiTrigger(value, cursor)
+  );
 }

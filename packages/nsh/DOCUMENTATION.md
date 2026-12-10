@@ -32,7 +32,7 @@ It is not a Bun workspace and has no `package.json`, on purpose: `nsh` bundles, 
 | `units/<unit>/` | Each unit's evidence: `react.{light,dark}.png` and `.layout.json`, `macos.{light,dark}.png`, `nsh.{light,dark}.layout.json`; a screen's (`units/chat`, `units/settings`) has `.tree.json` trees and `compare.{light,dark}.txt` |
 | `units/screens.html` | The screens side by side with React for review, and the remaining visible differences (`units/screens.differences.json`) with crops |
 | `scripts/` | `nsh` (the pinned CLI), `setup.sh`, `worktree.sh`, `snapshot.sh`, `layout-dump.sh`; `data-stand.mjs` and `data-proof.sh` for live data ([DATA.md](DATA.md)) |
-| `.cargo/config.toml` | The `[patch]` opencode-kit's Rune dependencies need ([DATA.md](DATA.md)) |
+| `patches/nsh/` | Ordered NSH patches and the base Cargo resolver configuration; the wrapper restores `.cargo/config.toml` from them |
 | `src/chat`, `src/layout`, `src/stores`, `src/sources` | The chat window: the transcript, sidebar and composer, the screen's stores, and where the transcript's data comes from (*The transcript*, below) |
 | `tools/record-transcript`, `tools/perf-transcript` | The transcript fixtures' recorder and the transcript's perf series (*The transcript*, below) |
 | `tests/fixtures/transcript-small` | The last three turns of the recorded session and the first four seconds of its stream, for the behavior tests |
@@ -75,6 +75,10 @@ NSH launches the same named host again for each window. Cargo locks compilation,
 That holds only while every checkout resolves the same crate versions. `nsh` resolves `.nsh/rust` afresh in a new checkout, and a crate published on crates.io since the shared target was built (it happened within an hour: `cpufeatures 0.3.2`) makes the new checkout compile everything above it again, minutes instead of seconds. So the versions are committed: `scripts/nsh` seeds `.nsh/rust/Cargo.lock` from `nsh-rust.lock` when the checkout has none, and `ext/openchamber-native/Cargo.lock` (which `nsh test` uses for the crate's own `cargo test`) is committed too. A change that adds or updates a Rust dependency commits both: `cp .nsh/rust/Cargo.lock nsh-rust.lock` after a green `nsh test`.
 
 Only the app's own workspaces share the build directory. Tools and scratch crates keep their own: placing `tools/layout-dump` in the app's build directory previously forced the runner and macOS host to rebuild after each dump.
+
+### Why the NSH patches share a Cargo source
+
+`scripts/nsh` runs `scripts/nsh-patches.sh` before entering NSH. The materializer applies both input decorations and paired WebSockets to one pinned `nsh-core`, then atomically writes `.cargo/config.toml` with all local NSH overrides and the pinned Rune `parley_engine`. Both the generated build workspace and the native extension resolve that same core. Before running Cargo directly in a fresh checkout, run `sh packages/nsh/scripts/nsh-patches.sh` from the repository root, then run Cargo from the crate directory so it reads the package configuration.
 
 ## A writer's worktree
 

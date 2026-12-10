@@ -1,0 +1,49 @@
+diff --git a/crates/nsh-core/src/runtime/mod.rs b/crates/nsh-core/src/runtime/mod.rs
+--- a/crates/nsh-core/src/runtime/mod.rs
++++ b/crates/nsh-core/src/runtime/mod.rs
+@@ -38,3 +38,4 @@
+ mod websocket;
+ mod webview;
++pub use websocket::{WebSocketConnection, open_paired_socket};
+ 
+diff --git a/crates/nsh-core/src/runtime/websocket.rs b/crates/nsh-core/src/runtime/websocket.rs
+--- a/crates/nsh-core/src/runtime/websocket.rs
++++ b/crates/nsh-core/src/runtime/websocket.rs
+@@ -365,8 +365,36 @@
+ /// An open connection with one outstanding read and bounded incoming data.
+ #[class]
+-pub(crate) struct WebSocketConnection {
++pub struct WebSocketConnection {
+     inner: Connection,
+ }
+ 
++/// Opens a native socket for a Rust owner with a short-lived URL credential.
++/// The native backend checks the VM's grant, connection policy and quota.
++pub async fn open_paired_socket(
++    url: String,
++    origin: String,
++    sys: System,
++) -> Result<WebSocketConnection, JsError> {
++    #[cfg(all(not(target_arch = "wasm32"), feature = "websocket"))]
++    if sys.websocket.is_none() {
++        // The backend's trace includes the entire upgrade request line.
++        if log::log_enabled!(target: "tungstenite::handshake::client", log::Level::Trace) {
++            return Err(JsError::Error("Credentialed WebSockets cannot use wire tracing".into()));
++        }
++        let options = ConnectOptions { headers: vec![("Origin".into(), origin)] };
++        let socket = native::WebSocket::connect(url, Some(options), sys)?
++            .await?;
++        return Ok(WebSocketConnection { inner: Connection::Native(socket) });
++    }
++    Err(JsError::Error("Native paired WebSocket transport unavailable".into()))
++}
++
++impl WebSocketConnection {
++    /// The native owner can release closed connections from its device session.
++    pub fn has_closed(&self) -> bool {
++        self.close_code().is_some()
++    }
++}
++
+ #[class]
+ impl WebSocketConnection {

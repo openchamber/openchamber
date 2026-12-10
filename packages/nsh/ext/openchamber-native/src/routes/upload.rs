@@ -1,6 +1,5 @@
-use nsh_core::prelude::{HttpRequest, fetch};
-
-use super::{Client, Error, Query, machine_directory, route_path};
+use nsh_core::prelude::HttpResponse;
+use super::{Error, Query, machine_directory, route_path};
 
 #[derive(Debug, serde::Deserialize)]
 pub struct UploadReceipt {
@@ -15,43 +14,25 @@ struct Refusal {
     max_bytes: Option<u64>,
 }
 
-impl Client {
-    /// Sends file bytes through the hub. The hub owns admission, path
-    /// translation, size limits and overwrite behavior.
-    pub async fn upload_file(
-        &self,
-        directory: &str,
-        target: &str,
-        bytes: Vec<u8>,
-        overwrite: bool,
-    ) -> Result<UploadReceipt, Error> {
-        let (path, node) = upload_path(directory, target, overwrite)?;
-        let mut request = HttpRequest::post(format!("{}{path}", self.0.base), bytes)
-            .header("Content-Type", "application/octet-stream");
-        request.follow_redirects = false;
-        if let Some(auth) = self.0.auth_header() {
-            request = request.header("Authorization", auth);
-        }
-        let response = fetch(request).await.map_err(|_| Error::UploadTransport)?;
-        if !response.ok() {
-            let refusal: Refusal = serde_json::from_slice(&response.body).unwrap_or_default();
-            return Err(Error::UploadRefused {
-                status: response.status(), reason: refusal.reason, max_bytes: refusal.max_bytes,
-            });
-        }
-        let mut receipt: UploadReceipt = serde_json::from_slice(&response.body)?;
-        if let Some(node) = node {
-            receipt.path = match receipt.path {
-                Some(path) if machine_of(&path)? == Some(node) => Some(path),
-                Some(path) if machine_of(&path)?.is_none() => Some(machine_directory(node, &path)?),
-                Some(_) => return Err(Error::InvalidMachine),
-                None => Some(target.to_owned()),
-            };
-        } else if receipt.path.is_none() {
-            receipt.path = Some(target.to_owned());
-        }
-        Ok(receipt)
+pub(super) fn receipt(response: HttpResponse, node: Option<&str>, target: &str) -> Result<UploadReceipt, Error> {
+    if !response.ok() || response.head.redirected {
+        let refusal: Refusal = serde_json::from_slice(&response.body).unwrap_or_default();
+        return Err(Error::UploadRefused {
+            status: response.status(), reason: refusal.reason, max_bytes: refusal.max_bytes,
+        });
     }
+    let mut receipt: UploadReceipt = serde_json::from_slice(&response.body)?;
+    if let Some(node) = node {
+        receipt.path = match receipt.path {
+            Some(path) if machine_of(&path)? == Some(node) => Some(path),
+            Some(path) if machine_of(&path)?.is_none() => Some(machine_directory(node, &path)?),
+            Some(_) => return Err(Error::InvalidMachine),
+            None => Some(target.to_owned()),
+        };
+    } else if receipt.path.is_none() {
+        receipt.path = Some(target.to_owned());
+    }
+    Ok(receipt)
 }
 
 fn machine_of(path: &str) -> Result<Option<&str>, Error> {
@@ -68,7 +49,7 @@ fn machine_of(path: &str) -> Result<Option<&str>, Error> {
     Ok(None)
 }
 
-fn upload_path<'a>(directory: &'a str, target: &str, overwrite: bool) -> Result<(String, Option<&'a str>), Error> {
+pub(super) fn upload_path<'a>(directory: &'a str, target: &str, overwrite: bool) -> Result<(String, Option<&'a str>), Error> {
     if directory.is_empty() || target.is_empty() || directory.contains('\\') && directory.replace('\\', "/").starts_with("/nodes/") {
         return Err(Error::InvalidPath);
     }

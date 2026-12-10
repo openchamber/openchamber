@@ -27,19 +27,28 @@ disconnected and sent only a ready frame on the second connection. The app
 read the list again, displayed the new session and removed the old one. This
 exercise used kit Basic authentication on the fixture server.
 
-`POST /api/fs/upload`, `WS /api/global/event/ws` and `WS /api/terminal/ws`
-are unsupported on a paired hub in this client. The upload prototype uses
-NSH's HTTP service. The route worktree has no capability declaration, which
-NSH treats as unrestricted; the integrated app declares capabilities with
-no network grant. Neither policy binds those requests to the paired hub.
+`Pairing.redeem(origin, pairingId, secret)` exchanges the mobile pairing for
+a native handle. The NSH app or its host must name the exact host, port and
+scheme in a `POST /api/client-auth/pairing/redeem` rule. A wildcard rule
+alone cannot authorize the origin. The other requests still require their
+own NSH grants. No operation takes a destination URL or exposes the Bearer
+to JS. Disconnect releases the credential and its sockets.
 
-With a protected OpenChamber server auth handler, kit Basic credentials
-received 401 for both URL-token minting and upload. A paired-client Bearer
-credential passed the upload check and minted a URL token accepted by both
-WebSocket upgrade auth checks. These checks did not transfer bytes or open
-sockets. NSH 0.9.0 exposes `websocket.connect` to JS; its native Rust entry
-point is crate-private. Exposing that entry point alone would not supply
-paired-client credentials or an origin-bound network grant.
+The native headless app redeemed a one-time pairing against an isolated,
+password-protected OpenChamber server. `upload` wrote the five bytes
+`00 7f ff 00 80` unchanged. `events` received the global ready frame on
+two connections, and `terminal` exchanged a ping and pong on each of two
+connections. The app dropped each first socket before reopening it. The
+server refused anonymous upload and both anonymous upgrades with 401.
+A different hostname could not redeem the pairing, and a disconnected
+handle could not overwrite the file.
+
+This proof used an explicit origin grant in the fixture app. The mobile
+shell still needs to provide the approved origin to its network policy and
+use the returned handle. The checked-in app supplies no production grant.
+The native connector uses NSH's socket checks and quota and refuses to open
+a credentialed socket while the backend is tracing complete handshake
+requests. Browser and relay transports are outside this native proof.
 
 The differential runner expects JSON Lines with `route` (method plus route template), `wire` (the server's JSON), and `react` (the React client's parsed value, preserving the JSON types). Run from `packages/nsh/ext/openchamber-native`:
 

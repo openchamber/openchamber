@@ -20,7 +20,8 @@ fi
 # The app's generated Cargo workspace (.nsh/rust) starts from the committed
 # lock, so every checkout and worktree resolves the same crate versions and
 # reuses the shared target's artifacts instead of compiling newer ones.
-package="$(cd "$(dirname "$0")/.." && pwd)"
+package="$(cd "$(dirname "$0")/.." && pwd -P)"
+sh "$package/scripts/nsh-patches.sh"
 if [ ! -f "$package/.nsh/rust/Cargo.lock" ] && [ -f "$package/nsh-rust.lock" ]; then
   mkdir -p "$package/.nsh/rust"
   cp "$package/nsh-rust.lock" "$package/.nsh/rust/Cargo.lock"
@@ -44,5 +45,23 @@ export NSH_HOME="$home/home"
 # would otherwise replace the executable in the middle of a test run.
 export CARGO_BUILD_BUILD_DIR="${CARGO_BUILD_BUILD_DIR:-$home/target}"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$package/.nsh/target}"
+
+# Nested NSH apps inherit the resolver config; keep their own project root.
+# From elsewhere, enter this package and preserve existing relative paths.
+caller="$(pwd -P)"
+case "$caller" in
+  "$package"|"$package"/*) ;;
+  *)
+    cd "$package"
+    for arg in "$@"; do
+      shift
+      case "$arg" in
+        -*|/*) ;;
+        *) if [ -e "$caller/$arg" ]; then arg="$caller/$arg"; fi ;;
+      esac
+      set -- "$@" "$arg"
+    done
+    ;;
+esac
 
 exec "$bin" "$@"
