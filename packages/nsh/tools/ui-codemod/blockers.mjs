@@ -44,7 +44,9 @@ const blockerOf = (what) => {
 
 const uiSource = `${workdir}/../ui/src`;
 const shared = JSON.parse(readFileSync(`${workdir}/shared-modules.json`, "utf8"));
-const proven = new Set([...Object.keys(shared.modules), ...Object.keys(shared.known)]);
+const nshAliases = JSON.parse(readFileSync(`${workdir}/nsh.json`, "utf8")).resolve.alias;
+const hostPorts = Object.entries(nshAliases).filter(([from, to]) => from.startsWith("@/") && to.startsWith("./src/")).map(([from]) => from.slice(2));
+const proven = new Set([...Object.keys(shared.modules), ...Object.keys(shared.known), ...hostPorts.flatMap((key) => [`${key}.ts`, `${key}.tsx`])]);
 const tsBlockers = (key) => {
   let text;
   try { text = readFileSync(`${uiSource}/${key}`, "utf8"); } catch { return ["(unreadable)"]; }

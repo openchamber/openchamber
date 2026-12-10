@@ -270,6 +270,11 @@ export function convertModule(parsed, options) {
     if (specifier === "@/lib/utils" && /\bcn\b/.test(code) && !/,/.test(code.replace(/\{[^}]*\bcn\b[^}]*\}/, (m) => m.replace(/,/g, "")))) continue;
     if (specifier === "@/components/icon/Icon") continue;
     const resolved = resolveModule(parsed.file, specifier, options.uiSource);
+    const hostPortKey = resolved ? path.relative(options.uiSource, resolved).replace(/\.(tsx?|jsx?)$/, "").replace(/\/index$/, "") : null;
+    if (hostPortKey && options.hostPorts.has(hostPortKey)) {
+      imports.push({ specifier, code: code.replace(/(['"])[^'"]+\1(\s*;?)$/, `"@/${hostPortKey}";`), react: false });
+      continue;
+    }
     let rewritten = code;
     if (resolved && specifier.startsWith(".")) {
       const key = path.relative(options.uiSource, resolved).replace(/\.(tsx?|jsx?)$/, "").replace(/\/index$/, "");
