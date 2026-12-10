@@ -28,7 +28,7 @@ const registryFile = JSON.parse(readFileSync(path.join(packageDir, "shared-modul
 const iconNamesFile = path.join(packageDir, "src/ui/icons/names.json");
 const iconNames = new Set(JSON.parse(readFileSync(iconNamesFile, "utf8")));
 const hotReached = new Map();
-const TYPE_ONLY = /^\s*(?:import|export)\s+type\b[^;]*?\bfrom\s*["'][^"']+["'];?/gm;
+const TYPE_ONLY = /^\s*(?:import|export)\s+type\s+(?:\{[^}]*\}|\*(?:\s+as\s+[\w$]+)?|[\w$]+)\s*from\s*["'][^"']+["'];?/gm;
 const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']([^"']+)["']/g;
 function firstHot(key, trail = new Set()) {
   if (key in registryFile.hot) return key;

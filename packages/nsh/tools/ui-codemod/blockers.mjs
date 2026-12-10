@@ -35,8 +35,6 @@ const blockerOf = (what) => {
   if (match) return { key: match[1], kind: "component" };
   match = /\(([^)]+)\), which is not in shared-modules/.exec(what);
   if (match) return { key: match[1], kind: "ts" };
-  match = /^imports types from \S+ \(([^)]+)\)/.exec(what);
-  if (match) return { key: match[1], kind: "ts" };
   match = /^imports the package (\S+)/.exec(what);
   if (match) return { key: match[1], kind: "package" };
   return null;

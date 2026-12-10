@@ -322,7 +322,6 @@ export function convertModule(parsed, options) {
     if (resolved) {
       const key = path.relative(options.uiSource, resolved);
       const typeOnly = /^import\s+type\b/.test(code);
-      if (typeOnly && !options.registry.has(key) && !options.known.has(key)) issues.push({ level: "error", what: `imports types from ${specifier} (${key}), which is not in shared-modules.json; declare the type in the unit` });
       if (!typeOnly) {
         for (const [name, value] of readExportedConstants(resolved)) importedConstants.set(name, value);
         if (/\.tsx$/.test(resolved)) issues.push({ level: "error", what: `imports ${specifier}, a React module (${key})` });

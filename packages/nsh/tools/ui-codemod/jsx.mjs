@@ -502,10 +502,17 @@ function textOnly(node, context) {
 }
 
 function textValue(node, context) {
-  const parts = convertChildren(node, context, true).map((child) => child.code);
-  if (parts.length === 1 && /^\{[\s\S]*\}$/.test(parts[0])) return parts[0];
-  const joined = parts.join("");
-  return /[{}<>]/.test(joined) ? `{\`${joined.replace(/`/g, "\\`")}\`}` : JSON.stringify(joined.trim());
+  const parts = [];
+  for (const child of jsxChildren(node)) {
+    if (child.kind === SyntaxKind.JsxText) {
+      const value = jsxTextValue(context.text.slice(child.pos, child.end));
+      if (value) parts.push({ text: value });
+    } else if (child.kind === SyntaxKind.JsxExpression && child.expression) parts.push({ code: convertExpression(child.expression, context) });
+  }
+  if (parts.length === 1 && parts[0].code !== undefined) return `{${parts[0].code}}`;
+  if (parts.every((part) => part.text !== undefined)) return JSON.stringify(parts.map((part) => part.text).join("").trim());
+  const template = parts.map((part) => (part.text !== undefined ? part.text.replace(/[`\\]|\$\{/g, (match) => `\\${match}`) : `\${${part.code}}`)).join("");
+  return `{\`${template}\`}`;
 }
 
 const MAPPED_DROPPED = new Map([
@@ -536,6 +543,7 @@ function adaptHandler(kind, name, expression, context) {
     while (at.parent?.kind === SyntaxKind.PropertyAccessExpression && at.parent.expression === at) {
       chain.push(at.parent.name.text);
       at = at.parent;
+      if (kind === "value" && chain.length === 2 && chain[1] === "value") break;
     }
     if (chain.length === 0) loose = true;
     reads.push({ chain: chain.join("."), node: at });
@@ -546,8 +554,14 @@ function adaptHandler(kind, name, expression, context) {
       context.issues.push({ level: "error", what: `${name} handler reads more of the DOM event than its value; NSH's onChange gives the value only` });
       return null;
     }
-    const body = rewrite(fn.body, context, (child) => (reads.some((read) => read.node === child) ? "value" : isJsx(child) ? convertJsx(child, context, false) : null));
-    return `{(value) => ${fn.body.kind === SyntaxKind.Block ? body : body}}`;
+    const taken = new Set();
+    walk(fn.body, (node) => {
+      if (node.kind === SyntaxKind.Identifier) taken.add(node.text);
+      return undefined;
+    });
+    const argument = ["value", "nextValue", "inputValue", "typedValue"].find((candidate) => !taken.has(candidate)) ?? "nshInputValue";
+    const body = rewrite(fn.body, context, (child) => (reads.some((read) => read.node === child) ? argument : isJsx(child) ? convertJsx(child, context, false) : null));
+    return `{(${argument}) => ${body}}`;
   }
   const allowed = new Set(["key", "preventDefault", "shiftKey", "nativeEvent.isComposing"]);
   const keys = [];
@@ -628,7 +642,8 @@ function mappedAttributes(attributes, tag, target, context) {
       out.push(`${renamed}=${source(context.text, expression)}`);
       continue;
     }
-    out.push(expression ? `${renamed}={${convertExpression(expression, context)}}` : renamed);
+    const handler = expression && EVENTS.has(name) ? rewriteHandler(name, expression, context, "view") : null;
+    out.push(handler ? `${renamed}=${handler}` : expression ? `${renamed}={${convertExpression(expression, context)}}` : renamed);
   }
   return out;
 }
