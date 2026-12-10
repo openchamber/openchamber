@@ -1,7 +1,7 @@
 import { platform } from "nsh";
 import { Data } from "openchamber-native";
 import { describeSavePatterns, canSavePermission } from "@/components/chat/permissionSummary";
-import { formatPathForDisplay } from "@/lib/utils";
+import { formatPathForDisplay } from "@/lib/directoryDisplay";
 import { formatShortcutForDisplay } from "@/lib/shortcuts/bindings";
 import { getEffectiveShortcutCombo } from "@/lib/shortcuts/schema";
 import { useUIStore } from "@/stores/useUIStore";

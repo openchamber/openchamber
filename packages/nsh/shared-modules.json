@@ -2101,6 +2101,12 @@
       ],
       "cases": 4
     },
+    "lib/directoryDisplay.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/directoryDisplay.cases.js"
+      ],
+      "cases": 2
+    },
     "lib/draftStarters.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/draftStarters.cases.js"
