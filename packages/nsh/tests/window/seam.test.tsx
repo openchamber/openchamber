@@ -39,6 +39,17 @@ describe("packages/ui code on NSH's window seam", () => {
     expect(text(app, "device")).toMatch(/^mobile:\d+:touch$/);
   });
 
+  test("phone account opt-in is mobile-only and the missing native keychain rejects", async () => {
+    const phone = await openApp("ios");
+    await phone.press("id:probe-phone-account");
+    await phone.waitUntil(() => read(phone).log.includes("keychain:UNIMPLEMENTED"));
+    expect(read(phone).log).toContain("accounts:false:true");
+
+    const desktop = await openApp("macos");
+    await desktop.press("id:probe-phone-account");
+    expect(read(desktop).log).toContain("accounts:false:false");
+  });
+
   test("timers called on window run, and the debounced value follows after its delay alone", async () => {
     const app = await openApp();
     expect(await changed(app, () => app.press("id:type"), 50)).toEqual(["debounce"]);

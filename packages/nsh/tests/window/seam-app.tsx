@@ -4,12 +4,15 @@ import { Storage, Text, View, mount, signal } from "nsh";
 import { useEffect, useState } from "react";
 import { App as CapacitorApp } from "@capacitor/app";
 
+import { nativeSecure } from "@/apps/mobileSecureStorage";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { subscribeWorktreeTopologyRevalidation } from "@/hooks/worktreeTopologyRevalidation";
+import { phoneAccountsOn, setPhoneAccountSwitch } from "@/lib/account/phoneAccountSwitch";
 import { useDeviceInfo, useTabletLayout } from "@/lib/device";
 import { isCapacitorApp } from "@/lib/platform";
 import { onSurfaceAttentionChange } from "@/lib/surfaceAttention";
 import { type FocusedField, clearFocusedIfHeldBy, setFocused } from "../../src/host/focus";
+import { CapacitorException } from "../../src/host/capacitor/core";
 import { useHook } from "../../src/state/hooks/use-hook";
 import { RUNS_KEY } from "./seam-keys";
 
@@ -119,6 +122,19 @@ function probeActive() {
   seenActive = active;
 }
 
+async function probePhoneAccount() {
+  setPhoneAccountSwitch(null);
+  const before = phoneAccountsOn();
+  setPhoneAccountSwitch("https://test.openchamber.dev");
+  note(`accounts:${before}:${phoneAccountsOn()}`);
+  try {
+    await nativeSecure.internalGetItem({ prefixedKey: "fixture", sync: false });
+    note("keychain:unexpected-success");
+  } catch (error) {
+    note(`keychain:${error instanceof CapacitorException ? error.code : "unexpected-error"}`);
+  }
+}
+
 mount(() => (
   <View>
     <Hosts />
@@ -131,5 +147,6 @@ mount(() => (
     <Button id="stale-clear-draft" onPress={() => clearFocusedIfHeldBy(draft)} />
     <Button id="blur-active" onPress={() => document.activeElement?.blur()} />
     <Button id="probe-active" onPress={probeActive} />
+    <Button id="probe-phone-account" onPress={() => void probePhoneAccount()} />
   </View>
 ));

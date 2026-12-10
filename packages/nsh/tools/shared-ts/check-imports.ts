@@ -120,8 +120,10 @@ const hostProofImports = new Map<string, readonly string[]>([
   ["tests/window/own/lib-runtime-auth.test.tsx", ["@/lib/runtime-auth.test"]],
   ["tests/window/own/lib-locations-location.test.tsx", ["@/lib/locations/location.test"]],
   ["tests/window/seam-app.tsx", [
+    "@/apps/mobileSecureStorage",
     "@/hooks/useDebouncedValue",
     "@/hooks/worktreeTopologyRevalidation",
+    "@/lib/account/phoneAccountSwitch",
     "@/lib/device",
     "@/lib/platform",
     "@/lib/surfaceAttention",
