@@ -1,0 +1,12 @@
+diff --git a/dist/chunks/service-contender-pr6dada1.js b/dist/chunks/service-contender-pr6dada1.js
+--- a/dist/chunks/service-contender-pr6dada1.js
++++ b/dist/chunks/service-contender-pr6dada1.js
+@@ -22,7 +22,7 @@ function make2(options) {
+   const events = make7((signal, onActivity) => raw.event.subscribe(undefined, { signal, onActivity }));
+   return {
+     ...raw,
+-    rpc: Object.assign(makeRpc2(raw, events), raw.rpc),
++    rpc: Object.defineProperties(makeRpc2(raw, events), Object.getOwnPropertyDescriptors(raw.rpc)),
+     event: events
+   };
+ }
