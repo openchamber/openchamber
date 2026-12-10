@@ -26,6 +26,7 @@ import { ErrorBoundaryDetailsFixture, ErrorBoundaryFixture } from "./fixtures/er
 import { FileContentSearchFixture } from "./fixtures/file-content-search";
 import { FireworksTriggerFixture, fireworksFixtures } from "./fixtures/fireworks";
 import { HelpDialogFixture } from "./fixtures/help-dialog";
+import { HydrationSkeletonFixture } from "./fixtures/hydration-skeleton";
 import { I18nFixture } from "./fixtures/i18n";
 import { InputFixture } from "./fixtures/input";
 import { JsonTreeBehaviorFixture, JsonTreeFixture } from "./fixtures/json-tree";
@@ -108,6 +109,7 @@ const fixtures = new Map([
   ["heap-snapshot", HeapSnapshotFixture],
   ["heap-snapshot-local", HeapSnapshotLocalFixture],
   ["help-dialog", HelpDialogFixture],
+  ["hydration-skeleton", HydrationSkeletonFixture],
   ["i18n", I18nFixture],
   ["input", InputFixture],
   ["json-tree", JsonTreeFixture],
