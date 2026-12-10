@@ -19,8 +19,9 @@ const registry = JSON.parse(readFileSync(path.join(packageDir, "shared-modules.j
 const SKIP = new Set(["tools", "reference", "node_modules", ".nsh", "units", "bench"]);
 const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']([^"']+)["']/g;
 
-const stateProofImports = new Map<string, readonly string[]>([
+const hostProofImports = new Map<string, readonly string[]>([
   ["src/state/safe-storage.ts", ["@ui/stores/utils/safeStorage"]],
+  ["tests/host/adapters.test.tsx", ["@/lib/buildEnv"]],
   ["tests/state/binding-app.tsx", [
     "@/components/session/sidebar/projects/useProjectSessionLists",
     "@/components/session/sidebar/sessions/sessionOwnership",
@@ -63,7 +64,7 @@ for (const file of walk(packageDir)) {
     let target: string | null = null;
     if (specifier.startsWith("@/")) target = path.join(uiSource, specifier.slice(2));
     else if (specifier.startsWith("@ui/")) {
-      if (!stateProofImports.get(where)?.includes(specifier)) {
+      if (!hostProofImports.get(where)?.includes(specifier)) {
         problems.push(`${where}: ${specifier} uses the host adapter alias; import shared modules as "@/…"`);
         continue;
       }
@@ -80,7 +81,7 @@ for (const file of walk(packageDir)) {
     }
     const key = path.relative(uiSource, module).split(path.sep).join("/");
     if (specifier.startsWith(".")) problems.push(`${where}: import packages/ui as "@/${key.replace(/\.tsx?$/, "")}", not by a relative path`);
-    if (!(key in registry.modules) && !(key in registry.known) && !stateProofImports.get(where)?.includes(specifier)) {
+    if (!(key in registry.modules) && !(key in registry.known) && !hostProofImports.get(where)?.includes(specifier)) {
       problems.push(`${where}: ${key} is not in shared-modules.json; prove it with tools/shared-ts/sweep.ts first (tools/shared-ts/README.md)`);
     }
     if (key in registry.hot && file.startsWith(path.join(packageDir, "src"))) warnings.push(`${where}: ${key} runs on a hot path in React (${registry.hot[key]}); keep it off NSH's per-delta and per-frame paths`);
