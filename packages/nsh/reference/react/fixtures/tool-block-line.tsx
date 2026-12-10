@@ -17,7 +17,6 @@ function tagLine(strip: Element | null | undefined, id: string, visible = true) 
 }
 
 function tagDetails(details: HTMLDetailsElement, id: string) {
-  // The unit dump reads every test ID, including those in a closed disclosure.
   const panel = details.children[1];
   tag(panel, `${id}-panel`, details.open);
   tagLine(panel?.firstElementChild, id, details.open);
