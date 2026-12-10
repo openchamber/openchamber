@@ -27,8 +27,6 @@ function tagPreviews(root: HTMLElement) {
     let offset = 0;
     let unmeasured: HTMLSpanElement | undefined;
 
-    // Annotate the rendered text in place, keeping every newline and the browser's own wrapping.
-    // Unboxed text outside the captured viewport stays scrollable without entering the unit dump.
     for (const [index, line] of text.data.split(/(?<=\n)/).entries()) {
       range.setStart(text, offset);
       offset += line.length;

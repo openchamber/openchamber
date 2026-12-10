@@ -34,7 +34,6 @@ function ResponseCase({ state }: { state: ErrorResponseDetailsState }) {
     const button = container?.querySelector("button");
     if (!container || !button || state.clicks === 0) return;
 
-    // Wait for React to commit the opening before closing or changing the body.
     const afterOpen = new MutationObserver(() => {
       if (button.getAttribute("aria-expanded") !== "true") return;
       afterOpen.disconnect();

@@ -110,6 +110,8 @@ A unit is proven by its behavior test and its layout tree, headless, in seconds;
 7. **Window.** `scripts/snapshot.sh <unit>` takes `units/<unit>/macos.{light,dark}.png` in a real AppKit window sized to the fixture, converted to sRGB.
 8. **Green.** `./scripts/nsh check` and `./scripts/nsh test`, then commit on the worktree's branch.
 
+React fixtures that act on the page after it renders keep their reasons here, not in comments. `plain-diff-fallback` tags each rendered line of the `<pre>` in place, so the browser's own wrapping and newlines stay, and puts the lines outside the scroller's viewport in an unboxed span that stays scrollable but does not enter the unit dump. `error-response-details` waits for React to commit the opening (a `MutationObserver` on `aria-expanded`) before it closes the disclosure again, replaces the body or scrolls it, as a user's later action would.
+
 ### Accepting UI differences
 
 A UI unit can land when its behavior tests pass, its NSH tree matches React structurally, and every hint from the strict comparer is classified in the unit's evidence. Keep the unmodified comparer output and exit status for each state and theme. Use this table to account for the hints, grouping only when the row references every hint in that group:

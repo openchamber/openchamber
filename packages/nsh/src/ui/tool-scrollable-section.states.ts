@@ -32,13 +32,13 @@ export type ToolScrollableMaxHeight = "max-h-60" | "max-h-[40vh]" | "max-h-[46vh
 
 export const TOOL_SCROLLABLE_VIEWPORT = { width: 1280, height: 800 };
 
-export const TOOL_SCROLLABLE_MAX_HEIGHT: Record<ToolScrollableMaxHeight, number> = {
+export const TOOL_SCROLLABLE_MAX_HEIGHT = {
   "max-h-60": 240,
   "max-h-[40vh]": 320,
   "max-h-[46vh]": 368,
   "max-h-[50vh]": 400,
   "max-h-[60vh]": 480,
-};
+} satisfies Record<ToolScrollableMaxHeight, number>;
 
 export const TOOL_SCROLLABLE_ROW_HEIGHT = 20;
 export const TOOL_SCROLLABLE_CELL_WIDTH = 140;
