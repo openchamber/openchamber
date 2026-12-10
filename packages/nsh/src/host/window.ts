@@ -300,7 +300,7 @@ function hidden(): boolean {
 
 function fieldElement(field: FocusedField) {
   const tagName = field.kind === "textarea" ? "TEXTAREA" : "INPUT";
-  return {
+  const element = {
     nodeType: 1,
     tagName,
     nodeName: tagName,
@@ -308,10 +308,22 @@ function fieldElement(field: FocusedField) {
     isContentEditable: false,
     blur: () => field.blur(),
     focus: () => undefined,
+    type: field.kind === "input" ? "text" : "textarea",
+    parentElement: null,
+    parentNode: null,
+    closest: (_selector: string) => null,
+    matches: (_selector: string) => false,
+    contains: (other: { readonly nodeType: number } | null) => other === element,
+    getAttribute: (_name: string) => null,
+    hasAttribute: (_name: string) => false,
+    setSelectionRange: (_start: number, _end: number) => undefined,
     get value() { return field.value; },
     get selectionStart() { return field.selectionStart; },
+    set selectionStart(_start: number | null | undefined) {},
     get selectionEnd() { return field.selectionEnd; },
+    set selectionEnd(_end: number | null | undefined) {},
   };
+  return element;
 }
 
 type FieldElement = ReturnType<typeof fieldElement>;

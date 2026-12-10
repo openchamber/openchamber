@@ -110,6 +110,11 @@ let seenActive: typeof document.activeElement = null;
 
 function probeActive() {
   const active = document.activeElement;
+  if (active) {
+    active.selectionStart = 0;
+    active.setSelectionRange(0, 0);
+    if (active.closest(".oc-mobile-app-shell") !== null || !active.contains(active)) note("tree:wrong");
+  }
   note(active ? `active:${active.tagName}:${active.value}:${active.selectionStart}-${active.selectionEnd}:${active === seenActive ? "same" : "new"}` : "active:none");
   seenActive = active;
 }
