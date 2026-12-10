@@ -76,6 +76,13 @@ describe("packages/ui hooks hosted by useHook", () => {
     expect(app.texts()).toContain("avatar:bear");
   });
 
+  test("a provided context reaches the hook, follows its accessor, and an unprovided one gives its default", async () => {
+    const app = await openApp();
+    expect(app.texts()).toContain("theme:light:default");
+    expect(await step(app, "theme-dark")).toEqual(["render-theme"]);
+    expect(app.texts()).toContain("theme:dark:default");
+  });
+
   test("a thousand streamed updates no hook reads render no hook", async () => {
     const app = await openApp();
     const started = Date.now();

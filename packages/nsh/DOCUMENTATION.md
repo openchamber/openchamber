@@ -447,12 +447,12 @@ packages/ui's custom hooks run unchanged in NSH under `useHook(() => useSomethin
 
 | React | Under `useHook` |
 |---|---|
-| Render | The hook runs inside a computed, so a signal it reads (an argument such as `a()`, `getRuntimeKey()`) makes it run again, as new props do. Its own state, a store slice that changed or a context it reads make it run again too. The accessor keeps its value while the result is `Object.is` equal, so views that read it run only when it changed. |
+| Render | The hook runs inside a computed, so a signal it reads (an argument such as `a()`, `getRuntimeKey()`) makes it run again, as new props do. Its own state or a store slice that changed make it run again too, and pending passive effects of earlier renders run before it does, as in React. The accessor keeps its value while the result is `Object.is` equal, so views that read it run only when it changed. |
 | `useState`, `useReducer` | React's queue: updates apply at the next render, a setter keeps its identity, an update that leaves the state equal schedules nothing, a set during render renders again at once (25 rounds at most). Updates in one turn of the event loop render once: they coalesce into one microtask. |
 | `useEffect`, `useLayoutEffect`, `useInsertionEffect` | Deps compared with `Object.is`; cleanups before the next run and on dispose. Layout effects run synchronously after the render commits, passive effects in a microtask after it. |
 | `useRef`, `useMemo`, `useCallback`, `useId`, `useImperativeHandle`, `useEffectEvent`, `useDebugValue` | As React. `useId` strings are unique and stable per host, but not React's position-based strings. |
 | `useSyncExternalStore`, Zustand's `useStore` | Subscribes after commit, resubscribes when `subscribe` changes, renders again only when the snapshot changed (`Object.is`). A store's bound hook takes this path inside `useHook`, so a hook renders only when its selected slice changed, as with React. |
-| `useContext`, `createContext`, `use(context)` | The second argument of `useHook` lists `[context, accessor]` pairs; a context not listed gives its default. |
+| `useContext`, `createContext`, `use(context)` | The second argument of `useHook` lists `provide(context, accessor)` values; while the hook renders, each pushes its accessor on its context's provider stack, so the hook and every hook it calls read it. A context nobody provides gives its default. |
 | `useDeferredValue` | First the previous value, then a second render with the new one, as React does without concurrency. |
 | `useTransition`, `startTransition` | Run at once; `isPending` is always `false`. |
 | Lifetime | The host belongs to the component or effect that called `useHook`; when that goes, every cleanup runs, layout effects first. |

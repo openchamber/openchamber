@@ -1,4 +1,5 @@
 import { Storage, Text, View, mount, signal } from "nsh";
+import { createContext, useContext } from "react";
 import { create } from "zustand";
 
 import type { SourceControlRepositoryContext } from "@/lib/api/types";
@@ -6,7 +7,7 @@ import { switchRuntimeEndpoint } from "@/lib/runtime-switch";
 import { useExistingRepositorySummary } from "@/components/session/useExistingRepositorySummary";
 import { useSessionRowMenuState } from "@/components/session/sidebar/sessions/useSessionRowMenuState";
 import { createLeadAvatarPicks, useShownLeadAvatar } from "@/sync/lead-avatar-picks";
-import { useHook } from "../../src/state/hooks/use-hook";
+import { provide, useHook } from "../../src/state/hooks/use-hook";
 import { HOSTS, RUNS_KEY } from "./use-hook-keys";
 
 const runs: Record<string, number> = {};
@@ -42,6 +43,8 @@ const resolveAll = (directory: string) => {
   for (const resolve of pending.get(directory) ?? []) resolve(context(directory));
   pending.delete(directory);
 };
+
+const Theme = createContext("default");
 
 const useNoise = create<{ tick: number }>()(() => ({ tick: 0 }));
 const stream = signal(0);
@@ -89,11 +92,18 @@ function HookApp() {
     ran("render-avatar");
     return useShownLeadAvatar("ses_a", { icon: "cat", color: null }).icon;
   });
+  const theme = signal("light");
+  const themed = useHook(() => {
+    ran("render-theme");
+    return useContext(Theme);
+  }, [provide(Theme, theme)]);
+  const unprovided = useHook(() => useContext(Theme));
   return (
     <View testID="fixture" class="flex-1">
       <Each of={directories}>{(directory, index) => <Host index={index()} directory={directory()} />}</Each>
       <Text testID="menu">{`menu:${String(menu().isMenuOpen)}`}</Text>
       <Text testID="avatar">{`avatar:${avatar()}`}</Text>
+      <Text testID="theme">{`theme:${themed()}:${unprovided()}`}</Text>
       <Text testID="stream">{`stream:${stream()}`}</Text>
       <Button id="resolve-3" onPress={() => resolveAll("/repo/3")} />
       <Button id="resolve-5-old" onPress={() => resolveAll("/repo/5")} />
@@ -112,6 +122,7 @@ function HookApp() {
           }
         }}
       />
+      <Button id="theme-dark" onPress={() => theme.set("dark")} />
       <Button id="runtime-b" onPress={() => switchRuntimeEndpoint({ apiBaseUrl: "https://b.test", runtimeKey: "runtime-b" })} />
       <Button id="resolve-7" onPress={() => resolveAll("/repo/7")} />
     </View>
