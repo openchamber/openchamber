@@ -10,12 +10,14 @@ import { ScrollableOverlayFixture } from "./fixtures/scrollable-overlay";
 import { SelectFixture } from "./fixtures/select";
 import { SkeletonFixture } from "./fixtures/skeleton";
 import { SonnerFixture } from "./fixtures/sonner";
+import { SortableTabsStripFixture } from "./fixtures/sortable-tabs-strip";
 import { SpinnerFixture } from "./fixtures/spinner";
 import { StatusImageFixture } from "./fixtures/status-image";
 import { SwitchFixture } from "./fixtures/switch";
 import { TextFixture } from "./fixtures/text";
 import { TextareaFixture } from "./fixtures/textarea";
 import { TooltipFixture } from "./fixtures/tooltip";
+import { UpdateDialogFixture } from "./fixtures/update-dialog";
 import { ChatFixture, SettingsFixture } from "./fixtures/screens";
 
 const fixtures = new Map([
@@ -31,12 +33,14 @@ const fixtures = new Map([
   ["select", SelectFixture],
   ["skeleton", SkeletonFixture],
   ["sonner", SonnerFixture],
+  ["sortable-tabs-strip", SortableTabsStripFixture],
   ["spinner", SpinnerFixture],
   ["status-image", StatusImageFixture],
   ["switch", SwitchFixture],
   ["text", TextFixture],
   ["textarea", TextareaFixture],
   ["tooltip", TooltipFixture],
+  ["update-dialog", UpdateDialogFixture],
 ]);
 
 function Harness() {
