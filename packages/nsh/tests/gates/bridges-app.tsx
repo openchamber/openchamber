@@ -1,6 +1,6 @@
 import "../../src/host/install";
 
-import { Pressable, Storage, Text, View, mount, signal } from "nsh";
+import { Storage, Text, View, mount, signal } from "nsh";
 import type { SessionRow, SessionsByDirectory } from "openchamber-native";
 
 import { useAgentStatusLabel } from "@/hooks/useAgentStatusLabel";
@@ -48,8 +48,11 @@ let projectCount = 1;
 const project = (index: number) => ({ id: `p${index}`, path: `/work/p${index}`, addedAt: index, lastOpenedAt: index });
 
 // The route bridge carries packages/ui's relative requests to the server; here a stand-in answers the one route the settings read uses, so the read is packages/ui's own code end to end.
-globalThis.fetch = async (input: string | URL | Request) => {
+const nativeFetch = globalThis.fetch;
+
+globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input);
+  if (!url.includes("/api/")) return nativeFetch(input, init);
   requests.push(url.replace(/^https?:\/\/[^/]+/, ""));
   ran("request");
   if (url.includes("/api/config/settings")) {
@@ -66,6 +69,14 @@ const loads = signal<string[]>([]);
 bridgeI18n();
 bridgeSync({ sessions, directory, load: async (target) => void loads.update((list) => [...list, target]) });
 bridgeSettings(settingsRevision);
+
+function Button(props: { id: string; onPress: () => void }) {
+  return (
+    <View testID={props.id} role="button" accessibilityLabel={props.id} onPress={props.onPress}>
+      <Text>{props.id}</Text>
+    </View>
+  );
+}
 
 function Show(props: { id: string; read: () => string }) {
   return <Text testID={props.id}>{props.read()}</Text>;
@@ -113,12 +124,12 @@ const replace = (items: SessionRow[]) => sessions.set({ entries: [{ directory: D
 mount(() => (
   <View>
     <Hosts />
-    <Pressable testID="locale-uk" onPress={() => void setLocale("uk")}><Text>uk</Text></Pressable>
-    <Pressable testID="busy-s1" onPress={() => replace([row("s1", "First", true), row("s2", "Second")])}><Text>busy</Text></Pressable>
-    <Pressable testID="rename-s2" onPress={() => replace([row("s1", "First"), row("s2", "Renamed")])}><Text>rename</Text></Pressable>
-    <Pressable testID="add-s3" onPress={() => replace([row("s1", "First"), row("s2", "Second"), row("s3", "Third")])}><Text>add</Text></Pressable>
-    <Pressable testID="same" onPress={() => replace([row("s1", "First"), row("s2", "Second")])}><Text>same</Text></Pressable>
-    <Pressable testID="settings-changed" onPress={() => { projectCount = 2; settingsRevision.update((value) => value + 1); }}><Text>settings</Text></Pressable>
+    <Button id="locale-uk" onPress={() => void setLocale("uk")} />
+    <Button id="busy-s1" onPress={() => replace([row("s1", "First", true), row("s2", "Second")])} />
+    <Button id="rename-s2" onPress={() => replace([row("s1", "First"), row("s2", "Renamed")])} />
+    <Button id="add-s3" onPress={() => replace([row("s1", "First"), row("s2", "Second"), row("s3", "Third")])} />
+    <Button id="same" onPress={() => replace([row("s1", "First"), row("s2", "Second")])} />
+    <Button id="settings-changed" onPress={() => { projectCount = 2; settingsRevision.update((value) => value + 1); }} />
     <Text testID="loads">{() => loads().join(",")}</Text>
     <Text testID="native-title">{() => nativeT("common.language.english")}</Text>
   </View>

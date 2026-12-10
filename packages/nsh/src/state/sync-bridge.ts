@@ -21,11 +21,11 @@ const BUSY: SessionStatus = { type: "busy" };
 
 type Mirrored = { row: SessionRow; session: Session };
 
+// Busy is not part of a session record (it is its status), so a session that only went busy keeps its object.
 const sameRow = (left: SessionRow, right: SessionRow) =>
   left.id === right.id
   && left.title === right.title
   && left.updated === right.updated
-  && left.busy === right.busy
   && left.parentId === right.parentId
   && left.projectId === right.projectId
   && left.directory === right.directory
