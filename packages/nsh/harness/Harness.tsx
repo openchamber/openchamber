@@ -37,6 +37,7 @@ import { ScrollableOverlayFixture } from "./fixtures/scrollable-overlay";
 import { SelectFixture } from "./fixtures/select";
 import { SkeletonFixture } from "./fixtures/skeleton";
 import { SpinnerFixture } from "./fixtures/spinner";
+import { StartupOverlaysFixture } from "./fixtures/startup-overlays";
 import { SwitchFixture } from "./fixtures/switch";
 import { TooltipFixture } from "./fixtures/tooltip";
 
@@ -90,6 +91,7 @@ const fixtures = new Map([
   ["settings", SettingsFixture],
   ["skeleton", SkeletonFixture],
   ["spinner", SpinnerFixture],
+  ["startup-overlays", StartupOverlaysFixture],
   ["status-dialog", StatusDialogFixture],
   ["status-dialog-empty", StatusDialogEmptyFixture],
   ["switch", SwitchFixture],

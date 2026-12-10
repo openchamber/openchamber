@@ -1,0 +1,4 @@
+#startup-logo-tier-0: not in the reference (NSH at 180,100)
+#startup-logo-tier-1: not in the reference (NSH at 180,100)
+#startup-logo-tier-2: not in the reference (NSH at 180,100)
+3 hints; matched 2 of 2 controls and 0 of 0 texts
