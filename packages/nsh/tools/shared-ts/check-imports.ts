@@ -81,6 +81,9 @@ const reachesHot = (module: string, trail: Set<string> = new Set()): string | nu
   if (key in registry.hot) return key;
   if (hotReached.has(key)) return hotReached.get(key) ?? null;
   if (trail.has(key)) return null;
+  // A miss found under a cut cycle may be incomplete; only the outermost
+  // call has walked everything its module reaches.
+  const outermost = trail.size === 0;
   trail.add(key);
   let found: string | null = null;
   for (const [, specifier] of readFileSync(module, "utf8").matchAll(SPECIFIER)) {
@@ -92,7 +95,7 @@ const reachesHot = (module: string, trail: Set<string> = new Set()): string | nu
     found = reachesHot(next, trail);
     if (found) break;
   }
-  hotReached.set(key, found);
+  if (found || outermost) hotReached.set(key, found);
   return found;
 };
 

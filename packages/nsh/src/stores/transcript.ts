@@ -9,14 +9,17 @@ export type TranscriptStore = ReturnType<typeof createTranscriptStore>;
 
 type Span = readonly [at: number, removed: number, inserted: number];
 
-export type RowSnapshot = ReadonlyListSource<Row> & { readonly rows: readonly Row[] };
+export type RowSnapshot = ReadonlyListSource<Row> & { readonly rows: readonly Row[]; readonly version: number };
 
-function snapshotOf(rows: readonly Row[], previous: RowSnapshot | null, span: Span | null): RowSnapshot {
+let versions = 0;
+
+function snapshotOf(rows: readonly Row[], previous: number | null, span: Span | null): RowSnapshot {
   return {
     rows,
+    version: (versions += 1),
     length: rows.length,
     at: (index) => rows[index],
-    spliceFrom: (prior) => (span !== null && prior === previous ? span : undefined),
+    spliceFrom: (prior) => (span !== null && previous !== null && "version" in prior && prior.version === previous ? span : undefined),
   };
 }
 
@@ -68,20 +71,20 @@ export function createTranscriptStore(source: TranscriptSource) {
     const heads: number[] = [];
     for (let at = 0; at < turns.length; at += 1) if (turns[at].user) heads.push(starts[at]);
     batch(() => {
-      list.set(snapshotOf(next, list(), span));
+      list.set(snapshotOf(next, list().version, span));
       rows.set(next);
       if (!sameNumbers(heads, sticky())) sticky.set(heads);
     });
   };
 
-  const rebuildAll = () => {
+  const rebuildAll = (regrouped = false) => {
     indexTurns();
     const last = turns.at(-1)?.id;
     const next: Row[] = [];
     starts = [];
     for (const turn of turns) {
       starts.push(next.length);
-      for (const row of rowsOf(turn, false, last)) next.push(row);
+      for (const row of rowsOf(turn, regrouped, last)) next.push(row);
     }
     publish(next, null);
   };
@@ -196,10 +199,8 @@ export function createTranscriptStore(source: TranscriptSource) {
         touch(turns.at(-1)?.id);
       }
     }
-    if (whole) {
-      for (const turnId of dirty) cache.delete(turnId);
-      rebuildAll();
-    } else if (dirty.size > 0) refresh(dirty);
+    if (whole) rebuildAll(true);
+    else if (dirty.size > 0) refresh(dirty);
     if (sent) sentPrompt.set(sent);
   };
 

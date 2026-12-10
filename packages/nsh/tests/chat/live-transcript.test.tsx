@@ -125,3 +125,45 @@ test("a prompt carries the session the composer was showing", async () => {
 
   expect(calls).toEqual([["u2", "hello"]]);
 });
+
+test("a removed prompt moves its answer under the turn before, also when the answer changes in the same batch", () => {
+  const u1 = user("u1");
+  const a1 = assistant("a1", [part("a1:text:0", "a1")]);
+  const u2 = user("u2");
+  const a2 = assistant("a2", [part("a2:text:0", "a2")]);
+  const live = source([u1, a1, u2, a2]);
+  const store = createTranscriptStore(live);
+  store.load();
+
+  live.emit([
+    { kind: "removed", message: { ...u2, parts: [] } },
+    { kind: "part", part: { ...part("a2:text:0", "a2"), live: true } },
+  ]);
+
+  expect(users(store.rows())).toEqual(["u1"]);
+  expect(texts(store.rows()).every((row) => row.turnId === "u1")).toBe(true);
+  expect(texts(store.rows()).some((row) => row.partId === "a2:text:0")).toBe(true);
+});
+
+test("a new turn and a part change splice only what they changed", () => {
+  const u1 = user("u1");
+  const a1 = assistant("a1", [part("a1:text:0", "a1")]);
+  const live = source([u1, a1]);
+  const store = createTranscriptStore(live);
+  store.load();
+  const before = store.list();
+  const kept = store.rows()[0];
+
+  const u2 = user("u2");
+  live.emit([{ kind: "message", message: u2 }, { kind: "message", message: assistant("a2", [part("a2:tool:0", "a2", "tool", "bash")]) }]);
+
+  const after = store.list();
+  expect(after.spliceFrom?.(before)).toEqual([before.length, 0, after.length - before.length]);
+  expect(store.rows()[0]).toBe(kept);
+  expect(users(store.rows())).toEqual(["u1", "u2"]);
+  expect(store.sticky()).toEqual([0, before.length]);
+
+  live.emit([{ kind: "part", part: { ...part("a2:tool:0", "a2", "tool", "bash"), status: "running" } }]);
+  expect(store.list().spliceFrom?.(after)?.[0]).toBeGreaterThanOrEqual(before.length);
+  expect(store.list().spliceFrom?.(before)).toBe(undefined);
+});
