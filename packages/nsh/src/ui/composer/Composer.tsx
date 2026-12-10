@@ -30,6 +30,7 @@ export const COMPOSER_LINE_HEIGHT = 21;
 export const COMPOSER_MAX_LINES = 8;
 const COMMIT_WAIT_MS = 300;
 const COMMIT_SETTLE_MS = 50;
+const CHANGE_WAIT_MS = 150;
 const PICK_MAX_BYTES = 50 * 1024 * 1024;
 const AUTO_CORRECT = platform.os === "windows" || platform.os === "ios" || platform.os === "android";
 
@@ -66,7 +67,11 @@ export type ComposerProps = {
 
 type PasteOffer = { from: number; to: number; text: string; expected: string };
 
-type PendingPaste = { text: string; before: string };
+type PendingPaste = { text: string; before: string; at: number };
+
+type Edit = () => "changes" | "done";
+
+type Waiting = "composition" | "settle" | "change" | null;
 
 function commonPrefix(a: string, b: string): number {
   const end = Math.min(a.length, b.length);
@@ -144,8 +149,9 @@ export function Composer(props: ComposerProps) {
   const dragging = signal(false);
   let selection = { start: draft().length, end: draft().length };
   let nextId = 1;
-  let afterComposition: (() => void)[] = [];
-  let commitSettle: ReturnType<typeof setTimeout> | undefined;
+  let edits: Edit[] = [];
+  let waiting: Waiting = null;
+  let waitTimer: ReturnType<typeof setTimeout> | undefined;
   let pendingPaste: PendingPaste | null = null;
 
   const suggestions = () => {
@@ -172,31 +178,49 @@ export function Composer(props: ComposerProps) {
     trigger.set(next);
   };
 
-  const flushAfterComposition = () => {
-    clearTimeout(commitSettle);
-    commitSettle = undefined;
-    const queued = afterComposition;
-    afterComposition = [];
-    if (queued.length > 0) composing.set(false);
-    for (const action of queued) action();
+  const waitFor = (state: Exclude<Waiting, null>, ms: number) => {
+    clearTimeout(waitTimer);
+    waiting = state;
+    waitTimer = setTimeout(() => {
+      if (state === "composition") composing.set(false);
+      runEdits();
+    }, ms);
   };
 
-  const whenNotComposing = (action: () => void) => {
-    if (!untracked(composing)) {
-      action();
-      return;
+  const runEdits = () => {
+    clearTimeout(waitTimer);
+    waiting = null;
+    while (edits.length > 0) {
+      if (untracked(composing)) {
+        input?.commitComposition();
+        waitFor("composition", COMMIT_WAIT_MS);
+        return;
+      }
+      const edit = edits.shift()!;
+      if (edit() === "changes") {
+        waitFor("change", CHANGE_WAIT_MS);
+        return;
+      }
     }
-    afterComposition.push(action);
-    if (afterComposition.length > 1) return;
-    input?.commitComposition();
-    setTimeout(flushAfterComposition, COMMIT_WAIT_MS);
   };
 
-  const replaceRange = (from: number, to: number, text: string) => {
-    if (!input) return;
-    input.setSelection(from, to);
-    input.insertText(text);
+  const edit = (action: Edit) => {
+    edits.push(action);
+    if (waiting === null) runEdits();
   };
+
+  const insertAtCaret = (text: string) =>
+    edit(() => {
+      input?.insertText(text);
+      return "changes";
+    });
+
+  const replaceRange = (from: number, to: number, text: string) =>
+    edit(() => {
+      input?.setSelection(from, to);
+      input?.insertText(text);
+      return "changes";
+    });
 
   const pick = (item: Suggestion | undefined) => {
     const current = untracked(trigger);
@@ -221,11 +245,12 @@ export function Composer(props: ComposerProps) {
       text: file.text,
     }));
     pool.update((current) => [...current, ...added]);
-    whenNotComposing(() => {
+    edit(() => {
       const before = untracked(draft).slice(0, selection.start);
       const lead = before.length > 0 && !/\s$/.test(before) ? " " : "";
       input?.focus();
       input?.insertText(`${lead}${added.map((a) => citationOf(a.filename)).join(" ")} `);
+      return "changes";
     });
   };
 
@@ -271,16 +296,21 @@ export function Composer(props: ComposerProps) {
     }
     if (event.tooLarge.length > 0 || !event.text) return;
     const text = event.text;
-    whenNotComposing(() => {
-      pendingPaste = isLargePaste(text) ? { text, before: untracked(draft) } : null;
+    edit(() => {
+      pendingPaste = isLargePaste(text) ? { text, before: untracked(draft), at: selection.start } : null;
       input?.insertText(text);
+      return "changes";
     });
   };
 
   const offerFor = (paste: PendingPaste, value: string): PasteOffer | null => {
-    const from = commonPrefix(paste.before, value);
-    const to = from + paste.text.length;
-    return value.slice(from, to) === paste.text ? { from, to, text: paste.text, expected: value } : null;
+    const fits = (from: number) => value.slice(from, from + paste.text.length) === paste.text;
+    const restores = (from: number) =>
+      value.length === paste.before.length + paste.text.length &&
+      value.slice(0, from) + value.slice(from + paste.text.length) === paste.before;
+    const candidates = [paste.at, commonPrefix(paste.before, value)].filter(fits);
+    const from = candidates.find(restores) ?? candidates[0];
+    return from === undefined ? null : { from, to: from + paste.text.length, text: paste.text, expected: value };
   };
 
   const acceptOffer = () => {
@@ -308,7 +338,11 @@ export function Composer(props: ComposerProps) {
     notice.set(`${lines} lines attached as ${filename}`);
   };
 
-  const send = () => whenNotComposing(sendNow);
+  const send = () =>
+    edit(() => {
+      sendNow();
+      return "done";
+    });
 
   const sendNow = () => {
     if (!untracked(canSend)) return;
@@ -358,10 +392,10 @@ export function Composer(props: ComposerProps) {
       const { control, alt, platform: command } = event.modifiers;
       if (untracked(focused) || control || alt || command || [...event.key].length !== 1) return false;
       input?.focus();
-      input?.insertText(event.key);
+      insertAtCaret(event.key);
       return true;
     },
-    insertText: (text) => input?.insertText(text),
+    insertText: insertAtCaret,
     setText: (text) => draft.set(text),
     text: () => untracked(draft),
   });
@@ -460,10 +494,7 @@ export function Composer(props: ComposerProps) {
             onChange={({ value }) => {
               draft.set(value);
               props.onDraftChange?.(value);
-              if (commitSettle !== undefined) {
-                clearTimeout(commitSettle);
-                commitSettle = setTimeout(flushAfterComposition, 0);
-              }
+              if (waiting === "settle" || waiting === "change") waitFor(waiting, 0);
               dismissed.set(false);
               const paste = pendingPaste;
               pendingPaste = null;
@@ -479,10 +510,7 @@ export function Composer(props: ComposerProps) {
             onCompositionChange={(event) => {
               composing.set(event.composing);
               props.onCompositionChange?.(event.composing ? event.text : null);
-              if (!event.composing && afterComposition.length > 0) {
-                clearTimeout(commitSettle);
-                commitSettle = setTimeout(flushAfterComposition, COMMIT_SETTLE_MS);
-              }
+              if (!event.composing && waiting === "composition") waitFor("settle", COMMIT_SETTLE_MS);
             }}
             onContentSizeChange={({ size }) => textHeight.set(Math.ceil(size.height))}
             onFocus={() => focused.set(true)}
@@ -532,7 +560,7 @@ export function Composer(props: ComposerProps) {
               on={dictation.active()}
               onPress={() => {
                 if (dictation.active()) dictation.stop();
-                else dictation.start((text) => whenNotComposing(() => input?.insertText(text)));
+                else dictation.start(insertAtCaret);
               }}
             />
           ) : null}

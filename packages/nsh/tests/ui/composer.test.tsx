@@ -194,6 +194,18 @@ describe("Composer", () => {
     ]);
   });
 
+  test("a long paste that starts like the text after the caret is still offered as a file", async () => {
+    const app = await openUnit("composer");
+    if (headless(app)) return;
+    await app.type(INPUT, "prefix suffix");
+    await app.keyboard.press("mod+up");
+    const long = `prefix ${"x".repeat(2500)}`;
+    await app.paste(INPUT, { text: long });
+    expect(app.value(INPUT)).toBe(`${long}prefix suffix`);
+    await app.press("id:paste-attach");
+    expect(app.value(INPUT)).toBe("[pasted-text.txt]prefix suffix");
+  });
+
   test("typing after a long paste drops the offer", async () => {
     const app = await openUnit("composer");
     await app.paste(INPUT, { text: "x".repeat(2500) });
