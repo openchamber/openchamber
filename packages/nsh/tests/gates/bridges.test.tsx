@@ -1,0 +1,80 @@
+import { describe, expect, open, test } from "nsh/test";
+import type { App } from "nsh/test";
+
+import { RUNS_KEY } from "./bridges-keys";
+
+type Record = { runs: { [name: string]: number }; requests: string[] };
+
+const openApp = async () => {
+  const app = await open("./bridges-app.tsx", { platform: "macos", width: 1280, height: 2000, clock: {} });
+  await app.clock?.runFor(300);
+  return app;
+};
+
+const read = (app: App): Record => JSON.parse(app.storage()[RUNS_KEY] ?? '{"runs":{},"requests":[]}');
+
+const text = (app: App, id: string) => app.accessibility(`id:${id}`)?.name ?? null;
+
+const HOSTS = ["i18n-t", "i18n-status", "sync-list", "sync-status", "sync-session", "projects"];
+
+async function step(app: App, button: string, settle = 300) {
+  const before = read(app).runs;
+  await app.press(`id:${button}`);
+  await app.clock?.runFor(settle);
+  const after = read(app).runs;
+  return HOSTS.filter((name) => (after[name] ?? 0) !== (before[name] ?? 0)).sort();
+}
+
+describe("packages/ui hooks behind the i18n, sync and projects gates", () => {
+  test("every host renders from the bridged contexts and stores", async () => {
+    const app = await openApp();
+    expect(text(app, "title")).toBe("English");
+    expect(text(app, "title")).toBe(text(app, "native-title"));
+    expect(text(app, "status")).toBe("Thinking");
+    expect(text(app, "count")).toBe("2");
+    expect(text(app, "busy")).toBe("idle");
+    expect(text(app, "second")).toBe("Second");
+    expect(read(app).requests.some((path) => path.startsWith("/api/config/settings"))).toBe(true);
+    expect(text(app, "zones")).toBe("false");
+  });
+
+  test("a language switch reruns only the hooks that read useI18n, and t() matches NSH's", async () => {
+    const app = await openApp();
+    expect(await step(app, "locale-uk", 1000)).toEqual(["i18n-status", "i18n-t"]);
+    expect(text(app, "title")).not.toBe("English");
+    expect(text(app, "title")).toBe(text(app, "native-title"));
+    expect(text(app, "status")).not.toBe("Thinking");
+  });
+
+  test("a session going busy reruns only its status reader", async () => {
+    const app = await openApp();
+    expect(await step(app, "busy-s1")).toEqual(["sync-status"]);
+    expect(text(app, "busy")).toBe("busy");
+  });
+
+  test("a renamed session reruns the readers of the list and of that session, not the status reader", async () => {
+    const app = await openApp();
+    expect(await step(app, "rename-s2")).toEqual(["sync-list", "sync-session"]);
+    expect(text(app, "second")).toBe("Renamed");
+    expect(text(app, "count")).toBe("2");
+  });
+
+  test("an added session reruns the list reader alone", async () => {
+    const app = await openApp();
+    expect(await step(app, "add-s3")).toEqual(["sync-list"]);
+    expect(text(app, "count")).toBe("3");
+  });
+
+  test("the same rows again rerun nothing", async () => {
+    const app = await openApp();
+    expect(await step(app, "same")).toEqual([]);
+  });
+
+  test("a settings change reads the settings again through packages/ui and reruns only the projects reader", async () => {
+    const app = await openApp();
+    const before = read(app).requests.length;
+    expect(await step(app, "settings-changed")).toEqual(["projects"]);
+    expect(read(app).requests.length).toBe(before + 1);
+    expect(text(app, "zones")).toBe("true");
+  });
+});
