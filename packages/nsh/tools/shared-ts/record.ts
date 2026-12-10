@@ -37,7 +37,9 @@ interface AppConfig {
   resolve: { alias: Record<string, string> };
 }
 // SAFETY: nsh.json is the app's config; its resolve.alias maps specifiers to paths.
-const appAliases = Object.keys((JSON.parse(await Bun.file(path.join(packageDir, "nsh.json")).text()) as AppConfig).resolve.alias);
+const appAliasConfig = (JSON.parse(await Bun.file(path.join(packageDir, "nsh.json")).text()) as AppConfig).resolve.alias;
+const appAliases = Object.keys(appAliasConfig);
+const appAliasTargets = new Map(Object.entries(appAliasConfig).map(([key, value]) => [key, path.resolve(packageDir, value)]));
 const hostedPackages = new Set(appAliases.map((key) => key.replace(/\$$/, "")).filter((key) => !key.startsWith("@") && !key.startsWith("bun:")));
 const hosted = new Set<string>();
 // SAFETY: packages.json maps each package the sweep may bundle to why it runs without a DOM.
@@ -51,9 +53,10 @@ const transpilers = Object.fromEntries((["ts", "tsx", "js", "jsx"] as const).map
 const files = new Set<string>();
 const packages = new Set<string>();
 const apis: Record<string, string[]> = {};
-const reactShim = await Bun.file(path.join(packageDir, "src/state/react.ts")).text();
+const reactShimPath = appAliasTargets.get("react$");
+const reactShim = reactShimPath && existsSync(reactShimPath) ? await Bun.file(reactShimPath).text() : "";
 const lifecycleHooks = [...reactShim.matchAll(/needsLifecycle\("(\w+)"\)/g)].map(([, name]) => name);
-const LIFECYCLE_CALL = new RegExp(`\\b(${lifecycleHooks.join("|")})\\s*\\(`);
+const LIFECYCLE_CALL = lifecycleHooks.length > 0 ? new RegExp(`\\b(${lifecycleHooks.join("|")})\\s*\\(`) : null;
 const IMPORTS_REACT = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["']react["']/;
 let aliased = false;
 
@@ -134,7 +137,7 @@ try {
             if (args.path.startsWith(uiSource) && !TEST_FILE.test(args.path)) {
               const code = transpilers[loaders.get(path.extname(args.path)) ?? "ts"].transformSync(contents);
               const found = DIVERGENT_APIS.filter(([, pattern]) => pattern.test(code)).map(([name]) => name);
-              const lifecycle = IMPORTS_REACT.test(code) ? LIFECYCLE_CALL.exec(code) : null;
+              const lifecycle = LIFECYCLE_CALL && IMPORTS_REACT.test(code) ? LIFECYCLE_CALL.exec(code) : null;
               if (lifecycle) found.push(`React's ${lifecycle[1]}`);
               if (found.length > 0) apis[relative(args.path)] = found;
               if (/(?:\bfrom\s*|\bimport\s*)["']@(?:ui)?\//.test(code)) aliased = true;

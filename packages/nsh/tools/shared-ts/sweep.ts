@@ -145,9 +145,20 @@ for (const result of runnable) {
 }
 
 const nshStarted = Date.now();
-const nsh = Bun.spawnSync([path.join(nshHome, "nsh-0.9.0/bin", process.platform === "win32" ? "nsh.exe" : "nsh"), "test"], { cwd: path.join(out, "app"), env: { ...process.env, NSH_HOME: path.join(nshHome, "home") }, stdout: "pipe", stderr: "pipe" });
+const nshBinary = path.join(nshHome, "nsh-0.9.0/bin", process.platform === "win32" ? "nsh.exe" : "nsh");
+const nshEnv = { ...process.env, NSH_HOME: path.join(nshHome, "home") };
+const fileLogs: string[] = [];
+await pool(runnable, async (result) => {
+  const testFile = `t/${slug(result.file)}.test.tsx`;
+  const child = Bun.spawn([nshBinary, "test", testFile], { cwd: path.join(out, "app"), env: nshEnv, stdout: "pipe", stderr: "pipe" });
+  const timer = setTimeout(() => child.kill(), 60_000);
+  const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  await child.exited;
+  clearTimeout(timer);
+  fileLogs.push(child.signalCode ? `\n✗ ${testFile} › hung\n    the file did not finish in 60 s (a throw while it loads hangs nsh test's runner)\n` : `${stdout}\n${stderr}`);
+});
 const nshSeconds = (Date.now() - nshStarted) / 1000;
-const log = `${nsh.stdout.toString()}\n${nsh.stderr.toString()}`;
+const log = fileLogs.join("\n");
 writeFileSync(path.join(out, "nsh.log"), log);
 
 const quickjs = new Map<string, { comparison?: Comparison; error?: string }>();
