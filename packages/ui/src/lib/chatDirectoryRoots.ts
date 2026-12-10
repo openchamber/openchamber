@@ -63,7 +63,7 @@ const storeRoots = (runtimeKey: string, roots: ChatRoots): void => {
   try {
     getSafeStorage().setItem(storedRootsKey(runtimeKey), JSON.stringify(roots));
   } catch {
-    // An unwritable store only costs the next launch its early chats header.
+    return;
   }
 };
 

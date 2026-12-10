@@ -3,5 +3,5 @@ import { expect, test } from "nsh/test";
 
 test("the main chat owner loads with its live contracts", async () => {
   const { LiveChatScreen } = await import("../../src/chat/LiveChatScreen");
-  expect(typeof LiveChatScreen).toBe("function");
+  expect(LiveChatScreen instanceof Function).toBe(true);
 });

@@ -1,17 +1,20 @@
 import { followFilesystemHome } from "../../../src/sources/filesystem-home";
 import { effect, host, signal, Storage } from "nsh";
 import { Data, Transcript } from "openchamber-native";
+import { z } from "zod";
 
 import { directoryAction, followDirectoryActions } from "../../../src/chat/contracts/directory-action";
 import { livePermissionActions, pendingPermissions } from "../../../src/chat/contracts/permission";
 import { sessionProjectMark } from "../../../src/chat/contracts/project-icon";
 import { status } from "../../../src/sources/desktop-data";
 
+const replayParameter = z.string().refine(value => value.trim().length > 0);
 function param(key: string): string | undefined {
   const value = host.params[key];
   if (value == null) return undefined;
-  if (typeof value !== "string" || !value.trim()) throw new Error(`Invalid replay parameter: ${key}`);
-  return value;
+  const parsed = replayParameter.safeParse(value);
+  if (!parsed.success) throw new Error(`Invalid replay parameter: ${key}`);
+  return parsed.data;
 }
 
 const server = param("server");

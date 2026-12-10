@@ -49,7 +49,7 @@ export function sessionProjectMark(
     let cancelled = false;
     void Workspace.projectImage(p.id, theme(), foreground()).then((url) => {
       if (!cancelled) image.set({ key: current, url });
-    }).catch(() => { /* The project glyph remains visible. */ });
+    }).catch(() => undefined);
     return () => { cancelled = true; };
   });
   return computed(() => {

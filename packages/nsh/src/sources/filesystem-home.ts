@@ -17,7 +17,7 @@ export function followFilesystemHome(): void {
     let active = true;
     void readFilesystemHomeInfo(fetch).then(info => {
       if (active) snapshot.set({ server, home: info.home, roots: chatRootsForHome(info) });
-    }).catch(() => { /* Keep this server's last successful response. */ });
+    }).catch(() => undefined);
     return () => { active = false; };
   });
 }

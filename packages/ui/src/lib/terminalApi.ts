@@ -8,8 +8,8 @@ import { getRuntimeUrlResolver } from './runtime-url';
 import { clearRuntimeUrlAuthToken, hasSameOriginTunnelSession, refreshRuntimeUrlAuthToken } from './runtime-auth';
 import { isTerminalShell } from './terminalShell';
 import { getClientPlatform } from './platform';
-import { locationOf, machinePathOf, upstreamKeyOf, upstreamRootDirectory, type UpstreamKey } from './locations/location';
-import { parseTerminalSessionList, terminalModeSchema, terminalSessionPurposeSchema } from './terminalSessionList';
+import { machinePathOf, upstreamKeyOf, upstreamRootDirectory, type UpstreamKey } from './locations/location';
+import { terminalSessionListSchema, terminalSessionsOn, terminalModeSchema, terminalSessionPurposeSchema } from './terminalSessionList';
 import { traitsOf } from './locations/traits';
 import { z } from 'zod';
 
@@ -612,7 +612,7 @@ export async function listTerminalSessions(cwd: string): Promise<TerminalServerS
   const response = await runtimeFetch(`/api/terminal/sessions?cwd=${encodeURIComponent(cwd)}`, { directory: cwd });
   if (!response.ok) throw await responseError(response, 'Failed to list terminal sessions');
   const payload: unknown = await response.json().catch(() => null);
-  return parseTerminalSessionList(payload, cwd);
+  return terminalSessionsOn(terminalSessionListSchema.parse(payload), cwd);
 }
 export async function touchTerminalSessions(sessionIds: string[], directory?: string | null): Promise<void> {
   if (sessionIds.length === 0) return;

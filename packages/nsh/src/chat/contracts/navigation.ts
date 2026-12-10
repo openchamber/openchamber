@@ -9,7 +9,6 @@ export function mentionNavigation(sessions: SessionListStore, transcript: Transc
   effect(() => {
     const request = target();
     if (!request || transcript.session()?.id !== request.id) return;
-    // Opening a session and receiving its page are separate notifications.
     transcript.rows();
     if (untracked(() => transcript.revealMessage(request.messageId))) target.set(null);
   });

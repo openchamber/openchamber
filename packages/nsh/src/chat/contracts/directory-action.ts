@@ -3,7 +3,7 @@ import { isActiveProjectActionTab, useTerminalStore } from "@/stores/useTerminal
 import { select } from "../../state/bind";
 import { effect } from "nsh";
 import { Workspace } from "openchamber-native";
-import { groupTerminalSessionsByDirectory, parseTerminalSessionList } from "@/lib/terminalSessionList";
+import { groupTerminalSessionsByDirectory, terminalSessionListSchema, terminalSessionsOn } from "@/lib/terminalSessionList";
 
 const revision = await Workspace.terminalRevision();
 
@@ -14,12 +14,13 @@ export function followDirectoryActions() {
     const actionMutationRevisions = new Map(useTerminalStore.getState().actionMutationRevisions);
     void Workspace.terminalSessions().then((json) => {
       if (!current) return;
-      const groups = groupTerminalSessionsByDirectory(parseTerminalSessionList(JSON.parse(json), ""));
+      const sessions = terminalSessionListSchema.parse(JSON.parse(json));
+      const groups = groupTerminalSessionsByDirectory(terminalSessionsOn(sessions, ""));
       const store = useTerminalStore.getState();
       for (const directory of new Set([...store.sessions.keys(), ...groups.keys()])) {
         store.reconcileServerSessions(directory, groups.get(directory) ?? [], { startedActionMutationRevisions: actionMutationRevisions });
       }
-    }).catch(() => { /* Keep the last successful snapshot until the next invalidation. */ });
+    }).catch(() => undefined);
     return () => { current = false; };
   });
 }

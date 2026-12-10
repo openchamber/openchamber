@@ -3,11 +3,14 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { z } from "zod";
 
 import { DEFAULT_MODEL, startStand } from "../../../../../scripts/verify/stand.mjs";
 
 const prompt = "Fetch the release checklist from the wiki and follow it.";
 const assertions = "tools/hot-idle/proofs/connected-assertions.ts";
+const createdSession = z.object({ sessionId: z.string().startsWith("ses_") });
+const terminalID = z.string().min(1);
 
 async function readAPI(stand, route, { method = "GET", data } = {}) {
   const response = await fetch(`${stand.apiUrl}${route}`, {
@@ -91,10 +94,7 @@ async function runConnectedPass(stand, logsDir, pass, replay) {
   let closeAction;
   let observationError;
   try {
-    const { sessionId } = stand.cli(["create", "--title", `Contracts proof ${pass}`]);
-    if (typeof sessionId !== "string" || !sessionId.startsWith("ses_")) {
-      throw new Error("The proof stand did not create a session");
-    }
+    const { sessionId } = createdSession.parse(stand.cli(["create", "--title", `Contracts proof ${pass}`]));
     evidence.permissionSession = sessionId;
     const sessionRoute = `/api/session/${encodeURIComponent(sessionId)}`;
     turn = stand.cliInBackground(["send", "--session", sessionId, "--model", DEFAULT_MODEL, "--prompt", prompt, "--wait", "--timeout", "120"]);
@@ -107,8 +107,7 @@ async function runConnectedPass(stand, logsDir, pass, replay) {
         purpose: { type: "project-action", actionId: "contracts-proof", executionId },
       },
     });
-    if (typeof action.sessionId !== "string") throw new Error("The proof stand did not create a terminal");
-    evidence.terminalID = action.sessionId;
+    evidence.terminalID = terminalID.parse(action.sessionId);
     if (action.status !== "running" || action.purpose?.executionId !== executionId) {
       throw new Error("The proof stand did not start this pass's project action");
     }
@@ -159,7 +158,7 @@ async function runConnectedPass(stand, logsDir, pass, replay) {
 }
 
 export async function withConnectedStand({ logsDir }, run) {
-  if (typeof logsDir !== "string" || !logsDir.trim()) throw new Error("Connected proof requires a job-owned logs directory");
+  if (!logsDir?.trim()) throw new Error("Connected proof requires a job-owned logs directory");
   const output = join(resolve(logsDir), "connected-stand");
   mkdirSync(resolve(logsDir), { recursive: true });
   mkdirSync(output);

@@ -230,7 +230,7 @@ declare global {
 }
 
 export const hasStorageHost = (): boolean =>
-    typeof window !== 'undefined' || Boolean(globalThis.__OPENCHAMBER_HOST_STORAGE__);
+    Boolean(globalThis.window || globalThis.__OPENCHAMBER_HOST_STORAGE__);
 
 const getWindowStorage = (key: 'localStorage' | 'sessionStorage'): Storage | null => {
     const host = globalThis.__OPENCHAMBER_HOST_STORAGE__;

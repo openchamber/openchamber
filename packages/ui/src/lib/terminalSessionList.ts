@@ -16,16 +16,16 @@ const entrySchema = z.object({
   mode: terminalModeSchema.optional(),
   purpose: terminalSessionPurposeSchema.optional(),
 });
-const listSchema = z.object({ sessions: z.array(z.unknown()) });
+export const terminalSessionListSchema = z.object({ sessions: z.array(z.unknown()) })
+  .catch(() => { throw new Error('Failed to list terminal sessions'); })
+  .transform(({ sessions }) => sessions.flatMap(entry => {
+    const session = entrySchema.safeParse(entry);
+    return session.success ? [session.data] : [];
+  }));
 
-export function parseTerminalSessionList(payload: unknown, cwd: string): TerminalServerSession[] {
-  const list = listSchema.safeParse(payload);
-  if (!list.success) throw new Error('Failed to list terminal sessions');
+export function terminalSessionsOn(sessions: TerminalServerSession[], cwd: string): TerminalServerSession[] {
   const location = locationOf(cwd);
-  return list.data.sessions.flatMap(entry => {
-    const session = entrySchema.safeParse(entry).data;
-    return session ? [{ ...session, cwd: directoryKeyOn(location, session.cwd) }] : [];
-  });
+  return sessions.map(session => ({ ...session, cwd: directoryKeyOn(location, session.cwd) }));
 }
 
 export const groupTerminalSessionsByDirectory = (sessions: TerminalServerSession[]): Map<string, TerminalServerSession[]> => {
