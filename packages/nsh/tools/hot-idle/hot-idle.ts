@@ -157,7 +157,7 @@ export function prepareHotIdleApp() {
   run("bun", ["tools/i18n/codegen.mjs", "--if-stale"], packageDir, keptEnv());
   rmSync(appDir, { recursive: true, force: true });
   mkdirSync(appDir, { recursive: true });
-  for (const part of ["App.tsx", "src", "theme", "locales", "tools/hot-idle", "tests/support", "nsh-rust.lock", ".cargo"]) {
+  for (const part of ["bundle.tsx", "App.tsx", "src", "theme", "locales", "tools/hot-idle", "tests/support", "nsh-rust.lock", ".cargo"]) {
     cpSync(path.join(packageDir, part), path.join(appDir, part), { recursive: true });
   }
   cpSync(path.join(packagesDir, "ui/src"), path.join(appDir, "ui/src"), { recursive: true });
