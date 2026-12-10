@@ -1,0 +1,127 @@
+import { describe, expect, test } from "nsh/test";
+import type { AccessibilityNode, App } from "nsh/test";
+
+import { openUnit, probeCount } from "../helpers/open-unit";
+import reactDark from "../../units/dialog/react.dark.layout.json";
+import reactLight from "../../units/dialog/react.light.layout.json";
+import fullDark from "../../units/dialog-full/react.dark.layout.json";
+import fullLight from "../../units/dialog-full/react.light.layout.json";
+
+const reference = {
+  dialog: { light: reactLight, dark: reactDark },
+  "dialog-full": { light: fullLight, dark: fullDark },
+};
+
+const BOXES = ["dialog-backdrop", "dialog-popup", "dialog-header", "dialog-field", "dialog-footer"];
+
+function names(node: AccessibilityNode | null): string[] {
+  if (!node) return [];
+  return [node.name, ...node.children.flatMap((child) => names(child))];
+}
+
+function shows(app: App, id: string) {
+  return app.count(`id:${id}`) > 0 && app.shows(`id:${id}`);
+}
+
+describe("Dialog", () => {
+  test("is a dialog named by its title and described by its description", async () => {
+    const app = await openUnit("dialog");
+    const dialog = app.accessibility("role:dialog");
+    expect(dialog?.name).toBe("Rename session");
+    expect(dialog?.description).toBe("Give this session a name you will find later.");
+    expect(app.accessibility("id:dialog-title")?.role).toBe("header");
+  });
+
+  test("hides the screen behind it from assistive technologies while open", async () => {
+    const app = await openUnit("dialog");
+    expect(names(app.accessibility())).not.toContain("Rename");
+    await app.press("label:Close");
+    expect(names(app.accessibility())).toContain("Rename");
+  });
+
+  test("the first text field takes the keyboard as it opens", async () => {
+    const app = await openUnit("dialog");
+    await app.keyboard.press("x");
+    expect(app.value("label:Session name")).toBe("x");
+  });
+
+  test("Escape closes it and reports the change", async () => {
+    const app = await openUnit("dialog-full");
+    await app.keyboard.press("escape");
+    expect(shows(app, "dialog-popup")).toBe(false);
+    expect(probeCount(app, "close:dialog-full")).toBe(1);
+  });
+
+  test("a press on the backdrop closes it", async () => {
+    const app = await openUnit("dialog");
+    await app.press("id:dialog-backdrop", { position: { x: 8, y: 8 } });
+    expect(shows(app, "dialog-popup")).toBe(false);
+    expect(probeCount(app, "close:dialog")).toBe(1);
+  });
+
+  test("the close button closes it, and the trigger opens it again", async () => {
+    const app = await openUnit("dialog");
+    expect(app.accessibility("label:Close")?.role).toBe("button");
+    await app.press("label:Close");
+    expect(shows(app, "dialog-popup")).toBe(false);
+    await app.press("id:dialog-trigger");
+    expect(shows(app, "dialog-popup")).toBe(true);
+    expect(probeCount(app, "open:dialog")).toBe(1);
+  });
+
+  test("without showCloseButton there is no close button", async () => {
+    const app = await openUnit("dialog-full");
+    expect(app.count("label:Close")).toBe(0);
+  });
+
+  for (const unit of ["dialog", "dialog-rtl"] as const) {
+    test(`the close button sits 10 pt in from the popup's top end (${unit})`, async () => {
+      const app = await openUnit(unit);
+      const popup = app.layout("id:dialog-popup");
+      const close = app.layout("label:Close");
+      expect({ y: close?.y, width: close?.width, height: close?.height }).toEqual({ y: (popup?.y ?? 0) + 10, width: 28, height: 28 });
+      const end =
+        unit === "dialog-rtl" ? (close?.x ?? 0) - (popup?.x ?? 0) : (popup?.x ?? 0) + (popup?.width ?? 0) - (close?.x ?? 0) - 28;
+      expect(end).toBe(10);
+    });
+  }
+
+  test("right to left, the footer's buttons line up from the start", async () => {
+    const app = await openUnit("dialog-rtl");
+    const footer = app.layout("id:dialog-footer");
+    const save = app.layout("id:dialog-confirm");
+    const cancel = app.layout("id:dialog-cancel");
+    expect(save?.x).toBe(footer?.x);
+    expect((cancel?.x ?? 0) > (save?.x ?? 0)).toBe(true);
+  });
+
+  test("on a phone the sheet form rests on the bottom edge, full width", async () => {
+    const app = await openUnit("dialog-sheet", { width: 390, height: 844 });
+    const popup = app.layout("id:dialog-popup");
+    expect({ x: popup?.x, width: popup?.width, bottom: (popup?.y ?? 0) + (popup?.height ?? 0) }).toEqual({ x: 0, width: 390, bottom: 844 });
+    const footer = app.layout("id:dialog-footer");
+    const cancel = app.layout("id:dialog-cancel");
+    const save = app.layout("id:dialog-confirm");
+    expect(cancel?.y).toBe(save?.y);
+    expect((save?.x ?? 0) + (save?.width ?? 0)).toBe((footer?.x ?? 0) + (footer?.width ?? 0));
+  });
+
+  for (const unit of ["dialog", "dialog-full"] as const) {
+    for (const scheme of ["light", "dark"] as const) {
+      test(`${unit}: every part has the React size and fill (${scheme})`, async () => {
+        const app = await openUnit(unit, { colorScheme: scheme, width: 640, height: 480 });
+        for (const node of reference[unit][scheme].nodes) {
+          const layout = app.layout(`id:${node.testID}`);
+          const sized = BOXES.includes(node.testID);
+          expect({ id: node.testID, height: layout?.height, width: sized ? layout?.width : null }).toEqual({
+            id: node.testID,
+            height: node.bounds.height,
+            width: sized ? node.bounds.width : null,
+          });
+          const style = app.viewStyle(`id:${node.testID}`);
+          expect({ id: node.testID, fill: style?.backgroundColor ?? null }).toEqual({ id: node.testID, fill: node.background });
+        }
+      });
+    }
+  }
+});

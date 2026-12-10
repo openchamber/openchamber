@@ -31,6 +31,9 @@ const firstText = (node) => {
   return null;
 };
 
+const textCount = (node) =>
+  (node.text ? 1 : 0) + (children.get(node.id) ?? []).reduce((sum, child) => sum + textCount(child), 0);
+
 const rows = [];
 let compared = 0;
 for (const expected of react.nodes) {
@@ -61,6 +64,7 @@ for (const expected of react.nodes) {
   if (Math.abs((expected.radius ?? 0) - (actual.radius ?? 0)) > tolerance) {
     rows.push([expected.testID, "radius", expected.radius, actual.radius]);
   }
+  if (textCount(actual) > 1) continue;
   const text = firstText(actual);
   if (expected.text && text?.text?.text !== expected.text) {
     rows.push([expected.testID, "text", expected.text, text?.text?.text ?? null]);

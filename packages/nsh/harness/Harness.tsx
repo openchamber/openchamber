@@ -2,11 +2,16 @@ import { host, mount, Text, View } from "nsh";
 
 import { ButtonFixture } from "./fixtures/button";
 import { InputFixture } from "./fixtures/input";
+import { DialogFixture, DialogFullFixture, DialogRtlFixture, DialogSheetFixture } from "./fixtures/dialog";
 import { ChatFixture, SettingsFixture } from "./fixtures/screens";
 
 const fixtures = new Map([
   ["button", ButtonFixture],
   ["input", InputFixture],
+  ["dialog", DialogFixture],
+  ["dialog-full", DialogFullFixture],
+  ["dialog-sheet", DialogSheetFixture],
+  ["dialog-rtl", DialogRtlFixture],
   ["chat", ChatFixture],
   ["settings", SettingsFixture],
 ]);
