@@ -71,7 +71,7 @@ describe("LevitatingLogo", () => {
   });
 
   test("runs for 9 s on the clock and then reports it is done, once", async () => {
-    const app = await openUnit("levitating-logo", { clock: {} });
+    const app = await openUnit("levitating-logo-motion", { clock: {} });
     await app.clock?.runFor(1000);
     expect(probeCount(app, "done")).toBe(0);
     await app.clock?.runFor(LEVITATION_DURATION_MS);
@@ -84,7 +84,7 @@ describe("LevitatingLogo", () => {
   });
 
   test("with reduced motion it does not levitate and is done at once", async () => {
-    const app = await openUnit("levitating-logo", { clock: {}, reducedMotion: true });
+    const app = await openUnit("levitating-logo-motion", { clock: {}, reducedMotion: true });
     await app.clock?.runFor(16);
     expect(probeCount(app, "done")).toBe(1);
   });

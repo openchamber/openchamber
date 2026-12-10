@@ -10,7 +10,6 @@ export type LevitatingLogoProps = {
 };
 
 export function LevitatingLogo(props: LevitatingLogoProps) {
-  const box = () => props.size * CANVAS_SCALE;
   const progress = signal(0);
   if (untracked(reduceMotion)) {
     queueMicrotask(() => props.onDone());
@@ -26,13 +25,18 @@ export function LevitatingLogo(props: LevitatingLogoProps) {
     frame = requestAnimationFrame(tick);
     cleanup(() => cancelAnimationFrame(frame));
   }
+  return <LevitatingLogoCanvas size={props.size} color={props.color} testID={props.testID} progress={progress()} />;
+}
+
+export function LevitatingLogoCanvas(props: Omit<LevitatingLogoProps, "onDone"> & { progress: number }) {
+  const box = () => props.size * CANVAS_SCALE;
   return (
     <Canvas
       testID={props.testID}
       accessibilityElementsHidden
       class="pointer-events-none absolute left-1/2 top-1/2"
       style={{ width: box(), height: box(), marginLeft: -box() / 2, marginTop: -box() / 2 }}
-      draw={(cx) => drawLogo(cx, levitate(progress()), box(), props.size * CUBE_SCALE, parseRgb(props.color))}
+      draw={(cx) => drawLogo(cx, levitate(props.progress), box(), props.size * CUBE_SCALE, parseRgb(props.color))}
     />
   );
 }

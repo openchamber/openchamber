@@ -15,10 +15,7 @@ function headless(app: App): boolean {
 
 for (const scheme of ["light", "dark"] as const) {
   test(`levitating-logo fixture at ${levitatingLogoFixture.frozenAtMs} ms, ${scheme}`, async () => {
-    const app = await openUnit("levitating-logo", { colorScheme: scheme, clock: {} });
-    app.clock?.pause();
-    await app.clock?.runFor(1000);
-    await app.clock?.runFor(levitatingLogoFixture.frozenAtMs - 1000);
+    const app = await openUnit("levitating-logo", { colorScheme: scheme });
     const fixture = app.layout("id:fixture");
     expect(fixture).not.toBe(null);
     if (!fixture) return;

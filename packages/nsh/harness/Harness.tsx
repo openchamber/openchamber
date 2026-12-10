@@ -7,7 +7,7 @@ import { DropdownMenuFixture, DropdownMenuLongFixture } from "./fixtures/dropdow
 import { DropdownMenuKeyboardFixture } from "./fixtures/dropdown-menu";
 import { DropdownTriggerFixture } from "./fixtures/dropdown-trigger";
 import { InputFixture } from "./fixtures/input";
-import { LevitatingLogoFixture } from "./fixtures/levitating-logo";
+import { LevitatingLogoFixture, LevitatingLogoMotionFixture } from "./fixtures/levitating-logo";
 import { MatchHighlightFixture } from "./fixtures/match-highlight";
 import { MobileSheetListFixture } from "./fixtures/mobile-sheet-list";
 import { NumberInputBehaviorFixture, NumberInputFixture, NumberInputMobileFixture } from "./fixtures/number-input";
@@ -23,6 +23,7 @@ const fixtures = new Map([
   ["dropdown-trigger", DropdownTriggerFixture],
   ["input", InputFixture],
   ["levitating-logo", LevitatingLogoFixture],
+  ["levitating-logo-motion", LevitatingLogoMotionFixture],
   ["diff-count", DiffCountFixture],
   ["match-highlight", MatchHighlightFixture],
   ["openchamber-logo", OpenChamberLogoFixture],
