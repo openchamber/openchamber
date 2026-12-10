@@ -65,13 +65,14 @@ export function parseLcov(text: string): Map<string, FileCounts> {
   return files;
 }
 
-const sourceOf = (module: string) => (module.startsWith("src/") ? `/nsh/${module}` : `/ui/src/${module}`);
+const isPackageFile = (module: string) => existsSync(path.join(packageDir, module));
 
 const countsOf = (files: Map<string, FileCounts>, module: string): FileCounts | undefined => {
-  const suffix = sourceOf(module);
+  const own = isPackageFile(module);
+  const suffix = own ? `/nsh/${module}` : `/ui/src/${module}`;
   for (const [file, counts] of files) {
     const normalized = `/${file.split(path.sep).join("/")}`;
-    if (normalized.endsWith(suffix) || (module.startsWith("src/") && normalized === `/${module}`)) return counts;
+    if (normalized.endsWith(suffix) || (own && normalized === `/${module}`)) return counts;
   }
   return undefined;
 };
