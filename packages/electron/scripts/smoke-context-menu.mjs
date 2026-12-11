@@ -70,6 +70,8 @@ const run = async () => {
       <p><a id="first" href="https://example.com/a%20b?q=one&amp;x=two#section">Read this</a></p>
       <p><a id="second" href="https://example.org/%E2%9C%93#two">Another link</a></p>
       <p id="plain">Plain text</p>
+      <textarea id="field" rows="2"></textarea>
+      <div id="editable" contenteditable="true" style="min-height: 2em"></div>
       <img id="image" width="32" height="32" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Crect width='32' height='32' fill='red'/%3E%3C/svg%3E">
     `)}`);
 
@@ -130,6 +132,34 @@ const run = async () => {
     }
     assert.equal(writes, 2);
 
+    const plainText = 'Some bold words';
+    for (const [selector, locale] of [['#field', 'en'], ['#editable', 'de']]) {
+      apply(locale);
+      const readTarget = () => win.webContents.executeJavaScript(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        return 'value' in el ? el.value : el.innerHTML;
+      })()`);
+      await win.webContents.executeJavaScript(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        if ('value' in el) el.value = ''; else el.textContent = '';
+      })()`);
+      await clipboard.write([new ClipboardItem({ 'text/html': '<p>Some <b>bold</b> words</p>', 'text/plain': plainText })]);
+      assert.equal(await clipboard.has('text/html'), true);
+      const menu = await openMenu(selector);
+      assert.equal(menu.items.filter((item) => item.id === 'pasteAndMatchStyle').length, 1);
+      const item = menu.getMenuItemById('pasteAndMatchStyle');
+      assert.equal(item.label, labels.pasteAndMatchStyle);
+      assert.equal(item.visible && item.enabled, true);
+      item.click();
+      let pasted = '';
+      for (let attempt = 0; attempt < 40 && !pasted; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        pasted = await readTarget();
+      }
+      assert.equal(pasted, plainText, selector);
+      assert.doesNotMatch(pasted, /<b>|\*\*/, selector);
+    }
+
     let nextDownload;
     let downloads = 0;
     session.defaultSession.prependListener('will-download', (_event, item) => {
@@ -159,7 +189,7 @@ const run = async () => {
     assert.equal(imageRequests, 1);
     assert.deepEqual(mainProcessErrors, []);
     dispose();
-    console.log(`PASS: real native menus, visibility/order, live locale, successive URL writes, clipboard formats and image saves on ${process.platform}, Electron ${process.versions.electron}`);
+    console.log(`PASS: real native menus, visibility/order, live locale, successive URL writes, clipboard formats, Paste and Match Style and image saves on ${process.platform}, Electron ${process.versions.electron}`);
   } catch (error) {
     console.error(error);
     exitCode = 1;
