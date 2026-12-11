@@ -195,7 +195,7 @@ const hostWith = async (routes, relayAnswer, headstart = () => new Promise(() =>
     }
   });
   const node = routes ? (await registry.add({ name: 'island', serverId: 'machine-1', source: 'pairing', routes, clientId: 'c1', token: 'oc_client_test', last: null })).node : null;
-  return { host, node, relayFake: tunnels, directory, saved };
+  return { host, node, relayFake: tunnels, directory, saved, registry };
 };
 
 describe('machine probing across routes', () => {
@@ -276,6 +276,30 @@ describe('machine probing across routes', () => {
     await opening;
     expect(host.liveOf(node.id)).toMatchObject({ reach: 'online', route: 'relay' });
     expect(relayFake.requests.filter((path) => path === '/health')).toHaveLength(1);
+  });
+
+  it('leaves the relay alone when the desktop links its machines during a startup probe whose direct check fails', async () => {
+    const machine = await startMachine('machine-1');
+    machine.hang = true;
+    const { host, node, relayFake } = await hostWith([{ kind: 'direct', url: machine.url }, { ...relay, serverId: 'machine-1' }], {});
+    await host.start();
+    await machine.heard.promise;
+    await host.link();
+    await machine.stop();
+    await vi.waitFor(() => expect(host.reachOf(node.id)).toBe('unreachable'));
+    expect(relayFake.requests).toEqual([]);
+  });
+
+  it('reconnects a machine over the relay and keeps it wanted when its removal fails while its direct route is down', async () => {
+    const machine = await startMachine('machine-1');
+    opened.push(machine.stop);
+    machine.down = true;
+    const { host, node, registry } = await hostWith([{ kind: 'direct', url: machine.url }, { ...relay, serverId: 'machine-1' }], {});
+    expect(await host.retry(node.id)).toMatchObject({ reach: 'online', route: 'relay' });
+    vi.spyOn(registry, 'remove').mockImplementationOnce(() => Promise.reject(new Error('disk full')));
+    await expect(host.remove(node.id)).rejects.toThrow('disk full');
+    await vi.waitFor(() => expect(host.liveOf(node.id)).toMatchObject({ reach: 'online', route: 'relay' }));
+    expect(host.isWanted(node.id)).toBe(true);
   });
 
   it('shares a direct probe during backoff, limits repeated opens, and lets Retry reconnect', async () => {

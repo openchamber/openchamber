@@ -8,9 +8,12 @@ import express from 'express';
 import request from 'supertest';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { createGlobalMessageStreamHub } from '../event-stream/global-hub.js';
+import { createNodeEventSources } from './events.js';
 import { createNodesHost } from './host.js';
 import { registerNodesRoutes } from './http.js';
 import { createNodeRegistry } from './registry.js';
+import { createNodeSessions } from './sessions.js';
 import { createDesktopWindows } from './windows.js';
 
 const opened = [];
@@ -23,6 +26,12 @@ const startMachine = (serverId) => new Promise((resolve) => {
   const machine = { refuses: false };
   const server = http.createServer(async (req, res) => {
     req.resume();
+    if (machine.serveEvents && /^\/api\/(?:event|openchamber\/events)\?/.test(req.url)) {
+      res.writeHead(200, { 'content-type': 'text/event-stream' }).write(': open\n\n');
+      if (req.url.startsWith('/api/openchamber/events')) machine.control = res;
+      return;
+    }
+    if (machine.revokeFails && req.method === 'DELETE' && req.url.startsWith('/api/client-auth/clients/')) return res.writeHead(500).end('{}');
     if (req.url === '/api/config/machine-classification/token') machine.classifierHosts.push(req.headers.host);
     if (req.url !== '/health') authorizations.push(req.headers.authorization ?? null);
     if (req.url === '/api/client-auth/clients/hub-exchange') {
@@ -274,4 +283,114 @@ it('notices at once that a machine revoked the hub, without waiting for the next
   } finally {
     host.close();
   }
+});
+
+// A hub-linked machine on a direct route that refuses to revoke the hub's token, followed by the real event sources.
+const followRemovableMachine = async () => {
+  const machine = await startMachine('srv');
+  machine.serveEvents = true;
+  machine.revokeFails = true;
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-removal-notices-'));
+  const registry = createNodeRegistry({ directory });
+  const { node } = await registry.add({ name: 'studio', serverId: 'srv', source: 'pairing', routes: [{ kind: 'direct', url: machine.url }], clientId: 'hub', token: 'oc_client_fixture', last: null });
+  const clock = { skew: 0 };
+  const host = createNodesHost({ registry, hubIdentity: async () => ({ serverId: 'hub', label: 'hub', version: '1' }), controlDirectory: null, installSpec: () => '', relayClient: { appVersion: '1', platform: 'test' }, relay: fakeRelay, isBlocked: () => false, now: () => Date.now() + clock.skew });
+  const quiet = { warn: () => undefined };
+  const hub = createGlobalMessageStreamHub({ buildOpenCodeUrl: (route) => `http://127.0.0.1:1${route}`, getOpenCodeAuthHeaders: () => ({}), deltaCoalesceWindowMs: 0, fetchImpl: async () => { throw new Error('no host upstream here'); } });
+  const notices = [];
+  const events = createNodeEventSources({ host, hub, sessions: createNodeSessions({ host, readHubProjects: async () => [], logger: quiet }), logger: quiet, stallTimeoutMs: 0, stateStallTimeoutMs: 0, broadcastUiEvent: (event) => {
+    if (event.type === 'openchamber:terminal-sessions-changed') notices.push(event.properties.nodeId);
+  } });
+  const reread = vi.spyOn(host, 'rereadProjects');
+  // Two terminal changes, so one notice goes out and one waits for the end of the window, then a worktree change that shows the hub has read both.
+  const change = async () => {
+    const before = reread.mock.calls.length;
+    const event = (type) => `data: ${JSON.stringify({ type, properties: {} })}\n\n`;
+    machine.control.write(event('openchamber:terminal-sessions-changed') + event('openchamber:terminal-sessions-changed') + event('openchamber:worktree-changed'));
+    await vi.waitFor(() => expect(reread.mock.calls.length).toBeGreaterThan(before));
+  };
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  opened.unshift(() => {
+    vi.useRealTimers();
+    events.close();
+    host.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  await host.retry(node.id);
+  await events.follow();
+  await vi.waitFor(() => expect(notices).toEqual([node.id]), { timeout: 3_000 });
+  await vi.advanceTimersByTimeAsync(1_100);
+  await change();
+  expect(notices).toEqual([node.id, node.id]);
+  return { machine, registry, node, host, events, notices, clock };
+};
+
+it('sends a machine no terminal notice once its removal started, even when a request brings it back online, and exactly one once the removal fails', async () => {
+  const { machine, registry, node, host, notices } = await followRemovableMachine();
+  const held = Promise.withResolvers();
+  const remove = vi.spyOn(registry, 'remove').mockImplementationOnce(() => held.promise);
+  const controlBefore = machine.control;
+  const removal = host.remove(node.id);
+  await vi.waitFor(() => expect(remove).toHaveBeenCalled());
+  // The hub still holds a token the machine never revoked, so this request finds the machine again.
+  (await host.request(node.id, { method: 'GET', path: '/api/session/example', timeoutMs: 1_000 })).body.resume();
+  expect(host.liveOf(node.id).reach).toBe('online');
+  // The hub keeps following the machine meanwhile, so its other events still arrive.
+  await vi.waitFor(() => expect(machine.control).not.toBe(controlBefore), { timeout: 3_000 });
+  await vi.advanceTimersByTimeAsync(1_100);
+  expect(notices).toEqual([node.id, node.id]);
+
+  // With nothing changed on the machine since, the abandoned removal still tells the browsers to read it again, once.
+  held.reject(new Error('disk full'));
+  await expect(removal).rejects.toThrow('disk full');
+  await vi.waitFor(() => expect(notices).toEqual([node.id, node.id, node.id]), { timeout: 3_000 });
+  await vi.advanceTimersByTimeAsync(1_100);
+  expect(notices).toEqual([node.id, node.id, node.id]);
+});
+
+it('retries a machine when its removal fails with nothing else bringing it back, and tells the browsers once it answers', async () => {
+  const { registry, node, host, notices } = await followRemovableMachine();
+  await vi.advanceTimersByTimeAsync(1_100);
+  expect(notices).toEqual([node.id, node.id, node.id]);
+  vi.spyOn(registry, 'remove').mockImplementationOnce(() => Promise.reject(new Error('disk full')));
+  await expect(host.remove(node.id)).rejects.toThrow('disk full');
+  await vi.waitFor(() => expect(notices).toHaveLength(4), { timeout: 3_000 });
+  expect(host.liveOf(node.id).reach).toBe('online');
+  await vi.advanceTimersByTimeAsync(1_100);
+  expect(notices).toEqual([node.id, node.id, node.id, node.id]);
+});
+
+it('sends a removed machine nothing once its removal is written, and its connect notice when the same id is registered again', async () => {
+  const { registry, node, host, events, notices, clock } = await followRemovableMachine();
+  const saved = await registry.mutate((state) => ({ state, result: structuredClone({ node: state.nodes.find((entry) => entry.id === node.id), credentials: state.credentials[node.id] }) }));
+  await expect(host.remove(node.id)).resolves.toMatchObject({ removed: true });
+  expect(host.isListed(node.id)).toBe(false);
+  await vi.advanceTimersByTimeAsync(1_100);
+  expect(notices).toEqual([node.id, node.id]);
+
+  await registry.mutate((state) => ({ state: { ...state, nodes: [...state.nodes, saved.node], credentials: { ...state.credentials, [node.id]: saved.credentials } }, result: null }));
+  clock.skew += 3_000;
+  await host.retry(node.id);
+  await events.follow();
+  await vi.waitFor(() => expect(notices).toEqual([node.id, node.id, node.id]), { timeout: 3_000 });
+});
+
+it('sends a machine whose final removal failed no terminal notice, stops following it at once, and tells the browsers to read it once it is restored', async () => {
+  const { registry, node, host, events, notices, clock } = await followRemovableMachine();
+  const markPending = (pending) => registry.mutate((state) => ({ state: { ...state, nodes: state.nodes.map((entry) => (entry.id === node.id ? { ...entry, removal: pending ? 'pending' : undefined } : entry)) }, result: null }));
+  // The desktop dropped the machine's last window and asks the hub to finish; the machine refuses the revoke.
+  await markPending(true);
+  await expect(host.remove(node.id, { pendingOnly: true })).resolves.toEqual({ removed: false, revoked: false });
+  await vi.advanceTimersByTimeAsync(1_100);
+  expect(notices).toEqual([node.id, node.id]);
+  // Its streams stop before the next follow pass, so what changes on it until it is restored comes back with its connect notice.
+  await vi.waitFor(() => expect(events.has(node.id)).toBe(false));
+  // A preview reloaded meanwhile asks for the machine, which leaves it a state that was never probed.
+  host.want(node.id);
+
+  // The desktop adds a window back and asks the hub to link its machines, as it does after any window change.
+  await markPending(false);
+  clock.skew += 3_000;
+  await host.link(node.id);
+  await vi.waitFor(() => expect(notices).toEqual([node.id, node.id, node.id]), { timeout: 3_000 });
 });

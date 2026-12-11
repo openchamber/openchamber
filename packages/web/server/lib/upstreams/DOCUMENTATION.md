@@ -8,6 +8,7 @@ What the host does the same way for every other server it forwards a client to: 
 - `sockets.ts`: the user-side checks of an upgrade bound for an upstream: authentication as the host's own twin of that socket, the refusal answer, and the per-upstream count of open sockets. How the two sockets are joined belongs to each kind: bytes for a space (`spaces/websocket.ts`).
 - `session-index.ts`: which session records and events an upstream may speak for, and the list of each upstream with its `complete`, `partial`, `stale` or `unknown` mark. The rules are the ones `spaces/space-sessions.ts` had; a kind supplies the directory rule, its drop codes and whether a claim outlives a list.
 - `event-sources.ts`: one event connection and, optionally, one control-stream connection per upstream, the backoff, the stall timers and the status seed. A kind supplies what an event becomes; `spaces/space-events.ts` and `nodes/events.ts` are the two.
+- `notice-pacer.ts`: the pace of a notice an upstream can repeat without end, such as a terminal change: the first goes out at once, the rest of a burst wait for the end of one second and go out as one, so the last change is never lost. A notice goes out only while the space's connection is followed, or while the host lists the machine, it is online and not being removed (`isListed` and `isRemoving` of `../nodes/host.ts`), since a browser that still shows a removed one would list a server that is gone and retry. That covers a removal the event sources learn of late, a space paused before it was removed, a machine waiting to be removed, a connect that completes after its source stopped, and a request that brings a machine back online while its registry entry is still being deleted. A sender that returns `false` opens no window, so a late change for a removed machine leaves nothing behind. `forget` drops a key's window and its trailing notice; the machines' sources call it once the host stops listing a machine. A space's pending window simply runs out; a reconnect keeps it.
 - `own-origin.ts`: whether a request or a control-stream client asked for this server's own state only (`origin=own`, or a request a hub's token made), and `withoutOwnOriginQuery` so OpenCode never sees the parameter.
 - `contracts.ts`: `UpstreamConnections` (an agent per upstream and the `Host` it presents), `UpstreamRequester` (a request function per upstream), `UpstreamAuth` (the credential headers and their renewal), `UpstreamPolicy` (codes, messages, log tag, which ids exist).
 - `remote-directory.ts`: the `/spaces` directory spellings the server reads in more than one place.
@@ -27,6 +28,10 @@ The route lists, the directory rules and the transport of a space stay in `space
 - A failed status seed gets two retries on the same event connection, since that stream can stay healthy while the snapshot is unavailable. An incomplete snapshot can't seed pending requests and is retried too. Once the connection ends, its reads can't publish a seed.
 
 ## Decisions
+
+### Why a terminal notice is paced on the host and not in the browser
+
+A browser lists an upstream's terminals again for each notice, so the number of listings follows the number of notices. Pacing on the host bounds every browser at once, and the relay, before the fan-out; a pace in the browser would leave the host broadcasting every notice and each client to keep its own count. A trailing notice keeps the last change of a burst, so an action that ends during one still clears.
 
 ### Why the policy supplies the errors and not the forwarder
 

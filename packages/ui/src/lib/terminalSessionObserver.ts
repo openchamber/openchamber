@@ -1,5 +1,6 @@
 import { isServerOffline } from '@/lib/server-offline';
 import type { TerminalAPI } from './api/types';
+import { upstreamKeyOf } from './locations/location';
 import { traitsOf } from './locations/traits';
 import { normalizeTerminalDirectory } from './pathNormalization';
 import { groupTerminalSessionsByDirectory, reconcileTerminalSessionAuthority } from './projectActionTerminal';
@@ -87,8 +88,9 @@ export const observeTerminalSessions = (
     window.addEventListener('online', refresh);
     document.addEventListener('visibilitychange', refresh);
     const stopRuntimeListener = subscribeRuntimeEndpointChanged(runtimeChanged);
+    const upstream = upstreamKeyOf(listing);
     const stopEvents = subscribeOpenchamberEvents(event => {
-      if (event.type === 'terminal-sessions-changed' || event.type === 'event-stream-ready') refresh();
+      if (event.type === 'event-stream-ready' || (event.type === 'terminal-sessions-changed' && (event.upstream === 'host' || event.upstream === upstream))) refresh();
     });
     observation = {
       scopes,

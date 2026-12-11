@@ -54,6 +54,8 @@ const start = ({ route = 'ssh', pending = undefined, readStatus } = {}) => {
   const host = {
     known: async () => [{ id: NODE, name: 'island', serverId: 'srv', source: 'ssh', routes: [], clientId: 'c', auto: true, satellite: [], addedAt: '', lastSeenAt: null, last: null }],
     liveOf: () => ({ reach: 'online', route, status: null, projects: null }),
+    isRemoving: () => false,
+    isListed: () => true,
     isWanted: () => false,
     request: async (_nodeId, request) => {
       if (request.path === NODE_EVENT_PATH) { const stream = sse(); streams.event = stream.body; return stream.answer; }
@@ -175,6 +177,11 @@ describe('createNodeEventSources', () => {
     send(streams.control, { type: 'openchamber:message-queue.updated', properties: { revision: 3, session: { sessionId: 'ses_1', directory: '/home/me/repo', items: [], sendingId: null } } });
     const queue = await ui.next((event) => event.type === 'openchamber:message-queue.updated');
     expect(queue.properties).toEqual({ revision: 3, nodeId: NODE, session: { sessionId: 'ses_1', directory: KEY, items: [], sendingId: null } });
+    send(streams.control, { type: 'openchamber:terminal-sessions-changed', properties: { nodeId: '0f0f0f0f0f0f', spaceId: 'f0f00f5875a1' } });
+    await vi.waitFor(() => expect(ui.seen.filter((event) => event.type === 'openchamber:terminal-sessions-changed')).toEqual([
+      { type: 'openchamber:terminal-sessions-changed', properties: { nodeId: NODE } },
+      { type: 'openchamber:terminal-sessions-changed', properties: { nodeId: NODE } },
+    ]), { timeout: 3_000 });
     send(streams.control, { type: 'openchamber:node.status', properties: { v: 1, slots: { total: 1, busy: 0, free: 1 } } });
     await vi.waitFor(() => expect(statuses).toHaveLength(1));
     expect(ui.seen.some((event) => event.type === 'openchamber:node-status')).toBe(false);
@@ -187,6 +194,30 @@ describe('createNodeEventSources', () => {
     send(streams.control, { type: 'openchamber:guests-changed' });
     expect((await ui.next((event) => event.type === 'openchamber:node-guests-changed')).properties).toEqual({ nodeId: NODE });
     expect(ui.seen.some((event) => event.type === 'openchamber:guests-changed')).toBe(false);
+  });
+
+  it('drops the pending terminal notice of a machine the host stops listing, keeps no pace for it, and sends at once once it is listed again', async () => {
+    vi.useFakeTimers();
+    const { host, events, streams, ui } = start();
+    await events.follow();
+    await vi.advanceTimersByTimeAsync(0);
+    const terminalNotices = () => ui.seen.filter((event) => event.type === 'openchamber:terminal-sessions-changed');
+    const change = async () => {
+      send(streams.control, { type: 'openchamber:terminal-sessions-changed', properties: {} });
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    expect(terminalNotices()).toHaveLength(1);
+    await change();
+    // The host says the machine changed once its removal is written; a change that arrives late after that opens no window.
+    host.isListed = () => false;
+    host.changed(NODE, false);
+    await change();
+    expect(terminalNotices()).toHaveLength(1);
+    host.isListed = () => true;
+    await change();
+    expect(terminalNotices()).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(terminalNotices()).toHaveLength(2);
   });
 
   it('takes a machine\'s turn end for a session it speaks for, and drops one for a hub session', async () => {

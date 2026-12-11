@@ -6,6 +6,7 @@ import type { createGlobalMessageStreamHub } from '../event-stream/global-hub.js
 import { UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS } from '../event-stream/upstream-reader.js';
 import { autoReviewUpdateSchema, queueUpdateSchema } from '../spaces/space-events.js';
 import { createUpstreamEventSources } from '../upstreams/event-sources.js';
+import { createNoticePacer } from '../upstreams/notice-pacer.js';
 import type { UpstreamPending } from '../upstreams/event-sources.js';
 import { failureCode } from './errors.js';
 import type { NodeReach } from './host.js';
@@ -27,6 +28,7 @@ const QUEUE_UPDATED = 'openchamber:message-queue.updated';
 const AUTO_REVIEW_UPDATED = 'openchamber:auto-review.updated';
 const WORKTREE_CHANGED = 'openchamber:worktree-changed';
 const GUESTS_CHANGED = 'openchamber:guests-changed';
+const TERMINAL_SESSIONS_CHANGED = 'openchamber:terminal-sessions-changed';
 
 const SYNC_INTERVAL_MS = 15_000;
 
@@ -40,6 +42,8 @@ const turnEndEventSchema = z.object({
 export interface NodeEventsHost {
   known(): Promise<NodeRecord[]>;
   liveOf(nodeId: string): { reach: NodeReach; route: NodeRoute['kind'] | null };
+  isRemoving(nodeId: string): boolean;
+  isListed(nodeId: string): boolean;
   isWanted(nodeId: string): boolean;
   request(nodeId: string, request: StreamRequest): Promise<StreamAnswer>;
   setControlConnected(nodeId: string, connected: boolean): void;
@@ -83,6 +87,13 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
   const keyOf = upstreamKeyOfNode;
 
   const inject = (nodeId: string, payload: JsonValue, directory: string) => hub.injectEvent({ payload, directory, nodeId });
+  const heldNotices = new Set<string>();
+  const terminalNotices = createNoticePacer((nodeId) => {
+    if (host.isRemoving(nodeId)) heldNotices.add(nodeId);
+    if (host.isRemoving(nodeId) || !host.isListed(nodeId) || host.liveOf(nodeId).reach !== 'online') return false;
+    broadcastUiEvent({ type: TERMINAL_SESSIONS_CHANGED, properties: { nodeId } });
+    return true;
+  });
 
   const announce = (nodeId: string, state: 'connected' | 'disconnected', wasReady: boolean) => {
     inject(nodeId, { type: 'openchamber:node-stream', properties: { nodeId, state, wasReady, timestamp: now() } }, 'global');
@@ -176,6 +187,7 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
       onConnect(nodeId) {
         host.setControlConnected(nodeId, true);
         broadcastUiEvent({ type: 'openchamber:node-queue-stream', properties: { nodeId, status: 'connected' } });
+        terminalNotices.note(nodeId);
         onOutbox(nodeId);
       },
       onDisconnect(nodeId) {
@@ -185,6 +197,7 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
         const type = typeOf(payload);
         if (type === QUEUE_UPDATED) forwardQueueUpdate(nodeId, payload);
         else if (type === AUTO_REVIEW_UPDATED) forwardAutoReviewUpdate(nodeId, payload);
+        else if (type === TERMINAL_SESSIONS_CHANGED) terminalNotices.note(nodeId);
         else if (type === NODE_STATUS_EVENT) {
           const parsed = statusEventSchema.safeParse(payload);
           if (parsed.success) host.acceptStatus(nodeId, parsed.data.properties);
@@ -251,6 +264,8 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
   };
 
   const unsubscribeHost = host.onChange((nodeId, reread) => {
+    if (!host.isRemoving(nodeId) && heldNotices.delete(nodeId)) terminalNotices.note(nodeId);
+    if (!host.isRemoving(nodeId) && !host.isListed(nodeId)) terminalNotices.forget(nodeId);
     if (reread) inject(nodeId, { type: 'openchamber:node-stream', properties: { nodeId, state: 'list' } }, 'global');
     void follow();
   });
@@ -268,6 +283,7 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
       unsubscribeHost();
       unsubscribeHostEvents();
       sources.close();
+      terminalNotices.close();
     },
   };
 }

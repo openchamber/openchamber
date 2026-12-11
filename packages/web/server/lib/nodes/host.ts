@@ -158,8 +158,8 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   const listeners = new Set<(nodeId: string, reread: boolean) => void>();
   let known: KnownNodes = { nodes: [], readAt: -Infinity };
   let knownRead: Promise<NodeRecord[]> | null = null;
-  const invalidateKnown = () => {
-    known = { nodes: known.nodes, readAt: -Infinity };
+  const invalidateKnown = (dropped?: string) => {
+    known = { nodes: known.nodes.filter((node) => node.id !== dropped), readAt: -Infinity };
     knownRead = null;
   };
   const changed = (nodeId: string, reread = false) => {
@@ -483,7 +483,10 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     if (isBlocked()) throw new NodeError('refused_by_policy', 'The administrator turned off other machines');
     const pending = (await registry.machines()).filter((node) => (nodeId === null || node.id === nodeId) && needsLink(node));
     for (const node of pending) await linkOne(node);
-    for (const node of await registry.list()) if (states.get(node.id)?.errorCode === 'ssh_not_connected') void probe(node.id, true);
+    for (const node of await registry.list()) {
+      const sshDown = states.get(node.id)?.errorCode === 'ssh_not_connected';
+      if (sshDown || !states.get(node.id)?.checkedAt) void probe(node.id, sshDown || node.routes.every(isRelay));
+    }
     const hostId = pending[0]?.windows?.[0]?.hostId;
     const found = nodeId === null ? undefined : (await registry.machines()).find((node) => node.id === nodeId || (hostId !== undefined && node.windows?.some((window) => window.hostId === hostId)));
     return found ? (isHubLinked(found) ? view(found) : pendingView(found)) : null;
@@ -551,17 +554,31 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     return false;
   };
 
+  const removing = new Set<string>();
+  const isRemoving = (nodeId: string) => removing.has(nodeId);
+  const isListed = (nodeId: string) => known.nodes.some((node) => node.id === nodeId);
   const remove = (nodeId: string, { pendingOnly = false }: { pendingOnly?: boolean } = {}) => oneChangeAtATime(async () => {
     if (isBlocked()) throw new NodeError('refused_by_policy', 'The administrator turned off other machines');
     const node = (await registry.machines()).find((entry) => entry.id === nodeId);
     if (!node) return null;
     if (pendingOnly && (node.removal !== 'pending' || node.windows?.length)) return { removed: false, revoked: false };
+    if (pendingOnly) {
+      invalidateKnown(nodeId);
+      changed(nodeId);
+    }
     const token = await registry.tokenOf(nodeId);
     const revoked = token && isHubLinked(node) ? await revokeOn(node, token) : !isHubLinked(node);
     if (pendingOnly && !revoked) return { removed: false, revoked: false };
+    removing.add(nodeId);
     forget(nodeId, node.routes);
     linkFailures.delete(nodeId);
-    await registry.remove(nodeId);
+    await registry.remove(nodeId).then(() => invalidateKnown(nodeId), (error) => {
+      void retry(nodeId).catch(() => undefined);
+      throw error;
+    }).finally(() => {
+      removing.delete(nodeId);
+      changed(nodeId);
+    });
     return { removed: true, revoked };
   });
 
@@ -734,7 +751,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     known: readKnown,
     isKnown: async (nodeId: string) => (await readKnown()).some((entry) => entry.id === nodeId),
     reachOf: (nodeId: string) => states.get(nodeId)?.reach ?? null,
-    request, openSocket, hostOf, want, open, isWanted, setControlConnected, acceptStatus, rereadProjects, keepRelayProjectsFresh, liveOf, demandStatus, onChange,
+    request, openSocket, hostOf, want, open, isWanted, setControlConnected, acceptStatus, rereadProjects, keepRelayProjectsFresh, liveOf, isRemoving, isListed, demandStatus, onChange,
     tokenOf: (nodeId: string) => registry.tokenOf(nodeId),
     isBlocked,
   };
