@@ -2,6 +2,8 @@ import { describe, expect, it, mock } from 'bun:test';
 import * as path from 'node:path';
 
 const existingFiles = new Set();
+const fileSizes = new Map();
+const readFileCalls = [];
 const fsPromises = {
   realpath: mock(async (filePath) => {
     if (existingFiles.has(filePath)) return filePath;
@@ -10,12 +12,15 @@ const fsPromises = {
     throw error;
   }),
   stat: mock(async (filePath) => {
-    if (existingFiles.has(filePath)) return { isFile: () => true, size: 4, mtimeMs: 1 };
+    if (existingFiles.has(filePath)) return { isFile: () => true, size: fileSizes.get(filePath) ?? 4, mtimeMs: 1 };
     const error = new Error('missing');
     error.code = 'ENOENT';
     throw error;
   }),
-  readFile: mock(async () => Buffer.from('test')),
+  readFile: mock(async (filePath) => {
+    readFileCalls.push(filePath);
+    return Buffer.from('test');
+  }),
 };
 
 mock.module('fs', () => ({
@@ -35,7 +40,7 @@ mock.module('vscode', () => ({
   },
 }));
 
-const { tryHandleLocalFsProxy } = await import('./bridge-localfs-proxy-runtime');
+const { MAX_LOCAL_FS_READ_BYTES, tryHandleLocalFsProxy } = await import('./bridge-localfs-proxy-runtime');
 
 describe('bridge local fs proxy', () => {
   it.skipIf(process.platform !== 'win32')('accepts an existing workspace file with different drive-letter casing', async () => {
@@ -94,5 +99,31 @@ describe('bridge local fs proxy', () => {
 
     expect(response?.status).toBe(200);
     expect(Buffer.from(response?.bodyBase64 ?? '', 'base64').toString()).toBe('test');
+  });
+
+  it('refuses a read past the size cap without reading the file', async () => {
+    const hugePath = path.resolve('/workspace/huge.bin');
+    existingFiles.add(hugePath);
+    fileSizes.set(hugePath, MAX_LOCAL_FS_READ_BYTES + 1);
+
+    for (const route of ['/api/fs/read', '/api/fs/raw']) {
+      const response = await tryHandleLocalFsProxy('GET', `${route}?path=${encodeURIComponent(hugePath)}`);
+      expect(response?.status).toBe(413);
+      expect(Buffer.from(response?.bodyBase64 ?? '', 'base64').toString('utf8')).toContain('too large');
+    }
+    expect(readFileCalls).not.toContain(hugePath);
+  });
+
+  it('reads a file at the size cap and still reports a larger size from stat', async () => {
+    const atCapPath = path.resolve('/workspace/at-cap.bin');
+    existingFiles.add(atCapPath);
+    fileSizes.set(atCapPath, MAX_LOCAL_FS_READ_BYTES);
+
+    const read = await tryHandleLocalFsProxy('GET', `/api/fs/read?path=${encodeURIComponent(atCapPath)}`);
+    expect(read?.status).toBe(200);
+
+    const stat = await tryHandleLocalFsProxy('GET', `/api/fs/stat?path=${encodeURIComponent(atCapPath)}`);
+    expect(stat?.status).toBe(200);
+    expect(JSON.parse(Buffer.from(stat?.bodyBase64 ?? '', 'base64').toString('utf8')).size).toBe(MAX_LOCAL_FS_READ_BYTES);
   });
 });
