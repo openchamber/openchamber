@@ -33,13 +33,14 @@ import {
   type ShortcutActionId,
 } from '@/lib/shortcuts';
 import { ShortcutRegistry } from '@/lib/shortcuts/registry';
+import { guestsInScope, useGuestScopeStore } from '@/lib/guests/folders';
 import { enabledGuestSurfaces } from '@/lib/guests/surfaces';
 import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 import { useGuestsStore } from '@/lib/guests/store';
 import { getVisibleContextRailSurfaces } from '@/lib/surfaces/registry';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
-import { useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
+import { hasConnectedSourceControlAccount, useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
 import { isSubagentsSurfaceShown } from '@/components/chat/subagents/panel';
 import { isWorkflowsSurfaceShown } from '@/lib/workflows/panel';
 import { useSyncRuntime } from '@/sync/sync-context';
@@ -480,11 +481,14 @@ export const useKeyboardShortcuts = () => {
             isVSCode: isVSCodeRuntime(),
             screenWidth: window.innerWidth,
             tabs: panel?.tabs ?? [],
-            sourceControlConnected: Object.values(useSourceControlAuthStore.getState().entries).some((entry) => entry.status?.status === 'connected'),
+            sourceControlConnected: hasConnectedSourceControlAccount(useSourceControlAuthStore.getState().entries, directory),
             workflowsShown: isWorkflowsSurfaceShown(effectiveDirectory),
             receivedPagesShown: isSharedPagesSurfaceShown(),
             subagentsShown: isSubagentsSurfaceShown(childStores),
-            extras: enabledGuestSurfaces(useGuestsStore.getState().guests, getRuntimeUrlResolver().authenticatedAsset),
+            extras: enabledGuestSurfaces(
+              guestsInScope(useGuestsStore.getState().guests, useGuestScopeStore.getState().paths),
+              getRuntimeUrlResolver().authenticatedAsset,
+            ),
           });
           const target = visibleSurfaces[switchSurfaceDigit - 1];
           if (target) {
