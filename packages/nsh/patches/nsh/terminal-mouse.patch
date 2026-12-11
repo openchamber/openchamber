@@ -1,0 +1,650 @@
+diff --git a/crates/nsh-base/src/term/emulator.rs b/crates/nsh-base/src/term/emulator.rs
+index b06be5ce7db72e80dc08cf8fc938ff0fe8b26126..95e5701c0556097fd775ace8a3e4b71e1e34eec1 100644
+--- a/crates/nsh-base/src/term/emulator.rs
++++ b/crates/nsh-base/src/term/emulator.rs
+@@ -438,8 +438,7 @@ pub trait TerminalEmulator {
+     }
+     /// What `mouse` sends in the modes the program set, `None` nothing.
+     fn encode_mouse(&mut self, mouse: &TerminalMouse) -> Option<Vec<u8>> {
+-        let _ = mouse;
+-        None
++        super::mouse::encode(mouse, self.modes())
+     }
+     /// What `key` sends, for an emulator with a keyboard protocol of its
+     /// own (Kitty's); `None`: what xterm sends.
+diff --git a/crates/nsh-base/src/term/mod.rs b/crates/nsh-base/src/term/mod.rs
+index 150190642a978b820993da98b5c1a0da699b87a8..83a7b0d5617984cfff62fe74404de6e05d8b4dcf 100644
+--- a/crates/nsh-base/src/term/mod.rs
++++ b/crates/nsh-base/src/term/mod.rs
+@@ -20,6 +20,7 @@
+ mod emulator;
+ mod keys;
+ mod links;
++mod mouse;
+ mod pointer;
+ mod vt;
+ 
+@@ -114,6 +115,14 @@ pub struct TerminalProps {
+     /// and a press reports `onLinkActivate`; the app opens it.
+     #[prop(default)]
+     pub links: Prop<bool>,
++    /// The program gets the mouse while it asks for it (default false;
++    /// read as the terminal is made): presses, drags, moves and the wheel
++    /// go to it as `onData`, and Shift gives them back to the user. On the
++    /// alternate screen of a program that does not, the wheel sends
++    /// arrows. A context menu around the terminal is the app's to keep
++    /// closed meanwhile (`onMouseReportingChange`). Desktops and the web.
++    #[prop(default)]
++    pub report_mouse: Prop<bool>,
+ }
+ 
+ /// The colors of a [`Terminal`] (its `palette`).
+@@ -215,6 +224,14 @@ pub enum TerminalEvent {
+     /// A link was pressed (`links`): its address, an `http` or `https` one.
+     #[args(url)]
+     LinkActivate(SharedString),
++    /// The program asked for the mouse, or no longer does (`reportMouse`).
++    #[args(enabled)]
++    MouseReportingChange(bool),
++    /// The middle button was pressed, and not for the program
++    /// (`reportMouse`), with Shift or without: where a platform pastes its
++    /// selection.
++    #[args(shift)]
++    MiddleClick(bool),
+ }
+ 
+ /// A cell of a [`Terminal`].
+@@ -339,6 +356,11 @@ impl TerminalApi {
+         self.term.scroll_lines(lines);
+     }
+ 
++    /// Whether the program asks for the mouse.
++    pub fn mouse_reporting(&self) -> bool {
++        self.term.tracked()
++    }
++
+     /// The text of every line, scrollback and screen, one per line.
+     pub fn text(&self) -> String {
+         let emu = self.term.emu.borrow();
+@@ -410,6 +432,18 @@ struct Term {
+     hovered: Signal<Option<TerminalRange>>,
+     /// The link pressed, and from the root view to the terminal.
+     pressed_link: Rc<RefCell<Option<PressedLink>>>,
++    /// The program gets the mouse when it asks; that it did, as last
++    /// reported.
++    report_mouse: bool,
++    tracking: Rc<Cell<bool>>,
++    /// The button the program knows is down, and from the root view to the
++    /// terminal.
++    held: Rc<Cell<Option<(TerminalMouseButton, (f32, f32))>>>,
++    /// The cell it was last told of.
++    mouse_cell: Rc<Cell<Option<(u16, u16)>>>,
++    /// The wheel does not scroll the rows; what it turned short of a row.
++    takes_wheel: Signal<bool>,
++    wheeled: Rc<Cell<f32>>,
+ }
+ 
+ type PressedLink = (Link, (f32, f32));
+@@ -874,6 +908,12 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+         links: props.links,
+         hovered: signal(None),
+         pressed_link: Rc::default(),
++        report_mouse: props.report_mouse.get_untracked(),
++        tracking: Rc::default(),
++        held: Rc::default(),
++        mouse_cell: Rc::default(),
++        takes_wheel: signal(false),
++        wheeled: Rc::default(),
+     };
+     cx.methods(TerminalApi { term: term.clone() });
+     term.bind_keys();
+@@ -905,8 +945,12 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+     if term.cells {
+         term.bind_copy();
+     }
++    let report = term.report_mouse;
++    if report {
++        term.watch_mouse();
++    }
+     // Where the mouse is is of use.
+-    let pointed = term.cells || props.links.get_untracked();
++    let pointed = term.cells || report || props.links.get_untracked();
+     if pointed {
+         let term = term.clone();
+         effect(move || {
+@@ -943,6 +987,7 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+     let paint = term.paint;
+     let cells = term.cells;
+     let mouse = (pointed && is_desktop()).then(|| term.clone());
++    let wheel = (report && is_desktop()).then(|| term.clone());
+     view()
+         .overflow_hidden()
+         .font_family(family)
+@@ -963,14 +1008,26 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+                     move || hovered.with(Option::is_some),
+                     |s| s.cursor(Cursor::Pointer),
+                 )
++                .when(report, |v| {
++                    let (down, up) = (term.clone(), term.clone());
++                    v.on_mouse_down(move |e: &MouseEvent| down.mouse_down(e))
++                        .on_mouse_up(move |e: &MouseEvent| up.mouse_up(e))
++                })
+                 .on_mouse_move(move |e: &MouseEvent| {
+-                    if moved.links.get_untracked() {
++                    if report {
++                        moved.mouse_moved(e);
++                    }
++                    if moved.reports(e.modifiers) {
++                        moved.unhover();
++                    } else if moved.links.get_untracked() {
+                         moved.hover(e.position.x.0, e.position.y.0, e.modifiers);
+                     }
+                 })
+                 .on_mouse_leave(move |_: &MouseEvent| term.unhover())
+                 .on_press_down(move |e: &PressEvent| {
+-                    if down.for_link(e.modifiers) {
++                    if down.reports(e.modifiers) {
++                        // The program's ([`Term::mouse_down`]).
++                    } else if down.for_link(e.modifiers) {
+                         down.press_link(e);
+                     } else if cells {
+                         down.sink.focus();
+@@ -979,13 +1036,18 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+                 })
+                 // The drag is the terminal's, wherever it goes.
+                 .claim_touches(TouchClaim::on_start().ask(move |request: &ClaimRequest| {
+-                    if cells || claim.for_link(request.event.modifiers) {
++                    let keys = request.event.modifiers;
++                    if cells || claim.reports(keys) || claim.for_link(keys) {
+                         request.claim();
+                     }
+                 }))
+                 .keep_touches(true)
+-                .on_responder_move(move |e: &ResponderEvent| drag.dragged(e.page))
++                .on_responder_move(move |e: &ResponderEvent| {
++                    drag.mouse_dragged(e.page, e.modifiers);
++                    drag.dragged(e.page);
++                })
+                 .on_responder_release(move |e: &ResponderEvent| {
++                    up.mouse_released(e.page, e.modifiers);
+                     up.released();
+                     up.release_link(e.page);
+                     up.sink.focus();
+@@ -1015,6 +1077,27 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+                     );
+                 }),
+         )
++        // Over the rows while the wheel is not theirs: a view nearer to
++        // the mouse than the list takes it.
++        .when_some(wheel, |v, term| {
++            let takes = term.takes_wheel;
++            v.child(when(
++                move || takes.get(),
++                move || {
++                    let term = term.clone();
++                    view()
++                        .absolute()
++                        .top_0()
++                        .bottom_0()
++                        .left_0()
++                        .right_0()
++                        .on_wheel(move |e: &WheelEvent| {
++                            // It fills the terminal.
++                            term.wheel(e, (e.position.x.0, e.position.y.0));
++                        })
++                },
++            ))
++        })
+         .child(sink(term, props, cell_width, lh))
+ }
+ 
+diff --git a/crates/nsh-base/src/term/mouse.rs b/crates/nsh-base/src/term/mouse.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..ed5eac6c0307de580834b6e8de5f8897837d23c1
+--- /dev/null
++++ b/crates/nsh-base/src/term/mouse.rs
+@@ -0,0 +1,405 @@
++//! The mouse of a program that asked for it: what its events are written
++//! as, and which the program gets rather than the user.
++
++use nsh_core::{keymap::Modifiers, prelude::*};
++
++use super::{
++    Term, TerminalEvent,
++    emulator::*,
++    pointer::{col_at, shift_of},
++};
++
++/// How many lines a notch of the wheel is.
++const NOTCH: f32 = 3.0;
++
++/// What `mouse` is written as in `modes`, as xterm does; `None` when the
++/// program did not ask for it or it cannot be written.
++pub(super) fn encode(mouse: &TerminalMouse, modes: TerminalModes) -> Option<Vec<u8>> {
++    use TerminalMouseAction::{Move, Press, Release};
++    use TerminalMouseButton::{Left, Middle, Right, WheelDown, WheelUp};
++    use TerminalMouseFormat::{Sgr, SgrPixels, Urxvt, Utf8};
++    use TerminalMouseTracking::{Any, Button, Normal, Off, X10};
++
++    let wheel = matches!(mouse.button, Some(WheelUp | WheelDown));
++    let asked = match (modes.mouse, mouse.action) {
++        (Off, _) => false,
++        (X10, action) => action == Press && mouse.button.is_some() && !wheel,
++        (_, Press) => mouse.button.is_some(),
++        (_, Release) => mouse.button.is_some() && !wheel,
++        (Normal, Move) => false,
++        (Button, Move) => mouse.button.is_some(),
++        (Any, Move) => true,
++    };
++    if !asked {
++        return None;
++    }
++    let decimal = matches!(modes.mouse_format, Sgr | SgrPixels);
++    // Only the decimal formats say which button came up.
++    let button = match mouse.button {
++        _ if mouse.action == Release && !decimal => 3,
++        None => 3,
++        Some(Left) => 0,
++        Some(Middle) => 1,
++        Some(Right) => 2,
++        Some(WheelUp) => 64,
++        Some(WheelDown) => 65,
++    };
++    let mut code: u32 = button;
++    if mouse.action == Move {
++        code += 32;
++    }
++    if modes.mouse != X10 {
++        code += 4 * u32::from(mouse.shift) + 8 * u32::from(mouse.alt) + 16 * u32::from(mouse.ctrl);
++    }
++    let (col, row) = (u32::from(mouse.col) + 1, u32::from(mouse.row) + 1);
++    let end = if mouse.action == Release { 'm' } else { 'M' };
++    let text = match modes.mouse_format {
++        Sgr => format!("\x1b[<{code};{col};{row}{end}"),
++        SgrPixels => {
++            let (x, y) = (mouse.x.max(0.0) as u32, mouse.y.max(0.0) as u32);
++            format!("\x1b[<{code};{x};{y}{end}")
++        }
++        Urxvt => format!("\x1b[{};{col};{row}M", code + 32),
++        // A position past what the format can hold is not told.
++        format => {
++            let most = if format == Utf8 { 2015 } else { 95 };
++            if col > most || row > most {
++                return None;
++            }
++            let of = |n: u32| char::from_u32(n + 32).unwrap_or(' ');
++            format!("\x1b[M{}{}{}", of(code), of(col), of(row))
++        }
++    };
++    Some(text.into_bytes())
++}
++
++/// Whole rows of `delta` rows more than the `left` ones, and what is left.
++fn rows_of(left: f32, delta: f32) -> (i32, f32) {
++    let all = left + delta;
++    let rows = all.trunc();
++    (rows as i32, all - rows)
++}
++
++/// What the wheel sends by `rows` rows, down when positive, to a program
++/// on the alternate screen that did not ask for the mouse: that many
++/// arrows.
++fn arrows(rows: i32, application: bool) -> String {
++    let key = match (rows < 0, application) {
++        (true, false) => "\x1b[A",
++        (true, true) => "\x1bOA",
++        (false, false) => "\x1b[B",
++        (false, true) => "\x1bOB",
++    };
++    key.repeat(rows.unsigned_abs() as usize)
++}
++
++/// The button of a terminal's mouse `button` is.
++fn button_of(button: Option<MouseButton>) -> Option<TerminalMouseButton> {
++    match button? {
++        MouseButton::Left => Some(TerminalMouseButton::Left),
++        MouseButton::Middle => Some(TerminalMouseButton::Middle),
++        MouseButton::Right => Some(TerminalMouseButton::Right),
++        _ => None,
++    }
++}
++
++impl Term {
++    /// Whether the mouse with `modifiers` held is the program's: it asked
++    /// for it, and the user does not take it back with Shift.
++    pub(super) fn reports(&self, modifiers: Modifiers) -> bool {
++        self.report_mouse && !modifiers.shift && self.tracked()
++    }
++
++    /// Whether the program asked for the mouse.
++    pub(super) fn tracked(&self) -> bool {
++        self.emu.borrow().modes().mouse != TerminalMouseTracking::Off
++    }
++
++    /// Follows whether it does, at each output.
++    pub(super) fn watch_mouse(&self) {
++        let term = self.clone();
++        effect(move || {
++            term.rev.get();
++            let modes = term.emu.borrow().modes();
++            let on = modes.mouse != TerminalMouseTracking::Off;
++            let wheel = on || modes.alternate_screen;
++            if term.takes_wheel.get_untracked() != wheel {
++                term.takes_wheel.set(wheel);
++                term.wheeled.set(0.0);
++            }
++            if term.tracking.replace(on) != on {
++                term.mouse_cell.set(None);
++                term.held.set(None);
++                term.cx.emit(TerminalEvent::MouseReportingChange(on));
++            }
++        });
++    }
++
++    /// Tells the program what the mouse did at `x`, `y` in the terminal.
++    fn report(
++        &self,
++        action: TerminalMouseAction,
++        button: Option<TerminalMouseButton>,
++        (x, y): (f32, f32),
++        modifiers: Modifiers,
++    ) {
++        let Some(size) = self.size.get() else {
++            return;
++        };
++        let (width, height) = self.cell.get();
++        if width <= 0.0 || height <= 0.0 {
++            return;
++        }
++        // The screen is at the end of the rows' frame.
++        let frame = self.rows_frame.get_untracked();
++        let above = (frame.size.height.0 - height * f32::from(size.rows)).max(0.0);
++        let (x, y) = (x - frame.origin.x.0, y - frame.origin.y.0 - above);
++        let mouse = TerminalMouse {
++            action,
++            button,
++            col: col_at(x, width, size.cols),
++            row: col_at(y, height, size.rows),
++            x,
++            y,
++            cell_width: width,
++            cell_height: height,
++            shift: modifiers.shift,
++            alt: modifiers.alt,
++            ctrl: modifiers.ctrl,
++        };
++        let cell = Some((mouse.col, mouse.row));
++        if action == TerminalMouseAction::Move && self.mouse_cell.get() == cell {
++            return;
++        }
++        self.mouse_cell.set(cell);
++        let bytes = self.emu.borrow_mut().encode_mouse(&mouse);
++        // What goes to the program is text: bytes that are none cannot.
++        if let Some(Ok(data)) = bytes.map(String::from_utf8) {
++            self.send(&data);
++        }
++    }
++
++    /// A button went down: the program's, or the user's.
++    pub(super) fn mouse_down(&self, e: &MouseEvent) {
++        let Some(button) = button_of(e.button) else {
++            return;
++        };
++        let at = (e.position.x.0, e.position.y.0);
++        if self.reports(e.modifiers) {
++            self.sink.focus();
++            self.let_go(at, e.modifiers);
++            let shift = shift_of(e.position, e.page_position);
++            self.held.set(Some((button, shift)));
++            self.report(TerminalMouseAction::Press, Some(button), at, e.modifiers);
++        } else if button == TerminalMouseButton::Middle {
++            self.cx.emit(TerminalEvent::MiddleClick(e.modifiers.shift));
++        }
++    }
++
++    /// The mouse moved over the terminal.
++    pub(super) fn mouse_moved(&self, e: &MouseEvent) {
++        let at = (e.position.x.0, e.position.y.0);
++        if e.pressed_button.is_none() {
++            // It came up outside.
++            self.let_go(at, e.modifiers);
++        }
++        let held = self.held.get().map(|(button, _)| button);
++        // A drag the program has stays its own.
++        if held.is_some() || (e.pressed_button.is_none() && self.reports(e.modifiers)) {
++            self.report(TerminalMouseAction::Move, held, at, e.modifiers);
++        }
++    }
++
++    /// The pointer pressed on the terminal moved to `page` in the root
++    /// view, outside it too.
++    pub(super) fn mouse_dragged(&self, page: Point<Points>, modifiers: Modifiers) {
++        if let Some((button, shift)) = self.held.get() {
++            let at = (page.x.0 + shift.0, page.y.0 + shift.1);
++            self.report(TerminalMouseAction::Move, Some(button), at, modifiers);
++        }
++    }
++
++    /// A button came up over the terminal.
++    pub(super) fn mouse_up(&self, e: &MouseEvent) {
++        if self.held.get().map(|(button, _)| button) == button_of(e.button) {
++            self.let_go((e.position.x.0, e.position.y.0), e.modifiers);
++        }
++    }
++
++    /// The pointer pressed on the terminal came up at `page` in the root
++    /// view, outside it too.
++    pub(super) fn mouse_released(&self, page: Point<Points>, modifiers: Modifiers) {
++        if let Some((TerminalMouseButton::Left, shift)) = self.held.get() {
++            self.let_go((page.x.0 + shift.0, page.y.0 + shift.1), modifiers);
++        }
++    }
++
++    /// The button the program was told is down, if any, came up.
++    fn let_go(&self, at: (f32, f32), modifiers: Modifiers) {
++        if let Some((button, _)) = self.held.take() {
++            self.report(TerminalMouseAction::Release, Some(button), at, modifiers);
++        }
++    }
++
++    /// The wheel turned, where it does not scroll the rows by itself.
++    pub(super) fn wheel(&self, e: &WheelEvent, at: (f32, f32)) {
++        let height = self.cell.get().1;
++        if height <= 0.0 {
++            return;
++        }
++        let delta = match e.delta {
++            WheelDelta::Points(by) => by.y.0 / height,
++            WheelDelta::Lines(by) => by.y * NOTCH,
++        };
++        let (rows, left) = rows_of(self.wheeled.get(), delta);
++        self.wheeled.set(left);
++        // As many as a screen has, however far it says it went.
++        let rows = rows.clamp(-100, 100);
++        if self.reports(e.modifiers) {
++            let button = if rows < 0 {
++                TerminalMouseButton::WheelUp
++            } else {
++                TerminalMouseButton::WheelDown
++            };
++            for _ in 0..rows.abs() {
++                self.report(TerminalMouseAction::Press, Some(button), at, e.modifiers);
++            }
++            return;
++        }
++        let modes = self.emu.borrow().modes();
++        if modes.alternate_screen {
++            self.send(&arrows(rows, modes.application_cursor));
++        } else {
++            self.scroll_lines(rows);
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn modes(mouse: TerminalMouseTracking, format: TerminalMouseFormat) -> TerminalModes {
++        TerminalModes {
++            mouse,
++            mouse_format: format,
++            ..TerminalModes::default()
++        }
++    }
++
++    fn mouse(action: TerminalMouseAction, button: Option<TerminalMouseButton>) -> TerminalMouse {
++        TerminalMouse {
++            action,
++            button,
++            col: 4,
++            row: 9,
++            x: 35.5,
++            y: 170.9,
++            cell_width: 8.0,
++            cell_height: 18.0,
++            shift: false,
++            alt: false,
++            ctrl: false,
++        }
++    }
++
++    fn text(mouse: &TerminalMouse, modes: TerminalModes) -> Option<String> {
++        encode(mouse, modes).map(|bytes| String::from_utf8(bytes).expect("text"))
++    }
++
++    use TerminalMouseAction::{Move, Press, Release};
++    use TerminalMouseButton::{Left, Middle, Right, WheelDown, WheelUp};
++    use TerminalMouseFormat as Format;
++    use TerminalMouseTracking as Track;
++
++    #[test]
++    fn a_program_hears_the_events_it_asked_for() {
++        let press = mouse(Press, Some(Left));
++        let release = mouse(Release, Some(Left));
++        let wheel = mouse(Press, Some(WheelUp));
++        let drag = mouse(Move, Some(Left));
++        let hover = mouse(Move, None);
++        let heard = |tracking| {
++            [press, release, wheel, drag, hover]
++                .map(|m| encode(&m, modes(tracking, Format::Sgr)).is_some())
++        };
++        assert_eq!(heard(Track::Off), [false; 5]);
++        assert_eq!(heard(Track::X10), [true, false, false, false, false]);
++        assert_eq!(heard(Track::Normal), [true, true, true, false, false]);
++        assert_eq!(heard(Track::Button), [true, true, true, true, false]);
++        assert_eq!(heard(Track::Any), [true; 5]);
++        // The wheel does not come up.
++        let up = mouse(Release, Some(WheelDown));
++        assert_eq!(encode(&up, modes(Track::Any, Format::Sgr)), None);
++    }
++
++    #[test]
++    fn events_are_written_in_the_format_the_program_asked_for() {
++        let any = |format| modes(Track::Any, format);
++        let press = mouse(Press, Some(Right));
++        let release = mouse(Release, Some(Right));
++        let of = |m: &TerminalMouse, format| text(m, any(format)).expect("heard");
++        assert_eq!(of(&press, Format::Sgr), "\x1b[<2;5;10M");
++        assert_eq!(of(&release, Format::Sgr), "\x1b[<2;5;10m");
++        assert_eq!(of(&press, Format::SgrPixels), "\x1b[<2;35;170M");
++        assert_eq!(of(&press, Format::Urxvt), "\x1b[34;5;10M");
++        assert_eq!(of(&release, Format::Urxvt), "\x1b[35;5;10M");
++        // 32 and the button; 32 and the column; 32 and the row.
++        assert_eq!(of(&press, Format::X10), "\x1b[M\"%*");
++        assert_eq!(of(&release, Format::X10), "\x1b[M#%*");
++        // Buttons, the wheel, moves.
++        let code = |m: &TerminalMouse| of(m, Format::Sgr);
++        assert_eq!(code(&mouse(Press, Some(Middle))), "\x1b[<1;5;10M");
++        assert_eq!(code(&mouse(Press, Some(WheelUp))), "\x1b[<64;5;10M");
++        assert_eq!(code(&mouse(Press, Some(WheelDown))), "\x1b[<65;5;10M");
++        assert_eq!(code(&mouse(Move, Some(Left))), "\x1b[<32;5;10M");
++        assert_eq!(code(&mouse(Move, None)), "\x1b[<35;5;10M");
++    }
++
++    #[test]
++    fn the_modifier_keys_are_told_but_in_the_oldest_mode() {
++        let held = TerminalMouse {
++            shift: true,
++            alt: true,
++            ctrl: true,
++            ..mouse(Press, Some(Left))
++        };
++        assert_eq!(
++            text(&held, modes(Track::Normal, Format::Sgr)).as_deref(),
++            Some("\x1b[<28;5;10M")
++        );
++        assert_eq!(
++            text(&held, modes(Track::X10, Format::Sgr)).as_deref(),
++            Some("\x1b[<0;5;10M")
++        );
++    }
++
++    #[test]
++    fn a_position_past_the_format_is_not_told() {
++        let far = TerminalMouse {
++            col: 95,
++            ..mouse(Press, Some(Left))
++        };
++        let last = TerminalMouse { col: 94, ..far };
++        let of = |m, format| text(m, modes(Track::Normal, format));
++        assert_eq!(of(&far, Format::X10), None);
++        assert_eq!(of(&last, Format::X10).as_deref(), Some("\x1b[M \x7f*"));
++        assert_eq!(
++            of(&far, Format::Utf8).as_deref(),
++            Some("\x1b[M \u{80}*"),
++            "in UTF-8 it fits"
++        );
++        assert!(of(&far, Format::Sgr).is_some());
++    }
++
++    #[test]
++    fn the_wheel_counts_whole_rows_and_keeps_the_rest() {
++        assert_eq!(rows_of(0.0, 0.5), (0, 0.5));
++        assert_eq!(rows_of(0.5, 0.75), (1, 0.25));
++        assert_eq!(rows_of(0.0, -2.5), (-2, -0.5));
++        assert_eq!(rows_of(0.5, -1.0), (0, -0.5));
++        assert_eq!(arrows(2, false), "\x1b[B\x1b[B");
++        assert_eq!(arrows(-1, true), "\x1bOA");
++        assert_eq!(arrows(0, false), "");
++    }
++}
+diff --git a/crates/nsh-base/src/term/pointer.rs b/crates/nsh-base/src/term/pointer.rs
+index 9dfe00166b683ec1a9fa722634882dac08d6effc..de2bc9bd629445571586f493e779ac676bfcaf34 100644
+--- a/crates/nsh-base/src/term/pointer.rs
++++ b/crates/nsh-base/src/term/pointer.rs
+@@ -33,8 +33,14 @@ fn line_at(at: ScrolledTo, y: f32, height: f32, lines: usize) -> usize {
+     line.min(lines.saturating_sub(1))
+ }
+ 
+-/// The column at `x` from the rows' start, of `cols` columns `width` wide.
+-fn col_at(x: f32, width: f32, cols: u16) -> u16 {
++/// From the root view to the terminal, where `at` in it is `page` there.
++pub(super) fn shift_of(at: Point<Points>, page: Point<Points>) -> (f32, f32) {
++    (at.x.0 - page.x.0, at.y.0 - page.y.0)
++}
++
++/// The column at `x` from the rows' start, of `cols` columns `width` wide
++/// (or the row, from their top).
++pub(super) fn col_at(x: f32, width: f32, cols: u16) -> u16 {
+     // A negative number is 0, and one too large the most.
+     ((x / width) as u16).min(cols.saturating_sub(1))
+ }
+@@ -276,7 +282,7 @@ impl Term {
+             by,
+             base,
+             dropped: self.emu.borrow().dropped_lines(),
+-            shift: (x - e.page_position.x.0, y - e.page_position.y.0),
++            shift: shift_of(e.position, e.page_position),
+             last: (x, y),
+         }));
+     }
+@@ -431,7 +437,7 @@ impl Term {
+     /// A press for a link: it opens once released on the same one.
+     pub(super) fn press_link(&self, e: &PressEvent) {
+         let (x, y) = (e.position.x.0, e.position.y.0);
+-        let shift = (x - e.page_position.x.0, y - e.page_position.y.0);
++        let shift = shift_of(e.position, e.page_position);
+         *self.pressed_link.borrow_mut() = self.link_at(x, y).map(|link| (link, shift));
+     }
+ 
