@@ -1,0 +1,288 @@
+diff --git a/crates/nsh-platform-linux/src/chrome.rs b/crates/nsh-platform-linux/src/chrome.rs
+index 0ec638b..9a623c5 100644
+--- a/crates/nsh-platform-linux/src/chrome.rs
++++ b/crates/nsh-platform-linux/src/chrome.rs
+@@ -1002,6 +1002,9 @@ pub(crate) fn choose(surface: &Rc<Surface>, id: u32, role: Option<MenuRole>) {
+                     return;
+                 }
+                 if let Some(focus) = window(&surface).and_then(|w| GtkWindowExt::focus(&w)) {
++                    if role == MenuRole::Copy && crate::selectable_view::copy_retained(&surface, &focus) {
++                        return;
++                    }
+                     let _ = focus.activate_action(name, None);
+                 }
+             });
+diff --git a/crates/nsh-platform-linux/src/key_focus.rs b/crates/nsh-platform-linux/src/key_focus.rs
+index fda17c8..75e293d 100644
+--- a/crates/nsh-platform-linux/src/key_focus.rs
++++ b/crates/nsh-platform-linux/src/key_focus.rs
+@@ -100,9 +100,11 @@ pub(crate) fn is_stop(view: &NshView) -> bool {
+         let state = view.state();
+         if state.kind == ViewKind::Input
+             || state.style.hidden
+-            || !state
+-                .props
+-                .focus_stop(state.events.contains(EventKind::Press))
++            || !state.props.focus_stop(
++                state.events.contains(EventKind::Press)
++                    || (state.props.selectable_view
++                        && crate::selectable_view::area_of(view).as_ref() == Some(view)),
++            )
+         {
+             return false;
+         }
+@@ -244,6 +246,7 @@ pub(crate) fn watch(surface: &Rc<Surface>, window: &gtk::Window) {
+     let current = RefCell::new(None::<NshView>);
+     window.connect_focus_widget_notify(move |window| {
+         if let Some(surface) = weak.upgrade() {
++            crate::selectable_view::focus_moved(&surface, window);
+             // The screen reader follows the keyboard focus again.
+             crate::access::clear_reader_focus(&surface);
+             moved(&surface, window, &current);
+@@ -467,6 +470,14 @@ pub(crate) fn press(
+         if menu_shortcut() {
+             return true;
+         }
++        use gdk::ModifierType as M;
++        if matches!(keyval, gdk::Key::c | gdk::Key::C | gdk::Key::Insert)
++            && modifiers.contains(M::CONTROL_MASK)
++            && !modifiers.intersects(M::SHIFT_MASK | M::ALT_MASK | M::SUPER_MASK | M::META_MASK)
++            && focus.as_ref().is_some_and(|focus| crate::selectable_view::copy_retained(surface, focus))
++        {
++            return true;
++        }
+         if is_tab(keyval) {
+             arm_tab();
+         }
+diff --git a/crates/nsh-platform-linux/src/selectable_view.rs b/crates/nsh-platform-linux/src/selectable_view.rs
+index 8d446de..b05e5c3 100644
+--- a/crates/nsh-platform-linux/src/selectable_view.rs
++++ b/crates/nsh-platform-linux/src/selectable_view.rs
+@@ -21,12 +21,10 @@
+ //!   elsewhere (a touch, another area, a hosted widget, anything outside)
+ //!   clears it: one selection per surface. Dragging past the edge of a
+ //!   scroll view around the area scrolls it ([`autoscroll`]).
+-//! - While it has a selection the area view takes keyboard focus: Ctrl+A
+-//!   selects all of the area, Ctrl+C / Ctrl+Insert copy, Escape clears;
+-//!   so do the window menu's Copy and Select All roles (the `clipboard` /
+-//!   `selection` action groups on the area). Losing the focus clears it,
+-//!   which also ends a single text's selection when an area takes the
+-//!   focus, and the other way around.
++//! - Pointer selection keeps an already focused input in the same window.
++//!   The window routes Copy to that selection while the input keeps its
++//!   editing keys and input method. Tab can focus the area itself, where
++//!   Ctrl+A selects all, Ctrl+C / Ctrl+Insert copy, and Escape clears.
+ //! - Each text draws its part ([`ViewState::area_selection`]) with the
+ //!   single-text highlight (`text::draw`); texts in an area never run a
+ //!   selection of their own.
+@@ -69,6 +67,8 @@ pub(crate) struct State {
+     drag: RefCell<Option<Drag>>,
+     /// The last press, for counting double and triple clicks.
+     click: Cell<Option<Click>>,
++    /// A pointer selection that left keyboard focus in an NSH input.
++    retained: RefCell<Option<(NodeId, glib::WeakRef<gtk::Widget>)>>,
+ }
+ 
+ /// One selectable view.
+@@ -293,6 +293,7 @@ pub(crate) fn props_changed(surface: &Rc<Surface>, view: &NshView) {
+             }
+         }
+         (true, false) => {
++            forget_retained(surface, id);
+             if state.drag.borrow().as_ref().is_some_and(|d| d.area == id)
+                 && let Some(mut drag) = state.drag.take()
+                 && let Some(timer) = drag.autoscroll.take()
+@@ -376,6 +377,7 @@ pub(crate) fn reset(surface: &Surface) {
+         timer.remove();
+     }
+     state.click.set(None);
++    state.retained.take();
+     let areas = std::mem::take(&mut *state.areas.borrow_mut());
+     for (_, area) in areas {
+         area.uninstall();
+@@ -783,11 +785,50 @@ pub(crate) fn has_selection(surface: &Surface, area: &NshView) -> bool {
+ 
+ /// Copies area `id`'s selection to the clipboard.
+ fn copy(surface: &Rc<Surface>, id: NodeId) {
++    copy_selection(surface, id);
++}
++
++/// Copies the selection if it has text or rich text to put on the clipboard.
++fn copy_selection(surface: &Surface, id: NodeId) -> bool {
+     match selected(surface, id, true) {
+         // Bold, italic and links are kept in a rich text editor.
+         Some((_, text, Some(html))) => crate::system::set_clipboard_html(&text, &html),
+         Some((area, text, None)) => area.clipboard().set_text(&text),
+-        None => {}
++        None => return false,
++    }
++    true
++}
++
++/// Copies a pointer selection while its original editor still has focus.
++pub(crate) fn copy_retained(surface: &Surface, focus: &gtk::Widget) -> bool {
++    let id = surface.selection.retained.borrow().as_ref().and_then(|(id, editor)| {
++        (editor.upgrade().as_ref() == Some(focus)).then_some(*id)
++    });
++    id.is_some_and(|id| copy_selection(surface, id))
++}
++
++/// A real focus move ends a retained selection, except when the user tabs
++/// into its own area. A popover may temporarily leave the window unfocused.
++pub(crate) fn focus_moved(surface: &Surface, window: &gtk::Window) {
++    let Some(focus) = gtk::prelude::GtkWindowExt::focus(window) else { return };
++    let id = surface.selection.retained.borrow().as_ref().and_then(|(id, editor)| {
++        (editor.upgrade().as_ref() != Some(&focus)).then_some(*id)
++    });
++    if let Some(id) = id
++        && let Some(area) = view_of(surface, id)
++        && area.root().as_ref() == focus.root().as_ref()
++    {
++        surface.selection.retained.take();
++        if &focus != area.upcast_ref::<gtk::Widget>() {
++            clear(surface, id);
++        }
++    }
++}
++
++fn forget_retained(surface: &Surface, id: NodeId) {
++    let mut retained = surface.selection.retained.borrow_mut();
++    if retained.as_ref().is_some_and(|(area, _)| *area == id) {
++        retained.take();
+     }
+ }
+ 
+@@ -804,6 +845,7 @@ fn select_all(surface: &Rc<Surface>, id: NodeId) {
+         .get_mut(&id)
+         .is_some_and(|a| a.model.select_all(&texts));
+     if changed {
++        forget_retained(surface, id);
+         apply(surface, id, &area, &texts);
+     }
+ }
+@@ -866,8 +908,7 @@ fn clear(surface: &Surface, id: NodeId) {
+ 
+ // --- Drawing ------------------------------------------------------------------------
+ 
+-/// Shows area `id`'s selection: each text's range, the keyboard focus
+-/// while there is one.
++/// Shows area `id`'s selection and keeps its copy target current.
+ fn apply(surface: &Surface, id: NodeId, area: &NshView, texts: &Texts) {
+     let (ranges, empty, old, kept) = {
+         let mut areas = surface.selection.areas.borrow_mut();
+@@ -908,9 +949,21 @@ fn apply(surface: &Surface, id: NodeId, area: &NshView, texts: &Texts) {
+     }
+     // No borrows held: focus changes run the focus controllers, which may
+     // clear other selections.
++    let retained = surface.selection.retained.borrow().as_ref().is_some_and(|(area, _)| *area == id);
+     if empty {
+-        area.set_focusable(false);
+-    } else if !area.has_focus() {
++        forget_retained(surface, id);
++        if !crate::key_focus::is_stop(area) {
++            area.set_focusable(false);
++        }
++    } else if retained || area.has_focus() {
++        // The area already has a keyboard owner.
++    } else if surface.selection.drag.borrow().as_ref().is_some_and(|drag| drag.area == id)
++        && let Some(focus) = area.root().and_then(|root| root.focus())
++        && let Some(input) = focus.ancestor(NshView::static_type()).and_downcast::<NshView>()
++        && crate::text_input::editor(&input).as_ref() == Some(&focus)
++    {
++        surface.selection.retained.replace(Some((id, focus.downgrade())));
++    } else {
+         area.set_focusable(true);
+         area.grab_focus();
+     }
+@@ -1023,6 +1076,91 @@ mod tests {
+     use super::*;
+     use crate::gtk_test::{run, show, surface, wait_until};
+ 
++    #[cfg(feature = "dev")]
++    #[component]
++    fn TranscriptAndDraft() -> impl IntoElement {
++        view()
++            .w(px(200.0))
++            .child(nsh_core::element::input().multiline(true).h(px(40.0)))
++            .child(text_view().selectable(true).markdown("Transcript text"))
++    }
++
++    #[cfg(feature = "dev")]
++    #[test]
++    fn selecting_transcript_keeps_typing_copy_and_keyboard_access() {
++        use crate::{
++            input::{Simulated, simulate},
++            xtest::{CONTROL_L, Xtest, char_keysym},
++        };
++
++        run(|| {
++            if gdk::Display::default().unwrap().type_().name() != "GdkX11Display" {
++                return;
++            }
++            let surface = surface();
++            surface.start(nsh_engine::EngineConfig::new(nsh_engine::Root::of::<TranscriptAndDraft>()));
++            let window = show(&surface);
++            let find = |matches: fn(&NshView) -> bool| {
++                surface.mounter.borrow().views.values()
++                    .find(|v| v.is_mapped() && v.width() > 0 && matches(v)).cloned()
++            };
++            let field = || find(|v| v.kind() == nsh_core::ViewKind::Input);
++            let line = || find(|v| v.state().text.as_ref()
++                .is_some_and(|t| t.text.text.as_ref() == "Transcript text"));
++            assert!(wait_until(|| field().is_some() && line().is_some()));
++            let (field, line) = (field().unwrap(), line().unwrap());
++            let area = area_of(&line).expect("a selectable transcript");
++            let editor = crate::text_input::editor(&field).and_downcast::<gtk::TextView>().unwrap();
++            let value = || {
++                let buffer = editor.buffer();
++                buffer.text(&buffer.start_iter(), &buffer.end_iter(), false)
++            };
++            Xtest::with(|x| {
++                assert!(x.focus(&window));
++                crate::text_input::focus(&field);
++                assert!(wait_until(|| window.is_active() && editor.has_focus()));
++                assert!(x.stroke(&[], char_keysym('d')));
++                assert!(wait_until(|| value() == "d"));
++
++                let content = line.state().text.as_ref().unwrap().content;
++                let at = |dx: f32| {
++                    let point = graphene::Point::new(
++                        content.origin.x.0 + dx, content.origin.y.0 + content.size.height.0 / 2.0,
++                    );
++                    line.compute_point(&surface.root, &point).unwrap()
++                };
++                let (from, to) = (at(1.0), at(75.0));
++                simulate(&surface, Simulated::Down(from.x(), from.y()));
++                simulate(&surface, Simulated::Move(to.x(), to.y()));
++                simulate(&surface, Simulated::Up(to.x(), to.y()));
++                let (_, chosen) = selected_text(&surface, area.id()).expect("the drag selected text");
++                assert!(editor.has_focus(), "selecting {chosen:?} moved the editor's focus");
++
++                let clipboard = editor.clipboard();
++                let copied = Rc::new(RefCell::new(None));
++                let read = copied.clone();
++                clipboard.set_text("before Ctrl+C");
++                let before = clipboard.content();
++                assert!(x.stroke(&[CONTROL_L], char_keysym('c')));
++                assert!(wait_until(|| clipboard.content() != before));
++                clipboard.read_text_async(None::<&gio::Cancellable>, move |text| {
++                    read.replace(text.unwrap());
++                });
++                assert!(wait_until(|| copied.borrow().is_some()));
++                assert_eq!(copied.borrow().as_deref(), Some(chosen.as_str()));
++                assert!(x.stroke(&[], char_keysym('y')));
++                assert!(wait_until(|| value() == "dy"));
++
++                assert!(x.stroke(&[], char_keysym('\t')));
++                assert!(wait_until(|| area.has_focus()), "Tab must reach the transcript");
++                assert!(x.stroke(&[CONTROL_L], char_keysym('a')));
++                assert!(wait_until(|| selected_text(&surface, area.id())
++                    .is_some_and(|(_, text)| text == "Transcript text")));
++            }).expect("Xvfb must provide XTest");
++            window.destroy();
++        });
++    }
++
+     /// Ordered items with nested bullets: every marker is generated chrome.
+     const DOC: &str = "\
+ 1. **one**

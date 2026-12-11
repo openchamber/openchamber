@@ -191,13 +191,12 @@ describe("Composer with input methods", () => {
     expect(app.value(INPUT)).toBe("x");
   });
 
-  test("macOS: selecting transcript text keeps the composer typing", async () => {
+  test("selecting transcript text keeps the composer typing", async () => {
     const app = await openNative();
-    // GTK moves focus to the selected area so its copy and selection keys reach it.
-    if (!app || !onMac(app)) return;
+    if (!app) return;
     await app.type(INPUT, "draft");
     await app.drag("id:line-1", { x: 160, y: 0 });
     await app.keyboard.press("y");
-    expect(app.value(INPUT)).toBe("drafty");
+    await app.waitUntil(() => app.value(INPUT) === "drafty");
   });
 });
