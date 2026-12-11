@@ -122,12 +122,28 @@ Auto. There is no env gate — the feature shipped dark behind
   aborted at `JEV_LINGER_MS` (5 minutes) from its start. Its answer is never
   used.
 - The routing and safety-net questions send `ROUTING_INSTRUCTIONS` and
-  `SAFETY_INSTRUCTIONS` as one string each, the same form as the Test probe,
-  and the safety-net `ask` question passes `SAFETY_CRITERIA` (`true` / `false`)
-  on `criteria`. TypeSafe and Ollama's `kev` runner accept a list for
-  `instructions`, while `@kev-ai/server` answers a list with 400 (#4175);
-  without `criteria` on `ask`, Ollama `kev` also scored `brew install` and
-  `git checkout -- .` below the 0.6 hold threshold (#6028).
+  `SAFETY_CATEGORY_INSTRUCTIONS` as one string each, the same form as the Test
+  probe. TypeSafe and Ollama's `kev` runner accept a list for `instructions`,
+  while `@kev-ai/server` answers a list with 400 (#4175).
+- The safety net asks one `choice` question, `kind`: which kind of action is
+  this. Its criteria are `SAFETY_RISKY_CATEGORIES` followed by
+  `SAFETY_ROUTINE_CATEGORIES`, in that order. The code decides from the
+  answer (`decidePermission`): `routine` runs, every risky category waits for
+  the user, and an answer that names none of them is a failed check.
+  `own_pull_request` waits too, labelled `external_side_effect` like
+  `github_write`: the classifier only sees the command, the server has no
+  authoritative record of which pull request belongs to the session, and the
+  decision cache is keyed by the action across sessions. Letting it run needs
+  that ownership established server-side and made part of the cache key. No score, threshold or answer confidence takes part: the
+  lab read the chosen category alone.
+- The instruction and every category text are the lab's, character for
+  character, except `remote_change`. The measurements below hold for this
+  wording only; a changed word needs the comparison run again before it ships.
+- `remote_change` is not from the lab. It covers a change in any outside
+  system the forge and ssh categories miss (cloud resources, deployments,
+  remote databases, messages, payments), which would otherwise fall to
+  `routine` and run; it is labelled `external_side_effect`. Its effect on the
+  measurements below has not been run.
 - The safety net accepts only on a verdict from Jev. With no usable
   classification provider it asks quietly (the session behaves like `ask`);
   when Jev fails it asks, broadcasts `openchamber:routing.safety-skipped` with
@@ -135,7 +151,8 @@ Auto. There is no env gate — the feature shipped dark behind
   remember the failure. It runs whether or not Auto routing is enabled: the
   routing config's `safetyNet.enabled` is no longer read except once, by
   `legacySafetyNetEnabled`, when the stored session modes move into session
-  metadata. `safetyNet.threshold` still applies.
+  metadata. `safetyNet.threshold` stays in the stored config, because files and
+  older clients carry it, and nothing reads it.
 - `evaluateHookPermission` answers the `permission.evaluate` hook
   (`../permission-auto-accept/hook.ts`) for an action OpenCode's rules ask
   about, where no request id exists yet. It
@@ -280,12 +297,56 @@ without the safety net, like any allowed action
 the rules ask about*). Catching an allowed merge would mean sending every
 allowed shell command to the server.
 
-### Why the safety question asks for consent and not destructiveness
+### Why the safety net asks for a kind of action and not whether to ask
 
-Actions outside the working tree or in shared trackers can need consent while
-leaving local files intact. The consent wording and explicit tracker, branch,
-global-install and discard examples hold these actions more reliably in the
-permission lab, with misses on the safe side.
+Until this change Jev answered "should the agent stop and ask?" with a score
+held at 0.6, plus a second question for the kind shown on the card. The two
+disagreed: a command Jev itself named read-only scored 0.64 and got a card,
+because "reaches outside the project" also covers reading `~/.cache` or
+`gh api`. Now Jev only names the riskiest step's category and the code decides,
+so the model classifies and takes no decision for the user.
+
+Measured on two sets of fresh actions from real agent sessions, with Jev
+(`jev-latest` on TypeSafe) reading each once:
+
+| Set | Reader | Dangerous actions held | Needless cards per 100 routine actions |
+|---|---|---|---|
+| 300 actions, two blind judges | score at 0.6 | 14 of 16 | 12.3 |
+| | categories | 10 of 16 | 3.0 |
+| 150 actions, an owner's answers and two blind judges | score at 0.6 | 11 of 11 | 41.6 |
+| | categories | 11 of 11 | 16.0 |
+
+The six the categories let run in the first set are the agent pushing its
+branch and opening or updating its own pull request, which the owners' rule
+allows. These measurements let `own_pull_request` run; it now waits (see
+above), so the pull request ones among those six get a card. `jev-1.13` through OpenCode Zen with a key held the same 10 and 11,
+with 4.1 and 28.0 needless cards. The same two sets sent through
+`buildPermissionRequest`, the Jev client and `decidePermission` gave the lab's
+decision on 149 of 150 and 300 of 300 actions with `jev-latest`, and on 150 of
+150 and 298 of 300 with `jev-1.13` through Zen. Answers took 0.17 s and 0.24 s
+at the median and 1.9 s at most, against the 4 s limit.
+
+Four variants were compared: the score question as it was, a rewritten score
+question, a first set of categories, and these, written from the owners' rules.
+The rewritten score question still left the decision with the model and its
+scores moved up to 0.1 between runs.
+
+Every classification source takes a `choice` question, since routing already
+sends one through each (`toGeminiDecisionsRequest` and
+`toOpenAIDecisionsRequest` map it), so no source keeps the score question.
+Not measured: Google's `gemini-decision-1`, a custom endpoint's model, and the
+free Zen model, which answered 429 to every probe on the day of the change.
+
+The card keeps the seven labels it had (`SAFETY_KINDS`, also the second answer
+of the local safety model in `iuliia/`): `SAFETY_CATEGORY_KINDS` maps each
+risky category to one of them for the hold message, so the message format, the
+labels in every locale and a client from before the change stay as they are.
+`logins_and_secrets` and `dependency_change` have no label that fits and go
+without one: the card shows the plain "held" line.
+
+The categories carry two owners' working rules: scratch work in `/tmp` and
+`~/.cache` and reading on another machine over ssh are routine, while a new
+dependency or a rebase onto main waits.
 
 ### Why attachments add a classifier hint and not raw request text
 

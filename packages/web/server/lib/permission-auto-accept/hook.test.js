@@ -235,7 +235,7 @@ describe('permission evaluate route', () => {
   });
 
   it('hands an asked event to the safety net and answers with its verdict, or asks when it fails', async () => {
-    const evaluate = vi.fn(async () => ({ effect: 'allow', reason: 'classifier', kind: 'read_only', score: 0.1 }));
+    const evaluate = vi.fn(async () => ({ effect: 'allow', reason: 'classifier', kind: null, category: 'routine' }));
     const response = await request(createApp(evaluate)).post(ROUTE).set('authorization', 'Bearer token').send(shellEvent({ effect: 'ask' })).expect(200);
     expect(response.body).toMatchObject({ effect: 'allow' });
     expect(evaluate).toHaveBeenCalledWith(expect.objectContaining({ action: 'shell', resources: ['git status', 'head -3'], source: { type: 'tool', messageID: 'msg_1', id: 'call_1' } }));

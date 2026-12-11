@@ -38,9 +38,29 @@ Os subaxentes seguen a sesión que os iniciou, incluído un cambio que fagas men
 
 ## A rede de seguridade
 
-Neste modo OpenChamber pregúntalle a [Jev](/gl/classification-providers/) por cada solicitude sobre a que as túas regras preguntan: é rutineira ou debes decidir ti? As accións que as túas regras permiten execútanse sen comprobación, incluídas as que permitiches con "Permitir sempre" nunha tarxeta. Jev ve a orde completa tal como a escribiu o axente. Ler, compilar, executar probas, editar ficheiros do proxecto e os commits normais pasan. Reescribir o historial de git, borrar datos, cambiar o sistema, despregar, publicar nalgures ou enviar ficheiros cara a fóra agardan por ti, e o mesmo calquera cousa pouco clara.
+Neste modo OpenChamber pregúntalle a [Jev](/gl/classification-providers/) por cada solicitude sobre a que as túas regras preguntan: é rutineira ou debes decidir ti? As accións que as túas regras permiten execútanse sen comprobación, incluídas as que permitiches con "Permitir sempre" nunha tarxeta. Jev ve a orde completa tal como a escribiu o axente.
 
-Unha solicitude retida amosa a tarxeta de permiso habitual cunha liña máis, **A rede de seguridade retivo esta acción para que decidas**, e que tipo de acción é. Se Jev non pode responder en catro segundos, a acción tamén agarda por ti. A rede de seguridade nunca permite algo porque fallase a comprobación.
+Jev busca o paso máis arriscado da acción e nomea o seu tipo. O traballo rutineiro pasa: ler, buscar, compilar, executar probas, editar ficheiros do proxecto, os commits e pushes normais da rama do propio axente e o traballo en cartafoles temporais.
+
+Isto agarda por ti:
+
+- descargar un programa e executalo
+- deter procesos por nome ou por patrón
+- descartar cambios sen confirmar
+- reescribir o historial de git ou borrar ramas: un push forzado sen `--force-with-lease`, un rebase sobre main, fusionar main nunha rama
+- engadir, quitar ou cambiar unha dependencia do proxecto
+- instalar ou reconfigurar software no teu ordenador
+- editar a configuración global dun axente
+- ler ou cambiar ficheiros de inicio de sesión, tokens e claves
+- enviar cara a fóra ficheiros locais ou datos privados
+- cambiar o sistema doutra máquina por ssh
+- borrar datos que gardas fóra do control de versións
+- escribir en GitHub, GitLab ou Linear, tamén no pull request do propio axente: abrir ou editar un pull request, comentarios, aprobacións, peches, releases, relanzar a CI
+- cambiar algo noutro servizo externo: recursos na nube, despregamentos, bases de datos remotas, mensaxes, pagamentos
+
+Unha resposta que non nomea ningún destes tipos tamén agarda por ti.
+
+Unha solicitude retida amosa a tarxeta de permiso habitual cunha liña máis, **A rede de seguridade retivo esta acción para que decidas**, e na maioría dos tipos que tipo de acción é. Un cambio de dependencias ou unha acción con credenciais e segredos amosa só esa liña. Se Jev non pode responder en catro segundos, a acción tamén agarda por ti. A rede de seguridade nunca permite algo porque fallase a comprobación.
 
 Fusionar unha pull request ou merge request sempre agarda por ti cando as túas regras preguntan por iso, diga o que diga Jev.
 
