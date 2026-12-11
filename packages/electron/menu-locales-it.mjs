@@ -77,6 +77,7 @@ export const contextMenuLabels = {
     learnSpelling: 'Aggiungi al dizionario',
     lookUpSelection: 'Cerca “{selection}”',
     paste: 'Incolla',
+    pasteAndMatchStyle: 'Incolla e adegua lo stile',
     saveImage: 'Salva immagine',
     saveImageAs: 'Salva immagine come…',
     saveLinkAs: 'Salva link come…',

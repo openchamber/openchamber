@@ -1021,9 +1021,10 @@ the row's head states the file and line it anchors to.
 | `text.ts` | How inserted text meets the text already there |
 | `largeTextPaste.ts` | Detect large plain-text pastes, own the double-paste gesture, and build virtual `.txt` files |
 | `largeTextPasteOffer.ts` | Offer id begin/resolve for the choice above the composer, large paste or office documents (supersede + double-apply guards) |
+| `richTextPaste.ts` | Choose between the clipboard's Markdown, HTML and plain text, and convert HTML to Markdown (see Formatted paste) |
 
 `ChatInput.handlePaste` owns paste orchestration: URL-over-selection markdown
-links, clipboard files, and large plain-text pastes. Pasted, dropped and picked files
+links, formatted clipboards pasted as Markdown (Formatted paste), clipboard files, and large plain-text pastes. Pasted, dropped and picked files
 share `attachFilesWithCitation`: every file attaches and is cited in the draft
 as `[name]`; images get a generated unique name first, other files keep their
 own name and are cited only after they attached. Pickers allow all file types;
@@ -1912,6 +1913,7 @@ picker it is, and the labels left are readable. Folded labels stay in the DOM
 as `sr-only`, so their full width is still measurable and the row knows when
 one fits again. Measuring waits while a trigger's width eases
 (`data-width-morphing`), so the easing frames never fold a second label.
+
 - `input/createComposerKeyHandler.ts` maps Ctrl+N/P to the active command, skill, snippet, or
   mention picker after its IME guard.
 
@@ -2187,6 +2189,124 @@ textarea count as one owner. For the composer, the capture moves CodeMirror's
 caret to the pointer; the browser and `ChatInput.handlePaste` still handle the
 text. Keyboard paste keeps the existing composer fallback and overlay rules.
 Other platforms do not use this routing.
+
+## Formatted paste
+
+When the clipboard holds a formatted version of the text, `ChatInput.handlePaste`
+pastes it as Markdown. `richTextPaste.ts` owns the choice and the conversion;
+`input/useComposerPaste.ts` owns the side effects around it. The converter returns
+`null` for every paste that stays as before, so `text/plain` goes in through the
+editor's own paste handler.
+
+What is kept: bold, italics, links, headings, bulleted and numbered lists
+(nested, Google Docs' flat lists, Word and Outlook list paragraphs), inline code,
+code blocks as fences, line breaks and paragraphs. A table that is not a
+spreadsheet becomes one tab-separated line per row of one-line cells, or the
+cells' blocks in order when a cell holds block content (layout tables in emails).
+Markdown tables, strikethrough, underline, blockquotes, colours, images and
+redirect wrappers around links are not converted.
+
+Which flavour wins, in this order: `vscode-editor-data` or an OpenChamber copy
+marker (the `data-openchamber-copy` attribute on a wrapper element in the parsed
+HTML) keep `text/plain`; a non-empty `text/markdown` is used as it is, also when the
+HTML next to it is too big to inspect or fails to parse; then `text/html` is converted; then
+`text/plain`. The paste stays as before when:
+
+- all visible text sits in code: `pre`, `code`, or an element whose inline style has
+  both `white-space: pre` or `pre-wrap` and the generic `monospace` family (VS Code
+  and terminals have both; Google Docs writes `pre-wrap` on every prose span and
+  has no monospace, so its text converts);
+- the HTML is a spreadsheet copy (a source marker and a body with no text outside
+  tables);
+- the result has no formatting beyond paragraphs and line breaks;
+- the HTML is longer than 10,000,000 characters, or longer than 2,000,000 once
+  `data:` URLs inside attribute values are left out, or has more than 50,000
+  elements, or the finished Markdown is longer than 2,000,000 characters (the size
+  checks come before any scan of the HTML and build no stripped copy; a separate,
+  larger work budget stops repeated re-indentation of deep lists);
+- the converter throws;
+- the words of the Markdown's own visible text differ from the words of `text/plain`,
+  letter case aside: a two-pointer walk lets the marker of a plain-text line be skipped,
+  and nothing else, and only where the converter emitted a list item (or a Word list
+  paragraph or list-numbered heading), or just after the trailing empty items it
+  trimmed from a list; a marker in a prose line is a word. A marker is a number, a roman numeral or a single letter followed
+  by `.` or `)` and whitespace, a bullet glyph (`•`, `·`, `▪`, `◦`, `§`, `*`, `-`, `–`)
+  followed by whitespace, or `o` followed by a tab or two spaces; a bare word such as
+  `I` is a word. A marker equal to the next visible word counts as the marker when the
+  same word follows it on the same plain line. The browser's plain text is the reference for word
+  boundaries, and Safari copies of Word lose the separator between two spans. A plain
+  text over 2,000,000 characters is not compared and wins;
+- the Markdown or the plain text starts with `!`: either would decide shell mode, and
+  the plain text keeps the command exact.
+
+Invariants:
+
+- One string drives every path of `handlePaste`: session link detection, the
+  large-paste check, the offer, attach-as-file (`pasted-context-N.txt` holds the
+  Markdown), inline, inline-double-paste and the image-plus-text attach. Only the
+  URL-over-selection link wrap reads `text/plain`.
+- The text that becomes `pasted-context-N.txt` goes through `withoutShareLinkKeys`
+  before the file is made, on every attach path. The draft keeps the key until the
+  share-link chip intake has read it.
+- A rich paste in the ordinary path runs `markFileMentionPasteSuppression()`,
+  `pastedSessionIds.expect()` and the reference-link read first, as a native paste
+  does, then `preventDefault()` and one `insertText(markdown, { paste: true })`.
+  That is one dispatch with the `input.paste` user event: one undo step, and
+  `fromPaste` is set for the double-paste gesture and pasted session ids. The
+  large-paste paths keep `insertTextAtSelection`.
+- A session link or share link becomes the bare URL, so the chip conversion that
+  runs on pasted text works unchanged, and counts as formatting so that a labelled
+  reference is not lost. A `text/markdown` payload gets the same treatment, unless
+  it holds a backtick or `~~~` anywhere: then its links stay as they are.
+- Shell mode (`!`) pastes `text/plain`.
+- Only `http` and `https` links that parse as URLs with a host, and valid `mailto`
+  links, keep their address; the text of any other link stays without it.
+- Marks (bold, italics) are opened and closed where the text changes them, so an
+  unchanged outer mark stays open across an inner one; spaces stay outside the
+  markers, and a blank line, also one with only whitespace between its breaks, closes
+  every mark and the next paragraph opens it again.
+  Inline code keeps its text, spaces included, inside its delimiters and is never
+  trimmed with the prose.
+- Ordered numbers come from the source: a Word label's own number, `ol[start]`, or 1,
+  counted per level (a flat Docs child never takes its parent's number). Letters and
+  roman numerals are not kept. Independent ordered lists (a different `mso-list` id or
+  `lfo` at level 1, a source restart, a second `ol` whose `start` is not the number after
+  the last item emitted, trailing empty items trimmed) alternate the delimiter between
+  `.` and `)`, which is what makes a Markdown parser start a new list; a blank line
+  alone does not.
+- Word and Outlook list paragraphs become Markdown lists with children indented to the
+  parent marker's content column; a deeper item with another id stays nested. List
+  depth is clamped at 8, and the items below the clamp are kept as paragraphs.
+  Paragraphs between two items stay paragraphs and the numbering goes on.
+
+### Why the Markdown goes in through `preventDefault` and not a rewritten clipboard
+
+The browser gives a page no way to change what its native paste inserts, and
+CodeMirror's paste handler reads `text/plain`. The handler therefore inserts the
+Markdown itself, through the same editor handle as every other insertion, with an
+option that marks the dispatch as a paste. Rewriting `text/plain` on the event
+was weighed and rejected: the clipboard data of a paste event is read-only.
+
+### Why OpenChamber's own copies paste as they were copied
+
+Every path that puts rendered message HTML on the clipboard wraps it in
+`<span data-openchamber-copy>` (inline-only content) or `<div data-openchamber-copy>`
+(`markdown/copyMarker.ts`), after `normalizeMarkdownCopyContent`, which strips all
+`data-openchamber-*` attributes from the content it normalises. The desktop copy
+goes through the async clipboard, where Chromium cannot write `text/markdown`, so
+converting the rendered HTML back would lose tables, blockquotes and math that the
+Markdown source in `text/plain` still has. The marker makes the paste insert that
+`text/plain`. Other apps that receive the copy see one extra wrapper element.
+
+### Why Paste and Match Style is the plain-text paste
+
+A page only learns about the clipboard flavours the browser hands it, and the
+engines already bind a plain paste that gives the page `text/plain` alone:
+Ctrl+Shift+V on Windows and Linux, Cmd+Option+Shift+V on macOS. The desktop app
+adds a "Paste and Match Style" item to the right-click menu on every OS; it gets
+no accelerator, so the terminal's own Ctrl+Shift+V paste is untouched. The macOS
+Edit menu keeps its plain Paste, with no extra item. A settings toggle was weighed
+and not built.
 
 ## Input recall ownership
 

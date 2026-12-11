@@ -2,6 +2,7 @@ import { copyMarkdownToClipboard, copyTextToClipboard } from '@/lib/clipboard';
 import { useUIStore } from '@/stores/useUIStore';
 import { getMarkdownSelectionText, normalizeMarkdownCopyContent } from './selectionMarkdown';
 import { cloneSelectionContent } from './selectionRange';
+import { markCopiedContent } from './copyMarker';
 
 function selectedCopyPayload(element: HTMLElement): { text: string; html: string | null } | null {
   const selection = element.ownerDocument.getSelection();
@@ -31,6 +32,7 @@ function selectedCopyPayload(element: HTMLElement): { text: string; html: string
   const holder = element.ownerDocument.createElement('div');
   holder.appendChild(cloneSelectionContent(range));
   normalizeMarkdownCopyContent(holder);
+  markCopiedContent(holder);
   return { text, html: holder.innerHTML };
 }
 
