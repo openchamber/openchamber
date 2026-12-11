@@ -99,6 +99,7 @@ test("IndexedDB keeps packages/ui's databases as the spec says, and a committed 
   // device-storage.ts: requests made after awaiting an earlier one join the same transaction.
   expect(one.awaitInside).toBe("complete v-c+2");
   expect(one.inactive).toBe("TransactionInactiveError");
+  expect(one.finishedStore).toBe("InvalidStateError");
   expect(one.readOnly).toBe("ReadOnlyError");
   expect(one.blob).toBe("true s.png image/png shot");
   expect(one.autoIncrement).toBe("1 2 2 two");

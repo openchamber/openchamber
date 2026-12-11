@@ -222,10 +222,25 @@ async function first() {
   });
 
   await step("inactive", async () => {
+    // A request on a transaction that is no longer active: TransactionInactiveError (IDB 3,
+    // IDBObjectStore.get step 5). The store is taken while the transaction is active, since
+    // objectStore() on a finished transaction throws InvalidStateError (IDBTransaction.objectStore step 1).
     const tx = db.transaction("kv", "readonly");
-    await wait(5);
+    const store = tx.objectStore("kv");
+    await finished(tx);
     try {
-      tx.objectStore("kv").get("a");
+      store.get("a");
+      return "accepted";
+    } catch (error) {
+      return (error as DOMException).name;
+    }
+  });
+
+  await step("finishedStore", async () => {
+    const tx = db.transaction("kv", "readonly");
+    await finished(tx);
+    try {
+      tx.objectStore("kv");
       return "accepted";
     } catch (error) {
       return (error as DOMException).name;

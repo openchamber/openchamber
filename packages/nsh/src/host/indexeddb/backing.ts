@@ -31,6 +31,17 @@ type Position = { file: string; end: number; durable?: boolean };
 /** IdbFiles could not undo a failed append: the file may hold it (idb_files.rs). */
 const UNCERTAIN = "ERR_IDB_UNCERTAIN";
 
+/**
+ * The code of a native rejection (`ERR_IDB_STALE`, ...). A native module's error carries it
+ * as `code`; a stand-in's error crosses the test bridge with its message only, which names
+ * the code, so the code is read from there when `code` is missing.
+ */
+export function nativeCode(cause: unknown): string | null {
+  if (!(cause instanceof Error)) return null;
+  if ("code" in cause && cause.code !== undefined && cause.code !== null) return String(cause.code);
+  return /\bERR_[A-Z_]+\b/.exec(cause.message)?.[0] ?? null;
+}
+
 const warnUnsynced = (name: string, position: Position) => {
   if (position.durable === false) console.error(`IndexedDB wrote "${name}" but could not sync its directory: the write may not survive a power loss`);
 };
@@ -453,7 +464,7 @@ export class Backing {
       try {
         position = await files.append(this.name, this.file, this.end, await encodeFrame(ops));
       } catch (error) {
-        if ((error as { code?: unknown } | null)?.code === UNCERTAIN) {
+        if (nativeCode(error) === UNCERTAIN) {
           this.#poisoned = `the database "${this.name}" may hold a write that failed; reopen it`;
           forget(this);
         }

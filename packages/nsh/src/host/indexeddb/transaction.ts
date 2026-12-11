@@ -11,7 +11,7 @@
 // `complete` fires. An error event nobody cancels, a throwing handler, `abort()` or a
 // failed write roll every change back and fire `abort`.
 
-import type { Backing, Op, Scheduled, StoreData, Undo } from "./backing";
+import { type Backing, nativeCode, type Op, type Scheduled, type StoreData, type Undo } from "./backing";
 import { defineHandlers, dispatch, type Handler, IdbEvent, IdbTarget } from "./events";
 
 export const domError = (name: string, message: string) => new DOMException(message, name);
@@ -221,7 +221,7 @@ export class Transaction extends IdbTarget implements Scheduled {
       try {
         await this.#owner.backing.append(this.#redo);
       } catch (error) {
-        const code = (error as { code?: unknown } | null)?.code;
+        const code = nativeCode(error);
         const message = error instanceof Error ? error.message : String(error);
         const reason = code === "ERR_IDB_STALE" ? "another window changed the database; try again" : code === "ERR_IDB_UNCERTAIN" ? `its outcome is unknown, the database must be reopened (${message})` : message;
         this.abortWith(domError("UnknownError", `The transaction could not be saved: ${reason}`));

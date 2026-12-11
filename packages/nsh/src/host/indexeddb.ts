@@ -24,7 +24,7 @@
 // durability options (every commit is synced), and the version change of a database
 // open in another VM (only this VM's connections get `versionchange` and `blocked`).
 
-import { files } from "./indexeddb/backing";
+import { files, nativeCode } from "./indexeddb/backing";
 import { Database, Factory, OpenRequest } from "./indexeddb/database";
 import { VersionChangeEvent } from "./indexeddb/events";
 import { KeyRange } from "./indexeddb/keys";
@@ -39,7 +39,7 @@ async function nativeStoreReady(): Promise<boolean> {
     await files.names();
     return true;
   } catch (error) {
-    if ((error as { code?: unknown } | null)?.code !== UNAVAILABLE) console.error("IndexedDB is off: its native store failed", error);
+    if (nativeCode(error) !== UNAVAILABLE) console.error("IndexedDB is off: its native store failed", error);
     return false;
   }
 }
