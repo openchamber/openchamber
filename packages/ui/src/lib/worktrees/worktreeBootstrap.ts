@@ -1,4 +1,5 @@
 import * as gitHttp from '@/lib/gitApiHttp';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { normalizePath as normalizePathImpl } from '@/lib/pathNormalization';
 import type { GitWorktreeBootstrapStatus } from '@/lib/api/types';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
@@ -17,12 +18,16 @@ const normalizePath = (value: string | null | undefined): string => normalizePat
 const state = new Map<string, WorktreeBootstrapState>();
 type WorktreeBootstrapTarget = 'git-ready' | 'setup-ready';
 
-const waiters = new Map<string, Promise<void>>();
+const waiters = new Map<string, { promise: Promise<void>; isCurrentVisit: () => boolean }>();
 const lifecycleVersions = new Map<string, number>();
 let nextLifecycleVersion = 0;
-const watchers = new Map<string, { cancelled: boolean; lifecycleVersion: number }>();
+type WorktreeBootstrapWatcher = { cancelled: boolean; lifecycleVersion: number; runtimeKey: string };
+const watchers = new Map<string, WorktreeBootstrapWatcher>();
 
-const getKey = (directory: string): string => normalizePath(directory);
+const getKey = (directory: string): string => {
+  const path = normalizePath(directory);
+  return path && `${getRuntimeKey()}\n${path}`;
+};
 const getWaiterKey = (key: string, target: WorktreeBootstrapTarget): string => `${key}\n${target}`;
 
 const bootstrapListeners = new Set<() => void>();
@@ -86,7 +91,7 @@ const storePolledState = (
     && next.status === 'pending'
     && phaseRank(next.phase) < phaseRank(current.phase);
 
-  if (wouldRegressReadyState || wouldRegressPendingPhase) {
+  if (current?.status === 'failed' || wouldRegressReadyState || wouldRegressPendingPhase) {
     return current;
   }
 
@@ -210,12 +215,20 @@ const pollWorktreeBootstrapUntilSettled = async (
   key: string,
   lifecycleVersion: number,
   target: WorktreeBootstrapTarget,
+  isCurrentVisit: () => boolean,
 ): Promise<void> => {
   const startedAt = Date.now();
+  const reachedWhileAsleep = (): boolean => {
+    if (!isCurrentVisit() || !isCurrentLifecycle(key, lifecycleVersion)) throw new Error('Worktree bootstrap wait was cancelled');
+    const known = state.get(key);
+    if (known && hasReachedTarget(known, target)) return true;
+    if (known?.status === 'failed') throw new Error(known.error || 'Worktree bootstrap failed');
+    return false;
+  };
 
   while (isWithinCheckoutDeadline(key, startedAt, CHECKOUT_TIMEOUT_MS)) {
     const result = await getGitWorktreeBootstrapStatus(directory);
-    const current = storePolledState(key, result, lifecycleVersion);
+    const current = isCurrentVisit() ? storePolledState(key, result, lifecycleVersion) : null;
     if (!current) {
       throw new Error('Worktree bootstrap wait was cancelled');
     }
@@ -229,6 +242,7 @@ const pollWorktreeBootstrapUntilSettled = async (
     }
 
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+    if (reachedWhileAsleep()) return;
   }
 
   const failed = markBootstrapFailed(directory, t('worktree.bootstrap.toast.timeoutDescription'));
@@ -238,46 +252,63 @@ const pollWorktreeBootstrapUntilSettled = async (
 const pollWorktreeBootstrapInBackground = async (
   directory: string,
   key: string,
-  watcher: { cancelled: boolean; lifecycleVersion: number },
+  watcher: WorktreeBootstrapWatcher,
   checkoutTimeoutMs: number,
   pollIntervalMs: number,
   onFailed?: WorktreeBootstrapFailureHandler,
   onReady?: WorktreeBootstrapReadyHandler,
 ): Promise<void> => {
-  const startedAt = Date.now();
+  let startedAt = Date.now();
+  let visit = captureRuntimeInstance();
+  const onItsServer = () => getRuntimeKey() === watcher.runtimeKey;
+  const withinDeadline = () => {
+    if (!onItsServer() || !visit()) {
+      startedAt = Date.now();
+      visit = captureRuntimeInstance();
+    }
+    return isWithinCheckoutDeadline(key, startedAt, checkoutTimeoutMs);
+  };
+  const fail = (error: string) => {
+    const failed = markBootstrapFailed(directory, error, onFailed);
+    toast.error(t('worktree.bootstrap.toast.failed'), { description: failed.error || t('worktree.bootstrap.toast.failedDescription') });
+  };
 
-  while (!watcher.cancelled && isWithinCheckoutDeadline(key, startedAt, checkoutTimeoutMs)) {
-    const result = await getGitWorktreeBootstrapStatus(directory);
+  while (!watcher.cancelled && withinDeadline()) {
+    const answer = onItsServer() ? await getGitWorktreeBootstrapStatus(directory).then(
+      (status) => ({ status }),
+      (error) => ({ failure: error instanceof Error ? error.message : String(error) }),
+    ) : null;
     if (watcher.cancelled) {
       return;
     }
-    const current = storePolledState(key, result, watcher.lifecycleVersion);
-    if (!current) {
-      return;
-    }
+    if (answer && onItsServer()) {
+      if ('failure' in answer) {
+        fail(answer.failure);
+        return;
+      }
+      const current = storePolledState(key, answer.status, watcher.lifecycleVersion);
+      if (!current) {
+        return;
+      }
 
-    if (current.status === 'ready') {
-      onReady?.(current);
-      return;
-    }
+      if (current.status === 'ready') {
+        onReady?.(current);
+        return;
+      }
 
-    if (current.status === 'failed') {
-      onFailed?.(current);
-      toast.error(t('worktree.bootstrap.toast.failed'), {
-        description: bootstrapFailureDescription(current),
-      });
-      return;
+      if (current.status === 'failed') {
+        onFailed?.(current);
+        toast.error(t('worktree.bootstrap.toast.failed'), {
+          description: bootstrapFailureDescription(current),
+        });
+        return;
+      }
     }
 
     await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
   }
 
-  if (!watcher.cancelled) {
-    const failed = markBootstrapFailed(directory, t('worktree.bootstrap.toast.timeoutDescription'), onFailed);
-    toast.error(t('worktree.bootstrap.toast.failed'), {
-      description: failed.error || t('worktree.bootstrap.toast.failedDescription'),
-    });
-  }
+  if (!watcher.cancelled) fail(t('worktree.bootstrap.toast.timeoutDescription'));
 };
 
 export const startWorktreeBootstrapWatcher = (
@@ -306,6 +337,7 @@ export const startWorktreeBootstrapWatcher = (
   const watcher = {
     cancelled: false,
     lifecycleVersion: lifecycleVersions.get(key) ?? 0,
+    runtimeKey: getRuntimeKey(),
   };
   void pollWorktreeBootstrapInBackground(
     directory,
@@ -316,7 +348,7 @@ export const startWorktreeBootstrapWatcher = (
     options?.onFailed,
     options?.onReady,
   ).catch((error) => {
-    if (watcher.cancelled) {
+    if (watcher.cancelled || getRuntimeKey() !== watcher.runtimeKey) {
       return;
     }
     const failed = markBootstrapFailed(
@@ -337,7 +369,7 @@ export const startWorktreeBootstrapWatcher = (
 
 export const adoptFailedWorktreeBootstrap = async (directory: string, isCurrent: () => boolean): Promise<boolean> => {
   const key = getKey(directory);
-  if (!key) {
+  if (!key || !isCurrent()) {
     return false;
   }
   const known = state.get(key);
@@ -388,17 +420,18 @@ const waitForWorktreePhase = async (
 
   const waiterKey = getWaiterKey(key, target);
   const existing = waiters.get(waiterKey);
-  if (existing) {
-    return existing;
+  if (existing?.isCurrentVisit()) {
+    return existing.promise;
   }
 
+  const isCurrentVisit = captureRuntimeInstance();
   const lifecycleVersion = lifecycleVersions.get(key) ?? 0;
-  const pending = pollWorktreeBootstrapUntilSettled(directory, key, lifecycleVersion, target).finally(() => {
-    if (waiters.get(waiterKey) === pending) {
+  const pending = pollWorktreeBootstrapUntilSettled(directory, key, lifecycleVersion, target, isCurrentVisit).finally(() => {
+    if (waiters.get(waiterKey)?.promise === pending) {
       waiters.delete(waiterKey);
     }
   });
-  waiters.set(waiterKey, pending);
+  waiters.set(waiterKey, { promise: pending, isCurrentVisit });
   return pending;
 };
 

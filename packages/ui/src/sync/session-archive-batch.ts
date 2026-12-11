@@ -146,6 +146,7 @@ export async function requestSessionMetadataUpdate(
   patch: Metadata,
   directory?: string | null,
   expected?: Metadata,
+  isCurrentVisit?: () => boolean,
 ): Promise<SessionMetadataUpdateResult> {
   let response: Response;
   try {
@@ -155,6 +156,7 @@ export async function requestSessionMetadataUpdate(
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ patch, expected }),
       directory,
+      isCurrentVisit,
     });
   } catch (error) {
     return { outcome: 'unavailable', reason: error instanceof Error ? error.message : 'metadata request failed' };

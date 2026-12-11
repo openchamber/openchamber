@@ -182,8 +182,8 @@ export function useParallelComposer(input: {
     }
     const target = activeSpaceTarget();
     const place = parallelRunPlaceOf(target);
-    if (place.kind === 'preparing') {
-      toast.info(t('spaces.draft.preparing'));
+    if (place.kind === 'preparing' || place.kind === 'unavailable') {
+      toast.info(t(place.kind === 'preparing' ? 'spaces.draft.preparing' : 'spaces.draft.unavailable'));
       return;
     }
     const stopped = stoppedSpaceOfTarget(target);
@@ -213,7 +213,7 @@ export function useParallelComposer(input: {
     const isLaunchRuntime = captureRuntimeInstance();
     const unsaved = await useInputStore.getState().saveAttachmentsHeldForSend(null, projectPath, new Set(cited.map((file) => file.id)));
     if (unsaved.length > 0 || !isLaunchRuntime() || useInputStore.getState().attachmentDraftKey !== draftKey) {
-      if (unsaved.length > 0) toast.error(t('chat.chatInput.toast.imageCopySaveFailed', { files: unsaved.join(', ') }));
+      if (unsaved.length > 0 && isLaunchRuntime()) toast.error(t('chat.chatInput.toast.imageCopySaveFailed', { files: unsaved.join(', ') }));
       setIsLaunching(false);
       return;
     }
@@ -250,6 +250,7 @@ export function useParallelComposer(input: {
 
     try {
       const result = await useMultiRunStore.getState().createMultiRun(params);
+      if (!isLaunchRuntime()) return;
       if (!result) {
         toast.error(useMultiRunStore.getState().error ?? t('chat.parallel.toast.failed'));
         return;

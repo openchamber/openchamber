@@ -6,7 +6,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { readComposerDraftTarget } from '@/hooks/useComposerAddress';
 import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
-import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
+import { isDraftSpaceWithoutFolder, panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { SpacePreparing } from '@/components/session/spaces/SpacePreparing';
 import { type RuntimeAPIs, type TerminalStreamEvent } from '@/lib/api/types';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
@@ -1147,7 +1147,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ visible, directory, 
         );
     }
 
-    if (!terminalDirectory && draftSpace?.kind === 'preparing') {
+    if (!terminalDirectory && isDraftSpaceWithoutFolder(draftSpace)) {
         return <SpacePreparing />;
     }
 

@@ -442,6 +442,7 @@ export const startGuestSession = async (args: {
     if (cancelled) throw new HostRequestError('DISCONNECTED', 'The connected server changed.');
     args.assertAuthorized();
   };
+  const isCurrent = () => { try { assertCurrent(); return true; } catch { return false; } };
   let leaveDecision: GuestPageLeaveDecision = { allowed: true, run: (fn) => fn() };
   if (navigation === 'open') {
     try {
@@ -471,8 +472,8 @@ export const startGuestSession = async (args: {
       failure = 'bootstrap-failed';
       const wait = await getWorktreeSetupWaitEnabled(project);
       assertCurrent();
-      if (wait) await waitForWorktreeBootstrap(metadata.path);
-      directory = await resolveWorktreeStartDirectory(project, metadata.path);
+      if (wait) await waitForWorktreeBootstrap(metadata.path).catch((error) => { if (isCurrent()) throw error; });
+      directory = await resolveWorktreeStartDirectory(project, metadata.path, isCurrent);
     }
     assertCurrent();
     failure = 'session-create-failed';
@@ -506,7 +507,7 @@ export const startGuestSession = async (args: {
         if (!project) throw new HostRequestError('NO_DIRECTORY', 'Project is not registered.');
         const custom = target && target !== true && target.kind === 'new' ? target : undefined;
         const name = custom?.name ?? `${branch}-${generateBranchSlug()}`;
-        const setupCommands = await resolveWorktreeSetupCommands(project);
+        const setupCommands = await resolveWorktreeSetupCommands(project, 'machine', isCurrent);
         assertCurrent();
         metadata = await createWorktreeWithDefaults(project, {
           preferredName: name, mode: 'new', branchName: name, worktreeName: name,
@@ -517,6 +518,7 @@ export const startGuestSession = async (args: {
         return createTargetSession(plan.title, metadata.path);
       },
       initializeSession: (sessionId) => {
+        assertCurrent();
         useSessionUIStore.getState().initializeNewOpenChamberSession(sessionId, useConfigStore.getState().agents);
       },
       setLinkedIssue: async (sessionId, directory, issue) => {

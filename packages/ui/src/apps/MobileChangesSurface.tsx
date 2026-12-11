@@ -24,6 +24,7 @@ import { branchPathRevisions, isBranchScopeAvailable, isBranchScopeDefinitelyUna
 import { CommitSection } from '@/components/views/git/CommitSection';
 import { ConflictDialog } from '@/components/views/git/ConflictDialog';
 import { DirtyBranchSwitchDialog } from '@/components/views/git/DirtyBranchSwitchDialog';
+import { checkoutAndReport, commitAndSwitchBranch, revertAndSwitchBranch } from '@/components/views/git/switchBranch';
 import { GitPanelSyncActions } from '@/components/views/git/GitPanelSyncActions';
 import { gitRequestErrorMessage } from '@/components/views/git/gitRequestErrorMessage';
 import { ContributorDestinationDialog } from '@/components/views/git/ContributorDestinationDialog';
@@ -51,7 +52,7 @@ import { useRepositoryBinding } from '@/lib/source-control/repository-binding';
 import { hasConfigChangedGrant } from '@/lib/source-control/types';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
-import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
+import { isDraftSpaceWithoutFolder, panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { SpacePreparing } from '@/components/session/spaces/SpacePreparing';
 import { useProjectRepositories } from '@/hooks/useProjectRepositories';
 import { useBranchComparisonBase } from '@/hooks/useBranchComparisonBase';
@@ -100,7 +101,6 @@ import { useGitPublishChooser } from '@/components/views/git/useGitPublishChoose
 import { PublishDialog } from '@/components/views/git/PublishDialog';
 import { useCommitBox, usePerRepository } from '@/components/views/git/useCommitBox';
 import { useMobileWorkingChanges, type MobileChangesRepository } from './useMobileWorkingChanges';
-import { commitAndSwitchBranch } from './mobileDirtySwitch';
 import { useCommitCelebration } from '@/components/views/git/useCommitCelebration';
 import { LIST_ROUTE, useMobileChangesNavigation, type MobileChangesInitialDiff } from '@/hooks/useMobileChangesNavigation';
 import { normalizePath } from '@/lib/pathNormalization';
@@ -156,7 +156,7 @@ export const MobileChangesSurface: React.FC<MobileChangesSurfaceProps> = (props)
     usePullRequestSelectionStore.getState().clearChangesRepository(rootDirectory);
     useGitStore.getState().selectNestedRepo(rootDirectory, target);
   }, [commitRequest, rootDirectory]);
-  if (draftSpace?.kind === 'preparing') return <SpacePreparing />;
+  if (isDraftSpaceWithoutFolder(draftSpace)) return <SpacePreparing />;
   return <MobileChangesPane {...props} rootDirectory={rootDirectory} repository={repository} />;
 };
 
@@ -579,15 +579,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
 
   const performCheckout = React.useCallback(async (branch: string) => {
     if (!currentDirectory) return;
-    const normalized = branch.replace(/^remotes\//, '');
-    try {
-      if (!git.checkoutBranch) throw new Error('Branch checkout is unavailable on this runtime');
-      const result = await git.checkoutBranch(currentDirectory, normalized);
-      toast.success(t('gitView.toast.checkedOut', { name: result.branch || normalized }));
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t('gitView.toast.checkoutFailed', { name: normalized }));
-    }
-    await refreshStatusAndBranches();
+    await checkoutAndReport(currentDirectory, branch.replace(/^remotes\//, ''), { git, toast, t, refresh: () => refreshStatusAndBranches() });
   }, [currentDirectory, git, refreshStatusAndBranches, t]);
 
   const handleCheckoutBranch = React.useCallback((branch: string) => {
@@ -1319,14 +1311,18 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         targetBranch={pendingDirtySwitchBranch ?? ''}
         changedFileCount={status?.files?.length ?? 0}
         onCommitAndSwitch={(message, pushAfter) => commitAndSwitchBranch(message, pushAfter, {
-          targetBranch: pendingDirtySwitchBranch,
+          branch: pendingDirtySwitchBranch,
           directory: currentDirectory,
           sourceBranch: status?.current ?? null,
           git,
-          publishChooser,
+          push: async () => {
+            const executePush = await publishChooser.prepare('push');
+            await executePush();
+            return t('gitView.publish.succeeded');
+          },
           toast,
           t,
-          refreshStatusAndBranches,
+          refresh: refreshStatusAndBranches,
           closeDialog: () => setPendingDirtySwitchBranch(null),
           performCheckout,
         })}
@@ -1336,18 +1332,16 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
           const { message } = await generateCommitMessage(currentDirectory, paths);
           return message.subject?.trim() ?? '';
         }}
-        onRevertAndSwitch={async () => {
-          const branch = pendingDirtySwitchBranch;
-          if (!branch || !currentDirectory) return;
-          await working.revertAll((status?.files ?? []).map((file) => file.path));
-          const fresh = await git.getGitStatus(currentDirectory);
-          if (!fresh.isClean && (fresh.files?.length ?? 0) > 0) {
-            toast.error(t('gitView.dirtySwitch.revertIncomplete'));
-            return;
-          }
-          setPendingDirtySwitchBranch(null);
-          await performCheckout(branch);
-        }}
+        onRevertAndSwitch={() => revertAndSwitchBranch({
+          branch: pendingDirtySwitchBranch,
+          directory: currentDirectory,
+          revertAll: () => working.revertAll((status?.files ?? []).map((file) => file.path)),
+          git,
+          toast,
+          t,
+          closeDialog: () => setPendingDirtySwitchBranch(null),
+          performCheckout,
+        })}
       />
     </div>
   );

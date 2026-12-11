@@ -33,6 +33,7 @@ export async function updateSessionMetadataFromCurrent(
   update: (metadata: Metadata) => Metadata,
   isStale: () => boolean,
   condition: "preferred" | "required" | undefined,
+  isCurrentVisit?: () => boolean,
 ): Promise<Session> {
   if (isStale()) throw new Error("runtime changed")
   const machineDirectory = directory ?? current.directory
@@ -44,10 +45,10 @@ export async function updateSessionMetadataFromCurrent(
   for (let attempt = 1; ; attempt += 1) {
     if (isStale()) throw new Error("runtime changed")
     const patch = buildMetadataMergePatch(metadata, update(metadata))
-    let result = await requestSessionMetadataUpdate(current.id, patch, requestDirectory, condition ? metadata : undefined)
+    let result = await requestSessionMetadataUpdate(current.id, patch, requestDirectory, condition ? metadata : undefined, isCurrentVisit)
     if (isStale()) throw new Error("runtime changed")
     if (result.outcome === "unavailable" && result.status === 404 && condition === "preferred") {
-      result = await requestSessionMetadataUpdate(current.id, patch, requestDirectory)
+      result = await requestSessionMetadataUpdate(current.id, patch, requestDirectory, undefined, isCurrentVisit)
     }
     if (result.outcome === "updated") return withSessionMetadata(current, result.metadata)
     if (result.outcome === "unavailable") throw new Error(`session metadata update failed: ${result.reason}`)

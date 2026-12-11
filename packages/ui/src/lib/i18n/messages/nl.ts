@@ -2565,6 +2565,7 @@ export const dict: LocaleDictionary = {
   'session.newWorktree.error.branchNameRequired': 'Branchnaam is verplicht',
   'session.newWorktree.error.worktreeDirectoryRequired': 'Worktreemap is verplicht',
   'session.newWorktree.error.createWorktreeFailed': 'Kan worktree niet maken',
+  'session.newWorktree.error.cancelledBySwitch': 'Het maken van de nieuwe worktree is gestopt omdat de server is gewisseld. Start een nieuwe sessie om het opnieuw te proberen.',
   'session.newWorktree.error.changeRequestAuthorityMissing': 'Deze pull request is niet meer beschikbaar. Kies hem opnieuw.',
   'session.newWorktree.mr.authorityMissing': 'Deze merge request is niet meer beschikbaar. Kies hem opnieuw.',
   'session.newWorktree.trust.confirmation': 'Deze worktree bevat code uit de fork van iemand anders. Deze commando\'s zouden die code op je computer uitvoeren:\n\n{actions}\n\nMet Overslaan wordt de worktree gemaakt zonder ze uit te voeren. Je kunt ze zelf uitvoeren nadat je de code hebt gelezen.',

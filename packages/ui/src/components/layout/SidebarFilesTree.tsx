@@ -7,7 +7,7 @@ import { useGuestActions } from '@/hooks/useGuestSurfaces';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
-import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
+import { isDraftSpaceWithoutFolder, panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { SpacePreparing } from '@/components/session/spaces/SpacePreparing';
 import { useFilesViewTabsStore } from '@/stores/useFilesViewTabsStore';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
@@ -46,7 +46,7 @@ export const SidebarFilesTree: React.FC<{ visible?: boolean }> = ({ visible = tr
   const panelDirectory = useEffectiveDirectory() ?? '';
   const draftSpace = useDraftRemoteTarget();
   const directory = panelContentDirectory(draftSpace, panelDirectory) ?? '';
-  if (draftSpace?.kind === 'preparing') return <SpacePreparing />;
+  if (isDraftSpaceWithoutFolder(draftSpace)) return <SpacePreparing />;
   return <SidebarFilesTreeContent key={JSON.stringify([runtimeKey, directory])} visible={visible} currentDirectory={directory} panelDirectory={panelDirectory} />;
 };
 

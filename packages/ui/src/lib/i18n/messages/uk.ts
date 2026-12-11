@@ -2532,6 +2532,7 @@ export const dict: Record<I18nKey, string> = {
   "session.newWorktree.error.branchNameRequired": "Необхідно вказати назву гілки",
   "session.newWorktree.error.worktreeDirectoryRequired": "Потрібен каталог worktree",
   "session.newWorktree.error.createWorktreeFailed": "Не вдалося створити worktree",
+  "session.newWorktree.error.cancelledBySwitch": "Створення нового worktree зупинено, бо сервер змінився. Почніть новий сеанс, щоб спробувати ще раз.",
   'session.newWorktree.error.changeRequestAuthorityMissing': 'Цей pull request більше недоступний. Виберіть його ще раз.',
   'session.newWorktree.mr.authorityMissing': 'Цей merge request більше недоступний. Виберіть його ще раз.',
   'session.newWorktree.trust.confirmation': 'У цьому worktree код із чужого форку. Ці команди запустять його на вашому комп\'ютері:\n\n{actions}\n\nЯкщо пропустити, worktree створиться без їх запуску. Їх можна запустити самостійно, коли переглянете код.',

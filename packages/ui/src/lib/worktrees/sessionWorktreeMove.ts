@@ -207,7 +207,7 @@ const moveSessionTreeTransaction = async (
     descendants: Session[];
     sourceDirectory: string;
   },
-  prepareDestination: () => Promise<{
+  prepareDestination: (isCurrent: () => boolean) => Promise<{
     directory: string;
     metadata: WorktreeMetadata | null;
     onMoveFailure?: (error: Error) => Promise<never>;
@@ -218,7 +218,7 @@ const moveSessionTreeTransaction = async (
   } = {},
 ): Promise<string> => {
   const assertIdle = options.assertIdle ?? ((sessions: Session[]) => assertSessionsIdle(sessions, input.sourceDirectory));
-  const isCurrent = options.isCurrent ?? (() => true);
+  const isCurrent = options.isCurrent ?? captureRuntimeInstance();
   const assertCurrent = () => {
     if (!isCurrent()) throw new TreeMoveOwnerChangedError();
   };
@@ -243,7 +243,7 @@ const moveSessionTreeTransaction = async (
     const moved: Array<{ session: Session; directory: string }> = [];
     let moveOutcomeUnknown = false;
     try {
-      destination = await prepareDestination();
+      destination = await prepareDestination(isCurrent);
       for (const [index, session] of sessions.entries()) {
         assertCurrent();
         await assertIdle(sessions.slice(index));
@@ -314,10 +314,10 @@ export const moveSessionTreeToExistingWorktree = async (input: {
     throw new Error('Destination worktree is not ready');
   }
 
-  return moveSessionTreeTransaction(input, async () => {
+  return moveSessionTreeTransaction(input, async (isCurrent) => {
     const project = await resolveFolderProjectRef(input.sourceDirectory);
     return {
-      directory: project ? await resolveWorktreeStartDirectory(project, input.destination.path) : input.destination.path,
+      directory: project ? await resolveWorktreeStartDirectory(project, input.destination.path, isCurrent) : input.destination.path,
       metadata: input.destination,
     };
   });
@@ -441,31 +441,36 @@ const moveSessionTreeToQuickWorktree = async (input: {
   root: Session;
   descendants: Session[];
   sourceDirectory: string;
+  isCurrent: () => boolean;
 }): Promise<string> => {
-  const directory = await moveSessionTreeTransaction(input, async () => {
+  const directory = await moveSessionTreeTransaction(input, async (isCurrent) => {
     const project = resolveProjectRef(input.sourceDirectory);
     if (!project) throw new Error('Unable to find the project for this session');
 
-    const sourceBranch = await checkIsGitRepository(input.sourceDirectory)
+    const sourceBranch = await checkIsGitRepository(input.sourceDirectory) && isCurrent()
       ? await resolveSourceBranch(input.sourceDirectory, project.path)
       : null;
-    const worktree = await createQuickWorktree(project, sourceBranch ? { startRef: sourceBranch } : {});
+    if (!isCurrent()) throw new TreeMoveOwnerChangedError();
+    const worktree = await createQuickWorktree(project, { startRef: sourceBranch || undefined, isCurrentVisit: isCurrent });
+    if (!isCurrent()) throw new TreeMoveOwnerChangedError();
     if (!worktree) throw new Error('Worktree creation cancelled');
     try {
       await waitForWorktreeGitReady(worktree.path);
     } catch (error) {
+      if (!isCurrent()) throw new TreeMoveOwnerChangedError();
       const setupError = error instanceof Error ? error : new Error(String(error));
       return removeFailedWorktree(project, worktree, setupError);
     }
+    if (!isCurrent()) throw new TreeMoveOwnerChangedError();
     const folderProject = await resolveFolderProjectRef(input.sourceDirectory) ?? project;
     return {
-      directory: await resolveWorktreeStartDirectory(folderProject, worktree.path),
+      directory: await resolveWorktreeStartDirectory(folderProject, worktree.path, isCurrent),
       metadata: worktree,
       onMoveFailure: async (error) => removeFailedWorktree(project, worktree, error),
     };
-  });
+  }, { isCurrent: input.isCurrent });
   const taskTitle = input.root.title?.trim();
-  if (taskTitle) {
+  if (taskTitle && input.isCurrent()) {
     await setGitWorktreeTitle(directory, taskTitle, carriedWorkTitleOwner(input.root.metadata), input.root.id).catch((error) => {
       console.warn('[session-worktree-move] Failed to carry the task name into the new worktree', error);
     });
@@ -474,6 +479,7 @@ const moveSessionTreeToQuickWorktree = async (input: {
 };
 
 const executeSessionTreeMove = (intent: SessionTreeMoveIntent): void => {
+  const isCurrent = captureRuntimeInstance();
   const movePromise = intent.kind === 'existing'
     ? moveSessionTreeToExistingWorktree({
         root: intent.root,
@@ -492,11 +498,13 @@ const executeSessionTreeMove = (intent: SessionTreeMoveIntent): void => {
         root: intent.root,
         descendants: intent.descendants,
         sourceDirectory: intent.sourceDirectory,
+        isCurrent,
       });
 
   void movePromise
-    .then(() => toast.success(intent.messages.success))
+    .then(() => { if (isCurrent()) toast.success(intent.messages.success); })
     .catch((error) => {
+      if (error instanceof TreeMoveOwnerChangedError || !isCurrent()) return;
       const failure = error instanceof Error ? error : new Error(String(error));
       toast.error(intent.messages.failure, {
         description: failure instanceof SessionMoveOutcomeUnknownError ? intent.messages.outcomeUnknown : failure.message,

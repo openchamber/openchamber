@@ -2,7 +2,7 @@ import { useSpacesStore } from '@/lib/spaces/spaces-store';
 import { useNodesStore } from '@/lib/locations/nodes-store';
 import { useSpaceArchivesStore } from '@/lib/spaces/space-archives';
 import { resetSpaceModelAccess } from '@/lib/spaces/space-model-offer';
-import { resetSpaceCreationRequests } from '@/lib/spaces/space-creation-requests';
+import { stopSpaceCreationRequestsForRuntimeSwitch } from '@/lib/spaces/space-creation-requests';
 import { useGuestsStore } from '@/lib/guests/store';
 import { resetGuestPageDirtyForRuntimeSwitch } from '@/lib/guests/page-dirty';
 import { useGuestOauthStore } from '@/lib/guests/oauth-store';
@@ -89,7 +89,7 @@ export const resetAppForRuntimeEndpointChange = (detail: RuntimeEndpointChangedD
   useNodesStore.getState().resetForRuntimeSwitch(detail.runtimeKey);
   useSpaceArchivesStore.getState().resetForRuntimeSwitch();
   resetSpaceModelAccess();
-  resetSpaceCreationRequests();
+  stopSpaceCreationRequestsForRuntimeSwitch();
   useMultiRunStore.getState().resetForRuntimeSwitch();
   useSessionMultiSelectStore.getState().disable();
   useCommandsStore.getState().resetForRuntimeSwitch();

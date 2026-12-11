@@ -50,6 +50,8 @@ let releaseBootstrap = () => {};
 let bootstrapGate = Promise.resolve();
 let markBootstrapStarted = () => {};
 let bootstrapStarted = Promise.resolve();
+// Holds the session knowledge sync a lane's prompt waits for.
+let knowledgeGate: (() => Promise<void>) | null = null;
 const readyBootstrap = { status: 'ready', phase: 'setup-ready', error: null, updatedAt: 1 };
 
 environment.respond(async (url, init) => {
@@ -143,7 +145,10 @@ environment.respond(async (url, init) => {
     shared: { status: 'missing', path: '.openchamber/project.json', setupWorktree: [], setupWorktreeWait: null, projectActions: [], draftStarters: [], plansDir: null },
     personal: { setupWorktree: [], setupWorktreeWait: null, setupWorktreeMode: 'append', projectActions: [], projectActionsPrimaryId: null, draftStarters: [], hiddenSharedActionIds: [], sharedTrust: null },
   });
-  if (url.pathname === '/api/session-knowledge/sync') return Response.json({});
+  if (url.pathname === '/api/session-knowledge/sync') {
+    await knowledgeGate?.();
+    return Response.json({});
+  }
   if (url.pathname === '/api/config/snippets') return Response.json({ snippets: [] });
   if (url.pathname === '/api/fs/home') return Response.json({ home: '/home/test', chatsRoot: '/home/test/chats' });
   if (url.pathname === '/api/fs/directory-stats') return Response.json({ results: [{ path: '/repo', isDirectory: true }] });
@@ -204,6 +209,7 @@ beforeEach(async () => {
   localBranches = ['main'];
   rejectNextMembership = isGitRepository = waitForWorktreeSetup = bootstrapReady = false;
   onCreate = () => {};
+  knowledgeGate = null;
   bootstrapGate = new Promise<void>((resolve) => { releaseBootstrap = resolve; });
   bootstrapStarted = new Promise<void>((resolve) => { markBootstrapStarted = resolve; });
   useMultiRunStore.setState({ isLoading: false, error: null });
@@ -329,6 +335,34 @@ describe('useMultiRunStore', () => {
     expect(clearedGoals).toEqual(['ses_multirun']);
     expect(dispatchedSessionIds).toEqual(['ses_multirun_2']);
   });
+  // A lane's prompt belongs to the visit its run started in: when the session
+  // knowledge it waits for answers after a switch, also one away and back, no
+  // prompt goes out, and the lane keeps the goal written for it: taking it back
+  // in a later visit could remove a goal edited there.
+  for (const route of ['to another server', 'away and back'] as const) test(`a goal lane whose session knowledge answers after a switch ${route} sends no prompt and takes back no goal`, async () => {
+    const goal = { tokenBudget: 1000 };
+    const homeKey = getRuntimeKey();
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    let asked = () => {};
+    const asking = new Promise<void>((resolve) => { asked = resolve; });
+    knowledgeGate = async () => { asked(); await answered; };
+    await useMultiRunStore.getState().createMultiRun({ ...goalRun, goal, groups: [goalRun.groups[0]] });
+    await asking;
+    for (let step = 0; step < 10 && goalWrites.length === 0; step += 1) await environment.settle();
+    expect(goalWrites).toHaveLength(1);
+    const goalsBefore = clearedGoals.length;
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'multirun-other' });
+    opencodeClient.reconnectToRuntimeBaseUrl();
+    if (route === 'away and back') {
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://local.test', runtimeKey: homeKey });
+      opencodeClient.reconnectToRuntimeBaseUrl();
+    }
+    answer();
+    await settleDispatch();
+    expect({ prompts: dispatchedSessionIds, cleared: clearedGoals.length - goalsBefore }).toEqual({ prompts: [], cleared: 0 });
+  });
+
   test('a run without a goal writes none', async () => {
     await useMultiRunStore.getState().createMultiRun({ ...goalRun, goal: undefined });
     await settleDispatch();

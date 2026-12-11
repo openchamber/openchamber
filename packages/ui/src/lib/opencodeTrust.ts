@@ -1,8 +1,8 @@
 
 import { z } from 'zod';
 
-import { runtimeFetch } from '@/lib/runtime-fetch';
-import { subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
+import { isAnsweredInCurrentVisit, runtimeFetch } from '@/lib/runtime-fetch';
+import { captureRuntimeInstance, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { runBackgroundNetworkTask } from '@/lib/background-network';
 
 const OPENCODE_TRUST_ROUTE = '/api/opencode/trust';
@@ -22,7 +22,7 @@ const assessmentSchema = z.object({
   items: z.array(itemSchema),
 });
 
-const refusalSchema = z.object({ code: z.literal(OPENCODE_TRUST_REQUIRED), directory: z.string() });
+const refusalSchema = z.object({ code: z.literal(OPENCODE_TRUST_REQUIRED), directory: z.string(), error: z.string().trim().min(1).optional().catch(undefined) });
 
 export type OpenCodeTrustItem = z.infer<typeof itemSchema>;
 type OpenCodeTrustAssessment = z.infer<typeof assessmentSchema>;
@@ -93,15 +93,18 @@ export const forgetOpenCodeTrustDeclines = (): void => {
   declined.clear();
 };
 
-export const openCodeTrustRefusalDirectory = async (response: Response): Promise<string | null> => {
+export const readOpenCodeTrustRefusal = async (response: Response): Promise<z.infer<typeof refusalSchema> | null> => {
   if (response.status !== 403) return null;
   try {
     const parsed = refusalSchema.safeParse(await response.clone().json());
-    return parsed.success ? parsed.data.directory : null;
+    if (isAnsweredInCurrentVisit(response) === false) return null;
+    return parsed.success ? parsed.data : null;
   } catch {
     return null;
   }
 };
+
+export const openCodeTrustRefusalDirectory = async (response: Response): Promise<string | null> => (await readOpenCodeTrustRefusal(response))?.directory ?? null;
 
 const readAssessment = async (response: Response): Promise<OpenCodeTrustAssessment> => (
   assessmentSchema.parse(await response.json())
@@ -234,9 +237,10 @@ export const requestOpenCodeTrust = (directory: string, {
 };
 
 export const isOpenCodeTrustPending = async (directory: string): Promise<boolean> => {
+  const isCurrentVisit = captureRuntimeInstance();
   try {
     const assessment = await fetchAssessment(directory);
-    if (assessment.trusted) clearOpenCodeTrustPause(assessment.directory);
+    if (assessment.trusted && isCurrentVisit()) clearOpenCodeTrustPause(assessment.directory);
     return !assessment.trusted;
   } catch {
     return false;

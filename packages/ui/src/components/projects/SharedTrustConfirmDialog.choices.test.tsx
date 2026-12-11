@@ -104,7 +104,7 @@ afterEach(async () => {
 
 const renderPendingWorktreePrompt = async (): Promise<{ pending: Promise<string[] | null> }> => {
   const SharedTrustConfirmDialog = await loadDialog();
-  const pending = resolveWorktreeSetupCommandsOrCancel(project);
+  const pending = resolveWorktreeSetupCommandsOrCancel(project, 'machine', () => true);
   // The request is raised after the setup snapshot is read.
   await act(async () => { await Promise.resolve(); });
   await act(async () => root.render(<I18nProvider><SharedTrustConfirmDialog /></I18nProvider>));

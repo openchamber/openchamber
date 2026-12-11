@@ -10,6 +10,7 @@ import { useNodesStore } from '@/lib/locations/nodes-store';
 import { useMachineActionUnavailable } from '../works/useMachineActionUnavailable';
 import type { Session } from '@/lib/opencode/model';
 import { isSessionInWork } from '@/lib/sessionWorkMetadata';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { takeSessionActionFailure } from '@/sync/session-action-failures';
 import { describeSessionActionError } from '../sessions/sessionActionError';
 import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
@@ -285,7 +286,9 @@ export const useSidebarBulkActions = (args: Args) => {
   const handleBulkRestore = React.useCallback(async () => {
     if (!hasSelection || !bulkScopeIsArchived) return;
     const ids = Array.from(selectedIds);
+    const isCurrent = captureRuntimeInstance();
     const { restoredIds, failedIds } = await unarchiveSessions(ids);
+    if (!isCurrent()) return;
     if (restoredIds.length > 0) {
       toast.success(restoredIds.length === 1
         ? t('sessions.sidebar.bulkActions.restoredSingle', { count: restoredIds.length })

@@ -6,6 +6,8 @@ type Deferred = {
 
 const requests = new Map<string, Deferred>();
 const settled = new Map<string, string>();
+const refused = new Map<string, Error>();
+const requestListeners = new Set<() => void>();
 
 const createDeferred = (): Deferred => {
   let resolve!: (directory: string) => void;
@@ -33,22 +35,34 @@ export const resolvePendingDraftWorktreeRequest = (id: string, directory: string
   requests.delete(id);
   if (options?.keep) settled.set(id, directory);
   entry.resolve(directory);
+  for (const listener of requestListeners) listener();
 };
 
-export const rejectPendingDraftWorktreeRequest = (id: string, error: Error): void => {
+export const rejectPendingDraftWorktreeRequest = (id: string, error: Error, options?: { refusal?: Error }): void => {
   const entry = requests.get(id);
   if (!entry) {
     return;
   }
   requests.delete(id);
+  if (options?.refusal) refused.set(id, options.refusal);
   entry.reject(error);
+  for (const listener of requestListeners) listener();
 };
 
 export const isPendingDraftWorktreeRequest = (id: string | null | undefined): boolean => Boolean(id && requests.has(id));
 
+export const isRefusedDraftWorktreeRequest = (id: string | null | undefined): boolean => Boolean(id && refused.has(id));
+
+export const subscribePendingDraftWorktreeRequests = (listener: () => void): (() => void) => {
+  requestListeners.add(listener);
+  return () => { requestListeners.delete(listener); };
+};
+
 export const waitForPendingDraftWorktreeRequest = (id: string): Promise<string> => {
   const done = settled.get(id);
   if (done !== undefined) return Promise.resolve(done);
+  const refusal = refused.get(id);
+  if (refusal) return Promise.reject(refusal);
   const entry = requests.get(id);
   if (!entry) {
     return Promise.reject(new Error('Pending worktree request not found'));

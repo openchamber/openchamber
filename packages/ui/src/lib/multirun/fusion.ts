@@ -123,8 +123,9 @@ export async function startRunFusion(input: {
   const { run, judge } = input;
   const runtimeKey = getRuntimeKey();
   const client = opencodeClient.getSdkClient();
+  const isCurrent = () => getRuntimeKey() === runtimeKey && opencodeClient.getSdkClient() === client;
   const assertCurrent = () => {
-    if (getRuntimeKey() !== runtimeKey || opencodeClient.getSdkClient() !== client) throw new Error('Runtime changed');
+    if (!isCurrent()) throw new Error('Runtime changed');
   };
   const sources = await loadFusionSources(run, input.sourceIds, input.sessionById, assertCurrent);
   if (sources.length === 0) throw new NoFusionOutputsError();
@@ -163,7 +164,7 @@ export async function startRunFusion(input: {
       : [];
     assertCurrent();
 
-    const setupCommands = await resolveWorktreeSetupCommands(project);
+    const setupCommands = await resolveWorktreeSetupCommands(project, 'machine', isCurrent);
     assertCurrent();
     const worktreeName = `${run.groupSlug}/fusion-${Date.now().toString(36)}`;
     createdWorktree = await createWorktreeWithDefaults(project, {
@@ -177,10 +178,11 @@ export async function startRunFusion(input: {
     });
     assertCurrent();
     if (await getWorktreeSetupWaitEnabled(project)) {
+      assertCurrent();
       await waitForWorktreeBootstrap(createdWorktree.path);
       assertCurrent();
     }
-    directory = await resolveCreatedWorktreeStartDirectory(project, createdWorktree);
+    directory = await resolveCreatedWorktreeStartDirectory(project, createdWorktree, isCurrent);
     assertCurrent();
 
     context.push({ text: magicPrompts.render('session.fusion.codeInstructions', {
@@ -229,6 +231,7 @@ export async function startRunFusion(input: {
     },
     selection: { model: { providerID: judge.providerID, id: judge.modelID, variant: judge.variant }, agent: judge.agent },
   }, assertCurrent);
+  assertCurrent();
   registerMultiRunSession(fusionSession, directory);
   if (createdWorktree && project) {
     useSessionUIStore.getState().setWorktreeMetadata(fusionSession.id, { ...createdWorktree, kind: 'standard' }, directory);
@@ -236,6 +239,7 @@ export async function startRunFusion(input: {
 
   assertCurrent();
   await syncSessionKnowledge(directory, fusionSession.id, responseStyleInstruction, runtimeKey);
+  assertCurrent();
   await opencodeClient.sendMessage({
     runtimeKey,
     id: fusionSession.id,

@@ -2310,6 +2310,7 @@ export const dict: LocaleDictionary = {
   'session.newWorktree.error.branchNameRequired': 'Le nom de la branche est requis',
   'session.newWorktree.error.worktreeDirectoryRequired': 'Le répertoire du worktree est requis',
   'session.newWorktree.error.createWorktreeFailed': 'Échec de la création du worktree',
+  'session.newWorktree.error.cancelledBySwitch': 'La création du nouveau worktree s’est arrêtée, car le serveur a changé. Démarrez une nouvelle session pour réessayer.',
   'session.newWorktree.error.changeRequestAuthorityMissing': 'Cette pull request n’est plus disponible. Choisissez-la à nouveau.',
   'session.newWorktree.mr.authorityMissing': 'Cette merge request n’est plus disponible. Choisissez-la à nouveau.',
   'session.newWorktree.trust.confirmation': 'Ce worktree contient le code du fork de quelqu’un d’autre. Ces commandes exécuteraient ce code sur votre machine :\n\n{actions}\n\nIgnorer crée le worktree sans les lancer. Vous pourrez les lancer vous-même après avoir lu le code.',

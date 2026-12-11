@@ -2532,6 +2532,7 @@ export const dict: Record<I18nKey, string> = {
   "session.newWorktree.error.branchNameRequired": "É necessário informar o nome da branch",
   "session.newWorktree.error.worktreeDirectoryRequired": "É necessário o diretório do worktree",
   "session.newWorktree.error.createWorktreeFailed": "Não foi possível criar o worktree",
+  "session.newWorktree.error.cancelledBySwitch": "A criação do novo worktree parou porque o servidor mudou. Inicie uma nova sessão para tentar de novo.",
   'session.newWorktree.error.changeRequestAuthorityMissing': 'Este pull request não está mais disponível. Escolha-o de novo.',
   'session.newWorktree.mr.authorityMissing': 'Este merge request não está mais disponível. Escolha-o de novo.',
   'session.newWorktree.trust.confirmation': 'Este worktree contém código do fork de outra pessoa. Estes comandos executariam esse código na sua máquina:\n\n{actions}\n\nPular cria o worktree sem executá-los. Você pode executá-los depois de revisar o código.',

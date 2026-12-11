@@ -3,7 +3,7 @@ import { BrowserPane } from '@/components/browser/BrowserPane';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { usePreviewFramesIsolated } from '@/hooks/usePreviewFramesIsolated';
 import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
-import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
+import { isDraftSpaceWithoutFolder, panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { SpacePreparing } from '@/components/session/spaces/SpacePreparing';
 import { useI18n } from '@/lib/i18n';
 
@@ -24,7 +24,7 @@ export const MobileBrowserSurface: React.FC<{
       </div>
     );
   }
-  if (draftSpace?.kind === 'preparing') return <SpacePreparing />;
+  if (isDraftSpaceWithoutFolder(draftSpace)) return <SpacePreparing />;
   return (
     <BrowserPane
       key={siteDirectory ?? ''}

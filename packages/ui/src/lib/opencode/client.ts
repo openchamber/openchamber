@@ -19,11 +19,11 @@ import type {
 import { z } from "zod"
 import type { FilesAPI } from "../api/types"
 import { getDesktopHomeDirectory } from "../desktop"
-import { isAmbiguousTransportFailure, isDefiniteTransportFailure, markAmbiguousTransportFailure, markDefiniteTransportFailure, markUndeliveredTransportFailure } from "@/lib/relay/transport-error"
+import { isAmbiguousTransportFailure, isDefiniteTransportFailure, isUndeliveredTransportFailure, markAmbiguousTransportFailure, markDefiniteTransportFailure, markUndeliveredTransportFailure } from "@/lib/relay/transport-error"
 import { FilesystemError, parseFilesystemErrorReason } from "@/lib/api/files-errors"
 import type { ContextPartMetadata } from "@/lib/messages/contextParts"
 import { getRuntimeUrlResolver } from "@/lib/runtime-url"
-import { runtimeFetch } from "@/lib/runtime-fetch"
+import { isAnsweredInCurrentVisit, runtimeFetch } from "@/lib/runtime-fetch"
 import { captureRuntimeCleanup } from "@/lib/runtime-cleanup"
 import { clearOpenCodeTrustPause, forgetOpenCodeTrustDeclines, isDeliberateOpenCodeRequest, openCodeTrustRefusalDirectory, requestOpenCodeTrust } from "@/lib/opencodeTrust"
 import { isRelayModeActive } from "@/lib/relay/runtime-tunnel"
@@ -164,7 +164,7 @@ export function normalizeOpencodeError(operation: string, error: unknown): Openc
     const wrapped = new OpencodeApiError(operation, error.reason === "Transport" ? "transport failure" : error.reason, {
       cause: error.cause ?? error,
     })
-    if (error.reason === "Transport") markAmbiguousTransportFailure(wrapped)
+    if (error.reason === "Transport") return isUndeliveredTransportFailure(error.cause) ? markUndeliveredTransportFailure(wrapped) : markAmbiguousTransportFailure(wrapped)
     return wrapped
   }
   const tagged = taggedErrorSchema.safeParse(error)
@@ -345,14 +345,14 @@ export const createRuntimeOpencodeClient = (config: RuntimeOpencodeClientConfig)
     fetch: async (input: string | URL | Request, init?: RequestInit) => {
       const retryInput = input instanceof Request ? input.clone() : input
       const response = await send(input, init)
-      if (response.ok && config.directory && OPENS_LOCATION.test(requestUrlOf(input).pathname)) {
+      if (response.ok && config.directory && isAnsweredInCurrentVisit(response) !== false && OPENS_LOCATION.test(requestUrlOf(input).pathname)) {
         clearOpenCodeTrustPause(config.directory)
       }
       const directory = await openCodeTrustRefusalDirectory(response)
-      if (!directory) return response
+      if (!directory || isAnsweredInCurrentVisit(response) === false) return response
       const deliberate = isDeliberateOpenCodeRequest(requestMethodOf(input, init), requestUrlOf(input).pathname)
       const trusted = await requestOpenCodeTrust(directory, { deliberate, alias: config.directory ?? undefined })
-      if (!trusted) return response
+      if (!trusted || isAnsweredInCurrentVisit(response) === false) return response
       void response.body?.cancel().catch(() => undefined)
       return send(retryInput, init)
     },

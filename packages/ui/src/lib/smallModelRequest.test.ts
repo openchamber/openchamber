@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterAll, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { getRuntimeKey, switchRuntimeEndpoint } from './runtime-switch';
+import { configureRuntimeUrlResolver } from './runtime-url';
 
 type ToastCall = { title: string; options: { id?: string; description?: string; action?: { label: string } } };
 
@@ -11,14 +13,13 @@ mock.module('sonner', () => ({
     error: (title: string, options: ToastCall['options']) => { toastCalls.push({ title, options }); },
   },
 }));
-mock.module('@/lib/runtime-fetch', () => ({
-  runtimeFetch: () => nextResponse(),
-}));
 mock.module('@/stores/useUIStore', () => ({
   useUIStore: { getState: () => ({ openSettingsAt: (...args: string[]) => { openedSettings.push(args); } }) },
 }));
 
 const { requestSmallModel } = await import('./smallModelRequest');
+const network = spyOn(globalThis, 'fetch').mockImplementation(async () => nextResponse());
+afterAll(() => network.mockRestore());
 
 const json = (status: number, body: Record<string, string>): Response => new Response(JSON.stringify(body), {
   status,
@@ -32,7 +33,37 @@ describe('requestSmallModel', () => {
   beforeEach(() => {
     toastCalls = [];
     openedSettings.length = 0;
+    configureRuntimeUrlResolver({ apiBaseUrl: 'https://first.test' });
   });
+
+  // The window switches servers while the request is out, then it fails.
+  const failures = [
+    ['a folder-trust refusal', async () => trustRefusal()],
+    ['a server error', async () => json(500, { error: 'boom' })],
+    ['a network failure', async (): Promise<Response> => { throw new Error('offline'); }],
+  ] as const;
+  for (const [failure, fail] of failures) for (const route of ['to another server', 'away and back'] as const) {
+    test(`${failure} after a switch ${route} shows no toast`, async () => {
+      const homeKey = getRuntimeKey();
+      let release: () => void = () => {};
+      const released = new Promise<void>((resolve) => { release = resolve; });
+      nextResponse = async () => {
+        await released;
+        return fail();
+      };
+      try {
+        const pending = requestSmallModel({ method: 'POST' }).catch(() => null);
+        switchRuntimeEndpoint({ apiBaseUrl: 'https://second.test', runtimeKey: 'server:second', clientToken: null });
+        if (route === 'away and back') switchRuntimeEndpoint({ apiBaseUrl: 'https://first.test', runtimeKey: homeKey, clientToken: null });
+        release();
+        await pending;
+        expect(toastCalls).toEqual([]);
+      } finally {
+        release();
+        switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+      }
+    });
+  }
 
   test('a folder-trust refusal shows the folder instructions without the model-settings action', async () => {
     nextResponse = async () => trustRefusal();

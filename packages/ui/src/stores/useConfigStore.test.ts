@@ -2889,7 +2889,7 @@ describe('useConfigStore provider persistence', () => {
     switchRuntimeEndpoint({ apiBaseUrl: 'https://activation-next.example', runtimeKey: 'activation-next' });
     pending.resolve(providerResponse('obsolete'));
     await activation;
-    expect(listAgentsCalls).toBe(1);
+    expect(listAgentsCalls).toBe(0);
     expect(useConfigStore.getState().agents).toEqual([]);
     expect(useConfigStore.getState().providers).toEqual([]);
   });

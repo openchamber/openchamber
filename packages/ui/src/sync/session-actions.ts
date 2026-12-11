@@ -989,12 +989,13 @@ export async function patchSessionMetadata(
   updater: (metadata: SessionMetadataRecord) => SessionMetadataRecord,
   expectedRuntimeKey?: string,
   condition?: MetadataWriteCondition,
+  isCurrentVisit?: () => boolean,
 ): Promise<Session> {
-  if (isStaleRuntime(expectedRuntimeKey)) throw new Error("runtime changed")
+  if (isStaleRuntime(expectedRuntimeKey) || isCurrentVisit?.() === false) throw new Error("runtime changed")
   const targetDirectory = directory ?? getSessionDirectory(sessionId)
   const current = await opencodeClient.getSession(sessionId, targetDirectory)
-  const updated = await updateSessionMetadataFromCurrent(current, targetDirectory, updater, () => isStaleRuntime(expectedRuntimeKey), condition)
-  if (isStaleRuntime(expectedRuntimeKey)) throw new Error("runtime changed")
+  const updated = await updateSessionMetadataFromCurrent(current, targetDirectory, updater, () => isStaleRuntime(expectedRuntimeKey) || isCurrentVisit?.() === false, condition, isCurrentVisit)
+  if (isStaleRuntime(expectedRuntimeKey) || isCurrentVisit?.() === false) throw new Error("runtime changed")
   useGlobalSessionsStore.getState().upsertSession(updated)
   const sessionDirectory = updated.directory || targetDirectory
   if (sessionDirectory) registerSessionDirectory(updated.id, sessionDirectory)
@@ -1494,7 +1495,7 @@ function commitArchivedSessions(stamps: SessionArchiveStamp[], directory: string
 }
 
 export async function unarchiveSession(sessionId: string, expectedRuntimeKey = getRuntimeKey()): Promise<boolean> {
-  const { restoredIds } = await restoreSessionTree(sessionId, expectedRuntimeKey)
+  const { restoredIds } = await restoreSessionTree(sessionId, { runtimeKey: expectedRuntimeKey, isCurrent: captureRuntimeInstance() })
   return restoredIds.includes(sessionId)
 }
 
@@ -1503,22 +1504,22 @@ const archivedSubsessionIds = (rootId: string): string[] =>
 
 async function restoreSessionTree(
   rootId: string,
-  expectedRuntimeKey: string,
+  owner: { runtimeKey: string; isCurrent: () => boolean },
 ): Promise<{ restoredIds: string[]; failedIds: string[] }> {
   if (!(await loadSessionLineage([rootId]))) return { restoredIds: [], failedIds: [rootId] }
-  if (isStaleRuntime(expectedRuntimeKey)) return { restoredIds: [], failedIds: [rootId] }
+  if (isStaleRuntime(owner.runtimeKey)) return { restoredIds: [], failedIds: [rootId] }
   const { entityById } = useGlobalSessionsStore.getState()
   const root = entityById.get(rootId)
   if (root && !isRestorableOnItsOwn(root, entityById)) {
-    recordSessionActionFailure(rootId, new Error("a subsession is restored with its parent"))
+    if (owner.isCurrent()) recordSessionActionFailure(rootId, new Error("a subsession is restored with its parent"))
     return { restoredIds: [], failedIds: [rootId] }
   }
   const subsessionIds = archivedSubsessionIds(rootId)
-  if (!await restoreArchivedSession(rootId, expectedRuntimeKey)) return { restoredIds: [], failedIds: [rootId] }
+  if (!await restoreArchivedSession(rootId, owner)) return { restoredIds: [], failedIds: [rootId] }
   const restoredIds = [rootId]
   const failedIds: string[] = []
   for (const id of subsessionIds) {
-    if (await restoreArchivedSession(id, expectedRuntimeKey)) restoredIds.push(id)
+    if (await restoreArchivedSession(id, owner)) restoredIds.push(id)
     else failedIds.push(id)
   }
   return { restoredIds, failedIds }
@@ -1526,14 +1527,14 @@ async function restoreSessionTree(
 
 async function restoreArchivedSession(
   sessionId: string,
-  expectedRuntimeKey: string,
+  owner: { runtimeKey: string; isCurrent: () => boolean },
   { relocate = true }: { relocate?: boolean } = {},
 ): Promise<boolean> {
-  if (isStaleRuntime(expectedRuntimeKey)) return false
+  if (isStaleRuntime(owner.runtimeKey)) return false
   const sessionDirectory = getSessionDirectory(sessionId)
   try {
     const result = await requestSessionUnarchiveBatch([sessionId], sessionDirectory)
-    if (isStaleRuntime(expectedRuntimeKey)) return false
+    if (isStaleRuntime(owner.runtimeKey)) return false
     if (result.outcome !== "restored") {
       throw new Error(`unarchive failed: ${result.reason}`)
     }
@@ -1549,7 +1550,7 @@ async function restoreArchivedSession(
     if (store) {
       const before = store.getState()
       const statuses = await opencodeClient.getActiveSessionStatuses(sessionDirectory).catch(() => null)
-      if (!isStaleRuntime(expectedRuntimeKey) && statuses !== null) {
+      if (!isStaleRuntime(owner.runtimeKey) && statuses !== null) {
         store.setState((current) => {
           if (current.sessionStatusInvalidated !== before.sessionStatusInvalidated
             || current.session_status[sessionId] !== before.session_status[sessionId]) return current
@@ -1562,15 +1563,14 @@ async function restoreArchivedSession(
         })
       }
     }
-    if (relocate && !isStaleRuntime(expectedRuntimeKey)) {
-      void import("@/lib/worktrees/relocateRestoredSession")
-        .then((module) => module.relocateRestoredSessionWithNotice(sessionId))
+    if (relocate && owner.isCurrent()) {
+      void import("@/lib/worktrees/relocateRestoredSession").then((module) => (owner.isCurrent() ? module.relocateRestoredSessionWithNotice(sessionId, owner.isCurrent) : undefined))
         .catch((error: unknown) => console.warn("[session-actions] restored session relocation failed", error))
     }
     return true
   } catch (error) {
     console.error("[session-actions] unarchiveSession failed", error)
-    recordSessionActionFailure(sessionId, toError(error))
+    if (owner.isCurrent()) recordSessionActionFailure(sessionId, toError(error))
     return false
   }
 }
@@ -1586,7 +1586,7 @@ export async function unarchiveSessions(
 ): Promise<{ restoredIds: string[]; failedIds: string[] }> {
   const restoredIds: string[] = []
   const failedIds: string[] = []
-  const expectedRuntimeKey = options?.expectedRuntimeKey ?? getRuntimeKey()
+  const owner = { runtimeKey: options?.expectedRuntimeKey ?? getRuntimeKey(), isCurrent: captureRuntimeInstance() }
   const settled = new Set<string>()
   const entityById = useGlobalSessionsStore.getState().entityById
   const ordered = options?.undo
@@ -1594,18 +1594,18 @@ export async function unarchiveSessions(
     : [...ids.filter((id) => !entityById.get(id)?.parentID), ...ids.filter((id) => entityById.get(id)?.parentID)]
 
   for (const [index, id] of ordered.entries()) {
-    if (isStaleRuntime(expectedRuntimeKey)) {
+    if (isStaleRuntime(owner.runtimeKey)) {
       failedIds.push(...ordered.slice(index).filter((pending) => !settled.has(pending)))
       break
     }
     if (settled.has(id)) continue
     if (options?.undo) {
-      if (await restoreArchivedSession(id, expectedRuntimeKey, { relocate: false })) restoredIds.push(id)
+      if (await restoreArchivedSession(id, owner, { relocate: false })) restoredIds.push(id)
       else failedIds.push(id)
       settled.add(id)
       continue
     }
-    const outcome = await restoreSessionTree(id, expectedRuntimeKey)
+    const outcome = await restoreSessionTree(id, owner)
     for (const restored of outcome.restoredIds) settled.add(restored)
     for (const failed of outcome.failedIds) settled.add(failed)
     restoredIds.push(...outcome.restoredIds)

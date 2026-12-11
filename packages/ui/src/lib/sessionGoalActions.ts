@@ -1,6 +1,7 @@
 import { abortCurrentOperation, patchSessionMetadata, type MetadataWriteCondition } from '@/sync/session-actions';
 import type { Metadata } from '@/lib/opencode/model';
 import { distillGoalObjective } from '@/lib/smallModel';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { formatMessage, useI18nStore } from '@/lib/i18n';
 import { toast } from '@/components/ui';
 import { deleteGoalObjectiveFile, writeEditedGoalObjectiveFile, writeGoalObjectiveFile } from '@/lib/goalObjectiveFiles';
@@ -25,6 +26,7 @@ const writeGoal = (
   update: (currentGoal: Metadata | null) => Metadata | null,
   expectedRuntimeKey?: string,
   condition?: MetadataWriteCondition,
+  isCurrentVisit?: () => boolean,
 ) =>
   patchSessionMetadata(sessionId, directory, (metadata) => {
     const namespace = isRecord(metadata.openchamber) ? metadata.openchamber : {};
@@ -37,7 +39,7 @@ const writeGoal = (
       delete nextNamespace.goal;
     }
     return { ...metadata, openchamber: nextNamespace };
-  }, expectedRuntimeKey, condition);
+  }, expectedRuntimeKey, condition, isCurrentVisit);
 
 export interface SetSessionGoalInput {
   objective: string;
@@ -71,11 +73,12 @@ export const sessionGoalIntro = (tokenBudget: number | null): string => {
 
 const TRIM_MARKER = '\n\n[… objective trimmed for the auditor — the full text was delivered in the chat message …]\n\n';
 
-const fitObjective = async (raw: string): Promise<string> => {
+const fitObjective = async (raw: string, isCurrentVisit: () => boolean): Promise<string | null> => {
   if (raw.length <= SESSION_GOAL_OBJECTIVE_CHAR_LIMIT) {
     return raw;
   }
   const distilled = await distillGoalObjective(raw);
+  if (!isCurrentVisit()) return null;
   if (distilled) {
     return distilled.slice(0, SESSION_GOAL_OBJECTIVE_CHAR_LIMIT);
   }
@@ -91,12 +94,16 @@ export async function setSessionGoal(
   input: SetSessionGoalInput,
   existing: SessionGoalPayload | null,
   expectedRuntimeKey?: string,
+  isCurrentVisit = captureRuntimeInstance(),
 ): Promise<void> {
   const rawObjective = input.objective.trim();
   if (!rawObjective) {
     throw new Error('Goal objective must not be empty');
   }
-  const objective = await fitObjective(rawObjective);
+  const runtimeKey = expectedRuntimeKey ?? getRuntimeKey();
+  if (!isCurrentVisit()) return;
+  const objective = await fitObjective(rawObjective, isCurrentVisit);
+  if (objective === null || !isCurrentVisit()) return;
   const tokenBudget = typeof input.tokenBudget === 'number' && Number.isFinite(input.tokenBudget) && input.tokenBudget > 0
     ? Math.floor(input.tokenBudget)
     : null;
@@ -133,7 +140,7 @@ export async function setSessionGoal(
       createdAt: now,
       updatedAt: now,
     };
-  }, expectedRuntimeKey, editWrite === 'checked' ? 'required' : undefined);
+  }, runtimeKey, editWrite === 'checked' ? 'required' : undefined);
 }
 
 export async function setSessionGoalStatus(
@@ -157,12 +164,13 @@ export async function setSessionGoalStatus(
   });
 }
 
-export async function clearSessionGoal(sessionId: string, directory: string | undefined): Promise<void> {
+export async function clearSessionGoal(sessionId: string, directory: string | undefined, isCurrentVisit: () => boolean): Promise<void> {
   let wasActive = false;
   await writeGoal(sessionId, directory, (currentGoal) => {
     wasActive = currentGoal?.status === 'active';
     return null;
-  });
+  }, undefined, undefined, isCurrentVisit);
+  if (!isCurrentVisit()) return;
   deleteGoalObjectiveFile(sessionId);
   if (wasActive) {
     void abortCurrentOperation(sessionId);

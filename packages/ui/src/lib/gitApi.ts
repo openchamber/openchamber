@@ -1,6 +1,6 @@
 
 import * as gitHttp from './gitApiHttp';
-import { mapWithConcurrency } from './concurrency';
+import { collectSelectedFileDiffs } from './commitMessageDiffs';
 import { opencodeClient } from './opencode/client';
 import { loadMagicPrompts } from './magicPrompts';
 import { requestSmallModel } from './smallModelRequest';
@@ -9,6 +9,7 @@ import { useSelectionStore } from '@/sync/selection-store';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { GitNetworkOperationRequestError } from './api/types';
 import { notifyGitStatusInvalidated } from './gitStatusInvalidation';
 import type { SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
@@ -27,7 +28,7 @@ const unsupportedByRuntime = (operation: string): Promise<never> =>
 
 const runtimeStatusMutation = async <T>(directory: string, mutation: Promise<T>): Promise<T> => {
   const result = await mutation;
-  notifyGitStatusInvalidated(directory);
+  if (getRegisteredRuntimeAPIs()?.runtime.isVSCode) notifyGitStatusInvalidated(directory);
   return result;
 };
 
@@ -163,41 +164,6 @@ export async function getGitUnpushedBranchCounts(directory: string, branches: st
   return gitHttp.getGitUnpushedBranchCounts(directory, branches);
 }
 
-const COMMIT_DIFF_FILE_LIMIT = 30;
-const COMMIT_DIFF_TOTAL_CHAR_LIMIT = 120_000;
-const COMMIT_DIFF_CONCURRENCY = 2;
-
-const collectSelectedFileDiffs = async (directory: string, files: string[]): Promise<string> => {
-  const limited = files.slice(0, COMMIT_DIFF_FILE_LIMIT);
-  const chunks = await mapWithConcurrency(limited, COMMIT_DIFF_CONCURRENCY, async (path) => {
-    try {
-      const [staged, unstaged] = await Promise.all([
-        gitHttp.getGitDiff(directory, { path, staged: true }).catch(() => null),
-        gitHttp.getGitDiff(directory, { path, staged: false }).catch(() => null),
-      ]);
-      const text = [staged?.diff, unstaged?.diff]
-        .filter((diff): diff is string => typeof diff === 'string' && diff.trim().length > 0)
-        .join('\n');
-      return text ? text : `--- ${path} (no textual diff available)`;
-    } catch {
-      return `--- ${path} (diff unavailable)`;
-    }
-  });
-
-  let total = '';
-  for (const chunk of chunks) {
-    if (total.length + chunk.length > COMMIT_DIFF_TOTAL_CHAR_LIMIT) {
-      total += '\n[remaining diffs truncated]';
-      break;
-    }
-    total += (total ? '\n\n' : '') + chunk;
-  }
-  if (files.length > limited.length) {
-    total += `\n[${files.length - limited.length} more selected files omitted]`;
-  }
-  return total;
-};
-
 const COMMIT_STYLE_SAMPLE_COUNT = 10;
 const COMMIT_STYLE_SUBJECT_CHAR_LIMIT = 200;
 
@@ -230,21 +196,24 @@ const parseCommitStructured = (structured: Record<string, unknown> | null): { su
   return { subject, highlights };
 };
 
-async function generateCommitMessageViaSession(
-  directory: string,
-  visiblePrompt: string,
-  hiddenPrompt: string,
-): Promise<{ message: import('./api/types').GeneratedCommitMessage }> {
-  const generationSession = await resolveGenerationSessionContext();
-  const structured = await runStructuredGenerationInActiveSession({
-    directory,
-    visiblePrompt,
-    hiddenPrompt,
-    generationSession,
-    kind: 'commit',
-  });
-  return { message: parseCommitStructured(structured) };
-}
+type GenerationVisit = { isCurrentRuntime: () => boolean; fromCurrentRuntime: <T>(value: T) => T };
+
+const captureGenerationVisit = (generated: string): GenerationVisit => {
+  const isCurrentRuntime = captureRuntimeInstance();
+  const fromCurrentRuntime = <T,>(value: T): T => {
+    if (!isCurrentRuntime()) throw new Error(`The server changed while the ${generated} was generated`);
+    return value;
+  };
+  return { isCurrentRuntime, fromCurrentRuntime };
+};
+
+const generateInSession = async (
+  { directory, visiblePrompt, hiddenPrompt, kind }: { directory: string; visiblePrompt: string; hiddenPrompt: string; kind: 'commit' | 'pr' },
+  { isCurrentRuntime, fromCurrentRuntime }: GenerationVisit,
+): ReturnType<typeof runStructuredGenerationInActiveSession> => {
+  const generationSession = fromCurrentRuntime(await resolveGenerationSessionContext(isCurrentRuntime));
+  return runStructuredGenerationInActiveSession({ directory, visiblePrompt, hiddenPrompt, generationSession, kind });
+};
 
 export async function generateCommitMessage(
   directory: string,
@@ -252,6 +221,8 @@ export async function generateCommitMessage(
   options?: { zenModel?: string; providerId?: string; modelId?: string }
 ): Promise<{ message: import('./api/types').GeneratedCommitMessage }> {
   const startedAt = Date.now();
+  const visit = captureGenerationVisit('commit message');
+  const { isCurrentRuntime, fromCurrentRuntime } = visit;
   void options;
 
   console.info('[git-generation][browser] request', {
@@ -261,8 +232,8 @@ export async function generateCommitMessage(
     selectedFiles: files.length,
   });
 
-  const recentCommits = await collectRecentCommitSubjects(directory);
-  const prompts = await loadMagicPrompts(directory);
+  const recentCommits = fromCurrentRuntime(await collectRecentCommitSubjects(directory));
+  const prompts = fromCurrentRuntime(await loadMagicPrompts(directory));
   const visiblePrompt = prompts.render('git.commit.generate.visible');
   const hiddenPrompt = prompts.render('git.commit.generate.instructions', {
     selected_files: files.map((file) => `- ${file}`).join('\n'),
@@ -270,9 +241,9 @@ export async function generateCommitMessage(
   });
 
   try {
-    const diffs = await collectSelectedFileDiffs(directory, files);
+    const diffs = fromCurrentRuntime(await collectSelectedFileDiffs(directory, files, isCurrentRuntime));
     const { currentProviderId, currentModelId } = useConfigStore.getState();
-    const response = await requestSmallModel({
+    const response = fromCurrentRuntime(await requestSmallModel({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -283,11 +254,11 @@ export async function generateCommitMessage(
         ...(currentModelId ? { preferredModelID: currentModelId } : {}),
       }),
       directory,
-    }, { notifyOnError: false });
+    }, { notifyOnError: false }));
 
     if (response.status === 404) {
       console.info('[git-generation][browser] small model unavailable, falling back to session transport');
-      const result = await generateCommitMessageViaSession(directory, visiblePrompt, hiddenPrompt);
+      const result = fromCurrentRuntime({ message: parseCommitStructured(await generateInSession({ directory, visiblePrompt, hiddenPrompt, kind: 'commit' }, visit)) });
       console.info('[git-generation][browser] success', {
         transport: 'session-fallback',
         kind: 'commit',
@@ -298,7 +269,7 @@ export async function generateCommitMessage(
       return result;
     }
 
-    const payload = await response.json().catch(() => null) as { text?: unknown; error?: unknown } | null;
+    const payload = fromCurrentRuntime(await response.json().catch(() => null)) as { text?: unknown; error?: unknown } | null;
     if (!response.ok || typeof payload?.text !== 'string') {
       const message = typeof payload?.error === 'string' ? payload.error : `HTTP ${response.status}`;
       throw new Error(message);
@@ -358,12 +329,12 @@ const readOptionalRepoTextFile = async (directory: string, relativePath: string)
   }
 };
 
-const collectPullRequestTemplate = async (directory: string, provider: ChangeRequestProviderWords | undefined): Promise<string> => {
+const collectPullRequestTemplate = async (directory: string, provider: ChangeRequestProviderWords | undefined, fromCurrentRuntime: GenerationVisit['fromCurrentRuntime']): Promise<string> => {
   const own = provider?.features.changeRequestTemplates ?? [];
   const paths = [...own, ...PULL_REQUEST_TEMPLATE_PATHS.filter((candidate) => !own.includes(candidate))];
   const noun = provider?.terminology.promptNoun ?? 'pull request';
   for (const relativePath of paths) {
-    const content = await readOptionalRepoTextFile(directory, relativePath);
+    const content = fromCurrentRuntime(await readOptionalRepoTextFile(directory, relativePath));
     const trimmed = content?.trim();
     if (!trimmed) continue;
     console.info('[git-generation][browser] pull request template detected', {
@@ -392,12 +363,14 @@ export async function generatePullRequestDescription(
   payload: { base: string; head: string; context?: string; zenModel?: string; providerId?: string; modelId?: string; changeRequestProvider?: ChangeRequestProviderWords }
 ): Promise<import('./api/types').GeneratedPullRequestDescription> {
   const startedAt = Date.now();
+  const visit = captureGenerationVisit('pull request description');
+  const { fromCurrentRuntime } = visit;
 
-  const commitLog = await getGitLog(directory, {
+  const commitLog = fromCurrentRuntime(await getGitLog(directory, {
     from: payload.base,
     to: payload.head,
     maxCount: 50,
-  });
+  }));
   const COMMIT_BODY_CHAR_LIMIT = 2_000;
   const commits = (Array.isArray(commitLog?.all) ? commitLog.all : [])
     .filter((entry) => typeof entry?.hash === 'string' && entry.hash.length > 0)
@@ -412,7 +385,7 @@ export async function generatePullRequestDescription(
   }
 
   const filesSet = new Set<string>();
-  await Promise.all(commits.map(async (commit) => {
+  fromCurrentRuntime(await Promise.all(commits.map(async (commit) => {
     try {
       const response = await getCommitFiles(directory, commit.hash);
       const files = Array.isArray(response?.files) ? response.files : [];
@@ -427,7 +400,7 @@ export async function generatePullRequestDescription(
         error: error instanceof Error ? error.message : String(error),
       });
     }
-  }));
+  })));
   const changedFiles = Array.from(filesSet).sort().slice(0, 300);
 
   console.info('[git-generation][browser] request', {
@@ -440,7 +413,7 @@ export async function generatePullRequestDescription(
     changedFiles: changedFiles.length,
   });
 
-  const prompts = await loadMagicPrompts(directory);
+  const prompts = fromCurrentRuntime(await loadMagicPrompts(directory));
   const visiblePrompt = prompts.render('git.pr.generate.visible', {
     change_request: payload.changeRequestProvider
       ? `${payload.changeRequestProvider.label} ${payload.changeRequestProvider.terminology.promptNoun}`
@@ -457,7 +430,7 @@ export async function generatePullRequestDescription(
     }).join('\n'),
     changed_files: changedFiles.length > 0 ? changedFiles.map((file) => `- ${file}`).join('\n') : '- none detected',
     additional_context_block: payload.context?.trim() ? `\n\nAdditional context:\n${payload.context.trim()}` : '',
-    pr_template_block: await collectPullRequestTemplate(directory, payload.changeRequestProvider),
+    pr_template_block: fromCurrentRuntime(await collectPullRequestTemplate(directory, payload.changeRequestProvider, fromCurrentRuntime)),
   });
 
   const parsePrStructured = (structured: Record<string, unknown> | null) => ({
@@ -467,7 +440,7 @@ export async function generatePullRequestDescription(
 
   try {
     const { currentProviderId, currentModelId } = useConfigStore.getState();
-    const response = await requestSmallModel({
+    const response = fromCurrentRuntime(await requestSmallModel({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -478,19 +451,11 @@ export async function generatePullRequestDescription(
         ...(currentModelId ? { preferredModelID: currentModelId } : {}),
       }),
       directory,
-    }, { notifyOnError: false });
+    }, { notifyOnError: false }));
 
     if (response.status === 404) {
       console.info('[git-generation][browser] small model unavailable, falling back to session transport');
-      const generationSession = await resolveGenerationSessionContext();
-      const structured = await runStructuredGenerationInActiveSession({
-        directory,
-        visiblePrompt,
-        hiddenPrompt,
-        generationSession,
-        kind: 'pr',
-      });
-      const result = parsePrStructured(structured);
+      const result = fromCurrentRuntime(parsePrStructured(await generateInSession({ directory, visiblePrompt, hiddenPrompt, kind: 'pr' }, visit)));
       console.info('[git-generation][browser] success', {
         transport: 'session-fallback',
         kind: 'pr',
@@ -501,7 +466,7 @@ export async function generatePullRequestDescription(
       return result;
     }
 
-    const payload = await response.json().catch(() => null) as { text?: unknown; error?: unknown } | null;
+    const payload = fromCurrentRuntime(await response.json().catch(() => null)) as { text?: unknown; error?: unknown } | null;
     if (!response.ok || typeof payload?.text !== 'string') {
       const message = typeof payload?.error === 'string' ? payload.error : `HTTP ${response.status}`;
       throw new Error(message);
@@ -538,7 +503,7 @@ type SessionGenerationContext = {
 
 const GENERATION_CONFIG_ERROR = 'No default provider or model configured. Please select a provider and model in settings first.';
 
-async function resolveGenerationSessionContext(): Promise<SessionGenerationContext> {
+async function resolveGenerationSessionContext(isCurrentRuntime: () => boolean): Promise<SessionGenerationContext> {
   const activeSession = resolveSessionGenerationContext();
   if (activeSession) {
     return activeSession;
@@ -559,7 +524,7 @@ async function resolveGenerationSessionContext(): Promise<SessionGenerationConte
     modelID: config.currentModelId,
     agent: config.currentAgentName || undefined,
     variant: config.currentVariant || undefined,
-  });
+  }, undefined, isCurrentRuntime);
 
   if (!createdDraftSession) {
     const retry = resolveSessionGenerationContext();

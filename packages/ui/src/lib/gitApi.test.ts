@@ -2,8 +2,11 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import type { Spy } from "bun:test"
 import { GitNetworkOperationRequestError } from "./api/types"
 import type { GitAPI, GitStatus } from "./api/types"
-import { generateCommitMessage, getGitStatus, resolveGitRepositoryPrefix, stageGitFile, stageGitFiles, unstageGitFile, unstageGitFiles } from "./gitApi"
+import { generateCommitMessage, generatePullRequestDescription, getGitStatus, resolveGitRepositoryPrefix, stageGitFile, stageGitFiles, unstageGitFile, unstageGitFiles } from "./gitApi"
 import { switchRuntimeEndpoint } from "./runtime-switch"
+import { useSessionUIStore } from "@/sync/session-ui-store"
+import { useConfigStore } from "@/stores/useConfigStore"
+import { opencodeClient } from "@/lib/opencode/client"
 
 const status: GitStatus = {
   current: "main",
@@ -19,7 +22,8 @@ const withRuntimeGit = async (git: Partial<GitAPI>, callback: () => Promise<void
   Object.defineProperty(globalThis, "window", {
     configurable: true,
     value: {
-      __OPENCHAMBER_RUNTIME_APIS__: { git },
+      // A runtime with its own Git adapter, as the VS Code bridge is.
+      __OPENCHAMBER_RUNTIME_APIS__: { git, runtime: { isVSCode: true } },
     },
   })
 
@@ -242,6 +246,69 @@ describe("generateCommitMessage diff collection", () => {
       .map(([input, init]) => `${String(input)} ${new Headers(init?.headers).get("x-opencode-directory")}`)
     expect(generateCalls).toEqual([`https://git.test/api/small-model/generate ${encodeURIComponent("/spaces/a1b2c3d4e5f6/repo")}`])
   })
+})
+
+// A pull request description started on one server reads the range's log, its
+// commits' files, the prompts and templates, then asks the small model and, when
+// that answers 404, a session. After a switch it sends none of the rest.
+describe("generatePullRequestDescription after a server switch", () => {
+  const jsonResponse = (body: string, status = 200): Response =>
+    new Response(body, { status, headers: { "Content-Type": "application/json" } })
+  const cases = [
+    { delayed: "Git log read", held: "/git/log" },
+    { delayed: "small-model 404", held: "/small-model/generate" },
+  ] as const
+  for (const { delayed, held } of cases) for (const route of ["to another server", "away and back"] as const) {
+    test(`a ${delayed} answered after a switch ${route} sends no further request`, async () => {
+      const calls: string[] = []
+      let release: () => void = () => {}
+      const released = new Promise<void>((resolve) => { release = resolve })
+      let reached: () => void = () => {}
+      const reachedHeld = new Promise<void>((resolve) => { reached = resolve })
+      const request = spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = new URL(input instanceof Request ? input.url : String(input), "https://relative.test")
+        if (url.pathname.includes("/auth/")) return jsonResponse(JSON.stringify({ token: "test-url-token", expiresAt: Date.now() + 60_000 }))
+        calls.push(`${url.origin}${url.pathname}`)
+        if (url.pathname.includes(held)) {
+          reached()
+          await released
+        }
+        if (url.pathname.includes("/git/log")) {
+          const commit = { hash: "a".repeat(40), date: "2026-12-15", message: "Add topic", refs: "", body: "", author_name: "Live Run", author_email: "live@example.com", filesChanged: 1, insertions: 1, deletions: 0, parents: [] }
+          return jsonResponse(JSON.stringify({ all: [commit], latest: commit, total: 1 }))
+        }
+        if (url.pathname.includes("/git/commit-files")) return jsonResponse(JSON.stringify({ files: [] }))
+        if (url.pathname.includes("/api/magic-prompts")) return jsonResponse(JSON.stringify({ version: 1, overrides: {} }))
+        if (url.pathname.includes("/small-model/generate")) return jsonResponse(JSON.stringify({ error: "No small model" }), 404)
+        return jsonResponse(JSON.stringify({}), 404)
+      })
+      const sessionGeneration = spyOn(opencodeClient, "generateSessionText").mockImplementation(async () => {
+        calls.push("session generation")
+        return '{"title":"Add topic","body":""}'
+      })
+      const previousSession = useSessionUIStore.getState().currentSessionId
+      const previousConfig = useConfigStore.getState()
+      useSessionUIStore.setState({ currentSessionId: "ses_generation" })
+      useConfigStore.setState({ currentProviderId: "provider", currentModelId: "model" })
+      switchRuntimeEndpoint({ apiBaseUrl: "https://first.test", runtimeKey: "server:first" })
+      try {
+        const pending = generatePullRequestDescription("/repo", { base: "main", head: "topic" }).then(() => "generated", () => "stopped")
+        await reachedHeld
+        const sent = calls.length
+        switchRuntimeEndpoint({ apiBaseUrl: "https://second.test", runtimeKey: "server:second" })
+        if (route === "away and back") switchRuntimeEndpoint({ apiBaseUrl: "https://first.test", runtimeKey: "server:first" })
+        release()
+        expect(await pending).toBe("stopped")
+        expect(calls.slice(sent)).toEqual([])
+      } finally {
+        release()
+        request.mockRestore()
+        sessionGeneration.mockRestore()
+        useSessionUIStore.setState({ currentSessionId: previousSession })
+        useConfigStore.setState({ currentProviderId: previousConfig.currentProviderId, currentModelId: previousConfig.currentModelId })
+      }
+    })
+  }
 })
 
 describe("operations a registered runtime omits", () => {

@@ -1,6 +1,6 @@
 
 import { fetchProjectSetup, getProjectSetup, updateProjectSetup, type ProjectRef, type ProjectSetup } from './openchamberConfig';
-import { captureRuntimeInstance } from './runtime-switch';
+import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from './runtime-switch';
 import { WorktreeKeepStoppedError } from './worktrees/worktreeRemovalFlow';
 
 export type SharedTrustChoice = 'trust' | 'skip' | 'cancel';
@@ -74,6 +74,10 @@ const askForTrust = async (
     actions: setup.shared.projectActions.map(({ id, name, command }) => ({ id, name, command })),
     resolve,
   };
+  if (!teardown) {
+    const stop = subscribeRuntimeEndpointChanged(() => queueMicrotask(() => { if (pendingRequest?.resolve === resolve && !isCurrent()) settleSharedTrustConfirmation(dismissChoice); }));
+    void answer.finally(stop);
+  }
   emitChange();
   return answer;
 };
@@ -110,24 +114,27 @@ const resolveWorktreeSetupCommandsForDismissal = async (
   project: ProjectRef,
   runsIn: SharedTrustRunsIn,
   dismissChoice: SharedTrustDismissChoice,
+  isCurrent: () => boolean,
 ): Promise<string[] | null> => {
+  if (!isCurrent()) return null;
   const setup = await getProjectSetup(project);
+  if (!isCurrent()) return null;
   if (setup.shared.setupWorktree.length === 0 || setup.personal.setupWorktreeMode === 'replace') {
     return setup.setupWorktree;
   }
-  const choice = await answerSharedTrust(project, setup, runsIn, dismissChoice);
-  if (choice === 'cancel') {
+  const choice = await answerSharedTrust(project, setup, runsIn, dismissChoice, { isCurrent });
+  if (choice === 'cancel' || !isCurrent()) {
     return null;
   }
   return choice === 'trust' ? setup.setupWorktree : setup.personal.setupWorktree;
 };
 
-export const resolveWorktreeSetupCommands = async (project: ProjectRef, runsIn: SharedTrustRunsIn = 'machine'): Promise<string[]> => {
-  return (await resolveWorktreeSetupCommandsForDismissal(project, runsIn, 'skip')) ?? [];
+export const resolveWorktreeSetupCommands = async (project: ProjectRef, runsIn: SharedTrustRunsIn, isCurrent: () => boolean): Promise<string[]> => {
+  return (await resolveWorktreeSetupCommandsForDismissal(project, runsIn, 'skip', isCurrent)) ?? [];
 };
 
-export const resolveWorktreeSetupCommandsOrCancel = async (project: ProjectRef, runsIn: SharedTrustRunsIn = 'machine'): Promise<string[] | null> => {
-  return resolveWorktreeSetupCommandsForDismissal(project, runsIn, 'cancel');
+export const resolveWorktreeSetupCommandsOrCancel = async (project: ProjectRef, runsIn: SharedTrustRunsIn, isCurrent: () => boolean): Promise<string[] | null> => {
+  return resolveWorktreeSetupCommandsForDismissal(project, runsIn, 'cancel', isCurrent);
 };
 
 export const resolveWorktreeTeardownCommands = async (project: ProjectRef, { ask = true }: { ask?: boolean } = {}): Promise<string[]> => {

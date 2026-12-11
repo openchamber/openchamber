@@ -8,6 +8,7 @@ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { normalizePath } from '@/lib/pathNormalization';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import type { Session } from '@/lib/opencode/model';
 import { refuseSpaceModel } from '@/components/chat/composer/input/refuseSpaceModel';
 import { modelForSpaceOffer, spaceOfferAllows, useSpaceModelOffer } from '@/lib/spaces/space-model-offer';
@@ -272,6 +273,7 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
   const handleFuse = async () => {
     const selection = judge[0];
     if (!selection || fuseSources.length < 2 || refuseSpaceModel(t, spaceTarget, selection.providerID)) return;
+    const isCurrentVisit = captureRuntimeInstance();
     setBusyAction('fuse');
     try {
       await startRunFusion({
@@ -280,8 +282,9 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
         judge: resolveFusionJudge({ providerID: selection.providerID, modelID: selection.modelID, variant: selection.variant, agent: judgeAgent || undefined }),
         sessionById,
       });
-      setBar({ kind: 'idle' });
+      if (isCurrentVisit()) setBar({ kind: 'idle' });
     } catch (error) {
+      if (!isCurrentVisit()) return;
       console.error('[MultiRun] Fusion failed to start', error);
       toast.error(error instanceof NoFusionOutputsError ? t('multirun.fusion.toast.noOutputs') : t('multirun.fusion.toast.failed'));
     } finally {
@@ -290,6 +293,7 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
   };
 
   const handleAddModel = async (model: ModelSelectionWithId, runGroup: string | undefined) => {
+    const isCurrentVisit = captureRuntimeInstance();
     setBusyAction('ask');
     try {
       await addLaneToRun({
@@ -299,6 +303,7 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
         sessionById,
       });
     } catch (error) {
+      if (!isCurrentVisit()) return;
       console.error('[MultiRun] Could not add a lane', error);
       toast.error(t('multirun.overview.ask.failed'));
     } finally {

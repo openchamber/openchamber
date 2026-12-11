@@ -59,6 +59,12 @@ generic rendering.
   timeout on WebViews without `AbortSignal.any`. Long-lived streams are excluded.
 - Folder trust refusal suspends the request until an answer. Saved trust permits
   a retry, including trust saved in another window; a decline remains a refusal.
+  A refusal that answers after a server switch stays a refusal, also after a
+  switch back to the same server: the folder is not checked or trusted again
+  and the request is not sent again (`isAnsweredInCurrentVisit`). A LAN/relay
+  swap of the same server keeps the visit, so the refusal still asks. A catalog
+  reply or a trusted assessment from a past visit leaves the folder pause alone,
+  so it cannot lift a pause the new server set for the same path.
 - `LocationNotFoundError` stays outside the HTTP 404 tag map. Permission readers
   interpret 404 as settled, so mapping a missing location to it would let
   auto-accept fail open. Other permission and form read failures preserve state.

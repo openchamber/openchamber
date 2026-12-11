@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { captureRuntimeInstance, getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import {
   resolveCreatedWorktreeStartDirectory,
   resolveStartDirectory,
@@ -69,7 +70,7 @@ describe('resolveCreatedWorktreeStartDirectory', () => {
     const removed: string[] = [];
     const d: CreatedWorktreeStartDeps = {
       resolve: async (_project, root) => `${root}/ai`,
-      remove: async (_project, worktree) => { removed.push(worktree.path); },
+      loadRemove: async () => async (_project, worktree) => { removed.push(worktree.path); },
       ...overrides,
     };
     return { d, removed };
@@ -77,27 +78,116 @@ describe('resolveCreatedWorktreeStartDirectory', () => {
 
   test('answers the start folder and keeps the worktree', async () => {
     const { d, removed } = cleanup();
-    expect(await resolveCreatedWorktreeStartDirectory(project, created, d)).toBe('/wt/feat/ai');
+    expect(await resolveCreatedWorktreeStartDirectory(project, created, () => true, d)).toBe('/wt/feat/ai');
     expect(removed).toEqual([]);
   });
 
   test('removes the worktree whose checkout never populated and rethrows', async () => {
     const { d, removed } = cleanup({ resolve: async () => { throw new Error('checkout failed'); } });
-    await expect(resolveCreatedWorktreeStartDirectory(project, created, d)).rejects.toThrow('checkout failed');
+    await expect(resolveCreatedWorktreeStartDirectory(project, created, () => true, d)).rejects.toThrow('checkout failed');
     expect(removed).toEqual(['/wt/feat']);
   });
 
   test('a failed removal does not hide the original error', async () => {
     const { d } = cleanup({
       resolve: async () => { throw new Error('checkout failed'); },
-      remove: async () => { throw new Error('worktree is locked'); },
+      loadRemove: async () => async () => { throw new Error('worktree is locked'); },
     });
     const originalWarn = console.warn;
     console.warn = () => {};
     try {
-      await expect(resolveCreatedWorktreeStartDirectory(project, created, d)).rejects.toThrow('checkout failed');
+      await expect(resolveCreatedWorktreeStartDirectory(project, created, () => true, d)).rejects.toThrow('checkout failed');
     } finally {
       console.warn = originalWarn;
     }
   });
+});
+
+// The folder read and its checks belong to the server visit they started in.
+// After a switch to another server, also one back to the same server, the
+// lookup stops at the checkout root wherever it is: it checks nothing more,
+// names no fallback for a warning, and a checkout it waited on is not removed.
+describe('a start folder lookup across a server switch', () => {
+  const held = () => {
+    let release: () => void = () => {};
+    let reach: () => void = () => {};
+    const reached = new Promise<void>((resolve) => { reach = resolve; });
+    const promise = new Promise<void>((resolve) => { release = resolve; });
+    return { promise, release, reached, wait: () => { reach(); return promise; } };
+  };
+  const switchAway = (route: 'to another server' | 'away and back') => {
+    const homeKey = getRuntimeKey();
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'server:other', clientToken: null });
+    if (route === 'away and back') switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+    return () => switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+  };
+
+  for (const route of ['to another server', 'away and back'] as const) {
+    for (const step of ['the project folder read', 'the checkout wait', 'the folder check'] as const) {
+      test(`stops at the checkout root when ${step} answers after a switch ${route}`, async () => {
+        const answer = held();
+        const d = deps({
+          readProjectFolder: async () => {
+            if (step === 'the project folder read') await answer.wait();
+            return 'ai';
+          },
+          waitForCheckout: async (root) => {
+            d.waited.push(root);
+            if (step === 'the checkout wait') await answer.wait();
+          },
+          directoryInsideCheckout: async (directory) => {
+            d.checked.push(directory);
+            if (step === 'the folder check') await answer.wait();
+            return false;
+          },
+        });
+        const resolving = resolveStartDirectory(project, '/wt/feat', d);
+        await answer.reached;
+        const restore = switchAway(route);
+        try {
+          answer.release();
+          expect({ resolved: await resolving, waited: d.waited, checked: d.checked }).toEqual({
+            resolved: { directory: '/wt/feat', fallback: null },
+            waited: step === 'the project folder read' ? [] : ['/wt/feat'],
+            checked: step === 'the folder check' ? ['/wt/feat/ai'] : [],
+          });
+        } finally {
+          restore();
+        }
+      });
+    }
+
+    test(`keeps the checkout whose wait was cancelled by a switch ${route}`, async () => {
+      const removed: string[] = [];
+      const isCurrentVisit = captureRuntimeInstance();
+      const restore = switchAway(route);
+      try {
+        await expect(resolveCreatedWorktreeStartDirectory(project, { path: '/wt/feat', projectDirectory: '/repo', branch: 'feat', label: 'feat' }, isCurrentVisit, {
+          resolve: async () => { throw new Error('Worktree bootstrap wait was cancelled'); },
+          loadRemove: async () => async (_project, worktree) => { removed.push(worktree.path); },
+        })).rejects.toThrow('Worktree bootstrap wait was cancelled');
+        expect(removed).toEqual([]);
+      } finally {
+        restore();
+      }
+    });
+
+    test(`keeps the checkout that did not populate when a switch ${route} lands while its removal loads`, async () => {
+      const removed: string[] = [];
+      const isCurrentVisit = captureRuntimeInstance();
+      let restore = () => {};
+      try {
+        await expect(resolveCreatedWorktreeStartDirectory(project, { path: '/wt/feat', projectDirectory: '/repo', branch: 'feat', label: 'feat' }, isCurrentVisit, {
+          resolve: async () => { throw new Error('checkout failed'); },
+          loadRemove: async () => {
+            restore = switchAway(route);
+            return async (_project, worktree) => { removed.push(worktree.path); };
+          },
+        })).rejects.toThrow('checkout failed');
+        expect(removed).toEqual([]);
+      } finally {
+        restore();
+      }
+    });
+  }
 });

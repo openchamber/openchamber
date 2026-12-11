@@ -95,7 +95,7 @@ export const registerMultiRunSession = (session: Session, directory: string): Se
 
 export async function dispatchRunPrompt(input: {
   runtimeKey: string;
-  assertCurrent: () => void;
+  isCurrent: () => boolean;
   sessionId: string;
   directory: string;
   prompt: string;
@@ -106,14 +106,17 @@ export async function dispatchRunPrompt(input: {
   files?: Array<{ type: 'file'; mime: string; filename: string; url: string }>;
   goal?: MultiRunGoal;
 }): Promise<void> {
-  input.assertCurrent();
+  const assertCurrent = () => {
+    if (!input.isCurrent()) throw new Error('Runtime changed');
+  };
+  assertCurrent();
   const expandText = useSnippetsStore.getState().expandText;
   const knowledgeSync = syncSessionKnowledge(input.directory, input.sessionId, null, input.runtimeKey);
   const text = await expandText(input.prompt).catch(() => input.prompt);
-  input.assertCurrent();
+  assertCurrent();
   if (input.goal) {
     const objective = await resolveGoalObjective(text, input.directory);
-    input.assertCurrent();
+    assertCurrent();
     await setSessionGoal(
       input.sessionId,
       input.directory,
@@ -121,7 +124,7 @@ export async function dispatchRunPrompt(input: {
       null,
       input.runtimeKey,
     );
-    input.assertCurrent();
+    assertCurrent();
   }
   try {
     await routeMessage({
@@ -136,9 +139,10 @@ export async function dispatchRunPrompt(input: {
       files: input.files,
       additionalParts: input.goal ? [{ text: sessionGoalIntro(input.goal.tokenBudget), synthetic: true }] : undefined,
       ready: knowledgeSync,
+      isCurrentRuntime: input.isCurrent,
     });
   } catch (error) {
-    if (input.goal) await clearSessionGoal(input.sessionId, input.directory).catch(() => undefined);
+    if (input.goal && input.isCurrent()) await clearSessionGoal(input.sessionId, input.directory, input.isCurrent).catch(() => undefined);
     throw error;
   }
 }
@@ -182,8 +186,9 @@ export const useMultiRunStore = create<MultiRunStore>()(
       createMultiRun: async (params: CreateMultiRunParams) => {
         const runtimeKey = getRuntimeKey();
         const client = opencodeClient.getSdkClient();
+        const isCurrent = () => getRuntimeKey() === runtimeKey && opencodeClient.getSdkClient() === client;
         const assertCurrent = () => {
-          if (getRuntimeKey() !== runtimeKey || opencodeClient.getSdkClient() !== client) throw new Error('Runtime changed');
+          if (!isCurrent()) throw new Error('Runtime changed');
         };
         const groupName = params.name.trim();
         const runTitle = (params.title ?? params.name).trim().slice(0, 200);
@@ -228,7 +233,7 @@ export const useMultiRunStore = create<MultiRunStore>()(
           const membershipGroup: MultiRunMembership['group'] = { kind: 'id', id: generateUuid() };
           const rootBranch = shouldIsolateRuns ? await getRootBranch(directory) : undefined;
           assertCurrent();
-          const rootTrackingRemote = shouldIsolateRuns ? await resolveRootTrackingRemote(directory) : null;
+          const rootTrackingRemote = shouldIsolateRuns ? await resolveRootTrackingRemote(directory, isCurrent) : null;
           assertCurrent();
           const branchGroup = shouldIsolateRuns ? freeBranchGroup(groupSlug, await readLocalBranches(directory)) : groupSlug;
           assertCurrent();
@@ -290,6 +295,7 @@ export const useMultiRunStore = create<MultiRunStore>()(
                 }, assertCurrent);
                 if (!shouldIsolateRuns) {
                   const session = await createRun(directory);
+                  assertCurrent();
                   registerMultiRunSession(session, directory);
 
                   createdRuns.push({
@@ -331,9 +337,10 @@ export const useMultiRunStore = create<MultiRunStore>()(
                   assertCurrent();
                 }
 
-                const startDirectory = await resolveCreatedWorktreeStartDirectory(project, worktreeMetadata);
+                const startDirectory = await resolveCreatedWorktreeStartDirectory(project, worktreeMetadata, isCurrent);
                 assertCurrent();
                 const session = await createRun(startDirectory);
+                assertCurrent();
                 registerMultiRunSession(session, startDirectory);
 
                 useSessionUIStore.getState().setWorktreeMetadata(session.id, enrichedMetadata, startDirectory);
@@ -381,7 +388,7 @@ export const useMultiRunStore = create<MultiRunStore>()(
             try {
               await dispatchRunPrompt({
                 runtimeKey,
-                assertCurrent,
+                isCurrent,
                 sessionId: run.sessionId,
                 directory: run.directory,
                 prompt: run.prompt,
@@ -401,7 +408,7 @@ export const useMultiRunStore = create<MultiRunStore>()(
           const failedCount = groups.reduce((total, group) => total + group.models.length, 0) - sessionIds.length;
           return { groupSlug, groupKey: multiRunGroupKey(membershipGroup, groupSlug), sessionIds, firstSessionId, failedCount };
         } catch (error) {
-          if (getRuntimeKey() !== runtimeKey || opencodeClient.getSdkClient() !== client) return null;
+          if (!isCurrent()) return null;
           set({
             error: error instanceof Error ? error.message : 'Failed to create Multi-Run',
             isLoading: false,

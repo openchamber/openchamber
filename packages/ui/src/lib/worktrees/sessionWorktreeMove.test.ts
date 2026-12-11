@@ -428,6 +428,7 @@ describe('moveSessionTreeToExistingWorktree', () => {
     createQuickWorktreeImplementation = async () => makeWorktreeMetadata({ path: '/created-worktree', worktreeSource: 'created-for-session' });
     resolveProjectRefImplementation = () => ({ id: 'project-1', path: '/repo' });
     waitForWorktreeGitReadyImplementation = async () => {};
+    hostStatusReadGate = null;
     projectFolderInRepository = '';
     projectFoldersByPath.clear();
     directoryInsideCheckout = true;
@@ -818,6 +819,105 @@ describe('moveSessionTreeToExistingWorktree', () => {
 
     expect(result).toBe('/destination');
     expect(refreshCalls).toEqual([['/source', '/destination']]);
+  });
+
+  // A move to a quick worktree belongs to the visit it was asked in. When its
+  // repository check answers across a switch, also one away and back, the move
+  // reads no source branch, no worktree is created on either server and no
+  // failure shows.
+  for (const route of ['to another server', 'away and back'] as const) test(`a quick worktree move whose repository check answers after a switch ${route} reads no branch and creates no worktree`, async () => {
+    const { getRuntimeKey } = await import('@/lib/runtime-switch');
+    const homeKey = getRuntimeKey();
+    setStatuses('/source', { root: 'idle' });
+    const statusReads: string[] = [];
+    getGitStatusImplementation = async (directory) => {
+      statusReads.push(directory);
+      return { current: 'feature', isClean: true, files: [] };
+    };
+    let answer: () => void = () => {};
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    let asked: () => void = () => {};
+    const asking = new Promise<void>((resolve) => { asked = resolve; });
+    isGitRepositoryImplementation = async () => {
+      asked();
+      await answered;
+      return true;
+    };
+    requestSessionTreeMove(makeQuickIntent());
+    await asking;
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'server:other', clientToken: null });
+    if (route === 'away and back') switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+    try {
+      answer();
+      for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+      expect({ statusReads, created: createQuickWorktreeCalls, toasts: toastErrors }).toEqual({ statusReads: [], created: [], toasts: [] });
+    } finally {
+      switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+    }
+  });
+
+  // Its checkout wait belongs to that visit too: when it ends after a switch,
+  // also one away and back, the move reads no source folder for the new
+  // worktree, moves nothing and shows nothing.
+  for (const route of ['to another server', 'away and back'] as const) test(`a quick worktree move whose checkout wait ends after a switch ${route} reads no source folder`, async () => {
+    const { getRuntimeKey } = await import('@/lib/runtime-switch');
+    const homeKey = getRuntimeKey();
+    setStatuses('/source', { root: 'idle' });
+    let answer: () => void = () => {};
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    let asked: () => void = () => {};
+    const asking = new Promise<void>((resolve) => { asked = resolve; });
+    waitForWorktreeGitReadyImplementation = async () => {
+      asked();
+      await answered;
+    };
+    const resolved: string[] = [];
+    const resolveProject = resolveProjectRefImplementation;
+    resolveProjectRefImplementation = (directory) => { resolved.push(directory); return resolveProject(directory); };
+    requestSessionTreeMove(makeQuickIntent());
+    await asking;
+    resolved.length = 0;
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'server:other', clientToken: null });
+    if (route === 'away and back') switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+    try {
+      answer();
+      for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+      expect({ resolved, moved: moveCalls, removed: removeWorktreeCalls, toasts: toastErrors }).toEqual({ resolved: [], moved: [], removed: [], toasts: [] });
+    } finally {
+      switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+    }
+  });
+
+  // The end of a move belongs to that visit as well. When the session list
+  // refresh after a quick move, or the status read of a move's sessions,
+  // answers after a switch away and back, the move writes no task name and
+  // shows no success or failure.
+  for (const [kind, step] of [['a new', 'session list refresh'], ['an existing', 'session status read']] as const) test(`a move to ${kind} worktree whose ${step} answers after a switch away and back writes and shows nothing more`, async () => {
+    const { getRuntimeKey } = await import('@/lib/runtime-switch');
+    const homeKey = getRuntimeKey();
+    let answer: () => void = () => {};
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    let asked: () => void = () => {};
+    const asking = new Promise<void>((resolve) => { asked = resolve; });
+    const hold = async () => {
+      asked();
+      await answered;
+    };
+    if (step === 'session list refresh') {
+      setStatuses('/source', { root: 'idle' });
+      refreshImplementation = hold;
+    } else {
+      hostStatusReadGate = hold;
+    }
+    requestSessionTreeMove(kind === 'a new' ? makeQuickIntent() : {
+      kind: 'existing', root: makeSession('root'), descendants: [], sourceDirectory: '/source', destination: makeWorktreeMetadata(), messages: makeMoveMessages(),
+    });
+    await asking;
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'server:other', clientToken: null });
+    switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+    answer();
+    for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+    expect({ titles: titleWrites, successes: toastSuccesses, errors: toastErrors }).toEqual({ titles: [], successes: [], errors: [] });
   });
 
   test('removes a newly created worktree when git-ready setup fails', async () => {

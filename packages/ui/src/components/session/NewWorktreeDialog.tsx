@@ -25,10 +25,10 @@ import { ProviderIcon } from '@/components/sourceControl/ProviderIcon';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { getRuntimeKey } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { validateWorktreeCreate } from '@/lib/worktrees/worktreeManager';
 import { createWorktreeWithDefaults } from '@/lib/worktrees/worktreeCreate';
-import { waitForWorktreeBootstrap } from '@/lib/worktrees/worktreeBootstrap';
+import { settleContributorForkTrust } from '@/lib/worktrees/contributorForkTrust';
 import { resolveWorktreeSetupCommands } from '@/lib/sharedTrustConfirmation';
 import { getWorktreeCreateCommand } from '@/lib/openchamberConfig';
 import { getRootBranch } from '@/lib/worktrees/worktreeStatus';
@@ -367,7 +367,7 @@ export function NewWorktreeDialog({
     return () => clearTimeout(timer);
   }, [worktreeName, branchName, open, projectRef, validateInputs, validation.touched, isCreating]);
 
-  const attachLinkedItem = (item: LinkedItem) => {
+  const attachLinkedItem = (item: LinkedItem, isCurrentVisit: () => boolean) => {
     if (item.kind === 'guest') {
       useInputStore.getState().setPendingGuestIssue(item.guest);
       return;
@@ -383,6 +383,7 @@ export function NewWorktreeDialog({
         : Promise.reject(new Error('Trackers are not available here'))),
       trackerName: (provider) => readTrackerDescriptor(provider).name,
     }).then(({ references, failures }) => {
+      if (!isCurrentVisit()) return;
       if (references.length > 0) {
         usePendingComposerReferences.getState().push(references, target);
       }
@@ -394,6 +395,7 @@ export function NewWorktreeDialog({
   };
 
   const handleCreate = async () => {
+    const isCurrentVisit = captureRuntimeInstance();
     if (!projectRef || !projectDirectory) {
       toast.error(t('session.newWorktree.error.noActiveProject'));
       return;
@@ -418,7 +420,8 @@ export function NewWorktreeDialog({
 
     try {
       const item = mode === 'from-item' ? linked : null;
-      const resolvedSetupCommands = await resolveWorktreeSetupCommands(projectRef);
+      const resolvedSetupCommands = await resolveWorktreeSetupCommands(projectRef, 'machine', isCurrentVisit);
+      if (!isCurrentVisit()) return;
 
       let sourceLabel = '';
       const args: CreateWorktreeArgs = (() => {
@@ -456,19 +459,15 @@ export function NewWorktreeDialog({
       })();
 
       const metadata = await createWorktreeWithDefaults(projectRef, args);
-
+      if (!isCurrentVisit()) return;
       if (metadata.provenance?.kind === 'contributor-fork') {
-        await waitForWorktreeBootstrap(metadata.path);
-        const trust = await git.inspectCheckoutTrust(metadata.path);
-        if (trust.actions.length > 0) {
-          const run = await trustConfirmation.confirm({
-            title: t('session.newWorktree.trust.title'),
-            message: t('session.newWorktree.trust.confirmation', { actions: trust.actions.map((action) => action.label).join('\n') }),
-            action: t('session.newWorktree.trust.run'),
-            decline: t('session.newWorktree.trust.skip'),
-          });
-          await git.decideCheckoutTrust(metadata.path, trust.digest, run ? 'run' : 'skip');
-        }
+        const proceed = await settleContributorForkTrust(git, metadata.path, isCurrentVisit, (actions) => trustConfirmation.confirm({
+          title: t('session.newWorktree.trust.title'),
+          message: t('session.newWorktree.trust.confirmation', { actions: actions.map((action) => action.label).join('\n') }),
+          action: t('session.newWorktree.trust.run'),
+          decline: t('session.newWorktree.trust.skip'),
+        }));
+        if (!proceed || !isCurrentVisit()) return;
       }
 
       onOpenChange(false);
@@ -481,8 +480,9 @@ export function NewWorktreeDialog({
         }),
       });
 
-      if (item) attachLinkedItem(item);
+      if (item) attachLinkedItem(item, isCurrentVisit);
     } catch (error) {
+      if (!isCurrentVisit()) return;
       const message = error instanceof Error ? error.message : t('session.newWorktree.error.createWorktreeFailed');
       toast.error(t('session.newWorktree.error.createWorktreeFailed'), { description: message });
     } finally {

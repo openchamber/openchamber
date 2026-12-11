@@ -602,6 +602,39 @@ describe('sendMessage captured target', () => {
     }
   });
 
+  // A send reports to its caller only on the server it was sent to: after a
+  // switch to another server it reports nothing, after a switch away and back
+  // it reports the prompt it sent there.
+  for (const route of ['to another server', 'away and back']) test(`a prompt that answers after a switch ${route} ${route === 'away and back' ? 'reports to its caller' : 'reports nothing to its caller'}`, async () => {
+    const homeKey = getRuntimeKey();
+    const homeUrl = getRuntimeApiBaseUrl();
+    const target = { runtimeKey: homeKey, sessionId: 'session-captured', directory: '/captured/project' };
+    let release;
+    const answered = new Promise((resolve) => { release = resolve; });
+    let asked;
+    const asking = new Promise((resolve) => { asked = resolve; });
+    opencodeClient.sendMessage = async (params) => {
+      calls.push(params);
+      asked();
+      await answered;
+      return 'msg';
+    };
+    let sent = null;
+    const sending = useSessionUIStore.getState().sendMessage(
+      'hello', 'provider-a', 'model-a', undefined, undefined, undefined, undefined, undefined, 'normal', { target, onSent: (route) => { sent = route; } },
+    ).catch(() => undefined);
+    await asking;
+    switchRuntimeEndpoint({ apiBaseUrl: 'http://send-other.test', runtimeKey: 'send-other' });
+    try {
+      if (route === 'away and back') switchRuntimeEndpoint({ apiBaseUrl: homeUrl, runtimeKey: homeKey });
+      release();
+      await sending;
+      expect({ prompts: calls.length, sent }).toEqual({ prompts: 1, sent: route === 'away and back' ? { route: 'prompt', sessionId: 'session-captured' } : null });
+    } finally {
+      switchRuntimeEndpoint({ apiBaseUrl: homeUrl, runtimeKey: homeKey });
+    }
+  });
+
   test('does not send a captured target through a different runtime', async () => {
     let error = null;
     try {
@@ -3168,6 +3201,37 @@ describe('goal objective directory scoping', () => {
     }
   });
 
+  // A goal armed for a message belongs to the visit it was sent in. When the
+  // goal write fails because the window switched to another server, the arm
+  // is not restored, so the next message on that server starts no goal.
+  test('an armed goal whose write fails after a switch to another server leaves the composer unarmed', async () => {
+    const { apiBaseUrl, runtimeKey } = { apiBaseUrl: getRuntimeApiBaseUrl(), runtimeKey: getRuntimeKey() };
+    useSessionGoalArmStore.getState().setArmed(true, 'the first server plan');
+    let answer = () => {};
+    const answered = new Promise((resolve) => { answer = resolve; });
+    let asked = () => {};
+    const asking = new Promise((resolve) => { asked = resolve; });
+    opencodeClient.getSession = async () => {
+      asked();
+      await answered;
+      return { id: 'session-worktree', metadata: {} };
+    };
+    const sending = useSessionUIStore.getState().sendMessage(
+      'plain message', 'provider-a', 'model-a', undefined, undefined, undefined, undefined, undefined, 'normal',
+      { target: { runtimeKey, sessionId: 'session-worktree', directory: '/repo/worktree' } },
+    ).then(() => 'sent', (error) => error.message);
+    try {
+      await asking;
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://goal-other.test', runtimeKey: 'goal-other' });
+      answer();
+      await sending;
+      expect({ metadataWrites, armed: useSessionGoalArmStore.getState().armed }).toEqual({ metadataWrites: [], armed: false });
+    } finally {
+      answer();
+      switchRuntimeEndpoint({ apiBaseUrl, runtimeKey });
+    }
+  });
+
   const sendQueued = (content, queuedGoal) => useSessionUIStore.getState().sendMessage(
     content,
     'provider-a',
@@ -3770,7 +3834,7 @@ describe('send does not wait for session knowledge before showing the message', 
     });
 
     try {
-      const materialising = materializeOpenDraftSession({ providerID: 'provider-a', modelID: 'model-a' }, undefined, originalRuntimeKey);
+      const materialising = materializeOpenDraftSession({ providerID: 'provider-a', modelID: 'model-a' });
       for (let tick = 0; tick < 50 && !finishCreate; tick += 1) {
         await new Promise((resolve) => setTimeout(resolve, 0));
       }

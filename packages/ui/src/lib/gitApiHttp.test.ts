@@ -1915,6 +1915,8 @@ describe('gitApiHttp network operations', () => {
     let resolveExecute: (response: Response) => void = () => {
       throw new Error('execute request did not start');
     };
+    let executeSent: () => void = () => {};
+    const executing = new Promise<void>((resolve) => { executeSent = resolve; });
     const statusRequests = new Map<string, number>();
     // SAFETY: This test double implements the fetch arguments and always returns a Response.
     globalThis.fetch = (async (input) => {
@@ -1933,6 +1935,7 @@ describe('gitApiHttp network operations', () => {
         });
       }
       if (url.endsWith('/execute')) {
+        executeSent();
         return new Promise<Response>((resolve) => {
           resolveExecute = resolve;
         });
@@ -1946,7 +1949,7 @@ describe('gitApiHttp network operations', () => {
       await getGitStatus(request.directory);
       const plan = await planNetworkOperation(request);
       const completion = executeNetworkOperation(plan.operationId);
-      await Promise.resolve();
+      await executing;
 
       switchRuntimeEndpoint({ apiBaseUrl: 'https://runtime-b.example', runtimeKey: 'runtime-b' });
       await getGitStatus(request.directory);
@@ -1963,6 +1966,76 @@ describe('gitApiHttp network operations', () => {
       expect(statusRequests.get('runtime-a.example')).toBe(2);
     } finally {
       restoreMocks();
+    }
+  });
+  test('a mutation answered after a server switch leaves the status read of the new server for the same path current', async () => {
+    const { useGitStore } = await import('@/stores/useGitStore');
+    const { registerRuntimeAPIs } = await import('@/contexts/runtimeAPIRegistry');
+    const { createWebAPIs } = await import('../../../web/src/api/index');
+    const facade = await import('./gitApi');
+    const mutations = {
+      checkout: (directory: string) => checkoutBranch(directory, 'feature'),
+      stage: (directory: string) => stageGitFiles(directory, ['a.ts']),
+      // The phone stages through the facade, over the web APIs the app registers.
+      'stage through the facade': (directory: string) => facade.stageGitFiles(directory, ['a.ts']),
+    };
+    registerRuntimeAPIs(createWebAPIs());
+    try {
+      for (const [name, mutate] of Object.entries(mutations)) {
+        installWindowMock();
+        const directory = `/repo-answered-${name.replaceAll(' ', '-')}`;
+        const statusRequests = new Map<string, number>();
+        const answers = new Map<string, (response: Response) => void>();
+        const asked = new Map<string, () => void>();
+        const askedFor = (route: string) => new Promise<void>((resolve) => { asked.set(route, resolve); });
+        const held = (route: string) => new Promise<Response>((answer) => {
+          answers.set(route, answer);
+          asked.get(route)?.();
+        });
+        // SAFETY: This test double implements the fetch arguments and always returns a Response.
+        globalThis.fetch = (async (input) => {
+          const url = String(input);
+          if (url.includes('/auth/url-token')) return Response.json({});
+          if (url.includes('/api/git/status')) {
+            const runtime = new URL(url).hostname;
+            statusRequests.set(runtime, (statusRequests.get(runtime) ?? 0) + 1);
+            if (runtime === 'runtime-b.example') return held('status');
+            return Response.json({ current: 'main', tracking: null, ahead: 0, behind: 0, files: [], isClean: true });
+          }
+          if (url.includes('/api/git/checkout') || url.includes('/api/git/stage')) return held('mutation');
+          if (url.includes('/api/git/projects')) return Response.json({ projects: [{ directory, isGitRepository: true }] });
+          return Response.json({});
+        }) as typeof fetch;
+        try {
+          switchRuntimeEndpoint({ apiBaseUrl: 'https://runtime-a.example', runtimeKey: 'runtime-a' });
+          await getGitStatus(directory);
+          const mutationAsked = askedFor('mutation');
+          const answered = mutate(directory);
+          await mutationAsked;
+
+          switchRuntimeEndpoint({ apiBaseUrl: 'https://runtime-b.example', runtimeKey: 'runtime-b' });
+          useGitStore.getState().resetForRuntimeSwitch('runtime-b');
+          const statusAsked = askedFor('status');
+          const read = useGitStore.getState().fetchStatus(directory, createWebAPIs().git);
+          await statusAsked;
+          answers.get('mutation')?.(Response.json({ success: true, branch: 'feature' }));
+          await answered;
+          answers.get('status')?.(Response.json({ current: 'second-server', tracking: null, ahead: 0, behind: 0, files: [], isClean: true }));
+          await read;
+          expect(useGitStore.getState().getDirectoryState(directory)?.status?.current).toBe('second-server');
+          await getGitStatus(directory);
+          expect(statusRequests.get('runtime-b.example')).toBe(1);
+
+          switchRuntimeEndpoint({ apiBaseUrl: 'https://runtime-a.example', runtimeKey: 'runtime-a' });
+          await getGitStatus(directory);
+          expect(statusRequests.get('runtime-a.example')).toBe(2);
+        } finally {
+          restoreMocks();
+        }
+      }
+    } finally {
+      registerRuntimeAPIs(null);
+      useGitStore.getState().resetForRuntimeSwitch(getRuntimeKey());
     }
   });
 });

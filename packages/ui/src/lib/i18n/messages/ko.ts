@@ -2564,6 +2564,7 @@ export const dict: Record<I18nKey, string> = {
   'session.newWorktree.error.branchNameRequired': '브랜치 이름은 필수입니다',
   'session.newWorktree.error.worktreeDirectoryRequired': '워크트리 디렉터리 필수',
   'session.newWorktree.error.createWorktreeFailed': '워크트리 생성에 실패했습니다',
+  'session.newWorktree.error.cancelledBySwitch': '서버가 바뀌어 새 워크트리 만들기를 멈췄습니다. 새 세션을 시작해 다시 시도하세요.',
   'session.newWorktree.error.changeRequestAuthorityMissing': '이 풀 리퀘스트는 더 이상 사용할 수 없습니다. 다시 고르세요.',
   'session.newWorktree.mr.authorityMissing': '이 머지 리퀘스트는 더 이상 사용할 수 없습니다. 다시 고르세요.',
   'session.newWorktree.trust.confirmation': '이 워크트리에는 다른 사람의 포크에서 온 코드가 있습니다. 다음 명령은 그 코드를 이 컴퓨터에서 실행합니다.\n\n{actions}\n\n건너뛰면 실행하지 않고 워크트리를 만듭니다. 코드를 확인한 뒤 직접 실행할 수 있습니다.',

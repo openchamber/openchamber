@@ -18,6 +18,7 @@ let activationPending: Promise<void> | undefined
 let selectionSource: 'auto' | 'manual' = 'auto'
 const createdWorktreeProjects: Array<{ id: string; path: string }> = []
 let waitForCheckoutImplementation: (directory: string) => Promise<void> = async () => undefined
+let setupLookupImplementation: () => Promise<string[]> = async () => []
 // Sync's session→directory index. `createSession` writes it, and directory
 // resolution reads it as the authoritative source, so the mock has to keep one.
 const sessionDirectoryRegistry = new Map<string, string>()
@@ -117,6 +118,7 @@ mock.module("@/lib/opencode/client", () => ({
   OpencodeApiError: Error,
   opencodeClient: {
     getDirectory: () => null,
+    getDirectoryAvailability: async () => "available",
     getFilesystemHome: mock(async () => "/home/test"),
     getFilesystemHomeInfo: async () => ({ home: "/home/test" }),
     createDirectory: mock(async (path: string) => ({ success: true, path })),
@@ -256,6 +258,7 @@ mock.module("../selection-store", () => ({
 // Spread the real module so the stub stays a patch: anything else importing
 // runtime-switch in this process still gets its remaining exports.
 const runtimeSwitchModule = await import("@/lib/runtime-switch")
+const { switchRuntimeEndpoint } = runtimeSwitchModule
 mock.module("@/lib/runtime-switch", () => ({
   ...runtimeSwitchModule,
   getRuntimeApiBaseUrl: () => "",
@@ -390,7 +393,7 @@ mock.module("@/lib/openchamberConfig", () => ({
   substituteCommandVariables: (command: string) => command,
 }))
 mock.module("@/lib/sharedTrustConfirmation", () => ({
-  resolveWorktreeSetupCommands: async () => [],
+  resolveWorktreeSetupCommands: () => setupLookupImplementation(),
   resolveWorktreeTeardownCommands: async () => [],
 }))
 
@@ -524,6 +527,96 @@ describe("issue 2039 draft auto-accept", () => {
     expect(createSessionCalls).toHaveLength(1)
     expect(permissionAutoAcceptCalls).toEqual([["ses_issue_2039", "safety"]])
     expect(useSessionUIStore.getState().currentSessionId).toBe("ses_issue_2039")
+  })
+
+  // The draft belongs to the server visit it was sent in. A switch while its
+  // chat folder is still being prepared stops it before a session is created,
+  // also after a switch back to the first server, and leaves the draft open.
+  for (const route of ["to another server", "away and back"] as const) test(`a draft whose folder is prepared after a switch ${route} creates no session and stays open`, async () => {
+    const original = useSessionUIStore.getState().prepareChatDraftDirectory
+    let prepare: () => void = () => {}
+    const prepared = new Promise<void>((resolve) => { prepare = resolve })
+    let started: () => void = () => {}
+    const preparing = new Promise<void>((resolve) => { started = resolve })
+    useSessionUIStore.setState({ prepareChatDraftDirectory: async () => {
+      started()
+      await prepared
+      return "/home/test/.config/openchamber/chats/new-chat"
+    } })
+    useSessionUIStore.getState().openNewSessionDraft()
+    const pending = materializeOpenDraftSession({ providerID: "provider", modelID: "model" }).then(() => "created", (error: Error) => error.message)
+    try {
+      await preparing
+      switchRuntimeEndpoint({ apiBaseUrl: "https://other.test", runtimeKey: "server:other", clientToken: null })
+      if (route === "away and back") switchRuntimeEndpoint({ apiBaseUrl: "", runtimeKey: "test-runtime", clientToken: null })
+      prepare()
+      expect(await pending).toBe("Message was not sent because the runtime changed.")
+      expect(createSessionCalls).toEqual([])
+      expect(useSessionUIStore.getState().newSessionDraft.open).toBe(true)
+    } finally {
+      prepare()
+      useSessionUIStore.setState({ prepareChatDraftDirectory: original })
+      switchRuntimeEndpoint({ apiBaseUrl: "", runtimeKey: "test-runtime", clientToken: null })
+    }
+  })
+
+  // A draft in a worktree starts in the project's folder inside that checkout.
+  // The folder is read and checked on the server the draft was sent in: when
+  // the read answers after a switch, also one away and back, no folder is
+  // checked on either server, no toast is shown and no session is created.
+  // Without a switch the missing folder is checked, warned about, and the
+  // session starts at the checkout root. The draft's own folder check when it
+  // opens has finished before the draft is sent.
+  for (const route of ["to another server", "away and back", "without a switch"] as const) test(`a worktree draft whose project folder answers ${route === "without a switch" ? "without a switch starts at the checkout root it checked" : `after a switch ${route} checks no folder and creates no session`}`, async () => {
+    const worktree = { path: "/worktrees/feature", projectDirectory: "/repo", branch: "feature", label: "feature" }
+    const originalWorktrees = useSessionUIStore.getState().availableWorktreesByProject
+    projectsState.projects = [{ id: "project", path: "/repo" }]
+    useSessionUIStore.setState({ availableWorktreesByProject: new Map([["/repo", [worktree]]]) })
+    const gitRequests: string[] = []
+    let holding = false
+    let answer: () => void = () => {}
+    const answered = new Promise<void>((resolve) => { answer = resolve })
+    let asked: () => void = () => {}
+    const asking = new Promise<void>((resolve) => { asked = resolve })
+    let opened: () => void = () => {}
+    const openChecked = new Promise<void>((resolve) => { opened = resolve })
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost")
+      if (url.pathname.startsWith("/api/git/")) gitRequests.push(url.pathname)
+      if (url.pathname === "/api/git/validate-directory") opened()
+      if (holding && url.pathname === "/api/git/toplevel") {
+        asked()
+        await answered
+      }
+      return Response.json({ root: "/repo", prefix: "ai", valid: false, insideWorktreeRoot: false })
+    })
+    const { toast } = await import("@/components/ui")
+    const warning = spyOn(toast, "warning")
+    useSessionUIStore.getState().openNewSessionDraft({ target: "project", selectedProjectId: "project", directoryOverride: worktree.path })
+    await openChecked
+    gitRequests.length = 0
+    holding = true
+    const pending = materializeOpenDraftSession({ providerID: "provider", modelID: "model" }).then(() => "created", (error: Error) => error.message)
+    try {
+      await asking
+      if (route !== "without a switch") switchRuntimeEndpoint({ apiBaseUrl: "https://other.test", runtimeKey: "server:other", clientToken: null })
+      if (route === "away and back") switchRuntimeEndpoint({ apiBaseUrl: "", runtimeKey: "test-runtime", clientToken: null })
+      answer()
+      const checks = () => gitRequests.filter((path) => path !== "/api/git/toplevel")
+      if (route === "without a switch") {
+        expect(await pending).toBe("created")
+        expect({ checked: checks().length > 0, warned: warning.mock.calls.length > 0, directory: createSessionCalls[0]?.directory }).toEqual({ checked: true, warned: true, directory: worktree.path })
+      } else {
+        expect(await pending).toBe("Message was not sent because the runtime changed.")
+        expect({ checks: checks(), warnings: warning.mock.calls.length, created: createSessionCalls }).toEqual({ checks: [], warnings: 0, created: [] })
+      }
+    } finally {
+      answer()
+      fetchSpy.mockRestore()
+      warning.mockRestore()
+      useSessionUIStore.setState({ availableWorktreesByProject: originalWorktrees })
+      switchRuntimeEndpoint({ apiBaseUrl: "", runtimeKey: "test-runtime", clientToken: null })
+    }
   })
 
   test("writes the Settings default onto a new space session, which no server does for it", async () => {
@@ -931,6 +1024,71 @@ describe("assistant answer worktree routing", () => {
 
     expect(sessionCreated).toBe(false)
     expect(requests.some((request) => request.url.includes("worktree") && request.method !== "GET")).toBe(true)
+  })
+
+  // A fork into a new worktree belongs to the server visit it was asked in:
+  // when its setup lookup answers after a switch away and back, it creates no
+  // worktree and no session.
+  test("a fork whose setup lookup answers after a switch away and back creates nothing", async () => {
+    projectsState.projects = [{ id: "project", path: "/repo" }]
+    createdWorktreeProjects.length = 0
+    const state = useSessionUIStore.getState()
+    const originalCreateSession = state.createSession
+    let sessionCreated = false
+    useSessionUIStore.setState({ createSession: async () => { sessionCreated = true; return null } })
+    setupLookupImplementation = async () => {
+      switchRuntimeEndpoint({ apiBaseUrl: "https://other.test", runtimeKey: "server:other", clientToken: null })
+      switchRuntimeEndpoint({ apiBaseUrl: "", runtimeKey: "test-runtime", clientToken: null })
+      return ["bun install"]
+    }
+    try {
+      await state.createSessionFromAssistantMessage({ sessionId: "source-session", directory: "/repo", text: "Implement the plan" }, {
+        providerID: "provider", modelID: "model", variant: "", agent: "build", instructions: "Follow the answer", createWorktree: true,
+      })
+      expect({ worktrees: createdWorktreeProjects, sessionCreated }).toEqual({ worktrees: [], sessionCreated: false })
+    } finally {
+      setupLookupImplementation = async () => []
+      useSessionUIStore.setState({ createSession: originalCreateSession })
+      projectsState.projects = []
+      switchRuntimeEndpoint({ apiBaseUrl: "", runtimeKey: "test-runtime", clientToken: null })
+    }
+  })
+
+  // A fork whose session could not be created removes its new worktree; when
+  // the window switches while that removal is out, the fork reports no failure
+  // in the later visit.
+  test("a fork whose worktree removal answers after a switch away and back reports nothing", async () => {
+    projectsState.projects = [{ id: "project", path: "/repo" }]
+    const state = useSessionUIStore.getState()
+    const originalCreateSession = state.createSession
+    let answer = () => {}
+    const answered = new Promise<void>((resolve) => { answer = resolve })
+    let asked = () => {}
+    const asking = new Promise<void>((resolve) => { asked = resolve })
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (String(input).includes("worktree") && (init?.method ?? "GET") !== "GET") {
+        asked()
+        await answered
+      }
+      return new Response(JSON.stringify({ root: "/repo", prefix: "", success: true }), { status: 200 })
+    })
+    useSessionUIStore.setState({ createSession: async () => null })
+    try {
+      const fork = state.createSessionFromAssistantMessage({ sessionId: "source-session", directory: "/repo", text: "Implement the plan" }, {
+        providerID: "provider", modelID: "model", variant: "", agent: "build", instructions: "Follow the answer", createWorktree: true,
+      }).then(() => "done", (error: Error) => error.message)
+      await asking
+      switchRuntimeEndpoint({ apiBaseUrl: "https://other.test", runtimeKey: "server:other", clientToken: null })
+      switchRuntimeEndpoint({ apiBaseUrl: "", runtimeKey: "test-runtime", clientToken: null })
+      answer()
+      expect(await fork).toBe("done")
+    } finally {
+      answer()
+      fetchSpy.mockRestore()
+      useSessionUIStore.setState({ createSession: originalCreateSession })
+      projectsState.projects = []
+      switchRuntimeEndpoint({ apiBaseUrl: "", runtimeKey: "test-runtime", clientToken: null })
+    }
   })
 
   test("creates a sibling worktree from the captured source worktree directory", async () => {

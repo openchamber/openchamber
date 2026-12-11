@@ -1,11 +1,12 @@
 import { isPendingDraftWorktreeRequest } from '@/lib/worktrees/pendingDraftWorktree';
-import { isSpaceCreationRequest } from './space-creation-requests';
+import { isSpaceCreationRequest, isStoppedSpaceCreationRequest } from './space-creation-requests';
 import { spaceOfTarget, type SpaceTarget } from './space-model-offer';
 import { useSpacesStore } from './spaces-store';
 
-type ParallelRunPlace = { kind: 'host' } | { kind: 'preparing' } | { kind: 'space'; directory: string };
+type ParallelRunPlace = { kind: 'host' } | { kind: 'preparing' } | { kind: 'unavailable' } | { kind: 'space'; directory: string };
 
 export const parallelRunPlaceOf = (target: SpaceTarget): ParallelRunPlace => {
+  if (isStoppedSpaceCreationRequest(target.requestId)) return { kind: 'unavailable' };
   if (isSpaceCreationRequest(target.requestId) && isPendingDraftWorktreeRequest(target.requestId)) return { kind: 'preparing' };
   const space = spaceOfTarget(target);
   if (!space) return { kind: isSpaceCreationRequest(target.requestId) ? 'preparing' : 'host' };

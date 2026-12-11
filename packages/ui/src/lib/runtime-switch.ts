@@ -21,6 +21,7 @@ const RUNTIME_ENDPOINT_WILL_CHANGE_EVENT = 'openchamber:runtime-endpoint-will-ch
 let activeApiBaseUrl = '';
 let activeRuntimeKey = '';
 let instanceGeneration = 0;
+let endpointSwitches = 0;
 let activeSshForwarded: boolean | null = null;
 
 const setWindowRuntimeValue = <K extends '__OPENCHAMBER_API_BASE_URL__' | '__OPENCHAMBER_CLIENT_TOKEN__' | '__OPENCHAMBER_RUNTIME_HEADERS__'>(
@@ -132,6 +133,12 @@ export const captureRuntimeInstance = (): (() => boolean) => {
   return () => generation === instanceGeneration && runtimeKey === getRuntimeKey();
 };
 
+export const captureRuntimeServer = (): (() => boolean) => {
+  const switches = endpointSwitches;
+  const runtimeKey = getRuntimeKey();
+  return () => runtimeKey === getRuntimeKey() || switches === endpointSwitches;
+};
+
 export const initializeRuntimeEndpoint = (options: { apiBaseUrl?: string | null; runtimeKey?: string | null } = {}): void => {
   if (activeApiBaseUrl || activeRuntimeKey) {
     return;
@@ -166,6 +173,7 @@ export const switchRuntimeEndpoint = (options: { apiBaseUrl: string; clientToken
   activeApiBaseUrl = apiBaseUrl;
   activeRuntimeKey = runtimeKey;
   if (runtimeChanged) instanceGeneration += 1;
+  endpointSwitches += 1;
   activeSshForwarded = sshForwarded;
   if (typeof window !== 'undefined') {
     const runtimeWindow = window as typeof window & {

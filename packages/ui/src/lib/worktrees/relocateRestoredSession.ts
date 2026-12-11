@@ -10,6 +10,7 @@ import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useGlobalSyncStore } from '@/sync/global-sync-store';
 import { moveSessionToDirectory } from '@/sync/session-actions';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { findWorktreeArchiveForSession, restoreArchivedWorktree } from '@/lib/worktrees/worktreeArchive';
 
 export type RestoredSessionRelocation =
   | { outcome: 'kept' }
@@ -22,8 +23,8 @@ type RelocationDeps = {
   getActiveSessions: () => readonly Session[];
   getDirectoryAvailability: (directory: string) => Promise<'available' | 'missing' | 'unknown'>;
   resolveProjectRoot: (session: Session) => string | null;
-  moveSession: (session: Session, sourceDirectory: string, destinationDirectory: string) => Promise<string>;
-  restoreArchivedWorktree: (session: Session, projectRoot: string) => Promise<boolean>;
+  moveSession: (session: Session, sourceDirectory: string, destinationDirectory: string, isCurrent: () => boolean) => Promise<string>;
+  restoreArchivedWorktree: (session: Session, projectRoot: string, isCurrent: () => boolean) => Promise<boolean>;
 };
 
 const resolveProjectRootFromStores = (session: Session): string | null => {
@@ -42,17 +43,16 @@ const resolveProjectRootFromStores = (session: Session): string | null => {
   return ownership.bySessionId.get(session.id)?.projectRoot ?? null;
 };
 
-const restoreArchivedWorktreeOfSession = async (session: Session, projectRoot: string): Promise<boolean> => {
+const restoreArchivedWorktreeOfSession = async (session: Session, projectRoot: string, isCurrent: () => boolean): Promise<boolean> => {
   const project = useProjectsStore.getState().projects.find((entry) => normalizePath(entry.path) === projectRoot);
   if (!project) return false;
-  const { findWorktreeArchiveForSession, restoreArchivedWorktree } = await import('@/lib/worktrees/worktreeArchive');
   try {
     const archive = await findWorktreeArchiveForSession(projectRoot, session.id);
-    if (!archive) return false;
-    const result = await restoreArchivedWorktree({ project: { id: project.id, path: project.path }, archive });
+    if (!archive || !isCurrent()) return false;
+    const result = await restoreArchivedWorktree({ project: { id: project.id, path: project.path }, archive, isCurrent });
     return result.outcome === 'restored';
   } catch (error) {
-    toast.error(formatMessage(useI18nStore.getState().dictionary, 'sessions.archive.worktree.restoreFailed'), {
+    if (isCurrent()) toast.error(formatMessage(useI18nStore.getState().dictionary, 'sessions.archive.worktree.restoreFailed'), {
       description: error instanceof Error ? error.message : String(error),
     });
     return false;
@@ -79,27 +79,30 @@ const collectDescendantsInDirectory = (
 
 export async function relocateRestoredSessionIfDirectoryMissing(
   sessionId: string,
+  isCurrent: () => boolean,
   deps: RelocationDeps = defaultDeps,
 ): Promise<RestoredSessionRelocation> {
   const session = deps.getSession(sessionId);
   const sourceDirectory = normalizePath(session?.directory ?? null);
   if (!session || !sourceDirectory) return { outcome: 'kept' };
-  if (await deps.getDirectoryAvailability(sourceDirectory) !== 'missing') return { outcome: 'kept' };
+  if (await deps.getDirectoryAvailability(sourceDirectory) !== 'missing' || !isCurrent()) return { outcome: 'kept' };
 
   const projectRoot = normalizePath(deps.resolveProjectRoot(session));
   if (!projectRoot || projectRoot === sourceDirectory) return { outcome: 'kept' };
-  if (await deps.restoreArchivedWorktree(session, projectRoot)) return { outcome: 'worktreeRestored' };
-  if (await deps.getDirectoryAvailability(sourceDirectory) !== 'missing') return { outcome: 'kept' };
-  if (await deps.getDirectoryAvailability(projectRoot) !== 'available') return { outcome: 'kept' };
+  if (await deps.restoreArchivedWorktree(session, projectRoot, isCurrent) && isCurrent()) return { outcome: 'worktreeRestored' };
+  if (!isCurrent()) return { outcome: 'kept' };
+  if (await deps.getDirectoryAvailability(sourceDirectory) !== 'missing' || !isCurrent()) return { outcome: 'kept' };
+  if (await deps.getDirectoryAvailability(projectRoot) !== 'available' || !isCurrent()) return { outcome: 'kept' };
 
   try {
     const tree = [...collectDescendantsInDirectory(session, deps.getActiveSessions(), sourceDirectory), session];
     for (const member of tree) {
-      await deps.moveSession(member, sourceDirectory, projectRoot);
+      if (!isCurrent()) return { outcome: 'kept' };
+      await deps.moveSession(member, sourceDirectory, projectRoot, isCurrent);
     }
-    return { outcome: 'moved', projectRoot };
+    return isCurrent() ? { outcome: 'moved', projectRoot } : { outcome: 'kept' };
   } catch (error) {
-    return { outcome: 'failed', error: error instanceof Error ? error : new Error(String(error)) };
+    return isCurrent() ? { outcome: 'failed', error: error instanceof Error ? error : new Error(String(error)) } : { outcome: 'kept' };
   }
 }
 
@@ -108,8 +111,9 @@ const projectLabelFor = (projectRoot: string): string => {
   return project?.label?.trim() || projectRoot.split('/').filter(Boolean).pop() || projectRoot;
 };
 
-export async function relocateRestoredSessionWithNotice(sessionId: string): Promise<void> {
-  const result = await relocateRestoredSessionIfDirectoryMissing(sessionId);
+export async function relocateRestoredSessionWithNotice(sessionId: string, isCurrent: () => boolean): Promise<void> {
+  const result = await relocateRestoredSessionIfDirectoryMissing(sessionId, isCurrent);
+  if (!isCurrent()) return;
   const dictionary = useI18nStore.getState().dictionary;
   if (result.outcome === 'worktreeRestored') {
     toast.success(formatMessage(dictionary, 'sessions.archive.worktree.restored'), {

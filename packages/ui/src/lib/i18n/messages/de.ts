@@ -2296,6 +2296,7 @@ export const dict = {
   'session.newWorktree.error.branchNameRequired': 'Branch-Name ist erforderlich',
   'session.newWorktree.error.worktreeDirectoryRequired': 'Worktree-Verzeichnis ist erforderlich',
   'session.newWorktree.error.createWorktreeFailed': 'Fehler beim Erstellen des Worktrees',
+  'session.newWorktree.error.cancelledBySwitch': 'Das Erstellen des neuen Worktrees wurde beendet, weil sich der Server geändert hat. Starte eine neue Sitzung, um es erneut zu versuchen.',
   'session.newWorktree.error.changeRequestAuthorityMissing': 'Dieser Pull Request ist nicht mehr verfügbar. Wähle ihn erneut.',
   'session.newWorktree.mr.authorityMissing': 'Dieser Merge Request ist nicht mehr verfügbar. Wähle ihn erneut.',
   'session.newWorktree.trust.confirmation': 'Dieser Worktree enthält Code aus dem Fork einer anderen Person. Diese Befehle würden diesen Code auf deinem Rechner ausführen:\n\n{actions}\n\nMit Überspringen wird der Worktree erstellt, ohne sie auszuführen. Du kannst sie selbst ausführen, nachdem du den Code gelesen hast.',

@@ -2298,6 +2298,7 @@ export const dict = {
   'session.newWorktree.error.branchNameRequired': "Il nome del branch è obbligatorio",
   'session.newWorktree.error.worktreeDirectoryRequired': "La directory del worktree è obbligatoria",
   'session.newWorktree.error.createWorktreeFailed': "Impossibile creare il worktree",
+  'session.newWorktree.error.cancelledBySwitch': 'La creazione del nuovo worktree si è interrotta perché il server è cambiato. Avvia una nuova sessione per riprovare.',
   'session.newWorktree.error.changeRequestAuthorityMissing': "Questa pull request non è più disponibile. Selezionala di nuovo.",
   'session.newWorktree.mr.authorityMissing': "Questa merge request non è più disponibile. Selezionala di nuovo.",
   'session.newWorktree.trust.confirmation': "Questo worktree contiene codice del fork di qualcun altro. Questi comandi eseguirebbero quel codice sulla tua macchina:\n\n{actions}\n\nSalta crea il worktree senza eseguirli. Puoi eseguirli tu stesso dopo aver letto il codice.",

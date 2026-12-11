@@ -23,6 +23,7 @@ import { listSpacePlaces, type SpaceFailure, type SpacePlace, type SpaceStart } 
 import { startSpaceCreation, type SpaceModelAccess } from '@/lib/spaces/space-creation';
 import { composerModelForSpaceAccess } from '@/lib/spaces/space-model-offer';
 import { resolveSpaceSetupPlan } from '@/lib/spaces/space-setup';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { failureOfError, spaceFailureText } from './spaceFailureText';
@@ -174,15 +175,19 @@ export const NewSpaceDialog: React.FC<NewSpaceDialogProps> = ({ open, onOpenChan
     setSubmitting(true);
     setSubmitError(null);
     const grants: SpaceModelAccess[] = chosenAccess.map((provider) => modelGrantOf(provider, access[provider.id]));
+    const isCurrentVisit = captureRuntimeInstance();
     try {
-      const setup = await resolveSpaceSetupPlan(project.path);
-      await startSpaceCreation({
+      const setup = await resolveSpaceSetupPlan(project.path, isCurrentVisit);
+      if (!isCurrentVisit()) return;
+      const created = await startSpaceCreation({
         projectId: project.id,
         setup,
         request: { projectDirectory: project.path, placeId: place.id, name: name.trim(), start: effectiveStart, network: { mode: effectiveMode, domains: effectiveMode === 'allowlist' ? domains : [] } },
         access: grants,
         refusalMessage: t('spaces.create.queueRefused'),
+        isCurrentVisit,
       });
+      if (!created || !isCurrentVisit()) return;
       const model = composerModelForSpaceAccess(grants.map((grant) => grant.provider));
       if (model) {
         useConfigStore.getState().setProvider(model.providerId);
@@ -191,7 +196,7 @@ export const NewSpaceDialog: React.FC<NewSpaceDialogProps> = ({ open, onOpenChan
       onOpenChange(false);
     } catch (error) {
       if (!(error instanceof Error)) throw error;
-      setSubmitError(spaceFailureText(t, failureOfError(error)));
+      if (isCurrentVisit()) setSubmitError(spaceFailureText(t, failureOfError(error)));
     } finally {
       setSubmitting(false);
     }

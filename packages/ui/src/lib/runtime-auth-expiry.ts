@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { captureRuntimeInstance } from './runtime-switch';
 
 
 export type AuthSessionState = 'ok' | 'expired' | 'reauthenticating';
@@ -36,8 +37,8 @@ export const waitForAuthSession = (signal: AbortSignal): Promise<void> => new Pr
 const CONFIRM_PROBE_MIN_INTERVAL_MS = 15_000;
 const FOCUS_REVALIDATE_MIN_INTERVAL_MS = 5 * 60_000;
 
-let lastProbeAt = 0;
-let probeInFlight = false;
+let lastProbe = { at: 0, isCurrentVisit: (): boolean => false };
+let probeInFlight: (() => boolean) | null = null;
 
 const isExcludedAuthPath = (url: string): boolean => (
   url.includes('/auth/session') || url.includes('/api/client-auth/')
@@ -56,11 +57,14 @@ const isClassifiablePath = (url: string): boolean => {
 };
 
 const confirmSessionExpired = async (): Promise<void> => {
-  if (probeInFlight) return;
-  probeInFlight = true;
+  if (probeInFlight?.()) return;
+  const isCurrentVisit = captureRuntimeInstance();
+  probeInFlight = isCurrentVisit;
   try {
     const { runtimeFetch } = await import('./runtime-fetch');
+    if (!isCurrentVisit()) return;
     const response = await runtimeFetch('/auth/session', { credentials: 'include' });
+    if (!isCurrentVisit()) return;
     if (response.status === 401) {
       useAuthSessionStore.getState().markExpired();
       return;
@@ -73,7 +77,7 @@ const confirmSessionExpired = async (): Promise<void> => {
     // Transport failure is connectivity, not authentication; the connection
     // status machinery owns that story.
   } finally {
-    probeInFlight = false;
+    if (probeInFlight === isCurrentVisit) probeInFlight = null;
   }
 };
 
@@ -82,8 +86,8 @@ export const observeRuntimeAuthResponse = (url: string, status: number): void =>
   if (useAuthSessionStore.getState().state === 'expired') return;
   if (!isClassifiablePath(url)) return;
   const now = Date.now();
-  if (now - lastProbeAt < CONFIRM_PROBE_MIN_INTERVAL_MS) return;
-  lastProbeAt = now;
+  if (lastProbe.isCurrentVisit() && now - lastProbe.at < CONFIRM_PROBE_MIN_INTERVAL_MS) return;
+  lastProbe = { at: now, isCurrentVisit: captureRuntimeInstance() };
   void confirmSessionExpired();
 };
 
@@ -98,7 +102,7 @@ export const installAuthSessionFocusWatch = (): void => {
     const now = Date.now();
     if (now - lastConfirmedAt < FOCUS_REVALIDATE_MIN_INTERVAL_MS) return;
     lastConfirmedAt = now;
-    lastProbeAt = now;
+    lastProbe = { at: now, isCurrentVisit: captureRuntimeInstance() };
     void confirmSessionExpired();
   };
   document.addEventListener('visibilitychange', () => {

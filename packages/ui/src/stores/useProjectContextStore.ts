@@ -58,6 +58,7 @@ interface ProjectContextActions {
   createNote: (
     project: ProjectRef,
     value: { body: string; source?: ProjectNoteSource; origin?: { sessionId: string; messageId?: string } },
+    isCurrentVisit?: () => boolean,
   ) => Promise<ProjectNote | null>;
   saveNoteBody: (project: ProjectRef, noteId: string, body: string) => Promise<boolean>;
   setNotePinned: (project: ProjectRef, noteId: string, pinned: boolean) => Promise<boolean>;
@@ -252,7 +253,7 @@ export const useProjectContextStore = create<ProjectContextStore>((set, get) => 
       }
     },
 
-    createNote: async (project, value) => {
+    createNote: async (project, value, isCurrentVisit = () => true) => {
       const projectId = resolveProjectContextId(project);
       const body = value.body.trim();
       if (!projectId || !body) return null;
@@ -261,15 +262,15 @@ export const useProjectContextStore = create<ProjectContextStore>((set, get) => 
       flags.notes = true;
 
       try {
-        const { note, context } = await enqueueWrite(
-          projectId,
-          'notes',
-          () => createProjectNote(project, { ...value, body }),
-        );
+        const { note, context } = await enqueueWrite(projectId, 'notes', () => {
+          if (!isCurrentVisit()) throw new Error('The server changed before the note was saved');
+          return createProjectNote(project, { ...value, body });
+        });
+        if (!isCurrentVisit()) return null;
         patchEntry(projectId, { notes: context.notes, loaded: true, error: null });
         return note;
       } catch (error) {
-        patchEntry(projectId, { error: errorMessage(error, 'Failed to create note') });
+        if (isCurrentVisit()) patchEntry(projectId, { error: errorMessage(error, 'Failed to create note') });
         return null;
       } finally {
         flags.notes = false;

@@ -5,7 +5,7 @@ import { spaceModelRefusal, stoppedSpaceOfTarget } from './space-model-access';
 import { activeSpaceTarget, composerModelForSpaceAccess, noteSpaceModelAccess, resetSpaceModelAccess, spaceModelOffer, spaceOfferAllows } from './space-model-offer';
 import { createPendingDraftWorktreeRequest, resolvePendingDraftWorktreeRequest } from '@/lib/worktrees/pendingDraftWorktree';
 import { parallelRunPlaceOf } from './parallel-run-place';
-import { noteSpaceCreationRequest, resetSpaceCreationRequests } from './space-creation-requests';
+import { noteSpaceCreationRequest, resetSpaceCreationRequests, stopSpaceCreationRequestsForRuntimeSwitch } from './space-creation-requests';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSelectionStore } from '@/sync/selection-store';
@@ -230,7 +230,7 @@ describe('what a space\'s model picker offers', () => {
     expect(spaceModelRefusal(session, 'openai')).toBeNull();
   });
 
-  test('a parallel run goes to the draft\'s space, waits for one being made, and stays on the host only for a host draft', () => {
+  test('a parallel run goes to the draft\'s space, waits for one being made, runs nowhere for one a switch stopped, and stays on the host only for a host draft', () => {
     expect(parallelRunPlaceOf({ requestId: null, directory: '/home/me/app' })).toEqual({ kind: 'host' });
     listed(running());
     expect(parallelRunPlaceOf(session)).toEqual({ kind: 'space', directory: DIRECTORY });
@@ -248,6 +248,10 @@ describe('what a space\'s model picker offers', () => {
     expect(parallelRunPlaceOf({ requestId: 'r2', directory: '/home/me/app' })).toEqual({ kind: 'preparing' });
     listed(running());
     expect(parallelRunPlaceOf({ requestId: 'r2', directory: '/home/me/app' })).toEqual({ kind: 'space', directory: DIRECTORY });
+    const stopped = createPendingDraftWorktreeRequest();
+    noteSpaceCreationRequest(stopped, ID);
+    stopSpaceCreationRequestsForRuntimeSwitch();
+    expect(parallelRunPlaceOf({ requestId: stopped, directory: '/home/me/app' })).toEqual({ kind: 'unavailable' });
     resetSpaceCreationRequests();
   });
 

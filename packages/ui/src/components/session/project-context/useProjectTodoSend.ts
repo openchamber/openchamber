@@ -4,13 +4,13 @@ import { toast } from '@/components/ui';
 import { generateBranchName } from '@/lib/git/branchNameGenerator';
 import { useI18n } from '@/lib/i18n';
 import { loadMagicPrompts } from '@/lib/magicPrompts';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { createWorktreeSessionForNewBranch } from '@/lib/worktreeSessionCreator';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useInputStore } from '@/sync/input-store';
-import { useSelectionStore } from '@/sync/selection-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { resolveExecutionForDirectory, type TodoSendExecution } from '../todoSendExecution';
+import { resolveExecutionForDirectory, saveSendSelection, type TodoSendExecution } from '../todoSendExecution';
 
 type PendingSendTarget = {
   kind: 'session' | 'worktree';
@@ -89,9 +89,11 @@ export const useProjectTodoSend = (options: {
 
       setIsSubmitting(true);
       setSendingTodoId(pendingSendTarget.todoId);
+      const isCurrentVisit = captureRuntimeInstance();
 
       try {
         const prompts = await loadMagicPrompts(directory);
+        if (!isCurrentVisit()) return;
         const visiblePrompt = prompts.render('plan.todo.visible', {
           todo_text: pendingSendTarget.todoText,
         });
@@ -112,7 +114,7 @@ export const useProjectTodoSend = (options: {
             return;
           }
           const created = await createWorktreeSessionForNewBranch(directory, generateBranchName());
-          if (!created?.id) {
+          if (!created?.id || !isCurrentVisit()) {
             return;
           }
           sessionId = created.id;
@@ -123,6 +125,7 @@ export const useProjectTodoSend = (options: {
             model: { providerID: execution.providerID, id: execution.modelID, variant: execution.variant || undefined },
             agent: execution.agent.trim() || undefined,
           });
+          if (!isCurrentVisit()) return;
           if (!session?.id) {
             toast.error(t('rightSidebar.contextNotesTodo.toast.createSessionFailed'));
             return;
@@ -132,23 +135,8 @@ export const useProjectTodoSend = (options: {
           initializeNewOpenChamberSession(session.id, useConfigStore.getState().agents ?? []);
         }
 
-        if (!sessionId) {
-          return;
-        }
-
-        const selectionState = useSelectionStore.getState();
-        selectionState.saveSessionModelSelection(sessionId, execution.providerID, execution.modelID);
-        if (execution.agent.trim()) {
-          selectionState.saveSessionAgentSelection(sessionId, execution.agent);
-          selectionState.saveAgentModelForSession(sessionId, execution.agent, execution.providerID, execution.modelID);
-          selectionState.saveAgentModelVariantForSession(
-            sessionId,
-            execution.agent,
-            execution.providerID,
-            execution.modelID,
-            execution.variant || undefined,
-          );
-        }
+        if (!isCurrentVisit()) return;
+        saveSendSelection(sessionId, execution);
 
         setCurrentSession(sessionId, directoryHint);
         await sendMessage(
@@ -162,14 +150,15 @@ export const useProjectTodoSend = (options: {
           execution.variant || undefined,
         );
 
-        toast.success(
-          pendingSendTarget.kind === 'worktree'
+        if (isCurrentVisit()) {
+          setPendingSendTarget(null);
+          toast.success(pendingSendTarget.kind === 'worktree'
             ? t('rightSidebar.contextNotesTodo.toast.sentToNewWorktreeSession')
-            : t('rightSidebar.contextNotesTodo.toast.sentToNewSession')
-        );
-        setPendingSendTarget(null);
-        onActionComplete?.();
+            : t('rightSidebar.contextNotesTodo.toast.sentToNewSession'));
+          onActionComplete?.();
+        }
       } catch (error) {
+        if (!isCurrentVisit()) return;
         const description = error instanceof Error ? error.message : undefined;
         toast.error(t('rightSidebar.contextNotesTodo.toast.sendTodoFailed'), description ? { description } : undefined);
       } finally {

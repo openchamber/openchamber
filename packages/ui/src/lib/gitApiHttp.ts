@@ -70,7 +70,7 @@ import {
   gitIdentityProfilesSchema,
   gitIdentitySummarySchema,
 } from './api/git-identity';
-import { runtimeFetch, type RuntimeFetchOptions } from './runtime-fetch';
+import { runtimeFetch, runtimeKeyOfResponse, type RuntimeFetchOptions } from './runtime-fetch';
 import { getRuntimeUrlResolver } from './runtime-url';
 import { getRuntimeKey } from './runtime-switch';
 import { notifyGitStatusInvalidated, subscribeGitStatusInvalidations } from './gitStatusInvalidation';
@@ -770,14 +770,10 @@ const transportMatches = (
         || sameValue(expected.actor, actual.actor))));
 };
 
-subscribeGitStatusInvalidations((directory) => {
-  clearGitStatusCache(getRuntimeKey(), directory);
-  gitRepoCache.delete(getDirectoryCacheKey(getRuntimeKey(), directory));
+subscribeGitStatusInvalidations((directory, runtimeKey = getRuntimeKey()) => {
+  clearGitStatusCache(runtimeKey, directory);
+  gitRepoCache.delete(getDirectoryCacheKey(runtimeKey, directory));
 });
-
-const invalidateGitStatusCache = (directory: string): void => {
-  notifyGitStatusInvalidated(directory);
-};
 
 const completeStatusMutation = async <T>(directory: string, response: Response): Promise<T> => {
   // SAFETY: every caller rejects non-ok responses before reaching here, and on
@@ -785,7 +781,7 @@ const completeStatusMutation = async <T>(directory: string, response: Response):
   // type in `./api/types`. The assertion names that per-route contract; there is
   // no narrower type available at this shared success path.
   const result = await response.json() as T;
-  invalidateGitStatusCache(directory);
+  notifyGitStatusInvalidated(directory, runtimeKeyOfResponse(response));
   return result;
 };
 
@@ -1249,7 +1245,7 @@ export async function revertGitFile(
     throw new Error(message.error || 'Failed to revert git changes');
   }
 
-  invalidateGitStatusCache(directory);
+  notifyGitStatusInvalidated(directory, runtimeKeyOfResponse(response));
 }
 
 export async function stageGitFile(directory: string, filePath: string): Promise<void> {
@@ -1274,7 +1270,7 @@ export async function stageGitFiles(directory: string, filePaths: string[]): Pro
     throw new Error(message.error || 'Failed to stage git changes');
   }
 
-  invalidateGitStatusCache(directory);
+  notifyGitStatusInvalidated(directory, runtimeKeyOfResponse(response));
 }
 
 export async function unstageGitFile(directory: string, filePath: string): Promise<void> {
@@ -1299,7 +1295,7 @@ export async function unstageGitFiles(directory: string, filePaths: string[]): P
     throw new Error(message.error || 'Failed to unstage git changes');
   }
 
-  invalidateGitStatusCache(directory);
+  notifyGitStatusInvalidated(directory, runtimeKeyOfResponse(response));
 }
 
 export async function stageGitHunk(directory: string, filePath: string, patch: string): Promise<void> {
@@ -1338,7 +1334,7 @@ async function applyGitHunk(
     throw new Error(message.error || 'Failed to apply git hunk');
   }
 
-  invalidateGitStatusCache(directory);
+  notifyGitStatusInvalidated(directory, runtimeKeyOfResponse(response));
 }
 
 export async function isLinkedWorktree(directory: string): Promise<boolean> {
@@ -2087,7 +2083,7 @@ export async function addChangeIdToHead(directory: string, expectedHead: string)
     const message = await response.json().catch(() => ({ error: response.statusText }));
     throw new Error(message.error || 'Failed to add a Change-Id');
   }
-  invalidateGitStatusCache(directory);
+  notifyGitStatusInvalidated(directory, runtimeKeyOfResponse(response));
   return changeIdAmendSchema.parse(await response.json());
 }
 

@@ -32,11 +32,14 @@ const emptyDraft = (): DraftState => ({
 let draftState = emptyDraft();
 let activeProject: { id: string; path: string } | null = { id: project.id, path: project.path };
 let resolvedCommands: string[] | null = null;
+let setupLookup = async (): Promise<string[] | null> => resolvedCommands;
+let skippableSetupLookup = async (): Promise<string[]> => resolvedCommands ?? [];
 const createdPayloads: CreateWorktreeArgs[] = [];
 const createdIn: string[] = [];
 const draftsAtGitCheck: Array<{ pending: string | null; directory: string | null }> = [];
 let isGitRepository = true;
-const rejectedRequests: Array<{ id: string; message: string }> = [];
+let gitCheck = async (): Promise<boolean> => isGitRepository;
+const rejectedRequests: Array<{ id: string; message: string; kept?: string }> = [];
 const resolvedRequests: Array<{ id: string; directory: string }> = [];
 const directories: string[] = [];
 const toastErrors: string[] = [];
@@ -75,7 +78,7 @@ mock.module('@/components/ui', () => ({
 mock.module('@/lib/gitApi', () => ({
   checkIsGitRepository: async () => {
     draftsAtGitCheck.push({ pending: draftState.pendingWorktreeRequestId ?? null, directory: draftState.directoryOverride });
-    return isGitRepository;
+    return gitCheck();
   },
   resolveGitPrimaryRoot: async () => project.path,
   resolveGitRepositoryPrefix: async () => '',
@@ -95,8 +98,8 @@ mock.module('@/lib/openchamberConfig', () => ({
 }));
 
 mock.module('@/lib/sharedTrustConfirmation', () => ({
-  resolveWorktreeSetupCommands: async () => resolvedCommands ?? [],
-  resolveWorktreeSetupCommandsOrCancel: async () => resolvedCommands,
+  resolveWorktreeSetupCommands: () => skippableSetupLookup(),
+  resolveWorktreeSetupCommandsOrCancel: () => setupLookup(),
 }));
 
 mock.module('@/lib/pathNormalization', () => ({
@@ -138,8 +141,8 @@ mock.module('@/lib/worktrees/worktreeCreate', () => ({
 
 mock.module('@/lib/worktrees/pendingDraftWorktree', () => ({
   createPendingDraftWorktreeRequest: () => 'request-1',
-  rejectPendingDraftWorktreeRequest: (id: string, error: Error) => {
-    rejectedRequests.push({ id, message: error.message });
+  rejectPendingDraftWorktreeRequest: (id: string, error: Error, options?: { refusal?: Error }) => {
+    rejectedRequests.push({ id, message: error.message, kept: options?.refusal?.message });
   },
   resolvePendingDraftWorktreeRequest: (id: string, directory: string) => {
     resolvedRequests.push({ id, directory });
@@ -177,17 +180,20 @@ mock.module('@/stores/useDirectoryStore', () => ({
   },
 }));
 
-const { createQuickWorktree, createWorktreeDraft } = await import('./worktreeSessionCreator');
+const { createQuickWorktree, createWorktreeDraft, createWorktreeSessionForNewBranch } = await import('./worktreeSessionCreator');
 
 describe('quick worktree trust', () => {
   beforeEach(() => {
     draftState = emptyDraft();
     activeProject = { id: project.id, path: project.path };
     resolvedCommands = null;
+    setupLookup = async () => resolvedCommands;
+    skippableSetupLookup = async () => resolvedCommands ?? [];
     createdPayloads.length = 0;
     createdIn.length = 0;
     draftsAtGitCheck.length = 0;
     isGitRepository = true;
+    gitCheck = async () => isGitRepository;
     rejectedRequests.length = 0;
     resolvedRequests.length = 0;
     directories.length = 0;
@@ -195,7 +201,7 @@ describe('quick worktree trust', () => {
   });
 
   test('a cancelled trust prompt creates no worktree', async () => {
-    expect(await createQuickWorktree(project, { cancelOnTrustDismiss: true })).toBeNull();
+    expect(await createQuickWorktree(project, { cancelOnTrustDismiss: true, isCurrentVisit: () => true })).toBeNull();
     expect(createdPayloads).toHaveLength(0);
   });
 
@@ -224,6 +230,86 @@ describe('quick worktree trust', () => {
 
     expect(draftState.open).toBe(false);
     expect(draftState.pendingWorktreeRequestId).toBeNull();
+  });
+
+  // A quick worktree belongs to the visit it was asked in. When its setup
+  // commands are looked up across a switch, also one away and back, nothing is
+  // created on either server, and the draft is not rolled back on the server the
+  // window is on; its pending worktree ends as cancelled instead of waiting.
+  for (const route of ['to another server', 'away and back'] as const) test(`a quick worktree whose setup lookup answers after a switch ${route} creates nothing`, async () => {
+    const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+    const homeKey = getRuntimeKey();
+    let answer: () => void = () => {};
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    let asked: () => void = () => {};
+    const asking = new Promise<void>((resolve) => { asked = resolve; });
+    setupLookup = async () => {
+      asked();
+      await answered;
+      return ['cp .env.example .env'];
+    };
+    const creating = createWorktreeDraft();
+    await asking;
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'server:other', clientToken: null });
+    if (route === 'away and back') switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+    try {
+      answer();
+      expect(await creating).toBeNull();
+      expect({ created: createdPayloads, rejected: rejectedRequests, toasts: toastErrors })
+        .toEqual({ created: [], toasts: [], rejected: [{
+          id: 'request-1', message: 'Message was not sent because the runtime changed.',
+          kept: 'Creating the new worktree stopped because the server changed. Start a new session to try again.',
+        }] });
+    } finally {
+      switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+    }
+  });
+
+  // The Git check of a machine folder belongs to that visit too: answered after
+  // a switch, it shows nothing and gives back no draft on the server the window
+  // is on.
+  for (const route of ['to another server', 'away and back'] as const) test(`a machine folder whose Git check answers after a switch ${route} shows nothing and gives no draft back`, async () => {
+    const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+    const homeKey = getRuntimeKey();
+    let answer: () => void = () => {};
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    let asked: () => void = () => {};
+    const asking = new Promise<void>((resolve) => { asked = resolve; });
+    gitCheck = async () => {
+      asked();
+      await answered;
+      return false;
+    };
+    const machineFolder = '/nodes/f0f00f5875a1/home/me/notes';
+    draftState = { ...emptyDraft(), open: true, selectedProjectId: project.id, directoryOverride: '/repo' };
+    const creating = createWorktreeDraft({ project: { id: project.id, path: machineFolder } });
+    await asking;
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'server:other', clientToken: null });
+    if (route === 'away and back') switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+    try {
+      answer();
+      expect(await creating).toBeNull();
+      expect({ draft: [draftState.pendingWorktreeRequestId, draftState.directoryOverride], rejected: rejectedRequests.map((request) => request.id), toasts: toastErrors })
+        .toEqual({ draft: ['request-1', machineFolder], rejected: ['request-1'], toasts: [] });
+    } finally {
+      switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+    }
+  });
+
+  // A worktree for a plan or a todo belongs to the visit it was asked in: when
+  // its Git check answers after a switch away and back it shows nothing, and
+  // when its setup lookup does it creates no worktree.
+  for (const step of ['Git check', 'setup lookup'] as const) test(`a plan or todo worktree whose ${step} answers after a switch away and back ${step === 'Git check' ? 'shows' : 'creates'} nothing`, async () => {
+    const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+    const homeKey = getRuntimeKey();
+    const switchAwayAndBack = () => {
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'server:other', clientToken: null });
+      switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+    };
+    if (step === 'Git check') gitCheck = async () => { switchAwayAndBack(); return false; };
+    else skippableSetupLookup = async () => { switchAwayAndBack(); return ['cp .env.example .env']; };
+    expect(await createWorktreeSessionForNewBranch('/nodes/f0f00f5875a1/home/me/notes', 'plan-branch')).toBeNull();
+    expect({ created: createdPayloads, toasts: toastErrors }).toEqual({ created: [], toasts: [] });
   });
 
   test('skipping the shared commands still creates the worktree with the personal ones', async () => {

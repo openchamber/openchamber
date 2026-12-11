@@ -2564,6 +2564,7 @@ export const dict = {
   'session.newWorktree.error.branchNameRequired': 'Branch name is required',
   'session.newWorktree.error.worktreeDirectoryRequired': 'Worktree directory is required',
   'session.newWorktree.error.createWorktreeFailed': 'Failed to create worktree',
+  'session.newWorktree.error.cancelledBySwitch': 'Creating the new worktree stopped because the server changed. Start a new session to try again.',
   'session.newWorktree.error.changeRequestAuthorityMissing': 'This pull request is no longer available. Pick it again.',
   'session.newWorktree.mr.authorityMissing': 'This merge request is no longer available. Pick it again.',
   'session.newWorktree.trust.confirmation': 'This worktree holds code from someone else\'s fork. These commands would run that code on your machine:\n\n{actions}\n\nSkip creates the worktree without running them. You can run them yourself after reading the code.',

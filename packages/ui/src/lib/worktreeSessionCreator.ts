@@ -30,9 +30,11 @@ import { normalizePath } from '@/lib/pathNormalization';
 import { resolveProjectForDirectory } from '@/lib/projectResolution';
 import { nodeIdOfLocation } from '@/lib/locations/location';
 import { createProjectIdFromPath } from '@/lib/projectId';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
+import { formatMessage, useI18nStore } from '@/lib/i18n';
 
-const waitForWorktreeBootstrapIfEnabled = async (project: ProjectRef, directory: string): Promise<void> => {
-  if (await getWorktreeSetupWaitEnabled(project)) {
+const waitForWorktreeBootstrapIfEnabled = async (project: ProjectRef, directory: string, isCurrentVisit: () => boolean): Promise<void> => {
+  if (isCurrentVisit() && await getWorktreeSetupWaitEnabled(project) && isCurrentVisit()) {
     await waitForWorktreeBootstrap(directory);
   }
 };
@@ -80,13 +82,14 @@ export const resolveFolderProjectRef = async (directory: string): Promise<Projec
 
 export const createQuickWorktree = async (
   project: ProjectRef,
-  options: { preferredName?: string; startRef?: string; cancelOnTrustDismiss?: boolean } = {},
+  { isCurrentVisit, ...options }: { preferredName?: string; startRef?: string; cancelOnTrustDismiss?: boolean; isCurrentVisit: () => boolean },
 ) => {
   const preferredName = options.preferredName ?? generateBranchName();
+  if (!isCurrentVisit()) return null;
   const setupCommands = options.cancelOnTrustDismiss
-    ? await resolveWorktreeSetupCommandsOrCancel(project)
-    : await resolveWorktreeSetupCommands(project);
-  if (setupCommands === null) {
+    ? await resolveWorktreeSetupCommandsOrCancel(project, 'machine', isCurrentVisit)
+    : await resolveWorktreeSetupCommands(project, 'machine', isCurrentVisit);
+  if (setupCommands === null || !isCurrentVisit()) {
     return null;
   }
   return createWorktreeWithDefaults(project, {
@@ -102,9 +105,9 @@ export const createQuickWorktree = async (
 
 let isCreatingWorktreeSession = false;
 
-const isGitRepository = async (directory: string): Promise<boolean> => {
+const isGitRepository = async (directory: string, isCurrentVisit: () => boolean): Promise<boolean> => {
   if (await checkIsGitRepository(directory).catch(() => false)) return true;
-  toast.error('Not a Git repository', {
+  if (isCurrentVisit()) toast.error('Not a Git repository', {
     description: 'Worktrees can only be created in Git repositories.',
   });
   return false;
@@ -132,9 +135,16 @@ const initializeSessionForWorktree = (sessionId: string, startDirectory: string,
 const rollBackCancelledDraftWorktree = (
   requestId: string,
   previousDraft: NewSessionDraftState,
+  isCurrentVisit: () => boolean,
 ): void => {
-  const sessionStore = useSessionUIStore.getState();
   void waitForPendingDraftWorktreeRequest(requestId).catch(() => undefined);
+  if (!isCurrentVisit()) {
+    rejectPendingDraftWorktreeRequest(requestId, new Error('Message was not sent because the runtime changed.'), {
+      refusal: new Error(formatMessage(useI18nStore.getState().dictionary, 'session.newWorktree.error.cancelledBySwitch')),
+    });
+    return;
+  }
+  const sessionStore = useSessionUIStore.getState();
   rejectPendingDraftWorktreeRequest(requestId, new Error('Worktree creation cancelled'));
   if (!previousDraft.open) {
     sessionStore.resolvePendingDraftWorktreeTarget(requestId, null);
@@ -158,6 +168,7 @@ const createInstantWorktreeDraft = async (options?: {
   project?: ProjectRef;
 }): Promise<string | null> => {
   const currentDraft = useSessionUIStore.getState().newSessionDraft;
+  const isCurrentVisit = captureRuntimeInstance();
   if (currentDraft.open && currentDraft.target === 'chat') {
     return null;
   }
@@ -175,14 +186,14 @@ const createInstantWorktreeDraft = async (options?: {
   }
 
   const onMachine = nodeIdOfLocation(activeProject.path) !== null;
-  if (!onMachine && !await isGitRepository(activeProject.path)) return null;
+  if ((!onMachine && !await isGitRepository(activeProject.path, isCurrentVisit)) || !isCurrentVisit()) return null;
 
   isCreatingWorktreeSession = true;
+  const previousDraft = useSessionUIStore.getState().newSessionDraft;
+  const pendingRequestId = createPendingDraftWorktreeRequest();
 
   try {
     const projectRef: ProjectRef = { id: activeProject.id, path: activeProject.path };
-    const previousDraft = useSessionUIStore.getState().newSessionDraft;
-    const pendingRequestId = createPendingDraftWorktreeRequest();
     const startDirectory = options?.project ? projectRef.path : previousDraft.directoryOverride ?? projectRef.path;
 
     const sessionStore = useSessionUIStore.getState();
@@ -206,16 +217,16 @@ const createInstantWorktreeDraft = async (options?: {
       });
     }
 
-    if (onMachine && !await isGitRepository(projectRef.path)) {
-      rollBackCancelledDraftWorktree(pendingRequestId, previousDraft);
+    if (onMachine && !await isGitRepository(projectRef.path, isCurrentVisit)) {
+      rollBackCancelledDraftWorktree(pendingRequestId, previousDraft, isCurrentVisit);
       return null;
     }
 
     const preferredName = generateBranchName();
 
-    const metadata = await createQuickWorktree(projectRef, { preferredName, cancelOnTrustDismiss: true });
-    if (!metadata) {
-      rollBackCancelledDraftWorktree(pendingRequestId, previousDraft);
+    const metadata = await createQuickWorktree(projectRef, { preferredName, cancelOnTrustDismiss: true, isCurrentVisit });
+    if (!metadata || !isCurrentVisit()) {
+      rollBackCancelledDraftWorktree(pendingRequestId, previousDraft, isCurrentVisit);
       return null;
     }
 
@@ -233,6 +244,10 @@ const createInstantWorktreeDraft = async (options?: {
 
     return metadata.path;
   } catch (error) {
+    if (!isCurrentVisit()) {
+      rollBackCancelledDraftWorktree(pendingRequestId, previousDraft, isCurrentVisit);
+      return null;
+    }
     const message = error instanceof Error ? error.message : 'Failed to create worktree';
     const requestId = useSessionUIStore.getState().newSessionDraft.pendingWorktreeRequestId;
     if (requestId) {
@@ -278,6 +293,7 @@ export async function createWorktreeSessionForNewBranch(
   }
 
   isCreatingWorktreeSession = true;
+  const isCurrentVisit = captureRuntimeInstance();
 
   try {
     const start = startPoint?.trim() || 'HEAD';
@@ -295,23 +311,12 @@ export async function createWorktreeSessionForNewBranch(
       throw new Error('Project is not registered in OpenChamber');
     }
 
-    let isGitRepo = false;
+    if (!await isGitRepository(projectRef.path, isCurrentVisit)) return null;
+    const setupCommands = await resolveWorktreeSetupCommands(projectRef, 'machine', isCurrentVisit);
+    if (!isCurrentVisit()) return null;
     try {
-      isGitRepo = await checkIsGitRepository(projectRef.path);
-    } catch {
-      // ignore
-    }
-
-    if (!isGitRepo) {
-      toast.error('Not a Git repository', {
-        description: 'Worktrees can only be created in Git repositories.',
-      });
-      return null;
-    }
-
-    const setupCommands = await resolveWorktreeSetupCommands(projectRef);
-    const rootBranch = await getRootBranch(projectRef.path);
-    try {
+      const rootBranch = await getRootBranch(projectRef.path);
+      if (!isCurrentVisit()) return null;
       const metadata = await createWorktreeWithDefaults(projectRef, {
         preferredName: base,
         mode: 'new',
@@ -332,11 +337,13 @@ export async function createWorktreeSessionForNewBranch(
         kind,
       };
 
-      await waitForWorktreeBootstrapIfEnabled(projectRef, metadata.path);
+      await waitForWorktreeBootstrapIfEnabled(projectRef, metadata.path, isCurrentVisit);
 
       const sessionStore = useSessionUIStore.getState();
-      const startDirectory = await resolveCreatedWorktreeStartDirectory(projectRef, metadata);
+      const startDirectory = await resolveCreatedWorktreeStartDirectory(projectRef, metadata, isCurrentVisit);
+      if (!isCurrentVisit()) return null;
       const session = await sessionStore.createSession(undefined, startDirectory);
+      if (!isCurrentVisit()) return null;
       if (!session) {
         await removeProjectWorktree(projectRef, metadata, { deleteLocalBranch: true }).catch(() => undefined);
         throw new Error('Could not create a session for the worktree.');
@@ -346,6 +353,7 @@ export async function createWorktreeSessionForNewBranch(
 
       return { id: session.id, branch: metadata.branch || base, path: metadata.path, directory: startDirectory };
     } catch (error) {
+      if (!isCurrentVisit()) return null;
       const message = error instanceof Error ? error.message : 'Failed to create worktree session';
       toast.error('Failed to create worktree', { description: message });
       return null;

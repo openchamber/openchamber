@@ -9,6 +9,7 @@ import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { BoundGitNetworkOperationError, GitOperationResultError } from '@/lib/boundGitNetworkOperation';
 import { generateCommitMessage } from '@/lib/gitApi';
 import { useI18n } from '@/lib/i18n';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { PendingGitOperationError } from '@/lib/source-control/git-operation-recovery';
 import { useGitStore } from '@/stores/useGitStore';
 import { gitRequestErrorMessage } from './gitRequestErrorMessage';
@@ -170,8 +171,10 @@ export function useCommitBox(options: {
     console.error('[git-generation][browser] generate button clicked', { directory, selectedFiles: files.length });
 
     setGeneratingIn(directory, true);
+    const isCurrentRuntime = captureRuntimeInstance();
     try {
       const { message } = await generateCommitMessage(directory, files);
+      if (!isCurrentRuntime()) return;
       const subject = message.subject?.trim() ?? '';
       const generatedHighlights = Array.isArray(message.highlights) ? message.highlights : [];
       writeDraft(directory, subject ? { commitMessage: subjectFor(subject), generatedHighlights } : { generatedHighlights });
@@ -181,7 +184,7 @@ export function useCommitBox(options: {
         message: error instanceof Error ? error.message : String(error),
         error,
       });
-      toast.error(error instanceof Error ? error.message : t('gitView.toast.generateCommitMessageFailed'));
+      if (isCurrentRuntime()) toast.error(error instanceof Error ? error.message : t('gitView.toast.generateCommitMessageFailed'));
     } finally {
       setGeneratingIn(directory, null);
     }

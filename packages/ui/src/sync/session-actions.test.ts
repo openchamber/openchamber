@@ -1923,6 +1923,27 @@ describe("session restore (unarchive)", () => {
     expect((globalUpsertedSessions[0] as SessionWithDirectory).directory).toBe(worktreeDirectory)
   })
 
+  // A restore the server refused, answering after a switch away and back,
+  // records no failure for the later visit.
+  test("a restore refused after a switch away and back records no failure", async () => {
+    const source = createStore({}, { session: [] })
+    const { switchRuntimeEndpoint } = await import("../lib/runtime-switch")
+    switchRuntimeEndpoint({ apiBaseUrl: "http://restore-refused-a.test", runtimeKey: "restore-refused-a" })
+    beforeArchiveRouteResolve = (path) => {
+      if (!path.endsWith("/unarchive")) return
+      switchRuntimeEndpoint({ apiBaseUrl: "http://restore-refused-b.test", runtimeKey: "restore-refused-b" })
+      switchRuntimeEndpoint({ apiBaseUrl: "http://restore-refused-a.test", runtimeKey: "restore-refused-a" })
+    }
+    const { unarchiveSession, setActionRefs } = await import("./session-actions")
+    const { takeSessionActionFailure } = await import("./session-action-failures")
+    setActionRefs(createChildStores([["/test/project", source]]), () => "/test/project")
+    takeSessionActionFailure(["session-a"])
+
+    expect(await unarchiveSession("session-a")).toBe(false)
+    expect(openchamberRouteRequests.map((request) => request.path)).toContain("/api/openchamber/sessions/unarchive")
+    expect(takeSessionActionFailure(["session-a"]) ?? null).toBeNull()
+  })
+
   test("rejects a restore response that arrives after a runtime switch", async () => {
     unarchiveBatchResponse = { status: 200, body: { restored: [restored("session-a", "/test/project")], failedIds: [] } }
     const source = createStore({}, { session: [] })

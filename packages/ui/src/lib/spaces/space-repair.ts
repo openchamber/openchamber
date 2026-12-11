@@ -67,7 +67,7 @@ export const noteRemoval = (spaceId: string, chats: { saved: number } | null): v
   store.noteChatsArchived(store.journey?.get(spaceId)?.name ?? null);
 };
 
-const call = (spaceId: string, action: SpaceAction, options: SpaceActionOptions): Promise<SpaceFailure | null> => {
+const call = (spaceId: string, action: SpaceAction, options: SpaceActionOptions, isCurrent: () => boolean): Promise<SpaceFailure | null> => {
   switch (action) {
     case 'start': return startSpace(spaceId).then(() => null);
     case 'stop': return stopSpace(spaceId).then(() => null);
@@ -76,10 +76,10 @@ const call = (spaceId: string, action: SpaceAction, options: SpaceActionOptions)
     case 'setup': {
       const entry = useSpacesStore.getState().journey?.get(spaceId);
       if (!entry) return Promise.resolve({ code: 'space_not_found', message: '' });
-      return runSpaceSetupAgain(entry).then(() => null);
+      return runSpaceSetupAgain(entry, isCurrent).then(() => null);
     }
     case 'remove': return removeSpace(spaceId, options).then((outcome) => {
-      noteRemoval(spaceId, outcome.chats);
+      if (isCurrent()) noteRemoval(spaceId, outcome.chats);
       return outcome.failures[0] ?? null;
     });
   }
@@ -93,7 +93,7 @@ export const runSpaceAction = async (spaceId: string, action: SpaceAction, optio
   let failure: SpaceFailure | null;
   let unsaved: SpaceUnsavedChats | null = null;
   try {
-    failure = await call(spaceId, action, options);
+    failure = await call(spaceId, action, options, () => generation === spacesRuntimeGeneration());
   } catch (error) {
     if (!(error instanceof Error)) throw error;
     failure = failureOfError(error);
@@ -120,15 +120,15 @@ export const runSpaceAction = async (spaceId: string, action: SpaceAction, optio
   if (action !== 'stop' && action !== 'setup') after.noteReachable(spaceId);
   await Promise.all([
     refreshSpacesJourney().catch(() => {}),
-    action === 'start' || action === 'restart' || action === 'restart_opencode' ? readSessionListAfterAction() : Promise.resolve(),
+    action === 'start' || action === 'restart' || action === 'restart_opencode' ? readSessionListAfterAction(generation) : Promise.resolve(),
   ]);
   if (generation !== spacesRuntimeGeneration()) return;
   useSpacesStore.getState().noteAction(spaceId, null);
 };
 
-const readSessionListAfterAction = async (): Promise<void> => {
+const readSessionListAfterAction = async (generation: number): Promise<void> => {
   if (useGlobalSessionsStore.getState().status === 'loading') await refreshGlobalSessions().then(() => {}, () => {});
-  await refreshGlobalSessions().then(() => {}, () => {});
+  if (generation === spacesRuntimeGeneration()) await refreshGlobalSessions().then(() => {}, () => {});
 };
 
 export const forgetRemovedSpace = async (spaceId: string): Promise<void> => {
@@ -139,7 +139,7 @@ export const forgetRemovedSpace = async (spaceId: string): Promise<void> => {
   if (store.actionsSheet === spaceId) store.closeActionsSheet();
   if (store.applyDialog === spaceId) store.closeApplyDialog();
   await refreshSpacesJourney().catch(() => {});
-  await refreshSpaceArchives().catch(() => {});
-  await refreshGlobalSessions().then(() => {}, () => {});
+  if (generation === spacesRuntimeGeneration()) await refreshSpaceArchives().catch(() => {});
+  if (generation === spacesRuntimeGeneration()) await refreshGlobalSessions().then(() => {}, () => {});
   if (generation === spacesRuntimeGeneration()) useSpacesStore.getState().noteAction(spaceId, null);
 };

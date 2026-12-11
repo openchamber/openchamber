@@ -19,6 +19,7 @@ import {
 import { sessionGoalStatusColor, sessionGoalStatusLabelKey } from '@/lib/sessionGoalPresentation';
 import { clearSessionGoal, setSessionGoal } from '@/lib/sessionGoalActions';
 import { useI18n } from '@/lib/i18n';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { useUIStore } from '@/stores/useUIStore';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
@@ -91,14 +92,16 @@ function SessionGoalForm({ goal, onOpenChange, sessionId, directory }: Omit<Sess
     setObjective((current) => (current === '' ? objectiveContent : current));
   }, [goal?.objectiveFile, objectiveContent]);
 
-  const run = React.useCallback(async (action: () => Promise<void>, closeAfter: boolean) => {
+  const run = React.useCallback(async (action: (isCurrentVisit: () => boolean) => Promise<void>, reportsOnItsServer = false) => {
+    const isCurrentVisit = captureRuntimeInstance();
+    const runtimeKey = getRuntimeKey();
     setBusy(true);
     try {
-      await action();
-      if (closeAfter) onOpenChange(false);
+      await action(isCurrentVisit);
+      if (isCurrentVisit()) onOpenChange(false);
     } catch (error) {
       console.warn('[session-goal] action failed:', error);
-      toast.error(t('chat.goal.toast.actionFailed'));
+      if (isCurrentVisit() || (reportsOnItsServer && getRuntimeKey() === runtimeKey)) toast.error(t('chat.goal.toast.actionFailed'));
     } finally {
       setBusy(false);
     }
@@ -209,7 +212,7 @@ function SessionGoalForm({ goal, onOpenChange, sessionId, directory }: Omit<Sess
 
           <div className="flex items-center gap-2 pt-1">
             {goal && (
-              <Button variant="destructive" size="sm" disabled={busy} onClick={() => run(() => clearSessionGoal(sessionId, directory), true)}>
+              <Button variant="destructive" size="sm" disabled={busy} onClick={() => run((isCurrentVisit) => clearSessionGoal(sessionId, directory, isCurrentVisit))}>
                 {t('chat.goal.action.clear')}
               </Button>
             )}

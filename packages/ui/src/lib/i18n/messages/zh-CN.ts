@@ -2530,6 +2530,7 @@ export const dict: Record<I18nKey, string> = {
   'session.newWorktree.error.branchNameRequired': '分支名是必填项',
   'session.newWorktree.error.worktreeDirectoryRequired': '工作树目录为必填项',
   'session.newWorktree.error.createWorktreeFailed': '创建工作树失败',
+  'session.newWorktree.error.cancelledBySwitch': '服务器已切换，因此已停止创建新的工作树。请开始新会话后重试。',
   'session.newWorktree.error.changeRequestAuthorityMissing': '此拉取请求已不可用，请重新选择。',
   'session.newWorktree.mr.authorityMissing': '此合并请求已不可用，请重新选择。',
   'session.newWorktree.trust.confirmation': '此工作树包含来自他人 fork 的代码。以下命令会在你的电脑上运行这些代码：\n\n{actions}\n\n选择跳过会创建工作树但不运行它们。你可以在查看代码后自行运行。',

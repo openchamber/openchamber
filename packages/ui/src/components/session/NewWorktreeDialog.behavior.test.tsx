@@ -33,6 +33,11 @@ let validatedNames: Array<{ branchName?: string; worktreeName?: string }> = [];
 let referenceProvider = 'github';
 let readContext: import('@/lib/api/types').SourceControlReadContext | null = null;
 let createdPath: string | null = null;
+let createdProvenance: { kind: string } | undefined;
+let bootstrapWait = async (): Promise<void> => undefined;
+let runtimeGit: Pick<import('@/lib/api/types').GitAPI, 'inspectCheckoutTrust'> | null = null;
+const toastErrors: string[] = [];
+const toastSuccesses: string[] = [];
 let readIssue: () => Promise<import('@/lib/api/types').Issue | null> = async () => null;
 
 const selectProjectState = <T,>(selector: (state: typeof projectStoreState) => T): T => selector(projectStoreState);
@@ -72,7 +77,7 @@ mock.module('@/components/ui/button', () => ({
 }));
 
 mock.module('@/components/ui', () => ({
-  toast: { error: () => undefined, success: () => undefined },
+  toast: { error: (title: string) => { toastErrors.push(title); }, success: (title: string) => { toastSuccesses.push(title); } },
 }));
 
 mock.module('@/components/ui/dropdown-menu', () => ({
@@ -139,7 +144,7 @@ mock.module('@/sync/session-actions', () => ({
   updateSessionTitle: async () => undefined,
 }));
 mock.module('@/hooks/useRuntimeAPIs', () => ({
-  useRuntimeAPIs: () => ({ sourceControl: { issueGet: () => readIssue(), issueComments: async () => [] }, git: null }),
+  useRuntimeAPIs: () => ({ sourceControl: { issueGet: () => readIssue(), issueComments: async () => [] }, git: runtimeGit }),
 }));
 mock.module('@/stores/useGitStore', () => ({
   ...actualGitStore,
@@ -159,9 +164,9 @@ mock.module('@/lib/worktrees/worktreeCreate', () => ({ createWorktreeWithDefault
   worktreeCreations += 1;
   lastSetupCommands = args.setupCommands;
   lastCreateNames = { branchName: args.branchName, worktreeName: args.worktreeName };
-  return createdPath ? { path: createdPath, branch: args.branchName, name: args.worktreeName } : null;
+  return createdPath ? { path: createdPath, branch: args.branchName, name: args.worktreeName, provenance: createdProvenance } : null;
 } }));
-mock.module('@/lib/worktrees/worktreeBootstrap', () => ({ waitForWorktreeBootstrap: async () => undefined }));
+mock.module('@/lib/worktrees/worktreeBootstrap', () => ({ waitForWorktreeBootstrap: () => bootstrapWait() }));
 mock.module('@/lib/openchamberConfig', () => ({
   getWorktreeCreateCommand: async () => '',
   getProjectSetup: async () => ({ setupWorktree: ['bun install'] }),
@@ -207,6 +212,7 @@ const DOM_GLOBAL_NAMES = [
   'HTMLInputElement',
   'KeyboardEvent',
   'Event',
+  'CustomEvent',
   'HTMLIFrameElement',
   'localStorage',
   'requestAnimationFrame',
@@ -235,6 +241,7 @@ const installDom = () => {
     HTMLInputElement: happyWindow.HTMLInputElement,
     KeyboardEvent: happyWindow.KeyboardEvent,
     Event: happyWindow.Event,
+    CustomEvent: happyWindow.CustomEvent,
     HTMLIFrameElement: happyWindow.HTMLIFrameElement,
     localStorage: happyWindow.localStorage,
     requestAnimationFrame: happyWindow.requestAnimationFrame.bind(happyWindow),
@@ -307,6 +314,68 @@ describe('NewWorktreeDialog behavior', () => {
       expect(usePendingComposerReferences.getState().consume({ kind: 'draft', workDraftId: 'work-a', runtimeKey: getRuntimeKey() })).toMatchObject([
         { kind: 'repository-issue', number: 7 },
       ]);
+    } finally {
+      await act(async () => root.unmount());
+      useSessionUIStore.setState(previousSession);
+      usePendingComposerReferences.setState({ pending: [] });
+      createdPath = null;
+      readIssue = async () => null;
+      readContext = null;
+      dom.restore();
+    }
+  });
+
+  // The linked item is read after the worktree is made. When that read answers
+  // after a switch away and back, the dialog attaches nothing and shows no
+  // failure; without a switch a failed read shows its failure.
+  for (const [answer, switched] of [['fails', false], ['fails', true], ['succeeds', true]] as const) test(`a linked item whose read ${answer} after ${switched ? 'a switch away and back attaches and shows nothing' : 'no switch shows the failure'}`, async () => {
+    const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+    const { usePendingComposerReferences } = await import('@/components/chat/composer/pendingComposerReferences');
+    const homeKey = getRuntimeKey();
+    const dom = installDom();
+    const root = createRoot(dom.container);
+    const { useSessionUIStore } = actualSessionUIStore;
+    const previousSession = useSessionUIStore.getState();
+    let answerIssue!: () => void;
+    readIssue = () => new Promise((resolve, reject) => {
+      answerIssue = () => (answer === 'fails' ? reject(new Error('issue read failed')) : resolve({
+        provider: 'github', instance: 'github.com', id: '8', number: 8, title: 'Linked issue', url: 'https://github.com/acme/app/issues/8',
+        project: { id: 'repo', owner: 'acme', name: 'app', provider: 'github', instance: 'github.com', url: 'https://github.com/acme/app' }, state: 'open',
+      }));
+    });
+    usePendingComposerReferences.setState({ pending: [] });
+    createdPath = '/workspace/worktree';
+    readContext = {
+      provider: 'github', instance: 'github.com', directory: project.path, repositoryId: 'repo',
+      accountId: 'account', bindingRevision: 1, primaryRemote: 'origin',
+    };
+    toastErrors.length = 0;
+    try {
+      await act(async () => root.render(
+        <I18nProvider><NewWorktreeDialog open onOpenChange={() => undefined}
+          onWorktreeCreated={() => useSessionUIStore.setState({
+            newSessionDraft: { ...useSessionUIStore.getState().newSessionDraft, open: true, draftId: 702, workDraftId: 'work-c' },
+          })}
+          initialSelection={{
+            source: 'repository', includeDiff: false,
+            reference: {
+              kind: 'issue', provider: 'github', number: 8, title: 'Linked issue', url: 'https://github.com/acme/app/issues/8',
+              body: '', bodyTruncated: false, createdAt: null, updatedAt: null, author: null, labels: [], commentCount: 0,
+              sourceRepo: { owner: 'acme', repo: 'app', source: 'origin' }, state: 'open',
+            },
+          }}
+        /></I18nProvider>,
+      ));
+      await clickButton(dom.container, (button) => button.textContent === 'Create worktree', 'create button');
+      if (switched) {
+        switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'server:other', clientToken: null });
+        switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+      }
+      await act(async () => answerIssue());
+      expect({
+        failures: toastErrors.filter((title) => title.startsWith('Couldn’t attach')).length,
+        attached: usePendingComposerReferences.getState().consume({ kind: 'draft', workDraftId: 'work-c', runtimeKey: homeKey }),
+      }).toEqual({ failures: switched ? 0 : 1, attached: [] });
     } finally {
       await act(async () => root.unmount());
       useSessionUIStore.setState(previousSession);
@@ -562,6 +631,51 @@ describe('NewWorktreeDialog behavior', () => {
       await act(async () => { branchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
       expect(lastSetupCommands).toEqual(['trusted-from-project']);
     } finally {
+      await act(async () => root.unmount());
+      dom.restore();
+    }
+  });
+
+  // A contributor fork waits for its setup before it inspects what the fork
+  // would run. After a switch, also one away and back, whether the wait was
+  // cancelled or finished, the dialog inspects nothing, asks nothing and shows no
+  // result; without a switch a failed wait shows the creation error.
+  for (const [route, ending] of [
+    ['to another server', 'is cancelled'], ['to another server', 'finishes'], ['away and back', 'is cancelled'], ['away and back', 'finishes'], ['without a switch', 'fails'],
+  ] as const) test(`a contributor fork whose setup wait ${ending} ${route === 'without a switch' ? 'without a switch shows the error' : `after a switch ${route} shows and asks nothing`}`, async () => {
+    const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+    const homeKey = getRuntimeKey();
+    const dom = installDom();
+    const root = createRoot(dom.container);
+    const inspected: string[] = [];
+    let end: () => void = () => {};
+    let started: () => void = () => {};
+    const waiting = new Promise<void>((resolve) => { started = resolve; });
+    createdPath = '/workspace/project-a/.oc/worktrees/fork';
+    createdProvenance = { kind: 'contributor-fork' };
+    bootstrapWait = () => new Promise<void>((resolve, reject) => {
+      end = ending === 'finishes' ? resolve : () => reject(new Error(ending === 'fails' ? 'Worktree bootstrap failed' : 'Worktree bootstrap wait was cancelled'));
+      started();
+    });
+    runtimeGit = { inspectCheckoutTrust: async (directory: string) => { inspected.push(directory); return { state: 'awaiting-trust', digest: 'd', actions: [] }; } };
+    toastErrors.length = 0;
+    toastSuccesses.length = 0;
+    try {
+      await act(async () => root.render(<I18nProvider><NewWorktreeDialog open onOpenChange={() => undefined} /></I18nProvider>));
+      const branchInput = dom.container.querySelector<HTMLInputElement>('input[placeholder="feature/my-awesome-feature"]');
+      if (!branchInput) throw new Error('Missing branch field');
+      await act(async () => { branchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+      await waiting;
+      if (route !== 'without a switch') switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'server:other', clientToken: null });
+      if (route === 'away and back') switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+      await act(async () => { end(); });
+      expect({ errors: toastErrors.length, successes: toastSuccesses, inspected }).toEqual({ errors: route === 'without a switch' ? 1 : 0, successes: [], inspected: [] });
+    } finally {
+      createdPath = null;
+      createdProvenance = undefined;
+      bootstrapWait = async () => undefined;
+      runtimeGit = null;
+      switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
       await act(async () => root.unmount());
       dom.restore();
     }

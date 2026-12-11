@@ -17,13 +17,14 @@ import {
     worktreeMapsEqual,
 } from '@/lib/worktrees/worktreeManager';
 import { findIntegrateCheckout } from '@/lib/worktrees/integrateCheckouts';
+import { isRefusedDraftWorktreeRequest, subscribePendingDraftWorktreeRequests } from '@/lib/worktrees/pendingDraftWorktree';
 import { normalizePath } from '../attachments/filePaths';
 import { CHAT_DRAFT_PROJECT_ID } from '@/lib/chatDirectories';
 import { useI18n } from '@/lib/i18n';
 import { getGitStatus } from '@/lib/gitApi';
 import { machinePathOf, nodeIdOfLocation, spaceIdOfLocation } from '@/lib/locations/location';
 import { traitsOf } from '@/lib/locations/traits';
-import { draftSpaceTarget, isSpaceCreationRequest, spaceOfCreationRequest } from '@/lib/spaces/space-creation-requests';
+import { draftSpaceTarget, isSpaceCreationRequest, isStoppedSpaceCreationRequest, spaceOfCreationRequest } from '@/lib/spaces/space-creation-requests';
 import { spacesOfProject, useSpacesStore } from '@/lib/spaces/spaces-store';
 import { noteMachineWorktrees, useNodesStore, type NodeMark } from '@/lib/locations/nodes-store';
 import { draftMachineOptions, keptMachineProject, listedDraftProjectId, LOCAL_MACHINE_ID, machineDraftProjects, machineTargetOptions, projectsForMachine, sendFirstMachineOf, unavailableMachineOf } from './machineTargetOptions';
@@ -427,9 +428,13 @@ export function useDraftTarget(enabled: boolean) {
         ];
     }, [machineBranchOptions, machineWorktreeOptions, projectRootBranchOption, selectedDraftDirectory, shouldKeepMissingSelectedDraftDirectory, spaceBranchOptions, unavailableDraftMachine, worktreeBranchOptions]);
 
+    const worktreeRequestRefused = React.useSyncExternalStore(subscribePendingDraftWorktreeRequests, () => isRefusedDraftWorktreeRequest(newSessionDraft?.pendingWorktreeRequestId));
     const selectedDraftBranchLabel = React.useMemo(() => {
         if (newSessionDraft?.pendingWorktreeRequestId) {
-            if (!isSpaceCreationRequest(newSessionDraft.pendingWorktreeRequestId)) return t('session.newWorktree.actions.creating');
+            if (isStoppedSpaceCreationRequest(newSessionDraft.pendingWorktreeRequestId)) return t('spaces.draft.unavailable');
+            if (!isSpaceCreationRequest(newSessionDraft.pendingWorktreeRequestId)) {
+                return t(worktreeRequestRefused ? 'session.newWorktree.error.createWorktreeFailed' : 'session.newWorktree.actions.creating');
+            }
             const space = spaceOfCreationRequest(newSessionDraft.pendingWorktreeRequestId);
             const entry = space ? spacesJourney?.get(space) : undefined;
             return entry && entry.state === 'running' ? entry.name : t('spaces.draft.preparing');
@@ -439,7 +444,7 @@ export function useDraftTarget(enabled: boolean) {
             return null;
         }
         return draftBranchItems.find((item) => item.value === selectedValue)?.label ?? formatDirectoryName(selectedValue);
-    }, [draftBranchItems, newSessionDraft?.pendingWorktreeRequestId, selectedDraftDirectory, spacesJourney, t]);
+    }, [draftBranchItems, newSessionDraft?.pendingWorktreeRequestId, selectedDraftDirectory, spacesJourney, t, worktreeRequestRefused]);
 
 
     const selectedDraftBranchIsKnown = React.useMemo(() => {

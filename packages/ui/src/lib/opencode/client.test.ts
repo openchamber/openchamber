@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, jest, mock, test } from "bun:test"
 import { z } from "zod"
 import { isAmbiguousSendFailure } from '@/sync/send-failure-classification'
 import { adoptRelayTunnel, deactivateRelayTunnel } from "@/lib/relay/runtime-tunnel"
+import { markUndeliveredTransportFailure } from "@/lib/relay/transport-error"
 import type { RelayTunnelClient } from "@/lib/relay/tunnel-client"
 import { useSpacesStore } from "@/lib/spaces/spaces-store"
 import type { Session } from './model'
@@ -1293,6 +1294,28 @@ describe("messages and config", () => {
       await expect(page).rejects.toThrow("Runtime instance changed")
       expect(shellsHeaders()).toEqual([])
     })
+  })
+
+  // runtimeFetch cancels a prompt whose window switched to another server before
+  // it was sent; the send fails as not delivered and is not sent again there.
+  test("a prompt cancelled before it was sent fails as not delivered", async () => {
+    jest.useFakeTimers()
+    try {
+      responses.push(() => {
+        runtimeKey = "switched-before-send"
+        return markUndeliveredTransportFailure(new DOMException("The server changed before the request was sent.", "AbortError"))
+      })
+      const sending = Promise.allSettled([
+        opencodeClient.sendMessage({ id: "ses_1", providerID: "openai", text: "hello", messageId: "msg_cancelled" }),
+      ])
+      await settle()
+      jest.advanceTimersByTime(500)
+      const [outcome] = await sending
+      expect(outcome.status === "rejected" && isAmbiguousSendFailure(outcome.reason)).toBe(false)
+      expect(requests).toHaveLength(1)
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   test("a page lost to a relay tunnel drop keeps asking for shelled pages", async () => {

@@ -3461,6 +3461,7 @@ export const dict: Record<I18nKey, string> = {
   'session.newWorktree.chooseBranch': 'Wybierz gałąź...',
   'session.newWorktree.error.branchNameRequired': 'Nazwa gałęzi jest wymagana',
   'session.newWorktree.error.createWorktreeFailed': 'Nie udało się utworzyć drzewa pracy',
+  'session.newWorktree.error.cancelledBySwitch': 'Tworzenie nowego drzewa pracy zostało przerwane, bo zmienił się serwer. Rozpocznij nową sesję, aby spróbować ponownie.',
   'session.newWorktree.error.changeRequestAuthorityMissing': 'Ten pull request nie jest już dostępny. Wybierz go ponownie.',
   'session.newWorktree.mr.authorityMissing': 'Ten merge request nie jest już dostępny. Wybierz go ponownie.',
   'session.newWorktree.trust.confirmation': 'Ten worktree zawiera kod z cudzego forka. Te polecenia uruchomią ten kod na Twoim komputerze:\n\n{actions}\n\nPomiń utworzy worktree bez ich uruchamiania. Możesz uruchomić je sam po przejrzeniu kodu.',

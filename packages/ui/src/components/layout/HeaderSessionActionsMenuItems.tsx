@@ -10,6 +10,7 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
 import type { Session } from '@/lib/opencode/model';
 import { normalizePath } from '@/lib/pathNormalization';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { isSessionPinnedInMetadata } from '@/lib/sessionPins';
 import { useSidebarSpaces } from '@/lib/spaces/spaces-store';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
@@ -82,7 +83,9 @@ export function HeaderSessionActionsMenuItems({
   const workSessionsInWork = canTrackWork ? collectNestedWorkInWork(session, activeSessions) : [];
 
   const restore = async () => {
+    const isCurrent = captureRuntimeInstance();
     const success = await unarchiveSession(session.id);
+    if (!isCurrent()) return;
     if (success) toast.success(t('sessions.sidebar.session.restore.success'));
     else toast.error(t('sessions.sidebar.session.restore.error'));
   };

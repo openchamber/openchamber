@@ -1,16 +1,19 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 
 import { startSpaceCreation, type SpaceModelAccess } from './space-creation';
-import { draftSpaceTarget, isSpaceCreationRequest } from './space-creation-requests';
+import { draftSpaceTarget, isSpaceCreationRequest, panelContentDirectory, resetSpaceCreationRequests } from './space-creation-requests';
 import { spaceModelRefusal } from './space-model-access';
 import type { SpaceEntry } from './spaces-api';
 import { useSpacesStore } from './spaces-store';
 import { isDraftSendWaiting, waitForPendingDraftWorktreeRequest } from '@/lib/worktrees/pendingDraftWorktree';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { installRuntimeEndpointReset } from '@/apps/runtimeEndpointReset';
+import { captureRuntimeInstance, getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 
 const ID = 'a1b2c3d4e5f6';
 const PROJECT = '/home/me/app';
 const DIRECTORY = `/spaces/${ID}/app`;
+const OUTSIDE = `/spaces/${ID}/app\\..\\..\\..\\home\\me`;
 const originalFetch = globalThis.fetch;
 
 const entry: SpaceEntry = {
@@ -66,6 +69,7 @@ const start = (access: readonly SpaceModelAccess[] = [], setup = { commands: [] 
   setup,
   access,
   refusalMessage: 'refused',
+  isCurrentVisit: captureRuntimeInstance(),
 });
 
 // The draft's waiting message, as `materializeOpenDraftSession` waits for it.
@@ -299,5 +303,160 @@ describe('startSpaceCreation', () => {
     const { outcome } = waitingMessage();
     useSpacesStore.getState().noteProgress({ spaceId: ID, step: 'ready', failure: null });
     expect(await outcome).toEqual({ directory: DIRECTORY });
+  });
+});
+
+// A creation belongs to the server visit it was started in. These switch the
+// window with the app's own reset on each switch.
+describe('a space creation across a server switch', () => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const homeKey = getRuntimeKey();
+  let uninstall = () => {};
+  // The host answers the creation with `created` and the list with `listed`.
+  // The `held` one waits until `answer` is called. Every other request of the
+  // switch gets nothing.
+  const creationHost = (held: 'POST' | 'GET', created: SpaceEntry = entry, listed: SpaceEntry[] = []) => {
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    let sent = () => {};
+    const sending = new Promise<void>((resolve) => { sent = resolve; });
+    const lists: string[] = [];
+    globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), 'http://host');
+      if (url.pathname !== '/api/openchamber/spaces') return new Response(null, { status: 404 });
+      const method = init?.method ?? 'GET';
+      if (method === 'GET') lists.push(url.origin);
+      if (method === held) {
+        sent();
+        await answered;
+      }
+      return method === 'POST' ? new Response(JSON.stringify(created), { status: 202 }) : new Response(JSON.stringify({ spaces: listed }), { status: 200 });
+    }, originalFetch);
+    return { answer, sending, lists };
+  };
+
+  beforeEach(() => {
+    const events = new EventTarget();
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: { addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events), dispatchEvent: events.dispatchEvent.bind(events) } });
+    uninstall = installRuntimeEndpointReset();
+    useSpacesStore.getState().resetForRuntimeSwitch();
+    useSessionUIStore.getState().closeNewSessionDraft();
+  });
+  afterEach(() => {
+    switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+    uninstall();
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
+    globalThis.fetch = originalFetch;
+  });
+
+  for (const route of ['to another server', 'away and back'] as const) test(`a creation that answers after a switch ${route} registers no space and moves no draft`, async () => {
+    const creation = creationHost('POST');
+    const creating = start();
+    await creation.sending;
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'server:other', clientToken: null });
+    if (route === 'away and back') switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+    creation.answer();
+    expect(await creating).toBeNull();
+    expect({ space: useSpacesStore.getState().journey?.get(ID) ?? null, draft: useSessionUIStore.getState().newSessionDraft.pendingWorktreeRequestId ?? null })
+      .toEqual({ space: null, draft: null });
+  });
+
+  // The switch ends the draft's wait for its space. The other server's draft is
+  // left alone, and the first server's draft, back there, still holds the
+  // request: its panels open in no folder of the project, and a send is refused
+  // with the creation's reason, never sent to the project.
+  test('a draft whose space is still being made when the window switches away and back keeps refusing to send', async () => {
+    creationHost('POST').answer();
+    await start();
+    const { requestId, outcome } = waitingMessage();
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'server:other', clientToken: null });
+    expect(await outcome).toEqual({ error: 'Message was not sent because the runtime changed.' });
+    const onOther = useSessionUIStore.getState().newSessionDraft.pendingWorktreeRequestId ?? null;
+    switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+    expect({
+      onOther,
+      back: useSessionUIStore.getState().newSessionDraft.pendingWorktreeRequestId,
+      target: draftSpaceTarget(requestId, useSpacesStore.getState().journey),
+      panel: panelContentDirectory(draftSpaceTarget(requestId, useSpacesStore.getState().journey), PROJECT),
+      send: await waitForPendingDraftWorktreeRequest(requestId).then(() => 'sent', (error: Error) => error.message),
+    }).toEqual({ onOther: null, back: requestId, target: { kind: 'unavailable' }, panel: null, send: 'refused' });
+  });
+
+  // A space that is ready keeps its request on the first server's draft: back
+  // there, the draft's panels follow the space, as its send does, and never
+  // the project, also when spaces were turned off on the other server.
+  for (const route of ['away and back', 'away, with spaces turned off there, and back'] as const) test(`a draft whose space is ready keeps the space as its target after a switch ${route}`, async () => {
+    creationHost('POST').answer();
+    await start();
+    const { requestId, outcome } = waitingMessage();
+    useSpacesStore.getState().noteProgress({ spaceId: ID, step: 'ready', failure: null });
+    expect(await outcome).toEqual({ directory: DIRECTORY });
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'server:other', clientToken: null });
+    if (route !== 'away and back') {
+      resetSpaceCreationRequests();
+      useSpacesStore.getState().forgetForSwitchOff();
+    }
+    switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+    expect({
+      back: useSessionUIStore.getState().newSessionDraft.pendingWorktreeRequestId,
+      panel: panelContentDirectory(draftSpaceTarget(requestId, useSpacesStore.getState().journey), PROJECT),
+      send: await waitForPendingDraftWorktreeRequest(requestId),
+    }).toEqual({ back: requestId, panel: null, send: DIRECTORY });
+  });
+
+  // A ready event can wake the creation just before a switch lands. Its next
+  // step, confirming the folder or reading the access back, then asks the other
+  // server nothing and does not hold the send back.
+  for (const step of ['confirms its folder', 'reads its access back'] as const) test(`a creation whose ready event is followed by a switch before it ${step} asks the other server nothing`, async () => {
+    const creation = creationHost('POST');
+    creation.answer();
+    if (step === 'reads its access back') await start([openai]);
+    else await start();
+    const { outcome } = waitingMessage();
+    const ready = { spaceId: ID, step: 'ready' as const, failure: null };
+    useSpacesStore.getState().noteProgress(step === 'confirms its folder' ? { ...ready, directory: OUTSIDE } : ready);
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'server:other', clientToken: null });
+    expect(await outcome).toEqual({ error: 'Message was not sent because the runtime changed.' });
+    expect(creation.lists).not.toContain('https://other.test');
+  });
+
+  test('a switch while the folder of a ready space is confirmed refuses the send at once and asks the other server nothing', async () => {
+    const creation = creationHost('GET');
+    try {
+      await start();
+      const { outcome } = waitingMessage();
+      useSpacesStore.getState().noteProgress({ spaceId: ID, step: 'ready', failure: null, directory: OUTSIDE });
+      await creation.sending;
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'server:other', clientToken: null });
+      expect(await outcome).toEqual({ error: 'Message was not sent because the runtime changed.' });
+      expect(creation.lists).not.toContain('https://other.test');
+    } finally {
+      creation.answer();
+    }
+  });
+
+  // A space can report ready while the creation still reads the list for its
+  // access, or waits for its setup commands. A switch then ends the wait at
+  // once, and back on the first server the draft is refused, not sent while
+  // setup still runs.
+  for (const step of ['its access is read back', 'its setup commands run'] as const) test(`a draft whose space is ready while ${step} stops waiting at a switch`, async () => {
+    const setup = step === 'its setup commands run';
+    const running = { ...entry, state: 'running' as const, step: null, setup: setup ? { state: 'running' as const, index: 0, total: 1, command: 'npm ci' } : null };
+    const creation = creationHost('GET', { ...entry, setup: setup ? { state: 'queued', total: 1 } : null }, [running]);
+    try {
+      if (setup) await start([], { commands: ['npm ci'], waitBeforeSending: true });
+      else await start([openai]);
+      const { requestId, outcome } = waitingMessage();
+      useSpacesStore.getState().noteProgress({ spaceId: ID, step: 'ready', failure: null });
+      if (setup) useSpacesStore.getState().applyJourney([running], useSpacesStore.getState().progressRevision);
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'server:other', clientToken: null });
+      expect(await outcome).toEqual({ error: 'Message was not sent because the runtime changed.' });
+      switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+      expect(await waitForPendingDraftWorktreeRequest(requestId).then(() => 'sent', (error: Error) => error.message)).toBe('refused');
+    } finally {
+      creation.answer();
+    }
   });
 });

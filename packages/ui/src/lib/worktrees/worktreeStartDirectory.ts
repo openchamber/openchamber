@@ -4,6 +4,7 @@ import { resolveGitRepositoryPrefix, validateWorktreeDirectory } from '@/lib/git
 import { formatMessage, useI18nStore } from '@/lib/i18n';
 import type { ProjectRef } from '@/lib/openchamberConfig';
 import { normalizePath } from '@/lib/pathNormalization';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { waitForWorktreeGitReady } from '@/lib/worktrees/worktreeBootstrap';
 import type { WorktreeMetadata } from '@/types/worktree';
 
@@ -32,33 +33,44 @@ export const resolveStartDirectory = async (
   project: ProjectRef,
   worktreeRoot: string,
   deps: WorktreeStartDirectoryDeps = defaultDeps,
+  isCurrentVisit = captureRuntimeInstance(),
 ): Promise<WorktreeStartDirectory> => {
   const root = normalizePath(worktreeRoot) ?? worktreeRoot;
+  const atRoot: WorktreeStartDirectory = { directory: root, fallback: null };
+  if (!isCurrentVisit()) return atRoot;
 
   let folder: string;
   try {
     folder = await deps.readProjectFolder(project);
   } catch (error) {
+    if (!isCurrentVisit()) return atRoot;
     console.warn('Failed to read the project folder inside its repository:', error);
     return { directory: root, fallback: 'unknown', folder: null };
   }
-  if (!folder) return { directory: root, fallback: null };
+  if (!folder || !isCurrentVisit()) return atRoot;
 
-  await deps.waitForCheckout(root);
+  try {
+    await deps.waitForCheckout(root);
+  } catch (error) {
+    if (!isCurrentVisit()) return atRoot;
+    throw error;
+  }
+  if (!isCurrentVisit()) return atRoot;
   const candidate = `${root}/${folder}`;
   try {
-    return await deps.directoryInsideCheckout(candidate, root)
-      ? { directory: candidate, fallback: null }
-      : { directory: root, fallback: 'missing', folder };
+    const inside = await deps.directoryInsideCheckout(candidate, root);
+    if (!isCurrentVisit()) return atRoot;
+    return inside ? { directory: candidate, fallback: null } : { directory: root, fallback: 'missing', folder };
   } catch (error) {
+    if (!isCurrentVisit()) return atRoot;
     console.warn('Failed to check the session start folder:', error);
     return { directory: root, fallback: 'unverified', folder };
   }
 };
 
-export const resolveWorktreeStartDirectory = async (project: ProjectRef, worktreeRoot: string): Promise<string> => {
-  const resolved = await resolveStartDirectory(project, worktreeRoot);
-  if (resolved.fallback === null) return resolved.directory;
+export const resolveWorktreeStartDirectory = async (project: ProjectRef, worktreeRoot: string, isCurrentVisit: () => boolean): Promise<string> => {
+  const resolved = await resolveStartDirectory(project, worktreeRoot, defaultDeps, isCurrentVisit);
+  if (resolved.fallback === null || !isCurrentVisit()) return resolved.directory;
 
   const dictionary = useI18nStore.getState().dictionary;
   if (resolved.fallback === 'unknown') {
@@ -74,27 +86,28 @@ export const resolveWorktreeStartDirectory = async (project: ProjectRef, worktre
 };
 
 export type CreatedWorktreeStartDeps = {
-  resolve: (project: ProjectRef, worktreeRoot: string) => Promise<string>;
-  remove: (project: ProjectRef, worktree: WorktreeMetadata) => Promise<void>;
+  resolve: (project: ProjectRef, worktreeRoot: string, isCurrentVisit: () => boolean) => Promise<string>;
+  loadRemove: () => Promise<(project: ProjectRef, worktree: WorktreeMetadata) => Promise<void>>;
 };
 
 const createdWorktreeStartDeps: CreatedWorktreeStartDeps = {
   resolve: resolveWorktreeStartDirectory,
-  remove: async (project, worktree) => {
+  loadRemove: async () => {
     const { removeProjectWorktree } = await import('@/lib/worktrees/worktreeManager');
-    await removeProjectWorktree(project, worktree, { deleteLocalBranch: true });
+    return async (project, worktree) => { await removeProjectWorktree(project, worktree, { deleteLocalBranch: true }); };
   },
 };
 
 export const resolveCreatedWorktreeStartDirectory = async (
   project: ProjectRef,
   worktree: WorktreeMetadata,
+  isCurrentVisit: () => boolean,
   deps: CreatedWorktreeStartDeps = createdWorktreeStartDeps,
 ): Promise<string> => {
   try {
-    return await deps.resolve(project, worktree.path);
+    return await deps.resolve(project, worktree.path, isCurrentVisit);
   } catch (error) {
-    await deps.remove(project, worktree).catch((removalError) => {
+    if (isCurrentVisit()) await deps.loadRemove().then(async (remove) => { if (isCurrentVisit()) await remove(project, worktree); }).catch((removalError) => {
       console.warn('Failed to remove a worktree whose checkout did not populate:', worktree.path, removalError);
     });
     throw error;

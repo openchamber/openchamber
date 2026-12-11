@@ -2426,6 +2426,7 @@ export const dict = {
   'session.newWorktree.error.branchNameRequired': 'חובה להזין שם ענף',
   'session.newWorktree.error.worktreeDirectoryRequired': 'חובה להזין תיקיית עץ עבודה',
   'session.newWorktree.error.createWorktreeFailed': 'לא ניתן היה ליצור את עץ העבודה',
+  'session.newWorktree.error.cancelledBySwitch': 'יצירת עץ העבודה החדש נעצרה כי השרת השתנה. התחילו סשן חדש כדי לנסות שוב.',
   'session.newWorktree.error.changeRequestAuthorityMissing': 'בקשת המשיכה הזו כבר אינה זמינה. יש לבחור אותה שוב.',
   'session.newWorktree.mr.authorityMissing': 'בקשת המיזוג הזו כבר אינה זמינה. יש לבחור אותה שוב.',
   'session.newWorktree.trust.confirmation': "העותק הזה מכיל פעולות להרצה:\n\n{actions}\n\nלהריץ אותן עכשיו? ביטול ישאיר את העותק מוכן לעבודה עם Git בלי להריץ אותן.",

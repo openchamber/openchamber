@@ -480,6 +480,42 @@ test('named worktrees forward the base ref through existing creation and keep bo
   expect(useUIStore.getState().openGuestPageId).toBe('board');
 });
 
+// A new guest worktree belongs to the server visit it was asked in: a setup
+// trust prompt it opened closes when the window switches, and nothing is created.
+test('a guest worktree whose setup prompt is open at a switch leaves no prompt and creates nothing', async () => {
+  const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+  const homeKey = getRuntimeKey();
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const events = new EventTarget();
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events), dispatchEvent: events.dispatchEvent.bind(events) } });
+  const create = spyOn(opencodeClient, 'createSession');
+  const shared = { status: 'ok', path: '.openchamber/project.json', setupWorktree: ['npm ci'], setupWorktreeWait: null, projectActions: [], draftStarters: [], plansDir: null };
+  const personal = { setupWorktree: [], setupWorktreeWait: null, setupWorktreeMode: 'append', projectActions: [], projectActionsPrimaryId: null, draftStarters: [], hiddenSharedActionIds: [], sharedTrust: null };
+  const untrusted = { trust: { hash: 'sha256:x', trusted: false }, setupWorktree: ['npm ci'], setupWorktreeWait: false, projectActions: [], projectActionsPrimaryId: null, draftStarters: [], shared, personal };
+  spyOn(globalThis, 'fetch').mockImplementation(async (input) => (String(input).includes('/api/projects/') ? Response.json(untrusted) : new Response('{"metadata":{}}', { status: 200 })));
+  useProjectsStore.setState({ hasServerSnapshot: true, projects: [{ id: 'b', path: '/project-b', addedAt: 1 }], activeProjectId: 'b' });
+  const createTree = spyOn(worktreeCreate, 'createWorktreeWithDefaults');
+  const prompted = new Promise<void>((resolve) => {
+    const stop = sharedTrust.subscribeSharedTrustConfirmation(() => { if (sharedTrust.getSharedTrustConfirmationSnapshot()) { stop(); resolve(); } });
+  });
+  const started = startGuestSession({ extension, directory: '/project-b', t: (key) => key, assertAuthorized: () => {},
+    request: { providerId: 'board', id: 'TASK-4', title: 'Task', url: 'https://example.com/task', projectId: 'b', worktree: { kind: 'new', name: 'fix-login' } } })
+    .then(() => 'started', (error: Error) => error.message);
+  try {
+    await prompted;
+    switchRuntimeEndpoint({ apiBaseUrl: 'http://guest-b.test', runtimeKey: 'guest-b' });
+    await Promise.resolve();
+    expect(sharedTrust.getSharedTrustConfirmationSnapshot()).toBeNull();
+    expect(await started).toBe('The connected server changed.');
+    expect({ worktrees: createTree.mock.calls.length, sessions: create.mock.calls.length }).toEqual({ worktrees: 0, sessions: 0 });
+  } finally {
+    if (sharedTrust.getSharedTrustConfirmationSnapshot()) sharedTrust.settleSharedTrustConfirmation('skip');
+    switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey });
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
+  }
+});
+
 test('existing worktrees create sessions in their directory without creating or scanning worktrees', async () => {
   const create = setup();
   useSessionUIStore.setState({ availableWorktreesByProject: new Map([['/project-b', [{

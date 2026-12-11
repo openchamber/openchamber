@@ -7,6 +7,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { toast } from '@/components/ui';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { copySessionId, copySessionLink } from '@/lib/sessionClipboard';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { cn, formatDirectoryName } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
 import { useFolderPresenceStore } from '@/lib/locations/folderPresence';
@@ -449,12 +450,11 @@ export function ArchiveSessionsView({ layout, onLeave }: {
   }, [onLeave, setCurrentSession]);
 
   const restoreSession = React.useCallback((session: Session) => {
+    const isCurrent = captureRuntimeInstance();
     void unarchiveSession(session.id).then((success) => {
-      if (success) {
-        toast.success(t('sessions.sidebar.session.restore.success'));
-      } else {
-        toast.error(t('sessions.sidebar.session.restore.error'));
-      }
+      if (!isCurrent()) return;
+      if (success) toast.success(t('sessions.sidebar.session.restore.success'));
+      else toast.error(t('sessions.sidebar.session.restore.error'));
     });
   }, [t, unarchiveSession]);
 

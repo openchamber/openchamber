@@ -3,6 +3,7 @@ import { toast } from '@/components/ui';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import type { GitWorktreeArchive } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import type { ProjectRef } from '@/lib/worktrees/worktreeManager';
 import { archivedWorktreeLabel, deleteArchivedWorktree, restoreArchivedWorktree } from '@/lib/worktrees/worktreeArchive';
 
@@ -25,9 +26,10 @@ export function useWorktreeArchiveActions() {
 
   const restore = React.useCallback((project: ProjectRef, archive: GitWorktreeArchive) => track(archive.id, async () => {
     const label = archivedWorktreeLabel(archive);
+    const isCurrent = captureRuntimeInstance();
     try {
-      const result = await restoreArchivedWorktree({ project, archive });
-      if (result.outcome === 'cancelled') return;
+      const result = await restoreArchivedWorktree({ project, archive, isCurrent });
+      if (result.outcome === 'cancelled' || !isCurrent()) return;
       if (result.conflicts) {
         toast.warning(t('sessions.archive.worktree.restoredWithConflicts'), { description: t('sessions.archive.worktree.restoredWithConflictsDescription') });
       } else {
@@ -37,7 +39,7 @@ export function useWorktreeArchiveActions() {
         toast.warning(t('sessions.archive.worktree.sessionsNotRestored'), { description: t('sessions.archive.worktree.sessionsNotRestoredDescription') });
       }
     } catch (error) {
-      toast.error(t('sessions.archive.worktree.restoreFailed'), { description: error instanceof Error ? error.message : String(error) });
+      if (isCurrent()) toast.error(t('sessions.archive.worktree.restoreFailed'), { description: error instanceof Error ? error.message : String(error) });
     }
   }), [t, track]);
 

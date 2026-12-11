@@ -1,14 +1,17 @@
 import { recordRuntimeRequestDirectory } from './directoryRequests';
 import { getActiveRelayTunnel } from './relay/runtime-tunnel';
+import { markUndeliveredTransportFailure } from './relay/transport-error';
 import { TUNNEL_PARSE_BASE } from './relay/tunnel-payloads';
 import { buildRuntimeAuthHeaders, getRuntimeExtraHeadersSync } from './runtime-auth';
 import { observeRuntimeAuthResponse } from './runtime-auth-expiry';
+import { captureRuntimeInstance, captureRuntimeServer, getRuntimeKey } from './runtime-switch';
 import { getRuntimeUrlResolver, type RuntimeUrlQuery } from './runtime-url';
 import { remoteDirectoryHeaders } from './locations/location';
 
 export interface RuntimeFetchOptions extends RequestInit {
   query?: RuntimeUrlQuery;
   directory?: string | null;
+  isCurrentVisit?: () => boolean;
 }
 
 const shouldResolveApiPath = (input: string): boolean => {
@@ -100,6 +103,14 @@ const activeRuntimeServicePath = (url: URL): string | null => {
   } catch {
     return null;
   }
+};
+
+const servicePathOf = (input: string | URL | Request): string | null => {
+  try {
+    const url = new URL(input instanceof Request ? input.url : input.toString());
+    const path = activeRuntimeServicePath(url);
+    return path === null ? null : `${path}${url.search}`;
+  } catch { return null; }
 };
 
 const isActiveRuntimeServiceUrl = (url: URL): boolean => {
@@ -260,16 +271,16 @@ const resolveRuntimeFetchInput = (input: string | URL | Request, query?: Runtime
 };
 
 const COALESCE_READ_PATH = /\/api\/(config|path|app\/agents|agent|project|command)(\b|\/|\?|$)/;
-const READ_COALESCE = new Map<string, Promise<Response>>();
+const READ_COALESCE = new Map<string, { pending: Promise<Response>; answering: AnsweringRuntime }>();
 
 // external: https://github.com/anomalyco/opencode/tree/v2.3.0/packages/server OpenCode scopes config reads by x-opencode-directory, so coalescing includes that header.
-const coalesceReadKey = (method: string, url: string, hasSignal: boolean, headers: Headers): string | null => {
+const coalesceReadKey = (method: string, url: string, hasSignal: boolean, headers: Headers, runtimeKey: string): string | null => {
   if (hasSignal) return null;
   if (method !== 'GET') return null;
   if (url.includes('/event')) return null;
   if (url.includes('/api/config/settings')) return null;
   if (!COALESCE_READ_PATH.test(url)) return null;
-  return `GET ${url}\u0000${headers.get('x-opencode-directory') ?? ''}\u0000${headers.get('x-openchamber-settings-global') ?? ''}`;
+  return `${runtimeKey}\u0000GET ${url}\u0000${headers.get('x-opencode-directory') ?? ''}\u0000${headers.get('x-openchamber-settings-global') ?? ''}`;
 };
 
 type RuntimeRequestObserver = (request: { method: string; url: string; status: number | null; durationMs: number }) => void;
@@ -279,12 +290,32 @@ export const setRuntimeRequestObserver = (observer: RuntimeRequestObserver | nul
   runtimeRequestObserver = observer;
 };
 
-export const runtimeFetch = async (rawInput: string | URL | Request, init: RuntimeFetchOptions = {}): Promise<Response> => {
-  const { query, directory, ...ownInit } = init;
+type AnsweringRuntime = { runtimeKey: string; isCurrentVisit: () => boolean; isSameServer: () => boolean };
+const answeringRuntimes = new WeakMap<Response, AnsweringRuntime>();
+
+const cloneAnswered = (response: Response): Response => {
+  const clone = response.clone();
+  const answering = answeringRuntimes.get(response);
+  if (answering) answeringRuntimes.set(clone, answering);
+  return clone;
+};
+
+export const runtimeKeyOfResponse = (response: Response): string | undefined => answeringRuntimes.get(response)?.runtimeKey;
+
+export const isAnsweredInCurrentVisit = (response: Response): boolean | undefined => answeringRuntimes.get(response)?.isCurrentVisit();
+
+export const runtimeFetch = (rawInput: string | URL | Request, init: RuntimeFetchOptions = {}): Promise<Response> => (
+  runtimeFetchAnswering(rawInput, init, { runtimeKey: getRuntimeKey(), isCurrentVisit: captureRuntimeInstance(), isSameServer: captureRuntimeServer() })
+);
+
+const runtimeFetchAnswering = async (rawInput: string | URL | Request, init: RuntimeFetchOptions, answering: AnsweringRuntime, rerouted = false): Promise<Response> => {
+  const { query, directory, isCurrentVisit, ...ownInit } = init;
   const input = rawInput;
   const requestInit = withRemoteDirectory(input, ownInit, directory);
 
   const relay = getActiveRelayTunnel();
+  const resolver = getRuntimeUrlResolver();
+  const servicePath = servicePathOf(input);
   const relayPath = relay ? extractRelayPath(input, query) : null;
 
   let doFetch: () => Promise<Response>;
@@ -311,8 +342,8 @@ export const runtimeFetch = async (rawInput: string | URL | Request, init: Runti
     addRuntimeProxyHeaders(resolvedUrl, headers);
     const networkInit = credentialRedirectPolicy(resolvedInput, { ...requestInit, headers });
     doFetch = resolvedInput instanceof Request
-      ? () => fetch(new Request(resolvedInput, networkInit))
-      : () => fetch(resolvedInput, networkInit);
+      ? () => fetchPastRuntimeBridge(new Request(resolvedInput, networkInit))
+      : () => fetchPastRuntimeBridge(resolvedInput, networkInit);
     scopeHeaders = headers;
     url = resolvedUrl;
     method = String(
@@ -320,6 +351,8 @@ export const runtimeFetch = async (rawInput: string | URL | Request, init: Runti
     ).toUpperCase();
   }
 
+  if (!answering.isSameServer() || isCurrentVisit?.() === false) throw markUndeliveredTransportFailure(new DOMException('The server changed before the request was sent.', 'AbortError'));
+  if (!rerouted && (getActiveRelayTunnel() !== relay || getRuntimeUrlResolver() !== resolver)) return runtimeFetchAnswering(servicePath === null ? rawInput : input instanceof Request ? new Request(new URL(servicePath, getCurrentOrigin()), input) : servicePath, init, answering, true);
   recordRuntimeRequestDirectory(scopeHeaders);
   const rawFetch = doFetch;
   const observer = runtimeRequestObserver;
@@ -327,7 +360,8 @@ export const runtimeFetch = async (rawInput: string | URL | Request, init: Runti
     const startedAt = observer ? performance.now() : 0;
     try {
       const response = await rawFetch();
-      observeRuntimeAuthResponse(url, response.status);
+      answeringRuntimes.set(response, answering);
+      if (answering.isCurrentVisit()) observeRuntimeAuthResponse(url, response.status);
       observer?.({ method, url, status: response.status, durationMs: performance.now() - startedAt });
       return response;
     } catch (error) {
@@ -338,26 +372,29 @@ export const runtimeFetch = async (rawInput: string | URL | Request, init: Runti
 
   const hasSignal = requestInit.signal != null || input instanceof Request;
 
-  const key = coalesceReadKey(method, url, hasSignal, scopeHeaders);
+  const key = coalesceReadKey(method, url, hasSignal, scopeHeaders, answering.runtimeKey);
   if (!key) return doFetch();
 
   const existing = READ_COALESCE.get(key);
-  if (existing) return existing.then((res) => res.clone());
+  if (existing?.answering.isCurrentVisit()) return existing.pending.then(cloneAnswered);
 
   const pending = doFetch();
-  READ_COALESCE.set(key, pending);
-  pending.then(
-    () => READ_COALESCE.delete(key),
-    () => READ_COALESCE.delete(key),
-  );
-  return pending.then((res) => res.clone());
+  READ_COALESCE.set(key, { pending, answering });
+  const forget = () => { if (READ_COALESCE.get(key)?.pending === pending) READ_COALESCE.delete(key); };
+  pending.then(forget, forget);
+  return pending.then(cloneAnswered);
 };
 
 let runtimeFetchBridgeInstalled = false;
 let fetchBypassingRuntimeBridgeImpl: typeof fetch | null = null;
+let installedRuntimeFetchBridge: typeof fetch | null = null;
 
 export const fetchBypassingRuntimeBridge = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => (
   (fetchBypassingRuntimeBridgeImpl ?? globalThis.fetch.bind(globalThis))(input, init)
+);
+
+const fetchPastRuntimeBridge = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => (
+  globalThis.fetch === installedRuntimeFetchBridge ? fetchBypassingRuntimeBridge(input, init) : globalThis.fetch(input, init)
 );
 
 export const readBundledTextAsset = async (url: string): Promise<string> => {
@@ -374,7 +411,7 @@ export const installRuntimeFetchBridge = (): void => {
   fetchBypassingRuntimeBridgeImpl = originalFetch;
   const nativeFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
     originalFetch(input, credentialRedirectPolicy(input, init));
-  window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  installedRuntimeFetchBridge = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const relayResponse = await tryRelayFetch(input, init ?? {});
     if (relayResponse) return relayResponse;
     if (typeof input === 'string') {
@@ -436,4 +473,5 @@ export const installRuntimeFetchBridge = (): void => {
 
     return nativeFetch(input, init);
   };
+  window.fetch = installedRuntimeFetchBridge;
 };

@@ -2541,6 +2541,7 @@ export const dict: Record<I18nKey, string> = {
   'session.newWorktree.error.branchNameRequired': '分支名稱是必填項',
   'session.newWorktree.error.worktreeDirectoryRequired': 'Worktree 目錄是必填項',
   'session.newWorktree.error.createWorktreeFailed': '建立 Worktree 失敗',
+  'session.newWorktree.error.cancelledBySwitch': '伺服器已切換，因此已停止建立新的 Worktree。請開始新的工作階段後再試一次。',
   'session.newWorktree.error.changeRequestAuthorityMissing': '此拉取請求已無法使用，請重新選擇。',
   'session.newWorktree.mr.authorityMissing': '此合併請求已無法使用，請重新選擇。',
   'session.newWorktree.trust.confirmation': '此工作樹包含來自他人 fork 的程式碼。以下指令會在你的電腦上執行這些程式碼：\n\n{actions}\n\n選擇略過會建立工作樹但不執行它們。你可以在檢視程式碼後自行執行。',

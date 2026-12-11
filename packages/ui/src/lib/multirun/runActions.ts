@@ -124,8 +124,9 @@ export async function addLaneToRun(input: {
   const { run, model } = input;
   const runtimeKey = getRuntimeKey();
   const client = opencodeClient.getSdkClient();
+  const isCurrent = () => getRuntimeKey() === runtimeKey && opencodeClient.getSdkClient() === client;
   const assertCurrent = () => {
-    if (getRuntimeKey() !== runtimeKey || opencodeClient.getSdkClient() !== client) throw new Error('Runtime changed');
+    if (!isCurrent()) throw new Error('Runtime changed');
   };
   const template = run.lanes.find((lane) => lane.identity.runGroup === input.runGroup) ?? run.lanes[0];
   const templateSession = template ? input.sessionById.get(template.sessionId) : undefined;
@@ -156,7 +157,7 @@ export async function addLaneToRun(input: {
     assertCurrent();
     const modelPart = `${toModelSlug(model.providerID, model.modelID)}${index ? `/${index}` : ''}`;
     const preferredName = [template.identity.runGroup, toGitSafeSlug(run.groupSlug) || 'multi-run', modelPart].filter(Boolean).join('/');
-    const setupCommands = await resolveWorktreeSetupCommands(location.project);
+    const setupCommands = await resolveWorktreeSetupCommands(location.project, 'machine', isCurrent);
     assertCurrent();
     worktree = await createWorktreeWithDefaults(location.project, {
       preferredName,
@@ -169,10 +170,11 @@ export async function addLaneToRun(input: {
     });
     assertCurrent();
     if (await getWorktreeSetupWaitEnabled(location.project)) {
+      assertCurrent();
       await waitForWorktreeBootstrap(worktree.path);
       assertCurrent();
     }
-    directory = await resolveCreatedWorktreeStartDirectory(location.project, worktree);
+    directory = await resolveCreatedWorktreeStartDirectory(location.project, worktree, isCurrent);
     assertCurrent();
   }
 
@@ -191,12 +193,13 @@ export async function addLaneToRun(input: {
     },
     selection: { model: { providerID: model.providerID, id: model.modelID, variant: model.variant }, agent: templateSession.agent },
   }, assertCurrent);
+  assertCurrent();
   registerMultiRunSession(session, directory);
   if (worktree) useSessionUIStore.getState().setWorktreeMetadata(session.id, { ...worktree, kind: 'standard' }, directory);
 
   await dispatchRunPrompt({
     runtimeKey,
-    assertCurrent,
+    isCurrent,
     sessionId: session.id,
     directory,
     prompt: prompt.text,

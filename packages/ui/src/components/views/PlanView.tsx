@@ -22,7 +22,6 @@ import { languageByExtension } from '@/lib/codemirror/languageByExtension';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSessions } from '@/sync/sync-context';
 import { useProjectsStore } from '@/stores/useProjectsStore';
-import { useSelectionStore } from '@/sync/selection-store';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useSessionGoalArmStore } from '@/stores/useSessionGoalArmStore';
 import { useUIStore } from '@/stores/useUIStore';
@@ -36,11 +35,11 @@ import { CHAT_DRAFT_PROJECT_ID } from '@/lib/chatDirectories';
 import { createPlanSaveQueue } from '@/lib/planSaveQueue';
 import { createFileContentPoller } from './fileContentPoller';
 import { observeProjectContext } from '@/lib/projectContextSync';
-import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { useProjectContextStore } from '@/stores/useProjectContextStore';
 import { createWorktreeSessionForNewBranch } from '@/lib/worktreeSessionCreator';
 import { TodoSendDialog } from '@/components/session/TodoSendDialog';
-import { resolveExecutionForDirectory, type TodoSendExecution } from '@/components/session/todoSendExecution';
+import { resolveExecutionForDirectory, saveSendSelection, type TodoSendExecution } from '@/components/session/todoSendExecution';
 import { useMessageTTS } from '@/hooks/useMessageTTS';
 import { toast } from '@/components/ui';
 import { loadMagicPrompts, type MagicPromptSnapshot } from '@/lib/magicPrompts';
@@ -588,6 +587,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
       }
 
       const planFilePath = loadedProjectPlanPath;
+      const isCurrentVisit = captureRuntimeInstance();
       setIsPlanSendSubmitting(true);
 
       try {
@@ -595,9 +595,10 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
         try {
           prompts = await loadMagicPrompts(sendTargetProject.path);
         } catch (error) {
-          toast.error(t('magicPrompts.toast.loadFailed'), { description: error instanceof Error ? error.message : undefined });
+          if (isCurrentVisit()) toast.error(t('magicPrompts.toast.loadFailed'), { description: error instanceof Error ? error.message : undefined });
           return;
         }
+        if (!isCurrentVisit()) return;
         const { visiblePrompt, planSubstance } = renderPlanSendPrompt(prompts, pendingPlanSend.action, { title: sendPromptTitle, path: planFilePath, content });
         const syntheticParts = [{ synthetic: true as const, text: planSubstance }];
 
@@ -612,7 +613,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
             return;
           }
           const created = await createWorktreeSessionForNewBranch(sendTargetProject.path, generateBranchName());
-          if (!created?.id) {
+          if (!created?.id || !isCurrentVisit()) {
             return;
           }
           sessionId = created.id;
@@ -623,7 +624,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
             model: { providerID: execution.providerID, id: execution.modelID, variant: execution.variant || undefined },
             agent: execution.agent.trim() || undefined,
           });
-          if (!sessionResult?.id) {
+          if (!sessionResult?.id || !isCurrentVisit()) {
             return;
           }
           sessionId = sessionResult.id;
@@ -631,23 +632,8 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
           initializeNewOpenChamberSession(sessionResult.id, useConfigStore.getState().agents ?? []);
         }
 
-        if (!sessionId) {
-          return;
-        }
-
-        const selectionState = useSelectionStore.getState();
-        selectionState.saveSessionModelSelection(sessionId, execution.providerID, execution.modelID);
-        if (execution.agent.trim()) {
-          selectionState.saveSessionAgentSelection(sessionId, execution.agent);
-          selectionState.saveAgentModelForSession(sessionId, execution.agent, execution.providerID, execution.modelID);
-          selectionState.saveAgentModelVariantForSession(
-            sessionId,
-            execution.agent,
-            execution.providerID,
-            execution.modelID,
-            execution.variant || undefined,
-          );
-        }
+        if (!isCurrentVisit()) return;
+        saveSendSelection(sessionId, execution);
 
         setCurrentSession(sessionId, directoryHint);
         if (savedPlanProjectRef && savedPlanId) {
@@ -676,7 +662,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
           execution.variant || undefined,
         );
 
-        setPendingPlanSend(null);
+        if (isCurrentVisit()) setPendingPlanSend(null);
       } finally {
         setIsPlanSendSubmitting(false);
       }
@@ -707,13 +693,15 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
 
   const handleRunOnSeveralModels = React.useCallback(async () => {
     if (!savedPlanProjectRef || !savedPlanId || isManagedChatPlan) return;
+    const isCurrentVisit = captureRuntimeInstance();
     let prompts: MagicPromptSnapshot;
     try {
       prompts = await loadMagicPrompts(savedPlanProjectRef.path);
     } catch (error) {
-      toast.error(t('magicPrompts.toast.loadFailed'), { description: error instanceof Error ? error.message : undefined });
+      if (isCurrentVisit()) toast.error(t('magicPrompts.toast.loadFailed'), { description: error instanceof Error ? error.message : undefined });
       return;
     }
+    if (!isCurrentVisit()) return;
     routeToChat();
     openPlanInParallelComposer(prompts, { title: sendPromptTitle, path: loadedProjectPlanPath, content }, { projectRef: savedPlanProjectRef, planId: savedPlanId });
   }, [content, isManagedChatPlan, loadedProjectPlanPath, routeToChat, savedPlanId, savedPlanProjectRef, sendPromptTitle, t]);

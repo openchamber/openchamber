@@ -2424,6 +2424,7 @@ export const dict = {
   'session.newWorktree.error.branchNameRequired': 'Branch adı gerekli',
   'session.newWorktree.error.worktreeDirectoryRequired': 'Worktree dizini gerekli',
   'session.newWorktree.error.createWorktreeFailed': 'Worktree oluşturulamadı',
+  'session.newWorktree.error.cancelledBySwitch': 'Sunucu değiştiği için yeni worktree oluşturma durdu. Yeniden denemek için yeni bir oturum başlatın.',
   'session.newWorktree.toast.worktreeCreated': 'Worktree oluşturuldu',
   'session.newWorktree.toast.worktreeCreatedDescription': '{target} - arka planda hazırlanıyor',
   'session.newWorktree.toast.fetchSourceFailed': 'Uzak depodan fetch edilemedi — yerel durumdan oluşturuldu',

@@ -1,4 +1,5 @@
 import { useConfigStore } from '@/stores/useConfigStore';
+import { useSelectionStore } from '@/sync/selection-store';
 
 export type TodoSendExecution = {
   providerID: string;
@@ -28,4 +29,13 @@ export const resolveExecutionForDirectory = async (
     variant: picked.model || (picked.variant && sameModel) ? execution.variant : (defaults.variant ?? ''),
     agent: picked.agent ? execution.agent : (defaults.agentName ?? ''),
   };
+};
+
+export const saveSendSelection = (sessionId: string, execution: TodoSendExecution): void => {
+  const selectionState = useSelectionStore.getState();
+  selectionState.saveSessionModelSelection(sessionId, execution.providerID, execution.modelID);
+  if (!execution.agent.trim()) return;
+  selectionState.saveSessionAgentSelection(sessionId, execution.agent);
+  selectionState.saveAgentModelForSession(sessionId, execution.agent, execution.providerID, execution.modelID);
+  selectionState.saveAgentModelVariantForSession(sessionId, execution.agent, execution.providerID, execution.modelID, execution.variant || undefined);
 };

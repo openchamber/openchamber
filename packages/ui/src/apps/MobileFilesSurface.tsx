@@ -19,7 +19,7 @@ import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
-import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
+import { isDraftSpaceWithoutFolder, panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { SpacePreparing } from '@/components/session/spaces/SpacePreparing';
 import { useI18n } from '@/lib/i18n';
 import { useFilesViewShowGitignored } from '@/lib/filesViewShowGitignored';
@@ -89,7 +89,7 @@ type MobileFilesSurfaceProps = {
 export const MobileFilesSurface: React.FC<MobileFilesSurfaceProps> = ({ onClose, visible = true }) => {
   const draftSpace = useDraftRemoteTarget();
   const root = normalizePath(panelContentDirectory(draftSpace, useEffectiveDirectory()));
-  if (draftSpace?.kind === 'preparing') return <SpacePreparing />;
+  if (isDraftSpaceWithoutFolder(draftSpace)) return <SpacePreparing />;
   return <MobileFilesSurfaceForRoot key={root} root={root} onClose={onClose} visible={visible} />;
 };
 

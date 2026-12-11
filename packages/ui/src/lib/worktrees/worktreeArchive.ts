@@ -148,6 +148,8 @@ export type WorktreeArchiveRestore =
   | { outcome: 'restored'; worktree: WorktreeMetadata; conflicts: boolean; sessionsFailed: number }
   | { outcome: 'cancelled' };
 
+const CANCELLED: WorktreeArchiveRestore = { outcome: 'cancelled' };
+
 const serverAppliedNothing = (error: unknown): boolean => (
   error instanceof GitWorktreeRequestError
   && (error.code === 'WORKTREE_ARCHIVE_NOT_APPLIED' || error.code === 'WORKTREE_ARCHIVE_NOT_FOUND')
@@ -161,26 +163,31 @@ const archiveWasConsumed = async (projectPath: string, id: string): Promise<bool
   }
 };
 
-const restoresInFlight = new Map<string, Promise<WorktreeArchiveRestore>>();
+const restoresInFlight = new Map<string, { promise: Promise<WorktreeArchiveRestore>; isCurrent: () => boolean }>();
 
 export function restoreArchivedWorktree(input: {
   project: ProjectRef;
   archive: GitWorktreeArchive;
+  isCurrent: () => boolean;
 }): Promise<WorktreeArchiveRestore> {
   const running = restoresInFlight.get(input.archive.id);
-  if (running) return running;
-  const restore = restoreArchivedWorktreeOnce(input).finally(() => restoresInFlight.delete(input.archive.id));
-  restoresInFlight.set(input.archive.id, restore);
+  if (running?.isCurrent()) return running.promise;
+  const restore: Promise<WorktreeArchiveRestore> = restoreArchivedWorktreeOnce(input)
+    .catch((error) => { if (input.isCurrent()) throw error; return CANCELLED; })
+    .finally(() => { if (restoresInFlight.get(input.archive.id)?.promise === restore) restoresInFlight.delete(input.archive.id); });
+  restoresInFlight.set(input.archive.id, { promise: restore, isCurrent: input.isCurrent });
   return restore;
 }
 
 async function restoreArchivedWorktreeOnce(input: {
   project: ProjectRef;
   archive: GitWorktreeArchive;
+  isCurrent: () => boolean;
 }): Promise<WorktreeArchiveRestore> {
-  const { project, archive } = input;
-  const setupCommands = await resolveWorktreeSetupCommandsOrCancel(project);
-  if (setupCommands === null) return { outcome: 'cancelled' };
+  const { project, archive, isCurrent } = input;
+  const runtimeKey = getRuntimeKey();
+  const setupCommands = await resolveWorktreeSetupCommandsOrCancel(project, 'machine', isCurrent);
+  if (setupCommands === null || !isCurrent()) return CANCELLED;
 
   const worktreeName = lastSegment(archive.path);
   const worktree = archive.branchExists
@@ -192,20 +199,23 @@ async function restoreArchivedWorktreeOnce(input: {
       worktreeName,
       setupCommands,
     });
+  if (!isCurrent()) return CANCELLED;
   let conflicts: boolean;
   try {
     ({ conflicts } = await git.worktree.restoreArchive(worktree.path, archive.id));
   } catch (error) {
+    if (!isCurrent()) return CANCELLED;
     if (serverAppliedNothing(error)) {
       await removeProjectWorktree(project, worktree, { deleteLocalBranch: !archive.branchExists }).catch(() => undefined);
-      void loadWorktreeArchives(project.path).catch(() => undefined);
+      if (isCurrent()) void loadWorktreeArchives(project.path).catch(() => undefined);
       throw error;
     }
     if (!(await archiveWasConsumed(project.path, archive.id))) throw error;
-    conflicts = await getGitStatus(worktree.path, { fresh: true })
+    conflicts = isCurrent() && await getGitStatus(worktree.path, { fresh: true })
       .then((status) => status.files.some(isConflictedStatusFile), () => false);
   }
-  noteRestoredWorktree(worktree.path);
+  noteRestoredWorktree(runtimeKey, worktree.path);
+  if (!isCurrent()) return CANCELLED;
 
   const from = normalizePath(archive.path);
   const to = normalizePath(worktree.path);
@@ -219,14 +229,17 @@ async function restoreArchivedWorktreeOnce(input: {
     for (const session of sessions) {
       const directory = normalizePath(session.directory);
       if (!directory || (directory !== from && !directory.startsWith(`${from}/`))) continue;
-      await moveSessionToDirectory(session, directory, `${to}${directory.slice(from.length)}`).catch(() => { sessionsFailed += 1; });
+      if (!isCurrent()) return CANCELLED;
+      await moveSessionToDirectory(session, directory, `${to}${directory.slice(from.length)}`, isCurrent).catch(() => { sessionsFailed += 1; });
     }
   }
   const archived = sessions.filter((session) => Boolean(session.time?.archived)).map((session) => session.id);
+  if (!isCurrent()) return CANCELLED;
   if (archived.length > 0) {
     const { failedIds } = await unarchiveSessions(archived, { undo: true });
     sessionsFailed += failedIds.length;
   }
+  if (!isCurrent()) return CANCELLED;
 
   void listProjectWorktrees(project, { force: true }).catch(() => undefined);
   void loadWorktreeArchives(project.path).catch(() => undefined);
@@ -271,13 +284,18 @@ const writeRestored = (paths: string[]): void => {
   getSafeStorage().setItem(RESTORED_STORAGE_KEY, JSON.stringify(paths.slice(-RESTORED_LIMIT)));
 };
 
-const noteRestoredWorktree = (path: string): void => {
-  const key = normalizePath(path);
+const restoredKeyOf = (runtimeKey: string, path: string): string | null => {
+  const normalized = normalizePath(path);
+  return normalized ? `${runtimeKey}\n${normalized}` : null;
+};
+
+const noteRestoredWorktree = (runtimeKey: string, path: string): void => {
+  const key = restoredKeyOf(runtimeKey, path);
   if (key) writeRestored([...readRestored().filter((entry) => entry !== key), key]);
 };
 
 export const takeRestoredWorktree = (path: string): boolean => {
-  const key = normalizePath(path);
+  const key = restoredKeyOf(getRuntimeKey(), path);
   const restored = readRestored();
   if (!key || !restored.includes(key)) return false;
   writeRestored(restored.filter((entry) => entry !== key));

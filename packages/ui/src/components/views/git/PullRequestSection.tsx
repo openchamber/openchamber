@@ -40,8 +40,9 @@ import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { formatChangeRequestReference } from '@/lib/source-control/providers/terminology';
 import { useSourceControlDescriptorOf, useSourceControlProviderRegistry } from '@/lib/source-control/providers/registry';
 import { useRepositoryBinding } from '@/lib/source-control/repository-binding';
-import { getRuntimeKey } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { getDetectedUpstreamContextKey, loadDetectedUpstreamRepo } from './detectedUpstreamRepo';
+import { normalizeBranchRef, remoteBranchToName } from './baseBranch';
 import type { ChangeRequest } from '@/lib/source-control/types';
 import { prVisualStateOf, type PrVisualState } from '@/lib/source-control/prVisualState';
 import {
@@ -143,44 +144,6 @@ const branchToTitle = (branch: string): string => {
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/\b\w/g, (c) => c.toUpperCase());
-};
-
-const normalizeBranchRef = (value: string): string => {
-  let normalized = value.trim();
-  if (!normalized) {
-    return '';
-  }
-  if (normalized.startsWith('refs/heads/')) {
-    normalized = normalized.slice('refs/heads/'.length);
-  }
-  if (normalized.startsWith('heads/')) {
-    normalized = normalized.slice('heads/'.length);
-  }
-  if (normalized.startsWith('remotes/')) {
-    normalized = normalized.slice('remotes/'.length);
-  }
-  return normalized;
-};
-
-const remoteBranchToName = (value: string, remoteName: string | null): string => {
-  const normalized = normalizeBranchRef(value);
-  if (!normalized || normalized.includes('->')) {
-    return '';
-  }
-
-  if (remoteName) {
-    const prefix = `${remoteName}/`;
-    if (normalized.startsWith(prefix)) {
-      return normalized.slice(prefix.length).trim();
-    }
-    return '';
-  }
-
-  const slashIndex = normalized.indexOf('/');
-  if (slashIndex > 0) {
-    return normalized.slice(slashIndex + 1).trim();
-  }
-  return normalized;
 };
 
 const getPullRequestSnapshotKey = (directory: string, branch: string): string => `${directory}::${branch}`;
@@ -704,6 +667,7 @@ export const PullRequestSection: React.FC<{
     if (isGenerating) return;
     if (!directory) return;
     setIsGenerating(true);
+    const isCurrentRuntime = captureRuntimeInstance();
     try {
       const baseRef = commitRangeBase;
       const payload: Parameters<typeof generatePullRequestDescription>[1] = {
@@ -715,7 +679,7 @@ export const PullRequestSection: React.FC<{
         payload.context = additionalContext;
       }
       const generated = await generatePullRequestDescription(directory, payload);
-
+      if (!isCurrentRuntime()) return;
       if (generated.title?.trim()) {
         setTitle(generated.title.trim());
       }
@@ -725,7 +689,7 @@ export const PullRequestSection: React.FC<{
       onGeneratedDescription?.();
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      toast.error(t('gitView.pr.toast.generateDescriptionFailed'), { description: message });
+      if (isCurrentRuntime()) toast.error(t('gitView.pr.toast.generateDescriptionFailed'), { description: message });
     } finally {
       setIsGenerating(false);
     }

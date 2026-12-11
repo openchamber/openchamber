@@ -2,6 +2,7 @@ import React from 'react';
 import type { Session } from '@/lib/opencode/model';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { useUIStore } from '@/stores/useUIStore';
 import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { streamPerfMark } from '@/stores/utils/streamDebug';
@@ -188,12 +189,11 @@ export const useSessionActions = (args: Args) => {
 
   const handleRestoreSession = React.useCallback(
     async (session: Session) => {
+      const isCurrent = captureRuntimeInstance();
       const success = await unarchiveSession(session.id);
-      if (success) {
-        toast.success(t('sessions.sidebar.session.restore.success'));
-      } else {
-        toast.error(t('sessions.sidebar.session.restore.error'));
-      }
+      if (!isCurrent()) return;
+      if (success) toast.success(t('sessions.sidebar.session.restore.success'));
+      else toast.error(t('sessions.sidebar.session.restore.error'));
     },
     [t, unarchiveSession],
   );

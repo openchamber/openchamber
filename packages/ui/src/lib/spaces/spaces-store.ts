@@ -216,16 +216,17 @@ let journeyGeneration = 0;
 
 export const spacesRuntimeGeneration = (): number => journeyGeneration;
 
-export const refreshSpacesJourney = async (): Promise<void> => {
+export const refreshSpacesJourney = async (isCurrent: () => boolean = () => true): Promise<void> => {
   const generation = journeyGeneration;
   const revision = useSpacesStore.getState().progressRevision;
   const { prepareGoneSpaceDraftMove } = await import('./space-drafts');
+  if (generation !== journeyGeneration || !isCurrent()) return;
   const moveGoneSpaceDrafts = prepareGoneSpaceDraftMove();
   const entries = await listSpaces();
   if (generation !== journeyGeneration) return;
   useSpacesStore.getState().applyJourney(entries, revision);
   const listedIds = new Set(entries.map((entry) => entry.id));
-  if (Array.from(useSpacesStore.getState().spaces.keys()).some((spaceId) => !listedIds.has(spaceId))) void import('@/stores/useGlobalSessionsStore').then(({ refreshGlobalSessions }) => refreshGlobalSessions()).catch(() => undefined);
+  if (Array.from(useSpacesStore.getState().spaces.keys()).some((spaceId) => !listedIds.has(spaceId))) void import('@/stores/useGlobalSessionsStore').then(({ refreshGlobalSessions }) => (generation === journeyGeneration ? refreshGlobalSessions() : undefined)).catch(() => undefined);
   void moveGoneSpaceDrafts(listedIds);
   for (const directory of new Set(entries.flatMap((entry) => (entry.projectDirectory ? [entry.projectDirectory] : [])))) {
     if (!useSpacesStore.getState().customProviders.has(directory)) void loadSpaceCustomProviders(directory);

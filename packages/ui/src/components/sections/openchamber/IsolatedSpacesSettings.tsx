@@ -23,6 +23,7 @@ import { SpaceRow } from '@/components/session/spaces/SpaceRow';
 import { SpacePlacesSettings } from './SpacePlacesSettings';
 import { useUIStore } from '@/stores/useUIStore';
 import { cn } from '@/lib/utils';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import {
   SETTINGS_ICON_BUTTON_CLASS,
   SETTINGS_NUMBER_INPUT_CLASS,
@@ -151,8 +152,10 @@ export const IsolatedSpacesSettings: React.FC = () => {
     setError(null);
     setNotice(null);
     reportSettingsSaveState('saving');
+    const isCurrentVisit = captureRuntimeInstance();
     try {
       const answer = await setSpacesSwitch(next);
+      if (!isCurrentVisit()) return;
       setEnabled(answer.enabled);
       setOutcome(answer.stillRunning.length > 0 ? answer : null);
       reportSettingsSaveState('saved');
@@ -163,6 +166,7 @@ export const IsolatedSpacesSettings: React.FC = () => {
         resetSpaceCreationRequests();
       }
     } catch (failure) {
+      if (!isCurrentVisit()) return;
       reportSettingsSaveState('error');
       if (!(failure instanceof Error)) throw failure;
       setError(t('settings.openchamber.spaces.switchFailed', { reason: spaceFailureText(t, failureOfError(failure)) }));
@@ -178,8 +182,10 @@ export const IsolatedSpacesSettings: React.FC = () => {
       return;
     }
     setBusy(true);
+    const isCurrentVisit = captureRuntimeInstance();
     const state = await readSpacesSwitch().catch(() => null);
     setBusy(false);
+    if (!isCurrentVisit()) return;
     if (!state || (state.enabled && state.spaces === null)) {
       setNotice({ kind: 'unknown' });
       return;

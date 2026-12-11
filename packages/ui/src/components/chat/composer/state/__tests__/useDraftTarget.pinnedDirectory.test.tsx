@@ -110,8 +110,37 @@ describe('useDraftTarget with a pinned draft directory', () => {
     await act(async () => root.unmount());
   });
 
+  // A quick worktree or an isolated space that a server switch stopped stays on
+  // the draft the first server restores, so Send keeps refusing it. The target
+  // stops saying it is being made, says which one failed, and does not fall
+  // back to the project.
+  for (const [made, label] of [['a quick worktree', 'Failed to create worktree'], ['an isolated space', 'Isolated space unavailable']] as const) test(`${made} that stops while its draft shows says so and stays the target`, async () => {
+    const { createPendingDraftWorktreeRequest, rejectPendingDraftWorktreeRequest, waitForPendingDraftWorktreeRequest } = await import('@/lib/worktrees/pendingDraftWorktree');
+    const { noteSpaceCreationRequest, stopSpaceCreationRequestsForRuntimeSwitch } = await import('@/lib/spaces/space-creation-requests');
+    const request = createPendingDraftWorktreeRequest();
+    void waitForPendingDraftWorktreeRequest(request).catch(() => undefined);
+    const { target, root, useSessionUIStore } = await renderDraftTarget(request);
+    expect(target.current?.selectedDraftBranchLabel).toBe('Creating...');
+
+    await act(async () => {
+      // The switch resets the space requests of the runtime while this one still waits.
+      if (made === 'an isolated space') {
+        noteSpaceCreationRequest(request, 'a1b2c3d4e5f6');
+        stopSpaceCreationRequestsForRuntimeSwitch();
+      }
+      rejectPendingDraftWorktreeRequest(request, new Error('runtime changed'), { refusal: new Error('server changed') });
+    });
+
+    expect(target.current?.selectedDraftBranchLabel).toBe(label);
+    expect(useSessionUIStore.getState().newSessionDraft).toMatchObject({ pendingWorktreeRequestId: request, directoryOverride: PLAIN.path });
+    await expect(waitForPendingDraftWorktreeRequest(request)).rejects.toThrow('server changed');
+    await act(async () => root.unmount());
+  });
+
   test('a worktree still being created keeps the draft where it is', async () => {
     const { target, root, useSessionUIStore } = await renderDraftTarget('request');
+    // A request this window knows nothing of is no evidence of a failed worktree.
+    expect(target.current?.selectedDraftBranchLabel).toBe('Creating...');
 
     await act(async () => target.current?.handleDraftProjectChange(OTHER.id));
 

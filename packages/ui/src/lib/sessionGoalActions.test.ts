@@ -1,13 +1,14 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import type { Metadata } from '@/lib/opencode/model';
 import { directoryEnvironment } from '@/stores/test-support/directoryEnvironment';
-import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { ChildStoreManager } from '@/sync/child-store';
 import { setSyncRefs } from '@/sync/sync-refs';
 import { setActionRefs } from '@/sync/session-actions';
 import { getSessionGoal } from '@/lib/sessionGoalMetadata';
+import { clearRuntimeAuthCredentialProvider, setRuntimeAuthCredentialProvider } from '@/lib/runtime-auth';
 
 const environment = directoryEnvironment({ lastDirectory: '/repo', fakeTimers: false });
 const recordSchema = z.record(z.string(), z.json());
@@ -23,9 +24,16 @@ let afterObjectiveWrite = () => {};
 let afterRead = () => {};
 const objectivePuts: Metadata[] = [];
 const landedWrites: Array<{ route: 'conditional' | 'plain'; patch: Metadata }> = [];
+let distill: { asked: () => void; answer: Promise<void> } | null = null;
+let metadataFails = false;
 
 environment.respond(async (url, init) => {
   const body = init?.body ? recordSchema.parse(JSON.parse(String(init.body))) : {};
+  if (url.pathname === '/api/small-model/generate' && distill) {
+    distill.asked();
+    await distill.answer;
+    return Response.json({ text: 'Distilled objective' });
+  }
   if (url.pathname === '/api/session/ses_goal') {
     const session = {
       id: 'ses_goal', projectID: 'p', title: 'Goal', location: { directory: '/repo' }, metadata: stored,
@@ -43,6 +51,7 @@ environment.respond(async (url, init) => {
     return Response.json(checked ? { ok: true, goalId: body.goalId } : { ok: true });
   }
   if (url.pathname === '/api/openchamber/sessions/ses_goal/metadata/compare-and-set') {
+    if (metadataFails) return Response.json({ error: 'metadata write failed' }, { status: 500 });
     if (!isDeepStrictEqual(body.expected, stored)) return Response.json({ metadata: stored, conflict: true });
     landedWrites.push({ route: 'conditional', patch: recordSchema.parse(body.patch) });
     return Response.json({ metadata: stored, conflict: false });
@@ -55,7 +64,8 @@ environment.respond(async (url, init) => {
 });
 
 const { opencodeClient } = await import('@/lib/opencode/client');
-const { setSessionGoal } = await import('./sessionGoalActions');
+const { toast } = await import('@/components/ui');
+const { clearSessionGoal, setSessionGoal } = await import('./sessionGoalActions');
 
 const dialogGoal = getSessionGoal({ metadata: { openchamber: { goal: goal({}) } } });
 const saveEdit = () => setSessionGoal('ses_goal', '/repo', { objective: 'Edited objective', tokenBudget: 50_000 }, dialogGoal);
@@ -71,6 +81,7 @@ beforeEach(async () => {
   stored = { openchamber: { goal: goal({}) } };
   objectiveServer = 'checks the goal';
   afterObjectiveWrite = afterRead = () => {};
+  metadataFails = false;
   objectivePuts.length = landedWrites.length = 0;
 });
 
@@ -111,4 +122,123 @@ describe('setSessionGoal editing an existing goal', () => {
       });
     }
   }
+});
+
+// A long objective is distilled by the Small Model before the goal is saved.
+// The goal belongs to the server visit it was set in: when the distilled
+// objective answers after a switch, also one away and back, nothing is
+// written and no toast is shown. Without a switch the distilled goal is saved.
+describe('setSessionGoal across a server switch', () => {
+  for (const route of ['to another server', 'away and back', 'without a switch'] as const) {
+    test(route === 'without a switch' ? 'saves the distilled objective without a switch' : `writes nothing when the distilled objective answers after a switch ${route}`, async () => {
+      const shown = spyOn(toast, 'error');
+      let answer: () => void = () => {};
+      let asked: () => void = () => {};
+      const asking = new Promise<void>((resolve) => { asked = resolve; });
+      distill = { asked, answer: new Promise<void>((resolve) => { answer = resolve; }) };
+      const homeKey = getRuntimeKey();
+      try {
+        const saving = setSessionGoal('ses_goal', '/repo', { objective: 'Build the thing. '.repeat(400), tokenBudget: null }, null);
+        await asking;
+        if (route !== 'without a switch') switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'goal-other' });
+        if (route === 'away and back') switchRuntimeEndpoint({ apiBaseUrl: 'https://local.test', runtimeKey: homeKey });
+        answer();
+        await saving;
+        if (route === 'without a switch') {
+          expect({ objectivePuts, writes: landedWrites.length, toasts: shown.mock.calls.length }).toEqual({ objectivePuts: [{ content: 'Distilled objective' }], writes: 1, toasts: 0 });
+        } else {
+          expect({ objectivePuts, landedWrites, toasts: shown.mock.calls.length }).toEqual({ objectivePuts: [], landedWrites: [], toasts: 0 });
+        }
+      } finally {
+        answer();
+        distill = null;
+        shown.mockRestore();
+      }
+    });
+  }
+
+  // An edit writes the objective file, then the goal. When the switch comes
+  // while the objective write is out, the goal is written only on the server
+  // that took the objective: never on another server, where the edit fails,
+  // and on the first one after coming back, so the edit is not left half done
+  // there. A real failure of that write still reaches the caller.
+  for (const [route, outcome] of [['to another server', 'refused'], ['away and back', 'written'], ['away and back', 'failed']] as const) {
+    test(`an edit whose objective write answers after a switch ${route} ${{ refused: 'fails and writes no goal there', written: 'finishes the goal on the first server', failed: 'reports a failed goal write' }[outcome]}`, async () => {
+      const homeKey = getRuntimeKey();
+      metadataFails = outcome === 'failed';
+      afterObjectiveWrite = () => {
+        switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'goal-other' });
+        if (route === 'away and back') switchRuntimeEndpoint({ apiBaseUrl: 'https://local.test', runtimeKey: homeKey });
+      };
+
+      const saved = await saveEdit().then(() => 'saved', (error: Error) => error.message);
+
+      expect({ saved, writes: landedWrites.map((write) => write.route) }).toEqual({
+        refused: { saved: 'runtime changed', writes: [] },
+        written: { saved: 'saved', writes: ['conditional'] },
+        failed: { saved: 'session metadata update failed: metadata request failed with 500', writes: [] },
+      }[outcome]);
+    });
+  }
+
+  // A goal armed for a message belongs to the visit the message was sent in:
+  // set after that visit ended, it asks no Small Model and writes nothing.
+  test('a goal set after the visit of its message ended asks nothing and writes nothing', async () => {
+    const homeKey = getRuntimeKey();
+    const isCurrentVisit = captureRuntimeInstance();
+    let asked = 0;
+    distill = { asked: () => { asked += 1; }, answer: Promise.resolve() };
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'goal-other' });
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://local.test', runtimeKey: homeKey });
+    try {
+      await setSessionGoal('ses_goal', '/repo', { objective: 'Build the thing. '.repeat(400), tokenBudget: null }, null, homeKey, isCurrentVisit);
+    } finally {
+      distill = null;
+    }
+
+    expect({ asked, objectivePuts, landedWrites }).toEqual({ asked: 0, objectivePuts: [], landedWrites: [] });
+  });
+});
+
+// A goal removal reads the session before it writes; when that read answers
+// after a switch, the removal writes nothing, to either server.
+describe('clearSessionGoal across a server switch', () => {
+  for (const route of ['to another server', 'away and back'] as const) test(`a goal removal whose session read answers after a switch ${route} writes nothing`, async () => {
+    const homeKey = getRuntimeKey();
+    afterRead = () => {
+      afterRead = () => {};
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'goal-removal-other' });
+      if (route === 'away and back') switchRuntimeEndpoint({ apiBaseUrl: 'https://local.test', runtimeKey: homeKey });
+    };
+
+    await expect(clearSessionGoal('ses_goal', '/repo', captureRuntimeInstance())).rejects.toThrow('runtime changed');
+    expect(landedWrites).toEqual([]);
+  });
+
+  test('a goal removal whose metadata write is still being prepared at a switch away and back writes nothing', async () => {
+    const homeKey = getRuntimeKey();
+    let holding = false;
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let asked: () => void = () => {};
+    const asking = new Promise<void>((resolve) => { asked = resolve; });
+    afterRead = () => { holding = true; };
+    setRuntimeAuthCredentialProvider(async () => {
+      if (!holding) return null;
+      asked();
+      await held;
+      return null;
+    });
+    try {
+      const removing = clearSessionGoal('ses_goal', '/repo', captureRuntimeInstance());
+      await asking;
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'goal-removal-other' });
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://local.test', runtimeKey: homeKey });
+      release();
+      await expect(removing).rejects.toThrow('runtime changed');
+      expect(landedWrites).toEqual([]);
+    } finally {
+      clearRuntimeAuthCredentialProvider();
+    }
+  });
 });

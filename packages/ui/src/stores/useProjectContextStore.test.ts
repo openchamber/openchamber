@@ -703,3 +703,58 @@ describe('reset', () => {
     expect(entry().loaded).toBe(false);
   });
 });
+
+// A note asked for in one server visit belongs to it. Queued behind a save
+// still out, it is never sent after a switch, also one away and back; already
+// sent, its answer leaves the notes of the visit switched to alone. Without a
+// switch the queued note is sent once the save before it settles.
+describe('a note across a server switch', () => {
+  const switchAway = async (route: 'to another server' | 'away and back' | 'without a switch') => {
+    const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+    const homeKey = getRuntimeKey();
+    if (route !== 'without a switch') switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'server:other', clientToken: null });
+    if (route === 'away and back') switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+    return () => switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+  };
+  const answer = (body: string) => ({ note: note({ body }), context: { notes: [note({ body })], todos: [], plans: [] } });
+
+  for (const route of ['to another server', 'away and back', 'without a switch'] as const) {
+    test(route === 'without a switch' ? 'queued behind a save still out, is sent once it settles' : `queued behind a save still out, is not sent after a switch ${route}`, async () => {
+      const { captureRuntimeInstance } = await import('@/lib/runtime-switch');
+      const gate = deferred<{ note: NotePayload; context: ContextPayload }>();
+      handlers.createNote = () => gate.promise;
+      const first = store().createNote(PROJECT, { body: 'first' });
+      await Promise.resolve();
+      const queued = store().createNote(PROJECT, { body: 'queued' }, captureRuntimeInstance());
+      const restore = await switchAway(route);
+      try {
+        gate.resolve(answer('first'));
+        await first;
+        expect({ queued: await queued === null, sent: calls.createNote }).toEqual(route === 'without a switch' ? { queued: false, sent: 2 } : { queued: true, sent: 1 });
+      } finally {
+        restore();
+      }
+    });
+  }
+
+  for (const route of ['to another server', 'away and back'] as const) {
+    test(`sent before a switch ${route}, leaves the notes of the visit switched to alone when it answers`, async () => {
+      const { captureRuntimeInstance } = await import('@/lib/runtime-switch');
+      const gate = deferred<{ note: NotePayload; context: ContextPayload }>();
+      handlers.createNote = () => gate.promise;
+      const sending = store().createNote(PROJECT, { body: 'late' }, captureRuntimeInstance());
+      await Promise.resolve();
+      const restore = await switchAway(route);
+      try {
+        store().reset();
+        handlers.fetch = async () => ({ notes: [note({ body: 'after the switch' })], todos: [], plans: [] });
+        await store().load(PROJECT);
+        gate.resolve(answer('late'));
+        expect(await sending).toBe(null);
+        expect({ notes: entry().notes.map((entry) => entry.body), error: entry().error }).toEqual({ notes: ['after the switch'], error: null });
+      } finally {
+        restore();
+      }
+    });
+  }
+});

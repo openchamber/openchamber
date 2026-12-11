@@ -12,6 +12,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { resolveWorktreeSetupCommands } from '@/lib/sharedTrustConfirmation';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { ModelEffortMenu } from '@/components/multirun/ModelEffortMenu';
 import { SettingsRadioGroup, SettingsRadioOption } from '@/components/sections/shared/SettingsSection';
 import { useActiveSpaceTarget, useSpaceModelOffer } from '@/lib/spaces/space-model-offer';
@@ -200,9 +201,10 @@ export function ParallelComposerStrip({
   React.useEffect(() => {
     if (!project || !needsSetupCommands) return;
     let cancelled = false;
-    resolveWorktreeSetupCommands(project).then(
-      (commands) => { if (!cancelled) setSetupCommands(commands); },
-      () => { if (!cancelled) setSetupCommands([]); },
+    const isCurrentVisit = captureRuntimeInstance();
+    resolveWorktreeSetupCommands(project, 'machine', isCurrentVisit).then(
+      (commands) => { if (!cancelled && isCurrentVisit()) setSetupCommands(commands); },
+      () => { if (!cancelled && isCurrentVisit()) setSetupCommands([]); },
     );
     return () => { cancelled = true; };
   }, [needsSetupCommands, project, setSetupCommands]);

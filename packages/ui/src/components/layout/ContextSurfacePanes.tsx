@@ -11,7 +11,7 @@ import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useGuestTabsInScope } from '@/hooks/useGuestSurfaces';
 import { isSameUpstream } from '@/lib/locations/location';
 import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
-import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
+import { isDraftSpaceWithoutFolder, panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { SpacePreparing } from '@/components/session/spaces/SpacePreparing';
 import { FolderGonePane } from '@/components/session/FolderGonePane';
 import { useWatchedFolderGone } from '@/lib/locations/folderPresence';
@@ -82,7 +82,7 @@ export const ContextSurfacePanes: React.FC = () => {
   );
   const panelState = useGuestTabsInScope(useUIStore((state) => (directoryKey ? state.contextPanelByDirectory[directoryKey] : undefined)));
   const draftSpace = useDraftRemoteTarget();
-  const spacePreparing = draftSpace?.kind === 'preparing';
+  const spacePreparing = isDraftSpaceWithoutFolder(draftSpace);
   const folderGone = useWatchedFolderGone(draftSpace ? null : effectiveDirectory || null);
   const folderGonePane = folderGone ? <FolderGonePane directory={effectiveDirectory} /> : null;
   const draftSpaceDirectory = draftSpace?.kind === 'ready' ? draftSpace.directory : null;

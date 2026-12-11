@@ -67,6 +67,8 @@ mock.module('@/lib/runtime-url', () => ({ getRuntimeUrlResolver: () => ({
   websocket: (path: string) => `openchamber-ui://app${path}&oc_url_token=test`,
 }) }));
 mock.module('@/lib/runtime-switch', () => ({
+  captureRuntimeInstance: () => () => true,
+  captureRuntimeServer: () => () => true,
   getRuntimeApiBaseUrl: () => apiBaseUrl,
   getRuntimeKey: () => relayActive ? 'host:exe' : `url:${apiBaseUrl}`,
   isSshForwardedRuntime: () => sshForwarded,

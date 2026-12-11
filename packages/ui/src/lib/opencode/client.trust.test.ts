@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import { createRuntimeOpencodeClient } from "./client"
 import { configureRuntimeUrlResolver, getRuntimeUrlResolver, setRuntimeUrlResolver } from "../runtime-url"
-import { forgetOpenCodeTrustDeclines, getOpenCodeTrustSnapshot, isOpenCodeTrustPaused, requestOpenCodeTrust, settleOpenCodeTrust, subscribeOpenCodeTrust } from "../opencodeTrust"
+import { getRuntimeKey, switchRuntimeEndpoint } from "../runtime-switch"
+import { forgetOpenCodeTrustDeclines, getOpenCodeTrustSnapshot, isOpenCodeTrustPaused, isOpenCodeTrustPending, requestOpenCodeTrust, settleOpenCodeTrust, subscribeOpenCodeTrust } from "../opencodeTrust"
 
 const previous = getRuntimeUrlResolver()
 beforeEach(() => {
@@ -72,6 +73,85 @@ describe("OpenCode folder trust in the client", () => {
       ])
     } finally {
       fetch.mockRestore()
+    }
+  })
+
+  for (const route of ["to another server", "away and back", "across a LAN/relay swap"] as const) test(`a refusal answered after a switch ${route} ${route.startsWith("across") ? "still asks for the folder" : "asks no server and is not sent again"}`, async () => {
+    const directory = `/repo/switched-${route.replaceAll(" ", "-")}`
+    const homeKey = getRuntimeKey()
+    const calls: string[] = []
+    let requested: () => void = () => {}
+    const sent = new Promise<void>((resolve) => { requested = resolve })
+    let answer: () => void = () => {}
+    const answered = new Promise<void>((resolve) => { answer = resolve })
+    const fetch = spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const request = input instanceof Request ? input : new Request(input.toString(), init)
+      const url = new URL(request.url)
+      if (url.pathname.startsWith("/api/")) calls.push(`${request.method} ${url.origin}${url.pathname}`)
+      if (url.pathname === "/api/opencode/trust") return assessment(directory, false)
+      if (url.pathname !== "/api/agent") return Response.json({})
+      requested()
+      await answered
+      return refusal(directory)
+    })
+    try {
+      const client = createRuntimeOpencodeClient({ baseUrl: "https://trust.test/api", directory })
+      const pending = client.agent.list().then(() => "listed", () => "refused")
+      await sent
+      if (route === "across a LAN/relay swap") switchRuntimeEndpoint({ apiBaseUrl: "https://relay.test", runtimeKey: homeKey, clientToken: null })
+      else switchRuntimeEndpoint({ apiBaseUrl: "https://other.test", runtimeKey: "server:other", clientToken: null })
+      if (route === "away and back") switchRuntimeEndpoint({ apiBaseUrl: "https://trust.test", runtimeKey: homeKey, clientToken: null })
+      answer()
+      const outcome = await Promise.race([pending, nextPrompt().then(() => "asked")])
+      if (route === "across a LAN/relay swap") {
+        expect(outcome).toBe("asked")
+        expect(calls).toEqual(["GET https://trust.test/api/agent", "GET https://relay.test/api/opencode/trust", "GET https://relay.test/api/opencode/trust"])
+      } else {
+        expect(outcome).toBe("refused")
+        expect(calls).toEqual(["GET https://trust.test/api/agent"])
+      }
+    } finally {
+      answer()
+      await settleOpenCodeTrust("skip")
+      fetch.mockRestore()
+      switchRuntimeEndpoint({ apiBaseUrl: "", clientToken: null })
+    }
+  })
+
+  const lateSuccesses = [
+    { reply: "catalog reply", held: "/api/agent", start: (directory: string) => createRuntimeOpencodeClient({ baseUrl: "https://trust.test/api", directory }).agent.list(), answer: () => Response.json({ data: [] }) },
+    { reply: "trusted assessment", held: "/api/opencode/trust", start: (directory: string) => isOpenCodeTrustPending(directory), answer: (directory: string) => assessment(directory, true) },
+  ] as const
+  for (const { reply, held, start, answer: success } of lateSuccesses) test(`a ${reply} from the first server after a switch leaves the folder paused on the other server`, async () => {
+    const directory = `/repo/paused-after-${held.split("/").at(-1)}`
+    let requested: () => void = () => {}
+    const sent = new Promise<void>((resolve) => { requested = resolve })
+    let answer: () => void = () => {}
+    const answered = new Promise<void>((resolve) => { answer = resolve })
+    const fetch = spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL((input instanceof Request ? input : new Request(input.toString(), init)).url)
+      if (url.origin === "https://other.test") return url.pathname === "/api/opencode/trust" ? assessment(directory, false) : Response.json({})
+      if (url.pathname !== held) return Response.json({})
+      requested()
+      await answered
+      return success(directory)
+    })
+    try {
+      const pending = start(directory)
+      await sent
+      switchRuntimeEndpoint({ apiBaseUrl: "https://other.test", runtimeKey: "server:other", clientToken: null })
+      const declined = requestOpenCodeTrust(directory, { deliberate: false })
+      await nextPrompt()
+      await settleOpenCodeTrust("skip")
+      expect(await declined).toBe(false)
+      expect(isOpenCodeTrustPaused(directory)).toBe(true)
+      answer()
+      await pending
+      expect(isOpenCodeTrustPaused(directory)).toBe(true)
+    } finally {
+      answer()
+      fetch.mockRestore()
+      switchRuntimeEndpoint({ apiBaseUrl: "", clientToken: null })
     }
   })
 

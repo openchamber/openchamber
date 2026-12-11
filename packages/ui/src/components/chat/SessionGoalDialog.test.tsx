@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
@@ -35,12 +35,12 @@ const session = (updated: number, turnsUsed: number): Session => ({
   metadata: { openchamber: { goal: { id: 'goal-1', objective: 'Ship it', status: 'active', tokensUsed: updated * 100, turnsUsed } } },
 });
 
-const DOM_GLOBAL_NAMES = ['window', 'document', 'navigator', 'Node', 'Element', 'HTMLElement', 'localStorage', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'IS_REACT_ACT_ENVIRONMENT'] as const;
+const DOM_GLOBAL_NAMES = ['window', 'document', 'navigator', 'Node', 'Element', 'HTMLElement', 'Event', 'CustomEvent', 'localStorage', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'IS_REACT_ACT_ENVIRONMENT'] as const;
 const installDom = () => {
   const win = new Window({ url: 'http://localhost' });
   const previous = DOM_GLOBAL_NAMES.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
   const values = { window: win, document: win.document, navigator: win.navigator, Node: win.Node, Element: win.Element,
-    HTMLElement: win.HTMLElement, localStorage: win.localStorage, getComputedStyle: win.getComputedStyle.bind(win),
+    HTMLElement: win.HTMLElement, Event: win.Event, CustomEvent: win.CustomEvent, localStorage: win.localStorage, getComputedStyle: win.getComputedStyle.bind(win),
     requestAnimationFrame: win.requestAnimationFrame.bind(win), cancelAnimationFrame: win.cancelAnimationFrame.bind(win), IS_REACT_ACT_ENVIRONMENT: true };
   for (const name of DOM_GLOBAL_NAMES) Object.defineProperty(globalThis, name, { value: values[name], configurable: true, writable: true });
   const container = document.createElement('div');
@@ -68,11 +68,11 @@ describe('SessionGoalDialog', () => {
   const stage = (record: Session) => act(async () => {
     store().setState({ session: [record] });
   });
-  const render = (open: boolean) => act(async () => root.render(
+  const render = (open: boolean, onOpenChange: (open: boolean) => void = () => undefined) => act(async () => root.render(
     <SyncProvider sdk={sdk} directory={directory}>
       <I18nProvider>
         <React.Profiler id="goal-dialog" onRender={() => { renders += 1; }}>
-          <SessionGoalDialog open={open} onOpenChange={() => undefined} sessionId={sessionId} directory={directory} />
+          <SessionGoalDialog open={open} onOpenChange={onOpenChange} sessionId={sessionId} directory={directory} />
         </React.Profiler>
       </I18nProvider>
     </SyncProvider>,
@@ -124,5 +124,103 @@ describe('SessionGoalDialog', () => {
     await stage({ ...session(2, 0), metadata: { openchamber: { goal: { id: 'goal-2', objective: 'Their goal', status: 'active', tokensUsed: 0, turnsUsed: 0 } } } });
 
     expect(document.querySelector('textarea')?.value).toBe('Their goal');
+  });
+
+  // A save refused by the first server shows its error there, also after a
+  // switch away and back, and on no other server. It never closes the dialog of
+  // a visit that has passed.
+  const refusals = {
+    'to another server': 'a save refused after a switch to another server shows nothing and does not close',
+    'away and back': 'a save refused after a switch away and back shows its error and does not close',
+    'without a switch': 'a save refused without a switch shows its error and does not close',
+  } as const;
+  for (const route of ['to another server', 'away and back', 'without a switch'] as const) {
+    test(refusals[route], async () => {
+      const { toast } = await import('@/components/ui');
+      const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+      const homeKey = getRuntimeKey();
+      const shown = spyOn(toast, 'error');
+      const closes: boolean[] = [];
+      let refuse: () => void = () => {};
+      const refused = new Promise<void>((resolve) => { refuse = resolve; });
+      let asked: () => void = () => {};
+      const asking = new Promise<void>((resolve) => { asked = resolve; });
+      const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+        if (url.pathname === `/api/goals/objective/${sessionId}` && init?.method === 'PUT') {
+          asked();
+          await refused;
+          return Response.json({ error: 'goal changed' }, { status: 409 });
+        }
+        return new Response(null, { status: 404 });
+      });
+      try {
+        await render(false, (open) => { closes.push(open); });
+        await stage(session(1, 3));
+        await render(true, (open) => { closes.push(open); });
+        const field = document.querySelector('textarea');
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set?.call(field, 'Ship it twice');
+          field?.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        const save = () => [...document.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Save goal');
+        await act(async () => { save()?.click(); });
+        await asking;
+        if (route !== 'without a switch') switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'goal-dialog-other', clientToken: null });
+        if (route === 'away and back') switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+        await act(async () => { refuse(); });
+        for (const deadline = performance.now() + 5000; save()?.disabled !== false && performance.now() < deadline;) {
+          await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+        }
+        expect({ toasts: shown.mock.calls.length, closes }).toEqual({ toasts: route === 'to another server' ? 0 : 1, closes: [] });
+      } finally {
+        refuse();
+        fetchSpy.mockRestore();
+        shown.mockRestore();
+        switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+      }
+    });
+  }
+
+  // Removing a goal stays with its visit: refused after a switch away and back,
+  // it shows nothing and does not close.
+  test('a removal refused after a switch away and back shows nothing and does not close', async () => {
+    const { toast } = await import('@/components/ui');
+    const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+    const homeKey = getRuntimeKey();
+    const shown = spyOn(toast, 'error');
+    const closes: boolean[] = [];
+    let refuse: () => void = () => {};
+    const refused = new Promise<void>((resolve) => { refuse = resolve; });
+    let asked: () => void = () => {};
+    const asking = new Promise<void>((resolve) => { asked = resolve; });
+    const { opencodeClient } = await import('@/lib/opencode/client');
+    const read = spyOn(opencodeClient, 'getSession').mockImplementation(async () => {
+      asked();
+      await refused;
+      return session(1, 3);
+    });
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ error: 'metadata store unavailable' }, { status: 500 }));
+    try {
+      await render(false, (open) => { closes.push(open); });
+      await stage(session(1, 3));
+      await render(true, (open) => { closes.push(open); });
+      const remove = () => [...document.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Remove goal');
+      await act(async () => { remove()?.click(); });
+      await asking;
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'goal-dialog-other', clientToken: null });
+      switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+      await act(async () => { refuse(); });
+      for (const deadline = performance.now() + 5000; remove()?.disabled !== false && performance.now() < deadline;) {
+        await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+      }
+      expect({ toasts: shown.mock.calls.length, closes }).toEqual({ toasts: 0, closes: [] });
+    } finally {
+      refuse();
+      read.mockRestore();
+      fetchSpy.mockRestore();
+      shown.mockRestore();
+      switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+    }
   });
 });

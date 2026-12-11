@@ -42,17 +42,26 @@ const waitForOutcome = (spaceId: string): Promise<CreationOutcome> => new Promis
   });
 });
 
-const confirmDirectory = async (spaceId: string): Promise<CreationOutcome> => {
+const untilReadOrReset = <T>(wait: Promise<T>, onReset: T): Promise<T> => {
+  const generation = spacesRuntimeGeneration();
+  let stop = () => {};
+  return new Promise<T>((resolve) => {
+    stop = useSpacesStore.subscribe(() => { if (spacesRuntimeGeneration() !== generation) resolve(onReset); });
+    wait.then(resolve, () => resolve(onReset));
+  }).finally(() => stop());
+};
+
+const confirmDirectory = async (spaceId: string, isCurrentVisit: () => boolean): Promise<CreationOutcome> => {
   const generation = spacesRuntimeGeneration();
   for (let attempt = 1; attempt <= LIST_ATTEMPTS; attempt += 1) {
-    if (spacesRuntimeGeneration() !== generation) return CONFIRMATION_FAILED;
-    const read = await withDeadline(LIST_READ_DEADLINE_MS, refreshSpacesJourney(), 'The space list').then(() => true, () => false);
+    if (spacesRuntimeGeneration() !== generation || !isCurrentVisit()) return CONFIRMATION_FAILED;
+    const read = await untilReadOrReset(withDeadline(LIST_READ_DEADLINE_MS, refreshSpacesJourney(isCurrentVisit), 'The space list').then(() => true), false);
     if (spacesRuntimeGeneration() !== generation) return CONFIRMATION_FAILED;
     const outcome = outcomeOf(useSpacesStore.getState().journey?.get(spaceId));
     if (outcome === null) return waitForOutcome(spaceId);
     if (outcome.kind !== 'unconfirmed') return outcome;
     if (read) break;
-    if (attempt < LIST_ATTEMPTS) await delay(LIST_RETRY_MS);
+    if (attempt < LIST_ATTEMPTS) await untilReadOrReset(delay(LIST_RETRY_MS), undefined);
   }
   return CONFIRMATION_FAILED;
 };
@@ -78,10 +87,12 @@ type StartSpaceCreationOptions = {
   setup: SpaceSetupPlan;
   access: readonly SpaceModelAccess[];
   refusalMessage: string;
+  isCurrentVisit: () => boolean;
 };
 
-export const startSpaceCreation = async ({ projectId, request, setup, access, refusalMessage }: StartSpaceCreationOptions): Promise<SpaceEntry> => {
+export const startSpaceCreation = async ({ projectId, request, setup, access, refusalMessage, isCurrentVisit }: StartSpaceCreationOptions): Promise<SpaceEntry | null> => {
   const entry = await createSpace({ ...request, setupCommands: setup.commands, grants: [...access] });
+  if (!isCurrentVisit()) return null;
   useSpacesStore.getState().addJourneyEntry(entry);
 
   const requestId = createPendingDraftWorktreeRequest();
@@ -93,18 +104,23 @@ export const startSpaceCreation = async ({ projectId, request, setup, access, re
   if (sessionStore.newSessionDraft?.open) sessionStore.overrideNewSessionDraftTarget({ projectId, ...target });
   else sessionStore.openNewSessionDraft({ selectedProjectId: projectId, ...target });
 
-  void finishCreation(entry.id, requestId, access.length > 0, setup.waitBeforeSending && entry.setup?.state === 'queued', refusalMessage);
+  void finishCreation(entry.id, requestId, access.length > 0, setup.waitBeforeSending && entry.setup?.state === 'queued', refusalMessage, isCurrentVisit);
   return entry;
 };
 
-const finishCreation = async (spaceId: string, requestId: string, carriedAccess: boolean, waitForSetupCommands: boolean, refusalMessage: string): Promise<void> => {
+const finishCreation = async (spaceId: string, requestId: string, carriedAccess: boolean, waitForSetupCommands: boolean, refusalMessage: string, isCurrentVisit: () => boolean): Promise<void> => {
   let outcome = await waitForOutcome(spaceId);
-  while (outcome.kind === 'unconfirmed') outcome = await confirmDirectory(spaceId);
-  if (outcome.kind === 'ready' && carriedAccess) await refreshSpacesJourney().catch(() => undefined);
+  while (outcome.kind === 'unconfirmed' && isCurrentVisit()) outcome = await confirmDirectory(spaceId, isCurrentVisit);
+  if (outcome.kind === 'ready' && carriedAccess && isCurrentVisit()) await untilReadOrReset(refreshSpacesJourney(isCurrentVisit), undefined);
   const failures = useSpacesStore.getState().journey?.get(spaceId)?.accessFailures ?? [];
-  if (outcome.kind === 'ready' && failures.length === 0) {
-    if (waitForSetupCommands) await waitForSetup(spaceId);
-    resolvePendingDraftWorktreeRequest(requestId, outcome.directory, { keep: true });
+  const readyDirectory = outcome.kind === 'ready' && failures.length === 0 ? outcome.directory : null;
+  if (readyDirectory !== null && waitForSetupCommands) await waitForSetup(spaceId);
+  if (!isCurrentVisit()) {
+    rejectPendingDraftWorktreeRequest(requestId, new Error('Message was not sent because the runtime changed.'), { refusal: new Error(refusalMessage) });
+    return;
+  }
+  if (readyDirectory !== null) {
+    resolvePendingDraftWorktreeRequest(requestId, readyDirectory, { keep: true });
     return;
   }
   forgetSpaceCreationRequest(requestId);

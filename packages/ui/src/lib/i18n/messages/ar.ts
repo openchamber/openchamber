@@ -2427,6 +2427,7 @@ export const dict: Record<I18nKey, string> = {
   'session.newWorktree.error.branchNameRequired': 'اسم الفرع مطلوب',
   'session.newWorktree.error.worktreeDirectoryRequired': 'مجلد شجرة العمل (worktree) مطلوب',
   'session.newWorktree.error.createWorktreeFailed': 'تعذّر إنشاء شجرة العمل (worktree)',
+  'session.newWorktree.error.cancelledBySwitch': 'توقّف إنشاء شجرة العمل (worktree) الجديدة لأن الخادم تغيّر. ابدأ جلسة جديدة لتحاول مرة أخرى.',
   'session.newWorktree.error.changeRequestAuthorityMissing': 'لم يعد طلب السحب هذا متاحًا. اختره مرة أخرى.',
   'session.newWorktree.mr.authorityMissing': 'لم يعد طلب الدمج هذا متاحًا. اختره مرة أخرى.',
   'session.newWorktree.trust.confirmation': "تحتوي هذه النسخة المسحوبة على إجراءات قابلة للتنفيذ:\n\n{actions}\n\nهل تريد تشغيلها الآن؟ يترك الإلغاء النسخة المسحوبة جاهزة لـ Git دون تشغيلها.",

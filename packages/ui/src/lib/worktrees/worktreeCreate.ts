@@ -46,9 +46,9 @@ const resolveLocalBranchName = (args: CreateWorktreeArgs): string => {
   return normalizeBranchName(args.preferredName || '');
 };
 
-export const resolveRootTrackingRemote = async (projectDirectory: string): Promise<string | null> => {
+export const resolveRootTrackingRemote = async (projectDirectory: string, isCurrent: () => boolean): Promise<string | null> => {
   const rootBranch = await getRootBranch(projectDirectory);
-
+  if (!isCurrent()) return null;
   try {
     const branchState = await getGitBranches(projectDirectory, { remote: 'local' });
     const tracking = branchState.branches?.[rootBranch]?.tracking || null;
@@ -59,6 +59,7 @@ export const resolveRootTrackingRemote = async (projectDirectory: string): Promi
   } catch {
     // ignore and fallback to status tracking
   }
+  if (!isCurrent()) return null;
 
   try {
     const status = await getGitStatus(projectDirectory);
@@ -75,9 +76,10 @@ export const resolveRootTrackingRemote = async (projectDirectory: string): Promi
 
 const resolveWorktreeUpstreamDefaults = async (
   projectDirectory: string,
-  localBranch: string
+  localBranch: string,
+  isCurrent: () => boolean,
 ): Promise<{ setUpstream: true; upstreamRemote: string; upstreamBranch: string } | null> => {
-  const remote = await resolveRootTrackingRemote(projectDirectory);
+  const remote = await resolveRootTrackingRemote(projectDirectory, isCurrent);
   const normalizedBranch = normalizeBranchName(localBranch);
   if (!remote || !normalizedBranch) {
     return null;
@@ -93,13 +95,14 @@ const resolveWorktreeUpstreamDefaults = async (
 const withWorktreeUpstreamDefaults = async (
   projectDirectory: string,
   args: CreateWorktreeArgs,
-  options?: { resolvedRootTrackingRemote?: string | null }
+  isCurrent: () => boolean,
+  options?: { resolvedRootTrackingRemote?: string | null },
 ): Promise<CreateWorktreeArgs> => {
   if (args.changeRequestSource) return args;
   const localBranch = resolveLocalBranchName(args);
   const resolvedRemote = options?.resolvedRootTrackingRemote;
   const defaults = resolvedRemote === undefined
-    ? await resolveWorktreeUpstreamDefaults(projectDirectory, localBranch)
+    ? await resolveWorktreeUpstreamDefaults(projectDirectory, localBranch, isCurrent)
     : (resolvedRemote && normalizeBranchName(localBranch)
       ? {
           setUpstream: true as const,
@@ -130,7 +133,8 @@ const normalizeLocalBranchName = (value: string): string => {
 
 export const withWorktreeRemoteStartRef = async (
   project: ProjectRef,
-  args: CreateWorktreeArgs
+  args: CreateWorktreeArgs,
+  isCurrent: () => boolean,
 ): Promise<CreateWorktreeArgs> => {
   if (args.mode === 'existing') {
     return args;
@@ -144,6 +148,7 @@ export const withWorktreeRemoteStartRef = async (
 
   const projectDirectory = project.path;
   const rootDirectory = await resolveProjectRoot(projectDirectory).catch(() => projectDirectory);
+  if (!isCurrent()) return args;
   const status = await getGitStatus(rootDirectory).catch(() => null);
   if (!status) {
     return args;
@@ -174,16 +179,17 @@ export const createWorktreeWithDefaults = async (
   const runtime = getRuntimeKey();
   let cancelled = false;
   const unsubscribe = subscribeRuntimeEndpointChanged(() => { cancelled = true; });
-  const assertCurrent = () => { if (cancelled || getRuntimeKey() !== runtime) throw new Error('Server changed during worktree creation'); };
+  const isCurrent = () => !cancelled && getRuntimeKey() === runtime;
+  const assertCurrent = () => { if (!isCurrent()) throw new Error('Server changed during worktree creation'); };
   try {
     const isGitRepository = await checkIsGitRepository(project.path);
     assertCurrent();
     if (!isGitRepository) {
       throw new WorktreeRequiresGitRepositoryError();
     }
-    const remoteArgs = await withWorktreeRemoteStartRef(project, args);
+    const remoteArgs = await withWorktreeRemoteStartRef(project, args, isCurrent);
     assertCurrent();
-    const resolvedArgs = await withWorktreeUpstreamDefaults(project.path, remoteArgs, options);
+    const resolvedArgs = await withWorktreeUpstreamDefaults(project.path, remoteArgs, isCurrent, options);
     assertCurrent();
     return await createWorktree(project, resolvedArgs);
   } finally {

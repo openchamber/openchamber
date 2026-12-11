@@ -4,6 +4,7 @@ import type { ProjectSetup } from './openchamberConfig';
 import { switchRuntimeEndpoint } from './runtime-switch';
 
 const project = { id: 'p', path: '/repo' };
+const stays = () => true;
 
 let setup: ProjectSetup;
 let patches: Array<Record<string, unknown>> = [];
@@ -11,9 +12,18 @@ let saveOk = true;
 
 let readFails = false;
 let readGate: Promise<void> | null = null;
+let setupGate: Promise<void> | null = null;
+let setupReads = 0;
+let saveGate: Promise<void> | null = null;
 
 mock.module('./openchamberConfig', () => ({
-  getProjectSetup: mock(async () => setup),
+  getProjectSetup: mock(async () => {
+    setupReads += 1;
+    const gate = setupGate;
+    setupGate = null;
+    if (gate) await gate;
+    return setup;
+  }),
   fetchProjectSetup: mock(async () => {
     const gate = readGate;
     readGate = null;
@@ -23,6 +33,9 @@ mock.module('./openchamberConfig', () => ({
   }),
   updateProjectSetup: mock(async (_project: unknown, patch: Record<string, unknown>) => {
     patches.push(patch);
+    const gate = saveGate;
+    saveGate = null;
+    if (gate) await gate;
     return saveOk;
   }),
 }));
@@ -106,7 +119,7 @@ describe('shared trust confirmation', () => {
   });
 
   test('skip runs only the personal commands and records nothing', async () => {
-    const pending = resolveWorktreeSetupCommands(project);
+    const pending = resolveWorktreeSetupCommands(project, 'machine', stays);
     await Promise.resolve();
     expect(getSharedTrustConfirmationSnapshot()?.dismissChoice).toBe('skip');
     settleSharedTrustConfirmation('skip');
@@ -115,7 +128,7 @@ describe('shared trust confirmation', () => {
   });
 
   test('a cancellable worktree request is dismissed as cancelled, not skipped', async () => {
-    const pending = resolveWorktreeSetupCommandsOrCancel(project);
+    const pending = resolveWorktreeSetupCommandsOrCancel(project, 'machine', stays);
     await Promise.resolve();
     const request = getSharedTrustConfirmationSnapshot();
     expect(request?.dismissChoice).toBe('cancel');
@@ -126,9 +139,9 @@ describe('shared trust confirmation', () => {
   });
 
   test('a newer request cancels a pending cancellable request', async () => {
-    const first = resolveWorktreeSetupCommandsOrCancel(project);
+    const first = resolveWorktreeSetupCommandsOrCancel(project, 'machine', stays);
     await Promise.resolve();
-    const second = resolveWorktreeSetupCommands(project);
+    const second = resolveWorktreeSetupCommands(project, 'machine', stays);
 
     expect(await first).toBeNull();
     settleSharedTrustConfirmation('skip');
@@ -136,7 +149,7 @@ describe('shared trust confirmation', () => {
   });
 
   test('a cancellable request that is trusted runs the full command list', async () => {
-    const pending = resolveWorktreeSetupCommandsOrCancel(project);
+    const pending = resolveWorktreeSetupCommandsOrCancel(project, 'machine', stays);
     await Promise.resolve();
     settleSharedTrustConfirmation('trust');
     expect(await pending).toEqual(['bun install', 'cp .env.example .env']);
@@ -144,26 +157,26 @@ describe('shared trust confirmation', () => {
   });
 
   test('trust resolves the full command list; a trusted project never asks', async () => {
-    const pending = resolveWorktreeSetupCommands(project);
+    const pending = resolveWorktreeSetupCommands(project, 'machine', stays);
     await Promise.resolve();
     settleSharedTrustConfirmation('trust');
     expect(await pending).toEqual(['bun install', 'cp .env.example .env']);
 
     setup.trust.trusted = true;
-    expect(await resolveWorktreeSetupCommands(project)).toEqual(['bun install', 'cp .env.example .env']);
+    expect(await resolveWorktreeSetupCommands(project, 'machine', stays)).toEqual(['bun install', 'cp .env.example .env']);
     expect(getSharedTrustConfirmationSnapshot()).toBeNull();
   });
 
   test('replace mode and a shared file without setup commands never ask', async () => {
     setup.personal.setupWorktreeMode = 'replace';
     setup.setupWorktree = ['cp .env.example .env'];
-    expect(await resolveWorktreeSetupCommands(project)).toEqual(['cp .env.example .env']);
+    expect(await resolveWorktreeSetupCommands(project, 'machine', stays)).toEqual(['cp .env.example .env']);
     expect(getSharedTrustConfirmationSnapshot()).toBeNull();
 
     setup = baseSetup();
     setup.shared.setupWorktree = [];
     setup.setupWorktree = ['cp .env.example .env'];
-    expect(await resolveWorktreeSetupCommands(project)).toEqual(['cp .env.example .env']);
+    expect(await resolveWorktreeSetupCommands(project, 'machine', stays)).toEqual(['cp .env.example .env']);
     expect(getSharedTrustConfirmationSnapshot()).toBeNull();
   });
 
@@ -221,7 +234,7 @@ describe('shared trust confirmation', () => {
     const teardown = resolveWorktreeTeardownCommands(project);
     await Promise.resolve();
     await Promise.resolve();
-    const newSetup = resolveWorktreeSetupCommandsOrCancel(otherProject);
+    const newSetup = resolveWorktreeSetupCommandsOrCancel(otherProject, 'machine', stays);
     await Promise.resolve();
     await Promise.resolve();
     expect(getSharedTrustConfirmationSnapshot()?.project).toEqual(project);
@@ -256,6 +269,103 @@ describe('shared trust confirmation', () => {
       expect(patches).toEqual([{ sharedTrustHash: 'sha256:abc' }]);
     });
   }
+
+  // A setup lookup given its visit stops when its config read returns after a
+  // switch, also one away and back: it opens no prompt, records no trust and
+  // hands back no commands.
+  for (const variant of ['cancellable', 'skippable'] as const) for (const route of ['to another server', 'away and back'] as const) test(`a ${variant} worktree setup whose config read returns after a switch ${route} opens no prompt`, async () => {
+    const { captureRuntimeInstance, getRuntimeKey } = await import('./runtime-switch');
+    const homeKey = getRuntimeKey();
+    let answerRead: () => void = () => undefined;
+    setupGate = new Promise((resolve) => { answerRead = resolve; });
+    const isCurrent = captureRuntimeInstance();
+    const lookup = variant === 'cancellable' ? resolveWorktreeSetupCommandsOrCancel(project, 'machine', isCurrent) : resolveWorktreeSetupCommands(project, 'machine', isCurrent);
+    switchRuntimeEndpoint({ apiBaseUrl: 'http://trust-setup.test', runtimeKey: 'trust-setup' });
+    if (route === 'away and back') switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey });
+    try {
+      answerRead();
+      expect(await lookup).toEqual(variant === 'cancellable' ? null : []);
+      expect({ prompt: getSharedTrustConfirmationSnapshot(), patches }).toEqual({ prompt: null, patches: [] });
+    } finally {
+      switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey });
+    }
+  });
+
+  test('a trusted worktree setup given its visit hands back no commands after a switch away and back', async () => {
+    const { captureRuntimeInstance, getRuntimeKey } = await import('./runtime-switch');
+    const homeKey = getRuntimeKey();
+    setup.trust.trusted = true;
+    let answerRead: () => void = () => undefined;
+    setupGate = new Promise((resolve) => { answerRead = resolve; });
+    const lookup = resolveWorktreeSetupCommandsOrCancel(project, 'machine', captureRuntimeInstance());
+    switchRuntimeEndpoint({ apiBaseUrl: 'http://trust-setup.test', runtimeKey: 'trust-setup' });
+    switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey });
+    try {
+      answerRead();
+      expect(await lookup).toBeNull();
+    } finally {
+      switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey });
+    }
+  });
+
+  // A setup prompt opened by a lookup given its visit closes when that visit
+  // passes, here by a switch away and back: nothing is left to answer,
+  // no trust is saved and the lookup hands back no commands. A lookup whose
+  // visit has already passed asks the server nothing, and one whose trust answer
+  // is saved across a switch hands back nothing either.
+  const promptOpened = async () => {
+    for (let turn = 0; turn < 10 && !getSharedTrustConfirmationSnapshot(); turn += 1) await Promise.resolve();
+    expect(getSharedTrustConfirmationSnapshot()?.project).toEqual(project);
+  };
+
+  for (const variant of ['cancellable', 'skippable'] as const) test(`a ${variant} setup prompt open at a switch away and back closes, and its lookup hands back nothing`, async () => {
+    const { captureRuntimeInstance, getRuntimeKey } = await import('./runtime-switch');
+    const homeKey = getRuntimeKey();
+    // The app's window, for the switch events the prompt listens to.
+    const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    const events = new EventTarget();
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: { addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events), dispatchEvent: events.dispatchEvent.bind(events) } });
+    const isCurrent = captureRuntimeInstance();
+    const lookup = variant === 'cancellable' ? resolveWorktreeSetupCommandsOrCancel(project, 'machine', isCurrent) : resolveWorktreeSetupCommands(project, 'machine', isCurrent);
+    try {
+      await promptOpened();
+      switchRuntimeEndpoint({ apiBaseUrl: 'http://trust-open.test', runtimeKey: 'trust-open' });
+      switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey });
+      await Promise.resolve();
+      expect(getSharedTrustConfirmationSnapshot()).toBeNull();
+      expect(await lookup).toEqual(variant === 'cancellable' ? null : []);
+      expect(patches).toEqual([]);
+    } finally {
+      switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey });
+      if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+      else Reflect.deleteProperty(globalThis, 'window');
+    }
+  });
+
+  test('a setup lookup whose visit has passed before it starts reads and asks nothing', async () => {
+    const readsBefore = setupReads;
+    expect(await resolveWorktreeSetupCommandsOrCancel(project, 'machine', () => false)).toBeNull();
+    expect({ reads: setupReads - readsBefore, prompt: getSharedTrustConfirmationSnapshot() }).toEqual({ reads: 0, prompt: null });
+  });
+
+  test('a trust answer saved across a switch hands back no commands', async () => {
+    const { captureRuntimeInstance, getRuntimeKey } = await import('./runtime-switch');
+    const homeKey = getRuntimeKey();
+    let answerSave: () => void = () => undefined;
+    saveGate = new Promise((resolve) => { answerSave = resolve; });
+    const lookup = resolveWorktreeSetupCommands(project, 'space', captureRuntimeInstance());
+    await promptOpened();
+    settleSharedTrustConfirmation('trust');
+    for (let turn = 0; turn < 10 && patches.length === 0; turn += 1) await Promise.resolve();
+    expect(patches).toEqual([{ sharedTrustHash: 'sha256:abc' }]);
+    switchRuntimeEndpoint({ apiBaseUrl: 'http://trust-save.test', runtimeKey: 'trust-save' });
+    try {
+      answerSave();
+      expect(await lookup).toEqual([]);
+    } finally {
+      switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey });
+    }
+  });
 
   test('a teardown whose config read returns after a host switch opens no prompt, and the new host\'s removal asks for itself', async () => {
     let answerRead: () => void = () => undefined;

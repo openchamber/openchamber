@@ -15,6 +15,7 @@ import type { ProjectEntry } from '@/lib/api/types';
 import { git } from '@/lib/gitApi';
 import { listedLinkedWorktrees } from '@/lib/worktrees/readOnlySessionAssociation';
 import { checkoutHoldsDirectory } from '@/lib/worktrees/worktreePaths';
+import { isCheckoutRoot } from '@/lib/worktrees/integrateCheckouts';
 import { isMachineWorktreeOf, machineCheckoutOf } from '@/lib/locations/machineCheckout';
 import { nodeIdOfLocation } from '@/lib/locations/location';
 import { useFolderPresenceStore } from '@/lib/locations/folderPresence';
@@ -85,6 +86,17 @@ export const resolveProjectRefForWorktreeDirectory = (directory: string | null, 
 export const isMachineWorktreeOfProject = (directory: string | null, projectId: string | null | undefined): boolean => (
   isMachineWorktreeOf(directory, useProjectsStore.getState().projects.find((entry) => entry.id === projectId)?.path)
 );
+
+export const projectOfWorktreeRoot = (
+  directory: string | null,
+  projectId: string | null | undefined,
+  availableWorktreesByProject: ReadonlyMap<string, readonly WorktreeMetadata[]>,
+): { id: string; path: string } | null => {
+  if (!directory) return null;
+  const target = normalizePath(directory);
+  const isWorktreeRoot = isCheckoutRoot(availableWorktreesByProject, target) || isMachineWorktreeOfProject(target, projectId);
+  return isWorktreeRoot ? resolveProjectRefForWorktreeDirectory(directory, projectId) : null;
+};
 
 export const withAdmittedLineage = (sessionId: string, directory: string | null): string | null => (
   directory && !isSessionAdmitted(directory) ? admittedLineageDirectory(sessionId) ?? directory : directory

@@ -9,6 +9,7 @@ for (const [name, value] of Object.entries({
   window: dom,
   document: dom.document,
   HTMLElement: dom.HTMLElement,
+  CustomEvent: dom.CustomEvent,
   IS_REACT_ACT_ENVIRONMENT: true,
 })) {
   descriptors.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
@@ -25,12 +26,28 @@ const resolvedDirectories: string[] = [];
 const sends: Array<{ providerID: string; modelID: string; agent?: string; variant?: string | null }> = [];
 const savedSelections: string[] = [];
 const createdSessions: string[] = [];
+// A switch landing while one step of the send is in flight, and what the send
+// still did once it had landed.
+type SendStep = 'prompts' | 'defaults' | 'create' | 'send';
+let switchDuring: { step: SendStep; switchAway: () => void } | null = null;
+let afterSwitch: string[] = [];
+const step = (name: SendStep) => {
+  if (switchDuring?.step !== name) return;
+  switchDuring.switchAway();
+  switchDuring = null;
+  afterSwitch = [];
+};
+const did = (action: string) => { afterSwitch.push(action); };
 
 const sessionState = {
   currentSessionId: 'session-elsewhere',
   createSession: async (_title: string | undefined, directory: string) => {
     createdSessions.push(directory);
-    return { id: 'session-plain', directory };
+    did('create session');
+    if (switchDuring?.step !== 'create') return { id: 'session-plain', directory };
+    // The real creation gives nothing back once the server has changed under it.
+    step('create');
+    return null;
   },
   initializeNewOpenChamberSession: () => undefined,
   sendMessage: async (
@@ -44,6 +61,8 @@ const sessionState = {
     variant?: string | null,
   ) => {
     sends.push({ providerID, modelID, agent, variant });
+    did('send');
+    step('send');
   },
   setCurrentSession: () => undefined,
 };
@@ -52,22 +71,27 @@ const selectFrom = <T,>(state: T) => Object.assign(
   { getState: () => state },
 );
 
-mock.module('@/components/ui', () => ({ toast: { success: () => undefined, error: () => undefined } }));
+mock.module('@/components/ui', () => ({ toast: { success: (title: string) => did(title), error: (title: string) => did(title) } }));
 mock.module('@/lib/git/branchNameGenerator', () => ({ generateBranchName: () => 'quiet-otter' }));
 mock.module('@/lib/i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
 mock.module('@/lib/magicPrompts', () => ({
-  loadMagicPrompts: async () => ({ render: (key: string) => key }),
+  loadMagicPrompts: async () => {
+    step('prompts');
+    return { render: (key: string) => key };
+  },
 }));
 mock.module('@/lib/worktreeSessionCreator', () => ({
-  createWorktreeSessionForNewBranch: async () => ({
-    id: 'session-worktree', branch: 'quiet-otter', path: '/repo/.oc/worktrees/quiet-otter', directory: worktreeDirectory,
-  }),
+  createWorktreeSessionForNewBranch: async () => {
+    did('create worktree session');
+    return { id: 'session-worktree', branch: 'quiet-otter', path: '/repo/.oc/worktrees/quiet-otter', directory: worktreeDirectory };
+  },
 }));
 mock.module('@/stores/useConfigStore', () => ({
   useConfigStore: selectFrom({
     agents: [],
     resolveDirectoryDefaultSelection: async (directory: string) => {
       resolvedDirectories.push(directory);
+      step('defaults');
       return directoryDefaults[directory] ?? null;
     },
   }),
@@ -80,6 +104,7 @@ mock.module('@/sync/selection-store', () => ({
     getState: () => ({
       saveSessionModelSelection: (sessionId: string, providerId: string, modelId: string) => {
         savedSelections.push(`${sessionId} model ${providerId}/${modelId}`);
+        did('save selection');
       },
       saveSessionAgentSelection: (sessionId: string, agent: string) => {
         savedSelections.push(`${sessionId} agent ${agent}`);
@@ -103,7 +128,7 @@ const root = createRoot(host);
 let latest: Send | null = null;
 
 function Probe() {
-  latest = useProjectTodoSend({ directory: sessionDirectory, canCreateWorktree: true });
+  latest = useProjectTodoSend({ directory: sessionDirectory, canCreateWorktree: true, onActionComplete: () => did('complete') });
   return null;
 }
 
@@ -127,6 +152,8 @@ beforeEach(() => {
   sends.length = 0;
   savedSelections.length = 0;
   createdSessions.length = 0;
+  switchDuring = null;
+  afterSwitch = [];
 });
 
 afterAll(() => {
@@ -175,4 +202,19 @@ test('a session in the project itself sends what the dialog shows', async () => 
   expect(resolvedDirectories).toEqual([]);
   expect(createdSessions).toEqual([sessionDirectory]);
   expect(sends).toEqual([{ providerID: 'other', modelID: 'stale-model', agent: 'build', variant: 'low' }]);
+});
+
+// A todo send belongs to the server visit it was asked in: when one of its
+// steps answers after a switch away and back, it creates, saves, sends and
+// shows nothing more.
+const stepNames = { prompts: 'prompt read', defaults: 'model defaults read', create: 'session creation', send: 'message' } satisfies Record<SendStep, string>;
+for (const [kind, sendStep] of [['worktree', 'prompts'], ['worktree', 'defaults'], ['session', 'create'], ['session', 'send']] as const) test(`a todo send to a new ${kind} whose ${stepNames[sendStep]} answers after a switch away and back does nothing more`, async () => {
+  const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+  const homeKey = getRuntimeKey();
+  switchDuring = { step: sendStep, switchAway: () => {
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'server:other', clientToken: null });
+    switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey, clientToken: null });
+  } };
+  await send(kind, capturedElsewhere({ model: false, variant: false, agent: false }));
+  expect({ switched: switchDuring === null, afterSwitch }).toEqual({ switched: true, afterSwitch: [] });
 });

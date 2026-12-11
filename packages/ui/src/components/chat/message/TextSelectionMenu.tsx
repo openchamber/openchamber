@@ -11,14 +11,12 @@ import { useProjectsStore } from '@/stores/useProjectsStore';
 import { cn } from '@/lib/utils';
 import { toast } from '@/components/ui';
 import { Icon } from "@/components/icon/Icon";
-import { PROJECT_NOTE_BODY_MAX_LENGTH } from '@/lib/projectContextApi';
-import { useProjectContextStore } from '@/stores/useProjectContextStore';
-import { summarizeSelectionForNotes } from '@/lib/smallModel';
 import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { useSpaceProjectDirectory } from '@/lib/spaces/spaces-store';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useElementSize } from '@/hooks/useElementSize';
 import { isVSCodeRuntime } from '@/lib/desktop';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
 import { useI18n } from '@/lib/i18n';
 import { getTypeToCommentText } from '@/lib/typeToComment';
@@ -32,6 +30,7 @@ import {
 } from '../composer/comment/MobileCommentComposerContext';
 import { appendWithLineBreaks } from '../composer/text';
 import { SelectionQuickReplyGroup } from './SelectionQuickReplyGroup';
+import { addSelectionToNotes } from './addSelectionToNotes';
 import { SelectionCommentInput } from './SelectionCommentInput';
 import { useSelectionCommentDictation } from '@/hooks/useSelectionCommentDictation';
 import { useSelectionCommentState } from './useSelectionCommentState';
@@ -78,10 +77,6 @@ interface SelectionPayload {
   anchor?: ChatQuoteAnchor;
   clear?: () => void;
 }
-
-const normalizeDistilledInsight = (insight: string): string => (
-  insight.trim().replace(/^[-*+]\s+/, '').slice(0, PROJECT_NOTE_BODY_MAX_LENGTH)
-);
 
 const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef, readingKey, canReadAloud, frameSelections = false, answerSelection = false }) => {
   const guestActions = useGuestActions();
@@ -646,33 +641,13 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
 
     const started = pendingSelectionRef.current;
     notesSelectionRef.current = started;
-    try {
-      setIsAddingToNotes(true);
-      const noteText = await summarizeSelectionForNotes(selectedTextMarkdown || selectedText, currentSessionId);
-      const insight = normalizeDistilledInsight(noteText);
-      if (!insight) {
-        toast.error(t('chat.textSelection.toast.addToNotesFailed'));
-        return;
-      }
-      const saved = await useProjectContextStore.getState().createNote(currentProjectRef, {
-        body: insight,
-        source: 'selection',
-        ...(currentSessionId ? { origin: { sessionId: currentSessionId } } : {}),
-      });
-      if (!saved) {
-        toast.error(t('chat.textSelection.toast.addToNotesFailed'));
-        return;
-      }
-      toast.success(t('chat.textSelection.toast.addToNotesSuccess'));
-      if (pendingSelectionRef.current !== started) return;
-      hideMenu();
-      window.getSelection()?.removeAllRanges();
-    } catch (error) {
-      const description = error instanceof Error ? error.message : undefined;
-      toast.error(t('chat.textSelection.toast.addToNotesFailed'), description ? { description } : undefined);
-    } finally {
-      setIsAddingToNotes(false);
-    }
+    setIsAddingToNotes(true);
+    const isCurrentVisit = captureRuntimeInstance();
+    const added = await addSelectionToNotes(selectedTextMarkdown || selectedText, currentSessionId, currentProjectRef, t);
+    setIsAddingToNotes(false);
+    if (!added || pendingSelectionRef.current !== started) return;
+    hideMenu();
+    if (isCurrentVisit()) window.getSelection()?.removeAllRanges();
   }, [currentProjectRef, currentSessionId, hideMenu, selectedText, selectedTextMarkdown, t]);
 
   const { selectionActions, runSelectionAction } = useGuestSelectionActions({

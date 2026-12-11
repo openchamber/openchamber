@@ -11,22 +11,23 @@ const projectRefOf = (projectDirectory: string) => ({
   path: projectDirectory,
 });
 
-export const resolveSpaceSetupPlan = async (projectDirectory: string): Promise<SpaceSetupPlan> => {
+export const resolveSpaceSetupPlan = async (projectDirectory: string, isCurrent: () => boolean): Promise<SpaceSetupPlan> => {
   const project = projectRefOf(projectDirectory);
-  const commands = await resolveWorktreeSetupCommands(project, 'space');
-  if (commands.length === 0) return { commands, waitBeforeSending: false };
+  const commands = await resolveWorktreeSetupCommands(project, 'space', isCurrent);
+  if (commands.length === 0 || !isCurrent()) return { commands: [], waitBeforeSending: false };
   return { commands, waitBeforeSending: await getWorktreeSetupWaitEnabled(project) };
 };
 
 export const readProjectHasSetup = (projectDirectory: string): Promise<boolean> =>
   fetchProjectSetup(projectRefOf(projectDirectory)).then((setup) => setup.setupWorktree.length > 0, () => true);
 
-export const runSpaceSetupAgain = async (entry: SpaceEntry): Promise<SpaceEntry> => {
+export const runSpaceSetupAgain = async (entry: SpaceEntry, isCurrent: () => boolean): Promise<SpaceEntry> => {
   if (entry.projectDirectory === null) {
     throw new SpacesRequestError('project_not_registered', 'The project of this space is no longer registered.', 0);
   }
   const project = projectRefOf(entry.projectDirectory);
-  const commands = await resolveWorktreeSetupCommands(project, 'space');
+  const commands = await resolveWorktreeSetupCommands(project, 'space', isCurrent);
+  if (!isCurrent()) throw new Error('The server changed before the setup ran.');
   if (commands.length === 0) {
     const setup = await getProjectSetup(project);
     const skipped = setup.shared.setupWorktree.length > 0 && setup.personal.setupWorktreeMode !== 'replace';

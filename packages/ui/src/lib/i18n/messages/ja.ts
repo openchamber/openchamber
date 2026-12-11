@@ -2560,6 +2560,7 @@ export const dict: Record<I18nKey, string> = {
   'session.newWorktree.error.branchNameRequired': 'ブランチ名が必要です',
   'session.newWorktree.error.worktreeDirectoryRequired': 'ワークツリーディレクトリが必要です',
   'session.newWorktree.error.createWorktreeFailed': 'ワークツリーの作成に失敗しました',
+  'session.newWorktree.error.cancelledBySwitch': 'サーバーが切り替わったため、新しいワークツリーの作成を中止しました。新しいセッションを開始してやり直してください。',
   'session.newWorktree.error.changeRequestAuthorityMissing': 'このプルリクエストはもう利用できません。もう一度選んでください。',
   'session.newWorktree.mr.authorityMissing': 'このマージリクエストはもう利用できません。もう一度選んでください。',
   'session.newWorktree.trust.confirmation': 'このワークツリーには他の人のフォークのコードが含まれています。次のコマンドはそのコードをこのマシンで実行します。\n\n{actions}\n\nスキップすると、実行せずにワークツリーを作成します。コードを確認してから自分で実行できます。',

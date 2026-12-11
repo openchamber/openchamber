@@ -31,6 +31,7 @@ operation contracts belong to the runtime APIs and source-control modules.
   checkout, so local work cannot silently follow the switch or be lost. Cancel
   leaves the working tree untouched; an empty commit message uses the commit
   panel's generation pipeline.
+- An action of several Git steps belongs to the server visit it was confirmed in: Revert all, a folder's revert, and both choices of the dirty-switch dialog (`switchBranch.ts`, which the desktop and the phone share). After a switch to another server it sends no further step: no queued revert, commit after a message that was still being generated, push, status read or checkout, and no result (`captureGitActionRuntime`). Generating a commit message (`generateCommitMessage`) or a pull request description (`generatePullRequestDescription`) stops the same way, also after a switch away and back: after a switch it sends none of its remaining log, file, prompt, template or diff reads, no draft-session or model request, and its result and its failure toast are dropped. A draft session it creates for the generation stops before the session is created (`materializeOpenDraftSession` takes the generation's visit). A LAN/relay swap of the same server keeps the same runtime key, so the action finishes. When a step that already wrote answers and the app is back on that server, the stopped action runs one forced status read there, the read its own refresh would have made, so that server's Git view shows what the write did; its remaining steps and its result stay cancelled. A single-step action (a file's revert, a checkout) shows its result and starts its refresh in the same step only on the server it went to (its runtime key), so a late answer shows nothing and reads nothing on another server.
 - A dirty-switch push preserves the tracked destination branch even when its
   name differs from the local branch. An upstream outside the available
   remotes has no automatic fallback because another destination could expose
@@ -606,3 +607,7 @@ uses the same panel with its own 44px rows (`apps/MobileRepositoryRows.tsx`),
 so the phone keeps one scroller too. A section carries its repository's
 `diffStats` for the same reason it carries `reverting`: a row's line counts
 belong to its repository, and two repositories can change the same path.
+
+### Why a stopped step checks the visit and a result checks the server
+
+A switch away and back keeps the runtime key, so a key check alone would let a Revert all resume its queued reverts, or a Commit and switch go on to push and check out, in a visit the person never confirmed them in. Later steps therefore check the server visit (`captureRuntimeInstance`). The result of a step that already happened is true of the server it went to, so a single-step action shows it when the app is on that server again, and checks only the key. The LAN/relay swap of one server keeps both, so nothing stops there.

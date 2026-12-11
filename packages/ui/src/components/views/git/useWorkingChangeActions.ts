@@ -5,9 +5,11 @@ import { toast } from '@/components/ui';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { mapWithConcurrency } from '@/lib/concurrency';
 import { useI18n } from '@/lib/i18n';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { useGitStore } from '@/stores/useGitStore';
 import { isStagedStatusFile } from '../diffView/diffData';
+import { captureGitActionRuntime } from './gitActionRuntime';
 import { createGitIndexMutationQueue, type GitIndexMutationDirection } from './gitIndexMutationQueue';
 import { pathsOf, withPaths, withoutPaths, type RepositoryPaths } from './workingEntry';
 
@@ -123,13 +125,15 @@ export function useWorkingChangeActions() {
 
   const revertFile = React.useCallback(async (repository: string, path: string) => {
     if (!repository) return;
+    const runtimeKey = getRuntimeKey();
     setRevertingPaths((previous) => withPaths(previous, repository, [path]));
     try {
       await git.revertGitFile(repository, path, { scope: 'working' });
+      if (getRuntimeKey() !== runtimeKey) return;
       toast.success(t('gitView.toast.revertedFile', { path }));
       await refreshStatusAndBranches(repository);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t('gitView.toast.revertFailed'));
+      if (getRuntimeKey() === runtimeKey) toast.error(error instanceof Error ? error.message : t('gitView.toast.revertFailed'));
     } finally {
       setRevertingPaths((previous) => withoutPaths(previous, repository, [path]));
     }
@@ -144,22 +148,28 @@ export function useWorkingChangeActions() {
 
     const stagedPaths = new Set((useGitStore.getState().directories.get(repository)?.status?.files ?? []).filter(isStagedStatusFile).map((file) => file.path));
     const touchesStagedIndex = scope === 'all' && uniquePaths.some((path) => stagedPaths.has(path));
+    const mayContinue = captureGitActionRuntime(repository, git);
 
     if (everything) setRevertingEverything((previous) => new Set([...previous, repository]));
     setRevertingPaths((previous) => withPaths(previous, repository, uniquePaths));
 
     const failed: string[] = [];
+    let reverted = false;
     try {
       await mapWithConcurrency(uniquePaths, REVERT_PATHS_CONCURRENCY, async (path) => {
+        if (!mayContinue(false)) return;
         try {
           await git.revertGitFile(repository, path, { scope });
+          reverted = true;
         } catch (error) {
           failed.push(error instanceof Error ? error.message : t('gitView.toast.revertFailed'));
         }
       });
+      if (!mayContinue(reverted)) return;
 
       if (touchesStagedIndex && failed.length < uniquePaths.length) bumpIndexRevision(repository);
       await refreshStatusAndBranches(repository);
+      if (!mayContinue(false)) return;
 
       const succeeded = uniquePaths.length - failed.length;
       if (failed.length === 0) {

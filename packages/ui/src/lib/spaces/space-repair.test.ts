@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { isSpaceActionUnavailable, isSpaceApplicable, runSpaceAction, spaceConditionOf, spaceMenuActionsOf } from './space-repair';
 import { getSharedTrustConfirmationSnapshot, settleSharedTrustConfirmation } from '@/lib/sharedTrustConfirmation';
+import { getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import type { SpaceEntry } from './spaces-api';
 import { useSpacesStore, type SpaceMark } from './spaces-store';
 
@@ -272,6 +273,85 @@ describe('the actions of a space', () => {
       await run;
       expect(requests.some((request) => request.startsWith('POST'))).toBe(false);
       expect(useSpacesStore.getState().actions.get(ID)).toMatchObject({ kind: 'failed', action: 'setup', failure: { code: 'space_setup_shared_skipped' } });
+    });
+
+    // An action belongs to the server visit it was started in. The window
+    // switches with the spaces reset the app runs on each switch.
+    const switchAwayAndBack = () => {
+      const homeKey = getRuntimeKey();
+      switchRuntimeEndpoint({ apiBaseUrl: 'http://repair-b.test', runtimeKey: 'repair-b' });
+      useSpacesStore.getState().resetForRuntimeSwitch();
+      switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: homeKey });
+      useSpacesStore.getState().resetForRuntimeSwitch();
+    };
+    const held = () => {
+      let answer: () => void = () => undefined;
+      const answered = new Promise<void>((resolve) => { answer = resolve; });
+      let asked: () => void = () => undefined;
+      const asking = new Promise<void>((resolve) => { asked = resolve; });
+      return { answer, answered, asked, asking };
+    };
+    // Run setup again whose project setup is read across a switch away and
+    // back reads no setup again and runs nothing.
+    test('Run setup again whose setup read answers after a switch away and back reads and runs nothing more', async () => {
+      useSpacesStore.getState().applyJourney([entry()], 0);
+      const read = held();
+      host((path) => {
+        if (!path.startsWith('/api/projects/')) return listAnswer([entry()]);
+        read.asked();
+        return read.answered.then(() => new Response(JSON.stringify(projectSetup(['npm ci'])), { status: 200 }));
+      });
+      const run = runSpaceAction(ID, 'setup');
+      await read.asking;
+      switchAwayAndBack();
+      read.answer();
+      await run;
+      expect(requests.filter((request) => request.startsWith('POST /api/') || request.includes('/api/projects/'))).toHaveLength(1);
+    });
+
+    // A removal whose reply comes after a switch away and back announces no
+    // archived chats, also once the space is listed again.
+    test('a removal whose reply answers after a switch away and back announces nothing', async () => {
+      useSpacesStore.getState().applyJourney([entry({ name: 'Fix login' })], 0);
+      const reply = held();
+      host((path) => {
+        if (!path.endsWith(ID)) return listAnswer([entry({ name: 'Fix login' })]);
+        reply.asked();
+        return reply.answered.then(() => new Response(JSON.stringify({ id: ID, removed: true, failures: [], chats: { saved: 1 } }), { status: 200 }));
+      });
+      const run = runSpaceAction(ID, 'remove');
+      await reply.asking;
+      switchAwayAndBack();
+      useSpacesStore.getState().applyJourney([entry({ name: 'Fix login' })], 0);
+      reply.answer();
+      await run;
+      expect(useSpacesStore.getState().archivedNotice).toBeNull();
+    });
+
+    // The reads after an action belong to its visit as well: a removal or a
+    // restart whose read answers after a switch away and back reads no list again.
+    for (const action of ['remove', 'restart'] as const) test(`a ${action === 'remove' ? 'removal' : 'restart'} whose follow-up read answers after a switch away and back reads nothing more`, async () => {
+      useSpacesStore.getState().applyJourney([entry()], 0);
+      const read = held();
+      let loads = 0;
+      useGlobalSessionsStore.setState({ status: action === 'restart' ? 'loading' : 'ready', loadSessions: async () => {
+        loads += 1;
+        if (action === 'restart') { read.asked(); await read.answered; }
+        return { activeSessions: [], archivedSessions: [] };
+      } });
+      host((path) => {
+        if (path.endsWith(ID)) return new Response(JSON.stringify({ id: ID, removed: true, failures: [] }), { status: 200 });
+        if (path.endsWith('/restart')) return new Response(JSON.stringify(entry()), { status: 200 });
+        if (action === 'remove' && path === '/api/openchamber/spaces') { read.asked(); return read.answered.then(() => listAnswer([])); }
+        return listAnswer([entry()]);
+      });
+      const run = runSpaceAction(ID, action);
+      await read.asking;
+      const asked = requests.length;
+      switchAwayAndBack();
+      read.answer();
+      await run;
+      expect({ requests: requests.slice(asked).filter((request) => request.includes(' /api/') && !request.endsWith('-providers')), loads }).toEqual({ requests: [], loads: action === 'restart' ? 1 : 0 });
     });
   });
 });
