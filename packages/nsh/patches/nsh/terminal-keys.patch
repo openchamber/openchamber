@@ -1,0 +1,180 @@
+diff --git a/crates/nsh-base/src/term/keys.rs b/crates/nsh-base/src/term/keys.rs
+index bcd54b2cef9d4c8069ffbe6f6e29d2060fce1246..8110423c6eadcd20090dac673161af02def7bd8c 100644
+--- a/crates/nsh-base/src/term/keys.rs
++++ b/crates/nsh-base/src/term/keys.rs
+@@ -1,6 +1,6 @@
+ //! What the keys with no text and pastes send, as xterm sends them.
+ 
+-use super::TerminalModes;
++use super::{TerminalEmulator, TerminalKey, TerminalModes};
+ 
+ /// The bytes of a bound key.
+ #[derive(Debug, Clone, Copy)]
+@@ -32,6 +32,29 @@ impl KeyBytes {
+     }
+ }
+ 
++/// The key a binding of `keys` (`"ctrl+shift+up"`) is.
++pub(super) fn key(keys: &str) -> TerminalKey {
++    let mut parts: Vec<&str> = keys.split('+').collect();
++    let name = parts.pop().unwrap_or_default().to_owned();
++    let held = |modifier| parts.contains(&modifier);
++    TerminalKey {
++        key: name,
++        shift: held("shift"),
++        alt: held("alt"),
++        ctrl: held("ctrl"),
++        cmd: held("cmd"),
++    }
++}
++
++/// What `key` sends: as `emu` encodes it, else `bytes`.
++pub(super) fn encode(emu: &mut dyn TerminalEmulator, key: &TerminalKey, bytes: KeyBytes) -> String {
++    // What goes to the program is text.
++    match emu.encode_key(key).map(String::from_utf8) {
++        Some(Ok(data)) => data,
++        _ => bytes.encode(emu.modes()),
++    }
++}
++
+ const CTRL: [&str; 26] = [
+     "\x01", "\x02", "\x03", "\x04", "\x05", "\x06", "\x07", "\x08", "\x09", "\x0a", "\x0b", "\x0c",
+     "\x0d", "\x0e", "\x0f", "\x10", "\x11", "\x12", "\x13", "\x14", "\x15", "\x16", "\x17", "\x18",
+@@ -83,7 +106,18 @@ pub(super) fn bindings(apple: bool) -> Vec<(String, KeyBytes)> {
+     use KeyBytes::*;
+     let mut out: Vec<(String, KeyBytes)> = [
+         ("enter", Fixed("\r")),
++        // As Enter, until a program's own keyboard protocol tells them
++        // apart ([`TerminalEmulator::encode_key`]).
++        ("shift+enter", Fixed("\r")),
++        ("ctrl+enter", Fixed("\r")),
++        ("alt+enter", Fixed("\x1b\r")),
+         ("backspace", Fixed("\x7f")),
++        ("shift+backspace", Fixed("\x7f")),
++        ("ctrl+backspace", Fixed("\x08")),
++        ("insert", Fixed("\x1b[2~")),
++        ("ctrl+[", Fixed("\x1b")),
++        ("ctrl+\\", Fixed("\x1c")),
++        ("ctrl+]", Fixed("\x1d")),
+         ("tab", Fixed("\t")),
+         ("shift+tab", Fixed("\x1b[Z")),
+         ("escape", Fixed("\x1b")),
+@@ -201,6 +235,93 @@ const APPLE_LINE_EDITING: [(&str, &str); 3] = [
+ mod tests {
+     use super::*;
+ 
++    /// An emulator that encodes Shift+Enter, and nothing else.
++    struct Own;
++
++    impl TerminalEmulator for Own {
++        fn feed(&mut self, _: &[u8]) {}
++        fn resize(&mut self, _: crate::term::TerminalSize) {}
++        fn line_count(&self) -> usize {
++            0
++        }
++        fn line(&self, _: usize) -> crate::term::TerminalLine {
++            Default::default()
++        }
++        fn cursor(&self) -> Option<crate::term::TerminalCursor> {
++            None
++        }
++        fn take_events(&mut self) -> Vec<crate::term::TerminalEmulatorEvent> {
++            Vec::new()
++        }
++        fn modes(&self) -> TerminalModes {
++            TerminalModes {
++                application_cursor: true,
++                ..TerminalModes::default()
++            }
++        }
++        fn encode_key(&mut self, key: &TerminalKey) -> Option<Vec<u8>> {
++            (key.key == "enter" && key.shift).then(|| b"\x1b[13;2u".to_vec())
++        }
++    }
++
++    /// What the binding of `keys` sends.
++    fn sent(emu: &mut dyn TerminalEmulator, keys: &str) -> String {
++        let bytes = bindings(false)
++            .into_iter()
++            .find(|(bound, _)| bound == keys)
++            .map(|(_, bytes)| bytes)
++            .expect("bound");
++        encode(emu, &key(keys), bytes)
++    }
++
++    #[test]
++    fn an_emulators_key_encoding_wins() {
++        assert_eq!(sent(&mut Own, "shift+enter"), "\x1b[13;2u");
++        // What it leaves is sent as xterm does, in its modes.
++        assert_eq!(sent(&mut Own, "enter"), "\r");
++        assert_eq!(sent(&mut Own, "up"), "\x1bOA");
++    }
++
++    #[test]
++    fn without_one_keys_are_sent_as_xterm_does() {
++        let size = crate::term::TerminalSize::new(4, 2);
++        let mut emu = crate::term::VtEmulator::new(size, 0);
++        assert_eq!(sent(&mut emu, "shift+enter"), "\r");
++        assert_eq!(sent(&mut emu, "alt+enter"), "\x1b\r");
++        assert_eq!(sent(&mut emu, "insert"), "\x1b[2~");
++        assert_eq!(sent(&mut emu, "ctrl+\\"), "\x1c");
++        assert_eq!(sent(&mut emu, "up"), "\x1b[A");
++    }
++
++    #[test]
++    fn a_binding_names_its_key_and_modifiers() {
++        let k = key("ctrl+shift+up");
++        assert_eq!((k.key.as_str(), k.ctrl, k.shift), ("up", true, true));
++        assert!(!k.alt && !k.cmd);
++        let k = key("cmd+left");
++        assert_eq!((k.key.as_str(), k.cmd), ("left", true));
++        assert_eq!(key("f5").key, "f5");
++    }
++
++    /// A keystroke that cannot be bound ends the terminal.
++    #[test]
++    fn every_binding_can_be_bound_once() {
++        use nsh_core::{keymap::Keystroke, platform::Os};
++        for (apple, systems) in [
++            (true, &[Os::MacOs, Os::Ios][..]),
++            (false, &[Os::Linux, Os::Windows, Os::Android, Os::Web][..]),
++        ] {
++            let mut seen = std::collections::HashSet::new();
++            for (keys, _) in bindings(apple) {
++                let stroke = Keystroke::parse_with(&keys, apple).expect("a keystroke");
++                for os in systems {
++                    assert_eq!(stroke.reserved(*os), None, "{keys} on {os:?}");
++                }
++                assert!(seen.insert(keys.clone()), "{keys} twice");
++            }
++        }
++    }
++
+     #[test]
+     fn cursor_keys_follow_the_mode() {
+         let app = TerminalModes {
+diff --git a/crates/nsh-base/src/term/mod.rs b/crates/nsh-base/src/term/mod.rs
+index 83a7b0d5617984cfff62fe74404de6e05d8b4dcf..a6c23a8f223f3e8647c309ec02fa43bb362fa8d6 100644
+--- a/crates/nsh-base/src/term/mod.rs
++++ b/crates/nsh-base/src/term/mod.rs
+@@ -759,6 +759,7 @@ impl Term {
+             }
+             for (keys, bytes) in keys::bindings(apple_keys()) {
+                 let term = term.clone();
++                let key = keys::key(&keys);
+                 on_key_with(
+                     &keys,
+                     KeyOptions {
+@@ -768,10 +769,9 @@ impl Term {
+                         ..Default::default()
+                     },
+                     move |_| {
+-                        let modes = term.emu.borrow().modes();
+-                        let data = bytes.encode(modes);
++                        let data = keys::encode(&mut **term.emu.borrow_mut(), &key, bytes);
+                         term.send(&data);
+-                        if data == "\r" {
++                        if key.key == "enter" || data == "\r" {
+                             term.clear_input();
+                         }
+                     },
