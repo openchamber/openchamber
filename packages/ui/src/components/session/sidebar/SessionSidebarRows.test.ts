@@ -183,7 +183,7 @@ describe('SessionSidebarRows scroll anchor', () => {
       workEntries: [],
       foldersMap: {},
       collapsedProjects, collapsedGroups: new Set(), collapsedFolders: new Set(), collapsedActivities: new Set(),
-      expandedParents: new Set(Object.keys(childrenOf).map((parent) => `project:active:${parent}`)), visibleCountByContainer: new Map([['project-a:main', visible], ['project-b:main', 100]]), pinnedSessionIds: new Set(), sessionOrderIndex: new Map([...sessionIds, ...otherIds].map((id, index) => [id, index])),
+      expandedParents: new Set(Object.keys(childrenOf).map((parent) => `project:active:${parent}`)), visibleCountByContainer: new Map([['project-a:main', visible], ['project-b:main', 100], ...Object.keys(childrenOf).map((parent) => [`children:project:active:${parent}`, 100] as const)]), pinnedSessionIds: new Set(), sessionOrderIndex: new Map([...sessionIds, ...otherIds].map((id, index) => [id, index])),
       groupStatusByKey: new Map(), folderAuthorityByOwner: new Map(['project-a', 'project-b'].map((id) => [id, { scopeKeys: [`/${id}`], complete: true }])), sessionOwnerById: new Map(),
       activeProjectId: 'project-a', singleProjectMode: false, singleProjectId: null, showOnlyMainWorkspace: false, hideDirectoryControls: false,
       detailedZoneRows: detailed,

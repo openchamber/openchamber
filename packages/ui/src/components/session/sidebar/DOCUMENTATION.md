@@ -899,6 +899,24 @@ the same Mark all as read.
   and never spend that limit. Pinned sessions under a project do spend its
   limit, so a project or worktree list never opens with more than its batch.
   Collapsing a zone header resets its Show more state.
+- An expanded session lists its children the way a project lists its works:
+  the same batch (`sessionBatchSize`, else 7) and the same Show more / Show
+  less row under the last shown child, before the rows that follow the
+  parent (`pageChildList` in `listedChildren.ts`, placed by `appendTrees` in
+  `sessionSidebarRowModel.ts`). The count is kept
+  per parent and placement (`children:<expansion key>`) beside the group
+  counts, in memory, and folding the parent keeps it. The children are in
+  the lifecycle order the lists use, newest activity first, a pinned child
+  first; a list that mixes subagents with reviews or `/btw` sessions nested
+  under their origin is sorted again in `orderSidebarSessionStructure`
+  (`list/sessionCollection.ts`), since those come from the roots' order. A
+  child past the limit that is the open session, or holds it further down,
+  stays listed after the batch and before Show more, so the user always sees
+  where they are under the parent (`openNestedSessionId`); the project and
+  zone lists do not do this (maintainer decision). Only a nested open session
+  reaches the row model, so switching between top-level sessions does not
+  rebuild it. The Show more row's mark carries the other hidden children's
+  state. A Lead with forty workers flooded the sidebar when opened.
 - Zone collapse state lives in `useSessionProjectViewState` next to project
   collapse and is saved in local storage (`oc.sessions.activityCollapse`). The
   display menu's Collapse all / Expand all set every project and the zones

@@ -3,6 +3,7 @@ import type { Session } from '@/lib/opencode/model';
 import { useLiveSessionsExcluding } from '@/sync/sync-context';
 import { useWithoutPendingRemovals } from '@/sync/session-optimistic-edits';
 import {
+  compareSessionsByLifecycleOrder,
   EMPTY_SESSION_ORDER_RANKS,
   orderSessionsByLifecycleScopes,
   useSessionOrderingStore,
@@ -276,6 +277,11 @@ const orderSidebarSessionStructure = (
     const siblings = childrenMap.get(parentID) ?? [];
     siblings.push(session);
     childrenMap.set(parentID, siblings);
+  }
+  for (const siblings of childrenMap.values()) {
+    const firstParentID = siblings[0]?.parentID;
+    if (siblings.every((session) => session.parentID === firstParentID)) continue;
+    siblings.sort((left, right) => compareSessionsByLifecycleOrder(left, right, pinnedSessionIds, sessionOrderRanks));
   }
   return {
     chatSessions: orderedSessions.filter((session) => structure.chatSessionIds.has(session.id)),

@@ -135,6 +135,21 @@ describe('projectSidebarActiveSessions', () => {
       .childrenMap.get('parent')?.map((entry) => entry.id)).toEqual(['worker']);
   });
 
+  test('orders a parent\'s children by last activity, newest first, across nesting links', () => {
+    const at = (base: Session, updated: number): Session => ({ ...base, time: { created: 1, updated } });
+    // Ids are unique to this test: the ordering keeps each session's first seen time.
+    const parent = at(session('order-parent', '/workspace/known'), 1);
+    const oldSubagent = at({ ...session('order-old-subagent', '/workspace/known'), parentID: 'order-parent' }, 2);
+    const review = at({ ...session('order-review', '/workspace/known'), metadata: { openchamber: { kind: 'review', originalSessionID: 'order-parent' } } }, 3);
+    const newSubagent = at({ ...session('order-new-subagent', '/workspace/known'), parentID: 'order-parent' }, 4);
+    const projection = buildSidebarSessionProjection({
+      globalActiveSessions: [parent, oldSubagent, review, newSubagent],
+      liveSessions: [], knownDirectories: new Set(['/workspace/known']), isVSCode: false,
+      pinnedSessionIds: new Set(), sessionOrderRanks: new Map(),
+    });
+    expect(projection.childrenMap.get('order-parent')?.map((entry) => entry.id)).toEqual(['order-new-subagent', 'order-review', 'order-old-subagent']);
+  });
+
   test('hides archived sessions in unregistered directories too', () => {
     const archived = session('archived', '/workspace/unknown');
     archived.time.archived = 1;
