@@ -1286,4 +1286,40 @@ describe('project-config loop reconciliation', () => {
       await cleanup();
     }
   });
+
+  it('persists runningOwner only while running and ignores client-supplied runningOwner on upsert', async () => {
+    const { runtime, cleanup } = await createRuntime();
+    try {
+      const created = await runtime.upsertScheduledTask('project-owner', {
+        name: 'owner-check',
+        enabled: true,
+        schedule: { kind: 'daily', time: '09:00', timezone: 'UTC' },
+        execution: { prompt: 'Run', providerID: 'openai', modelID: 'gpt-4.1' },
+        state: { lastStatus: 'running', runningOwner: { pid: 99999, instance: 'spoofed' } },
+      });
+      expect(created.task.state.runningOwner).toBeUndefined();
+
+      const running = await runtime.updateScheduledTaskState('project-owner', created.task.id, {
+        lastStatus: 'running',
+        runningOwner: { pid: 4242, instance: 'linux:boot:123' },
+      });
+      expect(running.task.state.runningOwner).toEqual({ pid: 4242, instance: 'linux:boot:123' });
+
+      // Client upsert cannot overwrite or strip server-owned runningOwner while running.
+      const edited = await runtime.upsertScheduledTask('project-owner', {
+        ...running.task,
+        name: 'owner-check-edited',
+        state: { ...running.task.state, runningOwner: { pid: 1, instance: 'forged' } },
+      });
+      expect(edited.task.state.runningOwner).toEqual({ pid: 4242, instance: 'linux:boot:123' });
+
+      // Transitioning away from running automatically clears runningOwner.
+      const finished = await runtime.updateScheduledTaskState('project-owner', created.task.id, {
+        lastStatus: 'sent',
+      });
+      expect(finished.task.state.runningOwner).toBeUndefined();
+    } finally {
+      await cleanup();
+    }
+  });
 });

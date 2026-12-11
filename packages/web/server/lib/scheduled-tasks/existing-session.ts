@@ -9,6 +9,7 @@ import type { ScheduledTask, ScheduledTaskConfig, ScheduledTaskInput, ScheduledT
 import type { createMessageQueueRuntime } from '../message-queue/runtime.js';
 import type { createChatsScope } from './chats-scope.js';
 import type { resolvePrimaryWorktreeRoot } from '../git/service.js';
+import type { createOpenCodeLifecycleRuntime } from '../opencode/lifecycle.js';
 import { retryNote } from './once-delivery.js';
 import { isCommandPrompt, runTaskCheck, withCheckContext, type RunCheckCommand } from './run-check.js';
 
@@ -21,6 +22,7 @@ export interface ExistingSessionDependencies {
   resolvePrimaryWorktreeRoot?: typeof resolvePrimaryWorktreeRoot | null;
   isSessionArchived?: (sessionID: string) => boolean | Promise<boolean>;
   isTrustedDirectory?: ((directory: string) => Promise<boolean>) | undefined;
+  waitForOpenCodeReady?: ReturnType<typeof createOpenCodeLifecycleRuntime>['waitForOpenCodeReady'] | null;
   emitTaskRunEvent?: (event: ExistingSessionTaskRunEvent) => void;
   runCheckCommand?: RunCheckCommand | null;
   assertCheckAllowed?: (projectId: string, task: ScheduledTask) => Promise<void>;
@@ -54,7 +56,7 @@ const hasReadableError = (value: unknown): value is {
 const isFiniteNumber = (value: unknown): value is number => Number.isFinite(value);
 const isTargetCandidate = (value: unknown): value is { sessionId?: unknown; directory?: unknown } => value !== null && value !== undefined;
 
-export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueRuntime, createClient, listProjects, chatsScope, resolvePrimaryWorktreeRoot, isSessionArchived, emitTaskRunEvent, runCheckCommand = null, assertCheckAllowed, isTrustedDirectory }: ExistingSessionDependencies) => {
+export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueRuntime, createClient, listProjects, chatsScope, resolvePrimaryWorktreeRoot, isSessionArchived, waitForOpenCodeReady = null, emitTaskRunEvent, runCheckCommand = null, assertCheckAllowed, isTrustedDirectory }: ExistingSessionDependencies) => {
   const admissions = new Set<string>();
 
   const ownsDirectory = async (project: SessionProject | undefined, directory: string) => {
@@ -152,6 +154,9 @@ export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueR
           (candidate) => candidate.enabled && (task.schedule.kind !== 'once' || sameSchedule(candidate, task)) && (!isFiniteNumber(candidate.state?.lastScheduledFor) || Math.abs(candidate.state.lastScheduledFor - (scheduledFor === undefined ? Number.NaN : scheduledFor)) > 5_000),
           { lastScheduledFor: scheduledFor, waitingForFolder: undefined, nextRunAt: undefined, ...claimed });
         if (!claim.updated) return { ok: false, skipped: true };
+      }
+      if (waitForOpenCodeReady) {
+        await waitForOpenCodeReady(10_000, 250);
       }
       const { directory } = await validateTarget(projectId, task.targetSessionId);
       let checkContext: string | null = null;

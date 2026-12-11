@@ -362,6 +362,12 @@ kickoff for each one whose goal is active and has no timer or tick. The tick
 re-reads the goal from the store and checks the session is idle, so a busy
 session or a settled goal costs one read.
 
+If `GET /api/session` fails or returns a non-array payload, recovery retries
+with bounded exponential backoff (1s up to 60s cap, at most 6 retries) on an
+unref'd timer instead of treating the error as an empty list. An authoritative
+empty list does not retry. A new `recoverActiveGoals` call, `cancelRecovery`, or
+`stop` aborts any in-flight recovery fetch and clears any pending retry timer.
+
 ## UI consumers (packages/ui)
 
 - `lib/sessionGoalMetadata.ts` — payload parsing/types.
