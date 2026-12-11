@@ -64,6 +64,11 @@ export const importsOf = (text: string): ImportEdge[] => {
 const hostProofImports = new Map<string, readonly string[]>([
   ["src/state/safe-storage.ts", ["@ui/stores/utils/safeStorage"]],
   ["tests/host/adapters.test.tsx", ["@/lib/buildEnv"]],
+  ["tests/host/indexeddb-app.tsx", [
+    "@/lib/guests/device-storage",
+    "@/stores/configCatalogCache",
+    "@/sync/transcript-cache",
+  ]],
   ["tests/gates/browser-useAnnotationVoice.test.tsx", ["@/components/browser/useAnnotationVoice.test"]],
   ["tests/gates/chat-btw-useBtwPanelState.test.tsx", ["@/components/chat/btw/useBtwPanelState.test"]],
   ["tests/gates/chat-lib-runningSubagentRuns.test.tsx", ["@/components/chat/lib/runningSubagentRuns.test"]],
