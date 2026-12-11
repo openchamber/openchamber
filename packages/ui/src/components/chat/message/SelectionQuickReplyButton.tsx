@@ -7,24 +7,25 @@ import type { ChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
 import { useI18n } from '@/lib/i18n';
 import { getRuntimeKey } from '@/lib/runtime-switch';
+import type { SelectionQuickReply } from '@/lib/selectionQuickReplies';
 import { useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
-import { DEFAULT_SELECTION_APPROVAL_TEXT, useUIStore } from '@/stores/useUIStore';
 
-interface SelectionApprovalButtonProps {
+interface SelectionQuickReplyButtonProps {
+  reply: SelectionQuickReply;
   mobile: boolean;
   getSelection: () => { markdownText: string; messageId: string | null; anchor: ChatQuoteAnchor | null } | null;
   onSuccess: () => void;
 }
 
-export function SelectionApprovalButton({ mobile, getSelection, onSuccess }: SelectionApprovalButtonProps) {
+export function SelectionQuickReplyButton({ reply, mobile, getSelection, onSuccess }: SelectionQuickReplyButtonProps) {
   const { t } = useI18n();
   const controller = useMobileCommentComposerController();
   const { focusInput } = useChatColumnActions();
-  const label = t('chat.textSelection.title.approveSelection');
+  const prompt = reply.prompt.trim();
 
-  const approve = () => {
+  const replyToSelection = () => {
     const selection = getSelection();
-    if (!selection?.markdownText) return;
+    if (!selection?.markdownText || !prompt) return;
     const target = controller?.getScope();
     if (!target || target.runtimeKey !== getRuntimeKey()) {
       toast.error(t('chat.textSelection.comment.attachFailed'));
@@ -39,7 +40,7 @@ export function SelectionApprovalButton({ mobile, getSelection, onSuccess }: Sel
         endLine: 1,
         code: selection.markdownText,
         language: '',
-        text: useUIStore.getState().selectionApprovalText.trim() || DEFAULT_SELECTION_APPROVAL_TEXT,
+        text: prompt,
         anchor: selection.anchor ?? undefined,
       },
     );
@@ -51,24 +52,26 @@ export function SelectionApprovalButton({ mobile, getSelection, onSuccess }: Sel
     if (!mobile) queueMicrotask(() => focusInput());
   };
 
+  if (!prompt) return null;
+
   if (mobile) {
     return (
       <button
         type="button"
-        onClick={approve}
-        aria-label={label}
-        className="flex min-w-0 items-center gap-2 rounded-xl bg-foreground/[0.04] px-3 py-2.5 text-start text-sm font-medium leading-tight text-foreground transition-opacity duration-150 active:opacity-80"
+        onClick={replyToSelection}
+        aria-label={prompt}
+        title={prompt}
+        className="flex h-10 w-10 items-center justify-center rounded-full bg-foreground/[0.04] text-foreground transition-opacity duration-150 active:opacity-80"
       >
-        <Icon name="thumb-up" className="h-5 w-5 flex-shrink-0" />
-        <span className="min-w-0 whitespace-normal">{label}</span>
+        <Icon name={reply.icon} className="h-5 w-5" />
       </button>
     );
   }
 
   return (
-    <HoverTooltip label={label}>
-      <Button type="button" variant="ghost" size="icon" onClick={approve} aria-label={label} className="rounded-full">
-        <Icon name="thumb-up" className="size-4" />
+    <HoverTooltip label={prompt}>
+      <Button type="button" variant="ghost" size="icon" onClick={replyToSelection} aria-label={prompt} className="rounded-full">
+        <Icon name={reply.icon} className="size-4" />
       </Button>
     </HoverTooltip>
   );

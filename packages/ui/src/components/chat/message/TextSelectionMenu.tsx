@@ -31,7 +31,7 @@ import {
     useMobileCommentDraft,
 } from '../composer/comment/MobileCommentComposerContext';
 import { appendWithLineBreaks } from '../composer/text';
-import { SelectionApprovalButton } from './SelectionApprovalButton';
+import { SelectionQuickReplyGroup } from './SelectionQuickReplyGroup';
 import { SelectionCommentInput } from './SelectionCommentInput';
 import { useSelectionCommentDictation } from '@/hooks/useSelectionCommentDictation';
 import { useSelectionCommentState } from './useSelectionCommentState';
@@ -621,12 +621,12 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     });
   }, [addContextDraft, attachCitedImages, commentText, focusColumnInput, hideMenu, mobileCommentController, selectedAnchor, selectedMessageId, selectedTextMarkdown, t]);
 
-  const getApprovalSelection = React.useCallback(() => {
+  const getReplySelection = React.useCallback(() => {
     if (!pendingSelectionRef.current || !selectedTextMarkdown) return null;
     return { markdownText: selectedTextMarkdown, messageId: selectedMessageId, anchor: captureCommentAnchor() };
   }, [captureCommentAnchor, selectedMessageId, selectedTextMarkdown]);
 
-  const finishApproval = React.useCallback(() => {
+  const finishReply = React.useCallback(() => {
     hideMenu();
     window.getSelection()?.removeAllRanges();
   }, [hideMenu]);
@@ -709,9 +709,9 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     hideMenu();
   };
 
-  const approvalButton = currentSessionId && selectedMessageId
-    ? <SelectionApprovalButton mobile={isMobile} getSelection={getApprovalSelection} onSuccess={finishApproval} />
-    : null;
+  const quickReplyGroup = currentSessionId && selectedMessageId ? (
+    <SelectionQuickReplyGroup mobile={isMobile} getSelection={getReplySelection} onSuccess={finishReply} />
+  ) : null;
 
   const commentInput = (
     <SelectionCommentInput
@@ -737,6 +737,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
           'oc-glass-popover oc-glass-floating rounded-2xl',
           'p-2',
           'safe-area-bottom',
+          'max-h-[calc(100dvh-1rem)] overflow-y-auto',
           'transition-[opacity,transform] duration-200 ease-out will-change-[opacity,transform]',
           isOpening ? 'opacity-0 translate-y-[4px]' : 'opacity-100 translate-y-0'
         )}
@@ -838,9 +839,9 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
                 <span className="min-w-0 whitespace-normal">{entry.action.label}</span>
               </button>
             ))}
-
-            {approvalButton}
           </div>
+
+          {quickReplyGroup}
         </div>
       </div>,
       document.body
@@ -958,12 +959,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
             </HoverTooltip>
           ))}
 
-          {approvalButton ? (
-            <>
-              <div className="mx-0.5 h-5 w-px shrink-0 bg-[var(--interactive-border)]" />
-              {approvalButton}
-            </>
-          ) : null}
+          {quickReplyGroup}
 
           {canReadAloud ? (
             <>

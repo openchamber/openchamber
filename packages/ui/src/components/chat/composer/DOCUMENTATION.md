@@ -2531,10 +2531,11 @@ found only when their text appears once in the message.
 
 A quote taken inside a page the agent showed (`openchamber_render`) has `page: { partId }` in its anchor: its text stream is the page's body, measured and re-found inside the page's frame. The layer does not paint those marks; it publishes them, asks for reveals and hears clicks through `message/pageQuoteBridge.ts` (see `message/parts/DOCUMENTATION.md`).
 
-The selection menu's thumbs-up attaches a normal `chat-quote` draft to the
-column's published comment scope, including an expanded BTW composer. Its
-comment uses the trimmed `selectionApprovalText` setting, falling back to
-`Sounds good`. Existing drafts, attachments and linked references stay in place;
+The selection menu's quick replies attach a normal `chat-quote` draft to the
+column's published comment scope, including an expanded BTW composer. Each
+button comes from the `selectionQuickReplies` setting and uses its own trimmed
+prompt as the draft comment; entries with a blank prompt render nothing. Existing
+drafts, attachments and linked references stay in place;
 the user sends them together through the normal Send action. The shortcut
 focuses the composer on desktop and does not request keyboard focus on mobile.
 

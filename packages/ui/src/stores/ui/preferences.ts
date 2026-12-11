@@ -21,8 +21,6 @@ export function normalizeFileEditorKeymap(value: unknown): FileEditorKeymap {
   return value === 'vim' ? 'vim' : 'default';
 }
 
-export const DEFAULT_SELECTION_APPROVAL_TEXT = 'Sounds good';
-
 export const DEFAULT_EDITOR_FONT_SIZE = 12;
 
 export const DEFAULT_CONTEXT_EDITOR_TREE_WIDTH = 208;
