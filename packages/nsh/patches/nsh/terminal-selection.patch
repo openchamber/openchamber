@@ -1,0 +1,1232 @@
+diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
+index 9b139417dff58afe84dd9c293424e32e0bb609ab..0a4474a1331308f7c23dfd0586886d6d09a93bb8 100644
+--- a/crates/nsh-base/src/lib.rs
++++ b/crates/nsh-base/src/lib.rs
+@@ -121,12 +121,12 @@ pub use crate::emoji_picker::{
+ };
+ #[cfg(feature = "term")]
+ pub use crate::term::{
+-    Terminal, TerminalApi, TerminalCell, TerminalColor, TerminalColors, TerminalCursor,
+-    TerminalCursorShape, TerminalElement, TerminalEmulator, TerminalEmulatorEvent,
++    Terminal, TerminalApi, TerminalCell, TerminalCellPosition, TerminalColor, TerminalColors,
++    TerminalCursor, TerminalCursorShape, TerminalElement, TerminalEmulator, TerminalEmulatorEvent,
+     TerminalEmulatorFactory, TerminalEvent, TerminalGrid, TerminalKey, TerminalLine, TerminalModes,
+     TerminalMouse, TerminalMouseAction, TerminalMouseButton, TerminalMouseFormat,
+     TerminalMouseTracking, TerminalPalette, TerminalPoint, TerminalProps, TerminalRange,
+-    TerminalRun, TerminalSelect, TerminalSize, TerminalStyle, VtEmulator,
++    TerminalRun, TerminalSelect, TerminalSelection, TerminalSize, TerminalStyle, VtEmulator,
+     set_default_terminal_emulator, terminal,
+ };
+ pub use crate::{
+diff --git a/crates/nsh-base/src/term/mod.rs b/crates/nsh-base/src/term/mod.rs
+index 0ccadb85fe9db109978b0bf37e8920b8788c6b0b..8e763ab49523776e793cabe4235a115af3e5ca7b 100644
+--- a/crates/nsh-base/src/term/mod.rs
++++ b/crates/nsh-base/src/term/mod.rs
+@@ -19,6 +19,7 @@
+ 
+ mod emulator;
+ mod keys;
++mod pointer;
+ mod vt;
+ 
+ use std::{
+@@ -34,6 +35,7 @@ use nsh_core::{
+     time::{Instant, now},
+ };
+ 
++use self::pointer::{Drag, ScrolledTo, columns_in};
+ pub use self::{
+     emulator::{
+         TerminalCell, TerminalColor, TerminalColors, TerminalCursor, TerminalCursorShape,
+@@ -90,6 +92,17 @@ pub struct TerminalProps {
+     /// the cursor is steady and the same either way.
+     #[prop(default)]
+     pub live_cursor: Prop<bool>,
++    /// Select by cell, as terminals do, in place of the platform's text
++    /// selection (default false; read as the terminal is made): a drag
++    /// selects cells, by words after a double click and by lines after a
++    /// triple one, and scrolls past the edges; a wrapped line is copied in
++    /// one piece. What is selected is the ref's `selection` and
++    /// `onSelectionChange`'s. The copy keys copy it: Cmd+C on Apple
++    /// platforms; elsewhere Ctrl+Shift+C, and Ctrl+C while something is
++    /// selected, which it then no longer is. A finger selects nothing by
++    /// itself: the app calls `selectWordAt` and `extendSelectionTo`.
++    #[prop(default)]
++    pub cell_selection: Prop<bool>,
+ }
+ 
+ /// The colors of a [`Terminal`] (its `palette`).
+@@ -184,6 +197,39 @@ pub enum TerminalEvent {
+     TitleChange(SharedString),
+     /// The program rang the bell.
+     Bell,
++    /// The user selected cells, or they are selected no longer
++    /// (`cellSelection`): `null` for none.
++    #[args(selection)]
++    SelectionChange(Option<TerminalSelection>),
++}
++
++/// A cell of a [`Terminal`].
++#[derive(Debug, Clone, Copy, Default, PartialEq, JsObject)]
++pub struct TerminalCellPosition {
++    /// Its line, counted from the oldest scrollback line, 0.
++    pub line: u32,
++    /// Its column, from 0.
++    pub column: u32,
++}
++
++impl From<TerminalPoint> for TerminalCellPosition {
++    fn from(point: TerminalPoint) -> Self {
++        Self {
++            line: point.line as u32,
++            column: point.col as u32,
++        }
++    }
++}
++
++/// What is selected in a [`Terminal`] with `cellSelection`.
++#[derive(Debug, Clone, Default, PartialEq, JsObject)]
++pub struct TerminalSelection {
++    /// Its text, as a copy gives it.
++    pub text: SharedString,
++    /// The first cell.
++    pub start: TerminalCellPosition,
++    /// The last.
++    pub end: TerminalCellPosition,
+ }
+ 
+ /// A size in cells (`resetAndWrite`).
+@@ -246,6 +292,39 @@ impl TerminalApi {
+             .replay(data.as_bytes(), size.map(TerminalGrid::size));
+     }
+ 
++    /// What is selected by cell (`cellSelection`), `null` when nothing is.
++    pub fn selection(&self) -> Option<TerminalSelection> {
++        self.term.selection_now()
++    }
++
++    /// Selects nothing.
++    pub fn clear_selection(&self) {
++        self.term.released();
++        self.term.select(TerminalSelect::Clear);
++    }
++
++    /// Selects everything, scrollback and screen.
++    pub fn select_all(&self) {
++        self.term.select(TerminalSelect::All);
++    }
++
++    /// Selects the word at a point of the terminal's box: whether there is
++    /// one. `extendSelectionTo` then goes on from it.
++    pub fn select_word_at(&self, x: f32, y: f32) -> bool {
++        self.term.select_word_at(x, y)
++    }
++
++    /// Selects from the word `selectWordAt` selected to the one at a point
++    /// of the terminal's box.
++    pub fn extend_selection_to(&self, x: f32, y: f32) {
++        self.term.extend(x, y);
++    }
++
++    /// Scrolls `lines` lines (with `cellSelection`): back when negative.
++    pub fn scroll_lines(&self, lines: i32) {
++        self.term.scroll_lines(lines);
++    }
++
+     /// The text of every line, scrollback and screen, one per line.
+     pub fn text(&self) -> String {
+         let emu = self.term.emu.borrow();
+@@ -293,6 +372,24 @@ struct Term {
+     paint: Memo<Option<Paint>>,
+     /// The cursor is in the dark half of its blink.
+     blinked: Signal<bool>,
++    /// Selected by cell rather than by the platform.
++    cells: bool,
++    /// The terminal's own.
++    owner: Owner,
++    /// The rows' list.
++    rows: ElementRef,
++    /// Where it is scrolled to, as last found out; that it is being found
++    /// out, and must be again.
++    scrolled: Rc<Cell<Option<ScrolledTo>>>,
++    finding: Rc<Cell<bool>>,
++    find_again: Rc<Cell<bool>>,
++    /// How wide and high a cell is, in points.
++    cell: Rc<Cell<(f32, f32)>>,
++    /// The cells selected.
++    selection: Signal<Option<TerminalRange>>,
++    /// The press that may drag, and the scrolling of one past the edge.
++    drag: Rc<Cell<Option<Drag>>>,
++    drag_scroll: Rc<Cell<Option<Spawned<()>>>>,
+ }
+ 
+ /// What the hidden input's text held and what of it the program has, so
+@@ -742,6 +839,16 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+         sink_text: Rc::default(),
+         paint: computed(move || props.palette.get().map(|p| Paint::of(&p))),
+         blinked: signal(false),
++        cells: props.cell_selection.get_untracked(),
++        owner: Owner::current(),
++        rows: element_ref(),
++        scrolled: Rc::default(),
++        finding: Rc::default(),
++        find_again: Rc::default(),
++        cell: Rc::default(),
++        selection: signal(None),
++        drag: Rc::default(),
++        drag_scroll: Rc::default(),
+     };
+     cx.methods(TerminalApi { term: term.clone() });
+     term.bind_keys();
+@@ -755,6 +862,7 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+         let term = term.clone();
+         effect(move || {
+             let (cw, lh) = (cell_width.get(), lh.get());
++            term.cell.set((cw.0, lh.0));
+             term.emu.borrow_mut().set_cell_size(cw.0, lh.0);
+             fit_cells(&term, term.rows_frame.get_untracked(), cw, lh);
+         });
+@@ -769,6 +877,16 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+         });
+     }
+     term.blink(props.live_cursor);
++    if term.cells {
++        term.bind_copy();
++        let term = term.clone();
++        effect(move || {
++            // The lines there are, and where the rows end up for them.
++            term.rev.get();
++            term.selected(false);
++            term.find_scroll();
++        });
++    }
+ 
+     let count = {
+         let term = term.clone();
+@@ -782,22 +900,48 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+         row(row_term.clone(), props, font, cell_width, lh, at)
+     })
+     .alignment(ListAlignment::Bottom)
+-    .estimated_item_size(lh.get_untracked());
++    .estimated_item_size(lh.get_untracked())
++    .element_ref(&term.rows);
++    let rows = if term.cells {
++        let term = term.clone();
++        rows.on_scroll(move |_: &ScrollEvent| term.find_scroll())
++    } else {
++        rows
++    };
+ 
+     let (layout_term, press_term) = (term.clone(), term.clone());
+     let paint = term.paint;
++    let cells = term.cells;
++    let mouse = (cells && is_desktop()).then(|| term.clone());
+     view()
+         .overflow_hidden()
+         .font_family(family)
+         .text_size(move || Length::from(props.font_size.get()))
+         .text_color(move || foreground(paint.get()))
+         .on_press(move |_: &PressEvent| press_term.sink.focus())
++        .when_some(mouse, |v, term| {
++            let (down, drag, up, end) = (term.clone(), term.clone(), term.clone(), term);
++            v.cursor(Cursor::Text)
++                .on_press_down(move |e: &PressEvent| {
++                    down.sink.focus();
++                    down.press(e);
++                })
++                // The drag is the terminal's, wherever it goes.
++                .claim_touches(TouchClaim::on_start())
++                .keep_touches(true)
++                .on_responder_move(move |e: &ResponderEvent| drag.dragged(e.page))
++                .on_responder_release(move |_: &ResponderEvent| {
++                    up.released();
++                    up.sink.focus();
++                })
++                .on_responder_terminate(move |_: &ResponderEvent| end.released())
++        })
+         // A press focuses the sink: Tab goes to the sink, not to the box.
+         .focusable(false)
+         // The cells fill the box inside the app's padding.
+         .child(
+             // One selectable area: a drag selects across the lines.
+-            rows.selectable(true)
++            rows.selectable(!cells)
+                 .flex_1()
+                 .min_h(px(0.0))
+                 .on_layout(move |b: &Bounds<Points>| {
+@@ -846,6 +990,7 @@ fn row(
+             (at.index() == first_screen + at_cursor.row as usize).then_some(at_cursor.col)
+         })
+     };
++    let selectable = term.clone();
+     let (composition, paint, blinked, focused) =
+         (term.composition, term.paint, term.blinked, term.focused);
+     // The composition on this line.
+@@ -874,6 +1019,12 @@ fn row(
+     };
+     // The cursor's outline alone, while the keyboard is elsewhere.
+     let hollow = move || props.live_cursor.get() && !focused.get();
++    let (cells, size, selection) = (selectable.cells, selectable.size, selectable.selection);
++    // The columns selected on this line.
++    let selected = computed(move || {
++        let range = selection.get()?;
++        columns_in(range, at.index(), size.get()?.cols)
++    });
+     // What is under a block that hides it: drawn again over the block.
+     let under = computed(move || {
+         let cursor = cursor.get()?;
+@@ -918,6 +1069,24 @@ fn row(
+                 .pointer_events(PointerEvents::None)
+                 .children(boxes)
+         }))
++        .child(when(
++            move || selected.with(Option::is_some),
++            move || {
++                let from = move || selected.get().map_or(0, |(from, _)| from);
++                let cols = move || selected.get().map_or(0, |(from, to)| to + 1 - from);
++                view()
++                    .absolute()
++                    .top_0()
++                    .bottom_0()
++                    .left(move || Length::from(cell_width.get() * from() as f32))
++                    .w(move || Length::from(cell_width.get() * cols() as f32))
++                    .pointer_events(PointerEvents::None)
++                    .bg(move || match props.palette.get() {
++                        Some(palette) => AdaptiveColor::from(palette.selection),
++                        None => theme().selection(),
++                    })
++            },
++        ))
+         // The text, placed by cell as the backgrounds and the cursor are:
+         // a font's own advances drift off the grid (a wide character's is
+         // rarely two cells, and the text engine spaces CJK from Latin), so
+@@ -932,7 +1101,7 @@ fn row(
+             if parts.is_empty() {
+                 // An empty line keeps its empty text: a blank line stays in
+                 // a copy.
+-                return text("").select_text().into_element();
++                return text("").when(!cells, |t| t.select_text()).into_element();
+             }
+             view()
+                 .absolute()
+@@ -947,7 +1116,7 @@ fn row(
+                         .enumerate()
+                         .map(|(i, part)| {
+                             text("")
+-                                .select_text()
++                                .when(!cells, |t| t.select_text())
+                                 .whitespace_nowrap()
+                                 .when(i > 0, |t| t.continues_text(true))
+                                 .absolute()
+diff --git a/crates/nsh-base/src/term/pointer.rs b/crates/nsh-base/src/term/pointer.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a0ed5bd8f29fbcbd79dde29038aff8a0cdb6af84
+--- /dev/null
++++ b/crates/nsh-base/src/term/pointer.rs
+@@ -0,0 +1,519 @@
++//! The mouse over a [`Terminal`](super::Terminal) that selects by cell: from
++//! where it is to the cell it is over, and what a press and a drag select.
++
++use std::time::Duration;
++
++use nsh_core::prelude::*;
++
++use super::{Term, TerminalEvent, emulator::*};
++
++/// How often a drag past the rows' edge scrolls.
++const SCROLL_PERIOD: Duration = Duration::from_millis(50);
++/// The most lines it scrolls at a time.
++const SCROLL_LINES: i32 = 10;
++
++/// Where the rows are scrolled to: the line at the viewport's start, and
++/// how far past the line's start that is (negative before the first line:
++/// lines that do not fill the viewport are at its end).
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub(super) struct ScrolledTo {
++    pub(super) line: usize,
++    pub(super) past: f32,
++}
++
++/// The line at `y` from the start of a viewport of `lines` lines `height`
++/// high; the nearest there is.
++fn line_at(at: ScrolledTo, y: f32, height: f32, lines: usize) -> usize {
++    let below = ((at.past + y) / height).floor() as i64;
++    let line = (at.line as i64).saturating_add(below).max(0) as usize;
++    line.min(lines.saturating_sub(1))
++}
++
++/// The column at `x` from the rows' start, of `cols` columns `width` wide.
++fn col_at(x: f32, width: f32, cols: u16) -> u16 {
++    // A negative number is 0, and one too large the most.
++    ((x / width) as u16).min(cols.saturating_sub(1))
++}
++
++/// Where scrolling `by` lines from `at` goes, of `lines` lines `height`
++/// high in a viewport `viewport` high; `None` the end, or anywhere when all
++/// of them are in view.
++fn scrolled(
++    at: ScrolledTo,
++    by: i32,
++    height: f32,
++    lines: usize,
++    viewport: f32,
++) -> Option<ScrolledTo> {
++    let end = lines as f64 * height as f64 - viewport as f64;
++    let top = (at.line as f64 + by as f64) * height as f64 + at.past as f64;
++    if top >= end || end <= 0.0 {
++        return None;
++    }
++    let line = (top.max(0.0) / height as f64).floor();
++    Some(ScrolledTo {
++        line: line as usize,
++        past: (top.max(0.0) - line * height as f64) as f32,
++    })
++}
++
++/// How many lines a drag at `y` scrolls at a time, of a viewport `viewport`
++/// high with lines `height` high: none inside it, more the farther out.
++fn drag_scroll(y: f32, viewport: f32, height: f32) -> i32 {
++    let out = if y < 0.0 {
++        y
++    } else if y > viewport {
++        y - viewport
++    } else {
++        return 0;
++    };
++    let lines = (out.abs() / height) as i32 + 1;
++    lines.min(SCROLL_LINES) * out.signum() as i32
++}
++
++/// The columns of line `line` in `range`, to the line's end when it goes on
++/// on the next.
++pub(super) fn columns_in(range: TerminalRange, line: usize, cols: u16) -> Option<(u16, u16)> {
++    if !(range.start.line..=range.end.line).contains(&line) {
++        return None;
++    }
++    let from = if line == range.start.line {
++        range.start.col
++    } else {
++        0
++    };
++    let to = if line == range.end.line {
++        range.end.col
++    } else {
++        cols.saturating_sub(1)
++    };
++    (from <= to).then_some((from, to))
++}
++
++/// What a drag selects by.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++enum By {
++    Cell,
++    Word,
++    Line,
++}
++
++/// A press that may drag.
++#[derive(Debug, Clone, Copy)]
++pub(super) struct Drag {
++    by: By,
++    /// What the press selected (a cell: where it was), which stays
++    /// selected.
++    base: TerminalRange,
++    /// How many lines had gone then ([`TerminalEmulator::dropped_lines`]).
++    dropped: u64,
++    /// From the root view to the terminal.
++    shift: (f32, f32),
++    /// Where the pointer was last, in the terminal.
++    last: (f32, f32),
++}
++
++impl Drag {
++    /// What the press selected, its lines counted now, when `dropped` have
++    /// gone.
++    fn base(&self, dropped: u64) -> TerminalRange {
++        let gone = dropped.saturating_sub(self.dropped) as usize;
++        let now = |p: TerminalPoint| match p.line.checked_sub(gone) {
++            Some(line) => TerminalPoint::new(line, p.col),
++            None => TerminalPoint::new(0, 0),
++        };
++        TerminalRange {
++            start: now(self.base.start),
++            end: now(self.base.end),
++        }
++    }
++}
++
++/// `a` and `b` and what is between them.
++fn both(a: TerminalRange, b: TerminalRange) -> TerminalRange {
++    TerminalRange {
++        start: a.start.min(b.start),
++        end: a.end.max(b.end),
++    }
++}
++
++impl Term {
++    /// Finds out where the rows are scrolled to, as of the next commit.
++    pub(super) fn find_scroll(&self) {
++        if self.finding.replace(true) {
++            self.find_again.set(true);
++            return;
++        }
++        let term = self.clone();
++        let found = async move {
++            loop {
++                term.find_again.set(false);
++                if let Some(at) = term.rows.measure_scroll_position().await {
++                    term.scrolled.set(Some(ScrolledTo {
++                        line: at.index as usize,
++                        past: at.offset.0,
++                    }));
++                }
++                if !term.find_again.get() {
++                    break;
++                }
++            }
++            term.finding.set(false);
++        };
++        // The terminal's, not that of what asked: an effect's next run
++        // would end it.
++        self.owner.run(|| drop(spawn(found)));
++    }
++
++    /// The cell at `x`, `y` in the terminal, the nearest to it outside the
++    /// rows. `None` before they are laid out.
++    pub(super) fn cell_at(&self, x: f32, y: f32) -> Option<TerminalPoint> {
++        let at = self.scrolled.get()?;
++        let cols = self.size.get()?.cols;
++        let (width, height) = self.cell.get();
++        if width <= 0.0 || height <= 0.0 {
++            return None;
++        }
++        let origin = self.rows_frame.get_untracked().origin;
++        let lines = self.emu.borrow().line_count();
++        Some(TerminalPoint::new(
++            line_at(at, y - origin.y.0, height, lines),
++            col_at(x - origin.x.0, width, cols),
++        ))
++    }
++
++    /// Scrolls `by` lines, toward the last one when positive.
++    pub(super) fn scroll_lines(&self, by: i32) {
++        let (Some(at), (_, height)) = (self.scrolled.get(), self.cell.get()) else {
++            return;
++        };
++        if by == 0 || height <= 0.0 {
++            return;
++        }
++        let viewport = self.rows_frame.get_untracked().size.height.0;
++        let lines = self.emu.borrow().line_count();
++        match scrolled(at, by, height, lines, viewport) {
++            Some(to) => {
++                // For the next call, until it is found out.
++                self.scrolled.set(Some(to));
++                self.rows
++                    .scroll_to_index(to.line as u32, Percentage(0.0), px(-to.past), false);
++            }
++            None => self.rows.scroll_to_end(false),
++        }
++        self.find_scroll();
++    }
++
++    /// What is selected now: drawn, and reported when the user changed it
++    /// (`report`) or it is gone.
++    pub(super) fn selected(&self, report: bool) {
++        let range = self.emu.borrow().selection();
++        if self.selection.get_untracked() == range {
++            return;
++        }
++        self.selection.set(range);
++        if report || range.is_none() {
++            let selection = self.selection_now();
++            self.cx.emit(TerminalEvent::SelectionChange(selection));
++        }
++    }
++
++    /// The selection as the app gets it.
++    pub(super) fn selection_now(&self) -> Option<super::TerminalSelection> {
++        let emu = self.emu.borrow();
++        let range = emu.selection()?;
++        Some(super::TerminalSelection {
++            text: emu.selection_text().into(),
++            start: range.start.into(),
++            end: range.end.into(),
++        })
++    }
++
++    pub(super) fn select(&self, what: TerminalSelect) -> Option<TerminalRange> {
++        let range = self.emu.borrow_mut().select(what);
++        self.selected(true);
++        range
++    }
++
++    /// A press on the terminal.
++    pub(super) fn press(&self, e: &PressEvent) {
++        let (x, y) = (e.position.x.0, e.position.y.0);
++        self.drag.set(None);
++        let Some(at) = self.cell_at(x, y) else {
++            return;
++        };
++        let (by, base) = match e.clicks {
++            // Not the pointer's.
++            0 => return,
++            1 => {
++                self.select(TerminalSelect::Clear);
++                (By::Cell, TerminalRange::new(at, at))
++            }
++            2 => {
++                let word = self.select(TerminalSelect::Word(at));
++                (By::Word, word.unwrap_or(TerminalRange::new(at, at)))
++            }
++            _ => {
++                let line = self.select(TerminalSelect::Line(at));
++                (By::Line, line.unwrap_or(TerminalRange::new(at, at)))
++            }
++        };
++        self.drag.set(Some(Drag {
++            by,
++            base,
++            dropped: self.emu.borrow().dropped_lines(),
++            shift: (x - e.page_position.x.0, y - e.page_position.y.0),
++            last: (x, y),
++        }));
++    }
++
++    /// The pointer pressed on the terminal moved to `page` in the root
++    /// view.
++    pub(super) fn dragged(&self, page: Point<Points>) {
++        let Some(drag) = self.drag.get() else {
++            return;
++        };
++        let (x, y) = (page.x.0 + drag.shift.0, page.y.0 + drag.shift.1);
++        self.drag.set(Some(Drag {
++            last: (x, y),
++            ..drag
++        }));
++        self.extend(x, y);
++        self.scroll_by_drag();
++    }
++
++    /// Selects from where the press was to `x`, `y` in the terminal.
++    pub(super) fn extend(&self, x: f32, y: f32) {
++        let (Some(drag), Some(at)) = (self.drag.get(), self.cell_at(x, y)) else {
++            return;
++        };
++        let base = drag.base(self.emu.borrow().dropped_lines());
++        let here = TerminalRange::new(at, at);
++        let here = match drag.by {
++            // Still a click.
++            By::Cell if here == base && self.selection.get_untracked().is_none() => return,
++            By::Cell => here,
++            By::Word => self
++                .emu
++                .borrow_mut()
++                .select(TerminalSelect::Word(at))
++                .unwrap_or(here),
++            By::Line => self
++                .emu
++                .borrow_mut()
++                .select(TerminalSelect::Line(at))
++                .unwrap_or(here),
++        };
++        self.select(TerminalSelect::Range(both(base, here)));
++    }
++
++    /// Selects the word at `x`, `y` in the terminal, for a drag by words
++    /// (`extendSelectionTo`): whether there is one.
++    pub(super) fn select_word_at(&self, x: f32, y: f32) -> bool {
++        self.drag.set(None);
++        let Some(word) = self
++            .cell_at(x, y)
++            .and_then(|at| self.select(TerminalSelect::Word(at)))
++        else {
++            return false;
++        };
++        self.drag.set(Some(Drag {
++            by: By::Word,
++            base: word,
++            dropped: self.emu.borrow().dropped_lines(),
++            shift: (0.0, 0.0),
++            last: (x, y),
++        }));
++        true
++    }
++
++    /// The pointer came up.
++    pub(super) fn released(&self) {
++        self.drag.set(None);
++        self.stop_scroll();
++    }
++
++    fn stop_scroll(&self) {
++        if let Some(task) = self.drag_scroll.take() {
++            task.cancel();
++        }
++    }
++
++    /// How far a drag scrolls now.
++    fn drag_lines(&self) -> i32 {
++        let Some(drag) = self.drag.get() else {
++            return 0;
++        };
++        let frame = self.rows_frame.get_untracked();
++        drag_scroll(
++            drag.last.1 - frame.origin.y.0,
++            frame.size.height.0,
++            self.cell.get().1,
++        )
++    }
++
++    /// Scrolls while a drag is past the rows' edge.
++    fn scroll_by_drag(&self) {
++        if self.drag_lines() == 0 {
++            return self.stop_scroll();
++        }
++        let running = self.drag_scroll.take();
++        let task = running.unwrap_or_else(|| {
++            let term = self.clone();
++            let scroll = move || {
++                let by = term.drag_lines();
++                if by == 0 {
++                    return term.stop_scroll();
++                }
++                term.scroll_lines(by);
++                if let Some(drag) = term.drag.get() {
++                    term.extend(drag.last.0, drag.last.1);
++                }
++            };
++            self.owner.run(|| set_interval(SCROLL_PERIOD, scroll))
++        });
++        self.drag_scroll.set(Some(task));
++    }
++
++    /// Copies the selection.
++    pub(super) fn copy(&self) {
++        let text = self.emu.borrow().selection_text();
++        if !text.is_empty() {
++            drop(set_clipboard_text(text));
++        }
++    }
++
++    /// The copy keys, while there is something to copy: elsewhere than on
++    /// Apple platforms plain Ctrl+C too, which then unselects, so the next
++    /// one interrupts the program.
++    pub(super) fn bind_copy(&self) {
++        let term = self.clone();
++        let some = {
++            let selection = term.selection;
++            computed(move || selection.with(Option::is_some))
++        };
++        effect(move || {
++            if !(term.focused.get() && some.get()) {
++                return;
++            }
++            let options = KeyOptions {
++                when: nsh_core::keymap::When::Always,
++                for_focus: true,
++                ..Default::default()
++            };
++            if apple_keys() {
++                let term = term.clone();
++                return on_key_with("mod+c", options, move |_| term.copy());
++            }
++            let copy = term.clone();
++            on_key_with("ctrl+shift+c", options, move |_| copy.copy());
++            let copy = term.clone();
++            on_key_with("ctrl+c", options, move |_| {
++                copy.copy();
++                copy.select(TerminalSelect::Clear);
++            });
++        });
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn to(line: usize, past: f32) -> ScrolledTo {
++        ScrolledTo { line, past }
++    }
++
++    fn at(line: usize, col: u16) -> TerminalPoint {
++        TerminalPoint::new(line, col)
++    }
++
++    #[test]
++    fn the_line_at_a_point() {
++        // Line 10 is cut by the viewport's top: 6 of its 18 points are
++        // above it.
++        let top = to(10, 6.0);
++        assert_eq!(line_at(top, 0.0, 18.0, 100), 10);
++        assert_eq!(line_at(top, 11.0, 18.0, 100), 10);
++        assert_eq!(line_at(top, 12.0, 18.0, 100), 11);
++        // Above the viewport and below it, as far as there are lines.
++        assert_eq!(line_at(top, -7.0, 18.0, 100), 9);
++        assert_eq!(line_at(top, -9000.0, 18.0, 100), 0);
++        assert_eq!(line_at(top, 9000.0, 18.0, 100), 99);
++        // Two lines at the end of a viewport they do not fill, 400 high.
++        let short = to(0, -364.0);
++        assert_eq!(line_at(short, 0.0, 18.0, 2), 0);
++        assert_eq!(line_at(short, 365.0, 18.0, 2), 0);
++        assert_eq!(line_at(short, 383.0, 18.0, 2), 1);
++        assert_eq!(line_at(short, 0.0, 18.0, 0), 0, "none yet");
++    }
++
++    #[test]
++    fn the_column_at_a_point() {
++        assert_eq!(col_at(0.0, 8.0, 80), 0);
++        assert_eq!(col_at(7.9, 8.0, 80), 0);
++        assert_eq!(col_at(8.0, 8.0, 80), 1);
++        assert_eq!(col_at(-5.0, 8.0, 80), 0);
++        assert_eq!(col_at(9000.0, 8.0, 80), 79);
++    }
++
++    #[test]
++    fn scrolling_by_lines_stops_at_the_ends() {
++        // 100 lines, 18 high, 10 of them in view.
++        let go = |from, by| scrolled(from, by, 18.0, 100, 180.0);
++        assert_eq!(go(to(50, 6.0), 3), Some(to(53, 6.0)));
++        assert_eq!(go(to(50, 6.0), -3), Some(to(47, 6.0)));
++        assert_eq!(go(to(2, 6.0), -3), Some(to(0, 0.0)), "the first");
++        assert_eq!(go(to(88, 0.0), 1), Some(to(89, 0.0)));
++        assert_eq!(go(to(88, 0.0), 2), None, "the end, which it follows");
++        assert_eq!(
++            scrolled(to(0, -364.0), -5, 18.0, 2, 400.0),
++            None,
++            "all in view"
++        );
++    }
++
++    #[test]
++    fn a_drag_scrolls_past_the_edges_only() {
++        let by = |y| drag_scroll(y, 180.0, 18.0);
++        assert_eq!((by(0.0), by(90.0), by(180.0)), (0, 0, 0));
++        assert_eq!((by(-1.0), by(181.0)), (-1, 1));
++        assert_eq!(by(180.0 + 40.0), 3, "faster the farther");
++        assert_eq!((by(-9000.0), by(9000.0)), (-10, 10));
++    }
++
++    #[test]
++    fn the_columns_a_range_has_of_a_line() {
++        let range = TerminalRange::new(at(2, 5), at(4, 3));
++        let of = |line| columns_in(range, line, 80);
++        assert_eq!(of(1), None);
++        assert_eq!(of(2), Some((5, 79)));
++        assert_eq!(of(3), Some((0, 79)));
++        assert_eq!(of(4), Some((0, 3)));
++        assert_eq!(of(5), None);
++        let one = TerminalRange::new(at(2, 5), at(2, 6));
++        assert_eq!(columns_in(one, 2, 80), Some((5, 6)));
++        // Columns the terminal had before it was narrowed.
++        assert_eq!(columns_in(range, 2, 4), None);
++    }
++
++    #[test]
++    fn a_drag_keeps_what_it_began_with_as_lines_drop() {
++        let drag = Drag {
++            by: By::Word,
++            base: TerminalRange::new(at(10, 4), at(10, 8)),
++            dropped: 100,
++            shift: (0.0, 0.0),
++            last: (0.0, 0.0),
++        };
++        assert_eq!(drag.base(100), TerminalRange::new(at(10, 4), at(10, 8)));
++        assert_eq!(drag.base(103), TerminalRange::new(at(7, 4), at(7, 8)));
++        assert_eq!(drag.base(111), TerminalRange::new(at(0, 0), at(0, 0)));
++        // Either way it goes, the word it began at is in it.
++        let word = drag.base(100);
++        let before = TerminalRange::new(at(9, 1), at(9, 2));
++        let after = TerminalRange::new(at(10, 10), at(10, 12));
++        assert_eq!(both(word, before), TerminalRange::new(at(9, 1), at(10, 8)));
++        assert_eq!(both(word, after), TerminalRange::new(at(10, 4), at(10, 12)));
++    }
++}
+diff --git a/crates/nsh-base/src/term/vt.rs b/crates/nsh-base/src/term/vt.rs
+index 5de18603fa0ce45d3c2272277b4738e114218943..777cbffac3667214a1d12ba5ba9af1ef3a22ce46 100644
+--- a/crates/nsh-base/src/term/vt.rs
++++ b/crates/nsh-base/src/term/vt.rs
+@@ -18,7 +18,7 @@ use vte::{Params, Parser, Perform};
+ use super::emulator::{
+     TerminalColor, TerminalColors, TerminalCursor, TerminalCursorShape, TerminalEmulator,
+     TerminalEmulatorEvent, TerminalLine, TerminalModes, TerminalMouseFormat, TerminalMouseTracking,
+-    TerminalRun, TerminalSize, TerminalStyle,
++    TerminalPoint, TerminalRange, TerminalRun, TerminalSelect, TerminalSize, TerminalStyle,
+ };
+ 
+ /// How much of a character a cell holds.
+@@ -230,6 +230,9 @@ struct State {
+     link: u16,
+     /// How many lines have gone from the start of the lines.
+     dropped: u64,
++    /// The cells selected, their lines counted with those gone, so that
++    /// they keep their text.
++    selected: Option<((u64, u16), (u64, u16))>,
+ }
+ 
+ /// NSH's own [`TerminalEmulator`] (see the module doc).
+@@ -268,6 +271,7 @@ impl VtEmulator {
+                 links: Links::default(),
+                 link: 0,
+                 dropped: 0,
++                selected: None,
+             },
+         }
+     }
+@@ -289,11 +293,9 @@ impl TerminalEmulator for VtEmulator {
+ 
+     fn line(&self, index: usize) -> TerminalLine {
+         let s = &self.state;
+-        let row = match index.checked_sub(s.scrollback.len()) {
+-            None => s.scrollback.get(index),
+-            Some(i) => s.screen.get(i),
+-        };
+-        row.map(|row| runs(row, &s.links)).unwrap_or_default()
++        s.row(index)
++            .map(|row| runs(row, &s.links))
++            .unwrap_or_default()
+     }
+ 
+     fn cursor(&self) -> Option<TerminalCursor> {
+@@ -328,6 +330,203 @@ impl TerminalEmulator for VtEmulator {
+     fn set_colors(&mut self, colors: &TerminalColors) {
+         self.state.colors = Some(*colors);
+     }
++
++    fn select(&mut self, what: TerminalSelect) -> Option<TerminalRange> {
++        let s = &mut self.state;
++        let range = match what {
++            TerminalSelect::Clear => None,
++            TerminalSelect::All => s.everything(),
++            TerminalSelect::Range(range) => s.fitted(range),
++            TerminalSelect::Word(at) => s.word(at),
++            TerminalSelect::Line(at) => s.whole_line(at),
++        };
++        let kept = |p: TerminalPoint| (p.line as u64 + s.dropped, p.col);
++        s.selected = range.map(|r| (kept(r.start), kept(r.end)));
++        range
++    }
++
++    fn selection(&self) -> Option<TerminalRange> {
++        let s = &self.state;
++        let ((from, from_col), (to, to_col)) = s.selected?;
++        let last = to.checked_sub(s.dropped)? as usize;
++        if last >= self.line_count() {
++            return None;
++        }
++        // What of it is left once its first lines are gone.
++        let start = match from.checked_sub(s.dropped) {
++            Some(line) => TerminalPoint::new(line as usize, from_col),
++            None => TerminalPoint::new(0, 0),
++        };
++        Some(TerminalRange::new(start, TerminalPoint::new(last, to_col)))
++    }
++
++    fn selection_text(&self) -> String {
++        self.selection()
++            .map(|range| self.state.text_of(range))
++            .unwrap_or_default()
++    }
++}
++
++/// Where words end, besides at blanks: the characters a double click in
++/// Ghostty stops at.
++const WORD_EDGES: &str = " \t'\"│`|:;,()[]{}<>$";
++
++/// How many of `row`'s cells hold text: all of one that wraps but a wide
++/// character's spacer, else those up to its last character.
++fn text_end(row: &Row) -> usize {
++    if row.wrapped {
++        row.len() - usize::from(row.last().is_some_and(|c| c.width == Width::SpacerHead))
++    } else {
++        row.iter().rposition(|c| c.ch != ' ').map_or(0, |i| {
++            // A wide character ends in its other half.
++            i + 1 + usize::from(row[i].width == Width::Wide)
++        })
++    }
++}
++
++// Selection. Lines are counted as in [`TerminalEmulator::line`].
++impl State {
++    fn row(&self, line: usize) -> Option<&Row> {
++        match line.checked_sub(self.scrollback.len()) {
++            None => self.scrollback.get(line),
++            Some(i) => self.screen.get(i),
++        }
++    }
++
++    fn lines(&self) -> usize {
++        self.scrollback.len() + self.rows
++    }
++
++    fn text_end(&self, line: usize) -> usize {
++        self.row(line).map_or(0, text_end)
++    }
++
++    fn wraps(&self, line: usize) -> bool {
++        self.row(line).is_some_and(|row| row.wrapped)
++    }
++
++    /// `range` within the lines, whole wide characters at its ends.
++    fn fitted(&self, range: TerminalRange) -> Option<TerminalRange> {
++        let last = self.lines().checked_sub(1)?;
++        let fit = |p: TerminalPoint, far: bool| {
++            let line = p.line.min(last);
++            let row = self.row(line)?;
++            let col = (p.col as usize).min(row.len().checked_sub(1)?);
++            let col = match row[col].width {
++                Width::SpacerTail if !far => col - 1,
++                Width::Wide if far => col + 1,
++                _ => col,
++            };
++            Some(TerminalPoint::new(line, col as u16))
++        };
++        Some(TerminalRange {
++            start: fit(range.start, false)?,
++            end: fit(range.end, true)?,
++        })
++    }
++
++    /// Everything up to the last line with text.
++    fn everything(&self) -> Option<TerminalRange> {
++        let line = (0..self.lines()).rfind(|&line| self.text_end(line) > 0)?;
++        let end = TerminalPoint::new(line, self.text_end(line) as u16 - 1);
++        Some(TerminalRange::new(TerminalPoint::new(0, 0), end))
++    }
++
++    /// The line of text at `at`, whichever lines it wraps over, without
++    /// the blanks around it.
++    fn whole_line(&self, at: TerminalPoint) -> Option<TerminalRange> {
++        let (mut first, mut last) = (at.line, at.line);
++        while first > 0 && self.wraps(first - 1) {
++            first -= 1;
++        }
++        while self.wraps(last) && last + 1 < self.lines() {
++            last += 1;
++        }
++        let texts = |line: usize| {
++            let row = self.row(line).filter(|_| self.text_end(line) > 0);
++            row.map(|row| &row[..self.text_end(line)])
++        };
++        let printed = |c: &Cell| c.ch != ' ';
++        let start = (first..=last).find_map(|line| {
++            let col = texts(line)?.iter().position(printed)?;
++            Some(TerminalPoint::new(line, col as u16))
++        })?;
++        let end = (first..=last).rev().find_map(|line| {
++            let col = texts(line)?.iter().rposition(printed)?;
++            Some(TerminalPoint::new(line, col as u16))
++        })?;
++        self.fitted(TerminalRange::new(start, end))
++    }
++
++    /// The word at `at` (or the run of what is between words), over the
++    /// lines it wraps onto; none where there is no text.
++    fn word(&self, at: TerminalPoint) -> Option<TerminalRange> {
++        let edge = |p: TerminalPoint| -> Option<bool> {
++            let row = self.row(p.line)?;
++            let col = p.col as usize;
++            if col >= self.text_end(p.line) {
++                return None;
++            }
++            let cell = match row[col].width {
++                Width::SpacerTail => &row[col.checked_sub(1)?],
++                _ => &row[col],
++            };
++            Some(WORD_EDGES.contains(cell.ch))
++        };
++        let kind = edge(at)?;
++        let before = |p: TerminalPoint| match p.col.checked_sub(1) {
++            Some(col) => Some(TerminalPoint::new(p.line, col)),
++            None => {
++                let line = p.line.checked_sub(1).filter(|&line| self.wraps(line))?;
++                let col = self.text_end(line).checked_sub(1)?;
++                Some(TerminalPoint::new(line, col as u16))
++            }
++        };
++        let after = |p: TerminalPoint| {
++            if (p.col as usize) + 1 < self.text_end(p.line) {
++                return Some(TerminalPoint::new(p.line, p.col + 1));
++            }
++            self.wraps(p.line)
++                .then(|| TerminalPoint::new(p.line + 1, 0))
++        };
++        let (mut start, mut end) = (at, at);
++        while let Some(p) = before(start).filter(|&p| edge(p) == Some(kind)) {
++            start = p;
++        }
++        while let Some(p) = after(end).filter(|&p| edge(p) == Some(kind)) {
++            end = p;
++        }
++        self.fitted(TerminalRange::new(start, end))
++    }
++
++    /// The text of `range`, as a copy gives it.
++    fn text_of(&self, range: TerminalRange) -> String {
++        let mut out = String::new();
++        for line in range.start.line..=range.end.line {
++            let Some(row) = self.row(line) else {
++                break;
++            };
++            let from = match line == range.start.line {
++                true => range.start.col as usize,
++                false => 0,
++            };
++            let to = match line == range.end.line {
++                true => (range.end.col as usize + 1).min(text_end(row)),
++                false => text_end(row),
++            };
++            out.extend(
++                row.get(from..to)
++                    .unwrap_or_default()
++                    .iter()
++                    .filter(|c| c.width != Width::SpacerTail)
++                    .map(|c| c.ch),
++            );
++            if line < range.end.line && !row.wrapped {
++                out.push('\n');
++            }
++        }
++        out
++    }
+ }
+ 
+ /// A row as runs, its trailing default blanks left out, unless its text
+@@ -609,6 +808,7 @@ impl State {
+         };
+         match (on, self.primary.take()) {
+             (true, None) => {
++                self.selected = None;
+                 let screen = std::mem::replace(
+                     &mut self.screen,
+                     vec![blank(self.cols, TerminalStyle::default()); self.rows],
+@@ -616,6 +816,7 @@ impl State {
+                 self.primary = Some((screen, cursor));
+             }
+             (false, Some((screen, saved))) => {
++                self.selected = None;
+                 self.screen = screen;
+                 if save_cursor {
+                     self.goto(saved.x, saved.y);
+@@ -1218,6 +1419,120 @@ mod tests {
+         );
+     }
+ 
++    /// What selecting `what` selects, as a copy gives it.
++    fn copied(t: &mut VtEmulator, what: TerminalSelect) -> String {
++        t.select(what);
++        t.selection_text()
++    }
++
++    fn at(line: usize, col: u16) -> TerminalPoint {
++        TerminalPoint::new(line, col)
++    }
++
++    fn cells_of(a: TerminalPoint, b: TerminalPoint) -> TerminalSelect {
++        TerminalSelect::Range(TerminalRange::new(a, b))
++    }
++
++    #[test]
++    fn a_copy_joins_wrapped_lines_and_leaves_out_trailing_blanks() {
++        let mut t = term(6, 4);
++        t.feed(b"one  two\r\nab   \r\nc");
++        // `one  t` wraps onto `wo`.
++        assert_eq!(
++            copied(&mut t, cells_of(at(0, 0), at(3, 5))),
++            "one  two\nab\nc"
++        );
++        assert_eq!(copied(&mut t, cells_of(at(0, 5), at(1, 0))), "tw");
++        assert_eq!(copied(&mut t, cells_of(at(2, 3), at(2, 5))), "", "blanks");
++        assert_eq!(copied(&mut t, TerminalSelect::All), "one  two\nab\nc");
++        assert_eq!(copied(&mut t, TerminalSelect::Clear), "");
++        assert_eq!(t.selection(), None);
++        // Past the end it is what there is.
++        assert_eq!(copied(&mut t, cells_of(at(3, 0), at(99, 99))), "c");
++    }
++
++    #[test]
++    fn a_selection_takes_wide_characters_whole() {
++        let mut t = term(8, 1);
++        t.feed("a中文b".as_bytes());
++        // From the right half of one to the left half of the next.
++        let range = t.select(cells_of(at(0, 2), at(0, 3)));
++        assert_eq!(range, Some(TerminalRange::new(at(0, 1), at(0, 4))));
++        assert_eq!(t.selection_text(), "中文");
++        // One at the end of the line.
++        let mut t = term(8, 1);
++        t.feed("a中".as_bytes());
++        assert_eq!(copied(&mut t, cells_of(at(0, 0), at(0, 7))), "a中");
++    }
++
++    #[test]
++    fn a_word_stops_at_its_edges() {
++        let mut t = term(24, 2);
++        t.feed(b"cd ./a-b_c.rs (x|y)  z");
++        let mut word = |col| copied(&mut t, TerminalSelect::Word(at(0, col)));
++        assert_eq!(word(0), "cd");
++        assert_eq!(word(6), "./a-b_c.rs");
++        assert_eq!(word(15), "x");
++        assert_eq!(word(17), "y");
++        assert_eq!(word(2), " ", "what is between words");
++        assert_eq!(word(22), "", "past the text");
++        assert_eq!(t.selection(), None);
++        // Over a wrap, from either side, wide characters too.
++        let mut t = term(4, 3);
++        t.feed("a bcd中e f".as_bytes());
++        for p in [at(0, 3), at(1, 0), at(1, 2), at(1, 3)] {
++            assert_eq!(copied(&mut t, TerminalSelect::Word(p)), "bcd中e", "{p:?}");
++        }
++    }
++
++    #[test]
++    fn a_line_is_taken_with_the_lines_it_wraps_over() {
++        let mut t = term(4, 4);
++        t.feed(b"x\r\n  abcdef \r\ny");
++        // `x` is in the scrollback; the blank after `f` wrapped too.
++        for line in 1..=3 {
++            let what = TerminalSelect::Line(at(line, 1));
++            assert_eq!(copied(&mut t, what), "abcdef", "line {line}");
++        }
++        assert_eq!(copied(&mut t, TerminalSelect::Line(at(4, 1))), "y");
++        assert_eq!(t.select(TerminalSelect::Line(at(9, 0))), None);
++    }
++
++    #[test]
++    fn a_selection_stays_on_its_text_as_lines_drop() {
++        let mut t = VtEmulator::new(TerminalSize::new(5, 2), 2);
++        t.feed(b"one\r\ntwo\r\nthree\r\nfour");
++        let range = t.select(cells_of(at(1, 1), at(2, 2)));
++        assert_eq!(range, Some(TerminalRange::new(at(1, 1), at(2, 2))));
++        assert_eq!(t.selection_text(), "wo\nthr");
++        t.feed(b"\r\nfive");
++        assert_eq!(t.selection(), Some(TerminalRange::new(at(0, 1), at(1, 2))));
++        assert_eq!(t.selection_text(), "wo\nthr");
++        // Its first line goes: the rest is left. Then that too.
++        t.feed(b"\r\nsix");
++        assert_eq!(t.selection_text(), "thr");
++        t.feed(b"\r\nseven");
++        assert_eq!(t.selection(), None);
++        assert_eq!(t.selection_text(), "");
++    }
++
++    #[test]
++    fn a_selection_ends_with_its_screen() {
++        for end in ["\x1b[?1049h", "\x1bc", "\x1b[3J\x1bc"] {
++            let mut t = term(5, 2);
++            t.feed(b"abc");
++            assert_eq!(copied(&mut t, TerminalSelect::All), "abc");
++            t.feed(end.as_bytes());
++            assert_eq!(t.selection(), None, "{end:?}");
++        }
++        // Not with a mode set twice.
++        let mut t = term(5, 2);
++        t.feed(b"\x1b[?1049habc");
++        assert_eq!(copied(&mut t, TerminalSelect::All), "abc");
++        t.feed(b"\x1b[?1049h");
++        assert_eq!(t.selection_text(), "abc");
++    }
++
+     #[test]
+     fn the_alternate_screen_is_a_mode() {
+         let mut t = term(5, 2);
