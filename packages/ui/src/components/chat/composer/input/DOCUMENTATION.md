@@ -141,7 +141,10 @@ preferences are inputs to these owners.
 - A native first-message request waits for the target project's defaults. Existing
   draft content receives its text without auto-send, and a request for a different
   draft is dropped so a shortcut cannot clear or send user-owned content.
-- Pending form and permission scope follows the column and descendant sessions.
+- Pending form and permission display scope follows the column and descendant
+  sessions; send-time dismissal excludes metadata-linked background children
+  (`ownWork` and `workflow-agent`) and their descendants so a parent send keeps
+  worker prompts actionable.
   BTW sends and Stop use the fork's activity while queue actions still belong
   to the parent; promoted forks explicitly retire their retained boundary text.
 - A stopped isolated space is rejected before catalog checks because its catalog
