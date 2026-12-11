@@ -29,6 +29,8 @@ It also owns this server's side of delegation: the agent slots a hub reserves (`
   a start that arrives later.
 - `projects` lists the projects registered in this server's settings with their repository identity (`../projects/repository-identity.ts`), the default branch from `origin/HEAD`, and their other worktrees. Paths use forward slashes. A project whose git cannot be read still appears, with no identity and `identityUnread: true`, which tells it from one with no remote.
 
+- A failed worktree or pin read sets `worktreesUnread: true` on that project. `worktrees` stays an array for older hubs. A successful read, including one with no linked worktrees, omits the flag.
+
 ## No transit and the push mark
 
 A request authenticated by a token of kind `hub` is answered from this server's own state only (`../nodes/no-transit.ts`): it gets no merged list of spaces and machines, no injected events, and a directory under `/nodes/` or `/spaces/`, the `/api/spaces/<id>/` prefix, or an upgrade naming one of them is refused with 400 `no_transit` before either dispatcher runs. When such a request admits a prompt, a command or a queued message, the session's metadata records `openchamber.via = { hub, messageId, notified: null }` with the hub's own server id from its client record; a prompt sent here directly clears the mark. The turn-end push waits for it, see *Push notifications* in `../nodes/DOCUMENTATION.md`.

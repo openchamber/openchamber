@@ -102,6 +102,19 @@ it('reads the project report again when the machine says a worktree changed', as
     machine.projects = [project([{ directory: '/srv/.wt/fix', branch: 'fix' }])];
     host.rereadProjects(node.id);
     await vi.waitFor(() => expect(host.liveOf(node.id).projects).toEqual(machine.projects));
+    const lastWorktrees = machine.projects[0].worktrees;
+    machine.projects = [
+      { ...project([]), name: 'renamed', worktreesUnread: true },
+      { ...project([]), directory: '/srv/other', worktreesUnread: true },
+    ];
+    host.rereadProjects(node.id);
+    await vi.waitFor(() => expect(host.liveOf(node.id).projects).toMatchObject([
+      { name: 'renamed', worktrees: lastWorktrees },
+      { directory: '/srv/other', worktrees: [] },
+    ]));
+    machine.projects = [project([])];
+    host.rereadProjects(node.id);
+    await vi.waitFor(() => expect(host.liveOf(node.id).projects).toEqual(machine.projects));
   } finally {
     host.close();
     fs.rmSync(directory, { recursive: true, force: true });

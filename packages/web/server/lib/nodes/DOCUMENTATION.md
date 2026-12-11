@@ -71,6 +71,8 @@ Opening an offline machine shares one probe with concurrent requests. Repeated f
 
 A machine online on a direct or SSH route is probed again every 10 seconds while its control stream is not connected, and every 60 seconds while it is: the stream brings slots and models as `openchamber:node.status` (`acceptStatus` takes a status only with the `serverId` the record pinned), and the slow probe keeps reachability and the projects fresh. When the control stream drops, the hub probes at once and returns to 10 seconds. A failure waits 15 seconds, doubling to 5 minutes.
 
+A project marked `worktreesUnread` keeps the worktrees from the last report for the same machine, project ID and directory. The hub holds that report in memory. If the first read after startup fails, the sidebar shows no worktrees for that project until a read succeeds, even if the browser had cached its rows. Other projects and other fields update normally. An older machine sends the same empty array for a failed read and a successful empty read; the hub accepts it so a real removal still takes effect. An older hub ignores the flag and keeps its existing behavior.
+
 ## Relay cost rule
 
 A relay tunnel keeps the relay's Durable Object for that machine awake, and the hub pays for it in relay load, so a machine reached through the relay holds no permanent tunnel:
