@@ -332,7 +332,11 @@ test('mobile comparisons drill into files, retry, resume, change source, and yie
   // test processes at once, and there it crossed the 5 second default on Windows.
 }, 30_000);
 
-const mountWorkingChanges = async (files: GitStatus['files'], revert: (init?: RequestInit) => Promise<Response>) => {
+const mountWorkingChanges = async (
+  files: GitStatus['files'],
+  revert: (init: RequestInit | undefined, url: URL) => Promise<Response>,
+  readStatus: () => Promise<void> = async () => {},
+) => {
   const dom = new Window({ url: 'http://localhost' });
   dom.happyDOM.setWindowSize({ width: 390, height: 844 });
   const originals = new Map<string, PropertyDescriptor | undefined>();
@@ -357,9 +361,11 @@ const mountWorkingChanges = async (files: GitStatus['files'], revert: (init?: Re
       case '/api/git/remotes': return Response.json([]);
       case '/api/git/remote-url': return Response.json({ url: null });
       case '/api/git/branches': return Response.json({ all: ['feature', 'main'], current: 'feature', branches: {}, defaultBranches: { origin: 'main' } });
-      case '/api/git/status': return Response.json({ current: 'feature', tracking: null, ahead: 0, behind: 0, files: [], isClean: true, diffStats: { staged: {}, working: {} } });
+      case '/api/git/status':
+        await readStatus();
+        return Response.json({ current: 'feature', tracking: null, ahead: 0, behind: 0, files: [], isClean: true, diffStats: { staged: {}, working: {} } });
       case '/api/git/file-diff': return Response.json({ path: url.searchParams.get('path'), original: '', modified: '', isBinary: true });
-      case '/api/git/revert': return revert(init);
+      case '/api/git/revert': return revert(init, url);
       default: throw new Error(`Unexpected request ${url.pathname}`);
     }
   }, originalFetch);
@@ -453,6 +459,51 @@ test('bounds Revert All fan-out to two in-flight revert requests', async () => {
     expect(peakReverts).toBeLessThanOrEqual(2);
     expect(container.textContent).not.toContain('Revert all');
   } finally {
+    await unmount();
+  }
+}, 30_000);
+
+// The phone can switch to another saved server while Revert all waits on its
+// reverts or on the status read after them. The batch belongs to the server it
+// was confirmed on, so the new server gets none of its reverts and no result.
+for (const stage of ['reverts', 'status read'] as const) test(`a server switch during Revert All's ${stage} sends the new server no revert and shows no result`, async () => {
+  const { switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+  const { toast } = await import('@/components/ui');
+  const files = Array.from({ length: 8 }, (_, index) => `src/file-${index}.ts`);
+  const revertOrigins: string[] = [];
+  const reverts = deferred<void>();
+  const statusRead = deferred<void>();
+  const status = deferred<void>();
+  const { container, unmount } = await mountWorkingChanges(files.map((path) => ({ path, index: ' ', working_dir: 'M' })), async (_init, url) => {
+    revertOrigins.push(url.origin);
+    await reverts.promise;
+    return Response.json({ success: true });
+  }, async () => {
+    statusRead.resolve();
+    await status.promise;
+  });
+  const success = spyOn(toast, 'success').mockImplementation(() => 'toast');
+  const switchServer = () => act(async () => { switchRuntimeEndpoint({ apiBaseUrl: 'http://other-server.test', runtimeKey: 'server:other', clientToken: null }); });
+  try {
+    const revertAll = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Revert all');
+    if (!revertAll) throw new Error('Missing Revert all');
+    await act(async () => { revertAll.click(); });
+    const confirm = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((button) => button.textContent?.trim() === 'Revert all');
+    if (!confirm) throw new Error('Missing Revert all confirmation');
+    await act(async () => { confirm.click(); });
+    expect(revertOrigins).toEqual(['http://localhost', 'http://localhost']);
+    if (stage === 'reverts') await switchServer();
+    await act(async () => { reverts.resolve(); });
+    if (stage === 'status read') {
+      await act(async () => { await statusRead.promise; });
+      await switchServer();
+    }
+    await act(async () => { status.resolve(); });
+    expect(revertOrigins).toEqual(Array(stage === 'reverts' ? 2 : 8).fill('http://localhost'));
+    expect(success).not.toHaveBeenCalled();
+  } finally {
+    success.mockRestore();
+    await act(async () => { switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null }); });
     await unmount();
   }
 }, 30_000);
