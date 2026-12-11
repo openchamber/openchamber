@@ -23,5 +23,4 @@ The input method tests compose through GTK's own plumbing: `TestIm`, a `GtkIMCon
 
 - The tests above.
 - With a real input method (ibus and libpinyin, once): composing right before and right after a chip shows the text composed and leaves the chip in place.
-- By eye: a selection over a chip. GTK draws selected text in the selection's color, so the one character that keeps the chip's room may show through behind its label.
-- Nothing calls the press and hover handlers from a real pointer in the tests; they test what is under a point and what a press there is. Click and hover a chip.
+- A chip that is selected, and a real pointer over one: `0008-input-decorations-linux-input.md`.

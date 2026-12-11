@@ -1,4 +1,4 @@
-import { host, signal, Storage, Text, View } from "nsh";
+import { host, platform, signal, Storage, Text, View } from "nsh";
 import { TextProbe } from "openchamber-native";
 import type { ImeStep } from "openchamber-native";
 
@@ -21,6 +21,7 @@ export const PROBE_KEY = "__text_probe__";
 export const COMPOSITION_KEY = "__composition__";
 export const DECORATIONS_KEY = "__decorations__";
 export const DRAFT_KEY = "__composer_draft__";
+export const OS_KEY = "__os__";
 
 type Arrival = { at: number; length: number };
 
@@ -32,6 +33,8 @@ export function ComposerFixture() {
   let arrivals: Arrival[] = [];
   let dictationInsert: ((text: string) => void) | undefined;
   let api: ComposerApi | undefined;
+
+  void Storage.setItem(OS_KEY, platform.os);
 
   host.on<string>("composer.fill", (text) => api?.setText(text));
   host.on<{ text: string; attachments: Attachment[] }>("composer.restore", (message) => api?.setDraft(message));

@@ -1,0 +1,894 @@
+diff --git a/crates/nsh-platform-linux/src/agent.rs b/crates/nsh-platform-linux/src/agent.rs
+index 2e1e437..9940323 100644
+--- a/crates/nsh-platform-linux/src/agent.rs
++++ b/crates/nsh-platform-linux/src/agent.rs
+@@ -539,6 +539,18 @@ impl Native for LinuxNative {
+         .unwrap_or_else(|| Err("the window is gone".into()))
+     }
+ 
++    fn compose(&self, text: &str) -> Result<(), String> {
++        let text = text.to_owned();
++        self.with_key_window(move |_, w| {
++            let field = synth::focused_text(w).ok_or("no focused input to compose in")?;
++            let im = crate::test_im::TestIm::of(&field)
++                .ok_or("the focused input takes no input method")?;
++            im.compose(&text);
++            Ok(())
++        })
++        .unwrap_or_else(|| Err("the window is gone".into()))
++    }
++
+     fn input_text(&self, id: NodeId) -> Option<String> {
+         self.on_main(move |surface| {
+             let view = surface.mounter.borrow().views.get(&id)?.clone();
+diff --git a/crates/nsh-platform-linux/src/lib.rs b/crates/nsh-platform-linux/src/lib.rs
+index 1a6cd63..2fa0c52 100644
+--- a/crates/nsh-platform-linux/src/lib.rs
++++ b/crates/nsh-platform-linux/src/lib.rs
+@@ -63,6 +63,8 @@ mod surface;
+ #[cfg(feature = "dev")]
+ mod synth;
+ mod system;
++#[cfg(any(test, feature = "dev"))]
++mod test_im;
+ mod text;
+ mod text_decorations;
+ mod text_input;
+diff --git a/crates/nsh-platform-linux/src/surface.rs b/crates/nsh-platform-linux/src/surface.rs
+index a1dfe7b..a81950a 100644
+--- a/crates/nsh-platform-linux/src/surface.rs
++++ b/crates/nsh-platform-linux/src/surface.rs
+@@ -671,6 +671,8 @@ impl Surface {
+ 
+     /// Sends an event to JS.
+     pub(crate) fn event(&self, id: NodeId, kind: EventKind, payload: EventPayload) {
++        #[cfg(test)]
++        tests::SENT.with_borrow_mut(|sent| sent.push((id, kind, payload.clone())));
+         self.control(|c| c.dispatch_event(id, kind, payload));
+     }
+ 
+@@ -1141,12 +1143,18 @@ pub(crate) fn widget(surface: &Surface) -> gtk::Widget {
+ }
+ 
+ #[cfg(test)]
+-mod tests {
++pub(crate) mod tests {
+     use std::time::Instant;
+ 
+     use super::*;
+     use crate::gtk_test;
+ 
++    thread_local! {
++        /// What [`Surface::event`] was told on this thread.
++        pub(crate) static SENT: RefCell<Vec<(NodeId, EventKind, EventPayload)>> =
++            const { RefCell::new(Vec::new()) };
++    }
++
+     /// A development session `nsh test --attach` drives keeps the model its
+     /// steps see, but the app runs as it does for its user: only a test
+     /// session (`nsh test --target linux`) takes the pointer over.
+diff --git a/crates/nsh-platform-linux/src/test_im.rs b/crates/nsh-platform-linux/src/test_im.rs
+new file mode 100644
+index 0000000..29383da
+--- /dev/null
++++ b/crates/nsh-platform-linux/src/test_im.rs
+@@ -0,0 +1,162 @@
++//! An input method that composes what a test tells it to, through the
++//! focused editor's own input method plumbing: `compose` of `nsh test
++//! --target linux` ([`crate::agent`]) and this crate's tests.
++//!
++//! What was composed is committed when GTK resets it or the focus leaves,
++//! as a Korean one does. Keys typed go in as they are: a letter takes the
++//! place of what is composed, Return commits it, Escape drops it.
++
++use std::cell::{Cell, RefCell};
++
++use gtk4::{self as gtk, gio, glib, prelude::*, subclass::prelude::*};
++
++/// What GTK knows it by.
++const ID: &str = "nsh-test";
++
++mod im {
++    use gtk4::{gdk, pango};
++
++    use super::*;
++
++    /// See [`super::TestIm`].
++    #[derive(Default)]
++    pub(crate) struct TestIm {
++        pub(super) preedit: RefCell<String>,
++    }
++
++    #[glib::object_subclass]
++    impl ObjectSubclass for TestIm {
++        const NAME: &'static str = "NshTestIm";
++        type Type = super::TestIm;
++        type ParentType = gtk::IMContext;
++    }
++
++    impl ObjectImpl for TestIm {
++        fn constructed(&self) {
++            self.parent_constructed();
++            MADE.set(Some(self.obj().downgrade()));
++        }
++    }
++
++    impl IMContextImpl for TestIm {
++        fn preedit_string(&self) -> (glib::GString, pango::AttrList, i32) {
++            let text = self.preedit.borrow();
++            let caret = text.chars().count() as i32;
++            (text.as_str().into(), pango::AttrList::new(), caret)
++        }
++
++        fn filter_keypress(&self, event: &gdk::Event) -> bool {
++            use gdk::{Key, ModifierType as M};
++            let Some(key) = event.downcast_ref::<gdk::KeyEvent>() else {
++                return false;
++            };
++            let held = event.modifier_state();
++            if event.event_type() != gdk::EventType::KeyPress
++                || held.intersects(M::CONTROL_MASK | M::ALT_MASK | M::SUPER_MASK)
++            {
++                return false;
++            }
++            let mut composed = self.preedit.borrow().clone();
++            let key = key.keyval();
++            if !composed.is_empty() {
++                match key {
++                    Key::Return | Key::KP_Enter => {
++                        self.obj().commit(&composed);
++                        return true;
++                    }
++                    Key::Escape => {
++                        self.obj().compose("");
++                        return true;
++                    }
++                    Key::BackSpace => {
++                        composed.pop();
++                        self.obj().compose(&composed);
++                        return true;
++                    }
++                    _ => {}
++                }
++            }
++            let Some(typed) = key.to_unicode().filter(|c| !c.is_control()) else {
++                return false;
++            };
++            self.obj().commit(&typed.to_string());
++            true
++        }
++
++        fn reset(&self) {
++            let composed = self.preedit.borrow().clone();
++            if !composed.is_empty() {
++                self.obj().commit(&composed);
++            }
++        }
++
++        fn focus_out(&self) {
++            self.reset();
++        }
++    }
++}
++
++glib::wrapper! {
++    /// See the module.
++    pub(crate) struct TestIm(ObjectSubclass<im::TestIm>) @extends gtk::IMContext;
++}
++
++/// An editor's input method as GTK chooses it, and the one put there.
++type Put = (glib::WeakRef<gtk::IMMulticontext>, glib::WeakRef<TestIm>);
++
++thread_local! {
++    /// The input method made last.
++    static MADE: RefCell<Option<glib::WeakRef<TestIm>>> = const { RefCell::new(None) };
++    static REGISTERED: Cell<bool> = const { Cell::new(false) };
++    static PUT: RefCell<Vec<Put>> = const { RefCell::new(Vec::new()) };
++}
++
++impl TestIm {
++    /// The test's input method in `editor`, put in place of the user's.
++    pub(crate) fn of(editor: &gtk::Widget) -> Option<TestIm> {
++        let method = crate::text_input::im_context(editor)?
++            .downcast::<gtk::IMMulticontext>()
++            .ok()?;
++        let put = PUT.with_borrow_mut(|put| {
++            put.retain(|(m, im)| m.upgrade().is_some() && im.upgrade().is_some());
++            put.iter()
++                .find(|(m, _)| m.upgrade().as_ref() == Some(&method))
++                .and_then(|(_, im)| im.upgrade())
++        });
++        if put.is_some() {
++            return put;
++        }
++        if !REGISTERED.replace(true) {
++            // Below GTK's own, which it chooses from by itself.
++            gio::IOExtensionPoint::implement("gtk-im-module", TestIm::static_type(), ID, -100);
++        }
++        MADE.take();
++        method.set_context_id(Some(ID));
++        // Which makes it.
++        let _ = method.preedit_string();
++        let im = MADE.take()?.upgrade()?;
++        PUT.with_borrow_mut(|put| put.push((method.downgrade(), im.downgrade())));
++        Some(im)
++    }
++
++    /// It composes `text`; empty, it ends with nothing committed.
++    pub(crate) fn compose(&self, text: &str) {
++        let before = self.imp().preedit.replace(text.to_owned());
++        if before.is_empty() && text.is_empty() {
++            return;
++        }
++        if before.is_empty() {
++            self.emit_by_name::<()>("preedit-start", &[]);
++        }
++        self.emit_by_name::<()>("preedit-changed", &[]);
++        if text.is_empty() {
++            self.emit_by_name::<()>("preedit-end", &[]);
++        }
++    }
++
++    /// It commits `text` for what it composed.
++    pub(crate) fn commit(&self, text: &str) {
++        self.compose("");
++        self.emit_by_name::<()>("commit", &[&text]);
++    }
++}
+diff --git a/crates/nsh-platform-linux/src/text_decorations.rs b/crates/nsh-platform-linux/src/text_decorations.rs
+index c57048f..232cf98 100644
+--- a/crates/nsh-platform-linux/src/text_decorations.rs
++++ b/crates/nsh-platform-linux/src/text_decorations.rs
+@@ -8,11 +8,13 @@
+ //!   taken off it again ([`Decor::edited`]).
+ //! - Fills (a chip's pill, inline code) are drawn by the text view under its
+ //!   text, hence under the selection too ([`Area`]).
+-//! - A chip's own text is as good as zero points tall, but for one character,
+-//!   which keeps the line's height and, by its letter spacing, the room of
+-//!   the label drawn in its place. Not the chip's first character: Pango
+-//!   takes the letter spacing off a line's edges. GTK's `invisible` would
+-//!   take the text out of what the buffer says it holds.
++//! - A chip's own text is as good as zero points tall, but for one character
++//!   ([`Look::keeper`]), which keeps the line's height and, by its letter
++//!   spacing, the room of the label drawn in its place. Not the chip's first
++//!   character: Pango takes the letter spacing off a line's edges. Nor one
++//!   of the text's size: GTK draws selected text in the selection's color,
++//!   whatever color its tags give it, and the character would show. GTK's
++//!   `invisible` would take the text out of what the buffer says it holds.
+ //! - Atomic ranges: the caret steps over them, a selection that cuts one
+ //!   takes all of it, and an edit that reaches into one replaces all of it.
+ //!
+@@ -48,6 +50,10 @@ mod tests;
+ /// The size of text that takes no room, in Pango's units: a tenth of a
+ /// point. Not zero, which Pango reads as unset.
+ const NO_ROOM: i32 = pango::SCALE / 10;
++/// The size of the character that keeps a chip's line as tall as it was, by
++/// that of the text: too small to see. Its line is made taller again by a
++/// factor GTK allows up to 10.
++const KEEPER_SCALE: f64 = 1.0 / 8.0;
+ /// The tags kept for their styles to come back.
+ const MAX_TAGS: usize = 64;
+ 
+@@ -122,6 +128,10 @@ struct Look {
+     chip: bool,
+     /// Letter spacing, in Pango's units.
+     spacing: i32,
++    /// The height of its line by that of its font; 0: the same.
++    line_height: f32,
++    /// How far above the baseline it stands, in Pango's units.
++    rise: i32,
+ }
+ 
+ impl Look {
+@@ -146,6 +156,27 @@ impl Look {
+         }
+     }
+ 
++    /// The look of the character that keeps a chip's room, `spacing`, and
++    /// its line as tall as the input's `font` makes it: too small to see, in
++    /// a line of its own that is as tall as the text's and as far from the
++    /// baseline, so it changes nothing beside other text either.
++    fn keeper(view: &gtk::TextView, font: &pango::FontDescription, spacing: i32) -> Look {
++        let text = font_box(view, font);
++        let own = font_box(view, &keeper_font(font));
++        let height = |font: FontBox| font.ascent + font.descent;
++        // A line's height grows around the middle of its text.
++        let middle = |font: FontBox| font.ascent - height(font) / 2.0;
++        Look {
++            unseen: true,
++            chip: true,
++            spacing,
++            scale: KEEPER_SCALE as f32,
++            line_height: (height(text) / height(own).max(0.1)).min(10.0),
++            rise: pango_units(middle(text) - middle(own)),
++            ..Look::default()
++        }
++    }
++
+     fn tag(&self) -> gtk::TextTag {
+         let tag = gtk::TextTag::new(None);
+         if self.unseen {
+@@ -177,6 +208,12 @@ impl Look {
+         if self.spacing != 0 {
+             tag.set_letter_spacing(self.spacing);
+         }
++        if self.line_height > 0.0 {
++            tag.set_line_height(self.line_height);
++        }
++        if self.rise != 0 {
++            tag.set_rise(self.rise);
++        }
+         tag
+     }
+ }
+@@ -366,13 +403,7 @@ impl Decor {
+             self.tag(&buffer, &look, from, to);
+         }
+         for (at, spacing) in rooms {
+-            let look = Look {
+-                unseen: true,
+-                chip: true,
+-                spacing,
+-                ..Look::default()
+-            };
+-            self.tag(&buffer, &look, at, at + 1);
++            self.tag(&buffer, &Look::keeper(view, &font, spacing), at, at + 1);
+         }
+         for (d, &(_, end)) in list.iter().zip(ranges.iter()) {
+             if d.label.is_none() && d.space_after != 0.0 {
+@@ -404,7 +435,7 @@ impl Decor {
+         };
+         let mut small = font.clone();
+         small.set_size(NO_ROOM);
+-        let taken = width(view, font, &text(at, at + 1))
++        let taken = width(view, &keeper_font(font), &text(at, at + 1))
+             + width(view, &small, &text(start, at))
+             + width(view, &small, &text(at + 1, end));
+         let room = self.fit(view, font, d, label).room;
+@@ -936,6 +967,13 @@ fn font_box(view: &gtk::TextView, font: &pango::FontDescription) -> FontBox {
+     }
+ }
+ 
++/// The font of the character that keeps a chip's room in an input of `font`.
++fn keeper_font(font: &pango::FontDescription) -> pango::FontDescription {
++    let mut font = font.clone();
++    font.set_absolute_size(f64::from(font.size()) * KEEPER_SCALE);
++    font
++}
++
+ /// The font of the label of `d` in an input of `font`.
+ fn label_font(font: &pango::FontDescription, d: &InputDecoration) -> pango::FontDescription {
+     let mut font = font.clone();
+diff --git a/crates/nsh-platform-linux/src/text_decorations/tests.rs b/crates/nsh-platform-linux/src/text_decorations/tests.rs
+index df6ced6..259a492 100644
+--- a/crates/nsh-platform-linux/src/text_decorations/tests.rs
++++ b/crates/nsh-platform-linux/src/text_decorations/tests.rs
+@@ -1,119 +1,21 @@
+-use gtk4::gio;
+ use nsh_core::{InputConfig, MountItem, Points, ROOT_ID, ViewKind};
+ 
+ use super::*;
+ use crate::{
+     gtk_test::{apply, frame, run, show, surface, view, wait_until},
+     surface::Surface,
++    test_im::TestIm,
+     view::NshView,
+ };
+ 
+-mod im {
+-    use gtk4::subclass::prelude::*;
+-
+-    use super::*;
+-
+-    /// See [`super::TestIm`].
+-    #[derive(Default)]
+-    pub(crate) struct TestIm {
+-        pub(super) preedit: RefCell<String>,
+-    }
+-
+-    #[glib::object_subclass]
+-    impl ObjectSubclass for TestIm {
+-        const NAME: &'static str = "NshTestIm";
+-        type Type = super::TestIm;
+-        type ParentType = gtk::IMContext;
+-    }
+-
+-    impl ObjectImpl for TestIm {
+-        fn constructed(&self) {
+-            self.parent_constructed();
+-            MADE.set(Some(self.obj().downgrade()));
+-        }
+-    }
+-
+-    impl IMContextImpl for TestIm {
+-        fn preedit_string(&self) -> (glib::GString, pango::AttrList, i32) {
+-            let text = self.preedit.borrow();
+-            let caret = text.chars().count() as i32;
+-            (text.as_str().into(), pango::AttrList::new(), caret)
+-        }
+-
+-        fn filter_keypress(&self, _event: &gdk::Event) -> bool {
+-            false
+-        }
+-
+-        fn reset(&self) {
+-            self.obj().compose("");
+-        }
+-    }
+-}
+-
+-glib::wrapper! {
+-    /// An input method that composes what a test tells it to, through the
+-    /// text view's own input method plumbing.
+-    pub(crate) struct TestIm(ObjectSubclass<im::TestIm>) @extends gtk::IMContext;
+-}
+-
+-thread_local! {
+-    /// The input method made last.
+-    static MADE: RefCell<Option<glib::WeakRef<TestIm>>> = const { RefCell::new(None) };
+-    static REGISTERED: Cell<bool> = const { Cell::new(false) };
+-}
+-
+-impl TestIm {
+-    /// Makes `text` the input method `view` composes with.
+-    fn of(text: &gtk::TextView) -> TestIm {
+-        if !REGISTERED.replace(true) {
+-            // Below GTK's own, which the other tests compose with.
+-            gio::IOExtensionPoint::implement(
+-                "gtk-im-module",
+-                TestIm::static_type(),
+-                "nsh-test",
+-                -100,
+-            );
+-        }
+-        let method = text
+-            .observe_controllers()
+-            .into_iter()
+-            .flatten()
+-            .find_map(|c| c.downcast::<gtk::EventControllerKey>().ok()?.im_context())
+-            .and_downcast::<gtk::IMMulticontext>()
+-            .expect("the text view's input method");
+-        method.set_context_id(Some("nsh-test"));
+-        // Which makes it.
+-        let _ = method.preedit_string();
+-        MADE.take()
+-            .and_then(|made| made.upgrade())
+-            .expect("the test's input method")
+-    }
+-
+-    /// It composes `text`; empty, it ends with nothing committed.
+-    fn compose(&self, text: &str) {
+-        let before = self.imp().preedit.replace(text.to_owned());
+-        if before.is_empty() && text.is_empty() {
+-            return;
+-        }
+-        if before.is_empty() {
+-            self.emit_by_name::<()>("preedit-start", &[]);
+-        }
+-        self.emit_by_name::<()>("preedit-changed", &[]);
+-        if text.is_empty() {
+-            self.emit_by_name::<()>("preedit-end", &[]);
+-        }
+-    }
+-
+-    /// It commits `text` for what it composed.
+-    fn commit(&self, text: &str) {
+-        self.compose("");
+-        self.emit_by_name::<()>("commit", &[&text]);
+-    }
++/// The test's input method in `text`.
++fn test_im(text: &gtk::TextView) -> TestIm {
++    TestIm::of(text.upcast_ref()).expect("the text view's input method")
+ }
+ 
+ /// A multiline input on screen.
+ struct Composer {
+-    _surface: Rc<Surface>,
++    surface: Rc<Surface>,
+     view: NshView,
+     text: gtk::TextView,
+     window: gtk::Window,
+@@ -129,6 +31,7 @@ impl Composer {
+         };
+         config.style.font_size = Points(14.0);
+         config.style.line_height = Points(26.0);
++        config.style.color = GREEN;
+         apply(
+             &surface,
+             &[
+@@ -159,7 +62,7 @@ impl Composer {
+             .expect("a text view");
+         assert!(wait_until(|| text.is_mapped() && text.width() >= 400));
+         let composer = Composer {
+-            _surface: surface,
++            surface,
+             view,
+             text,
+             window,
+@@ -251,6 +154,7 @@ fn bold(start: u32, end: u32) -> InputDecoration {
+ }
+ 
+ const RED: Color = Color(0xff00_00ff);
++const GREEN: Color = Color(0x00ff_00ff);
+ 
+ fn filled(start: u32, end: u32) -> InputDecoration {
+     range(start, end, |d| d.background = Some(RED))
+@@ -352,20 +256,53 @@ fn a_chip_takes_the_room_of_its_label() {
+ #[test]
+ fn a_chip_leaves_its_line_as_tall_as_it_was() {
+     run(|| {
+-        let c = Composer::new(&format!("{FILE}\ntext"), &[]);
+-        let height = |line: i32| {
+-            let at = c.buffer().iter_at_line(line).expect("a line");
+-            c.text.line_yrange(&at).1
++        // Alone on its line, and with text around it.
++        for before in ["", "see "] {
++            let start = before.len() as u32;
++            let c = Composer::new(&format!("{before}{FILE}\ntext"), &[]);
++            let line = |line: i32| {
++                let at = c.buffer().iter_at_line(line).expect("a line");
++                let box_ = c.text.iter_location(&at);
++                (c.text.line_yrange(&at).1, box_.y(), box_.height())
++            };
++            assert!(wait_until(|| line(0).0 > 0 && line(1).0 > 0));
++            let (plain, next) = (line(0), line(1));
++            c.decorate(&[chip(start, start + FILE_LEN, "retry.ts")]);
++            // The chip's own box is the small character's.
++            assert!(
++                wait_until(|| line(0).0 == plain.0),
++                "{before:?}: {:?} from {plain:?}",
++                line(0)
++            );
++            assert_eq!(line(1), next, "{before:?}: the text below stays");
++            c.close();
++        }
++    });
++}
++
++/// GTK draws selected text in the selection's color, whatever its tags say.
++#[test]
++fn a_selected_chip_shows_nothing_of_its_text() {
++    run(|| {
++        let text = format!("see {FILE}");
++        // No label to draw: nothing in the chip is the text's green.
++        let c = Composer::new(&text, &[chip(4, 4 + FILE_LEN, "")]);
++        c.text.set_cursor_visible(false);
++        let buffer = c.buffer();
++        buffer.select_range(&buffer.start_iter(), &buffer.end_iter());
++        let fill = c.fills()[0];
++        let green = |rect: &graphene::Rect| {
++            let pixels = pixels(&c, rect);
++            pixels
++                .as_chunks::<4>()
++                .0
++                .iter()
++                .filter(|p| p[1] > 60 && p[1] > p[0] && p[1] > p[2])
++                .count()
+         };
+-        assert!(wait_until(|| height(0) > 0 && height(1) > 0));
+-        let plain = height(0);
+-        c.decorate(&[chip(0, FILE_LEN, "retry.ts")]);
+-        assert!(
+-            wait_until(|| height(0) == plain),
+-            "{} from {plain}",
+-            height(0)
+-        );
+-        assert_eq!(height(1), plain);
++        let see = graphene::Rect::new(0.0, fill.y(), fill.x() - 4.0, fill.height());
++        assert!(wait_until(|| green(&see) > 0), "the text beside it shows");
++        assert_eq!(green(&fill), 0);
+         c.close();
+     });
+ }
+@@ -460,31 +397,45 @@ fn an_undo_takes_back_what_was_typed_and_no_more() {
+     });
+ }
+ 
+-/// The color of the pixel at (`x`, `y`) of the text, in the buffer's
+-/// coordinates.
+-fn pixel(c: &Composer, x: f32, y: f32) -> [u8; 4] {
+-    let (x, y) = c
+-        .text
+-        .buffer_to_window_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
++/// The pixels of `rect` of the text, in the buffer's coordinates: RGBA.
++fn pixels(c: &Composer, rect: &graphene::Rect) -> Vec<u8> {
++    let (x, y) = c.text.buffer_to_window_coords(
++        gtk::TextWindowType::Widget,
++        rect.x() as i32,
++        rect.y() as i32,
++    );
+     let paintable = gtk::WidgetPaintable::new(Some(&c.text));
+     let snapshot = gtk::Snapshot::new();
+     let (width, height) = (c.text.width() as f32, c.text.height() as f32);
+     paintable.snapshot(&snapshot, f64::from(width), f64::from(height));
+     let Some(node) = snapshot.to_node() else {
+-        return [0; 4];
++        return vec![0; 4];
+     };
++    let shown = graphene::Rect::new(
++        x as f32,
++        y as f32,
++        rect.width().floor().max(1.0),
++        rect.height().floor().max(1.0),
++    );
+     let texture = c
+         .window
+         .renderer()
+         .expect("a shown window has a renderer")
+-        .render_texture(
+-            &node,
+-            Some(&graphene::Rect::new(x as f32, y as f32, 1.0, 1.0)),
+-        );
++        .render_texture(&node, Some(&shown));
++    let (width, rows) = (texture.width() as usize * 4, texture.height() as usize);
+     let mut downloader = gdk::TextureDownloader::new(&texture);
+     downloader.set_format(gdk::MemoryFormat::R8g8b8a8Premultiplied);
+-    let (bytes, _) = downloader.download_bytes();
+-    [bytes[0], bytes[1], bytes[2], bytes[3]]
++    let (bytes, stride) = downloader.download_bytes();
++    (0..rows)
++        .flat_map(|row| bytes[row * stride..row * stride + width].to_vec())
++        .collect()
++}
++
++/// The color of the pixel at (`x`, `y`) of the text, in the buffer's
++/// coordinates.
++fn pixel(c: &Composer, x: f32, y: f32) -> [u8; 4] {
++    let pixels = pixels(c, &graphene::Rect::new(x, y, 1.0, 1.0));
++    [pixels[0], pixels[1], pixels[2], pixels[3]]
+ }
+ 
+ #[test]
+@@ -625,11 +576,130 @@ fn the_mouse_over_a_chip_is_told_once() {
+     });
+ }
+ 
++/// The X server's own pointer, through GDK and the input's controllers.
++#[cfg(feature = "dev")]
++#[test]
++fn a_real_mouse_hovers_and_presses_a_chip() {
++    use nsh_core::{EventKind, EventMask, EventPayload, PayloadValue};
++
++    use crate::{surface::tests::SENT, xtest::Xtest};
++
++    run(|| {
++        if gdk::Display::default().is_none_or(|d| d.type_().name() != "GdkX11Display") {
++            return;
++        }
++        let c = Composer::new(
++            &format!("see {FILE} now"),
++            &[chip(4, 4 + FILE_LEN, "retry.ts")],
++        );
++        c.place(4 + FILE_LEN as i32 + 2);
++        let mut events = EventMask::default();
++        events.set(EventKind::DecorationPress, true);
++        events.set(EventKind::DecorationHover, true);
++        apply(&c.surface, &[MountItem::Events { id: 2, events }]);
++        let key = |kind: EventKind| {
++            SENT.with_borrow(|sent| {
++                sent.iter()
++                    .filter(|(id, k, _)| *id == 2 && *k == kind)
++                    .map(|(_, _, payload)| match payload {
++                        EventPayload::Map(map) => map
++                            .iter()
++                            .find(|(name, _)| *name == "key")
++                            .map(|(_, key)| key.clone()),
++                        _ => None,
++                    })
++                    .collect::<Vec<_>>()
++            })
++        };
++        let named = Some(PayloadValue::Str("chip:4".into()));
++        let nothing = Some(PayloadValue::Null);
++        let on = middle(&c, &c.fills()[0]);
++        let cursor = || {
++            c.text
++                .cursor()
++                .and_then(|cursor| cursor.name())
++                .map(|name| name.to_string())
++        };
++        let ran = Xtest::with(|x| {
++            let to = |(px, py): (f64, f64)| {
++                let at = c
++                    .text
++                    .compute_point(&c.window, &graphene::Point::new(px as f32, py as f32))
++                    .expect("the text is in the window");
++                x.point(&c.window, f64::from(at.x()), f64::from(at.y()))
++                    .expect("the pointer moves");
++            };
++            let click = |button: u32| {
++                x.button(button, true).expect("XTest presses");
++                x.button(button, false).expect("XTest releases");
++            };
++            let beside = (2.0, on.1);
++            SENT.take();
++            to(beside);
++            to(on);
++            assert!(
++                wait_until(|| key(EventKind::DecorationHover) == [named.clone()]),
++                "{:?}",
++                key(EventKind::DecorationHover)
++            );
++            assert_eq!(cursor().as_deref(), Some("pointer"));
++            to((on.0 + 2.0, on.1));
++            click(1);
++            assert!(
++                wait_until(|| key(EventKind::DecorationPress) == [named.clone()]),
++                "{:?}",
++                key(EventKind::DecorationPress)
++            );
++            assert_eq!(key(EventKind::DecorationHover).len(), 1, "told once");
++            // One let go of beside the chip presses none.
++            x.button(1, true).expect("XTest presses");
++            to(beside);
++            x.button(1, false).expect("XTest releases");
++            to((beside.0 + 1.0, beside.1));
++            assert!(
++                wait_until(|| key(EventKind::DecorationHover).last() == Some(&nothing)),
++                "{:?}",
++                key(EventKind::DecorationHover)
++            );
++            assert_eq!(cursor().as_deref(), Some("text"));
++            click(1);
++            assert!(
++                wait_until(|| c.caret() < 4),
++                "the text beside takes the press"
++            );
++            assert_eq!(key(EventKind::DecorationPress).len(), 1);
++            // Off the window, as the other tests expect it.
++            x.point(&c.window, 5000.0, 5000.0);
++        });
++        assert!(
++            ran.is_some(),
++            "X11 tests need the XTest extension and libXtst"
++        );
++        c.close();
++    });
++}
++
++/// As a real input method does on a press elsewhere or a send.
++#[test]
++fn what_is_composed_is_committed_when_gtk_resets_it() {
++    run(|| {
++        let c = Composer::new("say ", &[]);
++        let im = test_im(&c.text);
++        assert_eq!(im, test_im(&c.text), "one for the editor");
++        c.place(4);
++        im.compose("ni hao");
++        assert_eq!(c.value(), "say ");
++        crate::text_input::commit_composition(&c.view);
++        assert!(wait_until(|| c.value() == "say ni hao"), "{}", c.value());
++        c.close();
++    });
++}
++
+ #[test]
+ fn a_list_that_comes_while_composing_waits_for_the_commit() {
+     run(|| {
+         let c = Composer::new("see you ", &[]);
+-        let im = TestIm::of(&c.text);
++        let im = test_im(&c.text);
+         c.place(8);
+         // Pinyin.
+         for text in ["n", "ni", "ni h", "ni hao"] {
+@@ -650,7 +720,7 @@ fn a_list_that_comes_while_composing_waits_for_the_commit() {
+ fn a_list_that_comes_while_composing_waits_for_the_cancel() {
+     run(|| {
+         let c = Composer::new("see you ", &[]);
+-        let im = TestIm::of(&c.text);
++        let im = test_im(&c.text);
+         c.place(8);
+         im.compose("ni");
+         c.decorate(&[bold(0, 3)]);
+@@ -669,7 +739,7 @@ fn what_is_composed_beside_a_chip_shows() {
+     run(|| {
+         for caret in [0, FILE_LEN as i32] {
+             let c = Composer::new(FILE, &[chip(0, FILE_LEN, "retry.ts")]);
+-            let im = TestIm::of(&c.text);
++            let im = test_im(&c.text);
+             c.place(caret);
+             assert_eq!(c.fills().len(), 1);
+             im.compose("にほんご");
+@@ -706,7 +776,7 @@ fn what_is_composed_beside_a_chip_shows() {
+ fn kana_commits_beside_a_chip() {
+     run(|| {
+         let c = Composer::new(FILE, &[chip(0, FILE_LEN, "retry.ts")]);
+-        let im = TestIm::of(&c.text);
++        let im = test_im(&c.text);
+         let range = || {
+             let list = c.decor().list();
+             (list[0].start, list[0].end)
+@@ -740,7 +810,7 @@ fn kana_commits_beside_a_chip() {
+ fn deleting_what_is_composed_leaves_the_chip() {
+     run(|| {
+         let c = Composer::new(FILE, &[chip(0, FILE_LEN, "retry.ts")]);
+-        let im = TestIm::of(&c.text);
++        let im = test_im(&c.text);
+         c.place(FILE_LEN as i32);
+         for text in ["か", "かん", "か", ""] {
+             im.compose(text);
+diff --git a/crates/nsh-platform-linux/src/text_input.rs b/crates/nsh-platform-linux/src/text_input.rs
+index 8278c84..8ff219e 100644
+--- a/crates/nsh-platform-linux/src/text_input.rs
++++ b/crates/nsh-platform-linux/src/text_input.rs
+@@ -2182,7 +2182,7 @@ pub(crate) fn commit_composition(view: &NshView) {
+ /// `gtk::Text` has no public counterpart of, and which resets only after
+ /// a key the input method took (`im-update`), not a composition that
+ /// reached the editor without one.
+-fn im_context(editor: &gtk::Widget) -> Option<gtk::IMContext> {
++pub(crate) fn im_context(editor: &gtk::Widget) -> Option<gtk::IMContext> {
+     let controllers = editor.observe_controllers();
+     (0..controllers.n_items()).find_map(|i| {
+         controllers
+diff --git a/crates/nsh-platform-linux/src/xtest.rs b/crates/nsh-platform-linux/src/xtest.rs
+index c057f6c..c924160 100644
+--- a/crates/nsh-platform-linux/src/xtest.rs
++++ b/crates/nsh-platform-linux/src/xtest.rs
+@@ -332,6 +332,67 @@ impl Xtest {
+         }
+     }
+ 
++    /// Moves the X pointer to (`x`, `y`) of `window`, in points.
++    #[cfg(test)]
++    pub(crate) fn point(&self, window: &gtk::Window, x: f64, y: f64) -> Option<()> {
++        let surface = window.surface()?;
++        let scale = f64::from(window.scale_factor());
++        // The window in its surface, which holds its shadow too.
++        let (left, top) = window.surface_transform();
++        let at = |x: f64| (x * scale).round() as c_int;
++        // SAFETY: the signatures are Xlib's and XTest's; GDK's X11 surface,
++        // on its display and its thread.
++        unsafe {
++            let x11 = open(c"libX11.so.6")?;
++            let root: unsafe extern "C" fn(*mut Display) -> XWindow =
++                sym(x11, c"XDefaultRootWindow")?;
++            let translate: unsafe extern "C" fn(
++                *mut Display,
++                XWindow,
++                XWindow,
++                c_int,
++                c_int,
++                *mut c_int,
++                *mut c_int,
++                *mut XWindow,
++            ) -> c_int = sym(x11, c"XTranslateCoordinates")?;
++            let motion: unsafe extern "C" fn(*mut Display, c_int, c_int, c_int, c_ulong) -> c_int =
++                sym(open(c"libXtst.so.6")?, c"XTestFakeMotionEvent")?;
++            let xid = (self.surface_xid)(surface.as_ptr().cast());
++            let (mut px, mut py, mut child) = (0, 0, 0);
++            if translate(
++                self.display,
++                xid,
++                root(self.display),
++                at(x + left),
++                at(y + top),
++                &mut px,
++                &mut py,
++                &mut child,
++            ) == 0
++            {
++                return None;
++            }
++            // On the screen the pointer is on.
++            motion(self.display, -1, px, py, 0);
++        }
++        self.flush();
++        Some(())
++    }
++
++    /// Presses or releases the mouse's `button` (1 is the main one).
++    #[cfg(test)]
++    pub(crate) fn button(&self, button: u32, down: bool) -> Option<()> {
++        // SAFETY: XTest's signature, on GDK's display and its thread.
++        unsafe {
++            let fake: unsafe extern "C" fn(*mut Display, c_uint, c_int, c_ulong) -> c_int =
++                sym(open(c"libXtst.so.6")?, c"XTestFakeButtonEvent")?;
++            fake(self.display, button, c_int::from(down), 0);
++        }
++        self.flush();
++        Some(())
++    }
++
+     /// Waits for the server to have sent the events (they come back to GDK
+     /// through its main loop source).
+     fn flush(&self) {
