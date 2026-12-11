@@ -343,4 +343,14 @@ describe('graceful shutdown runtime', () => {
     expect(stopAllGuestServices).toHaveBeenCalledTimes(1);
     expect(process.exit).toHaveBeenCalledWith(0);
   });
+
+  it('stops laterPagesRuntime and sessionLeadRuntime during graceful shutdown', async () => {
+    const server = { close: vi.fn((callback) => callback()) };
+    const laterPagesRuntime = { stop: vi.fn() };
+    const sessionLeadRuntime = { stop: vi.fn() };
+    const runtime = createRuntime(server, { laterPagesRuntime, sessionLeadRuntime });
+    await runtime.gracefulShutdown({ exitProcess: false });
+    expect(laterPagesRuntime.stop).toHaveBeenCalledTimes(1);
+    expect(sessionLeadRuntime.stop).toHaveBeenCalledTimes(1);
+  });
 });

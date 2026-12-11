@@ -15,6 +15,7 @@ import { createArchiveStore } from '../openchamber-sessions/archive-store.js';
 import { createSessionArchive } from '../openchamber-sessions/session-archive.js';
 import { guardOpenCodeFetch } from '../opencode-trust/fetch-guard.js';
 import { createQuietCompaction } from '../event-stream/quiet-compaction.js';
+import { createSessionLeadServer } from './server.js';
 
 const createError = (message, status) => Object.assign(new Error(message), { status });
 const LEAD = { openchamber: { lead: { at: 1 } } };
@@ -1218,5 +1219,36 @@ describe('handing a session to a lead', () => {
     expect(results.map((result) => result.status)).toEqual(['fulfilled', 'rejected']);
     expect(metadata.ses_old.openchamber.parentID).toBe('ses_lead');
     expect(calls.filter(([kind]) => kind === 'update')).toEqual([['update', 'ses_old', ['edit', 'question', 'openchamber_secret', 'openchamber_report']]]);
+  });
+
+  it('exposes stop() on createSessionLeadServer and cancels pending resume retries', async () => {
+    vi.useFakeTimers();
+    try {
+      const listLeads = vi.fn().mockRejectedValue(new Error('index unavailable'));
+      const server = createSessionLeadServer({
+        dataDir: await dataDir(),
+        readSessionMetadata: async () => LEAD,
+        updateMetadata: async () => ({ changed: false }),
+        resolveSessionDirectory: async () => '/repo',
+        syncBriefEntry: async () => true,
+        executeControl: async () => ({ sessions: [] }),
+        readWorkflowSettings: async () => null,
+        createError,
+        buildOpenCodeUrl: (route) => `http://opencode${route}`,
+        getOpenCodeAuthHeaders: () => ({}),
+        isSessionWarm: () => false,
+        quiet: { mark: vi.fn(), unmark: vi.fn() },
+        listLeads,
+        registerResult: async () => undefined,
+      });
+
+      server.onStreamStatus({ type: 'connect' });
+      await vi.waitFor(() => expect(listLeads).toHaveBeenCalledTimes(1));
+      server.stop();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(listLeads).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

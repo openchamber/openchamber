@@ -348,6 +348,7 @@ export const createWorkflowTriggers = ({
   const receiveWake = async (owner: string, wake: TriggerWake, deliveryKey: string) => {
     if (!isWorkflowTriggerOwner(owner)) return false;
     await ready;
+    if (stopped) return true;
     for (const [key, current] of armed) {
       const slot = current.owners.get(owner);
       if (!slot) continue;
@@ -433,6 +434,7 @@ export const createWorkflowTriggers = ({
 
   const stop = () => {
     stopped = true;
+    markReady();
     for (const retry of retries.values()) timers.clearTimeout(retry);
     for (const current of armed.values()) for (const timer of current.timers) timers.clearTimeout(timer);
     armed.clear();

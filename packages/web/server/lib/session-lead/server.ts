@@ -145,6 +145,7 @@ export const createSessionLeadServer = ({
     processPayload: runtime.processPayload,
     onStreamStatus,
     pauseResume: runtime.pauseResume,
+    stop: runtime.stop,
     startsWorkflowWithoutApproval,
     registerRoutes,
   };

@@ -1270,7 +1270,6 @@ const autoReviewRuntime = createAutoReviewRuntime({
   ),
   dataDir: OPENCHAMBER_DATA_DIR,
 });
-autoReviewRuntime.start();
 
 const messageQueueRuntime = createMessageQueueRuntime({
   globalEventHub: globalMessageStreamHub,
@@ -1288,7 +1287,6 @@ const messageQueueRuntime = createMessageQueueRuntime({
   onScheduledTaskResult: (...args) => scheduledTasksRuntime.onScheduledTaskResult(...args),
   dataDir: OPENCHAMBER_DATA_DIR,
 });
-messageQueueRuntime.start();
 
 const dispatchResultsRuntime = createDispatchResultsRuntime({
   globalEventHub: globalMessageStreamHub,
@@ -1297,7 +1295,6 @@ const dispatchResultsRuntime = createDispatchResultsRuntime({
   dataDir: OPENCHAMBER_DATA_DIR, outbox: machineOutbox, machineLabel: readServerLabel,
   isSessionArchived: (sessionID) => openChamberSessionService.sessionArchive.isArchived(sessionID),
 });
-dispatchResultsRuntime.start();
 
 const prWatchRuntime = createPrWatchRuntime({
   buildOpenCodeUrl,
@@ -1309,7 +1306,6 @@ const prWatchRuntime = createPrWatchRuntime({
   routeWake: (...wake) => workflowRuntime.triggers.receiveWake(...wake),
   insideSpace: Boolean(process.env.OPENCHAMBER_SPACE_IDLE_STOP_FILE),
 });
-prWatchRuntime.start(globalMessageStreamHub);
 const extensionWaitsRuntime = createExtensionWaitsRuntime({
   listGuests: () => listInstalledGuests({ persistPath: extensionsPersistPath(OPENCHAMBER_DATA_DIR) }),
   proxyServiceRequest: proxyGuestServiceRequest,
@@ -1322,7 +1318,6 @@ const extensionWaitsRuntime = createExtensionWaitsRuntime({
   routeWake: (...wake) => workflowRuntime.triggers.receiveWake(...wake),
   insideSpace: Boolean(process.env.OPENCHAMBER_SPACE_IDLE_STOP_FILE),
 });
-extensionWaitsRuntime.start(globalMessageStreamHub);
 const laterPagesRuntime = createLaterPages({
   dataDir: OPENCHAMBER_DATA_DIR,
   buildOpenCodeUrl,
@@ -1330,7 +1325,6 @@ const laterPagesRuntime = createLaterPages({
   broadcastUiEvent: broadcastOpenChamberUiEvent,
   readArchiveState: (sessionID, options) => openChamberSessionService.sessionArchive.archiveState(sessionID, options),
 });
-laterPagesRuntime.start(globalMessageStreamHub);
 const mergeFollowRuntime = createMergeFollowRuntime({
   dataDir: OPENCHAMBER_DATA_DIR,
   notify: (notification) => notificationTriggerRuntime.notifyPullRequest(notification),
@@ -2235,6 +2229,7 @@ const gracefulShutdownRuntime = createGracefulShutdownRuntime({
   sessionAssistRuntime,
   sessionWorkRuntime,
   sessionGoalRuntime,
+  sessionLeadRuntime: sessionLead,
   contextObligatoryRuntime,
   sessionWarmingRuntime,
   sessionTodosRuntime,
@@ -2243,6 +2238,7 @@ const gracefulShutdownRuntime = createGracefulShutdownRuntime({
   autoReviewRuntime,
   prWatchRuntime,
   extensionWaitsRuntime,
+  laterPagesRuntime,
   messageQueueRuntime,
   mergeFollowRuntime,
   dispatchResultsRuntime,
@@ -2861,6 +2857,9 @@ async function main(options: WebUiServerOptions = {}) {
     mergeFollowRuntime,
     workflowRuntime,
   });
+  for (const runtime of [autoReviewRuntime, messageQueueRuntime, dispatchResultsRuntime]) runtime.start();
+  for (const runtime of [prWatchRuntime, extensionWaitsRuntime, laterPagesRuntime]) runtime.start(globalMessageStreamHub);
+  void workflowRuntime.start();
   void extensionServiceLifetime.reconcile();
 
   guestSurfaceRuntime = createGuestSurfaceRuntime({

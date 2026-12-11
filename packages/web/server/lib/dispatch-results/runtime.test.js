@@ -1588,4 +1588,98 @@ describe('dispatch results runtime', () => {
     const { runtime } = await createRuntime();
     await expect(runtime.register({ parentSessionId: 'ses_same', sessionId: 'ses_same', dispatchedAt: 1 })).rejects.toThrow('itself');
   });
+
+  it('gates startup reconcile until hub connect, resets retry backoff on connect, and preserves intentional holdMs timers', async () => {
+    const dataDir = await makeDataDir();
+    const seed = await createRuntime({ dataDir });
+    seed.openCode.state.active.ses_child = { type: 'running' };
+    await seed.runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10 });
+    seed.runtime.stop();
+    await seed.runtime.flush();
+
+    const openCode = createOpenCode();
+    openCode.state.records.ses_child.push(user(11), assistant('Recovered', 12), idle('succeeded', 13));
+    let connected = false;
+    const statusListeners = [];
+    const hub = {
+      isConnected: () => connected,
+      subscribeEvent: () => () => {},
+      subscribeStatus: (listener) => { statusListeners.push(listener); return () => {}; },
+    };
+
+    const failFirst = openCode.fetchImpl;
+    let failCount = 1;
+    const wrappedFetch = vi.fn(async (url, init) => {
+      if (failCount > 0 && String(url).includes('/api/session/active')) {
+        failCount -= 1;
+        return new Response('unavailable', { status: 503 });
+      }
+      return failFirst(url, init);
+    });
+
+    const runtime = createDispatchResultsRuntime({
+      globalEventHub: hub,
+      buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      dataDir,
+      fetchImpl: wrappedFetch,
+      quietMs: 0,
+      retryDelayMs: () => 60_000,
+      settleRecheckMs: 10,
+    });
+    runtimes.push(runtime);
+    runtime.start();
+    await runtime.load();
+    for (let tick = 0; tick < 10; tick += 1) await new Promise((resolve) => setImmediate(resolve));
+
+    expect(wrappedFetch).not.toHaveBeenCalled();
+
+    // First connect hits the 503 and enters a 60s retry backoff.
+    connected = true;
+    for (const listener of statusListeners) listener({ type: 'connect' });
+    await vi.waitFor(() => expect(wrappedFetch).toHaveBeenCalledTimes(1));
+    expect(openCode.state.synthetic).toEqual([]);
+
+    // Second connect clears the 60s retry backoff timer and delivers immediately.
+    for (const listener of statusListeners) listener({ type: 'connect' });
+    await vi.waitFor(() => expect(openCode.state.synthetic).toHaveLength(1));
+    expect(openCode.state.synthetic[0].text).toContain('Recovered');
+
+    // Intentional holdMs wait timer (no failure) must NOT be clobbered on reconnect.
+    const holdDir = await seedUnreported({ sessionId: 'ses_held' });
+    const holdOpenCode = createOpenCode();
+    holdOpenCode.state.unreported.add('ses_held');
+    holdOpenCode.state.jobs = [{ id: 'sh_verify', kind: 'shell', sessionID: 'ses_held', status: 'running', command: 'bun run verify', time: { started: 1 } }];
+    holdOpenCode.state.sessions.ses_held = {
+      title: 'Held',
+      metadata: { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } },
+      permissions: [{ action: 'openchamber_report', resource: '*', effect: 'allow' }],
+    };
+    holdOpenCode.state.records.ses_held = [user(1), assistant('Working', 2), idle('succeeded', 3)];
+    const holdStatusListeners = [];
+    const holdHub = {
+      isConnected: () => true,
+      subscribeEvent: () => () => {},
+      subscribeStatus: (listener) => { holdStatusListeners.push(listener); return () => {}; },
+    };
+    const holdRuntime = createDispatchResultsRuntime({
+      globalEventHub: holdHub,
+      buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      dataDir: holdDir,
+      fetchImpl: holdOpenCode.fetchImpl,
+      quietMs: 0,
+      waitCheckMs: 60_000,
+    });
+    runtimes.push(holdRuntime);
+    holdRuntime.start();
+    await vi.waitFor(() => expect(holdRuntime.pending()[0]?.held?.bodies).toEqual(['Working']));
+    await holdRuntime.flush();
+    const callsBeforeReconnect = holdOpenCode.fetchImpl.mock.calls.length;
+
+    for (const listener of holdStatusListeners) listener({ type: 'connect' });
+    for (let tick = 0; tick < 10; tick += 1) await new Promise((resolve) => setImmediate(resolve));
+    // Reconnect must not immediately re-tick the held session whose 60s holdMs timer is active.
+    expect(holdOpenCode.fetchImpl.mock.calls.length).toBe(callsBeforeReconnect);
+  });
 });

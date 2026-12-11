@@ -931,4 +931,81 @@ describe('createPrWatchRuntime', () => {
     await expect(runtime.unwatch(SESSION)).resolves.toEqual({ watching: [], stopped: true });
     expect(tracked.interest.size).toBe(0);
   });
+
+  it('gates persisted wake delivery until hub connect, resets failures, and preserves wake.notBefore grace', async () => {
+    const dataDir = await makeDataDir();
+    let clock = 100_000;
+    await fs.writeFile(path.join(dataDir, 'pr-watch.json'), JSON.stringify({
+      version: 1,
+      revision: 1,
+      watches: [
+        {
+          sessionID: SESSION,
+          directory: DIRECTORY,
+          url: URL_7,
+          item: { provider: 'github', kind: 'pull', owner: 'acme', repo: 'app', number: 7 },
+          startedAt: clock - 1_000,
+          baselineAt: clock - 1_000,
+          last: { state: 'open', headSha: 'a1', checks: 'failure', merge: 'clean', activity: 0, title: 'Fix' },
+          wake: { events: ['checks-failed'], messageID: null, failedChecks: [], authors: [] },
+        },
+        {
+          sessionID: 'ses_grace_1',
+          directory: DIRECTORY,
+          url: URL_8,
+          item: { provider: 'github', kind: 'pull', owner: 'acme', repo: 'app', number: 8 },
+          startedAt: clock - 1_000,
+          baselineAt: clock - 1_000,
+          last: { state: 'merged', headSha: 'a2', checks: 'success', merge: 'clean', activity: 0, title: 'Merged' },
+          wake: { events: ['merged'], messageID: null, failedChecks: [], authors: [], notBefore: clock + 180_000 },
+        },
+      ],
+    }));
+
+    const openCode = createOpenCode();
+    let failNext = true;
+    const baseFetch = openCode.fetchImpl;
+    openCode.fetchImpl = vi.fn(async (url, init) => {
+      if (failNext && new URL(url).pathname.endsWith('/synthetic')) {
+        failNext = false;
+        return new Response(JSON.stringify({ error: 'unavailable' }), { status: 503, headers: { 'content-type': 'application/json' } });
+      }
+      return baseFetch(url, init);
+    });
+    let connected = false;
+    let statusHandler = () => {};
+    const hub = {
+      isConnected: () => connected,
+      subscribeEvent: () => () => {},
+      subscribeStatus: (handler) => { statusHandler = handler; return () => {}; },
+    };
+    const runtime = createPrWatchRuntime({
+      buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      dataDir,
+      fetchImpl: openCode.fetchImpl,
+      now: () => clock,
+      quietMs: 0,
+      retryDelayMs: () => 60_000,
+    });
+    runtimes.push(runtime);
+    runtime.start(hub);
+    await runtime.load();
+    for (let tick = 0; tick < 10; tick += 1) await new Promise((resolve) => setImmediate(resolve));
+
+    expect(openCode.fetchImpl).not.toHaveBeenCalled();
+
+    // First connect fails once (entering 60s backoff); second connect resets failures and delivers immediately.
+    connected = true;
+    statusHandler({ type: 'connect' });
+    expect(await until(() => openCode.fetchImpl.mock.calls.length === 1)).toBe(true);
+    expect(openCode.state.admitted).toHaveLength(0);
+
+    statusHandler({ type: 'connect' });
+    expect(await openCode.until(() => openCode.state.admitted.length === 1)).toBe(true);
+    expect(openCode.state.admitted[0].sessionID).toBe(SESSION);
+    // The merged watch with future wake.notBefore must still wait out its merge cleanup grace.
+    expect(await until(() => runtime.snapshot().watches.length === 1)).toBe(true);
+    expect(runtime.snapshot().watches.map((entry) => entry.sessionID)).toEqual(['ses_grace_1']);
+  });
 });

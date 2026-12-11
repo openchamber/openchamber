@@ -239,8 +239,12 @@ constructor retains its existing `Object.assign` behavior.
   (`@/lib/opencode/session-notices`), so the JSON line's shape is a contract
   with it. 409 counts
   as delivered, 404 ends it, other failures retry under the same id with
-  backoff, then every five minutes after eight, until OpenCode takes it; the
-  next OpenCode connect or server start also tries at once. From the first
+  backoff, then every five minutes after eight, until OpenCode takes it; when
+  wired to a hub that exposes `isConnected()`, initial delivery waits until
+  OpenCode connects (avoiding false pre-boot `undelivered: true` broadcasts),
+  and each hub `connect` resets `deliveryFailures` and tries at once. `stop()`
+  clears pending delivery timers, unsubscribes from the hub, and blocks
+  post-stop delivery; graceful shutdown calls it. From the first
   failure until it lands the page carries `undelivered: true`, and the chat
   says the agent has not got the answer yet.
   `session.deleted` drops the session's pages. At most 500 pages are kept: an
