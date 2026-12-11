@@ -1313,7 +1313,17 @@ children would read as their deletion and clear their tabs, folders and drafts.
   listed child of a collapsed row (its chevron; children that fail the row's
   filter are not inserted). The open session's ancestors and subtree, and every
   live (busy or blocking) session with its ancestors, are held too. Records
-  loaded for this demand are evicted once nothing above needs them. A record is
+  loaded for this demand are evicted once nothing above needs them. Whether a
+  collapsed row already shows a child is read from the held records, the same
+  way for the load and for the eviction: when the load judged by the map and
+  the eviction by the record, a held record whose archived state disagreed with
+  the map made the load read another child that the eviction dropped again, on
+  every sidebar build, which kept the window's renderer at full CPU. Every
+  successful map read also reads again the held records whose parent or
+  archived state disagrees with it, since a child restored from the saved list
+  is never replaced by a roots-only list and would stay stale otherwise. A
+  reply older than the held record (a rename landed during the read) is not
+  applied. A record is
   published only while the runtime instance that asked is current and no
   stream gap happened since its read began; a record
   whose session saw an event after its read began is read again, and an
