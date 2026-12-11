@@ -1,0 +1,894 @@
+diff --git a/crates/nsh-base/src/tree.rs b/crates/nsh-base/src/tree.rs
+index ab7b059..1ac1a3b 100644
+--- a/crates/nsh-base/src/tree.rs
++++ b/crates/nsh-base/src/tree.rs
+@@ -25,6 +25,15 @@
+ //!   row (`ListLayout::fit_width`). That scroll view is as tall as all the
+ //!   rows, so its bar would lie under the last of them: the tree draws one
+ //!   over its own bottom edge instead.
++//! - **Folders that open and close over a while** (`expandDuration`): an
++//!   edge runs down from the folder's row as it opens and back up as it
++//!   closes, the rows after the folder's moving with it ([`Unfold`]). Each
++//!   row moves by native animations of its own, on two views around it: the
++//!   outer one, moved up by what the edge has not reached, cuts that much off
++//!   the row's end, and the inner one, moved down as far, keeps the row
++//!   in place. So only the rows rendered move, and none is made again. A
++//!   folder that closes keeps its rows in the list ([`Held`]) until the edge
++//!   is back; they take no press meanwhile. Off, none of this is there.
+ //! - **Where it is scrolled** (`onScroll`, the ref's `scrollOffset` and
+ //!   `setScrollOffset`): watched with the core's scroll watch
+ //!   (`watch_scroll`), which costs nothing until the offset, the content or
+@@ -51,6 +60,7 @@
+ use std::{
+     hash::{Hash, Hasher},
+     rc::Rc,
++    time::Duration,
+ };
+ 
+ use nsh_core::{
+@@ -58,7 +68,7 @@ use nsh_core::{
+     element::{Style, TextPartStyle, layout_rtl},
+     keymap::{Modifiers, When},
+     prelude::*,
+-    time::now,
++    time::{Instant, now},
+ };
+ use rustc_hash::{FxHashMap, FxHasher};
+ 
+@@ -82,6 +92,14 @@ const LIT: usize = 32;
+ /// A row is in view when this much of it shows.
+ const IN_VIEW: Percentage = Percentage(0.995);
+ 
++/// How long after a folder starts to open or close a row rendered for it
++/// moves with it: one rendered later (scrolled to meanwhile) is just there.
++const JOINS_WITHIN: Duration = Duration::from_millis(100);
++
++/// How long a folder's items are waited for (an app that loads them as it
++/// opens, or that has not answered yet) before it opens without animating.
++const WAITS_FOR_ITEMS: Duration = Duration::from_millis(1500);
++
+ /// No parent: a node at the top.
+ const ROOT: u32 = u32::MAX;
+ 
+@@ -352,7 +370,7 @@ fn starts_folded(label: &str, prefix: &str) -> bool {
+ 
+ /// The rows the items show: every top item, and the children of each
+ /// expanded item that shows.
+-#[derive(Debug, Default, PartialEq)]
++#[derive(Debug, Default, Clone, PartialEq)]
+ pub(crate) struct Shown {
+     /// The nodes shown, in order (increasing).
+     pub(crate) rows: Vec<u32>,
+@@ -400,6 +418,15 @@ impl Shown {
+         self.rows.binary_search(&(node as u32)).ok()
+     }
+ 
++    /// How many rows the item of row `at` shows under it.
++    fn under(&self, flat: &Flat, at: usize) -> usize {
++        let Some(&node) = self.rows.get(at) else {
++            return 0;
++        };
++        let end = flat.nodes[node as usize].end;
++        self.rows[at + 1..].partition_point(|&n| n < end)
++    }
++
+     /// The row of `node`, else of its nearest ancestor that shows.
+     fn row_near(&self, flat: &Flat, node: usize) -> Option<usize> {
+         self.row_of(node)
+@@ -463,6 +490,207 @@ impl Shown {
+     }
+ }
+ 
++/// The rows of a folder that is closing, in the list until it has closed.
++#[derive(Clone, PartialEq)]
++struct Held {
++    /// The items they are rows of: none once the items change.
++    flat: Flatted,
++    rows: Rc<Shown>,
++}
++
++/// What the user asked of a folder that animates, until the rows show it.
++#[derive(Clone)]
++struct Asked {
++    id: SharedString,
++    open: bool,
++}
++
++/// A folder opening or closing.
++#[derive(Debug, Clone, Copy, PartialEq)]
++struct Unfold {
++    open: bool,
++    /// The first row of the list under the folder, and how many there are.
++    first: usize,
++    count: usize,
++    /// A row's height, and how long it takes, in milliseconds.
++    height: f32,
++    duration: f32,
++    started: Instant,
++}
++
++/// What a row does as a folder opens or closes.
++#[derive(Debug, Clone, Copy, PartialEq)]
++enum Part {
++    /// Nothing: it is above.
++    Above,
++    /// It is the folder's, so many rows under its own.
++    Under(usize),
++    /// It is below them, and moves with their edge.
++    Below,
++}
++
++impl Unfold {
++    fn part(self, row: usize) -> Part {
++        match row.checked_sub(self.first) {
++            None => Part::Above,
++            Some(i) if i < self.count => Part::Under(i),
++            Some(_) => Part::Below,
++        }
++    }
++
++    /// How much of the folder's row `i` the edge hides, 0 to 1, at `p`: how
++    /// far it has come, 0 to 1.
++    fn hidden(self, i: usize, p: f32) -> f32 {
++        let edge = self.count as f32 * if self.open { p } else { 1.0 - p };
++        1.0 - (edge - i as f32).clamp(0.0, 1.0)
++    }
++
++    /// The opacity of the folder's row `i` at `p`: opening, it comes as
++    /// the edge passes its first half; closing, all go together, faster.
++    fn opacity(self, i: usize, p: f32) -> f32 {
++        if self.open {
++            ((p * self.count as f32 - i as f32) * 2.0).clamp(0.0, 1.0)
++        } else {
++            (1.0 - p / FADES_BY).max(0.0)
++        }
++    }
++
++    /// Where the two change course for row `i`.
++    fn turns(self, i: usize) -> [f32; 3] {
++        let (i, count) = (i as f32, self.count as f32);
++        if self.open {
++            [i / count, (i + 0.5) / count, (i + 1.0) / count]
++        } else {
++            [(count - i - 1.0) / count, (count - i) / count, FADES_BY]
++        }
++    }
++}
++
++/// Where the rows of a closing folder are gone, of the edge's way.
++const FADES_BY: f32 = 0.6;
++
++/// CSS `ease-out` (`cubic-bezier(0, 0, 0.58, 1)`) at `s` of its curve: the
++/// time, and how far it has come.
++fn ease_out(s: f32) -> (f32, f32) {
++    let time = 3.0 * 0.58 * s * s * (1.0 - s) + s * s * s;
++    (time, s * s * (3.0 - 2.0 * s))
++}
++
++/// Where of its curve `ease-out` has come as far as `p`.
++fn eased_to(p: f32) -> f32 {
++    0.5 - ((1.0 - 2.0 * p).asin() / 3.0).sin()
++}
++
++/// The keyframes of `f` (of how far the edge has come) along `ease-out`,
++/// `f` changing course at `turns`.
++fn frames(turns: &[f32], f: impl Fn(f32) -> f32) -> Vec<Keyframe> {
++    const STEPS: u32 = 12;
++    let mut at: Vec<(f32, f32)> = (0..=STEPS)
++        .map(|s| s as f32 / STEPS as f32)
++        .chain(turns.iter().map(|&p| eased_to(p.clamp(0.0, 1.0))))
++        .map(ease_out)
++        .collect();
++    at.sort_by(|a, b| a.0.total_cmp(&b.0));
++    at.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-4);
++    at.into_iter()
++        .map(|(time, p)| Keyframe::at(time.clamp(0.0, 1.0), f(p)))
++        .collect()
++}
++
++/// What the rows read of the folders' opening and closing.
++#[derive(Clone, Copy)]
++struct Unfolding {
++    now: Signal<Option<Unfold>>,
++    /// A row's height, once one is laid out.
++    height: Stored<Option<f32>>,
++}
++
++impl Unfolding {
++    /// `row`, the list's at `at`, moving as the folders open and close.
++    /// `inert`: not as tall as the others, maybe.
++    fn wrap(self, at: Position, inert: Memo<bool>, row: AnyElement) -> AnyElement {
++        let (shift, hold, fade) = (
++            animated_value(0.0),
++            animated_value(0.0),
++            animated_value(1.0),
++        );
++        let moved = stored(false);
++        effect(move || {
++            let unfold = self.now.get();
++            let index = at.index();
++            untracked(|| {
++                let part = unfold
++                    .filter(|u| now().duration_since(u.started) < JOINS_WITHIN)
++                    .map(|u| (u, u.part(index)));
++                match part {
++                    Some((u, Part::Under(i))) => {
++                        moved.replace(true);
++                        let timing = KeyframeTiming::new(u.duration).easing(Easing::Linear);
++                        let play = |value: AnimatedValue, f: &dyn Fn(f32) -> f32| {
++                            value.set(f(0.0));
++                            drop(value.keyframes(frames(&u.turns(i), f), timing));
++                        };
++                        play(shift, &|p| -u.hidden(i, p) * u.height);
++                        play(hold, &|p| u.hidden(i, p) * u.height);
++                        play(fade, &|p| u.opacity(i, p));
++                    }
++                    Some((u, Part::Below)) => {
++                        moved.replace(true);
++                        let far = -(u.count as f32) * u.height;
++                        let (from, to) = if u.open { (far, 0.0) } else { (0.0, far) };
++                        shift.set(from);
++                        drop(shift.timing(to, u.duration, Easing::EaseOut));
++                        hold.set(0.0);
++                        fade.set(1.0);
++                    }
++                    _ => {
++                        if moved.replace(false) {
++                            shift.set(0.0);
++                            hold.set(0.0);
++                            fade.set(1.0);
++                        }
++                    }
++                }
++            });
++        });
++        let under = move |closing: bool| {
++            self.now.get().is_some_and(|u| {
++                (!closing || !u.open) && matches!(u.part(at.index()), Part::Under(_))
++            })
++        };
++        let cut = computed(move || under(false));
++        let leaving = computed(move || under(true));
++        // The outer view lies over the row above while it is moved up: the
++        // pointer goes through both, to the rows.
++        let pointer = move || {
++            if leaving.get() {
++                PointerEvents::None
++            } else {
++                PointerEvents::BoxNone
++            }
++        };
++        let height = self.height;
++        view()
++            .pointer_events(pointer)
++            .app_class(move || cut.get().then(|| SharedString::from("overflow-hidden")))
++            .accessibility_elements_hidden(move || leaving.get())
++            .bind_translate_y(&shift)
++            .bind_opacity(&fade)
++            .child(
++                view()
++                    .pointer_events(pointer)
++                    .bind_translate_y(&hold)
++                    .on_layout(move |b: &Bounds<Points>| {
++                        if b.size.height.0 > 0.0 && !inert.get_untracked() {
++                            height.replace(Some(b.size.height.0));
++                        }
++                    })
++                    .child(row),
++            )
++            .into_element()
++    }
++}
++
+ /// The props of [`Tree`].
+ #[derive(Debug, Clone, PartialEq, Props)]
+ pub struct TreeProps {
+@@ -559,6 +787,15 @@ pub struct TreeProps {
+     /// Read when the tree is made (default false).
+     #[prop(default)]
+     pub horizontal_scroll: Prop<bool>,
++    /// How long the user's expanding and collapsing a folder takes, in
++    /// milliseconds (default 0: at once): its rows show and hide as an edge
++    /// passes over them, down from the folder's row and back up, and the rows
++    /// after them move with it, eased out. Rows out of view cost nothing, however
++    /// many the folder has. The rows of a folder closing take no press. At
++    /// once with reduced motion, for an item the app expands or collapses,
++    /// and in a terminal. It goes before `reveal`. Read when the tree is made.
++    #[prop(default)]
++    pub expand_duration: Prop<f32>,
+ }
+ 
+ /// Where `revealItem` brings an item that is not in view.
+@@ -799,7 +1036,10 @@ impl Lit {
+ struct TreeModel {
+     flat: Memo<Flatted>,
+     open: Memo<Rc<Open>>,
+-    shown: Memo<Shown>,
++    /// The rows in the list.
++    listed: Memo<Rc<Shown>>,
++    /// The folders' opening and closing, when they animate.
++    unfolding: Option<Unfolding>,
+     /// The selected node.
+     selected: Lit,
+     /// The node the keys act on ([`Shown::cursor`]).
+@@ -859,8 +1099,25 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+     });
+     let shown = computed(move || {
+         let flat = flat.get().0;
+-        open.with(|open| Shown::new(&flat, open))
++        open.with(|open| Rc::new(Shown::new(&flat, open)))
+     });
++    // How long folders take to open and close, and whether they do.
++    let expand_duration = if is_terminal() {
++        0.0
++    } else {
++        props.expand_duration.get_untracked().max(0.0)
++    };
++    let unfolds = expand_duration > 0.0;
++    // The rows in the list: those shown, or those of a folder closing too.
++    let held = signal(None::<Held>);
++    let listed = if unfolds {
++        computed(move || match held.get() {
++            Some(h) if h.flat == flat.get() => h.rows,
++            _ => shown.get(),
++        })
++    } else {
++        shown
++    };
+     // The selected node.
+     let current = computed(move || {
+         let id = selected.get()?;
+@@ -985,7 +1242,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+             let Some((id, position)) = pending.replace(None) else {
+                 return;
+             };
+-            let row = flat.with(|f| f.0.find(&id).and_then(|n| shown.with(|s| s.row_of(n))));
++            let row = flat.with(|f| f.0.find(&id).and_then(|n| listed.with(|s| s.row_of(n))));
+             if let Some(row) = row {
+                 bring_to(row, position);
+             }
+@@ -1000,12 +1257,130 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+         untracked(|| {
+             let same = last_flat.with(|l| l.as_ref() == Some(&now));
+             last_flat.replace(Some(now));
+-            if same && props.reveal.get() && !reduce_motion() {
++            if same && !unfolds && props.reveal.get() && !reduce_motion() {
+                 list.animate_layout(reveal_motion(None));
+             }
+         });
+     });
+ 
++    // Folders that take a while to open and close (`expandDuration`).
++    let unfolding = Unfolding {
++        now: signal(None),
++        height: stored(None),
++    };
++    // What the user asked and the rows do not show yet, and the items whose
++    // rows, in view before a folder opened, go down past the viewport.
++    let asked = stored(None::<Asked>);
++    let sliding = signal(Vec::<SharedString>::new());
++    // What ends it: the `run` it is for, after how long. A run over by then
++    // is another's.
++    let run = stored(0u32);
++    let ends = signal(None::<(u32, Duration)>);
++    let next_run = move || {
++        run.with(|r| {
++            *r = r.wrapping_add(1);
++            *r
++        })
++    };
++    // The folders are as the app has them, at once.
++    let settle = move || {
++        next_run();
++        asked.replace(None);
++        batch(|| {
++            held.set(None);
++            sliding.set(Vec::new());
++            unfolding.now.set(None);
++        });
++    };
++    if unfolds {
++        effect(move || {
++            let Some((of, wait)) = ends.get() else {
++                return;
++            };
++            set_timeout(wait, move || {
++                if run.get() == of {
++                    settle();
++                }
++            });
++        });
++        // The rows changed: they show what was asked, or something else.
++        effect(move || {
++            shown.with(|_| ());
++            untracked(|| {
++                let Some(Asked { id, open: to_open }) = asked.get() else {
++                    if unfolding.now.get().is_some() {
++                        settle();
++                    }
++                    return;
++                };
++                let flat = flat.get();
++                let Some(node) = flat.0.find(&id) else {
++                    return settle();
++                };
++                if open.with(|o| o.contains(node)) != to_open {
++                    // The app has not answered.
++                    return;
++                }
++                let rows = match held.get() {
++                    Some(h) if !to_open && h.flat == flat => h.rows,
++                    None if to_open => shown.get(),
++                    _ => return settle(),
++                };
++                let Some(row) = rows.row_of(node) else {
++                    return settle();
++                };
++                let count = rows.under(&flat.0, row);
++                if count == 0 {
++                    // Its items come later.
++                    return;
++                }
++                asked.replace(None);
++                let height = unfolding.height.get();
++                unfolding.now.set(Some(Unfold {
++                    open: to_open,
++                    first: row + 1,
++                    count,
++                    height: height.unwrap_or(props.estimated_item_size.get().0),
++                    duration: expand_duration,
++                    started: now(),
++                }));
++                ends.set(Some((
++                    next_run(),
++                    Duration::from_secs_f32(expand_duration / 1000.0),
++                )));
++            });
++        });
++    }
++    // Before `node`, of `id`, is expanded (`true`) or collapsed by the user.
++    let prepare = move |node: usize, id: &SharedString, next: bool| {
++        if !unfolds {
++            return;
++        }
++        settle();
++        if untracked(reduce_motion) {
++            return;
++        }
++        let flat = flat.get_untracked();
++        let rows = listed.get_untracked();
++        let (Some(row), Some((_, last))) = (rows.row_of(node), visible.get()) else {
++            return;
++        };
++        if next {
++            // Those still in the list as they go down.
++            let after = rows.rows.iter().take(last + 1).skip(row + 1);
++            sliding.set(after.filter_map(|&n| flat.0.id(n as usize)).collect());
++        } else if rows.under(&flat.0, row) == 0 {
++            return;
++        } else {
++            held.set(Some(Held { flat, rows }));
++        }
++        asked.replace(Some(Asked {
++            id: id.clone(),
++            open: next,
++        }));
++        ends.set(Some((next_run(), WAITS_FOR_ITEMS)));
++    };
++
+     // Expands (`true`) or collapses `node`, reported to the app.
+     let set_open = move |node: usize, next: bool| {
+         let (id, folder) = flat.with_untracked(|f| (f.0.id(node), f.0.folder(node)));
+@@ -1029,6 +1404,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+         if ids.len() == before {
+             return;
+         }
++        prepare(node, &id, next);
+         expanded.change(ids.clone());
+         cx.emit(TreeEvent::ExpandedChange(ids));
+         cx.emit(if next {
+@@ -1051,7 +1427,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+             };
+             cx.emit(TreeEvent::SelectedChange(id, reason));
+         }
+-        if by_key && let Some(row) = shown.with_untracked(|s| s.row_of(node)) {
++        if by_key && let Some(row) = listed.with_untracked(|s| s.row_of(node)) {
+             bring(row);
+             if untracked(screen_reader) {
+                 a11y.set(Some(node));
+@@ -1183,6 +1559,10 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+         if props.disabled.get_untracked() || !flat.with_untracked(|f| f.0.enabled(node)) {
+             return;
+         }
++        // Still in the list, but its folder is closing.
++        if shown.with_untracked(|s| s.row_of(node).is_none()) {
++            return;
++        }
+         let (id, folder) = flat.with_untracked(|f| (f.0.id(node), f.0.folder(node)));
+         select_node(node, false);
+         set_open(node, !is_open(node));
+@@ -1231,7 +1611,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+             // and the rows not yet followed).
+             let waiting = pending.with(|p| p.is_some());
+             if (waiting || !expanding)
+-                && let Some(row) = shown.with_untracked(|s| s.row_of(node))
++                && let Some(row) = listed.with_untracked(|s| s.row_of(node))
+             {
+                 pending.replace(None);
+                 bring_to(row, position);
+@@ -1251,17 +1631,23 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+         let mut nodes: Vec<usize> = flat.with(|f| {
+             (props.kept_items).with(|ids| ids.iter().filter_map(|id| f.0.find(id)).collect())
+         });
++        if unfolds {
++            flat.with(|f| {
++                sliding.with(|ids| nodes.extend(ids.iter().filter_map(|id| f.0.find(id))));
++            });
++        }
+         if focused.get() {
+             nodes.extend(cursor.get());
+             nodes.extend(current.get());
+         }
+-        shown.with(|s| -> Vec<usize> { nodes.into_iter().filter_map(|n| s.row_of(n)).collect() })
++        listed.with(|s| -> Vec<usize> { nodes.into_iter().filter_map(|n| s.row_of(n)).collect() })
+     });
+ 
+     let model = TreeModel {
+         flat,
+         open,
+-        shown,
++        listed,
++        unfolding: unfolds.then_some(unfolding),
+         selected: lit_selected,
+         cursor: lit_cursor,
+         focused,
+@@ -1273,10 +1659,10 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+         press,
+     };
+     let rows = nsh_core::element::list(
+-        move || shown.with(|s| s.rows.len()),
++        move || listed.with(|s| s.rows.len()),
+         move |at| row(model.clone(), at),
+     )
+-    .keys(move || shown.with(|s| s.keys.clone()))
++    .keys(move || listed.with(|s| s.keys.clone()))
+     .kept_indices(move || kept.get())
+     .estimated_item_size(move || props.estimated_item_size.get())
+     .viewport(ListViewport::Parent)
+@@ -1325,7 +1711,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+             untracked(|| {
+                 if screen_reader()
+                     && let Some(node) = cursor.get()
+-                    && let Some(row) = shown.with(|s| s.row_of(node))
++                    && let Some(row) = listed.with(|s| s.row_of(node))
+                 {
+                     bring(row);
+                     a11y.set(Some(node));
+@@ -1359,8 +1745,8 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+ 
+ /// The row the list shows at `at`: an item, its state its classes'.
+ fn row(m: TreeModel, at: Position) -> AnyElement {
+-    let shown = m.shown;
+-    let node = computed(move || shown.with(|s| s.rows.get(at.index()).map(|&n| n as usize)));
++    let listed = m.listed;
++    let node = computed(move || listed.with(|s| s.rows.get(at.index()).map(|&n| n as usize)));
+     let flat = m.flat;
+     let entry = computed(move || node.get().and_then(|n| flat.with(|f| f.0.entry(n))));
+     let disabled = {
+@@ -1401,7 +1787,8 @@ fn row(m: TreeModel, at: Position) -> AnyElement {
+     let custom = computed(move || render_item.with(Option::is_some));
+     let label = move || entry.with(|e| e.as_ref().map(|e| e.label.clone()).unwrap_or_default());
+     let terminal = is_terminal();
+-    view()
++    let unfolding = m.unfolding;
++    let item = view()
+         .role(move || {
+             if inert.get() {
+                 AccessibilityRole::Group
+@@ -1451,14 +1838,18 @@ fn row(m: TreeModel, at: Position) -> AnyElement {
+             }
+             text(label).into_element()
+         }))
+-        .into_element()
++        .into_element();
++    match unfolding {
++        Some(unfolding) => unfolding.wrap(at, inert, item),
++        None => item,
++    }
+ }
+ 
+ #[cfg(test)]
+ mod tests {
+     use nsh_core::prelude::SharedString;
+ 
+-    use super::{Flat, Shown, Step, TreeItem};
++    use super::{Flat, Part, Shown, Step, TreeItem, Unfold, ease_out, eased_to, frames, now};
+ 
+     /// src (lib.rs, ui (tree.rs, list.rs)), docs (guide.md, disabled
+     /// old.md), README.md.
+@@ -1580,6 +1971,80 @@ mod tests {
+         assert!(entry.inert && !entry.disabled);
+     }
+ 
++    #[test]
++    fn rows_under_a_folder_are_those_its_items_show() {
++        let flat = Flat::new(&items());
++        let s = shown(&flat, &["src", "src/ui", "docs"]);
++        let under = |id: &str| s.under(&flat, s.row_of(flat.find(id).unwrap()).unwrap());
++        // lib.rs, ui, tree.rs and list.rs; the two of ui; the two of docs.
++        assert_eq!((under("src"), under("src/ui"), under("docs")), (4, 2, 2));
++        assert_eq!(under("README.md"), 0);
++        // One collapsed shows none.
++        assert_eq!(shown(&flat, &["src"]).under(&flat, 2), 0);
++    }
++
++    fn unfold(open: bool) -> Unfold {
++        Unfold {
++            open,
++            first: 3,
++            count: 4,
++            height: 30.0,
++            duration: 200.0,
++            started: now(),
++        }
++    }
++
++    #[test]
++    fn a_folders_rows_show_and_hide_as_its_edge_passes_them() {
++        let opening = unfold(true);
++        assert_eq!(
++            [2, 3, 6, 7].map(|row| opening.part(row)),
++            [Part::Above, Part::Under(0), Part::Under(3), Part::Below]
++        );
++        // A quarter of the way, the first row shows; the next is half there
++        // an eighth later, and drawn in full by then.
++        assert_eq!(opening.hidden(0, 0.0), 1.0);
++        assert_eq!(opening.hidden(0, 0.25), 0.0);
++        assert_eq!(opening.hidden(1, 0.375), 0.5);
++        assert_eq!(
++            (opening.opacity(1, 0.25), opening.opacity(1, 0.375)),
++            (0.0, 1.0)
++        );
++        assert_eq!(
++            (opening.hidden(3, 0.75), opening.hidden(3, 1.0)),
++            (1.0, 0.0)
++        );
++        // Back up: the last row goes first, and all fade by three fifths.
++        let closing = unfold(false);
++        assert_eq!(
++            (closing.hidden(3, 0.0), closing.hidden(3, 0.25)),
++            (0.0, 1.0)
++        );
++        assert_eq!(
++            (closing.hidden(0, 0.75), closing.hidden(0, 1.0)),
++            (0.0, 1.0)
++        );
++        assert_eq!(closing.opacity(0, 0.0), 1.0);
++        assert_eq!(
++            (closing.opacity(0, 0.6), closing.opacity(0, 1.0)),
++            (0.0, 0.0)
++        );
++    }
++
++    #[test]
++    fn the_keyframes_go_along_ease_out() {
++        for p in [0.0, 0.1, 0.5, 0.9, 1.0] {
++            assert!((ease_out(eased_to(p)).1 - p).abs() < 1e-3, "{p}");
++        }
++        // Halfway at about a third of the time, as CSS's.
++        assert!((ease_out(eased_to(0.5)).0 - 0.3425).abs() < 1e-3);
++        let frames = frames(&[0.25, 0.5], |p| p);
++        let offsets: Vec<f32> = frames.iter().map(|f| f.offset.unwrap()).collect();
++        assert_eq!((offsets[0], offsets[offsets.len() - 1]), (0.0, 1.0));
++        assert!(offsets.is_sorted(), "{offsets:?}");
++        assert!(frames.iter().any(|f| (f.value - 0.25).abs() < 1e-3));
++    }
++
+     #[test]
+     fn typeahead_finds_the_next_enabled_label_starting_with_what_was_typed() {
+         let flat = Flat::new(&items());
+diff --git a/crates/nsh-base/tests/base/tree.rs b/crates/nsh-base/tests/base/tree.rs
+index 7702b62..1a88f58 100644
+--- a/crates/nsh-base/tests/base/tree.rs
++++ b/crates/nsh-base/tests/base/tree.rs
+@@ -27,8 +27,11 @@ use nsh_base::{
+     TreeApi, TreeEntry, TreeEvent, TreeItem, TreeRevealOptions, TreeRevealPosition, button, tree,
+ };
+ use nsh_core::{
+-    Command, EventKind, EventPayload, MountItem, NodeId, Size, ViewKind, element::Root,
+-    platform::Os, prelude::*,
++    Command, EventKind, EventPayload, MountItem, NodeId, Size, ViewKind,
++    animation::{AnimationOp, Driver},
++    element::Root,
++    platform::Os,
++    prelude::*,
+ };
+ use nsh_engine::EngineConfig;
+ use nsh_testing::Headless;
+@@ -943,6 +946,8 @@ struct ManyProps {
+     run: u32,
+     /// Its rows scroll sideways (`horizontalScroll`).
+     wide: bool,
++    /// Its folders take 200 ms to open and close (`expandDuration`).
++    unfolds: bool,
+ }
+ 
+ fn sized(folders: usize, files: usize) -> ManyProps {
+@@ -953,6 +958,7 @@ fn sized(folders: usize, files: usize) -> ManyProps {
+         height: 300.0,
+         run: new_run(),
+         wide: false,
++        unfolds: false,
+     }
+ }
+ 
+@@ -974,6 +980,7 @@ fn Many(props: ManyProps) -> impl IntoElement {
+             tree()
+                 .items(items)
+                 .horizontal_scroll(props.wide)
++                .expand_duration(if props.unfolds { 200.0 } else { 0.0 })
+                 .default_expanded(
+                     props
+                         .open
+@@ -1889,3 +1896,161 @@ fn a_horizontal_tree_scrolls_sideways_and_keeps_left_and_right_for_folders() {
+     key(&mut app, "f1");
+     see(&mut app, "at:300,0 600x300");
+ }
++
++#[test]
++fn a_large_folder_that_unfolds_makes_only_the_rows_in_view() {
++    let props = ManyProps {
++        open: Vec::new(),
++        unfolds: true,
++        ..sized(2, 2000)
++    };
++    let mut app = launch(nsh_testing::windowed_root_with::<Many>(move || {
++        props.clone()
++    }));
++    app.wait_for("role:treeitem[Folder 0]").unwrap();
++    app.press("role:treeitem[Folder 0]").unwrap();
++    app.wait_for("role:treeitem[File 0]").unwrap();
++    let shown = rows(&app);
++    assert!(shown < 60, "{shown} rows made");
++    single_press_pause(&mut app);
++    app.press("role:treeitem[Folder 0]").unwrap();
++    app.wait_for_gone("role:treeitem[File 0]", Duration::from_secs(5))
++        .unwrap();
++    assert!(rows(&app) < 60);
++}
++
++/// [`files`], rows 30 points tall, whose folders take 200 ms to open and
++/// close; what the user selected as `log:…`.
++#[component]
++fn Unfolds() -> impl IntoElement {
++    let log = signal(Vec::<String>::new());
++    view()
++        .child(
++            tree()
++                .items(files())
++                .item_class("h-[30px]")
++                .estimated_item_size(px(30.0))
++                .expand_duration(200.0)
++                .on_selected_change(move |e: &TreeEvent| {
++                    if let TreeEvent::SelectedChange(id, _) = e {
++                        log.update(|l| l.push(id.to_string()));
++                    }
++                })
++                .w(px(300.0))
++                .h(px(400.0)),
++        )
++        .child(text(move || format!("log:{}", log.get().join(" "))))
++}
++
++/// Where the rows' 200 ms moves end, as the batches applied from now on
++/// start them: the rows below a folder move by a timing each.
++type Moves = Arc<Mutex<Vec<f32>>>;
++
++fn start_unfolds(reduce_motion: bool) -> (Headless, Moves) {
++    let mut config = EngineConfig {
++        viewport: Size::new(px(800.0), px(844.0)),
++        ..EngineConfig::new(nsh_testing::windowed_root::<Unfolds>())
++    };
++    config.environment.os = Os::MacOs;
++    config.environment.reduce_motion = reduce_motion;
++    let mut app = Headless::start(config).unwrap();
++    app.first_render().unwrap();
++    app.wait_for("role:treeitem[docs]").unwrap();
++    let moves = Moves::default();
++    let into = moves.clone();
++    app.observe(move |_, batch| {
++        for item in &batch.items {
++            if let MountItem::Animation(AnimationOp::Start {
++                driver: Driver::Timing {
++                    to, duration_ms, ..
++                },
++                ..
++            }) = item
++                && *duration_ms == 200.0
++            {
++                into.lock().unwrap().push(*to);
++            }
++        }
++    });
++    (app, moves)
++}
++
++#[test]
++fn a_folder_unfolds_and_folds_over_its_duration() {
++    let (mut app, moves) = start_unfolds(false);
++    // Opening: its two rows are there, and `vendor` and `README.md` below
++    // move from where they were to their places.
++    app.press("role:treeitem[docs]").unwrap();
++    app.wait_for("role:treeitem[guide.md]").unwrap();
++    single_press_pause(&mut app);
++    let opened = std::mem::take(&mut *moves.lock().unwrap());
++    assert!(opened.len() >= 2, "{opened:?}");
++    assert!(opened.iter().all(|to| *to == 0.0), "{opened:?}");
++    // Closing: they move up by the two rows, which go once they have.
++    app.press("role:treeitem[docs]").unwrap();
++    let seen = moves.clone();
++    app.wait_until(
++        "the rows below moving up",
++        Duration::from_secs(5),
++        move |_| {
++            seen.lock()
++                .unwrap()
++                .iter()
++                .filter(|to| **to == -60.0)
++                .count()
++                >= 2
++        },
++    )
++    .unwrap();
++    app.wait_for_gone("role:treeitem[guide.md]", Duration::from_secs(5))
++        .unwrap();
++    single_press_pause(&mut app);
++    assert_eq!(rows(&app), 4);
++}
++
++#[test]
++fn with_reduced_motion_a_folder_opens_and_closes_at_once() {
++    let (mut app, moves) = start_unfolds(true);
++    app.press("role:treeitem[docs]").unwrap();
++    app.wait_for("role:treeitem[guide.md]").unwrap();
++    single_press_pause(&mut app);
++    app.press("role:treeitem[docs]").unwrap();
++    app.wait_for_gone("role:treeitem[guide.md]", Duration::from_secs(5))
++        .unwrap();
++    assert!(moves.lock().unwrap().is_empty());
++}
++
++#[test]
++fn presses_while_a_folder_folds_reach_the_rows_that_stay() {
++    let (mut app, _) = start_unfolds(false);
++    app.press("role:treeitem[docs]").unwrap();
++    app.wait_for("role:treeitem[guide.md]").unwrap();
++    let leaving = id(&app, "role:treeitem[guide.md]");
++    single_press_pause(&mut app);
++    app.press("role:treeitem[docs]").unwrap();
++    // At once: the row that goes takes no press, the one below does.
++    app.engine()
++        .control()
++        .dispatch_event(leaving, EventKind::Press, EventPayload::None);
++    app.press("role:treeitem[README.md]").unwrap();
++    see(&mut app, "log:docs README.md");
++    single_press_pause(&mut app);
++    see(&mut app, "log:docs README.md");
++    assert_eq!(rows(&app), 4);
++}
++
++#[test]
++fn a_folder_toggled_again_midway_ends_as_it_was_left() {
++    let (mut app, _) = start_unfolds(false);
++    for _ in 0..3 {
++        app.press("role:treeitem[docs]").unwrap();
++    }
++    single_press_pause(&mut app);
++    assert_eq!(app.screen().count("role:treeitem[guide.md]"), Ok(1));
++    assert_eq!(rows(&app), 6);
++    app.press("role:treeitem[docs]").unwrap();
++    app.press("role:treeitem[docs]").unwrap();
++    app.press("role:treeitem[docs]").unwrap();
++    single_press_pause(&mut app);
++    assert_eq!(rows(&app), 4);
++}
