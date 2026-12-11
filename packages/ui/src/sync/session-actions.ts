@@ -93,6 +93,7 @@ import { applyForkInheritance } from "@/lib/sessionForkInheritance"
 import { getSessionGoal } from "@/lib/sessionGoalMetadata"
 import { fetchGoalObjectiveContent, writeGoalObjectiveFile } from "@/lib/goalObjectiveFiles"
 import { isVSCodeRuntime } from "@/lib/desktop"
+import { insertLiveSession, mirrorSessionIntoLiveStores, sessionMutationPatch, sessionsMutationPatch, setLiveSessionStores } from "./live-session-writes"
 
 const MESSAGE_REFETCH_LIMIT = 100
 const SEND_CONFIRMATION_REFETCH_LIMIT = 30
@@ -112,39 +113,6 @@ let _optimisticRemove: ((input: OptimisticRemoveInput) => void) | null = null
 let _optimisticConfirm: ((input: OptimisticConfirmInput) => void) | null = null
 let _optimisticAdmit: ((input: OptimisticConfirmInput) => void) | null = null
 
-function sessionsMutationPatch(
-  state: ReturnType<DirectoryStoreApi["getState"]>,
-  sessionIds: Iterable<string>,
-  deleted: boolean,
-) {
-  const revision = (state.sessionRevision ?? 0) + 1
-  const sessionEventRevision = { ...(state.sessionEventRevision ?? {}) }
-  const sessionDeletedRevision = { ...(state.sessionDeletedRevision ?? {}) }
-  for (const sessionId of sessionIds) {
-    if (deleted) {
-      sessionDeletedRevision[sessionId] = revision
-      delete sessionEventRevision[sessionId]
-    } else {
-      sessionEventRevision[sessionId] = revision
-      delete sessionDeletedRevision[sessionId]
-    }
-  }
-  return {
-    sessionListSource: "live" as const,
-    sessionRevision: revision,
-    sessionEventRevision,
-    sessionDeletedRevision,
-  }
-}
-
-function sessionMutationPatch(
-  state: ReturnType<DirectoryStoreApi["getState"]>,
-  sessionId: string,
-  deleted: boolean,
-) {
-  return sessionsMutationPatch(state, [sessionId], deleted)
-}
-
 function invalidateSessionLoads(sessionId: string, directories: Iterable<string | null | undefined>): void {
   const loader = getImperativeSessionMessageLoader()
   if (!loader) return
@@ -161,6 +129,7 @@ export function setActionRefs(
   enqueueSessionMaterialization?: (directory: string, sessionID: string, messageID: string) => void,
 ) {
   _childStores = childStores
+  setLiveSessionStores(childStores)
   _getDirectory = getDirectory
   _enqueueSessionMaterialization = enqueueSessionMaterialization ?? null
 }
@@ -210,36 +179,6 @@ export function getSessionLastAssistantModel(sessionId: string): { providerID: s
   } catch {
     return null
   }
-}
-
-function updateLiveSession(session: Session, directory?: string): boolean {
-  const stores = _childStores
-  if (!stores) return false
-
-  const candidates = directory
-    ? [[directory, stores.getChild(directory)] as const]
-    : stores.children
-
-  for (const [, store] of candidates) {
-    if (!store) continue
-    const current = store.getState().session
-    const index = current.findIndex((item) => item.id === session.id)
-    if (index === -1) continue
-
-    const next = [...current]
-    next[index] = mergeSessionDirectoryMetadata(session, current[index])
-    store.setState({ session: next })
-    return true
-  }
-
-  return false
-}
-
-export function mirrorSessionIntoLiveStores(session: Session, directory?: string): void {
-  if (directory && updateLiveSession(session, directory)) {
-    return
-  }
-  updateLiveSession(session)
 }
 
 function moveRecordEntries<T>(
@@ -1041,14 +980,8 @@ export async function createSession(
     const sessionDirectory = session.directory || effectiveDirectory || null
     if (sessionDirectory) {
       registerSessionDirectory(session.id, sessionDirectory)
-      const store = _childStores?.ensureChild(sessionDirectory, { bootstrap: false })
-      if (store) {
-        const current = store.getState().session
-        const existing = Binary.search(current, session.id, (candidate) => candidate.id)
-        if (!existing.found) {
-          store.setState({ session: [...current.slice(0, existing.index), session, ...current.slice(existing.index)] })
-        }
-      }
+      _childStores?.ensureChild(sessionDirectory, { bootstrap: false })
+      insertLiveSession(session, sessionDirectory)
       getImperativeSessionMessageLoader()?.initializeCreatedSession({ directory: sessionDirectory, sessionID: session.id })
     }
     if (navigation === "open") useSessionUIStore.getState().setCurrentSession(session.id, sessionDirectory, { transition: selectionTransition })
@@ -2516,7 +2449,7 @@ async function stageRevertToMessage(sessionId: string, messageId: string): Promi
   const sessionIdx = sessions.findIndex((s) => s.id === sessionId)
   if (sessionIdx >= 0) {
     sessions[sessionIdx] = { ...sessions[sessionIdx], revert: { messageID: revertMessageID } }
-    store.setState({ session: sessions })
+    store.setState({ session: sessions, ...sessionMutationPatch(store.getState(), sessionId, false) })
   }
 
   const prevRestoreText = useInputStore.getState().pendingSessionRestores.get(sessionId) ?? null
@@ -2546,7 +2479,7 @@ async function stageRevertToMessage(sessionId: string, messageId: string): Promi
     const idx = updated.findIndex((s) => s.id === sessionId)
     if (idx >= 0) {
       updated[idx] = revertedSession
-      store.setState({ session: updated })
+      store.setState({ session: updated, ...sessionMutationPatch(store.getState(), sessionId, false) })
     }
     if (directory) {
       sessionEvents.requestGitRefresh({ directory })
@@ -2563,6 +2496,7 @@ async function stageRevertToMessage(sessionId: string, messageId: string): Promi
     }
     store.setState({
       session: rollback,
+      ...sessionMutationPatch(store.getState(), sessionId, false),
     })
     useInputStore.getState().setPendingSessionRestore(sessionId, prevRestoreText)
     useInputStore.getState().setAttachedFiles(prevTargetAttachments, restoreIdentity)
@@ -2599,7 +2533,7 @@ async function openForkedSession(store: DirectoryStoreApi, sourceSessionId: stri
   const searchResult = Binary.search(sessions, forkedSession.id, (s) => s.id)
   if (!searchResult.found) {
     sessions.splice(searchResult.index, 0, forkedSession)
-    store.setState({ session: sessions })
+    store.setState({ session: sessions, ...sessionMutationPatch(store.getState(), forkedSession.id, false) })
   }
   await inheritForkState(sourceSessionId, forkedSession, directory, expectedRuntimeKey, isCurrent)
   if (!isCurrent()) return false
