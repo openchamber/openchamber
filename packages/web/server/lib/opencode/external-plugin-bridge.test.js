@@ -756,6 +756,45 @@ describe('external-plugin-bridge', () => {
     }
   });
 
+  it('sends openchamber_report to the OpenChamber server from a shared OpenCode service', async () => {
+    const dataDir = await createTempDir('oc-ext-report-');
+    const runtime = createExternalPluginBridgeRuntime({
+      fsPromises: fs,
+      path,
+      dataDir,
+      readSettings: () => ({ agentControlToolEnabled: true }),
+      ensureCredentials: () => ({ url: 'http://127.0.0.1:41234/api/openchamber/agent-tool', token: 'tok' }),
+      isExternalLocal: () => true,
+    });
+    const requests = [];
+    vi.stubGlobal('fetch', async (url, init) => {
+      requests.push({ url, authorization: init.headers.authorization, body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({ schemaVersion: 1, ok: true, action: 'report.send' }), { status: 200 });
+    });
+    let cleanup;
+    try {
+      const pluginDir = await runtime.materializePlugin();
+      await runtime.syncBridge();
+      const mod = await import(`${path.join(pluginDir, 'index.js')}?t=${Date.now()}`);
+      const mock = createMockPluginContext();
+      cleanup = await mod.default.setup(mock.ctx);
+      const { added } = mock.runToolTransform();
+      const result = await added.openchamber_report.execute(
+        { action: 'report.send', parameters: { state: 'done', summary: 'finished' } },
+        { sessionID: 'ses_child', id: 'call_1', progress: () => {}, signal: new AbortController().signal },
+      );
+      expect(requests).toHaveLength(1);
+      expect(requests[0].url).toBe('http://127.0.0.1:41234/api/openchamber/agent-tool');
+      expect(requests[0].authorization).toBe('Bearer tok');
+      expect(requests[0].body).toMatchObject({ tool: 'openchamber_report', sessionID: 'ses_child', input: { action: 'report.send', state: 'done', summary: 'finished' } });
+      expect(JSON.parse(result.content)).toMatchObject({ ok: true, action: 'report.send' });
+    } finally {
+      vi.unstubAllGlobals();
+      await cleanup?.();
+      await runtime.cleanupBridge();
+    }
+  });
+
   it('registers extension skills and commands while active and clears them on close', async () => {
     const dataDir = await createTempDir('oc-ext-skills-');
     const skillsRoot = await createTempDir('oc-ext-skill-root-');
