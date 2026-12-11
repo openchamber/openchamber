@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
+import { createProjectIdFromPath } from '@/lib/projectId';
 import { holdOrder, rankByLatestActivity, sortProjectsByOrder } from './projectSort';
 
 const projects = [
@@ -43,6 +44,12 @@ describe('rankByLatestActivity', () => {
 
   test('puts the project with the newest session first, idle ones after in incoming order', () => {
     expect(rankByLatestActivity(projects, 'recent', (p) => p.id, sessions).map((p) => p.id)).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  test("keeps a machine's project after this computer's, however new its sessions are", () => {
+    const machine = createProjectIdFromPath('/nodes/a1b2c3d4e5f6/srv/notes');
+    const withMachine = new Map([...sessions, [machine, [{ time: { updated: 90 } }]]]);
+    expect(rankByLatestActivity([{ id: machine }, ...projects], 'recent', (p) => p.id, withMachine).map((p) => p.id)).toEqual(['a', 'b', 'c', 'd', machine]);
   });
 
   test('leaves every other sort alone', () => {

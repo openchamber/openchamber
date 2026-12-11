@@ -52,6 +52,7 @@ import { createNodeEventSources } from './events.js';
 import type { NodeUiEvent } from './events.js';
 import { createNodesHost, NODE_SESSION_READ_TIMEOUT_MS } from './host.js';
 import type { NodesHost } from './host.js';
+import { createHubProjects } from './hub-projects.js';
 import type { ExternalEnrollRequest } from './enroll.js';
 import type { RelayRoute } from './registry.js';
 import { registerNodesRoutes } from './http.js';
@@ -119,7 +120,6 @@ const readDefaultBranch = async (directory: string) => {
 };
 
 const MODELS_TTL_MS = 60_000;
-const HUB_PROJECTS_TTL_MS = 60_000;
 const METADATA_TIMEOUT_MS = 5_000;
 const MAX_METADATA_BYTES = 1024 * 1024;
 
@@ -236,10 +236,11 @@ export interface MachinesExtension {
   hiddenSources?: readonly string[];
 }
 
-export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes, version, readSettings, readSessionStates, openCodeClient, getServerId, getRelayIdentity, authenticateClientToken, agentsOff, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, publishedStatus, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, extend }: {
+export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes, version, readSettings, readSessionStates, openCodeClient, getServerId, getRelayIdentity, authenticateClientToken, agentsOff, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, publishedStatus, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, subscribeSettingsChanges = () => () => undefined, extend }: {
   pendingWorkflowNodes?: () => Promise<Set<string>>;
   updateSettings?: UpdateSettingsFromDisk;
   desktopForward?: DesktopForward | null;
+  subscribeSettingsChanges?: (listener: (change: { changedKeys: readonly string[] }) => void) => () => void;
   isSpaceSessionId?: (sessionId: string) => boolean;
   extend?: (hub: MachinesHubAccess) => MachinesExtension;
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
@@ -307,7 +308,19 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     readWorktrees: async (projectDirectory) => (await getWorktrees(projectDirectory)).flatMap(({ path, branch, title, pinnedAt, pinList }) =>
       path ? [{ path, branch, ...(title && { title }), ...(pinnedAt !== undefined && { pinnedAt }), ...(pinList && { pinList }) }] : []),
   });
-  const hubProjects = cached<NodeProject[]>(HUB_PROJECTS_TTL_MS, projects);
+  const readProjectPaths = async () => projectEntries((await readMachineSettings(readSettings)).projects).map((project) => ({ path: project.path }));
+  const hubProjects = createHubProjects<NodeProject>({
+    readPaths: async () => (await readProjectPaths()).map((project) => project.path),
+    readProjects: projects,
+    onChange: async () => {
+      if (areRemoteMachinesBlocked()) return;
+      for (const node of await host.known()) events.reread(node.id);
+    },
+  });
+  const unsubscribeSettings = subscribeSettingsChanges((change) => {
+    if (!change.changedKeys.includes('projects')) return;
+    hubProjects.projectsSaved().catch((error: Error) => { console.warn(`[nodes] the hub's projects could not be read: ${error.message}`); });
+  });
   const delegations = createDelegations({ directory });
   const parentOn = (nodeId: string) => (sessionId: string) => delegations.find(nodeId, sessionId)?.parentSessionId ?? null;
 
@@ -316,7 +329,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     .then(() => true, (error) => (isSessionNotFound(error) ? false : null));
   const projectSession = (nodeId: string, record: JsonValue) => projectDelegatedParent(record, parentOn(nodeId));
   const sessions = createNodeSessions({
-    host, readHubProjects: hubProjects, hubHolds, claimsStore: createClaimsStore({ directory }), project: projectSession,
+    host, readHubProjects: hubProjects.read, hubHolds, claimsStore: createClaimsStore({ directory }), project: projectSession,
     onListChange: (nodeId) => globalEventHub.injectEvent({
       directory: 'global', nodeId, payload: { type: 'openchamber:node-stream', properties: { nodeId, state: 'list' } },
     }),
@@ -514,7 +527,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     readSessionStates,
     getServerId,
     readServerLabel,
-    readProjectPaths: async () => projectEntries((await readMachineSettings(readSettings)).projects).map((project) => ({ path: project.path })),
+    readProjectPaths,
     addNode: (request) => host.add(request),
   }) ?? null;
   hiddenSources = new Set(extension?.hiddenSources ?? []);
@@ -593,6 +606,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     unsubscribeHubStatus();
     dispatcher.close();
     unsubscribeSatellite();
+    unsubscribeSettings();
     host.close();
     satelliteRuntime.close();
     setSatelliteHooks({ stateOf: () => null });

@@ -107,6 +107,7 @@ export const createSessionOwnershipIndex = (
       projectRoot,
       scopeDirectory: projectRoot,
       kind: 'project',
+      nodeId: nodeIdOfLocation(projectRoot) ?? undefined,
     });
   }
 
@@ -279,7 +280,7 @@ export const createSessionOwnershipIndex = (
         && projectByRoot.get(association.projectRoot)?.id === association.projectId
         ? ownerByDirectory.get(association.projectRoot)
         : null;
-      const nestedWorktreeOwner = exactOwner?.kind === 'node' && sessionDirectory && machineWorktrees.rootOf(sessionDirectory)
+      const nestedWorktreeOwner = exactOwner?.nodeId && sessionDirectory && machineWorktrees.rootOf(sessionDirectory)
         ? resolveNodeWorktreeOwner(session, sessionDirectory)
         : null;
       const owner = nestedWorktreeOwner ?? exactOwner ?? associationOwner ?? resolveFallbackOwner(session, sessionDirectory);

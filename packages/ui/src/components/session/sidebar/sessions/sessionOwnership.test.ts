@@ -71,6 +71,24 @@ describe('createSessionOwnershipIndex', () => {
     });
   });
 
+  test("a worktree kept inside a machine's own project takes its sessions from the project", () => {
+    const island = 'a1b2c3d4e5f6';
+    const checkout = `/nodes/${island}/srv/app`;
+    const worktree = `${checkout}/.wt/fix`;
+    const ownership = createSessionOwnershipIndex(
+      [
+        ownershipSession('root', { directory: checkout }),
+        ownershipSession('nested', { directory: `${worktree}/src` }),
+      ],
+      [{ id: 'machine-app', normalizedPath: checkout }],
+      new Map(), false, [], [], [], undefined,
+      [{ nodeId: island, directory: checkout, projectDirectory: checkout, worktrees: [worktree] }],
+    );
+
+    expect(ownership.bySessionId.get('root')?.scopeDirectory).toBe(checkout);
+    expect(ownership.bySessionId.get('nested')).toMatchObject({ projectId: 'machine-app', scopeDirectory: worktree });
+  });
+
   test('assigns sessions to the deepest project and registered worktree', () => {
     const sessions = [
       { id: 'nested', directory: '/projects/app/packages/admin/src' },

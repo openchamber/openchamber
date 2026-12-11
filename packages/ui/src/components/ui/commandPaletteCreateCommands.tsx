@@ -6,6 +6,7 @@ import type { useI18n } from '@/lib/i18n';
 import type { ShortcutActionId } from '@/lib/shortcuts';
 import { openNewWorktreeDialog, toggleSessionGoal } from '@/lib/paletteCommands';
 import { createWorktreeSession } from '@/lib/worktreeSessionCreator';
+import { machineProjectInView } from '@/lib/worktrees/machineProjectInView';
 import { openOrToggleLeadDraft } from '@/sync/session-lead';
 
 export type CommandEntry = {
@@ -38,7 +39,7 @@ export const createCommands = ({ t, run, startSession }: { t: ReturnType<typeof 
     shortcutId: 'new_chat_worktree',
     searchText: t('commandPalette.item.quickWorktree'),
     onSelect: run(() => {
-      void createWorktreeSession();
+      void createWorktreeSession(machineProjectInView());
     }),
   },
   {

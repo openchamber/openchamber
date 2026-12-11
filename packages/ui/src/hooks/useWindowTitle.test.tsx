@@ -33,6 +33,8 @@ test('desktop titles follow saved instance names across transport changes and re
   const { useWindowTitle } = await import('./useWindowTitle');
   const { I18nProvider } = await import('@/lib/i18n');
   const { useProjectsStore } = await import('@/stores/useProjectsStore');
+  const { applyNodeMarks, parseNodeMarks } = await import('@/lib/locations/nodes-store');
+  const { useSessionUIStore } = await import('@/sync/session-ui-store');
   const { markMiniChatWindow } = await import('@/lib/miniChatWindow');
   const previousProjects = useProjectsStore.getState();
   useProjectsStore.setState({ activeProjectId: null });
@@ -51,6 +53,14 @@ test('desktop titles follow saved instance names across transport changes and re
       useProjectsStore.setState({ projects: [{ id: 'p', path: '/work/demo' }], activeProjectId: 'p' });
     });
     expect(document.title).toBe('demo | Local | OpenChamber');
+
+    // A machine's own project is never the active one, so its session names it.
+    await act(async () => {
+      applyNodeMarks(parseNodeMarks([{ id: 'a1b2c3d4e5f6', state: 'complete', reach: 'online', projects: [{ directory: '/nodes/a1b2c3d4e5f6/srv/notes', path: '/srv/notes', name: 'notes' }] }]));
+      useSessionUIStore.setState({ currentSessionId: 'on-machine', currentSessionDirectory: '/nodes/a1b2c3d4e5f6/srv/notes' });
+    });
+    expect(document.title).toBe('notes | Local | OpenChamber');
+    await act(async () => useSessionUIStore.setState({ currentSessionId: null, currentSessionDirectory: null }));
     await act(async () => {
       switchRuntimeEndpoint({ apiBaseUrl: 'https://server.example', runtimeKey: 'host:remote' });
     });

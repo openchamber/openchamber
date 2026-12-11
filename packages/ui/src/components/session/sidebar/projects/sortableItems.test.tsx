@@ -7,13 +7,14 @@ const REVEAL_LABEL = /Finder|Explorer|file manager/i;
 const COPY_PATH_LABEL = /^Copy path$/;
 const SOURCE_BOARD_LABEL = /^Issues and PRs$/;
 
-type ProjectMenuOptions = { onOpenFolder?: () => void; fileManager?: FileManager; isRepo?: boolean; onOpenSourceBoard?: () => void };
+type ProjectMenuOptions = { onOpenFolder?: () => void; fileManager?: FileManager; isRepo?: boolean; onOpenSourceBoard?: () => void; disabled?: boolean };
 
-const ProjectItem = ({ onOpenFolder, fileManager, isRepo = false, onOpenSourceBoard, SortableProjectItem }: ProjectMenuOptions & { SortableProjectItem: typeof import('./sortableItems').SortableProjectItem }) => {
+const ProjectItem = ({ onOpenFolder, fileManager, isRepo = false, onOpenSourceBoard, disabled, SortableProjectItem }: ProjectMenuOptions & { SortableProjectItem: typeof import('./sortableItems').SortableProjectItem }) => {
   const [openMenuKey, setOpenMenuKey] = React.useState<string | null>(null);
   return (
     <SortableProjectItem
       id="project-1"
+      disabled={disabled}
       projectLabel="repo"
       projectDescription="/repo"
       projectDirectory="/repo"
@@ -73,6 +74,7 @@ const renderOpenProjectMenu = async (options: ProjectMenuOptions = {}) => {
   const revealItem = () => menuItem(REVEAL_LABEL);
   const copyPathItem = () => menuItem(COPY_PATH_LABEL);
   const sourceBoardItem = () => menuItem(SOURCE_BOARD_LABEL);
+  const newSessionButton = () => container.querySelector('[aria-label="New draft session"]');
   const cleanup = async () => {
     await act(async () => root.unmount());
     fetchStub.mockRestore();
@@ -82,7 +84,7 @@ const renderOpenProjectMenu = async (options: ProjectMenuOptions = {}) => {
     }
     await win.happyDOM.close();
   };
-  return { revealItem, copyPathItem, sourceBoardItem, copied, cleanup };
+  return { revealItem, copyPathItem, sourceBoardItem, newSessionButton, copied, cleanup };
 };
 
 const fileManagers = [
@@ -105,6 +107,15 @@ for (const [fileManager, label] of fileManagers) {
     }
   });
 }
+
+test('a project that cannot be dragged still offers its buttons', async () => {
+  const menu = await renderOpenProjectMenu({ isRepo: true, disabled: true });
+  try {
+    expect(menu.newSessionButton()?.matches('[aria-disabled="true"] *')).toBe(false);
+  } finally {
+    await menu.cleanup();
+  }
+});
 
 test('the project menu has no reveal entry without a reveal action', async () => {
   const menu = await renderOpenProjectMenu();

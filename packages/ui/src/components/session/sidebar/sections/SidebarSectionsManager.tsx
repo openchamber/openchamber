@@ -47,12 +47,15 @@ import {
   type SidebarSectionTemplate,
 } from '@/lib/sidebarSections';
 import { cn, formatDirectoryName } from '@/lib/utils';
+import { nodeIdOfLocation } from '@/lib/locations/location';
+import { nodeMarkOf, useNodesStore } from '@/lib/locations/nodes-store';
 import { normalizePath } from '@/lib/pathNormalization';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useSessionFoldersStore } from '@/stores/useSessionFoldersStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useProjectsInSidebarOrder } from '../list/useProjectsInSidebarOrder';
+import { useMachineProjects } from '../list/useMachineProjects';
 import { keepRowInList, ROW_DRAG_AUTO_SCROLL, ROW_SORT_TRANSITION, useRowDragSensors } from '../rowDrag';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
@@ -476,9 +479,14 @@ const SectionEditor: React.FC<{ draft: CustomSidebarSection }> = ({ draft }) => 
   const isNew = useSidebarSectionsUiStore((state) => state.draftIsNew);
   const matchCount = useSidebarSectionsUiStore((state) => state.draftMatchCount);
   const pinLists = useSessionDisplayStore((state) => state.pinLists);
-  const projects = useProjectsInSidebarOrder(useProjectsStore((state) => state.projects));
+  const registeredProjects = useProjectsInSidebarOrder(useProjectsStore((state) => state.projects));
+  const projects = [...registeredProjects, ...useMachineProjects(registeredProjects)];
+  const nodes = useNodesStore((state) => state.nodes);
   const foldersMap = useSessionFoldersStore((state) => state.foldersMap);
-  const projectLabelOf = (project: (typeof projects)[number]): string => project.label?.trim() || formatDirectoryName(project.path, null) || project.path;
+  const projectLabelOf = (project: (typeof projects)[number]): string => {
+    const label = project.label?.trim() || formatDirectoryName(project.path, null) || project.path;
+    return nodeIdOfLocation(project.path) ? `${label} · ${nodeMarkOf(nodes, project.path)?.name || t('sessions.sidebar.grouping.machineUnnamed')}` : label;
+  };
   const [phraseDraft, setPhraseDraft] = React.useState<string | null>(null);
   const nameId = React.useId();
   const byProjects = draft.grouping === 'project';

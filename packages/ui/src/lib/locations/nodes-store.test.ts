@@ -91,6 +91,62 @@ describe('the nodes mark of the global session list', () => {
     expect(isDirectoryOffline('/home/me/app')).toBe(false);
   });
 
+  test('while a machine is off, the repositories this computer gets and closes keep deciding its projects', () => {
+    const before = wire({ projects: [{ directory: `/nodes/${ID}/home/me/app`, path: '/home/me/app', identity: 'github.com/me/app' }] });
+    applyNodeMarks(parseNodeMarks([before]));
+    const off = { reach: 'unreachable', projects: [], projectsKnown: false };
+    const hubProject = () => useNodesStore.getState().nodes.get(ID)?.projects[0]?.hubProjectDirectory;
+
+    applyNodeMarks(parseNodeMarks([wire({ ...off, hubProjects: { 'github.com/me/other': ['/Users/me/other'] } })]));
+    expect(hubProject()).toBeNull();
+
+    applyNodeMarks(parseNodeMarks([wire({ ...off, hubProjects: { 'github.com/me/app': ['/Users/me/app'] } })]));
+    expect(hubProject()).toBe('/Users/me/app');
+    const joined = useNodesStore.getState().nodes.get(ID)?.projects;
+
+    applyNodeMarks(parseNodeMarks([wire({ ...off })]));
+    expect(useNodesStore.getState().nodes.get(ID)?.projects).toBe(joined);
+
+    applyNodeMarks(parseNodeMarks([wire({ ...off, hubProjects: { 'github.com/me/other': ['/Users/me/app'] } })]));
+    expect(hubProject()).toBeNull();
+  });
+
+  test('a repository that cannot be read, here or on the machine, leaves the project where it was', () => {
+    const X = 'github.com/me/app';
+    const [A, B, C] = ['/Users/me/app', '/Users/me/app-copy', '/Users/me/app-third'];
+    const send = (patch: Parameters<typeof wire>[0], identity: string | null, hubProjectDirectories: string[] = [], project: { identityUnread?: true } = {}) => {
+      applyNodeMarks(parseNodeMarks([wire({ ...patch, projects: [{ directory: `/nodes/${ID}/home/me/app`, path: '/home/me/app', identity, hubProjectDirectories, hubProjectDirectory: hubProjectDirectories[0] ?? null, ...project }] })]));
+      const { identity: known, hubProjectDirectory: first, hubProjectDirectories: all } = useNodesStore.getState().nodes.get(ID)?.projects[0] ?? {};
+      expect(first).toBe(all?.[0] ?? null);
+      return { known, all };
+    };
+    const machineUnread = (hubProjects: Record<string, string[]>) => send({ hubProjects }, null, [], { identityUnread: true });
+    const before = () => expect(send({}, X, [A, B])).toEqual({ known: X, all: [A, B] });
+
+    before();
+    expect(send({ hubProjectsUnread: [A] }, X, [B]).all).toEqual([A, B]);
+    expect(send({ hubProjectsUnread: true }, X).all).toEqual([A, B]);
+    expect(machineUnread({ [X]: [A, B] })).toEqual({ known: X, all: [A, B] });
+    const kept = useNodesStore.getState().nodes;
+    machineUnread({ [X]: [A, B] });
+    expect(useNodesStore.getState().nodes).toBe(kept);
+    applyNodeMarks(parseNodeMarks([wire({ reach: 'unreachable', projects: [], projectsKnown: false, hubProjects: {}, hubProjectsUnread: [A] })]));
+    expect(useNodesStore.getState().nodes.get(ID)?.projects[0].hubProjectDirectories).toEqual([A]);
+
+    before();
+    expect(machineUnread({ [X]: [B, A] }).all).toEqual([B, A]);
+    before();
+    expect(send({ hubProjectsUnread: ['/Users/me/other'] }, X, [B, A]).all).toEqual([B, A]);
+    before();
+    expect(send({ hubProjectsUnread: [B] }, X, [C]).all).toEqual([B, C]);
+    before();
+    expect(machineUnread({ 'github.com/me/other': [A, B] })).toEqual({ known: X, all: [] });
+    before();
+    expect(send({ hubProjectsUnread: [A, B] }, 'github.com/me/other').all).toEqual([]);
+    before();
+    expect(send({ hubProjectsUnread: [C] }, X).all).toEqual([]);
+  });
+
   test('machines that hold a hub project are found by that project, trailing slash or not', () => {
     applyNodeMarks(parseNodeMarks([wire(), wire({ id: OTHER, projects: [] })]));
     const nodes = useNodesStore.getState().nodes;

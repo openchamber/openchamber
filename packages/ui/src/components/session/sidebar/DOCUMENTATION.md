@@ -2161,12 +2161,29 @@ group order reads those ranks too.
 
 ## Machines
 
-The Projects tree lists only registered projects. Sessions of a matching machine
+The Projects tree lists registered projects. Sessions of a matching machine
 checkout are ordinary rows of their project's root group, ordered by time with
 the local sessions and capped by the same Show more. If the preferred hub
 checkout is gone, the first registered match in the machine mark owns the
-sessions. A checkout without a registered match has no project or row. It
-remains visible in Settings → Machines.
+sessions. A checkout without a registered match is a project of its own
+(`list/useMachineProjects.ts`): after the registered projects in every sort,
+the machine's name and status beside its label (`ProjectMachineMark`). Its id
+comes from its machine folder, so its sessions, worktrees, folders and place in
+a user section follow the ordinary project rules. Its header leaves out what
+only a registered project or a folder on this computer has (Close, Edit,
+reordering, reveal, Manage worktrees, Spaces, Source Board), and New worktree
+shows while the machine is online. No project list holds its fold, so the fold
+stays in the browser's `oc.sessions.projectCollapse` key.
+A machine's folder never decides the active project, so what starts from an
+open machine session asks `lib/locations/machineProjectAt.ts` for its project:
+New session (`sync/draft-project.ts`), and a quick worktree and the command
+palette's New worktree (`lib/worktrees/machineProjectInView.ts`). New worktree
+(shortcut, menu, Quick worktree, dialog) keeps a matched registered project's id
+for grouping but always works in the machine's checkout, so the worktree is made
+on that machine; a machine folder no project resolves for, an offline machine
+included, still targets the machine and never falls back to this computer. The chat
+header and the window title name it through `../useOpenProjectLabel.ts`. The
+projects leave the sidebar when the policy's `remoteMachines` is off.
 
 The root group's folder scopes include every matched checkout next to the
 project root (`folderScopes`), so the checkout's folders, its filed sessions
@@ -2211,6 +2228,16 @@ filter would otherwise drop every machine session before ownership sees it.
 
 A machine that is offline uses the existing read-only session behavior. VS Code
 shows no machine sessions or groups.
+
+### Why a machine's own project is a project header and not only a row in Settings
+
+Work on a machine whose repository this computer does not have had no place in
+the sidebar, only in Settings → Machines, while a checkout that matches a
+project shows under it. Before 2026-12-06 such projects sat in a folded section per machine
+below the list; they were removed with the "On <machine>" groups and not given
+another place. One list per project stays (2026-12-07): a project appears once,
+under its own header, and the header joins the registered project as soon as
+this computer adds the repository (maintainer decision, 2026-12-10).
 
 ### Why machine sessions join the project's root group and not an "On <machine>" group
 

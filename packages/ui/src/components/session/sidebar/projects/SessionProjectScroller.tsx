@@ -73,6 +73,8 @@ import { isSessionInWork } from '@/lib/sessionWorkMetadata';
 import { useOpenProjectOnBoard } from '@/components/sourceBoard/openTrackerItem';
 import { useProjectsInSidebarOrder } from '../list/useProjectsInSidebarOrder';
 import { useResumeOpenCodeFolder } from '@/components/projects/useOpenCodeTrustPause';
+import { machinePathOf } from '@/lib/locations/location';
+import { traitsOf } from '@/lib/locations/traits';
 
 type SessionProjectScrollerState = Pick<SessionGroupSectionProps,
   | 'editingId'
@@ -130,7 +132,7 @@ export type SessionProjectScrollerActions = {
   setActiveProjectIdOnly: (id: string) => void;
   setSessionSwitcherOpen: (open: boolean) => void;
   openNewSessionDraft: (options?: { selectedProjectId?: string | null; directoryOverride?: string | null; preserveDirectoryOverride?: boolean; targetFolderId?: string; target?: 'chat' | 'project'; lead?: boolean }) => void;
-  openNewWorktreeDialog: () => void;
+  openNewWorktreeDialog: (project: { id: string; path: string }) => void;
   openWorktreesPage: (id: string) => void;
   openProjectEditDialog: (id: string) => void;
   removeProject: (id: string) => void;
@@ -198,10 +200,14 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
 
   const projectPickerProjects = React.useMemo(() => model.projectSections.map((section) => section.project), [model.projectSections]);
   const orderedPickerProjects = useProjectsInSidebarOrder(projectPickerProjects, model.singleProjectMode);
-  const projectPickerOptions = React.useMemo(() => orderedPickerProjects.map((project) => ({
+  const projectPickerOptions = React.useMemo(() => [
+    ...orderedPickerProjects.filter((project) => !traitsOf(project.normalizedPath).foreignDisk),
+    ...orderedPickerProjects.filter((project) => traitsOf(project.normalizedPath).foreignDisk),
+  ].map((project) => ({
     id: project.id,
+    projectDirectory: project.normalizedPath,
     projectLabel: getProjectLabel(project, view.homeDirectory),
-    projectDescription: formatPathForDisplay(project.normalizedPath, view.homeDirectory),
+    projectDescription: formatPathForDisplay(machinePathOf(project.normalizedPath), view.homeDirectory),
     projectIcon: project.icon,
     projectColor: project.color,
     projectIconImage: project.iconImage,
@@ -380,13 +386,14 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
       const project = row.section.project;
       const label = getProjectLabel(project, view.homeDirectory);
       const sortGroup = projectSortGroupById.get(project.id) ?? PROJECTS_SORT_GROUP;
+      const registered = !traitsOf(project.normalizedPath).foreignDisk;
       return <SortableProjectItem
         id={project.id}
         sortGroup={sortGroup}
         disabled={model.singleProjectMode || model.state.editingId !== null
-          || (sortGroup === PROJECTS_SORT_GROUP && view.projectSortOrder !== 'manual')}
+          || (sortGroup === PROJECTS_SORT_GROUP && (!registered || view.projectSortOrder !== 'manual'))}
         projectLabel={label}
-        projectDescription={formatPathForDisplay(project.normalizedPath, view.homeDirectory)}
+        projectDescription={formatPathForDisplay(machinePathOf(project.normalizedPath), view.homeDirectory)}
         projectDirectory={project.normalizedPath}
         projectIcon={project.icon} projectColor={project.color} projectIconImage={project.iconImage} projectIconBackground={project.iconBackground}
         isCollapsed={row.collapsed} isRepo={Boolean(model.projectRepoStatus.get(project.id))}
@@ -430,23 +437,23 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
             setActiveProjectIdOnly: actions.setActiveProjectIdOnly,
             setSessionSwitcherOpen: actions.setSessionSwitcherOpen,
           });
-          actions.openNewWorktreeDialog();
+          actions.openNewWorktreeDialog({ id: project.id, path: project.normalizedPath });
         }}
-        onManageWorktrees={() => actions.openWorktreesPage(project.id)}
-        onManageSpaces={spacesPageAvailable ? () => useUIStore.getState().setSpacesPageProjectId(project.id) : undefined}
-        onOpenSourceBoard={openProjectOnBoard ? () => openProjectOnBoard(project.id) : undefined}
+        onManageWorktrees={registered ? () => actions.openWorktreesPage(project.id) : undefined}
+        onManageSpaces={registered && spacesPageAvailable ? () => useUIStore.getState().setSpacesPageProjectId(project.id) : undefined}
+        onOpenSourceBoard={registered && openProjectOnBoard ? () => openProjectOnBoard(project.id) : undefined}
         onNewFolder={() => {
           if (row.collapsed) actions.toggleProject(project.id);
           const folder = useSessionFoldersStore.getState().createFolder(project.normalizedPath, t('sessions.sidebar.folders.newFolderTitle'));
           model.groupProps.startFolderRename(project.normalizedPath, folder);
         }}
         fileManager={fileManager ?? undefined}
-        onOpenFolder={project.normalizedPath && files.revealPath && (!files.getFileManager || fileManager)
+        onOpenFolder={registered && files.revealPath && (!files.getFileManager || fileManager)
           ? () => openProjectFolder(project.normalizedPath)
           : undefined}
-        onRenameStart={() => actions.openProjectEditDialog(project.id)}
+        onRenameStart={registered ? () => actions.openProjectEditDialog(project.id) : undefined}
         onArchiveAll={() => void requestArchiveAll(label, row.section.groups)}
-        onClose={() => actions.removeProject(project.id)}
+        onClose={registered ? () => actions.removeProject(project.id) : undefined}
         showCreateButtons
       />;
     }
