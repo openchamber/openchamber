@@ -584,3 +584,50 @@ describe('dreaming state', () => {
     expect(await runtime.undoDream(GLOBAL)).toBeNull();
   });
 });
+
+describe('symlinked memory file', () => {
+  test('a write goes through the link to the shared file', async () => {
+    const shared = path.join(rootDir, 'shared');
+    await fsPromises.mkdir(shared, { recursive: true });
+    await writeJson(path.join(shared, 'memory.json'), { version: 1, entries: [] });
+    await fsPromises.mkdir(path.dirname(globalPath()), { recursive: true });
+    await fsPromises.symlink(path.join('..', 'shared', 'memory.json'), globalPath());
+    await runtime.create(GLOBAL, { title: 'Build', body: 'Use the default target.' });
+    expect((await fsPromises.lstat(globalPath())).isSymbolicLink()).toBe(true);
+    const stored = JSON.parse(await fsPromises.readFile(path.join(shared, 'memory.json'), 'utf8'));
+    expect(stored.entries.map((entry) => entry.title)).toEqual(['Build']);
+    expect(await fsPromises.readdir(shared)).toEqual(['memory.json']);
+  });
+
+  test('a dangling link creates its target', async () => {
+    const target = path.join(rootDir, 'shared', 'nested', 'memory.json');
+    await fsPromises.mkdir(path.dirname(globalPath()), { recursive: true });
+    await fsPromises.symlink(path.join('..', 'shared', 'nested', 'memory.json'), globalPath());
+    await runtime.create(GLOBAL, { title: 'Build', body: 'Use the default target.' });
+    expect((await fsPromises.lstat(globalPath())).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(await fsPromises.readFile(target, 'utf8')).entries).toHaveLength(1);
+  });
+
+  test('a chain of links ending in a missing file creates the final target', async () => {
+    const shared = path.join(rootDir, 'shared');
+    await fsPromises.mkdir(shared, { recursive: true });
+    await fsPromises.symlink('memory.json', path.join(shared, 'link.json'));
+    await fsPromises.mkdir(path.dirname(globalPath()), { recursive: true });
+    await fsPromises.symlink(path.join(shared, 'link.json'), globalPath());
+    await runtime.create(GLOBAL, { title: 'Build', body: 'Use the default target.' });
+    expect((await fsPromises.lstat(path.join(shared, 'link.json'))).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(await fsPromises.readFile(path.join(shared, 'memory.json'), 'utf8')).entries).toHaveLength(1);
+  });
+
+  test('a link cycle fails without replacing either link', async () => {
+    const shared = path.join(rootDir, 'shared');
+    await fsPromises.mkdir(shared, { recursive: true });
+    await fsPromises.symlink('b.json', path.join(shared, 'a.json'));
+    await fsPromises.symlink('a.json', path.join(shared, 'b.json'));
+    await fsPromises.mkdir(path.dirname(globalPath()), { recursive: true });
+    await fsPromises.symlink(path.join(shared, 'a.json'), globalPath());
+    await expect(runtime.create(GLOBAL, { title: 'Build', body: 'Use the default target.' })).rejects.toThrow();
+    expect((await fsPromises.lstat(path.join(shared, 'a.json'))).isSymbolicLink()).toBe(true);
+    expect((await fsPromises.lstat(path.join(shared, 'b.json'))).isSymbolicLink()).toBe(true);
+  });
+});
