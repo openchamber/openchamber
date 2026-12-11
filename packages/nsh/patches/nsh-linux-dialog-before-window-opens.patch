@@ -1,0 +1,178 @@
+diff --git a/crates/nsh-platform-linux/src/navigation.rs b/crates/nsh-platform-linux/src/navigation.rs
+index 5a498af..b30536f 100644
+--- a/crates/nsh-platform-linux/src/navigation.rs
++++ b/crates/nsh-platform-linux/src/navigation.rs
+@@ -489,7 +489,8 @@ fn hosts(surface: &Surface) -> Vec<(NodeId, NshView)> {
+ }
+ 
+ /// Moves `tail` to the end of `parent`'s children (drawn last), unless it
+-/// is there already.
++/// is there already. A widget still under another parent leaves it first:
++/// GTK refuses `insert_before` into a new parent and keeps it where it was.
+ fn keep_last(parent: &impl IsA<gtk::Widget>, tail: &[gtk::Widget]) {
+     let mut expected = parent.last_child();
+     let in_place = tail.iter().rev().all(|w| {
+@@ -498,7 +499,11 @@ fn keep_last(parent: &impl IsA<gtk::Widget>, tail: &[gtk::Widget]) {
+         ok
+     });
+     if !in_place {
++        let parent = parent.upcast_ref::<gtk::Widget>();
+         for w in tail {
++            if w.parent().is_some_and(|p| &p != parent) {
++                w.unparent();
++            }
+             w.insert_before(parent, None::<&gtk::Widget>);
+         }
+     }
+@@ -1603,6 +1608,47 @@ pub(crate) fn release(surface: &Rc<Surface>, id: NodeId) {
+     nav.restore_focus(surface, &host, window, restore);
+ }
+ 
++/// Window `window` (`Window.open`) is now open: the modals presented for
++/// it before it opened move into its root. The core sends a dialog's
++/// `ModalConfig.window` and inserts it in the same commit that opens its
++/// window, before the window's command, so [`present`] found the window
++/// not open yet and showed the dialog in the main window (the hidden host
++/// under Window Model v2), where it never draws. The focus it took there
++/// goes back.
++pub(crate) fn window_opened(surface: &Rc<Surface>, window: NodeId) {
++    let mut nav = surface.nav.borrow_mut();
++    let host = crate::window::host_root(surface, window);
++    let adopted: Vec<NodeId> = nav
++        .order
++        .iter()
++        .copied()
++        .filter(|&id| nav.window_of(surface, id) == window)
++        .collect();
++    let mut restore = None;
++    for &id in &adopted {
++        let Some(m) = nav.modals.get_mut(&id) else {
++            continue;
++        };
++        let Some(view) = m.view.clone() else {
++            continue;
++        };
++        if view.parent().as_ref() == Some(host.upcast_ref::<gtk::Widget>()) {
++            continue;
++        }
++        // Taken from the main window when it was presented there; nothing
++        // of this window had the focus.
++        let taken = m.restore.take().and_then(|w| w.upgrade());
++        restore = restore.or(taken);
++        if view.parent().is_some() {
++            view.unparent();
++        }
++        view.insert_before(&host, None::<&gtk::Widget>);
++        nav.size_modal(surface, id);
++    }
++    nav.scope_focus(surface);
++    nav.restore_focus(surface, &surface.root, ROOT_ID, restore);
++}
++
+ /// The enclosing [`NshView`] of `widget` inside `host` (`None` if detached or
+ /// at `host` itself).
+ fn enclosing_view(widget: &gtk::Widget, host: &NshView) -> Option<NshView> {
+@@ -2204,4 +2250,37 @@ mod tests {
+             assert!(!kept());
+         });
+     }
++
++    /// Raising the modals moves one still under another root into its
++    /// host: GTK refuses `insert_before` into a new parent and would leave
++    /// it where it was.
++    #[test]
++    fn raising_a_modal_moves_it_from_another_root() {
++        gtk_test::run(|| {
++            let old = NshView::new(1, ViewKind::View);
++            let host = NshView::new(2, ViewKind::View);
++            let content = NshView::new(3, ViewKind::View);
++            let modal = NshView::new(4, ViewKind::Modal);
++            modal.set_parent(&old);
++            content.set_parent(&host);
++            keep_last(&host, &[modal.clone().upcast()]);
++            assert_eq!(
++                modal.parent().as_ref(),
++                Some(host.upcast_ref::<gtk::Widget>())
++            );
++            assert_eq!(
++                host.last_child().as_ref(),
++                Some(modal.upcast_ref::<gtk::Widget>())
++            );
++            assert!(old.first_child().is_none());
++            // Raised again in place: nothing moves.
++            keep_last(&host, &[modal.clone().upcast()]);
++            assert_eq!(
++                host.last_child().as_ref(),
++                Some(modal.upcast_ref::<gtk::Widget>())
++            );
++            modal.unparent();
++            content.unparent();
++        });
++    }
+ }
+diff --git a/crates/nsh-platform-linux/src/window.rs b/crates/nsh-platform-linux/src/window.rs
+index 60d23fe..5738c20 100644
+--- a/crates/nsh-platform-linux/src/window.rs
++++ b/crates/nsh-platform-linux/src/window.rs
+@@ -660,6 +660,9 @@ fn open(surface: &Rc<Surface>, view: &NshView, open: &OpenWindow) {
+             }),
+         },
+     );
++    // The dialogs presented for it in the same commit, before it opened,
++    // show in it.
++    crate::navigation::window_opened(surface, id);
+     set_attributes(surface, id, &options.attributes);
+     // The app's appearance was settled before this window opened (under
+     // `run_app`, on the invisible host): it takes it now, or its menus stay
+@@ -3217,6 +3220,51 @@ mod tests {
+         });
+     }
+ 
++    /// A dialog presented in the same commit that opens its window: the
++    /// core sends its `ModalConfig.window` and inserts it before the
++    /// window's command, so it is presented while the window is not open
++    /// yet. Once the window opens the dialog shows in it, not in the hidden
++    /// host, and a later batch raising the modals leaves it there.
++    #[test]
++    fn a_dialog_presented_before_its_window_opens_shows_in_it() {
++        crate::gtk_test::run(|| {
++            let surface = crate::gtk_test::surface();
++            let root = NshView::new(40, nsh_core::ViewKind::Modal);
++            let dialog = NshView::new(50, nsh_core::ViewKind::Modal);
++            crate::navigation::present(&surface, &root);
++            crate::navigation::modal_config(
++                &surface,
++                &dialog,
++                &nsh_core::ModalConfig {
++                    window: 40,
++                    ..Default::default()
++                },
++            );
++            crate::navigation::present(&surface, &dialog);
++            let parent_is = |host: &NshView| {
++                dialog.parent().as_ref() == Some(host.upcast_ref::<gtk::Widget>())
++            };
++            assert!(parent_is(&surface.root), "its window is not open yet");
++            open(&surface, &root, &OpenWindow::default());
++            assert!(parent_is(&root), "the window took it in");
++            crate::navigation::end_batch(&surface);
++            let window = surface.windows.borrow()[&40].window.clone();
++            window.present();
++            assert!(crate::gtk_test::wait_until(|| dialog.is_drawable()));
++            // The next batch raises the modals again: it stays in its
++            // window, drawn.
++            crate::navigation::end_batch(&surface);
++            assert!(parent_is(&root));
++            assert_eq!(
++                root.last_child().as_ref(),
++                Some(dialog.upcast_ref::<gtk::Widget>()),
++                "drawn over the window's content"
++            );
++            assert!(dialog.is_drawable());
++            assert!(removed(&surface, &root));
++        });
++    }
++
+     /// Window Model v2 keeps the host window hidden: the app is in the
+     /// background (`lifecycle()`) only while none of its own windows shows,
+     /// and the environment follows as they show and hide.

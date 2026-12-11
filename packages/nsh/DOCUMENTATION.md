@@ -88,6 +88,8 @@ Only the app's own workspaces share the build directory. Tools and scratch crate
 
 `0003-scrollbar-thumb-test-id.patch` gives nsh-base's `Scrollbar` a `thumbTestID`, and `0004-test-text-lines.patch` adds the test protocol's `text_lines` query (a text view's lines, baselines and run fonts) on Linux, for the GTK dump; each `.patch` has its pull request text in the `.md` beside it. NSH's TypeScript declarations come with the pinned CLI, not from the patched crates, so a patch that adds a prop declares it beside itself (`0003-scrollbar-thumb-test-id.d.ts` augments `ScrollbarProps`).
 
+Patches outside the series wait in `patches/` until they enter `patches/nsh/series`; the build does not apply them. [`nsh-linux-dialog-before-window-opens.patch`](patches/nsh-linux-dialog-before-window-opens.md) moves a dialog presented in the same commit that opens its `<Window>` into that window on Linux; without it the dialog stays in the hidden host window and never draws.
+
 ## A writer's worktree
 
 ```sh
