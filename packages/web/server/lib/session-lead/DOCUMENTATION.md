@@ -182,6 +182,8 @@ entries (`../session-knowledge/`), the control service routes the actions
   inventory leaves existing timers alone and retries with backoff while the
   stream is connected. A disconnect drops the retry and invalidates any
   restore still in flight; the next connect starts a fresh read.
+  `createSessionLeadServer` exposes `stop()` (forwarding `runtime.stop()`) so
+  graceful shutdown cancels pending sleep-compaction and restore timers.
 - The compaction hook in our OpenCode plugin asks
   `POST /api/openchamber/agent-tool/lead-compaction` on every compaction. Only a
   compaction this runtime started within the last 2 minutes, for a lead that

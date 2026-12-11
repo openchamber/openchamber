@@ -248,8 +248,10 @@ persisted "sending" flag would strand a message forever.
 
 ## Delivery loop
 
-1. `start()` subscribes to the global upstream hub and loads the file; on
-   load and on every hub `connect` it arms every session that has items.
+1. `start()` subscribes to the global upstream hub and loads the file; when
+   the hub exposes `isConnected()`, ticks wait until OpenCode connects. On
+   each hub `connect`, active backoff timers and transient failure backoff are
+   cleared so queued sessions re-arm immediately.
 2. `session.status` for a queued session: `idle` arms a short quiet timer
    (500 ms, coalescing the burst around a turn boundary), `busy`/`retry`
    clears it. A `message.updated` for a completed assistant reply arms as

@@ -19,7 +19,8 @@ import { assertOpenCodeApiResponse } from '../opencode/prompt-response.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { createMessageId } from '../dispatch-results/runtime.js';
 import { EXTENSION_WAIT_SOURCE, buildWakeMessage, subjectOf } from './wake-message.js';
-import { BUILT_IN_EXTENSION, createBuiltInWaits, isBuiltIn } from './builtin-waits.js';
+import { BUILT_IN_EXTENSION, createBuiltInWaits, isBuiltIn, isScript } from './builtin-waits.js';
+import { createHubSubscription } from '../event-stream/hub-subscription.js';
 import type { ScriptAutomationRequest } from './script-wait.js';
 import type { PreparedWait } from './builtin-waits.js';
 import type { GuestWaitParam, WaitContribution } from '@openchamber/sdk';
@@ -258,6 +259,7 @@ export function createExtensionWaitsRuntime({
   let loadPromise: Promise<void> | null = null;
   let writePromise = Promise.resolve();
   let stopped = false;
+  const hub = createHubSubscription();
   const controller = new AbortController();
   let checkTimer: WaitTimer | null = null;
   const checking = new Set<string>();
@@ -402,7 +404,7 @@ export function createExtensionWaitsRuntime({
     if (stopped) return;
     let next = Infinity;
     for (const wait of waits.values()) {
-      if (!wait.wake && !checking.has(wait.id) && wait.nextCheckAt < next) next = wait.nextCheckAt;
+      if (!wait.wake && !checking.has(wait.id) && (!isScript(wait) || hub.isConnected()) && wait.nextCheckAt < next) next = wait.nextCheckAt;
     }
     if (next === Infinity) return;
     checkTimer = timers.setTimeout(() => {
@@ -469,7 +471,7 @@ export function createExtensionWaitsRuntime({
   async function runChecks() {
     if (stopped) return;
     await load();
-    const due = Array.from(waits.values()).filter((wait) => !wait.wake && wait.nextCheckAt <= now() && !checking.has(wait.id));
+    const due = Array.from(waits.values()).filter((wait) => !wait.wake && wait.nextCheckAt <= now() && !checking.has(wait.id) && (!isScript(wait) || hub.isConnected()));
     for (const wait of due) checking.add(wait.id);
     builtIns.markTimers(due);
     const rung = due.filter((wait) => wait.wake).map((wait) => wait.sessionID);
@@ -566,7 +568,7 @@ export function createExtensionWaitsRuntime({
   };
 
   const arm = (sessionID: string, delayMs = quietMs) => {
-    if (stopped || !hasWake(sessionID)) return;
+    if (stopped || !hasWake(sessionID) || !hub.isConnected()) return;
     clearWakeTimer(sessionID);
     const timer = timers.setTimeout(() => {
       wakeTimers.delete(sessionID);
@@ -868,29 +870,27 @@ export function createExtensionWaitsRuntime({
     if (hasWake(status.properties.sessionID)) arm(status.properties.sessionID);
   };
 
-  const start = (globalEventHub?: PrWatchEventHub | null) => {
-    const unsubscribeEvent = globalEventHub?.subscribeEvent((event) => {
-      for (const payload of event?.translated?.() ?? []) processPayload(payload);
-    });
-    const unsubscribeStatus = globalEventHub?.subscribeStatus((hubStatus) => {
-      if (hubStatus?.type !== 'connect') return;
-      for (const wait of waits.values()) if (wait.wake) arm(wait.sessionID);
-    });
-    void load()
-      .then(() => {
-        void builtIns.collectOrphans();
-        scheduleChecks();
-        for (const wait of waits.values()) if (wait.wake) arm(wait.sessionID);
-      })
-      .catch((error) => warn('[extension-waits] failed to load waits:', failureMessage(error) ?? error));
-    return () => {
-      unsubscribeEvent?.();
-      unsubscribeStatus?.();
-    };
+  const armAllWaking = (delayMs = quietMs) => {
+    if (stopped || !hub.isConnected()) return;
+    for (const sessionID of new Set(Array.from(waits.values()).filter((wait) => wait.wake).map((wait) => wait.sessionID))) arm(sessionID, delayMs);
   };
-
+  const syncAfterConnect = (delayMs = quietMs, resetFailed = false) => {
+    if (stopped) return;
+    if (hub.isConnected()) { if (resetFailed) builtIns.onConnected(); else void builtIns.collectOrphans(); }
+    scheduleChecks();
+    armAllWaking(delayMs);
+  };
+  const start = (globalEventHub?: PrWatchEventHub | null) => {
+    const unsubscribe = hub.attach(globalEventHub, {
+      onPayload: processPayload,
+      onConnect: () => { deliveryFailures.clear(); void load().then(() => syncAfterConnect(0, true)).catch(() => undefined); },
+    });
+    void load().then(() => syncAfterConnect()).catch((error) => warn('[extension-waits] failed to load waits:', failureMessage(error) ?? error));
+    return unsubscribe;
+  };
   const stop = () => {
     stopped = true;
+    hub.stop();
     controller.abort();
     builtIns.stop();
     if (checkTimer) timers.clearTimeout(checkTimer);

@@ -1665,4 +1665,58 @@ describe('message queue runtime', () => {
       expect(openCode.state.sent[0].body).toEqual({ sessionId: SESSION, directory: DIRECTORY });
     });
   });
+
+  it('does not tick persisted queues before OpenCode connects, and clears backoff timers on hub connect', async () => {
+    const dataDir = makeDataDir();
+    const openCode = createOpenCode();
+    let connected = false;
+    let statusHandler = () => {};
+    const hub = {
+      isConnected: () => connected,
+      subscribeEvent: () => () => {},
+      subscribeStatus: (handler) => { statusHandler = handler; return () => {}; },
+    };
+
+    const seed = createMessageQueueRuntime({
+      globalEventHub: { subscribeEvent: () => () => {}, subscribeStatus: () => () => {} },
+      buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      dataDir,
+      fetchImpl: openCode.fetchImpl,
+      dispatchQuietMs: 60_000,
+    });
+    await seed.enqueue(SESSION, DIRECTORY, item());
+    seed.stop();
+    await seed.flush();
+
+    openCode.fetchImpl.mockClear();
+    openCode.state.failNext = /\/prompt$/;
+    const runtime = createMessageQueueRuntime({
+      globalEventHub: hub,
+      buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      dataDir,
+      fetchImpl: openCode.fetchImpl,
+      dispatchQuietMs: 0,
+      retryDelayMs: () => 60_000,
+    });
+    runtime.start();
+    await runtime.load();
+    for (let tick = 0; tick < 10; tick += 1) await new Promise((resolve) => setImmediate(resolve));
+
+    expect(openCode.fetchImpl).not.toHaveBeenCalled();
+
+    // First connect attempts delivery, fails prompt, and arms a 60s backoff timer.
+    connected = true;
+    statusHandler({ type: 'connect' });
+    await vi.waitFor(() => expect(sendPosts(openCode)).toHaveLength(1));
+    await settle();
+    expect(openCode.state.sent).toEqual([]);
+
+    // Reconnect clears the 60s backoff timer and resets transient failure backoff immediately.
+    statusHandler({ type: 'connect' });
+    await vi.waitFor(() => expect(openCode.state.sent).toHaveLength(1));
+    runtime.stop();
+    await runtime.flush();
+  });
 });

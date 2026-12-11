@@ -277,4 +277,68 @@ describe('later pages', () => {
     await pages.open(open);
     await expect(pages.open(open)).rejects.toMatchObject({ statusCode: 409 });
   });
+
+  it('does not deliver or broadcast undelivered before OpenCode connects, and resets deliveryFailures on connect', async () => {
+    const dataDir = await tempDir();
+    const first = createPages(dataDir, { statuses: [500] });
+    await first.pages.open(open);
+    await first.pages.answer({ sessionId: 'ses_1', callId: 'call_1', summary: 'B' });
+    await first.pages.flush();
+    first.pages.stop();
+
+    let connected = false;
+    let statusHandler = () => {};
+    const hub = {
+      isConnected: () => connected,
+      subscribeEvent: () => () => {},
+      subscribeStatus: (handler) => { statusHandler = handler; return () => {}; },
+    };
+    const broadcastUiEvent = vi.fn();
+    const second = createPages(dataDir, { statuses: Array(7).fill(500), broadcastUiEvent });
+    second.pages.start(hub);
+    await second.pages.load();
+    await second.run();
+
+    expect(second.posts).toHaveLength(0);
+    expect(broadcastUiEvent).not.toHaveBeenCalled();
+    expect(second.pages.snapshot().pages[0]).not.toHaveProperty('undelivered');
+
+    connected = true;
+    statusHandler({ type: 'connect' });
+    await second.run(7);
+    expect(second.posts).toHaveLength(7);
+    expect(second.pages.snapshot().pages[0]).toMatchObject({ status: 'answered', undelivered: true });
+
+    // Reconnect resets deliveryFailures so the next retry uses the fast schedule, not slowRetryMs.
+    statusHandler({ type: 'connect' });
+    await second.run();
+    expect(second.posts).toHaveLength(8);
+    expect(second.delays.at(-1)).toBe(0);
+    expect(second.pages.snapshot().pages[0]).not.toHaveProperty('undelivered');
+  });
+
+  it('stop() clears pending delivery timers, unsubscribes from the hub, and prevents post-stop delivery', async () => {
+    const dataDir = await tempDir();
+    const unsubEvent = vi.fn();
+    const unsubStatus = vi.fn();
+    let statusHandler = () => {};
+    const hub = {
+      isConnected: () => true,
+      subscribeEvent: () => unsubEvent,
+      subscribeStatus: (handler) => { statusHandler = handler; return unsubStatus; },
+    };
+    const { pages, posts, run } = createPages(dataDir);
+    pages.start(hub);
+    await pages.open(open);
+    await pages.answer({ sessionId: 'ses_1', callId: 'call_1', summary: 'B' });
+
+    pages.stop();
+    expect(unsubEvent).toHaveBeenCalledTimes(1);
+    expect(unsubStatus).toHaveBeenCalledTimes(1);
+
+    await run();
+    statusHandler({ type: 'connect' });
+    await run();
+    expect(posts).toHaveLength(0);
+  });
 });

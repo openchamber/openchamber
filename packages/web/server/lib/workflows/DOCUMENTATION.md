@@ -81,10 +81,12 @@ card and the Workflows panel open them.
   the mailbox.
 - `services.ts`: builds the run runtime, the triggers and the webhooks for the
   server and wires the triggers' event waits to `../extension-waits` and
-  `../pr-watch`; the routes and the shutdown take the object it returns. Queued
-  trigger events and the webhook mailbox start only once the OpenCode event hub
-  first connects (`onOpenCodeConnected`): a run started before that fails its
-  first agent with "OpenCode port is not available".
+  `../pr-watch`; the routes and the shutdown take the object it returns. It
+  exposes `start()`, called from `server/runtime.ts` after guest host and PR
+  watch wiring complete, which restores runs and then gates `triggers.start()`,
+  `triggers.drainAll()`, and `webhooks.start()` on the OpenCode event hub first
+  connecting (`openCodeConnected`): a run or PR trigger started before that
+  fails with "OpenCode port is not available" or 503.
 - `store.ts`: run files under `<data-dir>/workflow-runs/`, one per run, and
   beside a parked run its saved interpreter state, `<id>.state`. A
   settled run (finished, report delivered) stays in memory only as

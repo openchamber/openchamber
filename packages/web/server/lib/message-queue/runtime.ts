@@ -2,7 +2,8 @@ import fs from 'fs';
 import path from 'path';
 import { z } from 'zod';
 import { isRecord, isString } from '../shared/object-guards.js';
-import type { GlobalMessageStreamHub, GlobalStreamEvent } from '../event-stream/global-hub.js';
+import { createHubSubscription } from '../event-stream/hub-subscription.js';
+import type { GlobalMessageStreamHub } from '../event-stream/global-hub.js';
 import type { createSessionKnowledgeRuntime } from '../session-knowledge/runtime.js';
 import type { createRoutingRuntime } from '../routing/runtime.js';
 import type { ScheduledTaskProvenance, createExistingSessionTasks } from '../scheduled-tasks/existing-session.js';
@@ -76,7 +77,7 @@ export interface SessionQueue {
 }
 
 export interface MessageQueueOptions {
-  globalEventHub: Pick<GlobalMessageStreamHub, 'subscribeEvent' | 'subscribeStatus'>;
+  globalEventHub: Pick<GlobalMessageStreamHub, 'subscribeEvent' | 'subscribeStatus'> & Partial<Pick<GlobalMessageStreamHub, 'isConnected'>>;
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
   sessionKnowledgeRuntime?: Pick<ReturnType<typeof createSessionKnowledgeRuntime>, 'sync'> | null;
@@ -327,6 +328,8 @@ export function createMessageQueueRuntime({
   let loadPromise: Promise<void> | null = null;
   let writePromise = Promise.resolve();
   let stopped = false;
+  const hub = createHubSubscription();
+  const isOpenCodeConnected = () => globalEventHub.isConnected?.() ?? true;
 
   const runtimeStartedAt = now();
 
@@ -620,7 +623,7 @@ export function createMessageQueueRuntime({
   };
 
   const armDispatch = (sessionId: string, delayMs = dispatchQuietMs) => {
-    if (stopped || !queues.has(sessionId)) return;
+    if (stopped || !queues.has(sessionId) || !isOpenCodeConnected()) return;
     clearTimer(sessionId);
     const timer = setTimeout(() => {
       timers.delete(sessionId);
@@ -717,9 +720,11 @@ export function createMessageQueueRuntime({
     }
   }
 
-  const reconcileAll = () => {
+  const reconcileAll = ({ resetBackoff = false } = {}) => {
+    if (stopped || !isOpenCodeConnected()) return;
+    if (resetBackoff) failures.clearAll();
     for (const sessionId of queues.keys()) {
-      if (!timers.has(sessionId)) armDispatch(sessionId, dispatchQuietMs);
+      if (resetBackoff || !timers.has(sessionId)) armDispatch(sessionId, dispatchQuietMs);
     }
   };
 
@@ -902,14 +907,10 @@ export function createMessageQueueRuntime({
     }
   }).parse;
 
-  const processEvent = (event: GlobalStreamEvent | null | undefined) => {
-    for (const payload of event?.translated?.() ?? []) processPayload(payload);
-  };
-
   const start = () => {
-    const unsubscribeEvent = globalEventHub.subscribeEvent(processEvent);
-    const unsubscribeStatus = globalEventHub.subscribeStatus((status) => {
-      if (status?.type === 'connect') reconcileAll();
+    const unsubscribe = hub.attach(globalEventHub, {
+      onPayload: processPayload,
+      onConnect: () => reconcileAll({ resetBackoff: true }),
     });
     void load()
       .then(async () => {
@@ -920,14 +921,12 @@ export function createMessageQueueRuntime({
       .catch((error) => {
         console.warn('[message-queue] failed to load queue file:', error?.message ?? error);
       });
-    return () => {
-      unsubscribeEvent();
-      unsubscribeStatus();
-    };
+    return unsubscribe;
   };
 
   const stop = () => {
     stopped = true;
+    hub.stop();
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
   };

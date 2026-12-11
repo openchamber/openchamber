@@ -1015,4 +1015,142 @@ describe('createExtensionWaitsRuntime', () => {
       expect(runtime.snapshot().waits).toHaveLength(20);
     });
   });
+
+  describe('OpenCode readiness and reconnect recovery', () => {
+    it('gates persisted wake delivery, script checks, and orphan collection until the hub connects', async () => {
+      const dataDir = await makeDataDir();
+      const nowMs = 1_000_000;
+      await fs.writeFile(path.join(dataDir, 'extension-waits.json'), JSON.stringify({
+        version: 1,
+        revision: 1,
+        waits: [
+          {
+            id: 'wait_waking001',
+            sessionID: SESSION,
+            directory: DIRECTORY,
+            guestId: null,
+            extensionName: null,
+            type: 'timer',
+            title: 'Timer',
+            label: '1 min',
+            args: { minutes: 1 },
+            state: null,
+            startedAt: nowMs - 60_000,
+            nextCheckAt: nowMs,
+            failingSince: null,
+            wake: { outcome: 'fired', summary: '1 minute passed.', messageID: null },
+          },
+          {
+            id: 'wait_script001',
+            sessionID: 'ses_script_1',
+            directory: DIRECTORY,
+            guestId: null,
+            extensionName: null,
+            type: 'script',
+            title: 'Script',
+            label: 'every 1 minute',
+            args: { code: 'return "ok";', minutes: 1, hours: 24 },
+            state: { automationID: 'aut_1' },
+            startedAt: nowMs - 60_000,
+            nextCheckAt: nowMs - 1_000,
+            failingSince: null,
+            wake: null,
+          },
+        ],
+      }));
+
+      const openCode = createOpenCode();
+      openCode.state.automations.set('aut_1', { id: 'aut_1', status: 'done', lastOutcome: 'fired', state: { s: null, wake: 'script done' } });
+      let connected = false;
+      let statusHandler = () => {};
+      const hub = {
+        isConnected: () => connected,
+        subscribeEvent: () => () => {},
+        subscribeStatus: (handler) => { statusHandler = handler; return () => {}; },
+      };
+      const runtime = createExtensionWaitsRuntime({
+        listGuests: async () => [],
+        proxyServiceRequest: vi.fn(),
+        persistPath: path.join(dataDir, 'extensions.json'),
+        buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
+        getOpenCodeAuthHeaders: () => ({}),
+        dataDir,
+        fetchImpl: openCode.fetchImpl,
+        now: () => nowMs,
+        quietMs: 0,
+        retryDelayMs: () => 5,
+        warn: () => {},
+      });
+      runtimes.push(runtime);
+      runtime.start(hub);
+      await runtime.load();
+      for (let tick = 0; tick < 10; tick += 1) await new Promise((resolve) => setImmediate(resolve));
+
+      expect(openCode.fetchImpl).not.toHaveBeenCalled();
+
+      connected = true;
+      statusHandler({ type: 'connect' });
+
+      await until(() => openCode.state.admitted.length === 2);
+      expect(openCode.state.admitted.map((entry) => entry.sessionID).sort()).toEqual([SESSION, 'ses_script_1'].sort());
+    });
+
+    it('resets deliveryFailures and re-arms immediately on hub connect', async () => {
+      const dataDir = await makeDataDir();
+      const nowMs = 1_000_000;
+      await fs.writeFile(path.join(dataDir, 'extension-waits.json'), JSON.stringify({
+        version: 1,
+        revision: 1,
+        waits: [{
+          id: 'wait_retry0001',
+          sessionID: SESSION,
+          directory: DIRECTORY,
+          guestId: null,
+          extensionName: null,
+          type: 'timer',
+          title: 'Timer',
+          label: '1 min',
+          args: { minutes: 1 },
+          state: null,
+          startedAt: nowMs - 60_000,
+          nextCheckAt: nowMs,
+          failingSince: null,
+          wake: { outcome: 'fired', summary: '1 minute passed.', messageID: null },
+        }],
+      }));
+
+      const openCode = createOpenCode();
+      openCode.state.status = 503;
+      let connected = true;
+      let statusHandler = () => {};
+      const hub = {
+        isConnected: () => connected,
+        subscribeEvent: () => () => {},
+        subscribeStatus: (handler) => { statusHandler = handler; return () => {}; },
+      };
+      const runtime = createExtensionWaitsRuntime({
+        listGuests: async () => [],
+        proxyServiceRequest: vi.fn(),
+        persistPath: path.join(dataDir, 'extensions.json'),
+        buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
+        getOpenCodeAuthHeaders: () => ({}),
+        dataDir,
+        fetchImpl: openCode.fetchImpl,
+        now: () => nowMs,
+        quietMs: 0,
+        retryDelayMs: (count) => (count >= 7 ? 60_000 : 1),
+        warn: () => {},
+      });
+      runtimes.push(runtime);
+      runtime.start(hub);
+
+      await until(() => openCode.fetchImpl.mock.calls.length === 7);
+      // 7 failures hit the 60s backoff; hub reconnect resets failure count and delivers immediately.
+      openCode.state.status = 200;
+      statusHandler({ type: 'connect' });
+
+      await openCode.admitted();
+      expect(openCode.state.admitted).toHaveLength(1);
+    });
+  });
 });

@@ -113,6 +113,7 @@ export interface AutoReviewOptions {
   globalEventHub: {
     subscribeEvent: (handler: (event: HubEvent | null | undefined) => void) => () => void;
     subscribeStatus: (handler: (status: { type: string } | null | undefined) => void) => () => void;
+    isConnected?: () => boolean;
   };
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
@@ -242,6 +243,8 @@ export function createAutoReviewRuntime({
   let loadPromise: Promise<void> | null = null;
   let writePromise = Promise.resolve();
   let stopped = false;
+  let unsubscribeHub: (() => void) | null = null;
+  const isOpenCodeConnected = () => globalEventHub.isConnected?.() ?? true;
   let startupLoadSettled = false;
   let markStartupLoadSettled = () => {};
   const startupLoad = new Promise<void>((resolve) => { markStartupLoadSettled = resolve; });
@@ -417,7 +420,7 @@ export function createAutoReviewRuntime({
   };
 
   const arm = (originalSessionID: string, delayMs = quietMs) => {
-    if (stopped || !isRunning(originalSessionID)) return;
+    if (stopped || !isRunning(originalSessionID) || !isOpenCodeConnected()) return;
     clearTimer(originalSessionID);
     const timer = setTimeout(() => {
       timers.delete(originalSessionID);
@@ -589,9 +592,13 @@ export function createAutoReviewRuntime({
     }
   }
 
-  const reconcileAll = () => {
+  const reconcileAll = ({ resetRetries = false } = {}) => {
+    if (stopped || !isOpenCodeConnected()) return;
     for (const [originalSessionID, run] of runs) {
-      if (run.status === 'running' && !timers.has(originalSessionID)) arm(originalSessionID);
+      if (run.status !== 'running') continue;
+      const hadReadFailure = resetRetries && readFailures.delete(originalSessionID);
+      const hadSendFailure = resetRetries && sendFailures.delete(originalSessionID);
+      if (hadReadFailure || hadSendFailure || !timers.has(originalSessionID)) arm(originalSessionID);
     }
   };
 
@@ -686,10 +693,17 @@ export function createAutoReviewRuntime({
   };
 
   const startRuntime = () => {
+    unsubscribeHub?.();
     const unsubscribeEvent = globalEventHub.subscribeEvent(processEvent);
     const unsubscribeStatus = globalEventHub.subscribeStatus((hubStatus) => {
-      if (hubStatus?.type === 'connect') reconcileAll();
+      if (hubStatus?.type === 'connect') reconcileAll({ resetRetries: true });
     });
+    const unsubscribe = () => {
+      unsubscribeEvent();
+      unsubscribeStatus();
+      if (unsubscribeHub === unsubscribe) unsubscribeHub = null;
+    };
+    unsubscribeHub = unsubscribe;
     void load()
       .then(() => {
         const running = Array.from(runs.values()).filter((run) => run.status === 'running').length;
@@ -703,14 +717,13 @@ export function createAutoReviewRuntime({
         startupLoadSettled = true;
         markStartupLoadSettled();
       });
-    return () => {
-      unsubscribeEvent();
-      unsubscribeStatus();
-    };
+    return unsubscribe;
   };
 
   const stop = () => {
     stopped = true;
+    unsubscribeHub?.();
+    unsubscribeHub = null;
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
   };

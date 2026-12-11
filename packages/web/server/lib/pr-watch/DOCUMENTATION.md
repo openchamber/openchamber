@@ -132,7 +132,10 @@ the first one started; each message keeps its own id and is admitted once,
 and the agent reads both, at worst in one turn. The message id is minted and saved before the first attempt,
 and OpenCode answering 409 to a second admission counts as delivered, so a
 crash or a lost response never wakes twice. A 404 ends the watch; other
-failures retry with backoff and are given up after eight attempts.
+failures retry with backoff and are given up after eight attempts. When wired
+to a hub that exposes `isConnected()`, wake delivery waits until OpenCode
+connects; each hub `connect` clears `failures` and re-arms waking watches
+immediately while still respecting `wake.notBefore`.
 
 The message is a `synthetic` admitted with `delivery: steer` and `resume: true`:
 an `<openchamber-pull-request url number>` envelope naming what changed and

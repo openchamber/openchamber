@@ -27,6 +27,7 @@ interface ShutdownDependencies {
   sessionAssistRuntime?: OptionalStop;
   sessionWorkRuntime?: OptionalStop;
   sessionGoalRuntime?: OptionalStop;
+  sessionLeadRuntime?: OptionalStop;
   contextObligatoryRuntime?: OptionalStop;
   sessionWarmingRuntime?: OptionalStop;
   sessionTodosRuntime?: OptionalStop;
@@ -35,6 +36,7 @@ interface ShutdownDependencies {
   autoReviewRuntime?: OptionalStop;
   prWatchRuntime?: OptionalStop;
   extensionWaitsRuntime?: OptionalStop;
+  laterPagesRuntime?: OptionalStop;
   mergeFollowRuntime?: OptionalStop;
   messageQueueRuntime?: OptionalStop;
   dispatchResultsRuntime?: OptionalStop;
@@ -88,6 +90,7 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
     sessionAssistRuntime,
     sessionWorkRuntime,
     sessionGoalRuntime,
+    sessionLeadRuntime,
     contextObligatoryRuntime,
     sessionWarmingRuntime,
     sessionTodosRuntime,
@@ -96,6 +99,7 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
     autoReviewRuntime,
     prWatchRuntime,
     extensionWaitsRuntime = null,
+    laterPagesRuntime,
     mergeFollowRuntime,
     messageQueueRuntime,
     dispatchResultsRuntime,
@@ -181,6 +185,7 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
       () => sessionAssistRuntime?.stop?.(),
       () => sessionWorkRuntime?.stop?.(),
       () => sessionGoalRuntime?.stop?.(),
+      () => sessionLeadRuntime?.stop?.(),
       () => contextObligatoryRuntime?.stop?.(),
       () => sessionWarmingRuntime?.stop?.(),
       () => sessionTodosRuntime?.stop?.(),
@@ -188,6 +193,7 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
       () => openChamberAccountRuntime?.stop?.(),
       () => autoReviewRuntime?.stop?.(),
       () => prWatchRuntime?.stop?.(),
+      () => laterPagesRuntime?.stop?.(),
       () => mergeFollowRuntime?.stop?.(),
       () => messageQueueRuntime?.stop?.(),
       () => dispatchResultsRuntime?.stop?.(),
