@@ -198,7 +198,7 @@ index bde074b..6b17f53 100644
      /// laid out as the core lays it out: measurements, then the splice's
      /// scroll, then `anchor_end`. Returns where row 84 is on screen.
 diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
-index 45beafd..8020b5d 100644
+index 45beafd..5e67d61 100644
 --- a/crates/nsh-core/src/core/mod.rs
 +++ b/crates/nsh-core/src/core/mod.rs
 @@ -5883,6 +5883,13 @@ impl<M: TextEngine> Core<M> {
@@ -209,8 +209,8 @@ index 45beafd..8020b5d 100644
 +                // As wide as its widest row, or the view around it.
 +                if node.list.as_ref().is_some_and(|l| l.fits()) {
 +                    style.flex_shrink = 0.0;
-+                    if style.min_size.width == taffy::Dimension::auto() {
-+                        style.min_size.width = taffy::Dimension::percent(1.0);
++                    if style.min_size.width == taffy::LengthPercentageAuto::auto() {
++                        style.min_size.width = taffy::LengthPercentageAuto::percent(1.0);
 +                    }
                  }
              }
