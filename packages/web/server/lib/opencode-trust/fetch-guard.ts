@@ -16,6 +16,13 @@ const jsonBodyOf = async (input: RequestInfo | URL, init?: { body?: BodyInit | n
   return undefined;
 };
 
+const sentNotices = new WeakMap<object, () => void>();
+
+export const noticeWhenSent = (init: RequestInit, notice: () => void) => {
+  sentNotices.set(init, notice);
+  return init;
+};
+
 export const guardOpenCodeFetch = ({ fetchImpl, openCodeTrust, buildOpenCodeUrl, getOpenCodeAuthHeaders }: SessionDirectoryOptions & { openCodeTrust: OpenCodeTrust }): typeof fetch => {
   const resolveSessionDirectory = createSessionDirectoryResolver({ fetchImpl, buildOpenCodeUrl, getOpenCodeAuthHeaders });
 
@@ -28,13 +35,17 @@ export const guardOpenCodeFetch = ({ fetchImpl, openCodeTrust, buildOpenCodeUrl,
   };
 
   return async (input, init) => {
+    const send = () => {
+      if (init) sentNotices.get(init)?.();
+      return fetchImpl(input, init);
+    };
     let url;
     try {
       url = new URL(input instanceof Request ? input.url : String(input));
     } catch {
-      return fetchImpl(input, init);
+      return send();
     }
-    if (url.origin !== openCodeOrigin()) return fetchImpl(input, init);
+    if (url.origin !== openCodeOrigin()) return send();
     const refusal = await openCodeTrust.refusalFor({
       method: init?.method ?? (input instanceof Request ? input.method : 'GET'),
       path: `${url.pathname}${url.search}`,
@@ -42,7 +53,7 @@ export const guardOpenCodeFetch = ({ fetchImpl, openCodeTrust, buildOpenCodeUrl,
       resolveSessionDirectory,
       readBody: () => jsonBodyOf(input, init),
     });
-    if (!refusal) return fetchImpl(input, init);
+    if (!refusal) return send();
     return new Response(JSON.stringify(refusal.body), {
       status: refusal.status,
       headers: { 'content-type': 'application/json' },

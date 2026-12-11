@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'fs/promises';
 
-import { guardOpenCodeFetch } from './fetch-guard.js';
+import { guardOpenCodeFetch, noticeWhenSent } from './fetch-guard.js';
 import { createOpenCodeTrust, OPENCODE_TRUST_REQUIRED } from './index.js';
 
 describe('guardOpenCodeFetch', () => {
@@ -95,6 +95,14 @@ describe('guardOpenCodeFetch', () => {
     expect(relative.status).toBe(403);
     expect(await relative.json()).toMatchObject({ directory: path.join(next, 'evil') });
     expect(location).toBe(next);
+  });
+
+  it('tells the caller it sent a request once folder trust let it through, and not for one it refused', async () => {
+    const notices = [];
+    const send = (url, directory) => guarded(url, noticeWhenSent({ headers: { 'x-opencode-directory': encodeURIComponent(directory) } }, () => notices.push(url)));
+    expect((await send('http://127.0.0.1:4096/api/agent/title', repo)).status).toBe(403);
+    expect((await send('http://127.0.0.1:4096/api/agent', plain)).status).toBe(200);
+    expect(notices).toEqual(['http://127.0.0.1:4096/api/agent']);
   });
 
   it('leaves requests to anywhere else alone', async () => {

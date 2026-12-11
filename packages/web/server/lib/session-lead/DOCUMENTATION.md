@@ -153,8 +153,8 @@ entries (`../session-knowledge/`), the control service routes the actions
   waiting. A missing file or key means on; a read that fails skips that sleep
   instead of compacting, and the next readable read decides. The wait
   follows the model of the last turn, the threshold the one selected when it ends. A turn that starts
-  cancels the timer; a session the user keeps warm, one that is running again
-  and one that is no lead any more are left alone. Overflow compaction during
+  cancels the timer; a session the user keeps warm, one that is running again,
+  one that is archived and one that is no lead any more are left alone. Overflow compaction during
   a turn stays with the model. A sleep compaction is a quiet turn
   (`../event-stream/quiet-compaction.ts`): the lead shows no activity, no
   notification goes out, and a lead that was read stays read.
@@ -185,8 +185,10 @@ entries (`../session-knowledge/`), the control service routes the actions
 - The compaction hook in our OpenCode plugin asks
   `POST /api/openchamber/agent-tool/lead-compaction` on every compaction. Only a
   compaction this runtime started within the last 2 minutes, for a lead that
-  has a brief, gets a note; every other one, and any failure to ask, falls
-  back to the model's summary.
+  has a brief, gets a note, and only when the session's running compaction
+  carries the input id the runtime sent with its request; every other one, a
+  context that cannot be read, and any failure to ask fall back to the
+  model's summary.
 - Workflow runs start without approval when `agentWorkflowAutoApprove` is on
   (every session), or when `agentWorkflowAutoApproveLeads` is on and the
   proposing session is a lead.
@@ -233,6 +235,54 @@ that comes too late is the costly mistake.
 A lead wakes from a compaction with 70,000 to 90,000 tokens when its rules,
 tools and kept messages are large. A lower share would compact a 128k model
 again after every turn; OpenCode's own automatic compaction starts at 85%.
+
+### Why the last checks and the request share the lead's archive queue
+
+An archived lead keeps its mark, and a prompt that does not come from the
+user, such as a queued send, runs a turn without restoring it, so its next
+idle arms a timer again. So the archive is decided when the timer fires, in
+the session's archive queue (`runForSession`,
+`../openchamber-sessions/session-archive.ts`): the quiet mark, the session
+record, the running sessions (once the mark is set, the quiet filter hides a
+turn that starts from the event stream), the legacy archive file laid over
+the record (`archivedWithOverlay`, as in the session index), then the
+compaction request. An archive, restore or legacy migration made by this
+server lands before these steps or after the request, never during the
+folder-trust wait inside the guarded fetch, and the mark, which the quiet
+filter keeps for 30 seconds, is set only once the queue lets the attempt in.
+A record or archive file that cannot be read skips the compaction.
+
+### Why dispatch, acknowledgement and completion are told apart
+
+The queue waits for OpenCode to acknowledge the request, which it does once
+it has admitted the compaction; the compaction completes later, as a quiet
+turn whose hook asks for the note. Each request gives up after 10 seconds.
+Before dispatch, the moment the guarded fetch hands the request on after
+folder trust (`noticeWhenSent`), a passed deadline means nothing was
+sent: the note and the mark are cleared, and the aborted signal stops the
+request if folder trust answers later. After dispatch, a passed deadline
+leaves admission unknown, so the note and the mark stay for a compaction
+OpenCode may still run and expire on their own, after 2 minutes and 30
+seconds. Either way the queue is released and Archive goes ahead. Because a
+kept note may outlive a request OpenCode never admitted, the runtime sends
+its own input id with the request and the hook's callback hands the note only
+to the running compaction with that id, so a user's `/compact` or an overflow
+compaction in that time gets the model's summary.
+
+### Why an archive stops only an attempt under way
+
+Cancelling the timer on `session.archived` would drop the sleep of a lead the
+user restores before its cache runs out, and so would moving the generation,
+which `arm()` checks too: a reconnect that sets a replacement timer meanwhile
+would lose it. So the event stops only attempts whose timer already fired,
+every one whose request has not gone out, also an older one a reconnect
+replaced: their last check before the request reads that, and a request
+still waiting on folder trust is aborted, so it never goes out. Once the request is
+dispatched, the archive is left to OpenCode. An archive made outside
+this server, straight against OpenCode or by another server on the same data
+folder, whose event arrives only after the request went out, can still race
+the compaction; closing that needs OpenCode to refuse to compact an archived
+session.
 
 ### Why the lead rules draw the line by kind of work and not by size
 
