@@ -7,7 +7,7 @@ import { useActiveReadingKey } from '@/lib/voice/activeReading';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { getContextObligatoryMessages } from '@/lib/contextObligatoryMessages';
 import { compileGuestProviderLogos } from '@/lib/guests/provider-logos';
-import { useGuestsStore } from '@/lib/guests/store';
+import { useGuestsHere } from '@/lib/guests/machine-scope-context';
 import { guestMessageActionsFor } from '@/lib/guests/actions';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { filterVisibleAgents } from '@/stores/useAgentsStore';
@@ -52,7 +52,7 @@ function useAssistantActionsEnvironment(sessionId: string, theme: Theme | undefi
     const pins = useMemo(() => new Set(getContextObligatoryMessages(session).map(({ id }) => id)), [session]);
     const guests = useGuestActions();
     const guestActions = useMemo(() => guestMessageActionsFor(guests, 'assistant'), [guests]);
-    const installedGuests = useGuestsStore((state) => state.guests);
+    const installedGuests = useGuestsHere();
     const guestLogos = useMemo(() => compileGuestProviderLogos(installedGuests), [installedGuests]);
     const customIcons = useUIStore((state) => state.customProviderIcons);
     const uploadedLogos = useUIStore((state) => state.customProviderLogos);

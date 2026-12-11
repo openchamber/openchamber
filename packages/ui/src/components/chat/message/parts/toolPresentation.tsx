@@ -1,7 +1,7 @@
 import React from 'react';
 import { Icon } from "@/components/icon/Icon";
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
-import { resolveGuestToolIcon } from '@/lib/guests/icon';
+import { FALLBACK_GUEST_ICON, resolveGuestToolIcon } from '@/lib/guests/icon';
 import { opencodeNamespaceTool } from '@/lib/opencode/tools';
 import type { GuestToolRule } from '@/lib/guests/tool-presentation';
 import { getRuntimeUrlResolver } from '@/lib/runtime-url';
@@ -10,6 +10,7 @@ import type { IconName } from '@/components/icon/icons';
 export const TOOL_ICON_CLASS = 'h-3.5 w-3.5 flex-shrink-0';
 
 export const resolveToolIcon = (toolName: string, presentation?: GuestToolRule | null): { icon: IconName; iconSrc?: string } => {
+    if (presentation?.iconSrc) return { icon: FALLBACK_GUEST_ICON, iconSrc: presentation.iconSrc };
     const guestIcon = presentation
         ? resolveGuestToolIcon(presentation.guestId, presentation.icon, getRuntimeUrlResolver().authenticatedAsset)
         : null;

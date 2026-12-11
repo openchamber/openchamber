@@ -28,16 +28,12 @@ const trimCache = (): void => {
   }
 };
 
-const loadObjectUrl = (key: string, path: string, query: string): Promise<string | null> => {
+const loadObjectUrl = (key: string, load: () => Promise<Response>): Promise<string | null> => {
   const cached = cache.get(key);
   if (cached?.url) return Promise.resolve(cached.url);
   if (cached?.promise) return cached.promise;
 
-  const promise = runtimeFetch(path, {
-    method: 'GET',
-    headers: { Accept: 'image/*' },
-    query: new URLSearchParams(query),
-  })
+  const promise = load()
     .then(async (response) => {
       if (!response.ok) return null;
       if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return null;
@@ -64,7 +60,13 @@ export type RuntimeObjectUrl = {
   failed: boolean;
 };
 
-export const useRuntimeObjectUrl = (path: string | null, query: string): RuntimeObjectUrl => {
+const fetchImage = (path: string, query: string): Promise<Response> => runtimeFetch(path, {
+  method: 'GET',
+  headers: { Accept: 'image/*' },
+  query: new URLSearchParams(query),
+});
+
+export const useRuntimeObjectUrl = (path: string | null, query: string, load?: () => Promise<Response>): RuntimeObjectUrl => {
   const key = path ? cacheKey(path, query) : null;
   const [state, setState] = React.useState<RuntimeObjectUrl>(() => ({
     url: key ? cache.get(key)?.url ?? null : null,
@@ -88,14 +90,14 @@ export const useRuntimeObjectUrl = (path: string | null, query: string): Runtime
 
     let cancelled = false;
     settle(null, false);
-    void loadObjectUrl(key, path, query).then((url) => {
+    void loadObjectUrl(key, load ?? (() => fetchImage(path, query))).then((url) => {
       if (!cancelled) settle(url, url === null);
     });
 
     return () => {
       cancelled = true;
     };
-  }, [key, path, query]);
+  }, [key, load, path, query]);
 
   return state;
 };

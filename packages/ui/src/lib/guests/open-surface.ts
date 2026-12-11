@@ -5,14 +5,17 @@ import { getChatsRoot } from '@/lib/chatDirectories';
 import type { GuestSurfaceOpenRequest } from '@/lib/contextWindow/protocol';
 import { contextWindowMatchesRuntime } from '@/lib/contextWindow/runtime';
 import { useContextWindowStore } from '@/lib/contextWindow/store';
+import { nodeMarkOf, useNodesStore } from '@/lib/locations/nodes-store';
+import { machineProjectOfPlace } from '@/lib/locations/useMachineSessionEvidence';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { spaceProjectDirectoryOf } from '@/lib/spaces/spaces-store';
-import { isPluginContextPanelMode, pluginIdFromMode, pluginModeFromId, type ContextPanelMode } from '@/lib/surfaces/modes';
+import { isPluginContextPanelMode, machinePluginOf, pluginIdFromMode, pluginModeFromId, type ContextPanelMode } from '@/lib/surfaces/modes';
 import { openMobileWorkspace, type MobileWorkspaceRequest } from '@/lib/mobileWorkspaceTabs';
 import { isCapacitorApp } from '@/lib/platform';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { shownContextModes } from '@/lib/workspace/zones';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -21,6 +24,7 @@ import { selectWorkflowsSurfaceAvailable } from '@/lib/workflows/availability';
 import { isGuestActive } from './capabilities.ts';
 import { isGuestInFolders, toGuestScopePaths } from './folders.ts';
 import { guestPanelInstallationKey, guestPanelItemOwner, requestGuestPanelItem, useGuestItemStore } from './item-store.ts';
+import { guestInWindow, guestsOn, isMachineListed, machineOfGuest, subscribeGuests } from './machine-store.ts';
 import { phoneGuestPanelModes } from './phone.ts';
 import { useGuestsStore } from './store.ts';
 import type { InstalledGuest } from './types.ts';
@@ -43,7 +47,7 @@ const isShown = (directory: string, mode: ContextPanelMode): boolean => {
 
 const phoneTabFor = (mode: ContextPanelMode): MobileWorkspaceRequest | null => {
   if (isPluginContextPanelMode(mode)) {
-    return phoneGuestPanelModes(useGuestsStore.getState().guests).includes(mode) ? { tab: mode } : null;
+    return phoneGuestPanelModes(guestsOn(machinePluginOf(mode)?.nodeId ?? null)).includes(mode) ? { tab: mode } : null;
   }
   switch (mode) {
     case 'diff':
@@ -119,10 +123,11 @@ export const openGuestPanelItem = (
   });
 };
 
-const waitForDetachedCatalog = (expiresAt: number): Promise<void> => {
+const waitForDetachedCatalog = (guestId: string, expiresAt: number): Promise<void> => {
+  const nodeId = machineOfGuest(guestId);
   const pending = () => {
     const { status, runtimeKey } = useGuestsStore.getState();
-    return runtimeKey !== getRuntimeKey() || status === 'idle' || status === 'loading';
+    return runtimeKey !== getRuntimeKey() || status === 'idle' || status === 'loading' || (nodeId !== null && !isMachineListed(nodeId));
   };
   if (!pending() || expiresAt <= Date.now()) return Promise.resolve();
   return new Promise((resolve) => {
@@ -131,7 +136,7 @@ const waitForDetachedCatalog = (expiresAt: number): Promise<void> => {
       cancelTimeout();
       resolve();
     };
-    const unsubscribe = useGuestsStore.subscribe(() => { if (!pending()) finish(); });
+    const unsubscribe = subscribeGuests(() => { if (!pending()) finish(); });
     const cancelTimeout = afterDelay(expiresAt - Date.now(), finish);
   });
 };
@@ -152,7 +157,7 @@ export const openDetachedGuestSurface = async (
     return openGuestSurface({ mode: 'notes', directory, supported: true, options: { tab: destination.tab } });
   }
   const { guestId, item, installationKey } = destination;
-  await waitForDetachedCatalog(expiresAt);
+  await waitForDetachedCatalog(guestId, expiresAt);
   if (!followsRequest(directory, runtimeKey)) {
     return { ok: false, code: 'UNSUPPORTED', message: 'The detached panel no longer shows the requested project.' };
   }
@@ -160,8 +165,9 @@ export const openDetachedGuestSurface = async (
   if (Date.now() >= expiresAt || catalog.status !== 'ready' || catalog.runtimeKey !== getRuntimeKey()) {
     return { ok: false, code: 'HOST_UNAVAILABLE', message: 'The detached panel has not loaded its extensions.' };
   }
-  const guest = catalog.guests.find((entry) => entry.id === guestId);
-  const scope = toGuestScopePaths([directory, projectKnowledgeOwner(directory)?.path, spaceProjectDirectoryOf(directory)]);
+  const guest = guestInWindow(guestId);
+  const machineProject = machineProjectOfPlace(nodeMarkOf(useNodesStore.getState().nodes, directory), null, directory, useGlobalSessionsStore.getState());
+  const scope = toGuestScopePaths([directory, projectKnowledgeOwner(directory)?.path, spaceProjectDirectoryOf(directory), machineProject?.directory]);
   if (!guest?.entry || !isGuestActive(guest) || !isGuestInFolders(guest, scope) || guestPanelInstallationKey(guest) !== installationKey) {
     return { ok: false, code: 'UNSUPPORTED', message: 'This extension has no panel in the detached window.' };
   }

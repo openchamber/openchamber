@@ -2,7 +2,8 @@ import React from 'react';
 import { GUEST_ATTACH_URL_MAX, buildLinkUrl, isWildcardLinkOrigin, linkOriginMatches, type GuestLinkAction } from '@openchamber/sdk';
 
 import { guestMay } from './capabilities.ts';
-import { useGuestsStore } from './store.ts';
+import { GuestMachineContext } from './machine-scope-context.ts';
+import { useGuestsOn } from './machine-store.ts';
 import type { InstalledGuest } from './types.ts';
 
 export type GuestLinkRule = {
@@ -129,12 +130,13 @@ export const claimGuestUrl = (rules: readonly GuestLinkRule[], href: string): Gu
   return null;
 };
 
-type HandedOutRules = { key: string; rules: readonly GuestLinkRule[] };
-let current: HandedOutRules = { key: '[]', rules: [] };
-const stableRules = (rules: readonly GuestLinkRule[]): readonly GuestLinkRule[] => {
+const currentByMachine = new Map<string | null, { key: string; rules: readonly GuestLinkRule[] }>();
+const stableRules = (nodeId: string | null, rules: readonly GuestLinkRule[]): readonly GuestLinkRule[] => {
   const key = JSON.stringify(rules);
-  if (key !== current.key) current = { key, rules };
-  return current.rules;
+  const current = currentByMachine.get(nodeId);
+  if (current?.key === key) return current.rules;
+  currentByMachine.set(nodeId, { key, rules });
+  return rules;
 };
 
 const versions = new WeakMap<readonly GuestLinkRule[], number>();
@@ -150,6 +152,7 @@ export const guestLinksVersion = (rules: readonly GuestLinkRule[]): number => {
 };
 
 export const useGuestLinkRules = (): readonly GuestLinkRule[] => {
-  const guests = useGuestsStore((state) => state.guests);
-  return React.useMemo(() => stableRules(guestLinkRulesOf(guests)), [guests]);
+  const nodeId = React.useContext(GuestMachineContext);
+  const guests = useGuestsOn(nodeId);
+  return React.useMemo(() => stableRules(nodeId, guestLinkRulesOf(guests)), [guests, nodeId]);
 };

@@ -1,14 +1,16 @@
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 
 const toasts: string[] = [];
-mock.module('@/components/ui', () => ({ toast: { info: (message: string) => { toasts.push(message); } } }));
+mock.module('@/components/ui', () => ({ toast: { info: (message: string) => { toasts.push(message); }, error: (message: string) => { toasts.push(message); } } }));
 
 const { runGuestLink } = await import('./guestLinkClick');
 const { useGuestsStore } = await import('@/lib/guests/store');
 const { useInputStore } = await import('@/sync/input-store');
 const { useGuestScopeStore } = await import('@/lib/guests/folders');
 const { useGuestItemStore } = await import('@/lib/guests/item-store');
+const { useDirectoryStore } = await import('@/stores/useDirectoryStore');
 const { useUIStore } = await import('@/stores/useUIStore');
+const { useContextWindowStore } = await import('@/lib/contextWindow/store');
 const { markMiniChatWindow } = await import('@/lib/miniChatWindow');
 import type { InstalledGuest } from '@/lib/guests/types';
 
@@ -22,6 +24,7 @@ beforeEach(() => {
 afterEach(() => {
   useInputStore.setState({ pendingGuestIssue: null });
   useGuestScopeStore.setState({ paths: [] });
+  useContextWindowStore.setState({ detached: false });
 });
 
 test('with no project for the panel, a clicked link keeps its usual meaning and an identifier says why', () => {
@@ -56,6 +59,16 @@ test('a panel limited to another project leaves a clicked link to the browser an
   expect(runGuestLink(claim, 'identifier', '/repo', t)).toBe(true);
   expect(toasts).toEqual(['chat.guestLink.otherProject']);
   hiddenPanelLeavesNothing(panelsBefore);
+});
+
+test('with the panel in its own window, a click goes there and leaves nothing waiting in this one', async () => {
+  useContextWindowStore.setState({ detached: true });
+  useDirectoryStore.setState({ currentDirectory: '/repo' });
+  expect(runGuestLink({ guestId: 'tasks', action: 'open', identifier: 'DEMO-1' }, 'link', '/repo', t)).toBe(true);
+  expect(useGuestItemStore.getState().pendingItemByGuest.tasks).toBeUndefined();
+  // No panel window answers here, so the click ends in a message.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(toasts).toEqual(['chat.toolPart.cardOpenFailed']);
 });
 
 // Last: the mini chat mark lasts for the rest of this file.

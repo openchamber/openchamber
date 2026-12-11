@@ -14,11 +14,14 @@ import { useHostTheme } from '@/lib/guests/useHostTheme';
 import { useI18n } from '@/lib/i18n';
 import { machinePathOf, nodeIdOfLocation } from '@/lib/locations/location';
 import { isNodeUnreachable, useNodeMark } from '@/lib/locations/nodes-store';
+import { machinePluginMode, pluginIdFromMode } from '@/lib/surfaces/modes';
 import { cn } from '@/lib/utils';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSessionStatus } from '@/sync/sync-context';
 
-export const MachinePluginPane: React.FC<{ nodeId: string; guestId: string }> = ({ nodeId, guestId }) => {
+import { usePanelItem } from './usePanelItem';
+
+export const MachinePluginPane: React.FC<{ nodeId: string; guestId: string; panelOpen: boolean }> = ({ nodeId, guestId, panelOpen }) => {
   const { t, locale } = useI18n();
   const { currentTheme } = useThemeSystem();
   const mark = useNodeMark(nodeId);
@@ -29,6 +32,15 @@ export const MachinePluginPane: React.FC<{ nodeId: string; guestId: string }> = 
   const device = useHostDevice();
   const folder = useEffectiveDirectory() ?? null;
   const here = nodeIdOfLocation(folder) === nodeId;
+  const { item, postItem } = usePanelItem({
+    guestId: pluginIdFromMode(machinePluginMode(nodeId, guestId)),
+    guest,
+    directory: folder ?? undefined,
+    surface: 'panel',
+    headless: false,
+    itemProp: undefined,
+    panelOpen,
+  });
   const { sessionId } = useChatSessionSelection();
   const session = useGlobalSessionsStore((state) => (sessionId ? state.entityById.get(sessionId) : undefined));
   const status = useSessionStatus(sessionId ?? '', session?.directory);
@@ -44,11 +56,11 @@ export const MachinePluginPane: React.FC<{ nodeId: string; guestId: string }> = 
     surface: 'panel',
     connection: EMPTY_GUEST_CONNECTION,
     settings: {},
-    item: null,
+    item,
     features: {},
-  } : null), [busy, device, folder, here, locale, nodeId, session, theme]);
+  } : null), [busy, device, folder, here, item, locale, nodeId, session, theme]);
 
-  const { iframeRef, pushState } = useMachineGuestFrame({ nodeId, guestId, page: html, isolated, ready });
+  const { iframeRef, pushState } = useMachineGuestFrame({ nodeId, guestId, page: html, isolated, ready, postItem });
   const loadedRef = React.useRef<string | null>(null);
   const onLoad = () => {
     if (loadedRef.current === key) drop();

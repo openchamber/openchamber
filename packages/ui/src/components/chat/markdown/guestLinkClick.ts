@@ -1,12 +1,14 @@
 import { clampAttachRequest, resolveAttachMode } from '@openchamber/sdk';
 
+import { openGuestFrameSurface } from '@/components/layout/openGuestFrameSurface';
 import { toast } from '@/components/ui';
+import { useContextWindowStore } from '@/lib/contextWindow/store';
 import { guestMay } from '@/lib/guests/capabilities';
 import { openGuestWithItem } from '@/lib/guests/dialog-store';
 import { isGuestInFolders, useGuestScopeStore } from '@/lib/guests/folders';
 import type { GuestLinkClaim } from '@/lib/guests/links';
+import { guestInWindow } from '@/lib/guests/machine-store';
 import { guestPanelOpensHere } from '@/lib/guests/phone';
-import { useGuestsStore } from '@/lib/guests/store';
 import type { InstalledGuest } from '@/lib/guests/types';
 import type { I18nKey, I18nParams } from '@/lib/i18n';
 import { isMiniChatWindow } from '@/lib/miniChatWindow';
@@ -14,6 +16,7 @@ import { useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
 import { useSourceControlProviderRegistry } from '@/lib/source-control/providers/registry';
 import { commitShaOfUrl } from '@/lib/source-control/repositoryLinks';
 import { createRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
+import { pluginModeFromId } from '@/lib/surfaces/modes';
 import { createTrackerUrlMatcher } from '@/lib/trackers/matchTrackerUrl';
 import { useTrackerRegistry } from '@/lib/trackers/registry';
 import { useInputStore } from '@/sync/input-store';
@@ -40,7 +43,7 @@ export const runGuestLink = (
   directory: string,
   t: (key: I18nKey, params?: I18nParams) => string,
 ): boolean => {
-  const guest = useGuestsStore.getState().guests.find((candidate) => candidate.id === claim.guestId);
+  const guest = guestInWindow(claim.guestId);
   if (!guest || !guestMay(guest, 'links')) return false;
   if (claim.action === 'attach') {
     if (!claim.url) return false;
@@ -59,6 +62,12 @@ export const runGuestLink = (
     return true;
   }
   const item = claim.url ? { kind: 'link' as const, identifier: claim.identifier, url: claim.url } : { kind: 'link' as const, identifier: claim.identifier };
+  if (directory && resolveAttachMode(guest.attach) !== 'dialog' && useContextWindowStore.getState().detached) {
+    void Promise.resolve(openGuestFrameSurface(pluginModeFromId(guest.id), directory, guest, { item })).then((result) => {
+      if (!result.ok && !result.superseded) toast.error(t('chat.toolPart.cardOpenFailed', { name: guest.name }));
+    });
+    return true;
+  }
   if (openGuestWithItem(guest, item, directory)) return true;
   if (clicked === 'link') return false;
   toast.info(t('chat.guestLink.noProject', { name: guest.name }));

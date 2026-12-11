@@ -1,6 +1,7 @@
 import React from 'react';
 import { MachineCredentialLock, useMachineSettingsSupport } from '@/hooks/useMachineSettingsSupport';
 import { SettingsDirectoryContext } from '@/hooks/useSettingsDirectory';
+import { GuestMachine } from '@/lib/guests/GuestMachine';
 import { useI18n } from '@/lib/i18n';
 import { useNodesStore } from '@/lib/locations/nodes-store';
 import { getRuntimeKey } from '@/lib/runtime-switch';
@@ -38,7 +39,7 @@ function MachineTargetGate({ area, children, scope }: { area: SettingsTargetArea
   if (machine && support?.status === 'unsupported') return unavailable('outdated');
   return (
     <MachineCredentialLock.Provider key={JSON.stringify([getRuntimeKey(), target.routeDirectory])} value={machine && support?.enterpriseMode !== false ? machineName : null}>
-      <SettingsDirectoryContext.Provider value={target.routeDirectory}>{children}</SettingsDirectoryContext.Provider>
+      <SettingsDirectoryContext.Provider value={target.routeDirectory}><GuestMachine nodeId={machine}>{children}</GuestMachine></SettingsDirectoryContext.Provider>
     </MachineCredentialLock.Provider>
   );
 }

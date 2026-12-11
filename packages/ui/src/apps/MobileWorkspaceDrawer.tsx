@@ -26,7 +26,7 @@ import { useWorkflowsSurfaceShown } from '@/lib/workflows/panel';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { usePhoneGuestPanelModes } from '@/hooks/useGuestSurfaces';
 import { useGuestBadgeStore } from '@/lib/guests/badge-store';
-import { guestPanelLabel, machineGuestOfMode } from '@/lib/guests/machine-store';
+import { guestPanelLabel, machineGuestOfMode, machineIconSrc } from '@/lib/guests/machine-store';
 import { guestPackageIconSrc, resolveGuestIconName } from '@/lib/guests/icon';
 import { useGuestsStore } from '@/lib/guests/store';
 import { guestHasSharedSurface, guestSurfaceDocking } from '@/lib/guests/surfaces';
@@ -212,7 +212,7 @@ export const MobileWorkspaceDrawer: React.FC<{
         <span className="relative flex">
           <GuestIcon
             icon={resolveGuestIconName(guest?.icon ?? '')}
-            iconSrc={machineGuest ? machineGuest.iconSrc : guest ? guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset) : undefined}
+            iconSrc={machineGuest ? machineIconSrc(machineGuest, machineGuest.icon) : guest ? guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset) : undefined}
             className="h-3.5 w-3.5"
           />
           {count > 0 ? (
