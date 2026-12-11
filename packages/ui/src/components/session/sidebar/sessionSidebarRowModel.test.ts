@@ -88,6 +88,24 @@ const args = (sections: ProjectSection[]): SessionSidebarRowModelArgs => ({
 });
 
 describe('buildSessionSidebarRowModel', () => {
+  test("folding a machine's heading folds everything listed under it and keeps its running sessions in sight", () => {
+    const remote: ProjectSection = { project: { id: 'remote', normalizedPath: '/nodes/a1b2c3d4e5f6/srv/app' }, groups: [group([node('there')])] };
+    const input = args([project([group([node('here')])]), remote]);
+    input.blocks = [
+      { kind: 'computer', nodeId: null, name: 'desk' },
+      { kind: 'projects', excludedProjectIds: new Set(['remote']) },
+      { kind: 'computer', nodeId: 'a1b2c3d4e5f6', name: 'island' },
+      { kind: 'project-group', id: 'island/projects', name: 'Projects', projectIds: ['remote'], hideWhenEmpty: true, preview: false },
+    ];
+    const sessions = () => buildSessionSidebarRowModel(input).rows.flatMap((row) => (row.kind === 'session' ? [[row.node.session.id, row.underMachine === true]] : []));
+    expect(sessions()).toEqual([['here', false], ['there', true]]);
+
+    input.collapsedActivities = new Set(['computer:a1b2c3d4e5f6']);
+    expect(sessions()).toEqual([['here', false]]);
+    const heading = buildSessionSidebarRowModel(input).rows.at(-1);
+    expect(heading?.kind === 'caption' && heading.collapsedNodes?.map((entry) => entry.session.id)).toEqual(['there']);
+  });
+
   test('a Chats-only sidebar exposes an archived bucket with restore semantics and distinct row keys', () => {
     const active = node('active-chat');
     const archived = node('archived-chat');

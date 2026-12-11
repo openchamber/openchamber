@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Session } from '@/lib/opencode/model';
 import type { SessionSidebarBlock } from './sessionSidebarBlocks';
-import { buildSessionSidebarRowModel, type SessionSidebarRowModelArgs, type SessionSidebarTimelineEntry } from './sessionSidebarRowModel';
+import { buildSessionSidebarRowModel, isPinnedZoneRowKey, type SessionSidebarRowModelArgs, type SessionSidebarTimelineEntry } from './sessionSidebarRowModel';
 import type { ProjectSection } from './projects/sessionProjectRender';
 import type { DirectoryOwner } from './sessions/sessionOwnership';
 import { getWorkFolderOwnerKey } from './sessions/sessionFolderIdentity';
@@ -178,6 +178,35 @@ describe('sessions that live on another machine', () => {
     const model = build({ remoteSessions, foldersMap: {}, blocks: [{ kind: 'pinned' }] });
     expect(summary(model)).toEqual(['pinned', 'remote:pinned-away:0']);
     expect(summary(build({ remoteSessions: new Map(), foldersMap: {}, blocks: [{ kind: 'pinned' }] }))).toEqual([]);
+  });
+
+  test('a pin of a machine with a heading of its own shows in that machine’s Pinned, not in this computer’s', () => {
+    const machineId = '123456789abc';
+    const blocks = [
+      { kind: 'computer' as const, nodeId: null, name: 'desk' },
+      { kind: 'pinned' as const },
+      { kind: 'computer' as const, nodeId: machineId, name: 'Laptop' },
+      { kind: 'pinned' as const, machine: { id: `${machineId}/pinned`, nodeId: machineId, name: 'Pinned', entries: [] } },
+    ];
+    const rowsFor = (serverId: string) => summary(build({ remoteSessions, foldersMap: {}, blocks, machineNodes: new Map([[machineId, { reach: 'unreachable', serverId }]]) }));
+
+    expect(rowsFor('server-laptop')).toEqual([`section:${machineId}/pinned`, 'remote:pinned-away:0']);
+    expect(rowsFor('different-server')).toEqual(['pinned', 'remote:pinned-away:0']);
+  });
+
+  test('a machine’s long Pinned folds its extra rows under its own heading, which names them pinned', () => {
+    const machineId = '123456789abc';
+    const id = `${machineId}/pinned`;
+    const entries = Array.from({ length: 30 }, (_, index) => ({
+      kind: 'session' as const,
+      item: { node: node(`pin-${index}`), projectId: 'p', groupDirectory: '/repo', secondaryMeta: null },
+    }));
+    const { rows } = build({ foldersMap: {}, blocks: [{ kind: 'pinned', machine: { id, nodeId: machineId, name: 'Pinned', entries } }] });
+    const control = rows.find((row) => row.kind === 'show-control');
+    const pin = rows.find((row) => row.kind === 'session');
+
+    expect(control?.kind === 'show-control' && control.containerKey).toBe(`activity:section:${id}`);
+    expect(pin && isPinnedZoneRowKey(pin.key)).toBe(true);
   });
 
   test('a cached pin uses its owning machine’s offline row in place until the machine returns', () => {

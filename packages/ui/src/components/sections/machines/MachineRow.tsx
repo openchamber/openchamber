@@ -245,7 +245,7 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             {firstCheckout ? (
-              <DropdownMenuItem onClick={() => revealMachineCheckout(firstCheckout[1].id)}>{openLabel}</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => revealMachineCheckout(firstCheckout[1], firstCheckout[0])}>{openLabel}</DropdownMenuItem>
             ) : canOfferAddProject && (
               localProjects.length <= 1 ? (
                 <DropdownMenuItem disabled={localProjects.length === 0} onClick={() => { if (localProjects[0]) addProject(localProjects[0]); }}>{addLabel}</DropdownMenuItem>
@@ -341,7 +341,7 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
               key={directory}
               type="button"
               className="oc-tile-inset inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-2 typography-meta text-foreground hover:text-foreground/80"
-              onClick={() => revealMachineCheckout(project.id)}
+              onClick={() => revealMachineCheckout(project, directory)}
             >
               <Icon name="folder" className="size-3.5 shrink-0 text-muted-foreground" />
               <span dir="auto" className="truncate">{getProjectLabel(project, null)}</span>

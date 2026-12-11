@@ -4,7 +4,8 @@ import { Icon } from '@/components/icon/Icon';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { setPinnedInWork } from '@/lib/pinnedInWork';
 import { updateDesktopSettings } from '@/lib/persistence';
-import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
+import { useNodesStore } from '@/lib/locations/nodes-store';
+import { resolveSidebarGrouping, useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useUIStore } from '@/stores/useUIStore';
 
 const MENU_ITEM_CLASS = 'min-h-10 items-center justify-between';
@@ -17,6 +18,10 @@ export const MobileRowDisplayItems: React.FC = () => {
   const setWorktreeNameByBranch = useSessionDisplayStore((state) => state.setWorktreeNameByBranch);
   const showSubagentSessions = useSessionDisplayStore((state) => state.showSubagentSessions);
   const setShowSubagentSessions = useSessionDisplayStore((state) => state.setShowSubagentSessions);
+  const splitByComputer = useSessionDisplayStore((state) => state.splitByComputer);
+  const setSplitByComputer = useSessionDisplayStore((state) => state.setSplitByComputer);
+  const groupedByProject = useSessionDisplayStore((state) => resolveSidebarGrouping(state) === 'project');
+  const hasMachines = useNodesStore((state) => state.nodes.size > 0);
   const pinnedInWork = useSessionDisplayStore((state) => state.pinnedInWork);
   const sessionWorkEnabled = useUIStore((state) => state.sessionWorkEnabled);
 
@@ -29,6 +34,10 @@ export const MobileRowDisplayItems: React.FC = () => {
 
   return (
     <>
+      {hasMachines && groupedByProject ? item('split-by-computer', 'sessions.sidebar.header.displayMode.splitByComputer', splitByComputer, () => {
+        setSplitByComputer(!splitByComputer);
+        void updateDesktopSettings({ sidebarSplitByComputer: !splitByComputer });
+      }) : null}
       {sessionWorkEnabled ? item('pinned-in-work', 'sessions.sidebar.header.displayMode.pinnedInWork', pinnedInWork, () => { void setPinnedInWork(!pinnedInWork); }) : null}
       {item('detailed', 'sessions.sidebar.header.displayMode.detailedZoneRows', detailedZoneRows, () => {
         setDetailedZoneRows(!detailedZoneRows);

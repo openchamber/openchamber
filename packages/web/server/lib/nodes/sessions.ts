@@ -8,7 +8,7 @@ import type { MergedSessionList } from '../upstreams/session-index.js';
 import type { ClaimsStore, SessionClaims } from './claims-store.js';
 import { failureCode } from './errors.js';
 import { publicKind } from './host.js';
-import type { NodeLiveStatus, NodeProjectEntry, NodeReach } from './host.js';
+import type { NodeLiveStatus, NodeProjectEntry, NodeReach, NodeSidebarEntry } from './host.js';
 import { adaptSessionRecord, isSpaceKey, isUnderNodesRoot, nodeKeyOf } from './paths.js';
 import type { NodeRecord, NodeRoute } from './registry.js';
 import type { StreamAnswer, StreamRequest } from './transport.js';
@@ -52,7 +52,7 @@ export const isMachinePath = (directory: string) => {
 
 export interface NodeSessionsHost {
   known(): Promise<NodeRecord[]>;
-  liveOf(nodeId: string): { reach: NodeReach; route: NodeRoute['kind'] | null; status: NodeLiveStatus | null; projects: NodeProjectEntry[] | null };
+  liveOf(nodeId: string): { reach: NodeReach; route: NodeRoute['kind'] | null; status: NodeLiveStatus | null; projects: NodeProjectEntry[] | null; sidebar?: NodeSidebarEntry | null };
   request(nodeId: string, request: StreamRequest): Promise<StreamAnswer>;
   want(nodeId: string): void;
   isBlocked(): boolean;
@@ -71,10 +71,11 @@ const sortTimeSchema = z.object({ time: z.object({ updated: z.number() }) });
 
 const fieldOf = (value: JsonValue | undefined, key: string) => (value !== undefined && isJsonObject(value) ? value[key] : undefined);
 
-export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStore = null, project = (_nodeId, record) => record, hubProbeMs = HUB_PROBE_MS, hubLookupMs = HUB_LOOKUP_MS, findWaitMs = FIND_WAIT_MS, listTimeoutMs = SESSION_LIST_TIMEOUT_MS, onListChange = () => undefined, logger = console, now = Date.now }: {
+export function createNodeSessions({ host, hubName, readHubProjects, hubHolds, claimsStore = null, project = (_nodeId, record) => record, hubProbeMs = HUB_PROBE_MS, hubLookupMs = HUB_LOOKUP_MS, findWaitMs = FIND_WAIT_MS, listTimeoutMs = SESSION_LIST_TIMEOUT_MS, onListChange = () => undefined, logger = console, now = Date.now }: {
   host: NodeSessionsHost;
   claimsStore?: ClaimsStore | null;
   project?: (nodeId: string, record: JsonValue) => JsonValue;
+  hubName?: () => string;
   readHubProjects: () => Promise<HubProject[]>;
   hubHolds: (sessionId: string, signal: AbortSignal) => Promise<boolean | null>;
   hubProbeMs?: number;
@@ -283,6 +284,8 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStor
         ...(live.projects === null && { projectsKnown: false }),
         ...(read && (live.projects === null || live.projects.some(isIdentityUnread)) && { hubProjects: Object.fromEntries(byIdentity) }),
         ...((!read || read.unread.length > 0) && { hubProjectsUnread: read?.unread ?? true }),
+        ...(live.sidebar && { sidebar: live.sidebar }),
+        ...(hubName && { hubName: hubName() }),
         projects: (live.projects ?? []).flatMap((project) => {
           try {
             return [{
@@ -290,6 +293,8 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, claimsStor
               ...(project.projectId && { projectId: project.projectId }),
               path: project.directory,
               name: project.name,
+              icon: project.icon,
+              color: project.color,
               identity: project.identity,
               ...(isIdentityUnread(project) && { identityUnread: true }),
               hubProjectDirectory: project.identity ? byIdentity.get(project.identity)?.[0] ?? null : null,

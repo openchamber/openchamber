@@ -9,6 +9,7 @@ import { turnFieldsSchema } from '../workflows/machine-agents.js';
 import type { DispatchOutboxStore, OutboxEntry } from './outbox.js';
 import type { NodeStatus } from './status.js';
 import type { NodeProject } from './projects.js';
+import type { NodeSidebar } from './sidebar.js';
 
 export const NODE_SELF_ROUTE = '/api/openchamber/node';
 
@@ -51,9 +52,10 @@ const refusedResult = (entry: OutboxEntry): OutboxEntry[] => {
   return [{ ...entry, text: '', metadata: { ...entry.metadata, state: 'error', outcome } }];
 };
 
-export function registerNodeSelfRoutes(app: Application, { readStatus, readProjects, isActiveClientToken, hubOf, agentsOff, outbox, writeSlotSetting }: {
+export function registerNodeSelfRoutes(app: Application, { readStatus, readProjects, readSidebar, isActiveClientToken, hubOf, agentsOff, outbox, writeSlotSetting }: {
   readStatus: () => Promise<NodeStatus>;
   readProjects: () => Promise<NodeProject[]>;
+  readSidebar: () => Promise<NodeSidebar>;
   isActiveClientToken: (token: string, req: Request) => Promise<boolean>;
   hubOf: (req: Request) => Promise<HubCaller | null>;
   agentsOff: ReadAgentsOff;
@@ -94,7 +96,8 @@ export function registerNodeSelfRoutes(app: Application, { readStatus, readProje
     if (await refusesBearer(req, res)) return;
     try {
       res.setHeader('Cache-Control', 'no-store');
-      res.json({ projects: await readProjects() });
+      const [projects, sidebar] = await Promise.all([readProjects(), readSidebar()]);
+      res.json({ projects, sidebar });
     } catch (error) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'The projects could not be read' });
     }

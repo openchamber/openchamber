@@ -1,14 +1,16 @@
 import React from 'react';
 import type { DesktopSettings } from '@/lib/desktop';
 import { nodeIdOfLocation } from '@/lib/locations/location';
+import { useNodesStore } from '@/lib/locations/nodes-store';
 import { updateDesktopSettings } from '@/lib/persistence';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { ATTENTION_FOCUS_SECTION_ID } from '@/lib/sidebarSections';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
 import { z } from 'zod';
+import { machineSidebarsOf } from '../list/machineProjects';
 import { PROJECTS_CAPTION_COLLAPSE_KEY, SIDEBAR_ACTIVITY_KEYS, sidebarSectionActivityKey } from '../sessionSidebarRowModel';
-import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
+import { isSplitByComputer, useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useSidebarSectionsUiStore } from '../sections/sectionActions';
 
 const ATTENTION_FOCUS_ACTIVITY_KEY = sidebarSectionActivityKey(ATTENTION_FOCUS_SECTION_ID);
@@ -205,10 +207,15 @@ export const useSessionProjectViewState = ({
     workExpansionDirty.current = true;
     setCollapsedGroups(new Set());
     setWorkExpansion({ expandedByDefault: false, toggled: new Set() });
-    const customZoneKeys = useSessionDisplayStore.getState().sections.flatMap((entry) => (
+    const display = useSessionDisplayStore.getState();
+    const customZoneKeys = display.sections.flatMap((entry) => (
       entry.kind === 'custom' && entry.grouping === 'time' ? [sidebarSectionActivityKey(entry.id)] : []
     ));
-    setCollapsedActivities((current) => new Set([...current, ...SIDEBAR_ACTIVITY_KEYS, ...customZoneKeys]));
+    const machineZoneKeys = !isSplitByComputer(display) ? [] : machineSidebarsOf(useNodesStore.getState().nodes).flatMap(({ nodeId, sections }) => (
+      sections.flatMap((entry) => ((entry.kind === 'custom' ? entry.grouping === 'time' : entry.id === 'pinned' || entry.id === 'work')
+        ? [sidebarSectionActivityKey(`${nodeId}/${entry.id}`)] : []))
+    ));
+    setCollapsedActivities((current) => new Set([...current, ...SIDEBAR_ACTIVITY_KEYS, ...customZoneKeys, ...machineZoneKeys]));
     rememberChoiceWhileAwaiting(() => ({ bulk: true, byProject: new Map() }));
     commitCollapsedProjects(new Set(projects.map((project) => project.id)));
   }, [commitCollapsedProjects, projects, rememberChoiceWhileAwaiting]);
@@ -223,7 +230,7 @@ export const useSessionProjectViewState = ({
     setCollapsedActivities((current) => {
       const next = new Set(current);
       for (const key of SIDEBAR_ACTIVITY_KEYS) next.delete(key);
-      for (const key of current) if (key.startsWith('section:')) next.delete(key);
+      for (const key of current) if (key.startsWith('section:') || key.startsWith('computer:')) next.delete(key);
       next.delete(PROJECTS_CAPTION_COLLAPSE_KEY);
       return next;
     });

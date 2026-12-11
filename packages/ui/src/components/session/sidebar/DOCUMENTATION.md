@@ -2260,6 +2260,29 @@ filter would otherwise drop every machine session before ownership sees it.
 A machine that is offline uses the existing read-only session behavior. VS Code
 shows no machine sessions or groups.
 
+### Separate by machine
+
+The display menu's Separate by machine (`splitByComputer`,
+`sidebarSplitByComputer`, off by default) shows while a machine is paired. It
+gives each computer a heading with its own list below: this computer with its
+sections first, then each machine that has projects
+(`sections/sidebarComputers.ts`). It works while all projects are listed by
+project (`isSplitByComputer`); the list by time, one project at a time and a
+focused section stay as they are.
+
+A machine's list holds every project it has, with the icon and color set there.
+A repository both computers have is then listed under each, so no hub root
+takes it (`useMergedHubRoots`). The sections are the machine's own: it reports
+them to the hub with its projects, and a section with nothing to show is left
+out. An older machine reports none and gets the default ones. Their ids carry
+the machine's id (`<node>/<section>`), so folding one leaves this computer's
+section of the same name alone; they cannot be dragged or edited here. Folders
+are this computer's: the ones made on the machine do not show.
+
+Rows below a machine's heading carry `underMachine`, which drops the server
+icon and the machine's name the heading already says (`works/underMachine.ts`).
+A folded heading shows what runs below it, as a folded section does.
+
 ### Why a machine's own project is a project header and not only a row in Settings
 
 Work on a machine whose repository this computer does not have had no place in

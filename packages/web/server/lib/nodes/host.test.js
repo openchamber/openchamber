@@ -36,7 +36,7 @@ const startMachine = (serverId) => new Promise((resolve) => {
     }
     const body = req.url === '/health' ? { serverId }
       : req.url === '/api/openchamber/node/status' ? { v: 1, serverId, name: 'studio', version: '9.9.9', platform: 'linux', capabilities: [], slots: { total: 1, busy: 0, free: 1 } }
-        : req.url === '/api/openchamber/node/projects' ? { projects: machine.projects ?? [] } : { ok: true };
+        : req.url === '/api/openchamber/node/projects' ? { projects: machine.projects ?? [], sidebar: machine.sidebar } : { ok: true };
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
   });
   server.listen(0, '127.0.0.1', () => {
@@ -87,7 +87,7 @@ it('forwards through a verified route while the last-seen record is being saved'
   }
 });
 
-it('reads the project report again when the machine says a worktree changed', async () => {
+it('reads the project report again when the machine says a worktree or its sidebar changed', async () => {
   const machine = await startMachine('srv');
   const project = (worktrees) => ({ directory: '/srv/app', name: 'app', identity: null, defaultBranch: 'main', worktrees });
   machine.projects = [project([])];
@@ -102,6 +102,9 @@ it('reads the project report again when the machine says a worktree changed', as
     machine.projects = [project([{ directory: '/srv/.wt/fix', branch: 'fix' }])];
     host.rereadProjects(node.id);
     await vi.waitFor(() => expect(host.liveOf(node.id).projects).toEqual(machine.projects));
+    machine.sidebar = { sections: [], hiddenSections: ['work'] };
+    host.rereadProjects(node.id);
+    await vi.waitFor(() => expect(host.liveOf(node.id).sidebar).toEqual(machine.sidebar));
   } finally {
     host.close();
     fs.rmSync(directory, { recursive: true, force: true });

@@ -4,17 +4,30 @@ import { nodeIdOfLocation } from '@/lib/locations/location';
 import { useNodesStore } from '@/lib/locations/nodes-store';
 import { normalizePath } from '@/lib/pathNormalization';
 import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
+import { isSplitByComputer, useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { unmatchedMachineProjects, type MachineProjectEntry } from './machineProjects';
 
+const NO_ROOTS: ReadonlySet<string> = new Set();
+
+export const useMachinesAllowed = (): boolean => (
+  useEnterprisePolicyStore((state) => state.status !== 'known' || state.remoteMachines) && !isVSCodeRuntime()
+);
+
+export const useMergedHubRoots = (registered: ReadonlyArray<{ path: string }>): ReadonlySet<string> => {
+  const split = useSessionDisplayStore(isSplitByComputer);
+  return React.useMemo(() => (split ? NO_ROOTS : new Set(registered.flatMap((project) => normalizePath(project.path) ?? []))), [registered, split]);
+};
+
 export const useMachineProjects = (registered: ReadonlyArray<{ path: string }>) => {
-  const hubRoots = React.useMemo(() => new Set(registered.flatMap((project) => normalizePath(project.path) ?? [])), [registered]);
-  const allowed = useEnterprisePolicyStore((state) => state.status !== 'known' || state.remoteMachines) && !isVSCodeRuntime();
+  const split = useSessionDisplayStore(isSplitByComputer);
+  const hubRoots = useMergedHubRoots(registered);
+  const allowed = useMachinesAllowed();
   const machineProjects = useNodesStore((state) => (!allowed ? '[]' : JSON.stringify(unmatchedMachineProjects(state.nodes, hubRoots))));
   return React.useMemo(() => {
     const entries: MachineProjectEntry[] = JSON.parse(machineProjects);
-    return entries.map((entry) => ({ ...entry, normalizedPath: entry.path, icon: 'server' }));
-  }, [machineProjects]);
+    return entries.map(({ icon, color, ...entry }) => ({ ...entry, normalizedPath: entry.path, ...(split ? { icon, color } : { icon: 'server' }) }));
+  }, [machineProjects, split]);
 };
 
 export const useHasSidebarProjects = (registered: ReadonlyArray<{ path: string }>) => {
