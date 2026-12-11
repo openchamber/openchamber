@@ -1,8 +1,8 @@
 diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
-index 1be7696..487ed46 100644
+index 000e8f8a..f9ed8a1c 100644
 --- a/crates/nsh-base/src/lib.rs
 +++ b/crates/nsh-base/src/lib.rs
-@@ -281,7 +281,10 @@ pub use crate::{
+@@ -283,7 +283,10 @@ pub use crate::{
          toolbar_group, toolbar_separator,
      },
      tooltip::{Tooltip, TooltipElement, TooltipEvent, TooltipProps, tooltip},
@@ -15,7 +15,7 @@ index 1be7696..487ed46 100644
  #[cfg(feature = "editor")]
  pub use crate::{
 diff --git a/crates/nsh-base/src/tree.rs b/crates/nsh-base/src/tree.rs
-index 8041d51..c2d0a65 100644
+index 8041d518..c2d0a65f 100644
 --- a/crates/nsh-base/src/tree.rs
 +++ b/crates/nsh-base/src/tree.rs
 @@ -45,7 +45,7 @@ use std::{
@@ -324,7 +324,7 @@ index 8041d51..c2d0a65 100644
      fn typeahead_finds_the_next_enabled_label_starting_with_what_was_typed() {
          let flat = Flat::new(&items());
 diff --git a/crates/nsh-base/tests/base/tree.rs b/crates/nsh-base/tests/base/tree.rs
-index 176f511..885fb15 100644
+index 176f5116..885fb159 100644
 --- a/crates/nsh-base/tests/base/tree.rs
 +++ b/crates/nsh-base/tests/base/tree.rs
 @@ -23,9 +23,10 @@ use std::{

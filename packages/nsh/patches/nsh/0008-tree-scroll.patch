@@ -1,8 +1,8 @@
 diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
-index 487ed4697c..927d92ce4f 100644
+index f9ed8a1c..b0f69001 100644
 --- a/crates/nsh-base/src/lib.rs
 +++ b/crates/nsh-base/src/lib.rs
-@@ -283,7 +283,7 @@ pub use crate::{
+@@ -285,7 +285,7 @@ pub use crate::{
      tooltip::{Tooltip, TooltipElement, TooltipEvent, TooltipProps, tooltip},
      tree::{
          Tree, TreeActionReason, TreeApi, TreeElement, TreeEntry, TreeEvent, TreeItem, TreeProps,
@@ -12,7 +12,7 @@ index 487ed4697c..927d92ce4f 100644
  };
  #[cfg(feature = "editor")]
 diff --git a/crates/nsh-base/src/tree.rs b/crates/nsh-base/src/tree.rs
-index c2d0a65f34..7d69b093fe 100644
+index c2d0a65f..7d69b093 100644
 --- a/crates/nsh-base/src/tree.rs
 +++ b/crates/nsh-base/src/tree.rs
 @@ -20,6 +20,12 @@
@@ -327,7 +327,7 @@ index c2d0a65f34..7d69b093fe 100644
                  .flex_shrink(1.0)
                  .min_h(px(0.0))
 diff --git a/crates/nsh-base/tests/base/tree.rs b/crates/nsh-base/tests/base/tree.rs
-index 885fb15920..268739d10a 100644
+index 885fb159..268739d1 100644
 --- a/crates/nsh-base/tests/base/tree.rs
 +++ b/crates/nsh-base/tests/base/tree.rs
 @@ -23,7 +23,9 @@ use std::{

@@ -1,5 +1,5 @@
 diff --git a/crates/nsh-core/src/core/cull.rs b/crates/nsh-core/src/core/cull.rs
-index 120d7ea..05a4f1f 100644
+index 120d7ea9..05a4f1f9 100644
 --- a/crates/nsh-core/src/core/cull.rs
 +++ b/crates/nsh-core/src/core/cull.rs
 @@ -978,8 +978,9 @@ impl<M: TextEngine> Core<M> {
@@ -28,7 +28,7 @@ index 120d7ea..05a4f1f 100644
          // culling pass until that command has its text attachment's position.
          holders.extend(self.commands.iter().filter_map(|(id, command)| {
 diff --git a/crates/nsh-core/src/core/list.rs b/crates/nsh-core/src/core/list.rs
-index ae5519b..bde074b 100644
+index ae5519b5..bde074b5 100644
 --- a/crates/nsh-core/src/core/list.rs
 +++ b/crates/nsh-core/src/core/list.rs
 @@ -714,6 +714,10 @@ pub(super) struct ListState {
@@ -200,7 +200,7 @@ index ae5519b..bde074b 100644
      /// laid out as the core lays it out: measurements, then the splice's
      /// scroll, then `anchor_end`. Returns where row 84 is on screen.
 diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
-index fcec320..45beafd 100644
+index cb421575..17c59fae 100644
 --- a/crates/nsh-core/src/core/mod.rs
 +++ b/crates/nsh-core/src/core/mod.rs
 @@ -3065,9 +3065,9 @@ impl<M: TextEngine> Core<M> {
@@ -281,10 +281,10 @@ index fcec320..45beafd 100644
                  if let Some(list) = node.list.as_mut()
                      && list.set_content(content)
 diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
-index f7b1e56..8f4b0a6 100644
+index a43242c7..086b6fee 100644
 --- a/crates/nsh-core/src/core/tests.rs
 +++ b/crates/nsh-core/src/core/tests.rs
-@@ -26984,6 +26984,97 @@ mod touch {
+@@ -27046,6 +27046,97 @@ mod touch {
          assert_eq!(values.pinch, Some(created[0]));
          assert_eq!(values.rotation, Some(created[1]));
      }
@@ -383,7 +383,7 @@ index f7b1e56..8f4b0a6 100644
  
  /// Rust components' drawings (`ui::Painter`).
 diff --git a/crates/nsh-core/src/core/touch.rs b/crates/nsh-core/src/core/touch.rs
-index e03ba11..6f073cc 100644
+index e03ba11a..6f073cc0 100644
 --- a/crates/nsh-core/src/core/touch.rs
 +++ b/crates/nsh-core/src/core/touch.rs
 @@ -44,6 +44,8 @@ pub(crate) struct TouchState {
@@ -425,7 +425,7 @@ index e03ba11..6f073cc 100644
      /// none does). The platform blocks around one responder at a time:
      /// the one that blocked last, while the other side's goes on.
 diff --git a/crates/nsh-core/src/element/virtual_list.rs b/crates/nsh-core/src/element/virtual_list.rs
-index be4adbc..ca2bf41 100644
+index be4adbcc..ca2bf411 100644
 --- a/crates/nsh-core/src/element/virtual_list.rs
 +++ b/crates/nsh-core/src/element/virtual_list.rs
 @@ -383,6 +383,17 @@ impl List {
@@ -456,7 +456,7 @@ index be4adbc..ca2bf41 100644
  mod tests {
      use super::ViewableItems;
 diff --git a/crates/nsh-core/src/js/host_values.rs b/crates/nsh-core/src/js/host_values.rs
-index 70766e5..ccced03 100644
+index 70766e59..ccced036 100644
 --- a/crates/nsh-core/src/js/host_values.rs
 +++ b/crates/nsh-core/src/js/host_values.rs
 @@ -769,15 +769,22 @@ pub(crate) fn splice<I: HostInput>(input: &I, _: &mut HostCx) -> Option<Prop> {
@@ -492,7 +492,7 @@ index 70766e5..ccced03 100644
  
  /// `selection`: `{ start, end }` (a caret without `end`); nothing without
 diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
-index a0eeea2..62fb42c 100644
+index a0eeea2a..62fb42cf 100644
 --- a/crates/nsh-core/src/ops.rs
 +++ b/crates/nsh-core/src/ops.rs
 @@ -3831,6 +3831,12 @@ pub enum Prop {
@@ -509,7 +509,7 @@ index a0eeea2..62fb42c 100644
      /// parent and renders the rows near the viewport of the scroll view
      /// around it, which scrolls it (a page of headers and lists); `"own"`
 diff --git a/crates/nsh-js/src/list.rs b/crates/nsh-js/src/list.rs
-index ce93cfb..1bf21af 100644
+index ce93cfb1..1bf21afc 100644
 --- a/crates/nsh-js/src/list.rs
 +++ b/crates/nsh-js/src/list.rs
 @@ -55,6 +55,7 @@ const FORWARDED: &[&str] = &[
@@ -521,7 +521,7 @@ index ce93cfb..1bf21af 100644
      "contentClass",
      "viewabilityConfig",
 diff --git a/crates/nsh-js/src/touch.rs b/crates/nsh-js/src/touch.rs
-index ff74df0..aea9a45 100644
+index ff74df09..aea9a458 100644
 --- a/crates/nsh-js/src/touch.rs
 +++ b/crates/nsh-js/src/touch.rs
 @@ -164,8 +164,6 @@ pub(crate) struct Touches {
@@ -604,7 +604,7 @@ index ff74df0..aea9a45 100644
      fn responder_events_carry_the_modifiers_held_at_the_press() {
          let host = Host::new().unwrap();
 diff --git a/crates/nsh-platform-web/web/browser/bootstrap.js b/crates/nsh-platform-web/web/browser/bootstrap.js
-index 6b3908e..94091b1 100644
+index 6b3908ed..94091b13 100644
 --- a/crates/nsh-platform-web/web/browser/bootstrap.js
 +++ b/crates/nsh-platform-web/web/browser/bootstrap.js
 @@ -4092,7 +4092,7 @@
@@ -640,7 +640,7 @@ index 6b3908e..94091b1 100644
  		const negotiate = (kind, path, event) => {
  			let from = 0;
 diff --git a/crates/nsh-platform-web/web/browser/gesture.js b/crates/nsh-platform-web/web/browser/gesture.js
-index 2205a4d..f803c8b 100644
+index 2205a4da..f803c8bb 100644
 --- a/crates/nsh-platform-web/web/browser/gesture.js
 +++ b/crates/nsh-platform-web/web/browser/gesture.js
 @@ -6,7 +6,7 @@ export function createGestures(invoke, values, reactive, dom, live, wake) {

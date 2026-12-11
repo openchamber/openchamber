@@ -1,5 +1,5 @@
 diff --git a/crates/nsh-core/src/core/list.rs b/crates/nsh-core/src/core/list.rs
-index bde074b..6b17f53 100644
+index bde074b5..6b17f539 100644
 --- a/crates/nsh-core/src/core/list.rs
 +++ b/crates/nsh-core/src/core/list.rs
 @@ -822,6 +822,17 @@ pub(super) struct ListState {
@@ -198,7 +198,7 @@ index bde074b..6b17f53 100644
      /// laid out as the core lays it out: measurements, then the splice's
      /// scroll, then `anchor_end`. Returns where row 84 is on screen.
 diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
-index 45beafd..1bf5856 100644
+index 17c59fae..3683d092 100644
 --- a/crates/nsh-core/src/core/mod.rs
 +++ b/crates/nsh-core/src/core/mod.rs
 @@ -5883,6 +5883,18 @@ impl<M: TextEngine> Core<M> {
@@ -243,7 +243,7 @@ index 45beafd..1bf5856 100644
              Prop::KeptIndices(indices) => {
                  if let Some(list) = node.list.as_mut() {
                      list.set_kept_app(indices);
-@@ -13434,6 +13455,7 @@ impl<M: TextEngine> Core<M> {
+@@ -13439,6 +13460,7 @@ impl<M: TextEngine> Core<M> {
              let list_state = self.nodes[key as usize].list.as_mut().expect("list");
              let resized = list_state.cells_cross != cross;
              list_state.cells_cross = cross;
@@ -251,7 +251,7 @@ index 45beafd..1bf5856 100644
              let cells = std::mem::take(&mut self.nodes[key as usize].children);
              for &cell in &cells {
                  let node = &self.nodes[cell as usize];
-@@ -13445,8 +13467,28 @@ impl<M: TextEngine> Core<M> {
+@@ -13450,8 +13472,28 @@ impl<M: TextEngine> Core<M> {
                      Some(CellSlot::Item(_)) | None => item_cross,
                      Some(_) => extra_cross,
                  };
@@ -281,7 +281,7 @@ index 45beafd..1bf5856 100644
                      self.layout_root(cell_layout, available(c));
                      self.nodes[cell as usize].relaid = true;
                  }
-@@ -14494,6 +14536,7 @@ impl<M: TextEngine> Core<M> {
+@@ -14499,6 +14541,7 @@ impl<M: TextEngine> Core<M> {
                  let size = main_of(self.rounded_layout(cell_layout).size);
                  let list = self.nodes[key as usize].list.as_mut().expect("list");
                  anchor += list.measured(index, size);
@@ -290,7 +290,7 @@ index 45beafd..1bf5856 100644
          }
  
 diff --git a/crates/nsh-core/src/core/parent_viewport.rs b/crates/nsh-core/src/core/parent_viewport.rs
-index 0f1ce39..2d3e494 100644
+index 0f1ce399..2d3e4942 100644
 --- a/crates/nsh-core/src/core/parent_viewport.rs
 +++ b/crates/nsh-core/src/core/parent_viewport.rs
 @@ -142,9 +142,15 @@ pub(super) struct OuterInput {
@@ -374,10 +374,10 @@ index 0f1ce39..2d3e494 100644
          self.extent_changed = true;
      }
 diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
-index 8f4b0a6..6b13f8a 100644
+index 086b6fee..d100d8a3 100644
 --- a/crates/nsh-core/src/core/tests.rs
 +++ b/crates/nsh-core/src/core/tests.rs
-@@ -46532,6 +46532,90 @@ fn a_page_lists_padding_and_border_place_its_cells() {
+@@ -46682,6 +46682,90 @@ fn a_page_lists_padding_and_border_place_its_cells() {
      );
  }
  
@@ -469,7 +469,7 @@ index 8f4b0a6..6b13f8a 100644
  fn a_page_list_with_no_scroll_view_around_it_renders_for_the_screen() {
      let mut c = core();
 diff --git a/crates/nsh-core/src/element/builder.rs b/crates/nsh-core/src/element/builder.rs
-index 081dde1..bd745f3 100644
+index 081dde16..bd745f35 100644
 --- a/crates/nsh-core/src/element/builder.rs
 +++ b/crates/nsh-core/src/element/builder.rs
 @@ -640,6 +640,7 @@ pub struct ListConfig {
@@ -491,7 +491,7 @@ index 081dde1..bd745f3 100644
  }
  
 diff --git a/crates/nsh-core/src/element/virtual_list.rs b/crates/nsh-core/src/element/virtual_list.rs
-index ca2bf41..dbaf309 100644
+index ca2bf411..dbaf309d 100644
 --- a/crates/nsh-core/src/element/virtual_list.rs
 +++ b/crates/nsh-core/src/element/virtual_list.rs
 @@ -74,6 +74,16 @@ pub trait ListLayout: Sized {
@@ -512,7 +512,7 @@ index ca2bf41..dbaf309 100644
      fn inverted(mut self) -> Self {
          self.config().inverted = Some(true);
 diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
-index 62fb42c..5049cdf 100644
+index 62fb42cf..5049cdfb 100644
 --- a/crates/nsh-core/src/ops.rs
 +++ b/crates/nsh-core/src/ops.rs
 @@ -3844,6 +3844,14 @@ pub enum Prop {
@@ -531,7 +531,7 @@ index 62fb42c..5049cdf 100644
      #[prop(js = "contentStyle", on = LIST)]
      ListContent(ListContentStyle),
 diff --git a/crates/nsh-js/src/list.rs b/crates/nsh-js/src/list.rs
-index 1bf21af..011789b 100644
+index 1bf21afc..011789b2 100644
 --- a/crates/nsh-js/src/list.rs
 +++ b/crates/nsh-js/src/list.rs
 @@ -36,6 +36,7 @@ const UNDEFINED: JsValue = qjs::JS_UNDEFINED;
