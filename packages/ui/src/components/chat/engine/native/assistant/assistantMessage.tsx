@@ -82,7 +82,10 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
     let errorText: string | undefined;
     let errorView: ReturnType<typeof createAssistantError> | undefined;
     let filesView: ReturnType<typeof createAssistantFiles> | undefined;
-    const readText = () => errorText && errorText.trim().length > 0 ? errorText : flattenAssistantTextParts(visibleParts);
+    const readText = () => {
+        const text = flattenAssistantTextParts(visibleParts);
+        return text.length > 0 ? text : (errorText?.trim() ? errorText : '');
+    };
     const copyMessage = async () => (await copyAssistantText(readText())).ok;
     const copyTurn = async () => (await copyAssistantText(
         [...(current.turnGroupingContext?.earlierAssistantText ?? []), readText()].filter(Boolean).join('\n\n'),
