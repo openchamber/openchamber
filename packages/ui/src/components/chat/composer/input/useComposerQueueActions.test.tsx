@@ -84,7 +84,6 @@ function Probe({ session }: { session: Session }) {
             mentionableAgents: () => [],
             extractInlineFileMentions: (text) => ({ sanitizedText: text, attachments: [] }),
         },
-        props: {},
         referenceDrafts: { setLinkedReferencesFor: () => {}, updateLinkedReferencesFor: () => {}, updateLinkedReferences: () => {} },
         preferences: { isMobile: false },
     });

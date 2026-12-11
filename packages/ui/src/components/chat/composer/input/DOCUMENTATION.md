@@ -180,11 +180,15 @@ The collapsed pill has no editor node, so preset and dictation submissions carry
 explicit text and read pending draft state. The kept CodeMirror view avoids
 rebuilding an editor inside the expansion tap before the browser can paint.
 
-### Why queued sends return to the live edge and not a user-row anchor
+### Why queueing a message leaves the viewport alone and does not jump to the end
 
-Queue acceptance creates no user row for an anchor to claim. Direct sends arm
-their anchor before the optimistic row can commit, while queued sends explicitly
-return the viewport to the live edge.
+Queueing adds a row to `QueuedMessagesStrip` inside the floating composer slot,
+already visible at any scroll position, and inserts no transcript row. Direct
+sends keep `scrollToBottom` (`scrollToBottomOnSend`) to bring the sent prompt
+into view, while queueing and later queue delivery both preserve a scrolled-away
+or follow-stopped reader's position. Jumping to the live edge on queue was an
+artifact of the replaced user-row-anchor scroll design and pulled readers away
+from earlier turns or the start of a long streaming reply (#8469).
 
 ### Why a pick edits the editor and not the draft text with a caret fix a frame later
 
