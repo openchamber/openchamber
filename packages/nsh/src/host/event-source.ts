@@ -219,6 +219,8 @@ class HostEventSource extends EventTarget {
 if (!("MessageEvent" in globalThis)) Object.defineProperty(globalThis, "MessageEvent", { value: HostMessageEvent, writable: true, configurable: true });
 if (!("EventSource" in globalThis)) Object.defineProperty(globalThis, "EventSource", { value: HostEventSource, writable: true, configurable: true });
 
+export { HostEventSource, HostMessageEvent };
+
 declare global {
   interface MessageEvent extends Event {
     readonly data: string;
