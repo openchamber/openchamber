@@ -706,9 +706,11 @@ write, so the app never does that itself: it holds the sheet's text for the grid
 and small notes about its cells. These must stay true:
 
 - Rows cross in chunks (`CHUNK_ROWS`), so receiving them never blocks a frame.
-- An edit answers with the cells it changed (`CellPatch`), and a sheet is laid
-  out again only when one falls outside the grid or on its spare edge. What was
-  typed shows at once; the answer or a new layout replaces it.
+- An edit answers with the cells it changed (`CellPatch`) and, for every sheet,
+  its row count and the last row with data its grid shows (`SheetRows`). A
+  sheet is laid out again only when a changed cell falls outside the grid or on
+  its spare edge. What was typed shows at once; the answer or a new layout
+  replaces it.
 - One worker lives for the app, because `cellTraces` does: unseen marks outlast a
   preview. A book past `MAX_TRACED_CELLS` keeps no marks, since they copy every cell.
 - The grid draws only the columns near the view from `COLUMN_WINDOW_MIN` columns
@@ -755,6 +757,22 @@ every column can exceed CSS limits and collapse the table to its drawn cells.
 - A capped CSV has no spare editable row because that row would overwrite a
   record omitted from the preview. An empty loading draft does not replace the
   change-trace baseline.
+- A paste writes past the grid's last row only when the file has no row after
+  it. In a capped CSV, or a sheet whose last shown row comes before its last row
+  with data, the lines past the grid are dropped, since they would land on rows
+  the grid omits. A workbook paste decides this only when its turn in the queue
+  comes, against the `SheetRows` of the last change, because an edit queued
+  before it can add rows after the grid it was aimed at or, as an undo, free
+  them. A row past the grid takes a pasted line only when it lies past the
+  sheet's data or a paste in the same view added it after the grid was laid
+  out, and only while the updated grid shows it or no data follows. Undo takes
+  a paste's added rows back out of that set and Redo puts them back. So a row
+  that held data, hidden from the grid or brought back by an Undo, is never
+  overwritten, a second paste under a small sheet lands whole, and rows the cap
+  leaves out are dropped.
+- That check covers rows past the grid only. An ODS row repeated more than
+  1,000 times still shows its next copy as the grid's empty last row, and typing
+  there overwrites it (#8536).
 
 ### Why workbook operations share a queue and not independent promises
 
