@@ -1160,7 +1160,9 @@ const ExtensionBlocksContext = React.createContext<{
 }>({ blocks: NO_EXTENSION_BLOCKS, complete: false, answered: () => null, answer: () => Promise.reject(new Error('This block cannot take an answer.')) });
 
 const extensionArgs = (props: Record<string, BlockValue>): Record<string, string> => Object.fromEntries(
-  Object.entries(props).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
+  Object.entries(props)
+    .filter((entry): entry is [string, BlockValue] => entry[1] !== undefined)
+    .map(([name, value]) => [name, typeof value === 'string' ? value : JSON.stringify(value)]),
 );
 
 function Node({ value }: { value: BlockValue }) {

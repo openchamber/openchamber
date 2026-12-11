@@ -225,7 +225,7 @@ export const collectExtensionBlocks = (blocks: readonly ExtensionBlock[]): Exten
   return collected.size > 0 ? collected : NO_EXTENSION_BLOCKS;
 };
 
-const extensionBlockProps = (block: ExtensionBlock) => z.object(Object.fromEntries(block.args.map((arg) => [arg, z.string().optional()])));
+const extensionBlockProps = (block: ExtensionBlock) => z.object(Object.fromEntries(block.args.map((arg) => [arg, json.optional()])));
 
 let extendedParser: { blocks: ExtensionBlocks; parser: typeof parser } | null = null;
 
