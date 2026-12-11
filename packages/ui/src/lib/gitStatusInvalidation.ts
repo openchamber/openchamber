@@ -1,5 +1,5 @@
 
-type GitStatusInvalidationListener = (directory: string) => void;
+type GitStatusInvalidationListener = (directory: string, runtimeKey?: string) => void;
 
 const listeners = new Set<GitStatusInvalidationListener>();
 
@@ -12,8 +12,8 @@ export const subscribeGitStatusInvalidations = (
   };
 };
 
-export const notifyGitStatusInvalidated = (directory: string): void => {
+export const notifyGitStatusInvalidated = (directory: string, runtimeKey?: string): void => {
   for (const listener of listeners) {
-    listener(directory);
+    listener(directory, runtimeKey);
   }
 };

@@ -1,5 +1,5 @@
 import React, { act } from 'react';
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
 import { plugin } from 'bun';
 import { Window } from 'happy-dom';
 import type { GitStatus } from '@/lib/api/types';
@@ -98,11 +98,14 @@ const mountGitView = async (options: {
       else Reflect.deleteProperty(globalThis, name);
     }
   });
-  await act(async () => {
-    reactRoot.render(<SyncProvider sdk={sdk} directory={root}><I18nProvider><RuntimeAPIContext.Provider value={createWebAPIs()}>
+  // A runtime switch remounts the app below a key that changes with each switch, as App.tsx does.
+  let runtimeEpoch = 0;
+  const render = () => act(async () => {
+    reactRoot.render(<SyncProvider key={runtimeEpoch} sdk={sdk} directory={root}><I18nProvider><RuntimeAPIContext.Provider value={createWebAPIs()}>
       <Scoped />
     </RuntimeAPIContext.Provider></I18nProvider></SyncProvider>);
   });
+  await render();
 
   const repositoryRows = () => [...container.querySelectorAll<HTMLElement>('[data-repository-row]')];
   const rowOf = (directory: string) => repositoryRows().find((row) => row.getAttribute('data-repository-row') === directory);
@@ -158,7 +161,7 @@ const mountGitView = async (options: {
   return {
     container, dom, posted: server.posted, requests: server.requests, fileReads: server.fileReads, statusReads: server.statusReads, statuses: server.statuses, release: server.release, held: server.held,
     until, frames, repositoryRows, rowOf, stageButtonIn, scope: (next: PendingDiffScope) => act(async () => chooseScope(next)), commitTitle, click, messageField, draft, activate, writeDraft, button,
-    repositoryOf, headerIn, expandedFiles,
+    repositoryOf, headerIn, expandedFiles, remount: () => { runtimeEpoch += 1; return render(); },
   };
 };
 
@@ -304,6 +307,104 @@ test('Revert all acts in the active repository, names it, and is not offered whe
   expect(revertButtons()).toEqual([]);
   expect(view.container.querySelectorAll('button[aria-label^="Stage src/"]').length).toBe(2);
   expect(view.posted.filter((post) => post.route === 'revert').length).toBe(1);
+}, 60_000);
+
+// The desktop window can switch to another server while Revert all waits on
+// its first reverts, or switch away and come back. The paths still queued
+// belong to the visit Revert all was confirmed in, so none of them is sent
+// after the switch. Once the reverts already sent have answered, the window
+// is left usable: on the other server, and on the first one after coming back.
+const revertSwitchRoutes = [
+  { route: 'to another server', replies: [0, 1] },
+  { route: 'away and back, the first reply first', replies: [0, 1] },
+  { route: 'away and back, the second reply first', replies: [1, 0] },
+] as const;
+for (const [index, { route, replies }] of revertSwitchRoutes.entries()) test(`Revert all sends no queued revert after a switch ${route}, and leaves the Git view usable`, async () => {
+  const root = `/project-revert-switch-${index}`;
+  const view = await mountGitView({
+    root,
+    statuses: [[root, status('main', Array.from({ length: 8 }, (_, index) => changed(`src/file-${index}.ts`)))]],
+  });
+  const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+  const { useGitStore } = await import('@/stores/useGitStore');
+  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  const homeKey = getRuntimeKey();
+  cleanups.push(() => act(async () => {
+    switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+    useGitStore.getState().resetForRuntimeSwitch(getRuntimeKey());
+  }));
+  const revertOrigins: string[] = [];
+  const revertReplies: Array<() => void> = [];
+  const checkouts: string[] = [];
+  let holdStatus = false;
+  let heldStatusReads = 0;
+  let answerStatus: () => void = () => {};
+  const statusAnswers = new Promise<void>((resolve) => { answerStatus = resolve; });
+  cleanups.push(() => { answerStatus(); revertReplies.forEach((reply) => reply()); });
+  const serve = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+    if (url.pathname === '/api/git/checkout') checkouts.push(url.origin);
+    if (url.pathname === '/api/git/revert') {
+      revertOrigins.push(url.origin);
+      await new Promise<void>((resolve) => { revertReplies.push(resolve); });
+    }
+    if (holdStatus && url.pathname.startsWith('/api/git/status')) {
+      heldStatusReads += 1;
+      // A held read still ends when its caller aborts it, as a real request does.
+      await Promise.race([statusAnswers, new Promise((_, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+      })]);
+    }
+    return serve(input, init);
+  }, serve);
+  const buttons = (text: string) => [...document.querySelectorAll<HTMLElement>('button')].filter((button) => button.textContent?.trim() === text);
+  const stageButtons = () => view.container.querySelectorAll('button[aria-label^="Stage src/"]').length;
+  const loading = () => useGitStore.getState().directories.get(root)?.isLoadingStatus;
+  await view.until(() => buttons('Revert all').length === 1);
+  await view.click(buttons('Revert all')[0]);
+  await view.until(() => buttons('Revert all').length === 2);
+  await view.click(buttons('Revert all')[1]);
+  await view.until(() => revertReplies.length === 2);
+  await act(async () => {
+    holdStatus = route === 'to another server';
+    switchRuntimeEndpoint({ apiBaseUrl: 'http://other-server.test', runtimeKey: `server:${route}`, clientToken: null });
+    useGitStore.getState().resetForRuntimeSwitch(`server:${route}`);
+  });
+  await view.remount();
+  if (route === 'to another server') {
+    await view.until(() => heldStatusReads > 0);
+  } else {
+    // Coming back after the first server's status cache (1.2 s) expired, as a person would.
+    const realNow = Date.now.bind(Date);
+    const later = spyOn(Date, 'now').mockImplementation(() => realNow() + 1300);
+    cleanups.push(() => later.mockRestore());
+    await act(async () => {
+      switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+      useGitStore.getState().resetForRuntimeSwitch(homeKey);
+    });
+    await view.remount();
+    await view.until(() => stageButtons() === 8 && loading() === false);
+    holdStatus = true;
+    // The Git view's own read, sent past its cache, is the one in flight when the old replies land.
+    void useGitStore.getState().fetchStatus(root, createWebAPIs().git, { force: true });
+    await view.until(() => heldStatusReads === 1 && loading() === true);
+  }
+  const readsBeforeReplies = heldStatusReads;
+  await act(async () => { replies.forEach((index) => revertReplies[index]()); });
+  await view.until(() => view.posted.filter((post) => post.route === 'revert').length === 2);
+  if (route === 'to another server') {
+    await view.frames(5);
+    expect(heldStatusReads).toBe(readsBeforeReplies);
+  } else {
+    await view.until(() => heldStatusReads === 2);
+  }
+  await act(async () => { answerStatus(); });
+  await view.until(() => stageButtons() === 6 && loading() === false);
+  await view.frames(5);
+  expect(revertOrigins).toEqual(['http://localhost', 'http://localhost']);
+  expect(checkouts).toEqual([]);
+  if (route !== 'to another server') expect(heldStatusReads).toBe(2);
 }, 60_000);
 
 const commitBoxProject = (root: string): Array<[string, GitStatus]> => [

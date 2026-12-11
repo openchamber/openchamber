@@ -5,6 +5,7 @@ import { toast } from '@/components/ui';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { mapWithConcurrency } from '@/lib/concurrency';
 import { useI18n } from '@/lib/i18n';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { useGitStore } from '@/stores/useGitStore';
 import { isStagedStatusFile } from '../diffView/diffData';
@@ -144,19 +145,28 @@ export function useWorkingChangeActions() {
 
     const stagedPaths = new Set((useGitStore.getState().directories.get(repository)?.status?.files ?? []).filter(isStagedStatusFile).map((file) => file.path));
     const touchesStagedIndex = scope === 'all' && uniquePaths.some((path) => stagedPaths.has(path));
+    const isCurrentRuntime = captureRuntimeInstance();
+    const runtimeKey = getRuntimeKey();
 
     if (everything) setRevertingEverything((previous) => new Set([...previous, repository]));
     setRevertingPaths((previous) => withPaths(previous, repository, uniquePaths));
 
     const failed: string[] = [];
+    let reverted = false;
     try {
       await mapWithConcurrency(uniquePaths, REVERT_PATHS_CONCURRENCY, async (path) => {
+        if (!isCurrentRuntime()) return;
         try {
           await git.revertGitFile(repository, path, { scope });
+          reverted = true;
         } catch (error) {
           failed.push(error instanceof Error ? error.message : t('gitView.toast.revertFailed'));
         }
       });
+      if (!isCurrentRuntime()) {
+        if (reverted && getRuntimeKey() === runtimeKey) void useGitStore.getState().fetchStatus(repository, git, { force: true });
+        return;
+      }
 
       if (touchesStagedIndex && failed.length < uniquePaths.length) bumpIndexRevision(repository);
       await refreshStatusAndBranches(repository);
