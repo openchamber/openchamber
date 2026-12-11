@@ -13,7 +13,7 @@ import { getWorktreeDisplayName, removeProjectWorktree, type ProjectRef } from '
 import { deleteWithoutTeardownToast } from '@/lib/worktrees/worktreeRemovalFlow';
 import { describeWorktreeKeepError, moveWorktreeSessionsThenRemove } from '@/lib/worktrees/sessionWorktreeMove';
 import { checkoutHoldsDirectory } from '@/lib/worktrees/worktreePaths';
-import { clearWorktreeRemoval, markWorktreeRemoving } from '@/lib/worktrees/worktreeRemovalState';
+import { markWorktreeRemoving } from '@/lib/worktrees/worktreeRemovalState';
 import { archiveWorktreeSessionsThenRemove, readSessionsInWorktree, withSessionsNowInWorktree } from '@/lib/worktrees/worktreeUse';
 import { useHeldChildren } from '@/sync/session-children-window';
 import { BoundGitNetworkOperationError, GitOperationResultError } from '@/lib/boundGitNetworkOperation';
@@ -115,7 +115,7 @@ export const MobileDeleteWorktreeDialog: React.FC<MobileDeleteWorktreeDialogProp
   }, [open, worktree?.path]);
 
   const removeWorktree = React.useCallback(async (target: WorktreeMetadata, skipTeardown: boolean): Promise<boolean> => {
-    await removeProjectWorktree(project, target, {
+    const removedHere = await removeProjectWorktree(project, target, {
       discardChanges: uncommittedCheck === 'dirty' || uncommittedCheck === 'failed',
       deleteRemoteBranch: canDeleteBranch && deleteRemoteBranch,
       deleteLocalBranch: canDeleteBranch && deleteLocalBranch,
@@ -127,7 +127,7 @@ export const MobileDeleteWorktreeDialog: React.FC<MobileDeleteWorktreeDialogProp
       skipTeardown,
     });
 
-    if (normalizePath(useDirectoryStore.getState().currentDirectory) === worktreePath && normalizePath(project.path)) {
+    if (removedHere && normalizePath(useDirectoryStore.getState().currentDirectory) === worktreePath && normalizePath(project.path)) {
       useDirectoryStore.getState().setDirectory(normalizePath(project.path), { showOverlay: false });
     }
     return true;
@@ -136,7 +136,7 @@ export const MobileDeleteWorktreeDialog: React.FC<MobileDeleteWorktreeDialogProp
     const name = getWorktreeDisplayName(target);
     const run = async (skipTeardown: boolean, attemptSessionIds: string[]): Promise<void> => {
       const toastId = toast.loading(t('sessions.sidebar.sessionDialogs.worktree.removingTitle', { name }));
-      markWorktreeRemoving(target.path);
+      const removal = markWorktreeRemoving(target.path);
       try {
         if (keepInProject) {
           const kept = await moveWorktreeSessionsThenRemove({
@@ -192,11 +192,11 @@ export const MobileDeleteWorktreeDialog: React.FC<MobileDeleteWorktreeDialogProp
           ...(error instanceof Error
             ? deleteWithoutTeardownToast(error, t('sessions.sidebar.sessionDialogs.worktree.deleteWithoutTeardown'), () => {
               void run(true, withSessionsNowInWorktree(attemptSessionIds, target.path));
-            })
+            }, removal.isCurrent)
             : undefined),
         });
       } finally {
-        clearWorktreeRemoval(target.path);
+        removal.clear();
       }
     };
     void run(false, sessionIds);

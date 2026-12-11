@@ -167,7 +167,7 @@ const {
   validateWorktreeCreate,
   worktreeMapsEqual,
 } = await import('./worktreeManager');
-const { isWorktreeRemoving } = await import('./worktreeRemovalState');
+const { clearWorktreeRemoval, isWorktreeRemoving, markWorktreeRemoving } = await import('./worktreeRemovalState');
 
 const waitForListCallCount = async (count: number): Promise<void> => {
   for (let attempt = 0; attempt < 10; attempt += 1) {
@@ -656,6 +656,44 @@ describe('worktreeManager list invalidation', () => {
         removeImplementation = undefined;
       }
     });
+
+    test('a host switch while the teardown commands load sends no removal to the new host', async () => {
+      const removal = removeProjectWorktree({ id: 'path:/repo', path: '/repo' }, target, { discardChanges: true });
+      switchRuntimeEndpoint({ apiBaseUrl: 'http://removal-b.test', runtimeKey: 'removal-b' });
+
+      await expect(removal).rejects.toThrow('The server changed before the worktree was removed');
+      expect(removeCalls).toEqual([]);
+      expect(sessionState.availableWorktrees).toEqual([target]);
+    });
+
+    for (const late of ['succeeds', 'fails'] as const) {
+      test(`a removal that ${late} after a host switch keeps the new host's row and pending removal at the same path`, async () => {
+        let answerGit: () => void = () => undefined;
+        let gitAsked: () => void = () => undefined;
+        const asked = new Promise<void>((resolve) => { gitAsked = resolve; });
+        removeImplementation = () => {
+          gitAsked();
+          return new Promise((resolve, reject) => {
+            answerGit = () => (late === 'succeeds' ? resolve({ success: true }) : reject(new Error('folder in use')));
+          });
+        };
+        try {
+          const removal = removeProjectWorktree({ id: 'path:/repo', path: '/repo' }, target);
+          await asked;
+          switchRuntimeEndpoint({ apiBaseUrl: `http://removal-${late}.test`, runtimeKey: `removal-${late}` });
+          markWorktreeRemoving(target.path);
+          answerGit();
+
+          if (late === 'succeeds') expect(await removal).toBe(false);
+          else await expect(removal).rejects.toThrow('folder in use');
+          expect(sessionState.availableWorktrees).toEqual([target]);
+          expect(isWorktreeRemoving(target.path)).toBe(true);
+        } finally {
+          removeImplementation = undefined;
+          clearWorktreeRemoval(target.path);
+        }
+      });
+    }
 
     test('the teardown commands go to the server as one chain that stops at the first failure', async () => {
       teardownCommands = ['docker compose down', ' rm -f .pid '];

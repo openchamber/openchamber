@@ -16,6 +16,7 @@ import {
 } from '@/lib/worktrees/worktreeBootstrap';
 import { invalidateResolvedProjectRootCache, resolveProjectRoot } from '@/lib/worktrees/worktreeStatus';
 import { clearWorktreeRemoval, markWorktreeRemoving } from '@/lib/worktrees/worktreeRemovalState';
+import { WorktreeKeepStoppedError } from '@/lib/worktrees/worktreeRemovalFlow';
 import { addIntegrateCheckout, publishProjectIntegrateCheckouts } from '@/lib/worktrees/integrateTopology';
 import { toProjectWorktreeListing, type ProjectWorktreeListing } from '@/lib/worktrees/worktreeListing';
 import { checkoutHoldsSubfolder } from '@/lib/worktrees/worktreePaths';
@@ -716,7 +717,7 @@ export async function removeProjectWorktree(project: ProjectRef, worktree: Workt
     git: Pick<GitAPI, 'planNetworkOperation' | 'executeNetworkOperation' | 'getNetworkOperation'>;
   };
   skipTeardown?: boolean;
-}): Promise<void> {
+}): Promise<boolean> {
   const projectDirectory = normalizePath(project.path);
 
   const deleteRemote = Boolean(options?.deleteRemoteBranch);
@@ -726,9 +727,10 @@ export async function removeProjectWorktree(project: ProjectRef, worktree: Workt
   if (deleteRemote && (!branchName || !remoteName || !options?.network)) {
     throw new Error('Remote branch deletion requires an exact tracked remote and runtime authority');
   }
-  markWorktreeRemoving(worktree.path);
+  const removal = markWorktreeRemoving(worktree.path);
   try {
     let teardownCommand = options?.skipTeardown === true ? undefined : await resolveWorktreeTeardownCommand(project, worktree);
+    if (!removal.isCurrent()) throw new WorktreeKeepStoppedError('switched');
     if (deleteRemote && branchName && remoteName && options?.network) {
       const teardownFirst = teardownCommand;
       await runBoundRemoteBranchDelete({
@@ -742,6 +744,7 @@ export async function removeProjectWorktree(project: ProjectRef, worktree: Workt
         git: options.network.git,
       });
       teardownCommand = undefined;
+      if (!removal.isCurrent()) throw new WorktreeKeepStoppedError('switched');
     }
     const raw = await git.worktree.remove(projectDirectory, {
       directory: worktree.path,
@@ -753,9 +756,11 @@ export async function removeProjectWorktree(project: ProjectRef, worktree: Workt
       throw new Error('Worktree removal failed');
     }
   } catch (error) {
-    clearWorktreeRemoval(worktree.path);
+    removal.clear();
     throw error;
   }
 
+  if (!removal.isCurrent()) return false;
   forgetRemovedWorktree(project, worktree);
+  return true;
 }

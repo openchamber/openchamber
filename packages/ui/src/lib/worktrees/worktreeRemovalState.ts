@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { normalizePath } from '@/lib/pathNormalization';
-import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 
 type WorktreeRemovalState = {
   removingPaths: ReadonlySet<string>;
@@ -21,7 +21,16 @@ const setRemoving = (path: string, removing: boolean): void => {
   useWorktreeRemovalStore.setState({ removingPaths: next });
 };
 
-export const markWorktreeRemoving = (path: string): void => setRemoving(path, true);
+type WorktreeRemoval = {
+  isCurrent: () => boolean;
+  clear: () => void;
+};
+
+export const markWorktreeRemoving = (path: string): WorktreeRemoval => {
+  setRemoving(path, true);
+  const isCurrent = captureRuntimeInstance();
+  return { isCurrent, clear: () => { if (isCurrent()) setRemoving(path, false); } };
+};
 
 export const clearWorktreeRemoval = (path: string): void => setRemoving(path, false);
 
