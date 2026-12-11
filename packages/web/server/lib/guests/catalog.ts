@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { GUEST_PROVIDER_LOGO_BYTES_MAX, hasGuestPage, requestedGuestCapabilities, resolveAttachEntry, resolveAttachMode, resolvePageEntry, resolvePageMobile, resolveStatusSectionEntry, resolveStatusSectionSource, toPublicNotifications,
+import { GUEST_PROVIDER_LOGO_BYTES_MAX, hasGuestPage, requestedGuestCapabilities, resolveAttachEntry, resolveAttachMode, resolvePageEntry, resolvePageMobile, resolvePetFace, resolveStatusSectionEntry, resolveStatusSectionSource, toPublicNotifications,
   toPublicQuota, toPublicTracker, toPublicService, toPublicSessionEvents, toPublicSourceControl, toPublicIntegration, toPublicWaits } from '@openchamber/sdk';
 import { parseManifestJson } from '@openchamber/sdk/schemas';
 
@@ -280,6 +280,16 @@ export const inspectGuestPackage = async (packageRoot: string, { openchamberVers
     if (section !== true && section?.defaultExpanded !== undefined) guest.statusDefaultExpanded = section.defaultExpanded;
     if (section !== true && section?.requiresProject !== undefined) guest.statusRequiresProject = section.requiresProject;
   }
+  const petFace = resolvePetFace(parsed.manifest.contributes);
+  if (petFace) {
+    if (!await resolveGuestAssetPath(packageRoot, petFace)) {
+      return { ok: false, code: 'invalid-manifest' };
+    }
+    guest.petFace = petFace;
+    const pet = parsed.manifest.contributes.pet;
+    if (pet?.title) guest.petTitle = pet.title;
+    if (pet?.size !== undefined) guest.petSize = pet.size;
+  }
   const fileEditors = parsed.manifest.contributes.fileEditors ?? [];
   for (const editor of fileEditors) {
     if (!await resolveGuestAssetPath(packageRoot, editor.entry)) {
@@ -499,6 +509,9 @@ export const toPublicGuest = (guest: GuestRecord, toolLinkSettings: Record<strin
   if (guest.statusHeight !== undefined && Number.isInteger(guest.statusHeight)) row.statusHeight = guest.statusHeight;
   if (guest.statusDefaultExpanded !== undefined) row.statusDefaultExpanded = guest.statusDefaultExpanded;
   if (guest.statusRequiresProject !== undefined) row.statusRequiresProject = guest.statusRequiresProject;
+  if (guest.petFace) row.petFace = guest.petFace;
+  if (guest.petTitle) row.petTitle = guest.petTitle;
+  if (guest.petSize !== undefined && Number.isInteger(guest.petSize)) row.petSize = guest.petSize;
   if (attach) {
     row.attach = attach;
   }

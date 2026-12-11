@@ -14,6 +14,7 @@ export type ParseManifestErrorCode =
   | 'invalid-attach'
   | 'invalid-page'
   | 'invalid-status-section'
+  | 'invalid-pet'
   | 'invalid-session-events'
   | 'invalid-session-control'
   | 'invalid-instructions'

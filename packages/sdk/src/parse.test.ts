@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { OPENCHAMBER_SDK_API_VERSION } from './api-version.ts';
-import { GUEST_PROVIDER_LOGOS_MAX, GUEST_TONES, GUEST_TOOL_CARD_FIELDS_MAX, GUEST_TOOL_CARD_TONES_MAX, GUEST_TOOL_CARD_TONE_KEY_MAX, GUEST_TOOL_TEMPLATE_MAX, guestToolLinkSettingIds, clampStatusSectionHeight, hasGuestPage, requestedGuestCapabilities, toPublicNotifications, toPublicQuota, toPublicSessionEvents, toPublicSourceControl, resolveAttachEntry, resolvePageEntry, resolvePageMobile, resolveStatusSectionEntry, resolveStatusSectionSource, resolveAttachMode, resolveIntegrationApi, toPublicIntegration, type OpenChamberContributes, isOpenCodeProviderId, isTrackerUrlTemplate, toPublicTracker } from './manifest.ts';
+import { GUEST_PROVIDER_LOGOS_MAX, GUEST_TONES, GUEST_TOOL_CARD_FIELDS_MAX, GUEST_TOOL_CARD_TONES_MAX, GUEST_TOOL_CARD_TONE_KEY_MAX, GUEST_TOOL_TEMPLATE_MAX, guestToolLinkSettingIds, clampStatusSectionHeight, hasGuestPage, requestedGuestCapabilities, toPublicNotifications, toPublicQuota, toPublicSessionEvents, toPublicSourceControl, resolveAttachEntry, resolvePageEntry, resolvePageMobile, resolvePetFace, resolveStatusSectionEntry, resolveStatusSectionSource, resolveAttachMode, resolveIntegrationApi, toPublicIntegration, type OpenChamberContributes, isOpenCodeProviderId, isTrackerUrlTemplate, toPublicTracker } from './manifest.ts';
 import type { JsonValue } from './contract.ts';
 import type { LinksContribution } from './manifest.ts';
 import { parseManifest, parseManifestJson } from './parse.ts';
@@ -1436,6 +1436,25 @@ describe('page-less extensions', () => {
     }));
     expect(bogusAttach).toMatchObject({ ok: false, code: 'invalid-attach' });
     expect(withContributes({ commands: [] })).toMatchObject({ ok: false, code: 'invalid-commands' });
+  });
+});
+
+describe('contributes.pet', () => {
+  const pageless = { id: 'penny', name: 'Penny', icon: 'user' };
+  const parse = (pet: { face: string; title?: string; size?: number }) => (
+    parseManifestJson(JSON.stringify({ apiVersion: 1, contributes: { panel: pageless, pet } }))
+  );
+
+  test('a pet face is enough and stays at most 72 px', () => {
+    const result = parse({ face: 'assets/penny.svg', title: 'Penny', size: 72 });
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(result.message);
+    expect(resolvePetFace(result.manifest.contributes)).toBe('assets/penny.svg');
+  });
+
+  test('a pet face must be a package image and cannot ask for a larger raster', () => {
+    expect(parse({ face: '../penny.svg' })).toMatchObject({ ok: false, code: 'invalid-pet' });
+    expect(parse({ face: 'assets/penny.svg', size: 160 })).toMatchObject({ ok: false, code: 'invalid-pet' });
   });
 });
 

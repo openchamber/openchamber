@@ -63,6 +63,17 @@ export const GUEST_STATUS_SECTION_HEIGHT_MIN = 24;
 export const GUEST_STATUS_SECTION_HEIGHT_MAX = 480;
 export const GUEST_STATUS_SECTION_HEIGHT_DEFAULT = 120;
 
+export type PetContribution = {
+  face: string;
+  title?: string;
+  size?: number;
+};
+
+export const GUEST_PET_TITLE_MAX = 60;
+export const GUEST_PET_SIZE_MIN = 48;
+export const GUEST_PET_SIZE_MAX = 72;
+export const GUEST_PET_SIZE_DEFAULT = 72;
+
 export type GuestActionWhere = 'message' | 'session' | 'selection' | 'file' | 'diff';
 export type GuestActionRole = 'user' | 'assistant';
 export type GuestActionPayload = 'messages';
@@ -565,6 +576,7 @@ export type OpenChamberContributes = {
   attach?: AttachContribution;
   page?: PageContribution;
   statusSection?: StatusSectionContribution;
+  pet?: PetContribution;
   capabilities?: DeclaredGuestCapability[];
   integration?: IntegrationContribution;
   service?: ServiceContribution;
@@ -650,6 +662,15 @@ export const resolveStatusSectionSource = (
 export const clampStatusSectionHeight = (height: number): number => {
   if (!Number.isFinite(height)) return GUEST_STATUS_SECTION_HEIGHT_DEFAULT;
   return Math.min(GUEST_STATUS_SECTION_HEIGHT_MAX, Math.max(GUEST_STATUS_SECTION_HEIGHT_MIN, Math.round(height)));
+};
+
+export const resolvePetFace = (contributes: Pick<OpenChamberContributes, 'pet'>): string | null => (
+  contributes.pet?.face ?? null
+);
+
+export const clampPetSize = (size: number): number => {
+  if (!Number.isFinite(size)) return GUEST_PET_SIZE_DEFAULT;
+  return Math.min(GUEST_PET_SIZE_MAX, Math.max(GUEST_PET_SIZE_MIN, Math.round(size)));
 };
 
 export type OpenChamberEngines = {

@@ -85,6 +85,7 @@ import {
   WAIT_CHECK_INTERVAL_MIN,
 } from './waits.ts';
 import { GUEST_STATUS_SOURCE_INTERVAL_MAX, GUEST_STATUS_SOURCE_INTERVAL_MIN } from './status-view.ts';
+import { hasPetFrame, hasStatusFrame, petFailureMessage, petSchema } from './pet.ts';
 import {
   GUEST_FILE_EDITORS_MAX,
   GUEST_FILE_EDITOR_PATTERNS_MAX,
@@ -594,6 +595,7 @@ const contributesSchema = z.object({
     defaultExpanded: z.boolean().optional(),
     requiresProject: z.boolean().optional(),
   }).refine((section) => section.entry !== undefined || section.source !== undefined)]).optional(),
+  pet: petSchema.optional(),
   capabilities: z.array(z.enum(DECLARED_GUEST_CAPABILITIES)).max(8).optional(),
   integration: integrationSchema.optional(),
   service: serviceSchema.optional(),
@@ -634,10 +636,6 @@ const contributesSchema = z.object({
 
 const hasStatusSource = (contributes: z.output<typeof contributesSchema>): boolean => (
   Boolean(contributes.statusSection && contributes.statusSection !== true && contributes.statusSection.source)
-);
-
-const hasStatusFrame = (contributes: z.output<typeof contributesSchema>): boolean => (
-  contributes.statusSection === true || Boolean(contributes.statusSection?.entry)
 );
 
 const hasPageFrame = (contributes: z.output<typeof contributesSchema>): boolean => (
@@ -793,7 +791,7 @@ export const openChamberManifestSchema = z.object({
       });
       return;
     }
-    if (hasStatusFrame(contributes) || contributes.fileEditors || contributes.blocks || hasPageFrame(contributes)) {
+    if (hasStatusFrame(contributes) || hasPetFrame(contributes) || contributes.fileEditors || contributes.blocks || hasPageFrame(contributes)) {
       const needsFrame = [];
       if (contributes.page === true) needsFrame.push('page');
       if (contributes.attach !== undefined && contributes.attach !== false) needsFrame.push('attach');
@@ -801,7 +799,7 @@ export const openChamberManifestSchema = z.object({
       if (contributes.commands !== undefined) needsFrame.push('commands');
       if (needsFrame.length > 0) ctx.addIssue({
         code: 'custom', path: ['panel'],
-        message: `${needsFrame.map((key) => `contributes.${key}`).join(', ')} needs panel.entry or background.entry; a status section, file editor or block only hosts itself.`,
+        message: `${needsFrame.map((key) => `contributes.${key}`).join(', ')} needs panel.entry or background.entry; a status section, pet, file editor or block only hosts itself.`,
       });
       return;
     }
@@ -912,6 +910,7 @@ const failureFromIssue = (issue: { path: ReadonlyArray<PropertyKey>; code: strin
   if (path === 'contributes.page' || path.startsWith('contributes.page.')) {
     return fail('invalid-page', 'contributes.page must be true or { entry: "<package HTML>", title?: "Page title", mobile?: true }.');
   }
+  if (path.startsWith('contributes.pet')) return fail('invalid-pet', petFailureMessage());
   if (path === 'contributes.statusSection' || path.startsWith('contributes.statusSection.')) {
     return fail('invalid-status-section', issue.code === 'custom'
       ? issue.message

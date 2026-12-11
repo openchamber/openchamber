@@ -44,6 +44,9 @@ export type InstalledGuest = {
   statusHeight?: number;
   statusDefaultExpanded?: boolean;
   statusRequiresProject?: boolean;
+  petFace?: string;
+  petTitle?: string;
+  petSize?: number;
   integration?: PublicIntegration;
   filesystem?: string[];
   origins?: string[];

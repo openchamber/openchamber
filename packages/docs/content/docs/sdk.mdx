@@ -235,6 +235,16 @@ Writes are atomic: OpenChamber writes a temporary file and renames it, so a read
 
 Your page sees `ctx.surface` as `status`. OpenChamber loads it only while the Work Status panel is visible and your section is expanded, and unloads it when the user collapses the section, so keep nothing there you can't rebuild. A section-only extension can use capabilities, a service, an integration, files, and a page with its own `entry`, but not `page: true`, `attach`, `actions`, or `commands`. The section shows on web, desktop, and in the phone's Work status tab, where it needs no opt-in and gets the phone's width. The `git-graph-status` example is a complete section.
 
+## A pet over the chat
+
+`contributes.pet` paints one face over the chat column. It is not a Work Status row, not a popover, and not a second page. The host draws the image. A click opens the panel. Dragging moves the face. The face is at most 72 CSS pixels, so it does not keep a document or a script running.
+
+```json
+"pet": { "face": "assets/penny.svg", "title": "Penny", "size": 72 }
+```
+
+`face` is a package `.svg` or `.png`. `title` is the accessible name. The phone, Mini Chat, and VS Code do not show it. Hosts that do not know `pet` ignore the key. Do not also declare a status section for the same face.
+
 ## An editor for your file type
 
 `contributes.fileEditors` opens files in your page instead of the text editor. When the user opens a matching file in Files, OpenChamber shows your editor there, with the same source toggle, fullscreen button, and save button the built-in viewers have.

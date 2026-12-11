@@ -314,6 +314,25 @@ describe('page-less packages', () => {
     } finally { await fs.rm(dir, { recursive: true, force: true }); }
   });
 
+  test('a pet face is a static image and does not start a frame', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-pet-'));
+    try {
+      await fs.writeFile(path.join(dir, 'package.json'), JSON.stringify({ version: '1.0.0', openchamber: {
+        apiVersion: 1, contributes: {
+          panel: { id: 'penny', name: 'Penny', icon: 'user' },
+          pet: { face: 'assets/penny.svg', title: 'Penny', size: 72 },
+        },
+      } }));
+      expect(await inspectGuestPackage(dir)).toMatchObject({ ok: false, code: 'invalid-manifest' });
+      await fs.mkdir(path.join(dir, 'assets'));
+      await fs.writeFile(path.join(dir, 'assets/penny.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+      const inspected = await inspectGuestPackage(dir);
+      expect(inspected.ok).toBe(true);
+      expect(toPublicGuest(inspected.guest)).toMatchObject({ petFace: 'assets/penny.svg', petTitle: 'Penny', petSize: 72 });
+      expect(hasGuestFrame(inspected.guest)).toBe(false);
+    } finally { await fs.rm(dir, { recursive: true, force: true }); }
+  });
+
   test('a source status section publishes its path and interval and loads no frame', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-status-source-'));
     try {

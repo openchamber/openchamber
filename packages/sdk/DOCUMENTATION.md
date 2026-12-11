@@ -31,6 +31,13 @@ Public author pages live in `packages/docs/content/docs/sdk.mdx`, `sdk/host.mdx`
 
 ## Invariants
 
+- `contributes.pet` is `{ face, title?, size? }` (`PetContribution`). `face` is a package `.svg` or `.png` and fails as `invalid-pet` otherwise. `size` is 48..72. The server checks the file exists and publishes `petFace`. It does not start a frame or a script. The host paints the image in `GuestPets`. Phone, Mini Chat, and VS Code do not. Placement math lives in `chamberpets`.
+
+### Why a pet is an in-window layer and not a native window
+
+OpenCode's `window.overlay` and this app's popovers are layers in the window. A native always-on-top window is a different object on macOS, Windows, and Linux, and it does not exist on the web. Mini Chat already uses `setAlwaysOnTop` for a whole window; a face does not need that, and Linux transparency is an opt-in on frameless windows only. The pet stays in the chat column so the same frame works on every desktop OS and in the browser.
+
+
 - `openSessionAnchor` is additive on wire 1. Its presence in `ready.features` signals anchor support. The `sessions` grant still owns the operation, and its acknowledgement carries no message data.
 - `knowledge.ts` owns the read-only plan, todo and snapshot contracts on wire 1. The client and host reject negative or noninteger offsets. Each collection has its own offset and total, and a page includes up to 200 entries of each. Watches send the first page. `complete` means a ready snapshot contains both collections in full and the shared folder read succeeded. Totals count available entries even when the snapshot is partial. `sessionId` identifies the session the plan was last sent to. The project-context server bounds file reads before decoding. A listed plan can exceed that limit, in which case reading or opening it returns `FILE_TOO_LARGE`.
 - `PluginPane` checks the `knowledge` grant per call and includes watches in the frame's 32-subscription limit. Unregistering a project sends one `error` snapshot and ends its watch. The caller releases its slot with the returned unsubscribe function and can resubscribe with the current ID from `listProjects` or `onProjects`.

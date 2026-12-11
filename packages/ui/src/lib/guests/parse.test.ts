@@ -371,6 +371,13 @@ describe('parseGuestCatalogJson', () => {
     }
   });
 
+  test('keeps a pet and drops a face that does not fit', () => {
+    const row = { id: 'penny', name: 'Penny', icon: 'user', capabilities: { requested: [], granted: [] } };
+    expect(readGuests(JSON.stringify({ guests: [{ ...row, petFace: 'assets/penny.svg', petTitle: 'Penny', petSize: 72 }] })))
+      .toEqual([{ ...row, petFace: 'assets/penny.svg', petTitle: 'Penny', petSize: 72 }]);
+    expect(readGuests(JSON.stringify({ guests: [{ ...row, petFace: 'assets/penny.svg', petSize: 160 }] }))).toBeNull();
+  });
+
   test('keeps a status section without a panel entry and drops an out-of-range height', () => {
     const row = { id: 'git-graph', name: 'Git graph', icon: 'git-commit', capabilities: { requested: [], granted: [] } };
     expect(readGuests(JSON.stringify({ guests: [{ ...row, statusEntry: 'status/index.html', statusTitle: 'Commits', statusHeight: 160 }] })))
