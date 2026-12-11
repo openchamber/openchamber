@@ -139,18 +139,26 @@ export function useDiffViewComparisons({
         () => new Set(binding.read?.repository.remotes.map((remote) => remote.name) ?? []),
         [binding.read]
     );
+    const readContext = binding.contexts[0] ?? null;
+    const primaryRemote = readContext?.primaryRemote;
     const {
         base: qualifiedBranchBase, source: branchBaseSource, resolved: isBranchBaseResolved, revision: branchRevision, shownBaseMissing,
     } = useBranchComparisonBase(
         effectiveDirectory ?? null,
         currentBranch,
         visible && !isVSCodeRuntime() && isGitRepo !== false,
-        { branches, remoteNames, primaryRemote: binding.contexts[0]?.primaryRemote, readContext: binding.contexts[0] ?? null },
+        { branches, remoteNames, primaryRemote, readContext },
         commentJump?.branchBase,
     );
     const asksBranchPullRequest = visible && !isVSCodeRuntime() && isGitRepo !== false;
     useBranchPullRequestRequest(asksBranchPullRequest ? effectiveDirectory ?? null : null, asksBranchPullRequest ? currentBranch : null, binding);
-    const showBranchOption = !isVSCodeRuntime() && isBranchScopeAvailable(currentBranch, qualifiedBranchBase);
+    const remotePrefix = primaryRemote ? `remotes/${primaryRemote}/` : null;
+    const canChooseBase = diffScope === 'branch' && qualifiedBranchBase === null && currentBranch !== null && currentBranch !== 'HEAD'
+        && (branches?.all.some((name) => {
+            if (!name.startsWith('remotes/')) return name !== currentBranch;
+            return remotePrefix !== null && name.startsWith(remotePrefix) && name.slice(remotePrefix.length) !== currentBranch;
+        }) ?? false);
+    const showBranchOption = !isVSCodeRuntime() && (isBranchScopeAvailable(currentBranch, qualifiedBranchBase) || canChooseBase);
     React.useEffect(() => {
         if (diffScope === null && showBranchOption) setActiveDiffScope('branch');
     }, [diffScope, showBranchOption]);
@@ -162,7 +170,7 @@ export function useDiffViewComparisons({
             currentBranch,
             qualifiedBranchBase,
             isBranchStatusResolved,
-            isBranchBaseResolved && binding.status === 'ready'
+            isBranchBaseResolved && binding.status === 'ready' && !canChooseBase
         );
     const [comparisonRetryRevision, setComparisonRetryRevision] = React.useState(0);
 

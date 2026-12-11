@@ -144,7 +144,9 @@ stores own durable state and shared caches.
   same status key without flashing through a remote-less loading state.
 - Branch-scope coercion waits for confirmed unavailability. Null status before
   the first request is unknown even if its loading flag is false; metadata retry
-  exhaustion and settled missing bases end resolution without an endless spinner.
+  exhaustion ends resolution. On a checked-out branch, an explicit Branch
+  selection stays open when a usable base can be chosen, since falling back
+  would hide the base picker.
 - Bounded metadata retries advance only on external request-state transitions.
   Attempt counters and inline starter functions cannot retrigger the effect;
   changing directories resets exhaustion in the first render.

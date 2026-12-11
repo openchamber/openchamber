@@ -167,7 +167,7 @@ operation contracts belong to the runtime APIs and source-control modules.
 - New Git panels open on the last manually chosen scope (`lastGitPanelScope` in
   `useUIStore`, defaulting to `working`). Programmatic jumps (`pendingDiffScope`,
   `pendingTurnDiffFile`) and automatic scope coercion (for example, `branch`
-  falling back to `working` when a repository has no base branch) switch the
+  falling back to `working` when there is no other branch to compare) switch the
   active view without overwriting the saved default.
 - The sidebar's change tree uses the file tree's rows (`ChangesTreeRows`): whole
   names, sideways scroll, the status letter before the file icon and the revert
