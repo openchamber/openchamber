@@ -225,6 +225,11 @@ export const HelpDialog: React.FC = () => {
           keys: '',
         },
         {
+          id: 'toggle_session_goal',
+          icon: 'target',
+          keys: '',
+        },
+        {
           id: 'open_multi_run',
           icon: 'git-merge',
           keys: '',

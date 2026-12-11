@@ -4,7 +4,7 @@ import { Icon } from '@/components/icon/Icon';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import type { useI18n } from '@/lib/i18n';
 import type { ShortcutActionId } from '@/lib/shortcuts';
-import { openNewWorktreeDialog } from '@/lib/paletteCommands';
+import { openNewWorktreeDialog, toggleSessionGoal } from '@/lib/paletteCommands';
 import { createWorktreeSession } from '@/lib/worktreeSessionCreator';
 import { openOrToggleLeadDraft } from '@/sync/session-lead';
 
@@ -57,4 +57,13 @@ export const createCommands = ({ t, run, startSession }: { t: ReturnType<typeof 
     searchText: t('commandPalette.item.newLead'),
     onSelect: run(() => openOrToggleLeadDraft()),
   }]),
+  {
+    id: 'toggle-session-goal',
+    secondary: true,
+    title: t('settings.openchamber.keyboardShortcuts.action.toggle_session_goal.label'),
+    icon: <Icon name="target" className="me-2 h-4 w-4" />,
+    shortcutId: 'toggle_session_goal',
+    searchText: t('settings.openchamber.keyboardShortcuts.action.toggle_session_goal.label'),
+    onSelect: run(toggleSessionGoal),
+  },
 ];

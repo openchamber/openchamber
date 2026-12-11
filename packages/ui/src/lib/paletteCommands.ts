@@ -8,6 +8,7 @@ import { restartOpenCodeWithFeedback } from '@/lib/restartOpenCode';
 import { sessionEvents } from '@/lib/sessionEvents';
 import { isSessionPinned } from '@/lib/sessionPins';
 import { isSessionInWork } from '@/lib/sessionWorkMetadata';
+import { getSessionGoal } from '@/lib/sessionGoalMetadata';
 import { setSessionWorkState } from '@/sync/session-actions';
 import { settleRunningOperatorChildren } from '@/sync/operator-children-done';
 import { toggleSessionPin } from '@/sync/session-pins';
@@ -16,6 +17,10 @@ import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
+import { useSessionGoalArmStore } from '@/stores/useSessionGoalArmStore';
+import { selectSmallModelAvailability, useSmallModelStore } from '@/stores/useSmallModelStore';
+import { selectSafetyNetAvailable, useRoutingStore } from '@/stores/useRoutingStore';
+import { selectGoalCheckAvailable } from '@/hooks/useSessionGoal';
 import { useUIStore } from '@/stores/useUIStore';
 
 type Translate = (key: I18nKey, params?: I18nParams) => string;
@@ -85,6 +90,34 @@ export const pinCurrentSession = (t: Translate): PaletteCommand => () => {
     ? 'sessions.sidebar.session.pin.unpinFailed'
     : 'sessions.sidebar.session.pin.pinFailed';
   void toggleSessionPin({ directory, sessionId }).catch(() => toast.error(t(failedKey)));
+};
+
+export const toggleSessionGoal: PaletteCommand = () => {
+  const ui = useUIStore.getState();
+  if (!ui.sessionGoalEnabled) return false;
+  const arm = useSessionGoalArmStore.getState();
+  if (arm.armed) {
+    arm.setArmed(false);
+    return;
+  }
+  const sessionId = useSessionUIStore.getState().currentSessionId;
+  const liveGoal = sessionId
+    ? getSessionGoal(useGlobalSessionsStore.getState().entityById.get(sessionId))
+    : null;
+  if (liveGoal && liveGoal.status !== 'complete') return false;
+  const directory = useSessionUIStore.getState().currentSessionDirectory
+    ?? useDirectoryStore.getState().currentDirectory;
+  void useSmallModelStore.getState().ensureFresh(directory);
+  const canCheck = selectGoalCheckAvailable(
+    selectSafetyNetAvailable(useRoutingStore.getState()),
+    ui.sessionGoalChecker,
+    selectSmallModelAvailability(useSmallModelStore.getState(), directory),
+  );
+  if (!canCheck) {
+    ui.openSettingsAt('sessions', 'sessions.small-model');
+    return false;
+  }
+  arm.setArmed(true);
 };
 
 export const copyCurrentSessionId = (t: Translate): PaletteCommand => () => {

@@ -3,6 +3,8 @@ import { useSession } from '@/sync/sync-context';
 import { getSessionGoal, type SessionGoalPayload } from '@/lib/sessionGoalMetadata';
 import { fetchGoalObjectiveContent } from '@/lib/goalObjectiveFiles';
 import { useUIStore } from '@/stores/useUIStore';
+import type { SmallModelAvailability } from '@/stores/useSmallModelStore';
+import type { SessionGoalChecker } from '@/stores/ui/types';
 import { selectSafetyNetAvailable, useRoutingStore } from '@/stores/useRoutingStore';
 import { useSmallModelAvailability } from '@/hooks/useSmallModelAvailability';
 
@@ -20,12 +22,20 @@ export function useSessionGoal(sessionId: string, directory?: string): SessionGo
   };
 }
 
+export function selectGoalCheckAvailable(
+  jevAvailable: boolean,
+  checker: SessionGoalChecker,
+  smallModel: SmallModelAvailability,
+): boolean {
+  return (jevAvailable && checker === 'classifier') || smallModel !== 'unavailable';
+}
+
 export function useGoalCheckAvailable(directory: string | undefined, active: boolean): boolean {
   const jevAvailable = useRoutingStore(selectSafetyNetAvailable);
   const checker = useUIStore((state) => state.sessionGoalChecker);
   const jevChecks = jevAvailable && checker === 'classifier';
   const smallModel = useSmallModelAvailability(directory, active && !jevChecks);
-  return jevChecks || smallModel !== 'unavailable';
+  return selectGoalCheckAvailable(jevAvailable, checker, smallModel);
 }
 
 const OBJECTIVE_CONTENT_CACHE_MAX = 64;
