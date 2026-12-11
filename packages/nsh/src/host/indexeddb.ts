@@ -1,4 +1,4 @@
-import { files, nativeCode } from "./indexeddb/backing";
+import { files, hasNativeCode } from "./indexeddb/backing";
 import type { Cloneable } from "./indexeddb/clone";
 import { Database, Factory, OpenRequest } from "./indexeddb/database";
 import { VersionChangeEvent } from "./indexeddb/events";
@@ -14,7 +14,7 @@ async function nativeStoreReady(): Promise<boolean> {
     await files.names();
     return true;
   } catch (cause) {
-    if (nativeCode(cause) !== UNAVAILABLE) console.error("IndexedDB is off: its native store failed", cause);
+    if (!hasNativeCode(cause, UNAVAILABLE)) console.error("IndexedDB is off: its native store failed", cause);
     return false;
   }
 }

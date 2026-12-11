@@ -1,4 +1,4 @@
-import { type Backing, nativeCode, type Op, type Scheduled, type StoreData, type Undo } from "./backing";
+import { type Backing, hasNativeCode, type Op, type Scheduled, type StoreData, type Undo } from "./backing";
 import type { Cloneable } from "./clone";
 import { dispatch, type Handler, handlerOf, IdbEvent, IdbTarget, setHandler } from "./events";
 import { type Cursor, type Index, Store } from "./store";
@@ -271,9 +271,8 @@ export class Transaction extends IdbTarget implements Scheduled {
       try {
         await this.#owner.backing.append(this.#redo);
       } catch (cause) {
-        const code = nativeCode(cause);
         const message = cause instanceof Error ? cause.message : String(cause);
-        const reason = code === "ERR_IDB_STALE" ? "another window changed the database; try again" : code === "ERR_IDB_UNCERTAIN" ? `its outcome is unknown, the database must be reopened (${message})` : message;
+        const reason = hasNativeCode(cause, "ERR_IDB_STALE") ? "another window changed the database; try again" : hasNativeCode(cause, "ERR_IDB_UNCERTAIN") ? `its outcome is unknown, the database must be reopened (${message})` : message;
         this.abortWith(domError("UnknownError", `The transaction could not be saved: ${reason}`));
         return;
       }

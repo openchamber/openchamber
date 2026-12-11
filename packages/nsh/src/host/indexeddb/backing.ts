@@ -7,10 +7,13 @@ type Position = { file: string; end: number; durable?: boolean };
 
 const UNCERTAIN = "ERR_IDB_UNCERTAIN";
 
-export function nativeCode(cause: unknown): string | null {
-  if (!(cause instanceof Error)) return null;
-  if ("code" in cause && cause.code !== undefined && cause.code !== null) return String(cause.code);
-  return /\bERR_[A-Z_]+\b/.exec(cause.message)?.[0] ?? null;
+const codeTokens = (text: string): string[] => text.match(/\bERR_[A-Z_]+\b/g) ?? [];
+
+export function hasNativeCode(cause: unknown, code: string): boolean {
+  if (Object(cause) instanceof String) return codeTokens(String(cause)).includes(code);
+  if (!(cause instanceof Object)) return false;
+  if ("code" in cause && cause.code === code) return true;
+  return "message" in cause && Object(cause.message) instanceof String && codeTokens(String(cause.message)).includes(code);
 }
 
 const warnUnsynced = (name: string, position: Position) => {
@@ -432,7 +435,7 @@ export class Backing {
       try {
         position = await files.append(this.name, this.file, this.end, await encodeFrame(ops));
       } catch (cause) {
-        if (nativeCode(cause) === UNCERTAIN) {
+        if (hasNativeCode(cause, UNCERTAIN)) {
           this.#poisoned = `the database "${this.name}" may hold a write that failed; reopen it`;
           forget(this);
         }
