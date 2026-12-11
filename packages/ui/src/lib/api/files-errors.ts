@@ -12,6 +12,8 @@ export type FilesystemErrorReason =
   | 'unencodable'
   | 'unknown-encoding'
   | 'encoding-changed'
+  | 'interrupted'
+  | 'no-space'
   | 'unsupported'
   | 'unknown';
 
@@ -21,8 +23,18 @@ export class FilesystemError extends Error {
   readonly maxBytes?: number;
   readonly character?: string;
   readonly encoding?: FileTextEncoding;
+  readonly receivedBytes?: number;
+  readonly totalBytes?: number | null;
 
-  constructor(message: string, options: { reason?: FilesystemErrorReason; status?: number; maxBytes?: number; character?: string; encoding?: FileTextEncoding } = {}) {
+  constructor(message: string, options: {
+    reason?: FilesystemErrorReason;
+    status?: number;
+    maxBytes?: number;
+    character?: string;
+    encoding?: FileTextEncoding;
+    receivedBytes?: number;
+    totalBytes?: number | null;
+  } = {}) {
     super(message);
     this.name = 'FilesystemError';
     this.reason = options.reason ?? 'unknown';
@@ -30,6 +42,8 @@ export class FilesystemError extends Error {
     this.maxBytes = options.maxBytes;
     this.character = options.character;
     this.encoding = options.encoding;
+    this.receivedBytes = options.receivedBytes;
+    this.totalBytes = options.totalBytes;
   }
 }
 
