@@ -1755,3 +1755,80 @@ describe('session goal runtime', () => {
     warning.mockRestore();
   });
 });
+
+describe('session goal at a usage limit', () => {
+  const NOW = Date.UTC(2026, 11, 11, 12, 0);
+  const BUFFER_MS = 60_000;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW });
+    quiet();
+  });
+
+  afterEach(() => vi.useRealTimers());
+
+  const setup = (error) => {
+    const server = v2OpenCode({
+      messages: [
+        { id: 'msg_u1', sessionID: SESSION_ID, type: 'user', text: 'Finish the task', time: { created: NOW - 5_000 } },
+        assistantRecord({ finish: 'error', error, time: { created: NOW - 4_000, completed: NOW - 1_000 } }),
+      ],
+    });
+    const metadata = { openchamber: { goal: activeGoal() } };
+    const seam = wired(metadata);
+    seam.persistSessionGoal.mockImplementation(async (_sessionId, _directory, goal, canWrite) => {
+      const next = 'update' in goal ? goal.update(metadata) : (!canWrite || canWrite(metadata)) && goal;
+      if (next) metadata.openchamber.goal = next;
+      return Boolean(next);
+    });
+    const generate = vi.fn(async () => ({ text: smallModelSays({ remaining: true }) }));
+    const { runtime, emitGoalNotification } = makeRuntime({
+      ...seam,
+      getSmallModelService: async () => ({ generateSmallModelText: generate }),
+    });
+    const start = async () => {
+      await runtime.notifyGoalChanged(SESSION_ID, '/repo', metadata);
+      await vi.advanceTimersByTimeAsync(5);
+    };
+    const posts = () => server.calls.filter((call) => call.method === 'POST');
+    return { ...server, ...seam, runtime, emitGoalNotification, metadata, generate, start, posts };
+  };
+
+  it('waits for the reset instead of blocking, then continues without spending a turn', async () => {
+    const test = setup({ type: 'provider.rate-limit', message: "You've hit your session limit · resets 2pm", status: 429, retryAfterMs: 7_200_000 });
+    await test.start();
+
+    expect(test.metadata.openchamber.goal).toMatchObject({ status: 'active', turnsUsed: 0 });
+    expect(test.metadata.openchamber.goal.statusReason).toContain('waiting for usage limit reset');
+    expect(test.posts()).toEqual([]);
+    expect(test.emitGoalNotification).not.toHaveBeenCalled();
+    expect(test.generate).not.toHaveBeenCalled();
+
+    const resumeIn = (NOW - 1_000) + 7_200_000 + BUFFER_MS - NOW;
+    await vi.advanceTimersByTimeAsync(resumeIn - 10);
+    expect(test.posts()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(20);
+
+    expect(test.posts()).toHaveLength(1);
+    expect(test.posts()[0].body.text).toContain('The usage limit has reset.');
+    expect(test.posts()[0].body.text).toContain('Finish the task');
+    expect(test.metadata.openchamber.goal).toMatchObject({ status: 'active', turnsUsed: 0, statusReason: '' });
+  });
+
+  it('keeps waiting through a weekly reset days away', async () => {
+    const test = setup({ type: 'provider.unknown', message: "You've hit your weekly limit · resets Mon 12:00am (UTC)" });
+    await test.start();
+    await vi.advanceTimersByTimeAsync(2 * 24 * 60 * 60 * 1000);
+    expect(test.posts()).toEqual([]);
+    expect(test.metadata.openchamber.goal.status).toBe('active');
+    await vi.advanceTimersByTimeAsync(12 * 60 * 60 * 1000 + BUFFER_MS);
+    expect(test.posts()).toHaveLength(1);
+  });
+
+  it('still blocks on an error that is not a limit', async () => {
+    const test = setup({ type: 'provider.api', message: 'Invalid request' });
+    await test.start();
+    expect(test.metadata.openchamber.goal).toMatchObject({ status: 'blocked' });
+    expect(test.posts()).toEqual([]);
+  });
+});
