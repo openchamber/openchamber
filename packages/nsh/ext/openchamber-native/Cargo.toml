@@ -5,10 +5,12 @@ edition = "2024"
 publish = false
 keywords = ["nshm"]
 
-# A crate of its own, not a member of any outer workspace.
 [workspace]
+members = ["../ghostty-term"]
+default-members = [".", "../ghostty-term"]
 
 [dependencies]
+ghostty-term = { path = "../ghostty-term" }
 nsh-base = "=0.9.0"
 nsh-core = "=0.9.0"
 # The OpenCode client of opencode-rune (MIT): HTTP reads, writes and the

@@ -29,3 +29,4 @@ terminal-links.patch
 mouse-down-event.patch
 terminal-mouse.patch
 terminal-keys.patch
+terminal-resize-events.patch

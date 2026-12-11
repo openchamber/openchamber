@@ -18,6 +18,7 @@ It is not a Bun workspace and has no `package.json`, on purpose: `nsh` bundles, 
 | `src/lib/` | Ported logic. `src/lib/i18n` is the language runtime and `t()`, `src/lib/i18n/intl` the number and date formatting (*Translations and formatting*) |
 | `locales/`, `src/lib/i18n/catalogs/` | The app's translations, English bundled and the other languages fetched on demand, generated from packages/ui and not committed (*Translations and formatting*) |
 | `ext/openchamber-native` | Our Rust crate (`#[native_module("openchamber-native")]`); `src/sync` runs opencode-kit against an OpenChamber server ([DATA.md](DATA.md)) |
+| `ext/ghostty-term` | libghostty-vt adapter for NSH's terminal emulator trait |
 | `theme/themes/<family>.theme.json` | Every OpenChamber theme as NSH tokens, light and dark, written by `theme/codegen.mjs`; `nsh.json` names `openchamber` |
 | `theme/derived.json` | Colors the React app computes in component classes and CSS rules, as the React expressions; the codegen resolves them per theme |
 | `harness/` | The test harness app: `Harness.tsx` mounts the fixture `host.params.unit` names (`harness/fixtures/<unit>.tsx`); `probe.ts` records handler calls |
@@ -101,6 +102,72 @@ An input's `decorations` (the composer's chips and syntax colors) are patches of
 An edit can move a chip even when the mouse stays still. The desktop inputs hit-test the new decoration geometry and report a changed target or anchor so the tooltip follows it. Selection drags cancel the pending click, including when they return to the same chip. The tooltip's timer belongs to the mounted composer and is cleared when the draft is replaced or the editor blurs.
 
 Syntax coloring has a per-draft budget of 20,000 bytes and 512 syntax pieces. A fence that does not fit keeps its base style: the input still shows its code as code, without sending thousands of per-token decorations on each keystroke.
+
+## Terminal engine
+
+`ext/ghostty-term` adapts libghostty-vt **1.4.0-main+83fb956**, commit
+[`83fb95624b0439ee660c2679b43b38c8b63769cd`](https://github.com/ghostty-org/ghostty/tree/83fb95624b0439ee660c2679b43b38c8b63769cd),
+to NSH's terminal trait. Ghostty is MIT-licensed and comes from the pinned
+[source tarball](https://tip.files.ghostty.org/83fb95624b0439ee660c2679b43b38c8b63769cd/libghostty-vt-source.tar.gz).
+The C declarations and ownership patterns draw on the MIT-licensed
+[opencode-rune adapter](https://github.com/anomalyco/opencode-rune/tree/e3c954cece700cbe72b341675aa8db4b9071e4f1/crates/terminal).
+Notices for Ghostty, Rune, Zig's linked runtime, uucode and Highway live in
+[`ext/ghostty-term/licenses/`](ext/ghostty-term/licenses/); the project's
+[simdutf notice](ext/ghostty-term/scripts/simdutf-LICENSE.txt) lives beside the
+archive script. Keep the applicable notices with redistributed binaries.
+
+The native module registers the factory once. Ghostty owns screen and scrollback
+cells, parser state, and selection. NSH owns rendering, input routing, and
+sized history replay. Live writes and resizes deliver queued effects; replay
+keeps only the last title and drains old replies and bells before going live.
+Scrollback has both line and byte limits. Ghostty trims whole pages, so the
+line limit is approximate. The dropped-row count follows the most recent
+history row across each write chunk; if it disappears, the count includes
+all history present at the start of that chunk. Rust checks C buffer lengths
+before reading them, and frees the terminal before its callback state.
+
+### Building and installing the archives
+
+From `packages/nsh/ext/ghostty-term` on an arm64 Mac, give the scripts separate
+input, scratch, and output directories:
+
+```sh
+./scripts/fetch-inputs.sh /path/to/inputs
+./scripts/build-archives.sh --inputs /path/to/inputs --work /path/to/scratch --out /path/to/output all
+```
+
+`fetch-inputs.sh` fetches Zig **0.17.0**, the source tarball, and Ghostty's Zig
+packages. `build-archives.sh` checks SHA-256 for Zig and the tarball
+against `scripts/inputs.sha256`, checks the dependency packages against their
+Zig content hashes, then builds baseline static archives in an offline
+sandbox. Apple targets use the installed Xcode SDK. Kitty graphics and
+program-supplied glyphs are disabled. SIMD is enabled on Apple and Linux GNU
+targets. The output has one manifest and archive per target, a status file,
+build logs, a `SHA256SUMS` file and the rows for `archives.lock`.
+
+Keep the source inputs and verified output together outside the repository.
+Copy the tested target's SHA-256 and byte count from the build output into
+`ext/ghostty-term/archives.lock`. The initial placeholder entries authorize
+no archives. Store `<target>/libghostty-vt.a`, or
+`<target>/ghostty-vt-static.lib` for Windows, under
+`$OPENCHAMBER_NSH_HOME/ghostty/83fb95624b04/`. The default home is
+`~/.openchamber-nsh`. `OPENCHAMBER_GHOSTTY_DIR` points directly at an
+alternative directory containing the archive for the Cargo target.
+
+### Why Cargo links a checked copy
+
+The crate's `build.rs` verifies the size and SHA-256, then links the verified
+bytes from Cargo's `OUT_DIR`. App builds need no Zig or network for Ghostty.
+A present archive that fails verification always stops the build. Without
+an archive the build warns and uses NSH's built-in `VtEmulator`, which is also
+the fallback if Ghostty cannot initialize. Set `OPENCHAMBER_GHOSTTY_REQUIRED=1`
+for builds and tests that require Ghostty.
+
+After materializing the NSH patches as described above, run
+`OPENCHAMBER_GHOSTTY_REQUIRED=1 cargo test -p ghostty-term` from
+`packages/nsh/ext/openchamber-native` with the host's checked archive.
+The adapter is a default member of that workspace. Regenerate both Rust
+lockfiles on the first build that introduces it.
 
 ## A writer's worktree
 

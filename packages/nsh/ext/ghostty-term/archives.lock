@@ -1,0 +1,14 @@
+# target sha256 bytes
+# Replace each placeholder with its verified build-archives.sh output.
+aarch64-apple-darwin - 0
+x86_64-apple-darwin - 0
+aarch64-apple-ios - 0
+aarch64-apple-ios-sim - 0
+x86_64-unknown-linux-gnu - 0
+aarch64-unknown-linux-gnu - 0
+wasm32-unknown-unknown - 0
+x86_64-pc-windows-msvc - 0
+aarch64-pc-windows-msvc - 0
+aarch64-linux-android - 0
+armv7-linux-androideabi - 0
+x86_64-linux-android - 0

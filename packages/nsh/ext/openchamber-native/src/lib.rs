@@ -35,6 +35,7 @@ pub use transcript::{PartImage, PartText, ToolDiff, ToolOutput, Transcript};
 #[native_module("openchamber-native")]
 fn native(registry: &mut Registry) {
     collation::register();
+    nsh_base::set_default_terminal_emulator(ghostty_term::emulator);
     registry
         .module::<Native>()
         .module::<Collation>()
