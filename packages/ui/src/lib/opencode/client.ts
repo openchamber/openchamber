@@ -35,7 +35,7 @@ import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch"
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry"
 import { markStartupTrace } from "@/lib/startupTrace"
 import { assertProviderCircuitClosed, recordProviderError, recordProviderSuccess } from "./provider-tracker"
-import { captureSendRuntime, inSessionSendOrder, resendWhileUndelivered, stopPendingResends } from "./prompt-resend"
+import { captureSendRuntime, inSessionSendOrder, noteSentMessage, resendWhileUndelivered, stopPendingResends } from "./prompt-resend"
 import { runtimeRoutingFailureOf, validateRuntimeResponse } from "./runtime-routing"
 import { normalizePath } from "@/lib/pathNormalization"
 import { PART_SHELLS_HEADER, PART_SHELLS_VERSION } from "./toolContentShells"
@@ -1249,7 +1249,7 @@ class OpencodeService {
       await call("session.synthetic", () =>
         this.clientFor(params.directory).session.synthetic({
           sessionID: params.id,
-          id: item.id,
+          id: noteSentMessage(item.id ?? ascendingId("msg")),
           text: item.text,
           description: item.description,
           metadata: item.metadata ? toJsonRecord(item.metadata) : undefined,
