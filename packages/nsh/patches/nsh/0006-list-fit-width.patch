@@ -198,10 +198,10 @@ index bde074b..6b17f53 100644
      /// laid out as the core lays it out: measurements, then the splice's
      /// scroll, then `anchor_end`. Returns where row 84 is on screen.
 diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
-index 45beafd..5e67d61 100644
+index 45beafd..1bf5856 100644
 --- a/crates/nsh-core/src/core/mod.rs
 +++ b/crates/nsh-core/src/core/mod.rs
-@@ -5883,6 +5883,13 @@ impl<M: TextEngine> Core<M> {
+@@ -5883,6 +5883,18 @@ impl<M: TextEngine> Core<M> {
                  style.overflow = taffy::Point {
                      x: Overflow::Hidden,
                      y: Overflow::Hidden,
@@ -209,13 +209,18 @@ index 45beafd..5e67d61 100644
 +                // As wide as its widest row, or the view around it.
 +                if node.list.as_ref().is_some_and(|l| l.fits()) {
 +                    style.flex_shrink = 0.0;
-+                    if style.min_size.width == taffy::LengthPercentageAuto::auto() {
-+                        style.min_size.width = taffy::LengthPercentageAuto::percent(1.0);
++                    use taffy::LengthPercentageAuto;
++
++                    let min_width = style.min_size.width;
++                    if min_width == LengthPercentageAuto::auto()
++                        || min_width == LengthPercentageAuto::length(0.0)
++                    {
++                        style.min_size.width = LengthPercentageAuto::percent(1.0);
 +                    }
                  }
              }
              Kind::Cell => {
-@@ -7792,6 +7799,7 @@ impl<M: TextEngine> Core<M> {
+@@ -7792,6 +7804,7 @@ impl<M: TextEngine> Core<M> {
                      // Its cells are laid out again at the new width, even
                      // when nothing else in the turn lays anything out.
                      self.needs_layout = true;
@@ -223,7 +228,7 @@ index 45beafd..5e67d61 100644
                  }
              }
              Prop::Inverted(inverted) => {
-@@ -7841,6 +7849,14 @@ impl<M: TextEngine> Core<M> {
+@@ -7841,6 +7854,14 @@ impl<M: TextEngine> Core<M> {
                      list.set_sticky_node(node_id);
                  }
              }
@@ -238,7 +243,7 @@ index 45beafd..5e67d61 100644
              Prop::KeptIndices(indices) => {
                  if let Some(list) = node.list.as_mut() {
                      list.set_kept_app(indices);
-@@ -13434,6 +13450,7 @@ impl<M: TextEngine> Core<M> {
+@@ -13434,6 +13455,7 @@ impl<M: TextEngine> Core<M> {
              let list_state = self.nodes[key as usize].list.as_mut().expect("list");
              let resized = list_state.cells_cross != cross;
              list_state.cells_cross = cross;
@@ -246,7 +251,7 @@ index 45beafd..5e67d61 100644
              let cells = std::mem::take(&mut self.nodes[key as usize].children);
              for &cell in &cells {
                  let node = &self.nodes[cell as usize];
-@@ -13445,8 +13462,28 @@ impl<M: TextEngine> Core<M> {
+@@ -13445,8 +13467,28 @@ impl<M: TextEngine> Core<M> {
                      Some(CellSlot::Item(_)) | None => item_cross,
                      Some(_) => extra_cross,
                  };
@@ -276,7 +281,7 @@ index 45beafd..5e67d61 100644
                      self.layout_root(cell_layout, available(c));
                      self.nodes[cell as usize].relaid = true;
                  }
-@@ -14494,6 +14531,7 @@ impl<M: TextEngine> Core<M> {
+@@ -14494,6 +14536,7 @@ impl<M: TextEngine> Core<M> {
                  let size = main_of(self.rounded_layout(cell_layout).size);
                  let list = self.nodes[key as usize].list.as_mut().expect("list");
                  anchor += list.measured(index, size);

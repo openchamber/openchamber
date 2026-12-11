@@ -1,5 +1,5 @@
 diff --git a/crates/nsh-base/src/tree.rs b/crates/nsh-base/src/tree.rs
-index 7a0fb7520a..3f8a91f0ec 100644
+index a54caf8..9d054dc 100644
 --- a/crates/nsh-base/src/tree.rs
 +++ b/crates/nsh-base/src/tree.rs
 @@ -25,6 +25,15 @@
@@ -387,7 +387,7 @@ index 7a0fb7520a..3f8a91f0ec 100644
      // The selected node.
      let current = computed(move || {
          let id = selected.get()?;
-@@ -992,7 +1296,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1008,7 +1312,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
              let Some((id, position)) = pending.replace(None) else {
                  return;
              };
@@ -396,7 +396,7 @@ index 7a0fb7520a..3f8a91f0ec 100644
              if let Some(row) = row {
                  bring_to(row, position);
              }
-@@ -1007,12 +1311,175 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1023,12 +1327,175 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
          untracked(|| {
              let same = last_flat.with(|l| l.as_ref() == Some(&now));
              last_flat.replace(Some(now));
@@ -573,7 +573,7 @@ index 7a0fb7520a..3f8a91f0ec 100644
      // Expands (`true`) or collapses `node`, reported to the app.
      let set_open = move |node: usize, next: bool| {
          let (id, folder) = flat.with_untracked(|f| (f.0.id(node), f.0.folder(node)));
-@@ -1036,6 +1503,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1052,6 +1519,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
          if ids.len() == before {
              return;
          }
@@ -581,7 +581,7 @@ index 7a0fb7520a..3f8a91f0ec 100644
          expanded.change(ids.clone());
          cx.emit(TreeEvent::ExpandedChange(ids));
          cx.emit(if next {
-@@ -1058,7 +1526,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1074,7 +1542,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
              };
              cx.emit(TreeEvent::SelectedChange(id, reason));
          }
@@ -590,7 +590,7 @@ index 7a0fb7520a..3f8a91f0ec 100644
              bring(row);
              if untracked(screen_reader) {
                  a11y.set(Some(node));
-@@ -1190,6 +1658,10 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1206,6 +1674,10 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
          if props.disabled.get_untracked() || !flat.with_untracked(|f| f.0.enabled(node)) {
              return;
          }
@@ -601,7 +601,7 @@ index 7a0fb7520a..3f8a91f0ec 100644
          let (id, folder) = flat.with_untracked(|f| (f.0.id(node), f.0.folder(node)));
          select_node(node, false);
          set_open(node, !is_open(node));
-@@ -1238,7 +1710,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1254,7 +1726,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
              // and the rows not yet followed).
              let waiting = pending.with(|p| p.is_some());
              if (waiting || !expanding)
@@ -610,7 +610,7 @@ index 7a0fb7520a..3f8a91f0ec 100644
              {
                  pending.replace(None);
                  bring_to(row, position);
-@@ -1259,17 +1731,23 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1278,17 +1750,23 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
          let mut nodes: Vec<usize> = flat.with(|f| {
              (props.kept_items).with(|ids| ids.iter().filter_map(|id| f.0.find(id)).collect())
          });
@@ -636,7 +636,7 @@ index 7a0fb7520a..3f8a91f0ec 100644
          selected: lit_selected,
          cursor: lit_cursor,
          focused,
-@@ -1281,10 +1759,10 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1300,10 +1778,10 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
          press,
      };
      let rows = nsh_core::element::list(
@@ -649,7 +649,7 @@ index 7a0fb7520a..3f8a91f0ec 100644
      .kept_indices(move || kept.get())
      .estimated_item_size(move || props.estimated_item_size.get())
      .viewport(ListViewport::Parent)
-@@ -1333,7 +1811,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1352,7 +1830,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
              untracked(|| {
                  if screen_reader()
                      && let Some(node) = cursor.get()
@@ -658,7 +658,7 @@ index 7a0fb7520a..3f8a91f0ec 100644
                  {
                      bring(row);
                      a11y.set(Some(node));
-@@ -1367,8 +1845,8 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1386,8 +1864,8 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
  
  /// The row the list shows at `at`: an item, its state its classes'.
  fn row(m: TreeModel, at: Position) -> AnyElement {
@@ -669,7 +669,7 @@ index 7a0fb7520a..3f8a91f0ec 100644
      let flat = m.flat;
      let entry = computed(move || node.get().and_then(|n| flat.with(|f| f.0.entry(n))));
      let disabled = {
-@@ -1409,7 +1887,8 @@ fn row(m: TreeModel, at: Position) -> AnyElement {
+@@ -1428,7 +1906,8 @@ fn row(m: TreeModel, at: Position) -> AnyElement {
      let custom = computed(move || render_item.with(Option::is_some));
      let label = move || entry.with(|e| e.as_ref().map(|e| e.label.clone()).unwrap_or_default());
      let terminal = is_terminal();
@@ -679,7 +679,7 @@ index 7a0fb7520a..3f8a91f0ec 100644
          .role(move || {
              if inert.get() {
                  AccessibilityRole::Group
-@@ -1459,14 +1938,24 @@ fn row(m: TreeModel, at: Position) -> AnyElement {
+@@ -1478,14 +1957,24 @@ fn row(m: TreeModel, at: Position) -> AnyElement {
              }
              text(label).into_element()
          }))
@@ -706,7 +706,7 @@ index 7a0fb7520a..3f8a91f0ec 100644
  
      /// src (lib.rs, ui (tree.rs, list.rs)), docs (guide.md, disabled
      /// old.md), README.md.
-@@ -1588,6 +2077,105 @@ mod tests {
+@@ -1607,6 +2096,105 @@ mod tests {
          assert!(entry.inert && !entry.disabled);
      }
  
@@ -813,7 +813,7 @@ index 7a0fb7520a..3f8a91f0ec 100644
      fn typeahead_finds_the_next_enabled_label_starting_with_what_was_typed() {
          let flat = Flat::new(&items());
 diff --git a/crates/nsh-base/tests/base/tree.rs b/crates/nsh-base/tests/base/tree.rs
-index 73f5c8131a..bcf14896c6 100644
+index fb3b9f3..288b1c6 100644
 --- a/crates/nsh-base/tests/base/tree.rs
 +++ b/crates/nsh-base/tests/base/tree.rs
 @@ -27,8 +27,11 @@ use nsh_base::{
@@ -855,7 +855,7 @@ index 73f5c8131a..bcf14896c6 100644
                  .default_expanded(
                      props
                          .open
-@@ -1898,3 +1905,171 @@ fn a_horizontal_tree_scrolls_sideways_and_keeps_left_and_right_for_folders() {
+@@ -1913,3 +1920,171 @@ fn a_horizontal_tree_scrolls_sideways_and_keeps_left_and_right_for_folders() {
      key(&mut app, "f2");
      see(&mut app, "at:300,0 600x300");
  }

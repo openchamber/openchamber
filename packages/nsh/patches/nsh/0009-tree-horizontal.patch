@@ -1,5 +1,5 @@
 diff --git a/crates/nsh-base/src/scrollbar.rs b/crates/nsh-base/src/scrollbar.rs
-index 92b7f096f7..fbe9ced6c3 100644
+index 92b7f09..fbe9ced 100644
 --- a/crates/nsh-base/src/scrollbar.rs
 +++ b/crates/nsh-base/src/scrollbar.rs
 @@ -842,6 +842,28 @@ pub(crate) fn built_in(of: &BuiltInScrollbar) -> Option<AnyElement> {
@@ -32,7 +32,7 @@ index 92b7f096f7..fbe9ced6c3 100644
  #[derive(Debug, Clone, PartialEq, Props)]
  struct ViewScrollbarProps {
 diff --git a/crates/nsh-base/src/tree.rs b/crates/nsh-base/src/tree.rs
-index 7d69b093fe..7a0fb7520a 100644
+index 7d69b09..a54caf8 100644
 --- a/crates/nsh-base/src/tree.rs
 +++ b/crates/nsh-base/src/tree.rs
 @@ -20,6 +20,11 @@
@@ -72,7 +72,7 @@ index 7d69b093fe..7a0fb7520a 100644
  }
  
  /// Where `revealItem` brings an item that is not in view.
-@@ -874,10 +888,57 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -874,24 +888,87 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
      let scrolled = stored(None::<ScrollEvent>);
      let laid_out = stored(false);
      let pending_offset = stored(None::<Point<Points>>);
@@ -80,12 +80,20 @@ index 7d69b093fe..7a0fb7520a 100644
 +    let sideways = props.horizontal_scroll.get_untracked();
 +    let side_scroller = element_ref();
 +    let side = stored(None::<ScrollEvent>);
++    let settling_width = stored(false);
      let scroll_rows = move |to: Point<Points>, e: ScrollEvent| {
          let end = (e.content_size.height - e.size.height).max(Points::ZERO);
          scroller.scroll_to(point(Points::ZERO, to.y.clamp(Points::ZERO, end)), false);
 +        if let Some(side) = side.get() {
 +            let end = (side.content_size.width - side.size.width).max(Points::ZERO);
 +            side_scroller.scroll_to(point(to.x.clamp(Points::ZERO, end), Points::ZERO), false);
++        }
++    };
++    let apply_pending_offset = move || {
++        if let Some(e) = scrolled.get().filter(|_| laid_out.get())
++            && let Some(to) = pending_offset.replace(None)
++        {
++            scroll_rows(to, e);
 +        }
 +    };
 +    // The rows' offset, their size and the viewport's, the two scroll views
@@ -113,7 +121,7 @@ index 7d69b093fe..7a0fb7520a 100644
 +            cx.emit(TreeEvent::Scroll(now.0, now.1, now.2));
 +        }
      };
-+    // Before the rows' own watch, which tells where to scroll both.
++    // Record the sideways size before the rows' own watch sees the layout.
 +    if sideways {
 +        watch_scroll(
 +            move || side_scroller.node(),
@@ -130,25 +138,48 @@ index 7d69b093fe..7a0fb7520a 100644
      watch_scroll(
          move || scroller.node(),
          move |e: &ScrollEvent| {
-@@ -891,7 +952,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
-             if let Some(to) = pending_offset.replace(None) {
-                 scroll_rows(to, *e);
+             // Keep the last report while the panel is shut, and defer scroll commands.
+             let ready = e.size.width > Points::ZERO && e.size.height > Points::ZERO;
+-            laid_out.replace(ready);
++            let was_ready = laid_out.replace(ready);
+             if !ready {
+                 return;
+             }
+             scrolled.replace(Some(*e));
+-            if let Some(to) = pending_offset.replace(None) {
+-                scroll_rows(to, *e);
++            if !sideways {
++                apply_pending_offset();
++            } else if !was_ready {
++                // Scroll watches run before the list binds and measures rows.
++                // Use the width after that commit, even if nothing overflows.
++                settling_width.replace(true);
++                after_answer(move || {
++                    settling_width.replace(false);
++                    apply_pending_offset();
++                });
              }
 -            cx.emit(TreeEvent::Scroll(e.offset, e.content_size, e.size));
 +            report();
          },
      );
      // The rows wholly in view, as the list last said, and a row to bring
-@@ -1184,7 +1245,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1184,9 +1261,12 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
              }
              true
          }),
 -        offset: Rc::new(move || scrolled.get().map_or(Point::default(), |e| e.offset)),
 +        offset: Rc::new(move || place().map_or(Point::default(), |(offset, ..)| offset)),
          set_offset: Rc::new(move |to| {
-             if let Some(e) = scrolled.get().filter(|_| laid_out.get()) {
+-            if let Some(e) = scrolled.get().filter(|_| laid_out.get()) {
++            if let Some(e) = scrolled
++                .get()
++                .filter(|_| laid_out.get() && !settling_width.get())
++            {
                  scroll_rows(to, e);
-@@ -1242,6 +1303,21 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+             } else {
+                 pending_offset.replace(Some(to));
+@@ -1242,6 +1322,21 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
      .element_ref(&list)
      .header(props.header.place(|header| header))
      .empty(props.empty.place(|empty| empty));
@@ -170,7 +201,7 @@ index 7d69b093fe..7a0fb7520a 100644
      view()
          .element_ref(&root)
          .role(AccessibilityRole::Tree)
-@@ -1273,16 +1349,20 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1273,16 +1368,20 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
                      Some(theme) => theme.into(),
                      None => ScrollbarSetting::Shown,
                  })
@@ -196,7 +227,7 @@ index 7d69b093fe..7a0fb7520a 100644
  
  /// The row the list shows at `at`: an item, its state its classes'.
 diff --git a/crates/nsh-base/tests/base/tree.rs b/crates/nsh-base/tests/base/tree.rs
-index 268739d10a..73f5c8131a 100644
+index 268739d..fb3b9f3 100644
 --- a/crates/nsh-base/tests/base/tree.rs
 +++ b/crates/nsh-base/tests/base/tree.rs
 @@ -941,6 +941,8 @@ struct ManyProps {
@@ -245,18 +276,23 @@ index 268739d10a..73f5c8131a 100644
  /// A tree with a header and an `empty`, whose items come with a press.
  #[component]
  fn Slots() -> impl IntoElement {
-@@ -1802,3 +1820,81 @@ fn kept_items_stay_mounted_and_are_released() {
+@@ -1802,3 +1820,96 @@ fn kept_items_stay_mounted_and_are_released() {
      app.wait_for_gone("role:treeitem[File 3]", Duration::from_secs(5))
          .unwrap();
  }
++
++#[derive(Clone, PartialEq, Props)]
++struct WideProps {
++    shut: bool,
++}
 +
 +/// [`files`] in a 300 × 300 tree that scrolls sideways, rows 30 points
 +/// tall; `README.md`'s is 600 points long, the others 100. Where it is as
 +/// `at:<offset> <content>`; F1 scrolls to 900, 0; F2 hides or shows the tree.
 +#[component]
-+fn Wide() -> impl IntoElement {
++fn Wide(props: WideProps) -> impl IntoElement {
 +    let at = signal(String::new());
-+    let shut = signal(false);
++    let shut = signal(props.shut);
 +    on_key("f2", move |_| shut.update(|shut| *shut = !*shut));
 +    let r = component_ref::<nsh_base::Tree>();
 +    on_key("f1", move |_| {
@@ -297,7 +333,7 @@ index 268739d10a..73f5c8131a 100644
 +
 +#[test]
 +fn a_horizontal_tree_scrolls_sideways_and_keeps_left_and_right_for_folders() {
-+    let mut app = launch(nsh_testing::windowed_root::<Wide>());
++    let mut app = launch(nsh_testing::windowed_root_with::<Wide>(WideProps::default));
 +    app.wait_for("role:treeitem[src]").unwrap();
 +    // As wide as its longest row, the six rows no taller than the tree.
 +    see(&mut app, "at:0,0 600x300");
@@ -324,6 +360,16 @@ index 268739d10a..73f5c8131a 100644
 +    see(&mut app, "at:120,0 600x300");
 +    key(&mut app, "f1");
 +    see(&mut app, "at:120,0 600x300");
++    key(&mut app, "f2");
++    see(&mut app, "at:300,0 600x300");
++
++    // This panel has never been laid out, so no row has been measured yet.
++    let mut app = launch(nsh_testing::windowed_root_with::<Wide>(|| WideProps {
++        shut: true,
++    }));
++    see(&mut app, "shut");
++    assert_eq!(app.screen().count("role:treeitem[README.md]"), Ok(0));
++    key(&mut app, "f1");
 +    key(&mut app, "f2");
 +    see(&mut app, "at:300,0 600x300");
 +}
