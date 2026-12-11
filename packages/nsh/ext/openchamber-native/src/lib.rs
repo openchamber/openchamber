@@ -5,10 +5,12 @@
 
 use nsh_core::prelude::*;
 
+mod code_fence;
 mod collation;
 mod composer_language;
 mod compression;
 mod emoji;
+mod file_icons;
 mod files;
 pub mod idb_files;
 pub mod perf;
@@ -21,6 +23,7 @@ pub use collation::Collation;
 pub use composer_language::{Chip, ComposerLanguage, LanguageContext, Reading, Segment, SessionLink};
 pub use compression::{Compression, CompressionCodec};
 pub use emoji::{Emoji, EmojiMatch};
+pub use file_icons::FileIcons;
 pub use idb_files::{IdbFiles, IdbPosition};
 pub use files::{DroppedFile, DroppedFiles, FileDropEvent, FileDropZone};
 pub use perf::Perf;
@@ -40,6 +43,7 @@ fn native(registry: &mut Registry) {
         .module::<TextProbe>()
         .module::<ComposerLanguage>()
         .module::<Emoji>()
+        .module::<FileIcons>()
         .register::<FileDropZone>()
         .module::<Perf>()
         .module::<Transcript>()

@@ -1,0 +1,82 @@
+diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
+index 1be7696..3535dde 100644
+--- a/crates/nsh-base/src/lib.rs
++++ b/crates/nsh-base/src/lib.rs
+@@ -125,6 +125,8 @@ pub use crate::term::{
+     TerminalEmulatorEvent, TerminalEmulatorFactory, TerminalEvent, TerminalLine, TerminalModes,
+     TerminalProps, TerminalRun, TerminalSize, TerminalStyle, VtEmulator, terminal,
+ };
++#[cfg(feature = "highlight")]
++pub use crate::syntax::CodeScopes;
+ pub use crate::{
+     accordion::{
+         Accordion, AccordionElement, AccordionEvent, AccordionHeader, AccordionHeaderElement,
+diff --git a/crates/nsh-base/src/syntax.rs b/crates/nsh-base/src/syntax.rs
+index 4eeb1ca..9ba3e2a 100644
+--- a/crates/nsh-base/src/syntax.rs
++++ b/crates/nsh-base/src/syntax.rs
+@@ -12,6 +12,8 @@
+ 
+ use nsh_core::{element::StyleRefinement, prelude::*};
+ 
++#[cfg(feature = "highlight")]
++pub use self::syntect_syntaxes::CodeScopes;
+ #[cfg(all(feature = "highlight", target_arch = "wasm32"))]
+ pub(crate) use self::syntect_syntaxes::load_async;
+ #[cfg(feature = "highlight")]
+@@ -136,6 +138,55 @@ mod syntect_syntaxes {
+         }
+     }
+ 
++    /// Reads code line by line for an app that colors code of its own, in
++    /// colors of its own (a chat's composer, which shows the code blocks
++    /// of a message being typed): what each piece of a line is, in the
++    /// TextMate scopes the built-in highlighting goes by.
++    ///
++    /// It is where reading stands: two that are equal read what follows
++    /// alike, so an app that keeps one for each line reads on after an edit
++    /// only until it meets the one it had.
++    #[derive(Debug, Clone, PartialEq, Eq)]
++    pub struct CodeScopes(Parse);
++
++    impl CodeScopes {
++        /// At the start of code in `language` (a name or an extension, as
++        /// a fence's info string names one); `None` for plain text and a
++        /// language without a syntax, and on the web until the page's
++        /// syntaxes have come.
++        pub fn new(language: &str) -> Option<CodeScopes> {
++            find_syntax(language).map(|syntax| CodeScopes(Parse::new(syntax)))
++        }
++
++        /// Reads the next line, its line break included, and gives `piece`
++        /// every piece of it in order: its bytes and its scopes, the
++        /// innermost first.
++        pub fn line(
++            &mut self,
++            line: &str,
++            mut piece: impl FnMut(std::ops::Range<usize>, &[String]),
++        ) {
++            let Ok(operations) = self.0.state.parse_line(line, syntaxes()) else {
++                return;
++            };
++            let names = |scopes: &ScopeStack| -> Vec<String> {
++                let scopes = scopes.as_slice().iter().rev();
++                scopes.map(|scope| scope.build_string()).collect()
++            };
++            let mut at = 0;
++            for (end, operation) in operations {
++                if end > at {
++                    piece(at..end, &names(&self.0.scopes));
++                    at = end;
++                }
++                let _ = self.0.scopes.apply(&operation);
++            }
++            if at < line.len() {
++                piece(at..line.len(), &names(&self.0.scopes));
++            }
++        }
++    }
++
+     // SAFETY: with Oniguruma's regexes a parser keeps the captures of the
+     // match that pushed a context as an `onig::Region`, which holds raw
+     // pointers to arrays it allocated and frees alone; nothing in it is

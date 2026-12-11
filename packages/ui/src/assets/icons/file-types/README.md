@@ -4,7 +4,7 @@ This directory keeps the source file-type SVG icons and the generated sprite use
 
 ## Runtime behavior
 
-- The UI resolves an icon id in `packages/ui/src/lib/fileTypeIcons.ts`.
+- The UI resolves an icon id in `packages/ui/src/lib/fileTypeIconName.ts`; `fileTypeIcons.ts` beside it mounts it in the page.
 - Valid icon ids are loaded from `packages/ui/src/lib/fileTypeIconIds.ts`.
 - `packages/ui/src/components/icons/FileTypeIcon.tsx` renders the icon with `<use href="...#icon-id" />` from `sprite.svg`.
 - `sprite.svg` is a bundled asset (`?url`) read as text with `readBundledTextAsset` (`lib/runtime-fetch.ts`, from the page's own origin, past the runtime fetch bridge) once the shell is interactive. A `?raw` import kept it twice, as the module's source text and as the string, 0.92 MB each; read as text it is held once. Only the symbols a page asks for are mounted into the document, each with the symbols its `<use>` elements reference. Mounted whole, its two thousand symbols and the shadow trees of its internal `<use>` elements held about 14 MB of DOM in the desktop window.

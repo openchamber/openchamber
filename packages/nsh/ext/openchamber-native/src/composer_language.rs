@@ -13,6 +13,8 @@ use std::collections::HashSet;
 
 use nsh_core::prelude::*;
 
+use crate::code_fence::{self, Code};
+
 /// What the composer knows that the text alone does not say.
 #[derive(Clone, Debug, Default, JsObject)]
 pub struct LanguageContext {
@@ -30,6 +32,8 @@ pub struct LanguageContext {
     pub snippets: Vec<String>,
     /// Files attached to the draft, cited as `[name]`.
     pub attachments: Vec<String>,
+    /// Files the draft cites that are lost, shown as chips that say so.
+    pub missing: Vec<String>,
     /// Sessions linked in the text (`openchamber://session/<id>`), shown as
     /// chips with their titles.
     pub sessions: Vec<SessionLink>,
@@ -57,7 +61,10 @@ pub struct Segment {
     /// The style that wins over it: `mentionFile`, `mentionAgent`,
     /// `mentionCommand`, `mentionSnippet`, `code`, `codeFence`, `path`,
     /// `link`, `linkUrl`, `heading`, `attention`, `blockquote`,
-    /// `listMarker`, `marker`, or `""` for plain text.
+    /// `listMarker`, `marker`, or `""` for plain text; in a fence of a
+    /// language with colors, `codeText`, or what the code is:
+    /// `syntaxKeyword`, `syntaxString`, `syntaxNumber`, `syntaxComment`,
+    /// `syntaxFunction`, `syntaxType`, `syntaxVariable`, `syntaxOperator`.
     pub style: String,
     /// Inside `**strong**` text.
     pub strong: bool,
@@ -72,8 +79,8 @@ pub struct Chip {
     pub start: u32,
     /// Where it ends.
     pub end: u32,
-    /// `attachment`, `file`, `folder`, `agent`, `skill`, `snippet` or
-    /// `session`.
+    /// `attachment`, `missing` (an attachment that is lost), `file`,
+    /// `folder`, `agent`, `skill`, `snippet` or `session`.
     pub kind: String,
     /// What the chip shows when it is not text of its own range (a
     /// session's title); empty otherwise.
@@ -115,6 +122,8 @@ enum Style {
     MentionSnippet,
     Code,
     CodeFence,
+    CodeText,
+    Syntax(Code),
     Path,
     Link,
     LinkUrl,
@@ -131,6 +140,8 @@ impl Style {
     fn priority(self) -> u32 {
         match self {
             Style::MentionFile | Style::MentionAgent | Style::MentionCommand | Style::MentionSnippet => 100,
+            Style::Syntax(_) => 94,
+            Style::CodeText => 91,
             Style::Code | Style::CodeFence => 90,
             Style::Path => 85,
             Style::Link => 80,
@@ -152,6 +163,15 @@ impl Style {
             Style::MentionSnippet => "mentionSnippet",
             Style::Code => "code",
             Style::CodeFence => "codeFence",
+            Style::CodeText => "codeText",
+            Style::Syntax(Code::Keyword) => "syntaxKeyword",
+            Style::Syntax(Code::String) => "syntaxString",
+            Style::Syntax(Code::Number) => "syntaxNumber",
+            Style::Syntax(Code::Comment) => "syntaxComment",
+            Style::Syntax(Code::Function) => "syntaxFunction",
+            Style::Syntax(Code::Type) => "syntaxType",
+            Style::Syntax(Code::Variable) => "syntaxVariable",
+            Style::Syntax(Code::Operator) => "syntaxOperator",
             Style::Path => "path",
             Style::Link => "link",
             Style::LinkUrl => "linkUrl",
@@ -363,9 +383,38 @@ fn block_marker(line: &[u16], marker: impl Fn(&[u16]) -> usize, space_needed: bo
     Some((lead, len, gap))
 }
 
+/// The language a fence's opening `line` names.
+fn fence_info(line: &[u16]) -> String {
+    let at = leading_space(line);
+    let at = at + line.get(at).map_or(0, |&c| line[at..].iter().take_while(|&&x| x == c).count());
+    string(&line[at..]).split_whitespace().next().unwrap_or_default().to_owned()
+}
+
+/// The colors of the code `s[start..end]` between the marks of a fence of
+/// the language `info`.
+fn fence_code(s: &[u16], start: usize, end: usize, info: &str, out: &mut Vec<Range>) {
+    let Some(syntax) = code_fence::syntax(info) else {
+        return;
+    };
+    let code = string(s.get(start..end).unwrap_or_default());
+    if code.trim().is_empty() {
+        return;
+    }
+    out.push(Range { start, end, style: Style::CodeText });
+    let units = |text: &str| text.encode_utf16().count();
+    let (mut byte, mut unit) = (0, start);
+    for (piece, kind) in code_fence::read(syntax, &code) {
+        let start = unit + units(&code[byte..piece.start]);
+        let end = start + units(&code[piece.clone()]);
+        out.push(Range { start, end, style: Style::Syntax(kind) });
+        (byte, unit) = (piece.end, end);
+    }
+}
+
 fn tokenize_markdown(s: &[u16], out: &mut Vec<Range>) {
     let mut line_start = 0;
     let mut fence: Option<(u16, usize)> = None;
+    let mut body = (0, String::new());
     while line_start <= s.len() {
         let line_end = find_unit(s, u(b'\n'), line_start).unwrap_or(s.len());
         let line = &s[line_start..line_end];
@@ -374,14 +423,19 @@ fn tokenize_markdown(s: &[u16], out: &mut Vec<Range>) {
             out.push(Range { start: line_start, end: line_end, style: Style::CodeFence });
             if fence_close(line, marker) {
                 fence = None;
+                fence_code(s, body.0, line_start - 1, &body.1, out);
             }
         } else if let Some(marker) = fence_open(line) {
             fence = Some(marker);
+            body = (next, fence_info(line));
             out.push(Range { start: line_start, end: line_end, style: Style::CodeFence });
         } else {
             block_line(line, line_start, line_end, out);
         }
         line_start = next;
+    }
+    if fence.is_some() {
+        fence_code(s, body.0, s.len(), &body.1, out);
     }
 }
 
@@ -742,12 +796,14 @@ pub fn read(text: &str, context: &LanguageContext) -> Reading {
             chips.push(chip(t.start, t.end, "snippet", t.start + 1, t.end));
         }
     }
-    for (start, end) in citations(&s, &lower_set(&context.attachments)) {
-        ranges.push(Range { start, end, style: Style::MentionFile });
-        let inner = &s[start + 1..end - 1];
-        let lead = leading_space(inner);
-        let trail = inner.iter().rev().take_while(|&&c| is_space(c)).count();
-        chips.push(chip(start, end, "attachment", start + 1 + lead, end - 1 - trail.min(inner.len() - lead)));
+    for (names, kind) in [(&context.attachments, "attachment"), (&context.missing, "missing")] {
+        for (start, end) in citations(&s, &lower_set(names)) {
+            ranges.push(Range { start, end, style: Style::MentionFile });
+            let inner = &s[start + 1..end - 1];
+            let lead = leading_space(inner);
+            let trail = inner.iter().rev().take_while(|&&c| is_space(c)).count();
+            chips.push(chip(start, end, kind, start + 1 + lead, end - 1 - trail.min(inner.len() - lead)));
+        }
     }
     for session in &context.sessions {
         let link: Vec<u16> = session.link.encode_utf16().collect();
@@ -821,6 +877,33 @@ mod tests {
         assert!(s.contains(&("quote".to_owned(), "blockquote".to_owned())), "{s:?}");
         assert!(s.iter().any(|(t, st)| t.contains("let a") && st == "codeFence"), "{s:?}");
         assert!(s.contains(&("`y`".to_owned(), "code".to_owned())), "{s:?}");
+    }
+
+    #[test]
+    fn fences_of_a_known_language_color_their_code() {
+        let c = LanguageContext::default();
+        let s = styles("```ts title=x\nconst é = 1\n```\n```rust\nlet b\n```", &c);
+        assert!(s.contains(&("const".to_owned(), "syntaxKeyword".to_owned())), "{s:?}");
+        assert!(s.contains(&("1".to_owned(), "syntaxNumber".to_owned())), "{s:?}");
+        assert!(s.iter().any(|(t, st)| t.contains("let b") && st == "codeFence"), "{s:?}");
+        // Still being typed, and with nothing in it.
+        let s = styles("```ts\nconst", &c);
+        assert!(s.contains(&("const".to_owned(), "syntaxKeyword".to_owned())), "{s:?}");
+        let s = styles("```ts\n```", &c);
+        assert!(s.iter().all(|(_, st)| st == "codeFence"), "{s:?}");
+        assert!(styles("```ts", &c).iter().all(|(_, st)| st == "codeFence"));
+    }
+
+    #[test]
+    fn a_lost_attachment_is_a_chip_that_says_so() {
+        let c = LanguageContext {
+            attachments: vec!["a.png".into()],
+            missing: vec!["b.png".into()],
+            ..Default::default()
+        };
+        let chips = read("[a.png] [b.png]", &c).chips;
+        let kinds: Vec<&str> = chips.iter().map(|c| c.kind.as_str()).collect();
+        assert_eq!(kinds, ["attachment", "missing"]);
     }
 
     #[test]

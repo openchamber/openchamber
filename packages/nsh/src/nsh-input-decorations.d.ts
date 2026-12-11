@@ -1,3 +1,4 @@
+import type { Bounds } from "nsh";
 import "nsh/base";
 
 declare module "nsh/base" {
@@ -25,9 +26,38 @@ declare module "nsh/base" {
     collapsed?: boolean;
     atomic?: boolean;
     block?: boolean;
+    key?: string;
+    cursor?: "pointer";
+    borderStyle?: "solid" | "dashed";
+    margin?: number;
+    maxWidth?: number;
+    iconOriginal?: boolean;
+  }
+
+  interface DecorationPressEvent {
+    key: string;
+    start: number;
+    end: number;
+    bounds: Bounds;
+    pageBounds: Bounds;
+    clicks: number;
+    control: boolean;
+    alt: boolean;
+    shift: boolean;
+    platform: boolean;
+  }
+
+  interface DecorationHoverEvent {
+    key: string | null;
+    start?: number;
+    end?: number;
+    bounds?: Bounds;
+    pageBounds?: Bounds;
   }
 
   interface InputProps {
     decorations?: InputDecoration[];
+    onDecorationPress?: (event: DecorationPressEvent) => void;
+    onDecorationHover?: (event: DecorationHoverEvent) => void;
   }
 }

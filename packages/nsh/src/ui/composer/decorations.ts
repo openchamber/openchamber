@@ -1,11 +1,16 @@
-import { token } from "nsh";
+import { platform, token } from "nsh";
 import type { InputDecoration } from "nsh/base";
+import { FileIcons } from "openchamber-native";
 import type { Chip, Reading, Segment } from "openchamber-native";
+
+import { fileTypeIconName } from "@/lib/fileTypeIconName";
 
 import { CHIP_ICONS } from "./chipIcons";
 import type { ChipIcon } from "./chipIcons";
 
-export type ChipMetrics = { fontSize: number };
+export type ChipStyle = { fontSize: number; light: boolean; pressable: (chip: Chip) => boolean };
+
+export const CHIPS_LIKE_REACT = platform.os === "macos" || platform.os === "linux";
 
 const IMAGE_EXTENSIONS = /\.(png|jpe?g|gif|webp|heic|avif|bmp|svg|tiff?)$/i;
 
@@ -22,7 +27,18 @@ const STYLE_COLOR = new Map([
   ["blockquote", () => token("muted-foreground")],
   ["listMarker", () => token("syntax-keyword")],
   ["marker", () => token("muted-foreground")],
+  ["codeText", () => token("syntax-foreground")],
+  ["syntaxKeyword", () => token("syntax-keyword")],
+  ["syntaxString", () => token("syntax-string")],
+  ["syntaxNumber", () => token("syntax-number")],
+  ["syntaxComment", () => token("syntax-comment")],
+  ["syntaxFunction", () => token("syntax-function")],
+  ["syntaxType", () => token("syntax-type")],
+  ["syntaxVariable", () => token("syntax-variable")],
+  ["syntaxOperator", () => token("syntax-operator")],
 ]);
+
+const inFence = (style: string) => style === "codeFence" || style === "codeText" || style.startsWith("syntax");
 
 function segmentDecoration(segment: Segment): InputDecoration {
   const d: InputDecoration = { start: segment.start, end: segment.end };
@@ -32,7 +48,7 @@ function segmentDecoration(segment: Segment): InputDecoration {
     d.backgroundColor = token("surface-muted");
     d.borderRadius = 6;
   }
-  if (segment.style === "codeFence") d.backgroundColor = token("surface-subtle");
+  if (inFence(segment.style)) d.backgroundColor = token("surface-subtle");
   if (segment.style === "link") d.underline = true;
   if (segment.style === "attention" || segment.strong) d.fontWeight = 600;
   if (segment.emphasis) d.fontStyle = "italic";
@@ -54,18 +70,34 @@ function clipLabel(label: string): string {
   return label.length <= LABEL_MAX ? label : `${label.slice(0, LABEL_MAX - 1)}…`;
 }
 
-function chipDecoration(chip: Chip, text: string, metrics: ChipMetrics): InputDecoration {
+const fileIcons = new Map<string, string>();
+
+function fileIcon(name: string, light: boolean): string {
+  const id = fileTypeIconName(name, { themeVariant: light ? "light" : "dark" });
+  let svg = fileIcons.get(id);
+  if (svg === undefined) {
+    svg = FileIcons.svg(id);
+    fileIcons.set(id, svg);
+  }
+  return svg;
+}
+
+export const chipKey = (index: number) => `chip-${index}`;
+
+export const chipLabel = (chip: Chip, text: string) => chip.label || text.slice(chip.labelStart, chip.labelEnd);
+
+function chipDecoration(chip: Chip, text: string, style: ChipStyle): InputDecoration {
   const pad = 6;
   const gap = 4;
-  const icon = Math.round(metrics.fontSize * 1.1);
-  const label = chip.label || text.slice(chip.labelStart, chip.labelEnd);
+  const icon = Math.round(style.fontSize * 1.1);
+  const label = chipLabel(chip, text);
   return {
     start: chip.start,
     end: chip.end,
     backgroundColor: token("composer-chip-background"),
     borderColor: token("oc-edge"),
     borderRadius: 6,
-    height: Math.round(metrics.fontSize * 1.3),
+    height: Math.round(style.fontSize * 1.3),
     atomic: true,
     icon: CHIP_ICONS[chipIcon(chip, label)],
     iconColor: token("foreground"),
@@ -79,7 +111,45 @@ function chipDecoration(chip: Chip, text: string, metrics: ChipMetrics): InputDe
   };
 }
 
-export function decorationsFor(reading: Reading, text: string, metrics: ChipMetrics): InputDecoration[] {
+function reactChipDecoration(chip: Chip, index: number, text: string, style: ChipStyle): InputDecoration {
+  const scale = 0.875;
+  const em = style.fontSize * scale;
+  const inset = 1 + 6;
+  const gap = 4;
+  const icon = em * 1.1;
+  const label = chipLabel(chip, text);
+  const missing = chip.kind === "missing";
+  const color = token(missing ? "muted-foreground" : "foreground");
+  const isFile = missing || chip.kind === "file" || chip.kind === "attachment";
+  const svg = isFile ? fileIcon(label, style.light) : "";
+  const d: InputDecoration = {
+    key: chipKey(index),
+    start: chip.start,
+    end: chip.end,
+    backgroundColor: token("composer-chip-background"),
+    borderColor: token("oc-edge"),
+    borderRadius: 6,
+    height: em * 1.3,
+    atomic: true,
+    icon: svg || CHIP_ICONS[chipIcon(chip, label)],
+    iconColor: color,
+    iconInset: inset,
+    iconSize: icon,
+    label,
+    labelInset: inset + icon + gap,
+    color,
+    fontScale: scale,
+    spaceAfter: inset,
+    margin: 1,
+    maxWidth: 288,
+  };
+  if (svg) d.iconOriginal = true;
+  if (missing) d.borderStyle = "dashed";
+  if (style.pressable(chip)) d.cursor = "pointer";
+  return d;
+}
+
+export function decorationsFor(reading: Reading, text: string, style: ChipStyle): InputDecoration[] {
   const out: InputDecoration[] = [];
   let chip = 0;
   for (const segment of reading.segments) {
@@ -87,7 +157,9 @@ export function decorationsFor(reading: Reading, text: string, metrics: ChipMetr
     const inside = chip < reading.chips.length && reading.chips[chip].start <= segment.start && segment.end <= reading.chips[chip].end;
     if (!inside) out.push(segmentDecoration(segment));
   }
-  for (const c of reading.chips) out.push(chipDecoration(c, text, metrics));
+  reading.chips.forEach((c, index) => {
+    out.push(CHIPS_LIKE_REACT ? reactChipDecoration(c, index, text, style) : chipDecoration(c, text, style));
+  });
   out.sort((a, b) => a.start - b.start);
   return out;
 }
