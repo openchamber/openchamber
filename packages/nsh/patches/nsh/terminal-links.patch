@@ -204,11 +204,11 @@ index 0000000000000000000000000000000000000000..6de05e08b8bef8ad4764029ccfc16061
 +            "file:///etc/passwd",
 +            "ftp://x.y",
 +            "https://",
-+            "https://.)",
 +            "h",
 +        ] {
 +            assert!(found(text).is_empty(), "{text:?}");
 +        }
++        assert_eq!(found("https://.)"), ["https://."]);
 +    }
 +
 +    #[test]

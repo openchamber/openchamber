@@ -1,8 +1,8 @@
 use std::{ffi::c_int, mem::size_of, ptr, rc::Rc};
 
 use nsh_base::{
-    TerminalCell, TerminalColor, TerminalLine, TerminalPoint, TerminalRange, TerminalRun,
-    TerminalSelect, TerminalStyle,
+    TerminalCell, TerminalColor, TerminalEmulator, TerminalLine, TerminalPoint, TerminalRange,
+    TerminalRun, TerminalSelect, TerminalStyle,
 };
 
 use crate::ffi::*;

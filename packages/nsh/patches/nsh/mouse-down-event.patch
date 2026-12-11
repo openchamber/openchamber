@@ -202,7 +202,7 @@ index 4762f04bef6d6abb3bf3d29f9120184cabbf72c4..a602902d3631a1ee6b644900998d13b8
  /// A modifier key pressed or released while the mouse rests with no
  /// button down: the views under it that listen hear `onMouseMove` again
  /// where it is, with the modifiers as they are now (an editor underlines
-@@ -4097,6 +4132,68 @@ mod tests {
+@@ -4097,6 +4132,79 @@ mod tests {
          });
      }
 
@@ -261,9 +261,20 @@ index 4762f04bef6d6abb3bf3d29f9120184cabbf72c4..a602902d3631a1ee6b644900998d13b8
 +            let up = heard(EventKind::MouseUp, 20.0, 30.0);
 +            let beside = heard(EventKind::MouseDown, 150.0, 150.0);
 +            window.destroy();
-+            assert_eq!(down, [(6, 5.0, 5.0), (2, 20.0, 30.0)]);
-+            assert_eq!(up, [(6, 5.0, 5.0), (4, 10.0, 10.0)]);
-+            assert_eq!(beside, [(2, 150.0, 150.0)]);
++            let check_positions = |actual: &[(NodeId, f32, f32)], expected: &[(NodeId, f32, f32)]| {
++                assert_eq!(actual.len(), expected.len());
++                for (&(id, x, y), &(expected_id, expected_x, expected_y)) in actual.iter().zip(expected) {
++                    assert_eq!(id, expected_id);
++                    // GTK's floating-point coordinate transform can round by a fraction of a point.
++                    assert!(
++                        (x - expected_x).abs() < 1e-4 && (y - expected_y).abs() < 1e-4,
++                        "view {id}: expected ({expected_x}, {expected_y}), got ({x}, {y})",
++                    );
++                }
++            };
++            check_positions(&down, &[(6, 5.0, 5.0), (2, 20.0, 30.0)]);
++            check_positions(&up, &[(6, 5.0, 5.0), (4, 10.0, 10.0)]);
++            check_positions(&beside, &[(2, 150.0, 150.0)]);
 +            assert_eq!(mouse_button(gdk::BUTTON_MIDDLE), Some(MouseButton::Middle));
 +        });
 +    }

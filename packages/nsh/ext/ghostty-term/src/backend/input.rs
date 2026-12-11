@@ -1,4 +1,4 @@
-use std::{ffi::c_int, ptr};
+use std::ptr;
 
 use nsh_base::TerminalKey;
 

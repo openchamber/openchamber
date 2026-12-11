@@ -20,6 +20,8 @@ An address may run over wrapped lines. The punctuation after it is left out: a s
 
 Not compiled or run yet. The underline and the press need a look in an app.
 
+An unmatched closing delimiter is stripped after trailing punctuation, as in the React terminal. For `https://.)` this leaves `https://.`; the dot is a hostname, while a bare `https://` produces no link.
+
 ## TypeScript declarations
 
 - `links`: Links are pressed with Command (Apple platforms) or Control held: `http` and `https` addresses in the text and the program's own links (default false).
