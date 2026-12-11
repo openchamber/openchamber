@@ -16,6 +16,9 @@ nsh-core = "=0.9.0"
 # apply to. Pinned to one commit; DATA.md says what moving it takes.
 opencode-kit = { git = "https://github.com/anomalyco/opencode-rune", rev = "e3c954cece700cbe72b341675aa8db4b9071e4f1" }
 serde_json = "1"
+# CompressionStream and DecompressionStream (src/compression.rs); the
+# version nsh-core and opencode-kit already lock.
+flate2 = "=1.1.11"
 serde = { version = "1", features = ["derive"] }
 # Only `Notify`, which wakes the engine task from opencode-kit's threads.
 tokio = { version = "1", default-features = false, features = ["sync"] }

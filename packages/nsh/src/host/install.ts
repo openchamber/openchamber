@@ -1,7 +1,12 @@
 import "./locale";
 import "./storage";
+import "./indexeddb";
 import "./navigator";
 import "./collator";
 import "./buffer";
+import "./compression";
+import "./file-reader";
+import "./keyboard-event";
 import "./window";
+import "./dom-parser";
 import "./fetch";

@@ -3,6 +3,7 @@ import { Application, currentWindow, isAvailable as desktopAvailable } from "nsh
 
 import { getRuntimeApiBaseUrl, IN_APP_ORIGIN } from "../state/runtime-switch";
 import { Capacitor } from "./capacitor/core";
+import { namedNodeMap } from "./attributes";
 import { type FocusedField, focusedField } from "./focus";
 import { openExternal } from "./open";
 
@@ -232,14 +233,62 @@ const hostViewport = Object.defineProperties(viewportEvents, {
   scale: { value: 1, enumerable: true },
 });
 
+const hostNodes = new WeakSet<object>();
+const hostElements = new WeakSet<object>();
+const hostMetaElements = new WeakSet<object>();
+
+function asNode<Value extends object>(node: Value): Value {
+  hostNodes.add(node);
+  return node;
+}
+
+function asElement<Value extends object>(node: Value): Value {
+  hostElements.add(node);
+  return asNode(node);
+}
+
+export { asElement, asNode };
+
+const NODE_TYPES = { ELEMENT_NODE: 1, TEXT_NODE: 3, COMMENT_NODE: 8, DOCUMENT_NODE: 9, DOCUMENT_TYPE_NODE: 10, DOCUMENT_FRAGMENT_NODE: 11 } as const;
+
+function domClass(name: string, members: WeakSet<object>) {
+  const DomClass = function (): never {
+    throw new TypeError("Illegal constructor");
+  };
+  Object.defineProperty(DomClass, "name", { value: name });
+  Object.defineProperty(DomClass, Symbol.hasInstance, { value: (candidate: Node) => members.has(candidate) });
+  return DomClass;
+}
+
+function refusedByField(member: string) {
+  return (): never => {
+    throw new Error(`${member}: the focused field's stand-in has no place in a document tree`);
+  };
+}
+
 function elementStub(tag: string) {
   const attributes = new Map<string, string>();
   const classes = new Set<string>();
   const style = new Map<string, string>();
   const dataset: Record<string, string> = {};
-  return {
+  return asElement({
+    nodeType: 1,
+    isContentEditable: false,
     tagName: tag.toUpperCase(),
     nodeName: tag.toUpperCase(),
+    localName: tag.toLowerCase(),
+    parentNode: null,
+    firstChild: null,
+    lastChild: null,
+    get id() { return attributes.get("id") ?? ""; },
+    set id(value: string) { attributes.set("id", value); },
+    get className() { return attributes.get("class") ?? ""; },
+    set className(value: string) { attributes.set("class", value); },
+    get attributes() { return namedNodeMap([...attributes].map(([name, value]) => ({ name, value }))); },
+    get innerHTML(): string { return noDom("innerHTML of the window seam's element stand-in"); },
+    get outerHTML(): string { return noDom("outerHTML of the window seam's element stand-in"); },
+    insertBefore: <Child>(child: Child) => child,
+    prepend: () => undefined,
     dataset,
     get lang() { return attributes.get("lang") ?? ""; },
     set lang(value: string) { attributes.set("lang", value); },
@@ -281,15 +330,20 @@ function elementStub(tag: string) {
     contains: () => false,
     textContent: "",
     children: [],
+    childNodes: [],
     appendChild: <Child>(child: Child) => child,
     removeChild: <Child>(child: Child) => child,
     append: () => undefined,
     remove: () => undefined,
-    querySelector: () => null,
-    querySelectorAll: () => [],
+    querySelector: <Found extends Element = Element>(_selector: string): Found | null => null,
+    querySelectorAll: <Found extends Element = Element>(_selector: string): Found[] => [],
     addEventListener: () => undefined,
     removeEventListener: () => undefined,
-  };
+    parentElement: null,
+    closest: (_selector: string) => null,
+    focus: () => undefined,
+    blur: () => undefined,
+  });
 }
 
 function hidden(): boolean {
@@ -303,7 +357,30 @@ function fieldElement(field: FocusedField) {
     tagName,
     nodeName: tagName,
     localName: tagName.toLowerCase(),
+    isConnected: true,
     isContentEditable: false,
+    get textContent() { return ""; },
+    set textContent(_value: string | null) { refusedByField("textContent")(); },
+    get id() { return ""; },
+    set id(_value: string) { refusedByField("id")(); },
+    get className() { return ""; },
+    set className(_value: string) { refusedByField("className")(); },
+    attributes: namedNodeMap([]),
+    innerHTML: "",
+    get outerHTML() { return field.kind === "textarea" ? "<textarea></textarea>" : "<input>"; },
+    childNodes: [],
+    firstChild: null,
+    lastChild: null,
+    insertBefore: refusedByField("insertBefore"),
+    appendChild: refusedByField("appendChild"),
+    removeChild: refusedByField("removeChild"),
+    prepend: refusedByField("prepend"),
+    append: refusedByField("append"),
+    setAttribute: refusedByField("setAttribute"),
+    removeAttribute: refusedByField("removeAttribute"),
+    querySelector: <Found extends Element = Element>(_selector: string): Found | null => null,
+    querySelectorAll: <Found extends Element = Element>(_selector: string): Found[] => [],
+    remove: () => undefined,
     blur: () => field.blur(),
     focus: () => undefined,
     type: field.kind === "input" ? "text" : "textarea",
@@ -321,7 +398,7 @@ function fieldElement(field: FocusedField) {
     get selectionEnd() { return field.selectionEnd; },
     set selectionEnd(_end: number | null | undefined) {},
   };
-  return element;
+  return asElement(element);
 }
 
 type FieldElement = ReturnType<typeof fieldElement>;
@@ -365,16 +442,24 @@ const hostDocument = Object.assign(Object.defineProperties(documentEvents, {
   referrer: "",
   createElement: (tag: string) => elementStub(tag),
   createElementNS: (_namespace: string, tag: string) => elementStub(tag),
-  createTextNode: (text: string) => ({ nodeType: 3, textContent: text }),
+  createTextNode: (text: string) => asNode({ nodeType: 3, textContent: text }),
   createRange: () => noDom("document.createRange"),
   createTreeWalker: () => noDom("document.createTreeWalker"),
   getElementById: () => null,
-  querySelector: () => null,
-  querySelectorAll: () => [],
+  querySelector: <Found extends Element = Element>(_selector: string): Found | null => null,
+  querySelectorAll: <Found extends Element = Element>(_selector: string): Found[] => [],
   getSelection: () => null,
   elementFromPoint: () => null,
   execCommand: () => false,
 });
+asNode(hostDocument);
+
+const domClasses = {
+  Node: Object.assign(domClass("Node", hostNodes), NODE_TYPES),
+  Element: domClass("Element", hostElements),
+  HTMLElement: domClass("HTMLElement", hostElements),
+  HTMLMetaElement: domClass("HTMLMetaElement", hostMetaElements),
+};
 
 const windowProperties = {
   window: { value: globalThis, writable: true },
@@ -423,6 +508,9 @@ export const installed = !("window" in globalThis);
 
 if (installed) {
   for (const [name, descriptor] of Object.entries(windowProperties)) Object.defineProperty(globalThis, name, { ...descriptor, configurable: true, enumerable: true });
+  for (const [name, value] of Object.entries(domClasses)) {
+    if (!(name in globalThis)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  }
   if (phone) Object.defineProperty(globalThis, "Capacitor", { value: Capacitor, configurable: true, writable: true });
 
   let size = untracked(windowSize);
@@ -519,6 +607,53 @@ declare global {
     screen: typeof windowProperties.screen.value;
     open: typeof windowProperties.open.value;
   }
+
+  interface Node {
+    readonly nodeType: number;
+    readonly nodeName: string;
+    textContent: string | null;
+    readonly childNodes: readonly Node[];
+    readonly parentNode: Node | null;
+    readonly firstChild: Node | null;
+    readonly lastChild: Node | null;
+    insertBefore<Inserted extends Node>(node: Inserted, child: Node | null): Inserted;
+    appendChild<Appended extends Node>(node: Appended): Appended;
+    removeChild<Removed extends Node>(child: Removed): Removed;
+  }
+
+  interface Element extends Node {
+    readonly tagName: string;
+    readonly localName: string;
+    id: string;
+    className: string;
+    readonly parentElement: Element | null;
+    readonly attributes: NamedNodeMap;
+    readonly innerHTML: string;
+    readonly outerHTML: string;
+    closest(selector: string): Element | null;
+    matches(selector: string): boolean;
+    contains(other: Node | null): boolean;
+    getAttribute(name: string): string | null;
+    hasAttribute(name: string): boolean;
+    setAttribute(name: string, value: string): void;
+    removeAttribute(name: string): void;
+    querySelector<Found extends Element = Element>(selectors: string): Found | null;
+    querySelectorAll<Found extends Element = Element>(selectors: string): Found[];
+    prepend(...nodes: (Node | string)[]): void;
+    append(...nodes: (Node | string)[]): void;
+    remove(): void;
+  }
+
+  interface HTMLElement {
+    readonly isContentEditable: boolean;
+    focus(): void;
+    blur(): void;
+  }
+
+  var Node: { readonly prototype: Node; new (): never } & typeof NODE_TYPES;
+  var Element: { readonly prototype: Element; new (): never };
+  var HTMLElement: { readonly prototype: HTMLElement; new (): never };
+  var HTMLMetaElement: { readonly prototype: HTMLMetaElement; new (): never };
 
   var window: typeof globalThis & Window;
   var document: typeof hostDocument;

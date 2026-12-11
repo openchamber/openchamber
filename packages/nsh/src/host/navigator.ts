@@ -41,4 +41,4 @@ declare global {
   var navigator: HostNavigator;
 }
 
-type HostNavigator = typeof hostNavigator;
+type HostNavigator = typeof hostNavigator & { readonly locks?: undefined };

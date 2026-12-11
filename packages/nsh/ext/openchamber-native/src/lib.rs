@@ -7,8 +7,10 @@ use nsh_core::prelude::*;
 
 mod collation;
 mod composer_language;
+mod compression;
 mod emoji;
 mod files;
+pub mod idb_files;
 pub mod perf;
 pub mod routes;
 mod sync;
@@ -17,7 +19,9 @@ pub mod transcript;
 
 pub use collation::Collation;
 pub use composer_language::{Chip, ComposerLanguage, LanguageContext, Reading, Segment, SessionLink};
+pub use compression::{Compression, CompressionCodec};
 pub use emoji::{Emoji, EmojiMatch};
+pub use idb_files::{IdbFiles, IdbPosition};
 pub use files::{DroppedFile, DroppedFiles, FileDropEvent, FileDropZone};
 pub use perf::Perf;
 pub use sync::{Data, MessageText, Workspace};
@@ -46,6 +50,8 @@ fn native(registry: &mut Registry) {
         .register::<ToolOutput>();
     registry.module::<routes::Pairing>().class::<routes::PairedHub>();
     registry.module::<routes::Routes>();
+    registry.module::<Compression>().class::<CompressionCodec>();
+    registry.module::<IdbFiles>();
 }
 
 /// Facts about the native half of the app.
