@@ -84,6 +84,15 @@ turn projection and scroll-follow policy.
   File range deduplication compares against code comments when a message has
   them. Hashing every attachment URL, even against an empty set, flattened
   large inline image strings in V8 during session switches.
+- A note to a saved copy ("File saved on disk: [name](path)", from
+  `savedFileNoteText`) is dropped from display when the same message carries a
+  file of that name, so audio, video or an image saved as a copy shows once
+  and its citation opens nothing rather than the note. A path note that stands
+  in for its file stays. A note is a `text/plain` data URL; a file mentioned by
+  path is also `text/plain` until OpenCode reads it, but its URL is `file://`,
+  so it counts as the carried file. Only `text/plain` data URLs whose name
+  matches a carried file are decoded, so large inline attachments are never
+  read.
 - Message comparison includes assistant error identity, tool output, synthetic
   shell-action state, pending inbox state and compaction summaries, so
   error-only, delivery-only and streamed changes reach memoized rows.

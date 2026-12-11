@@ -593,9 +593,9 @@ export const useInputStore = create<InputState>()((set, get) => ({
       }
       if (isStale()) return false
       if (!attachedFiles) {
-        if (referencePath) return attachReference(referencePath)
+        if (referencePath && !/^(audio|video)\//i.test(file.type)) return attachReference(referencePath)
         if (INTAKE_REDACTED_FILENAME.test(file.name) || isDocumentAttachmentFilename(file.name)) return false
-        attachedFiles = [await prepareBinaryAttachment(file)]
+        attachedFiles = [referencePath ? { ...await prepareBinaryAttachment(file), agentPath: referencePath } : await prepareBinaryAttachment(file)]
         if (isStale()) return false
       }
 
