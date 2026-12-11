@@ -612,7 +612,7 @@ index c57048f..de85633 100644
  fn label_font(font: &pango::FontDescription, d: &InputDecoration) -> pango::FontDescription {
      let mut font = font.clone();
 diff --git a/crates/nsh-platform-linux/src/text_decorations/tests.rs b/crates/nsh-platform-linux/src/text_decorations/tests.rs
-index df6ced6..0d916ff 100644
+index df6ced6..69537c6 100644
 --- a/crates/nsh-platform-linux/src/text_decorations/tests.rs
 +++ b/crates/nsh-platform-linux/src/text_decorations/tests.rs
 @@ -1,119 +1,21 @@
@@ -900,10 +900,78 @@ index df6ced6..0d916ff 100644
  }
  
  #[test]
-@@ -625,11 +578,151 @@ fn the_mouse_over_a_chip_is_told_once() {
-     });
- }
+@@ -596,31 +549,199 @@ fn a_press_on_a_chip_names_it() {
  
+ #[test]
+ fn the_mouse_over_a_chip_is_told_once() {
++    use nsh_core::{EventKind, EventMask, EventPayload, PayloadValue};
++
++    use crate::surface::tests::SENT;
++
+     run(|| {
+-        let c = Composer::new(
+-            &format!("see {FILE} now"),
+-            &[chip(4, 4 + FILE_LEN, "retry.ts")],
+-        );
++        let list = [chip(4, 4 + FILE_LEN, "retry.ts")];
++        let c = Composer::new(&format!("see {FILE} now"), &list);
+         let decor = c.decor();
+         let on = middle(&c, &c.fills()[0]);
++        let mut events = EventMask::default();
++        events.set(EventKind::DecorationHover, true);
++        apply(&c.surface, &[MountItem::Events { id: 2, events }]);
++        let keys = || {
++            SENT.take()
++                .into_iter()
++                .filter(|(id, kind, _)| *id == 2 && *kind == EventKind::DecorationHover)
++                .map(|(_, _, payload)| {
++                    let EventPayload::Map(fields) = payload else {
++                        panic!("{payload:?}");
++                    };
++                    fields.into_iter().find(|(name, _)| *name == "key").expect("a key").1
++                })
++                .collect::<Vec<_>>()
++        };
+         let cursor = || {
+             c.text
+                 .cursor()
+                 .and_then(|cursor| cursor.name())
+                 .map(|name| name.to_string())
+         };
+-        let over = decor.hover(&c.text, Some(on)).expect("it came over it");
+-        assert!(over.is_some());
++        let named = PayloadValue::Str("chip:4".into());
++        SENT.take();
++        let over = decor.hover(&c.text, Some(on)).expect("the chip is under the pointer");
++        assert_eq!(over.decoration.key.as_deref(), Some("chip:4"));
+         assert_eq!(cursor().as_deref(), Some("pointer"));
+-        assert!(decor.hover(&c.text, Some(on)).is_none(), "still over it");
+-        let left = decor.hover(&c.text, Some((1.0, on.1))).expect("it left it");
+-        assert!(left.is_none());
++        c.decorate(&list);
++        assert_eq!(keys(), [named.clone()]);
++        c.decorate(&list);
++        assert!(keys().is_empty(), "still over it");
++        assert!(decor.hover(&c.text, Some((1.0, on.1))).is_none());
++        c.decorate(&list);
++        assert_eq!(keys(), [PayloadValue::Null]);
+         assert_eq!(cursor().as_deref(), Some("text"));
+ 
+         // A chip that goes from under it is left too.
+         assert!(decor.hover(&c.text, Some(on)).is_some());
+-        decor.set(Arc::from([]));
+-        assert!(decor.left());
++        c.decorate(&list);
++        assert_eq!(keys(), [named]);
++        c.decorate(&[]);
++        assert_eq!(keys(), [PayloadValue::Null]);
++        assert_eq!(cursor().as_deref(), Some("text"));
++        c.decorate(&[]);
++        assert!(keys().is_empty(), "already left");
++        c.close();
++    });
++}
++
 +/// The X server's own pointer, through GDK and the input's controllers.
 +#[cfg(feature = "dev")]
 +#[test]
@@ -1040,11 +1108,10 @@ index df6ced6..0d916ff 100644
 +        assert_eq!(c.value(), "say ");
 +        crate::text_input::commit_composition(&c.view);
 +        assert!(wait_until(|| c.value() == "say ni hao"), "{}", c.value());
-+        c.close();
-+    });
-+}
-+
- #[test]
+         c.close();
+     });
+ }
+@@ -629,7 +750,7 @@ fn the_mouse_over_a_chip_is_told_once() {
  fn a_list_that_comes_while_composing_waits_for_the_commit() {
      run(|| {
          let c = Composer::new("see you ", &[]);
@@ -1053,7 +1120,7 @@ index df6ced6..0d916ff 100644
          c.place(8);
          // Pinyin.
          for text in ["n", "ni", "ni h", "ni hao"] {
-@@ -650,7 +743,7 @@ fn a_list_that_comes_while_composing_waits_for_the_commit() {
+@@ -650,7 +771,7 @@ fn a_list_that_comes_while_composing_waits_for_the_commit() {
  fn a_list_that_comes_while_composing_waits_for_the_cancel() {
      run(|| {
          let c = Composer::new("see you ", &[]);
@@ -1062,7 +1129,7 @@ index df6ced6..0d916ff 100644
          c.place(8);
          im.compose("ni");
          c.decorate(&[bold(0, 3)]);
-@@ -669,7 +762,7 @@ fn what_is_composed_beside_a_chip_shows() {
+@@ -669,7 +790,7 @@ fn what_is_composed_beside_a_chip_shows() {
      run(|| {
          for caret in [0, FILE_LEN as i32] {
              let c = Composer::new(FILE, &[chip(0, FILE_LEN, "retry.ts")]);
@@ -1071,7 +1138,7 @@ index df6ced6..0d916ff 100644
              c.place(caret);
              assert_eq!(c.fills().len(), 1);
              im.compose("にほんご");
-@@ -706,7 +799,7 @@ fn what_is_composed_beside_a_chip_shows() {
+@@ -706,7 +827,7 @@ fn what_is_composed_beside_a_chip_shows() {
  fn kana_commits_beside_a_chip() {
      run(|| {
          let c = Composer::new(FILE, &[chip(0, FILE_LEN, "retry.ts")]);
@@ -1080,7 +1147,7 @@ index df6ced6..0d916ff 100644
          let range = || {
              let list = c.decor().list();
              (list[0].start, list[0].end)
-@@ -740,7 +833,7 @@ fn kana_commits_beside_a_chip() {
+@@ -740,7 +861,7 @@ fn kana_commits_beside_a_chip() {
  fn deleting_what_is_composed_leaves_the_chip() {
      run(|| {
          let c = Composer::new(FILE, &[chip(0, FILE_LEN, "retry.ts")]);

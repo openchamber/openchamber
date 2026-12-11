@@ -479,10 +479,10 @@ index d0da5e7..1ecea8f 100644
  pub(crate) fn update_blink() {
 diff --git a/crates/nsh-platform-windows/src/text_input/decorations.rs b/crates/nsh-platform-windows/src/text_input/decorations.rs
 new file mode 100644
-index 0000000..7dab4d7
+index 0000000..0d95301
 --- /dev/null
 +++ b/crates/nsh-platform-windows/src/text_input/decorations.rs
-@@ -0,0 +1,941 @@
+@@ -0,0 +1,945 @@
 +//! The decorations of an input's text ([`nsh_core::InputDecoration`])
 +//! around RichEdit, which keeps the text, its undo and its input methods.
 +//!
@@ -1317,6 +1317,10 @@ index 0000000..7dab4d7
 +    input.decor.set(list, input.units());
 +    input.decorate();
 +    input.plain_caret();
++    // Pieces index the list, so hit-test the new geometry before emitting hover.
++    if input.decor.mouse.get().is_some() {
++        input.place_decorations();
++    }
 +    view.changed();
 +}
 +
@@ -1426,10 +1430,10 @@ index 0000000..7dab4d7
 +}
 diff --git a/crates/nsh-platform-windows/src/text_input/decorations/tests.rs b/crates/nsh-platform-windows/src/text_input/decorations/tests.rs
 new file mode 100644
-index 0000000..df529c0
+index 0000000..83bb0ce
 --- /dev/null
 +++ b/crates/nsh-platform-windows/src/text_input/decorations/tests.rs
-@@ -0,0 +1,417 @@
+@@ -0,0 +1,422 @@
 +use nsh_core::{EventPayload, ROOT_ID, ViewKind};
 +
 +use super::*;
@@ -1841,9 +1845,14 @@ index 0000000..df529c0
 +    assert!(pointing(&f.view, x, y));
 +    assert!(!pointing(&f.view, 2.0, y));
 +    assert_eq!(over(2.0), [(None, None)]);
-+    // A chip that goes from under it is left too.
-+    over(x);
++    assert_eq!(over(x), [(Some("chip:4".to_owned()), None)]);
++    let mut moved = chip(4, 4 + FILE_LEN, "retry.ts");
++    moved.margin += 2.0;
++    decorations(&f.view, [moved].into());
++    assert_eq!(f.keys(EventKind::DecorationHover), [(Some("chip:4".to_owned()), None)]);
++    assert!(over(x).is_empty(), "the new bounds were already reported");
 +    decorations(&f.view, [].into());
 +    assert_eq!(f.keys(EventKind::DecorationHover), [(None, None)]);
++    assert!(!pointing(&f.view, x, y));
 +    hovered(&f.surface, None);
 +}
