@@ -120,11 +120,15 @@ The native module registers the factory once. Ghostty owns screen and scrollback
 cells, parser state, and selection. NSH owns rendering, input routing, and
 sized history replay. Live writes and resizes deliver queued effects; replay
 keeps only the last title and drains old replies and bells before going live.
+Cell pixel geometry is applied even if the grid size stays the same.
 Scrollback has both line and byte limits. Ghostty trims whole pages, so the
-line limit is approximate. The dropped-row count follows the most recent
-history row across each write chunk; if it disappears, the count includes
-all history present at the start of that chunk. Rust checks C buffer lengths
-before reading them, and frees the terminal before its callback state.
+retained line limit is approximate. The adapter defers trimming during
+bounded writes and counts the rows removed when it restores the limits.
+It separates text from control sequences so a history erase does not hide
+row growth in the same write. With zero scrollback it counts the rows
+leaving the screen and discards all history before returning. Rust checks C
+buffer lengths before reading them, and frees the terminal before its
+callback state.
 
 ### Building and installing the archives
 
@@ -145,18 +149,23 @@ program-supplied glyphs are disabled. SIMD is enabled on Apple and Linux GNU
 targets. The output has one manifest and archive per target, a status file,
 build logs, a `SHA256SUMS` file and the rows for `archives.lock`.
 
-The locked binary set comes from archive build 4. Keep that run's sealed
-recipe and output, including its target manifests and `objects.json`, for an
-exact rebuild. The sealed recipe records the SDK minima and the static patch
-hash; the repo scripts are the local recipe for producing candidate archives.
-The output `SHA256SUMS` hashes to
+Ten locked archives come from archive build 4 on an arm64 Mac. Keep the
+sealed recipe, target manifests and `objects.json` for an exact rebuild.
+That recipe records the SDK minima and static patch hash. Its output
+`SHA256SUMS` hashes to
 `f1b99acb3d6d74a93abf6fab7d1c79b203403f41617da4092306000ac37562fb`.
+
+The two Windows archives come from the separate `ghostty-archives-win`
+packet. Its `Build.ps1` runs Zig 0.17.0 on a Windows machine with native
+MSVC **14.44.35207** and Windows SDK **10.0.26100.0**. It passes the installed
+target-specific MSVC and UCRT paths to Zig and builds without SIMD. Both COFF
+archives passed an MSVC `/WHOLEARCHIVE` link check. Keep this packet and its
+output too; its `SHA256SUMS` hashes to
+`09edbae420b8b5ae7e81b719a671836eb389c7b4d335b1575526f89bab6b3086`.
 
 Keep the source inputs and verified output together outside the repository.
 Copy the tested target's SHA-256 and byte count from the build output into
-`ext/ghostty-term/archives.lock`. Ten targets have locked archives. Both Windows entries are placeholders;
-any supplied Windows archive fails verification until its real hash and size
-are known. Store `<target>/libghostty-vt.a`, or
+`ext/ghostty-term/archives.lock`. Store `<target>/libghostty-vt.a`, or
 `<target>/ghostty-vt-static.lib` for Windows, under
 `$OPENCHAMBER_NSH_HOME/ghostty/83fb95624b04/`. The default home is
 `~/.openchamber-nsh`. `OPENCHAMBER_GHOSTTY_DIR` points directly at an

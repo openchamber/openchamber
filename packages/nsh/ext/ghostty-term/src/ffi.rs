@@ -9,6 +9,8 @@ pub const GHOSTTY_SUCCESS: GhosttyResult = 0;
 
 pub const GHOSTTY_OUT_OF_SPACE: GhosttyResult = -3;
 
+pub const GHOSTTY_NO_VALUE: GhosttyResult = -4;
+
 pub type GhosttyTerminal = *mut c_void;
 
 pub type GhosttyRenderState = *mut c_void;
@@ -439,7 +441,33 @@ pub struct GhosttyDeviceAttributesSecondary {
     pub rom_cartridge: u16,
 }
 
-pub type GhosttyTrackedGridRef = *mut c_void;
+pub const GHOSTTY_TERMINAL_DATA_VT_GROUND: c_int = 38;
+pub const GHOSTTY_TERMINAL_BOUNDARY_GROUND: u32 = 1;
+
+#[repr(C)]
+pub struct GhosttyTerminalWriteStop {
+    pub size: usize,
+    pub consumed: usize,
+    reached: u32,
+    kind: c_int,
+    introducer: c_int,
+    end: c_int,
+    byte: u8,
+}
+
+impl Default for GhosttyTerminalWriteStop {
+    fn default() -> Self {
+        Self {
+            size: std::mem::size_of::<Self>(),
+            consumed: 0,
+            reached: 0,
+            kind: 0,
+            introducer: 0,
+            end: 0,
+            byte: 0,
+        }
+    }
+}
 
 unsafe extern "C" {
     pub fn ghostty_terminal_point_from_grid_ref(
@@ -475,6 +503,13 @@ unsafe extern "C" {
         out: *mut c_void,
     ) -> GhosttyResult;
     pub fn ghostty_terminal_vt_write(terminal: GhosttyTerminal, data: *const u8, len: usize);
+    pub fn ghostty_terminal_vt_write_until(
+        terminal: GhosttyTerminal,
+        data: *const u8,
+        len: usize,
+        boundaries: u32,
+        out: *mut GhosttyTerminalWriteStop,
+    ) -> GhosttyResult;
     pub fn ghostty_terminal_grid_ref(
         terminal: GhosttyTerminal,
         point: GhosttyPoint,
@@ -560,17 +595,6 @@ unsafe extern "C" {
         buf: *mut c_char,
         buf_len: usize,
         out_written: *mut usize,
-    ) -> GhosttyResult;
-    pub fn ghostty_terminal_grid_ref_track(
-        terminal: GhosttyTerminal,
-        point: GhosttyPoint,
-        out: *mut GhosttyTrackedGridRef,
-    ) -> GhosttyResult;
-    pub fn ghostty_tracked_grid_ref_free(grid_ref: GhosttyTrackedGridRef);
-    pub fn ghostty_tracked_grid_ref_point(
-        grid_ref: GhosttyTrackedGridRef,
-        tag: c_int,
-        out: *mut GhosttyPointCoordinate,
     ) -> GhosttyResult;
     pub fn ghostty_grid_ref_cell(
         grid_ref: *const GhosttyGridRef,

@@ -1,4 +1,4 @@
-use nsh_base::{TerminalPoint, replay_terminal_output};
+use nsh_base::{TerminalPoint, VtEmulator, replay_terminal_output};
 
 use super::*;
 
@@ -184,6 +184,46 @@ fn replay_leaks_no_device_replies_bells_or_resize_reports() {
             b"\x1b[48;5;20;80;160t".to_vec()
         ),]
     );
+    emu.set_cell_size(9.0, 17.0);
+    assert_eq!(emu.screen_size(), TerminalSize::new(20, 5));
+    assert_eq!(
+        emu.take_events(),
+        [TerminalEmulatorEvent::Reply(
+            b"\x1b[48;5;20;85;180t".to_vec()
+        )]
+    );
+}
+
+#[test]
+fn dropped_lines_counts_an_entire_burst_beyond_scrollback() {
+    let size = TerminalSize::new(80, 24);
+    let mut ghostty = terminal(size.cols, size.rows, 1000);
+    let mut vt = VtEmulator::new(size, 1000);
+    let burst: String = (0..20_000).map(|line| format!("{line}\r\n")).collect();
+    ghostty.feed(burst.as_bytes());
+    vt.feed(burst.as_bytes());
+    assert!(vt.dropped_lines() > 0);
+    // Ghostty retains complete pages; VtEmulator retains exactly 1000 lines.
+    // Their lost plus retained rows must still account for the same stream.
+    assert_eq!(
+        ghostty.dropped_lines() + ghostty.line_count() as u64,
+        vt.dropped_lines() + vt.line_count() as u64,
+    );
+    assert_eq!(ghostty.line(0).text(), ghostty.dropped_lines().to_string());
+}
+
+#[test]
+fn dropped_lines_counts_every_scroll_with_zero_scrollback() {
+    let size = TerminalSize::new(80, 24);
+    let mut ghostty = terminal(size.cols, size.rows, 0);
+    let mut vt = VtEmulator::new(size, 0);
+    let burst: String = (0..2_000).map(|line| format!("{line}\r\n")).collect();
+    ghostty.feed(burst.as_bytes());
+    vt.feed(burst.as_bytes());
+    assert!(vt.dropped_lines() > 0);
+    assert_eq!(ghostty.line_count(), vt.line_count());
+    assert_eq!(ghostty.dropped_lines(), vt.dropped_lines());
+    assert_eq!(ghostty.line(0).text(), vt.line(0).text());
 }
 
 #[test]

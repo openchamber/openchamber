@@ -1,5 +1,5 @@
 # target sha256 bytes
-# Verified archive build 4; Windows placeholders reject any supplied archive.
+# Verified archives from the Mac cross-build and native MSVC build.
 aarch64-apple-darwin c5e2ab56cb2a827501232091d35cefa414674984a39a977c8988c26bfcc885a9 9641096
 x86_64-apple-darwin 8891574ed8e7e85d6ce2f4ab99e68ed5516bcd9618fbaf72213e488a5b3f6533 10744760
 aarch64-apple-ios 9058870ced373bfc5a13db1ba0893c9265e6afda0d1a7efe1eb514729a1c4b79 9555432
@@ -7,8 +7,8 @@ aarch64-apple-ios-sim 6ec89e6381638c4481f6b2f73b93e89112a837270e3cc71605e1b23b44
 x86_64-unknown-linux-gnu 5bfe6426bf036646396a8fed8b1816aebbeabdc8414101192d8bdc1817d5cf29 17103232
 aarch64-unknown-linux-gnu 14000b4c685389623029d9c4453c916f3a2f782b7d00062efc20b6bf02a03ba6 17624220
 wasm32-unknown-unknown d3d3539cf598df7e7943cb5362b5d3388a3df75e139c5ba909936266f5682073 6959724
-x86_64-pc-windows-msvc - 0
-aarch64-pc-windows-msvc - 0
+x86_64-pc-windows-msvc f6d99d4fa871c2749755ff203971d88a045eacc8024bce5376c92614dd3f0fee 8415522
+aarch64-pc-windows-msvc 0ea3cc5d21a7968984665e127558f927ffcbd931c5e720fbacf7d672f522e9ae 7800606
 aarch64-linux-android 7e8acdf16eb7cd1e93a3174344e29c3237f34f0e2257dd29d4fa269169c41069 15337160
 armv7-linux-androideabi 6d673c44e1c4c4774ebd4b84773e8b0f0429e06e16230512ee2f4b8b4783d3dd 10409934
 x86_64-linux-android 78f2d2f44a831b927e1b5d9a924f264b7dc21c38adf1bcfddcab43a71632adba 14213888

@@ -53,7 +53,24 @@ diff --git a/crates/nsh-base/src/term/mod.rs b/crates/nsh-base/src/term/mod.rs
      emu: &mut dyn TerminalEmulator,
      bytes: &[u8],
      drawn: Option<TerminalSize>,
-@@ -1843,7 +1852,7 @@
+@@ -932,10 +941,13 @@
+         effect(move || {
+             let (cw, lh) = (cell_width.get(), lh.get());
+             term.cell.set((cw.0, lh.0));
+             let ratio = nsh_core::element::pixel_ratio();
+-            term.emu
+-                .borrow_mut()
+-                .set_cell_size(cw.0 * ratio, lh.0 * ratio);
++            let events = {
++                let mut emu = term.emu.borrow_mut();
++                emu.set_cell_size(cw.0 * ratio, lh.0 * ratio);
++                emu.take_events()
++            };
++            term.emit_emulator_events(events);
+             fit_cells(&term, term.rows_frame.get_untracked(), cw, lh);
+         });
+     }
+@@ -1843,7 +1855,7 @@
          let shown = TerminalSize::new(80, 24);
          let asked = |drawn: Option<TerminalSize>| {
              let mut emu = Logged::default();
@@ -62,7 +79,7 @@ diff --git a/crates/nsh-base/src/term/mod.rs b/crates/nsh-base/src/term/mod.rs
              emu.0
          };
          let drawn = Some(TerminalSize::new(120, 30));
-@@ -1858,7 +1867,7 @@
+@@ -1858,7 +1870,7 @@
          let size = TerminalSize::new(10, 2);
          let mut emu = VtEmulator::new(size, 10);
          emu.feed(b"before");

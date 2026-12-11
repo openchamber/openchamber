@@ -19,7 +19,7 @@ mod input;
 #[cfg(test)]
 mod tests;
 
-const WRITE_CHUNK: usize = 16 * 1024;
+const WRITE_CHUNK: usize = 512;
 const MAX_SCROLLBACK_BYTES: usize = 64 * 1024 * 1024;
 
 /// The matching C destructor accompanies each successful allocation.
@@ -70,6 +70,7 @@ pub(super) struct Ghostty {
     callbacks: callbacks::Callbacks,
     cursor: Cell<Option<Cursor>>,
     cell_size: (u32, u32),
+    scrollback: usize,
     dropped: u64,
 }
 
@@ -94,12 +95,8 @@ impl Ghostty {
             callbacks: callbacks::Callbacks::new(size),
             cursor: Cell::new(None),
             cell_size: (1, 1),
+            scrollback,
             dropped: 0,
-        };
-        let max_bytes = if scrollback == 0 {
-            0
-        } else {
-            MAX_SCROLLBACK_BYTES
         };
         let blink = GhosttyTerminalModeQuery {
             mode: 12,
@@ -127,13 +124,11 @@ impl Ghostty {
                     GHOSTTY_TERMINAL_OPT_DEVICE_ATTRIBUTES,
                     callbacks::device_attributes as *const c_void,
                 )
-                && emu.set(GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, &scrollback)
-                && emu.set(GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &max_bytes)
                 && emu.set(GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_BLINK, &true)
                 && emu.set(GHOSTTY_TERMINAL_OPT_MODE, &blink)
                 && emu.set(GHOSTTY_TERMINAL_OPT_MODE_DEFAULT, &clusters)
         };
-        if !configured || !emu.resize_to(size) {
+        if !configured || !emu.set_scrollback_limits(Some(scrollback)) || !emu.resize_to(size) {
             return None;
         }
         Some(emu)
@@ -249,57 +244,97 @@ impl Ghostty {
         cursor
     }
 
-    fn feed_chunk(&mut self, bytes: &[u8]) {
-        let alternate = self.alternate();
-        let history = self
-            .line_count()
-            .saturating_sub(usize::from(self.screen_size().rows));
-        // Scrolling a region can move or overwrite active rows without
-        // dropping any history. Only track a row that is already in history.
-        let tracked = history.checked_sub(1).and_then(|index| {
-            let row = u32::try_from(index).ok()?;
-            let mut raw = ptr::null_mut();
-            // SAFETY: point uses the active screen's history, and the output
-            // slot is valid. The guard drops before its terminal can.
-            unsafe {
-                let status = ghostty_terminal_grid_ref_track(
-                    self.terminal(),
-                    GhosttyPoint::new(GHOSTTY_POINT_TAG_SCREEN, 0, row),
-                    &mut raw,
-                );
-                Handle::from_result(status, raw, ghostty_tracked_grid_ref_free)
-                    .map(|handle| (row, handle))
-            }
-        });
-        // SAFETY: Ghostty reads only this live slice and invokes synchronous
-        // callbacks using the registered userdata.
-        unsafe { ghostty_terminal_vt_write(self.terminal(), bytes.as_ptr(), bytes.len()) };
-        if let Some((before, tracked)) = tracked
-            && alternate == self.alternate()
-        {
-            let mut after = GhosttyPointCoordinate::default();
-            // SAFETY: the tracked handle is live and point writes a coordinate.
+    fn set_scrollback_limits(&self, lines: Option<usize>) -> bool {
+        let bytes = lines.map(|limit| if limit == 0 { 0 } else { MAX_SCROLLBACK_BYTES });
+        let value = |limit: &Option<usize>| -> *const c_void {
+            limit
+                .as_ref()
+                .map_or(ptr::null(), |n| ptr::from_ref(n).cast())
+        };
+        // SAFETY: both options copy size_t or accept null for unlimited.
+        unsafe {
+            let lines_set = self.set_raw(GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, value(&lines));
+            let bytes_set = self.set_raw(GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, value(&bytes));
+            lines_set && bytes_set
+        }
+    }
+
+    fn write_piece(&self, bytes: &[u8]) -> usize {
+        let mut ground = false;
+        // SAFETY: VT_GROUND writes bool.
+        unsafe { self.get(GHOSTTY_TERMINAL_DATA_VT_GROUND, &mut ground) };
+        let end = bytes
+            .iter()
+            .position(|&byte| {
+                byte == 0x1b || (!ground && matches!(byte, 0x0a..=0x0c | 0x84 | 0x85))
+            })
+            .unwrap_or(bytes.len())
+            .max(1);
+        let piece = &bytes[..end];
+        // Keep ground text separate from escape sequences that can clear
+        // history or switch screens. While parsing a sequence, keep index
+        // and line-feed controls separate as they may scroll before it ends.
+        if !ground {
+            let mut stop = GhosttyTerminalWriteStop::default();
+            // SAFETY: the input slice and initialized sized output are live
+            // and the boundary is defined by the pinned C ABI.
             let status = unsafe {
-                ghostty_tracked_grid_ref_point(
-                    tracked.as_ptr(),
-                    GHOSTTY_POINT_TAG_SCREEN,
-                    &mut after,
+                ghostty_terminal_vt_write_until(
+                    self.terminal(),
+                    piece.as_ptr(),
+                    piece.len(),
+                    GHOSTTY_TERMINAL_BOUNDARY_GROUND,
+                    &mut stop,
                 )
             };
-            let lost = if status == GHOSTTY_SUCCESS {
-                before.saturating_sub(after.y)
-            } else {
-                before + 1
-            };
-            self.dropped = self.dropped.saturating_add(u64::from(lost));
+            if matches!(status, GHOSTTY_SUCCESS | GHOSTTY_NO_VALUE)
+                && (1..=piece.len()).contains(&stop.consumed)
+            {
+                return stop.consumed;
+            }
+            if stop.consumed != 0 {
+                return stop.consumed.min(piece.len());
+            }
         }
+        let len = if ground { piece.len() } else { 1 };
+        // SAFETY: Ghostty reads only these bytes in the live input slice.
+        unsafe { ghostty_terminal_vt_write(self.terminal(), piece.as_ptr(), len) };
+        len
+    }
+
+    fn feed_piece(&mut self, bytes: &[u8]) -> usize {
+        if self.alternate() {
+            return self.write_piece(bytes);
+        }
+        let size = self.screen_size();
+        let before = self.line_count();
+        // Defer pruning until this piece finishes. Comparing the row counts
+        // around enforcement then counts whole pages exactly, even if none
+        // of the previous rows survive. Zero scrollback uses the same count
+        // and erases all history at the end of each piece.
+        self.set_scrollback_limits(None);
+        let consumed = self.write_piece(bytes);
+        let primary = !self.alternate();
+        let unpruned = if primary { self.line_count() } else { 0 };
+        self.set_scrollback_limits(Some(self.scrollback));
+        if primary {
+            let erased = if self.screen_size() == size {
+                before.saturating_sub(unpruned)
+            } else {
+                0 // Reflow itself moves rows and invalidates line indices.
+            };
+            let pruned = unpruned.saturating_sub(self.line_count());
+            self.dropped = self.dropped.saturating_add((erased + pruned) as u64);
+        }
+        consumed
     }
 }
 
 impl TerminalEmulator for Ghostty {
-    fn feed(&mut self, bytes: &[u8]) {
-        for chunk in bytes.chunks(WRITE_CHUNK) {
-            self.feed_chunk(chunk);
+    fn feed(&mut self, mut bytes: &[u8]) {
+        while !bytes.is_empty() {
+            let consumed = self.feed_piece(&bytes[..bytes.len().min(WRITE_CHUNK)]);
+            bytes = &bytes[consumed..];
         }
         self.cursor.set(None);
     }
@@ -310,7 +345,11 @@ impl TerminalEmulator for Ghostty {
 
     fn set_cell_size(&mut self, width: f32, height: f32) {
         let pixels = |points: f32| (points.round() as u32).clamp(1, 4096);
-        self.cell_size = (pixels(width), pixels(height));
+        let cell_size = (pixels(width), pixels(height));
+        if self.cell_size != cell_size {
+            self.cell_size = cell_size;
+            self.resize_to(self.screen_size());
+        }
     }
 
     fn line_count(&self) -> usize {
