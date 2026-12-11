@@ -35,7 +35,9 @@ class StreamParser {
   #eventType = "";
   #lastEventId = "";
 
-  constructor(private readonly sink: ParsedStreamSink) {}
+  constructor(private readonly sink: ParsedStreamSink, lastEventId: string) {
+    this.#lastEventId = lastEventId;
+  }
 
   feed(text: string): void {
     let chunk = text;
@@ -185,7 +187,7 @@ class HostEventSource extends EventTarget {
       lastEventId: (id) => {
         this.#lastEventId = id;
       },
-    });
+    }, this.#lastEventId);
     const decoder = new TextDecoder();
     const reader = response.body.getReader();
     try {

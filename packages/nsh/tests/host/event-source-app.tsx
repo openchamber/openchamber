@@ -2,10 +2,13 @@ import { Storage, Text, View, mount } from "nsh";
 
 import "../../src/host/install";
 
-function untilError(source: EventSource, seen: string[]): Promise<void> {
+function untilErrors(source: EventSource, seen: string[], count: number): Promise<void> {
+  let errors = 0;
   return new Promise((resolve) => {
     source.onerror = () => {
       seen.push(`error ${source.readyState}`);
+      errors += 1;
+      if (errors < count) return;
       source.close();
       resolve();
     };
@@ -34,7 +37,7 @@ async function exercise() {
   source.addEventListener("ping", (event) => {
     if (event instanceof MessageEvent) seen.push(`ping ${JSON.stringify(event.data)} ${event.lastEventId}`);
   });
-  await untilError(source, seen);
+  await untilErrors(source, seen, 2);
   await Storage.setItem("events", JSON.stringify(seen));
 
   const streamed = await fetch("/api/openchamber/events", { headers: { accept: "text/event-stream", "x-opencode-directory": "/repo" } });
@@ -45,7 +48,7 @@ async function exercise() {
 
   const failed: string[] = [];
   const failing = new EventSource("/api/openchamber/events");
-  await untilError(failing, failed);
+  await untilErrors(failing, failed, 1);
   await Storage.setItem("failed", JSON.stringify(failed));
 
   await Storage.setItem("constants", `${EventSource.CONNECTING} ${EventSource.OPEN} ${EventSource.CLOSED} ${source.readyState}`);
