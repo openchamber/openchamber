@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 
-import { clampImageScale, fitImageScale, stepImageScale, wheelZoomFactor } from './imageZoom';
+import { clampImageScale, doubleTapZoomScale, fitImageScale, isDoubleTap, stepImageScale, wheelZoomFactor } from './imageZoom';
 
 describe('fitImageScale', () => {
   test('shrinks a wide image to the viewer width minus padding', () => {
     expect(fitImageScale({ width: 1990, height: 874 }, { width: 1024, height: 900 })).toBe(1000 / 1990);
+    expect(fitImageScale({ width: 2400, height: 1200 }, { width: 390, height: 788 }, 0)).toBe(390 / 2400);
   });
 
   test('never upscales an image smaller than the viewer', () => {
@@ -24,6 +25,28 @@ describe('clampImageScale', () => {
 
   test('lets a huge image zoom out as far as its fit', () => {
     expect(clampImageScale(0.01, 0.04)).toBe(0.04);
+  });
+
+  test('stops at fit when minScaleMode is fit', () => {
+    expect(clampImageScale(0.2, 0.45, 'fit')).toBe(0.45);
+    expect(clampImageScale(2, 0.45, 'fit')).toBe(2);
+  });
+});
+
+describe('doubleTapZoomScale', () => {
+  test('toggles a shrunk image to actual size and an already fitted image to 2x', () => {
+    expect(doubleTapZoomScale(0.25)).toBe(1);
+    expect(doubleTapZoomScale(0.95)).toBe(2);
+    expect(doubleTapZoomScale(1)).toBe(2);
+  });
+});
+
+describe('isDoubleTap', () => {
+  test('matches two close taps within the window and rejects slow or distant taps', () => {
+    expect(isDoubleTap({ x: 100, y: 200, time: 1000 }, { x: 112, y: 210, time: 1250 })).toBe(true);
+    expect(isDoubleTap({ x: 100, y: 200, time: 1000 }, { x: 100, y: 200, time: 1350 })).toBe(false);
+    expect(isDoubleTap({ x: 100, y: 200, time: 1000 }, { x: 140, y: 200, time: 1100 })).toBe(false);
+    expect(isDoubleTap(null, { x: 100, y: 200, time: 1000 })).toBe(false);
   });
 });
 

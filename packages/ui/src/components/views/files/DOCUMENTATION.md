@@ -300,11 +300,13 @@ of a parent that just opened appears at once instead of on the next poll.
 `previews/` holds what the viewer shows instead of text: `ImageArtifact`
 (natural dimensions; fit, which never upscales, or a zoom from 10% to 1600%
 through −/+ steps, Ctrl/⌘ + wheel or trackpad pinch, Safari gesture events,
-a two-finger touch pinch, and double-click between fit and 1:1, anchored at
-the pointer; a zoomed image larger than the viewer pans by mouse drag;
-`imageZoom.ts` holds the scale math; round arrows fixed to the viewer's
-edges, and the arrow keys while the image is at fit, show the previous and
-next image of the same folder, see below),
+a two-finger touch pinch, and double-click or touch double-tap between fit and
+1:1 or 2× when already near actual size, anchored at the pointer; a zoomed
+image larger than the viewer pans by mouse drag or touch scroll;
+`imageZoom.ts` holds the scale math and `hooks/useImageZoom.ts` owns the
+shared gesture hook reused by the chat image viewer; round arrows fixed to the
+viewer's edges, and the arrow keys while the image is at fit, show the previous
+and next image of the same folder, see below),
 `PdfArtifact` (a frame where the runtime has a PDF viewer; elsewhere pages
 drawn by pdf.js at fit width, zoomed by −, percentage, + and Fit controls,
 Ctrl/⌘ + wheel or a two-finger pinch, see below), `MediaArtifact` (native audio/video

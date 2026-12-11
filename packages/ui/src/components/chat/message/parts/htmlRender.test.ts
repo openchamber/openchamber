@@ -310,3 +310,50 @@ describe('withPageNote', () => {
         expect(withPageNote(submission, '   ', 'Note')).toBe(submission);
     });
 });
+
+describe('readHtmlRenderFrameMessage open-image', () => {
+    test('accepts base64 raster data:image galleries within bounds', () => {
+        const message = readHtmlRenderFrameMessage({
+            data: {
+                type: 'openchamber:html-render:open-image',
+                images: [
+                    { src: 'data:image/jpeg;base64,/9j/AA==', title: 'One' },
+                    { src: 'data:image/png;base64,AA==', title: 'Two' },
+                    { src: 'data:image/webp;base64,UklGRg==', title: 'Three' },
+                ],
+                index: 1,
+            },
+        });
+        expect(message).toEqual({
+            kind: 'open-image',
+            images: [
+                { src: 'data:image/jpeg;base64,/9j/AA==', title: 'One' },
+                { src: 'data:image/png;base64,AA==', title: 'Two' },
+                { src: 'data:image/webp;base64,UklGRg==', title: 'Three' },
+            ],
+            index: 1,
+        });
+    });
+
+    test('rejects http(s), unsafe schemes, svg/non-base64 data urls, empty galleries, and out-of-range indices', () => {
+        for (const src of [
+            'https://example.test/one.png',
+            'http://localhost:3902/api/fs/raw?path=/etc/passwd',
+            'javascript:alert(1)',
+            'data:text/html,<script>1</script>',
+            'data:image/svg+xml;base64,PHN2Zy8+',
+            'data:image/png,<html><script>alert(1)</script>',
+            'file:///etc/passwd',
+        ]) {
+            expect(readHtmlRenderFrameMessage({
+                data: { type: 'openchamber:html-render:open-image', images: [{ src }], index: 0 },
+            })).toBeNull();
+        }
+        expect(readHtmlRenderFrameMessage({
+            data: { type: 'openchamber:html-render:open-image', images: [], index: 0 },
+        })).toBeNull();
+        expect(readHtmlRenderFrameMessage({
+            data: { type: 'openchamber:html-render:open-image', images: [{ src: 'data:image/png;base64,AA==' }], index: 2 },
+        })).toBeNull();
+    });
+});

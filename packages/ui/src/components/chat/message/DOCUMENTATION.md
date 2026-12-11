@@ -111,12 +111,36 @@ turn projection and scroll-follow policy.
   bubble however long the inbox holds it: `pending` alone never changes it.
 - Image preview measurements belong to their URL. An effect-based reset can
   race the load event of a cached image and leave the viewer incorrectly sized.
-- The image viewer never upscales a picture past its natural size. The column
-  keeps a minimum width so the title, download and close controls stay usable
-  beside a small picture, while the picture itself keeps its natural size. A
-  click beside a small picture dismisses the viewer; a click in the gap
-  between the header and the picture does not, because that gap is the
-  header's padding.
+- The image viewer never upscales a picture past its natural size at fit. On
+  desktop it opens in a centered lightbox whose column keeps a 240 px minimum
+  width so the title, download and close controls stay usable beside a small
+  picture, and a click beside a small picture dismisses it while a click in the
+  header's bottom padding does not. Double-clicking, Ctrl/⌘ + wheel, a trackpad
+  pinch, or a two-finger touch pinch anywhere over the overlay enlarges the
+  picture into a full-window pannable canvas with zoom controls, and returning
+  to fit restores the lightbox without remounting the image. On phones the
+  viewer opens full screen with the shared mobile header bar, full-width fit
+  for wide pictures, two-finger pinch anchored under both fingers, double-tap
+  between fit and actual size (or 2× when already near actual size), and direct
+  one-finger touch panning while zoomed; the canvas uses `touch-action: none`
+  with non-passive `touchstart` so mobile browsers (including Firefox Android
+  APZ) do not claim a staggered first finger for native scroll and cancel the
+  pinch. Gallery arrows hide while zoomed, zoom resets when stepping between
+  pictures, and closing keeps the active item and zoom state through the exit
+  fade. The desktop backdrop stays mounted (hidden via opacity and
+  `pointer-events-none`) while zoomed so a two-finger pinch starting in the side
+  margins never loses its touch target mid-gesture. While open, the viewer sets
+  the shared `oc-dialog-open` class (`useDialogOpenClass`) and
+  `app-region-no-drag` so Electron's titlebar drag strip cannot intercept clicks
+  on the zoomed top bar. `usePreviewDismissLayer` handles capture-phase Escape
+  and the Android back button, and `useOverlayAutoFocus` pulls focus out of
+  sandboxed rendered-page iframes and traps Tab inside the viewer while
+  capture-phase arrow keys step the gallery. Both desktop and phone share
+  `hooks/useImageZoom.ts` and `views/files/previews/imageZoom.ts` with the Files
+  image viewer, with `dir="ltr"` on the scrollable image canvas so pan/zoom
+  geometry stays physical in RTL locales while chrome mirrors normally.
+  Downloaded filenames only keep an extension matching the blob's image MIME
+  type (`imagePreviewSource.ts`).
 - A quote popover's shadow belongs to the outer box that hugs its card. Keeping
   it off the backdrop-filter element preserves the card's matching radius.
 - Image downloads read an owner-supplied loader or an inline data/object URL.
