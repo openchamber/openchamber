@@ -1,0 +1,754 @@
+diff --git a/crates/nsh-base/src/diff/controller.rs b/crates/nsh-base/src/diff/controller.rs
+index 27ee3a5..6a3f429 100644
+--- a/crates/nsh-base/src/diff/controller.rs
++++ b/crates/nsh-base/src/diff/controller.rs
+@@ -17,6 +17,7 @@ use super::{
+     files::{self, Files, Joined, Segment},
+     geometry::{self, Geometry},
+     layout::{self, Expansions, Header, Layout, Options, Row},
++    marks::{self, MarkPaint, Marks},
+     model::{self, DiffModel, InlineMode, Pair},
+ };
+ use crate::{
+@@ -32,7 +33,7 @@ use crate::{
+ };
+ 
+ /// Columns a tab takes.
+-const TAB: usize = 4;
++pub(crate) const TAB: usize = 4;
+ 
+ /// One side's text: its lines, their highlighting, and how they are
+ /// numbered.
+@@ -142,6 +143,8 @@ pub(crate) struct Span {
+     pub(crate) text: String,
+     pub(crate) token: Option<Token>,
+     pub(crate) changed: bool,
++    /// How the app's mark over it looks.
++    pub(crate) mark: Option<MarkPaint>,
+ }
+ 
+ /// The changed ranges within a paired old line and new line.
+@@ -650,6 +653,7 @@ pub(crate) fn spans(
+                 text: piece,
+                 token,
+                 changed: is_changed,
++                mark: None,
+             }),
+         }
+     }
+@@ -776,6 +780,8 @@ pub(crate) struct Dv {
+     pub(crate) hscroll_x: Rc<Cell<Points>>,
+     /// The last navigation, while the view stays where it went.
+     pub(crate) nav: Rc<Cell<Option<super::review::Nav>>>,
++    /// The app's marks (`marks`), by line.
++    pub(crate) marks: Memo<Marks>,
+     /// The rows made last.
+     rows_window: crate::window::RowWindow,
+     /// A jump the ref asked for before the first layout, made once the
+@@ -820,6 +826,7 @@ impl Dv {
+             hscroll: [element_ref(), element_ref()],
+             hscroll_x: Rc::default(),
+             nav: Rc::default(),
++            marks: computed(move || props.marks.with(|list| marks::by_line(list))),
+             rows_window: Default::default(),
+             pending_jump: Rc::default(),
+         };
+diff --git a/crates/nsh-base/src/diff/geometry.rs b/crates/nsh-base/src/diff/geometry.rs
+index 62653a7..c16c3cd 100644
+--- a/crates/nsh-base/src/diff/geometry.rs
++++ b/crates/nsh-base/src/diff/geometry.rs
+@@ -179,6 +179,7 @@ pub(crate) fn wrap_spans(spans: Vec<Span>, starts: &[usize]) -> Vec<Vec<Span>> {
+                 text: span.text[from - at..to - at].to_string(),
+                 token: span.token,
+                 changed: span.changed,
++                mark: span.mark.clone(),
+             });
+             from = to;
+         }
+@@ -343,6 +344,7 @@ mod tests {
+             text: text.into(),
+             token: None,
+             changed,
++            mark: None,
+         };
+         let spans = vec![span("ab", false), span("cd e", true), span("f", false)];
+         // "abcd ef" at 5: "abcd ", "ef".
+diff --git a/crates/nsh-base/src/diff/marks.rs b/crates/nsh-base/src/diff/marks.rs
+new file mode 100644
+index 0000000..108de48
+--- /dev/null
++++ b/crates/nsh-base/src/diff/marks.rs
+@@ -0,0 +1,430 @@
++//! The app's marks (`marks`, [`DiffMark`]): ranges of characters within
++//! lines drawn over a background of their own, as the matches of a find.
++//! They cut a line's spans when its row is drawn and are no part of its
++//! cell, so other marks diff and highlight nothing again: each row in view
++//! keeps the runs of its own line, and draws again when they change.
++
++use std::{
++    collections::{BTreeSet, HashMap},
++    iter::repeat_n,
++    ops::Range,
++};
++
++use nsh_core::prelude::*;
++
++use super::{
++    DiffMark, DiffSide,
++    controller::{Dv, Span, TAB, char_columns, line_at},
++    layout::Row,
++};
++
++/// The marks of each line, in the app's order.
++pub(crate) type Marks = HashMap<(DiffSide, u32), Vec<DiffMark>>;
++
++/// How a mark looks.
++#[derive(Debug, Clone, PartialEq)]
++pub(crate) struct MarkPaint {
++    pub(crate) class: Option<SharedString>,
++    pub(crate) color: Option<Hsla>,
++}
++
++/// A run of a line's characters one mark shows over.
++#[derive(Debug, Clone, PartialEq)]
++pub(crate) struct MarkRun {
++    /// Bytes of the line's text with its tabs expanded, as its spans show
++    /// it.
++    range: Range<usize>,
++    paint: MarkPaint,
++}
++
++/// `list` by line.
++pub(crate) fn by_line(list: &[DiffMark]) -> Marks {
++    let mut marks = Marks::new();
++    for mark in list {
++        marks
++            .entry((mark.side, mark.line))
++            .or_default()
++            .push(mark.clone());
++    }
++    marks
++}
++
++/// The bytes each UTF-16 unit of `line` takes with the line's tabs
++/// expanded: those of the character the unit is in (both units of a
++/// surrogate pair give the pair's, a tab's gives its spaces).
++fn units(line: &str) -> Vec<Range<usize>> {
++    let mut out = Vec::with_capacity(line.len());
++    let (mut at, mut column) = (0, 0);
++    for c in line.chars() {
++        let (bytes, columns) = match c {
++            '\t' => (TAB - column % TAB, TAB - column % TAB),
++            _ => (c.len_utf8(), char_columns(c)),
++        };
++        out.extend(repeat_n(at..at + bytes, c.len_utf16()));
++        at += bytes;
++        column += columns;
++    }
++    out
++}
++
++/// Where `marks` show in `line`, in order and apart: each cut to the line,
++/// the later of two that overlap on top. A mark past the line or with no
++/// characters shows nowhere.
++fn runs(line: &str, marks: &[DiffMark]) -> Vec<MarkRun> {
++    let units = units(line);
++    // Where a mark starts (`true`) and ends, by its index.
++    let mut edges = Vec::with_capacity(marks.len() * 2);
++    for (index, mark) in marks.iter().enumerate() {
++        let (start, end) = (mark.start as usize, units.len().min(mark.end as usize));
++        if start < end {
++            edges.push((units[start].start, true, index));
++            edges.push((units[end - 1].end, false, index));
++        }
++    }
++    edges.sort_unstable();
++    let mut open = BTreeSet::new();
++    let mut from = 0;
++    let mut shown: Vec<(Range<usize>, usize)> = Vec::new();
++    for (at, starts, index) in edges {
++        if let Some(&top) = open.last()
++            && from < at
++        {
++            match shown.last_mut() {
++                Some((range, mark)) if *mark == top && range.end == from => range.end = at,
++                _ => shown.push((from..at, top)),
++            }
++        }
++        from = at;
++        if starts {
++            open.insert(index);
++        } else {
++            open.remove(&index);
++        }
++    }
++    shown
++        .into_iter()
++        .map(|(range, index)| MarkRun {
++            range,
++            paint: MarkPaint {
++                class: marks[index].class.clone(),
++                color: marks[index].color,
++            },
++        })
++        .collect()
++}
++
++/// The line `row` shows in the column of `side` (`None`: unified, the new
++/// side's before the old's).
++fn shown_line(row: &Row, side: Option<DiffSide>) -> Option<(DiffSide, usize)> {
++    let of = |side| line_at(row, side).map(|line| (side, line));
++    match side {
++        Some(side) => of(side),
++        None => of(DiffSide::New).or_else(|| of(DiffSide::Old)),
++    }
++}
++
++/// Where `marks` show in the line `row` shows in the column of `side`,
++/// given the text of that line by `text`.
++fn row_runs<'a>(
++    marks: &Marks,
++    row: &Row,
++    side: Option<DiffSide>,
++    text: impl FnOnce(DiffSide, usize) -> &'a str,
++) -> Vec<MarkRun> {
++    let Some((side, line)) = shown_line(row, side) else {
++        return Vec::new();
++    };
++    match marks.get(&(side, line as u32)) {
++        Some(list) => runs(text(side, line), list),
++        None => Vec::new(),
++    }
++}
++
++/// `spans` cut where `runs` begin and end. Runs of another text (the line
++/// changed since) never cut a character.
++pub(crate) fn paint(spans: Vec<Span>, runs: &[MarkRun]) -> Vec<Span> {
++    if runs.is_empty() {
++        return spans;
++    }
++    let mut out = Vec::with_capacity(spans.len() + runs.len() * 2);
++    let mut runs = runs.iter().peekable();
++    let mut at = 0;
++    for span in spans {
++        let end = at + span.text.len();
++        let mut from = at;
++        while from < end {
++            while runs.next_if(|run| run.range.end <= from).is_some() {}
++            // The run `from` is in, and where that changes.
++            let (run, to) = match runs.peek() {
++                Some(run) if run.range.start <= from => (Some(run), run.range.end),
++                Some(run) => (None, run.range.start),
++                None => (None, end),
++            };
++            let to = at + span.text.ceil_char_boundary(to.min(end) - at);
++            out.push(Span {
++                text: span.text[from - at..to - at].to_string(),
++                token: span.token,
++                changed: span.changed,
++                mark: run.map(|run| run.paint.clone()),
++            });
++            from = to;
++        }
++        at = end;
++    }
++    out
++}
++
++impl Dv {
++    /// Where the app's marks show in the line row `row` shows in the column
++    /// of `side` (`None`: unified).
++    pub(crate) fn row_marks(&self, row: usize, side: Option<DiffSide>) -> Vec<MarkRun> {
++        self.rev.get();
++        self.marks.with(|marks| {
++            let st = self.st.borrow();
++            let Some(row) = st.rows.get(row) else {
++                return Vec::new();
++            };
++            row_runs(marks, row, side, |side, line| match side {
++                DiffSide::Old => st.old.line(line),
++                DiffSide::New => st.new.line(line),
++            })
++        })
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use std::{cell::Cell, rc::Rc};
++
++    use nsh_core::element::{create_root, reactive::Runtime};
++
++    use super::*;
++    use crate::{
++        diff::{
++            controller::{expand_tabs, spans},
++            geometry::{wrap_spans, wrap_starts},
++            layout::Kind,
++        },
++        syntax::Token,
++    };
++
++    /// A mark of class `class` over `start..end` of new line `line`.
++    fn mark(line: u32, start: u32, end: u32, class: &'static str) -> DiffMark {
++        DiffMark {
++            line,
++            start,
++            end,
++            class: Some(class.into()),
++            ..DiffMark::default()
++        }
++    }
++
++    /// What `marks` (start, end) show over in `line`.
++    fn marked(line: &str, marks: &[(u32, u32)]) -> Vec<String> {
++        let marks: Vec<_> = marks.iter().map(|(s, e)| mark(0, *s, *e, "m")).collect();
++        let shown = expand_tabs(line);
++        runs(line, &marks)
++            .iter()
++            .map(|run| shown[run.range.clone()].to_string())
++            .collect()
++    }
++
++    /// Each span's text, its mark's class after it in brackets.
++    fn texts(spans: &[Span]) -> Vec<String> {
++        spans
++            .iter()
++            .map(|span| match &span.mark {
++                Some(paint) => format!("{}[{}]", span.text, paint.class.as_ref().unwrap()),
++                None => span.text.clone(),
++            })
++            .collect()
++    }
++
++    fn row(old: Option<usize>, new: Option<usize>, kind: Kind) -> Row {
++        Row::Line {
++            old,
++            new,
++            kind,
++            hunk: None,
++        }
++    }
++
++    #[test]
++    fn offsets_are_utf16_units() {
++        // Cyrillic: a unit a letter, two bytes each.
++        assert_eq!(marked("let слово = 1", &[(4, 9)]), ["слово"]);
++        // An emoji is two units, after it offsets are past both.
++        assert_eq!(marked("а🙂б", &[(1, 3), (3, 4)]), ["🙂", "б"]);
++        // JS: "🙂 привіт 👍🏽 так".indexOf("так") is 15.
++        assert_eq!(
++            marked("🙂 привіт 👍🏽 так", &[(3, 9), (15, 18)]),
++            ["привіт", "так"]
++        );
++        // Half of a surrogate pair takes the whole emoji.
++        assert_eq!(marked("а🙂б", &[(1, 2)]), ["🙂"]);
++        assert_eq!(marked("а🙂б", &[(2, 3)]), ["🙂"]);
++    }
++
++    #[test]
++    fn a_tab_is_one_character_shown_as_its_spaces() {
++        assert_eq!(marked("\tfoo\tbar", &[(1, 4), (5, 8)]), ["foo", "bar"]);
++        assert_eq!(marked("\tfoo", &[(0, 2)]), ["    f"]);
++        // To the next stop: one column after three letters.
++        assert_eq!(marked("foo\tbar", &[(3, 4)]), [" "]);
++        assert_eq!(marked("中🙂\tх", &[(3, 5)]), ["    х"]);
++    }
++
++    #[test]
++    fn marks_outside_the_line_are_cut_or_left_out() {
++        assert_eq!(marked("слово", &[(3, 99)]), ["во"]);
++        assert_eq!(marked("слово", &[(2, u32::MAX)]), ["ово"]);
++        let none: [&str; 0] = [];
++        assert_eq!(marked("слово", &[(5, 9)]), none);
++        assert_eq!(marked("слово", &[(u32::MAX, u32::MAX)]), none);
++        assert_eq!(marked("слово", &[(3, 3), (4, 2)]), none);
++        assert_eq!(marked("", &[(0, 4)]), none);
++    }
++
++    #[test]
++    fn the_later_of_overlapping_marks_shows() {
++        let spans_of = |marks: &[DiffMark]| {
++            let line = "abcdef";
++            texts(&paint(spans(line, &[], &[]), &runs(line, marks)))
++        };
++        let all = mark(0, 0, 6, "all");
++        let current = mark(0, 2, 4, "current");
++        assert_eq!(
++            spans_of(&[all.clone(), current.clone()]),
++            ["ab[all]", "cd[current]", "ef[all]"]
++        );
++        assert_eq!(spans_of(&[current, all]), ["abcdef[all]"]);
++        // Marks side by side stay apart.
++        assert_eq!(
++            spans_of(&[mark(0, 3, 6, "b"), mark(0, 0, 3, "a")]),
++            ["abc[a]", "def[b]"]
++        );
++    }
++
++    #[test]
++    fn a_mark_keeps_the_tokens_and_the_changes_it_covers() {
++        let line = "let слово = 10;";
++        let keyword = Some(Token::Keyword);
++        let word = line.find("слово").unwrap();
++        let changed = word..word + "слово".len();
++        let before = spans(line, &[(0..3, Token::Keyword)], &[changed]);
++        // From inside the keyword to inside the changed word.
++        let after = paint(before, &runs(line, &[mark(0, 1, 6, "m")]));
++        let all: Vec<_> = after
++            .iter()
++            .map(|s| (s.text.as_str(), s.token, s.changed, s.mark.is_some()))
++            .collect();
++        assert_eq!(
++            all,
++            [
++                ("l", keyword, false, false),
++                ("et", keyword, false, true),
++                (" ", None, false, true),
++                ("сл", None, true, true),
++                ("ово", None, true, false),
++                (" = 10;", None, false, false),
++            ]
++        );
++    }
++
++    #[test]
++    fn marks_of_another_text_never_cut_a_character() {
++        // The line was "abcdef" when the marks were placed.
++        let stale = runs("abcdef", &[mark(0, 1, 2, "m"), mark(0, 3, 6, "m")]);
++        for now in ["жжж", "🙂", "ab", ""] {
++            let after = paint(spans(now, &[], &[]), &stale);
++            let text: String = after.iter().map(|s| s.text.as_str()).collect();
++            assert_eq!(text, now);
++        }
++    }
++
++    #[test]
++    fn a_mark_goes_on_over_wrapped_lines() {
++        let line = "aaaa bbbb cccc";
++        let lines = wrap_spans(
++            paint(spans(line, &[], &[]), &runs(line, &[mark(0, 2, 11, "m")])),
++            &wrap_starts(line, 5),
++        );
++        let lines: Vec<_> = lines.iter().map(|spans| texts(spans)).collect();
++        assert_eq!(
++            lines,
++            [vec!["aa", "aa [m]"], vec!["bbbb [m]"], vec!["c[m]", "ccc"],]
++        );
++    }
++
++    #[test]
++    fn a_row_shows_the_marks_of_its_own_side() {
++        let (old, new) = (Some(DiffSide::Old), Some(DiffSide::New));
++        // Split: each column its side's line, the filler none.
++        let modified = row(Some(3), Some(5), Kind::Modified);
++        assert_eq!(shown_line(&modified, old), Some((DiffSide::Old, 3)));
++        assert_eq!(shown_line(&modified, new), Some((DiffSide::New, 5)));
++        let added = row(None, Some(5), Kind::Added);
++        assert_eq!(shown_line(&added, old), None);
++        // Unified: a deleted line is the old side's, every other the new's.
++        let deleted = row(Some(3), None, Kind::Deleted);
++        assert_eq!(shown_line(&deleted, None), Some((DiffSide::Old, 3)));
++        assert_eq!(shown_line(&added, None), Some((DiffSide::New, 5)));
++        let context = row(Some(3), Some(5), Kind::Context);
++        assert_eq!(shown_line(&context, None), Some((DiffSide::New, 5)));
++        let separator = Row::Separator {
++            gap: 0,
++            lines: 9,
++            first: true,
++            last: false,
++            header: None,
++        };
++        assert_eq!(shown_line(&separator, None), None);
++        // The old side's marks of line 3 are not the new side's of line 3.
++        let marks = by_line(&[mark(3, 0, 1, "m")]);
++        assert!(row_runs(&marks, &deleted, None, |_, _| "text").is_empty());
++    }
++
++    #[test]
++    fn other_marks_draw_only_their_own_rows_again() {
++        let runtime = Runtime::default();
++        let _entered = runtime.enter();
++        let (owner, ()) = create_root(|| {
++            let list = signal(vec![mark(0, 0, 1, "m"), mark(1, 0, 1, "m")]);
++            let marks = computed(move || by_line(&list.get()));
++            let rows: Vec<_> = (0..4)
++                .map(|line| {
++                    let runs = computed(move || {
++                        let row = row(Some(line), Some(line), Kind::Context);
++                        marks.with(|marks| row_runs(marks, &row, None, |_, _| "text"))
++                    });
++                    let drawn = Rc::new(Cell::new(0));
++                    let count = drawn.clone();
++                    let draw = computed(move || {
++                        count.set(count.get() + 1);
++                        runs.with(Vec::len)
++                    });
++                    (draw, drawn)
++                })
++                .collect();
++            let drawn = || {
++                rows.iter()
++                    .map(|(draw, drawn)| {
++                        draw.get();
++                        drawn.get()
++                    })
++                    .collect::<Vec<u32>>()
++            };
++            assert_eq!(drawn(), [1, 1, 1, 1]);
++            // Line 0 keeps its mark, line 1's grows, line 2 gets one.
++            list.set(vec![
++                mark(2, 0, 2, "m"),
++                mark(1, 0, 2, "m"),
++                mark(0, 0, 1, "m"),
++            ]);
++            assert_eq!(drawn(), [1, 2, 2, 1]);
++            list.set(Vec::new());
++            assert_eq!(drawn(), [2, 3, 3, 1]);
++        });
++        owner.dispose();
++    }
++}
+diff --git a/crates/nsh-base/src/diff/mod.rs b/crates/nsh-base/src/diff/mod.rs
+index 44f1ab2..db14064 100644
+--- a/crates/nsh-base/src/diff/mod.rs
++++ b/crates/nsh-base/src/diff/mod.rs
+@@ -8,6 +8,7 @@ mod controller;
+ mod files;
+ pub(crate) mod geometry;
+ mod layout;
++mod marks;
+ mod model;
+ mod parts;
+ mod patch;
+@@ -200,6 +201,29 @@ pub struct DiffAnnotation {
+     pub line: u32,
+ }
+ 
++/// A range of a line's characters a [`DiffView`] draws over a background of
++/// its own (`marks`): a match of a find in the diff. Offsets are UTF-16
++/// units of the line's text, as JS counts a string's, its line break left
++/// out (a tab is one).
++#[derive(Debug, Clone, Default, PartialEq, JsObject)]
++#[non_exhaustive]
++pub struct DiffMark {
++    /// The side of its line.
++    pub side: DiffSide,
++    /// Its line's index in the diff's text for this side, from 0.
++    pub line: u32,
++    /// Where it starts in the line.
++    pub start: u32,
++    /// Where it ends in the line (exclusive).
++    pub end: u32,
++    /// Tailwind classes of its text (`bg-amber-500/30`), over `color`.
++    #[prop(skip_none)]
++    pub class: Option<SharedString>,
++    /// Its background (default the theme's selection color).
++    #[prop(skip_none)]
++    pub color: Option<Hsla>,
++}
++
+ /// How a file of a [`DiffView`]'s patch changed, in git's terms.
+ #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PropEnum)]
+ pub enum DiffFileStatus {
+@@ -335,6 +359,15 @@ pub struct DiffViewProps {
+     /// The content of an annotation, across its line's side under the
+     /// line, as tall as it lays out.
+     pub render_annotation: Prop<Option<Renderer<DiffAnnotation>>>,
++    /// Ranges of characters within lines drawn over a background of their
++    /// own (the matches of a find in the diff), above the background of
++    /// changed words. Where two overlap the later in the list shows. One
++    /// past its line's text is cut there, one whose line does not show (it
++    /// is collapsed, or no line of the texts) is not drawn, and unified, an
++    /// unchanged line shows its new side's. Other marks draw the lines they
++    /// are on again, and no others.
++    #[prop(default)]
++    pub marks: Prop<Vec<DiffMark>>,
+     /// The app's control to add an annotation (a `+`), at the right of the
+     /// gutter of the line the pointer is over and of the last selected
+     /// line: for the selected lines when the line is one of them, else for
+diff --git a/crates/nsh-base/src/diff/view.rs b/crates/nsh-base/src/diff/view.rs
+index 2aa13d7..8d9eb51 100644
+--- a/crates/nsh-base/src/diff/view.rs
++++ b/crates/nsh-base/src/diff/view.rs
+@@ -18,6 +18,7 @@ use super::{
+     controller::{Dv, RowCell, Span, Tint},
+     geometry,
+     layout::Row,
++    marks,
+     review::HoverPart,
+ };
+ use crate::{text_view::merge_styles, theme};
+@@ -600,6 +601,10 @@ fn line_row(
+     let cell = cell_memo(&dv, row, column);
+     let place = row_place(&dv, row, column, HoverPart::Text);
+     let tint_el = selected_tint(&dv, row, column);
++    let marked = {
++        let dv = dv.clone();
++        computed(move || dv.row_marks(row, column.side()))
++    };
+     let wrap = dv.clone();
+     place
+         .child(dynamic(move || {
+@@ -616,13 +621,14 @@ fn line_row(
+             // the cell staying as it was.
+             wrap.rev.get();
+             let wrapped = wrap.st.borrow().wrap_columns.is_some();
++            let spans = marked.with(|runs| marks::paint(cell.spans, runs));
+             let lines = match wrap.st.borrow().wrap_columns {
+                 Some(columns) => {
+-                    let joined: String = cell.spans.iter().map(|s| s.text.as_str()).collect();
++                    let joined: String = spans.iter().map(|s| s.text.as_str()).collect();
+                     let starts = geometry::wrap_starts(&joined, columns);
+-                    geometry::wrap_spans(cell.spans, &starts)
++                    geometry::wrap_spans(spans, &starts)
+                 }
+-                None => vec![cell.spans],
++                None => vec![spans],
+             };
+             let mut el = parts(
+                 view()
+@@ -687,6 +693,18 @@ fn span_view(props: DiffViewProps, span: Span, tint: Tint) -> AnyElement {
+     if let Some(token) = span.token {
+         *el.style() = token.style();
+     }
++    if let Some(mark) = span.mark {
++        el = el
++            .bg(move || match mark.color {
++                Some(color) => AdaptiveColor::from(color),
++                None => theme().selection(),
++            })
++            .app_class(mark.class);
++        // A changed word's background is around the mark's, under it.
++        if span.changed {
++            el = text("").child(el);
++        }
++    }
+     if span.changed {
+         let (color, which) = match tint {
+             Tint::Deleted => (DELETED, DiffViewPart::WordDeleted),
+diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
+index 1be7696..3f5789b 100644
+--- a/crates/nsh-base/src/lib.rs
++++ b/crates/nsh-base/src/lib.rs
+@@ -113,6 +113,8 @@ use nsh_core::element::{ComponentSpec, Registry};
+ /// TSX's `Input` of `nsh/base`, a host element the core makes.
+ pub use nsh_core::element::{Input, input};
+ 
++#[cfg(feature = "editor")]
++pub use crate::diff::DiffMark;
+ #[cfg(feature = "emoji-picker")]
+ pub use crate::emoji_picker::{
+     EmojiAnnotation, EmojiEntry, EmojiGroup, EmojiGroupId, EmojiGroupLabels, EmojiPicker,
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index fcec320..cb42157 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -12297,6 +12297,11 @@ impl<M: TextEngine> Core<M> {
+                     let mut inner = style.inherit(&child.text_style);
+                     if let Some(mut b) = span_background(&child.view_style, child.id) {
+                         (b.top, b.bottom) = span_vertical_padding(child);
++                        // Over the background of the span around it, as
++                        // CSS paints inline boxes: a run has one.
++                        if let Some(around) = style.background {
++                            b.color = b.color.over(around.color);
++                        }
+                         inner.background = Some(b);
+                     }
+                     // `visibility: "hidden"` on a span hides its characters,
+diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
+index f7b1e56..70cca91 100644
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -1623,6 +1623,68 @@ fn span_backgrounds_style_their_characters() {
+     assert!(!text.has_backgrounds());
+ }
+ 
++/// A span's translucent background shows the one of the span around it.
++#[test]
++fn a_span_s_background_paints_over_the_one_around_it() {
++    // <Text><Text red>b<Text blue, half transparent>c</Text></Text></Text>
++    let insert = |parent, child| Op::Insert {
++        parent,
++        child,
++        before: None,
++    };
++    let background = |id, color| style_op(id, &[("backgroundColor", StyleValue::Str(color))]);
++    let create = |id| Op::Create { id, tag: Tag::Text };
++    let mut c = core();
++    apply(
++        &mut c,
++        vec![
++            create(2),
++            create(4),
++            background(4, "#ff0000"),
++            Op::CreateText {
++                id: 5,
++                text: "b".into(),
++            },
++            create(6),
++            background(6, "#0000ff80"),
++            Op::CreateText {
++                id: 7,
++                text: "c".into(),
++            },
++            insert(6, 7),
++            insert(4, 5),
++            insert(4, 6),
++            insert(2, 4),
++            insert(ROOT_ID, 2),
++        ],
++    );
++    let colors = |c: &mut Core<FakeEngine>| {
++        let text = text_item(&c.commit().unwrap()).unwrap();
++        [0, 1].map(|i| text.background_at(i).map(|b| b.color))
++    };
++    assert_eq!(
++        colors(&mut c),
++        [Some(Color(0xff00_00ff)), Some(Color(0x7f00_80ff))]
++    );
++
++    // A half transparent one around it: more opaque where both are.
++    apply(&mut c, vec![background(4, "#ff000080")]);
++    assert_eq!(
++        colors(&mut c),
++        [Some(Color(0xff00_0080)), Some(Color(0x5500_aac0))]
++    );
++
++    // An opaque one hides the one around it, and with none around it a
++    // background is its own.
++    apply(&mut c, vec![background(6, "#0000ff")]);
++    assert_eq!(colors(&mut c)[1], Some(Color(0x0000_ffff)));
++    apply(
++        &mut c,
++        vec![background(4, "transparent"), background(6, "#0000ff80")],
++    );
++    assert_eq!(colors(&mut c), [None, Some(Color(0x0000_ff80))]);
++}
++
+ /// `<Text>a <Text visibility={hidden} red pressable>b<Text bold>c</Text></Text> d</Text>`.
+ fn hidden_span_ops(hidden: bool) -> Vec<Op> {
+     let visibility = if hidden { "hidden" } else { "visible" };
+diff --git a/crates/nsh-core/src/style.rs b/crates/nsh-core/src/style.rs
+index fc3b16e..08d6c94 100644
+--- a/crates/nsh-core/src/style.rs
++++ b/crates/nsh-core/src/style.rs
+@@ -60,6 +60,18 @@ impl Color {
+         self.0 & 0xff == 0
+     }
+ 
++    /// This color painted over `under`, as CSS paints one background over
++    /// another.
++    pub(crate) fn over(self, under: Color) -> Color {
++        let (r, g, b, a) = self.to_f64();
++        let (ur, ug, ub, ua) = under.to_f64();
++        let rest = ua * (1.0 - a);
++        let alpha = a + rest;
++        let byte = |v: f64| (v * 255.0).round() as u8;
++        let mix = |top: f64, under: f64| byte((top * a + under * rest) / alpha);
++        Color::rgba(mix(r, ur), mix(g, ug), mix(b, ub), byte(alpha))
++    }
++
+     /// Parses a CSS color: hex, `rgb()` / `rgba()`, `hsl()` / `hsla()`,
+     /// `oklch()`, `oklab()` or a CSS named color.
+     pub fn parse(s: &str) -> Option<Color> {

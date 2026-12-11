@@ -7,3 +7,4 @@ web-transcript-native-scrollbar.patch
 0003-load-error-fails-file.patch
 ../nsh-js-locale-compare-hook.patch
 ../nsh-linux-dialog-before-window-opens.patch
+diff-marks.patch
