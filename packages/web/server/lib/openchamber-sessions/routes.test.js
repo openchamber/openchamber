@@ -100,7 +100,10 @@ let createOpenCodeSessionMetadata;
 // headers the routes build.
 const clientOptions = [];
 
+const commandNotFound = (command) => Object.assign(new Error(`Command not found: ${command}`), { _tag: 'CommandNotFoundError', command });
+
 vi.mock('@opencode/client', () => ({
+  isCommandNotFoundError: (value) => typeof value === 'object' && value !== null && value._tag === 'CommandNotFoundError',
   OpenCode: {
     make: (options) => {
       clientOptions.push(options);
@@ -3096,6 +3099,72 @@ describe('openchamber session routes', () => {
         agent: 'build',
         variant: 'high',
       })
+      .expect(500);
+
+    expect(sessionCommandMock).toHaveBeenCalledTimes(1);
+    expect(sessionPromptMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['create', '', 'ses_123'],
+    ['send', '/ses_source/send', 'ses_source'],
+    ['fork', '/ses_source/fork', 'ses_fork'],
+  ])('dispatches a registered slash command on %s while the cold command catalog is still empty', async (_action, route, targetId) => {
+    commandListMock.mockResolvedValue({ data: [] });
+
+    const { app } = createApp();
+    const response = await request(app)
+      .post(`/api/openchamber/sessions${route}`)
+      .send({ directory: '/repo/app', prompt: '/session-reaper status', model: 'openai/gpt-5.5', agent: 'build' })
+      .expect(200);
+
+    expect(sessionCommandMock).toHaveBeenCalledWith(expect.objectContaining({
+      sessionID: targetId,
+      name: 'session-reaper',
+      text: 'status',
+    }));
+    expect(sessionPromptMock).not.toHaveBeenCalled();
+    expect(response.body).toMatchObject({ promptDispatched: true, dispatchedAsCommand: true });
+  });
+
+  it('dispatches a slash command even when the command catalog read fails', async () => {
+    commandListMock.mockRejectedValue(new Error('catalog unavailable'));
+
+    const { app } = createApp();
+    const response = await request(app)
+      .post('/api/openchamber/sessions/ses_source/send')
+      .send({ directory: '/repo/app', prompt: '/review fix this', model: 'openai/gpt-5.5', agent: 'build' })
+      .expect(200);
+
+    expect(sessionCommandMock).toHaveBeenCalledWith(expect.objectContaining({ name: 'review', text: 'fix this' }));
+    expect(sessionPromptMock).not.toHaveBeenCalled();
+    expect(response.body).toMatchObject({ dispatchedAsCommand: true });
+  });
+
+  it('sends the prompt as plain text when OpenCode has no such command', async () => {
+    sessionCommandMock.mockRejectedValueOnce(commandNotFound('not-a-command'));
+
+    const { app } = createApp();
+    const response = await request(app)
+      .post('/api/openchamber/sessions/ses_source/send')
+      .send({ directory: '/repo/app', prompt: '/not-a-command keep this', model: 'openai/gpt-5.5', agent: 'build' })
+      .expect(200);
+
+    expect(sessionCommandMock).toHaveBeenCalledTimes(1);
+    expect(sessionPromptMock).toHaveBeenCalledWith(expect.objectContaining({
+      sessionID: 'ses_source',
+      text: '/not-a-command keep this',
+    }));
+    expect(response.body).toMatchObject({ promptDispatched: true, dispatchedAsCommand: false });
+  });
+
+  it('never sends the raw prompt when a slash command fails for another reason', async () => {
+    sessionCommandMock.mockRejectedValueOnce(Object.assign(new Error('command failed'), { _tag: 'CommandExecutionError' }));
+
+    const { app } = createApp();
+    await request(app)
+      .post('/api/openchamber/sessions/ses_source/fork')
+      .send({ directory: '/repo/app', prompt: '/review fix this', model: 'openai/gpt-5.5', agent: 'build' })
       .expect(500);
 
     expect(sessionCommandMock).toHaveBeenCalledTimes(1);
