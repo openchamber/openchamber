@@ -13,7 +13,7 @@ import { type DiffViewMode } from '@/components/chat/message/types';
 import { type ContextExpansionRequest, type DiffFindWordRequest, type DiffHunkActions, type PierreDiffViewerHandle } from '../PierreDiffViewer';
 import { HunkActions, type HunkBusyState, type HunkDiffAction } from '../git/HunkActions';
 import { ChangedPathLabel } from '../git/ChangedPathLabel';
-import { describeChange } from '../git/changeStatus';
+import { describeChange, isConflictedStatusFile } from '../git/changeStatus';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { Icon } from '@/components/icon/Icon';
 import { ToolbarTooltipButton } from '@/components/ui/action-toolbar';
@@ -209,7 +209,8 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
     const renderSideBySide = layout === 'side-by-side';
     const desiredContextMode: DiffContextMode = loadFullFiles ? 'full' : 'patch';
     const fileStatusKey = `${file.index}:${file.working_dir}:${file.previousPath ?? ''}:${file.insertions}:${file.deletions}`;
-    const hunkEligible = hunkActionsEnabled && !readOnlyActions && !initialDiffData && !comparisonDiff && !hasFileVersionsDiff(file.path);
+    const hunkEligible = hunkActionsEnabled && !readOnlyActions && !initialDiffData && !comparisonDiff && !hasFileVersionsDiff(file.path)
+        && !isConflictedStatusFile(file);
     const patchSide = JSON.stringify([getRuntimeKey(), directory, file.path, staged]);
     const patchScope = JSON.stringify([patchSide, fileStatusKey, diffRetryNonce, contentRevision]);
     const actionPatch = canonicalPatch?.scope === patchScope ? canonicalPatch.patch : null;

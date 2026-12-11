@@ -1174,6 +1174,30 @@ describe.runIf(canRunGit())('untracked diffs', () => {
     expect(await getUntrackedDiffs(tmpDir, ['empty.txt'])).toEqual([diff]);
   });
 
+  it('reads a conflicted file as a unified patch of its working copy against HEAD on both sides', async () => {
+    const { tmpDir } = await createTempRepo();
+    fs.writeFileSync(path.join(tmpDir, 'f.txt'), 'a\nb\nc\n');
+    runGit(tmpDir, ['add', 'f.txt']);
+    runGit(tmpDir, ['commit', '-qm', 'base']);
+    runGit(tmpDir, ['checkout', '-qb', 'other']);
+    fs.writeFileSync(path.join(tmpDir, 'f.txt'), 'a\nB-other\nc\n');
+    runGit(tmpDir, ['commit', '-qam', 'other']);
+    runGit(tmpDir, ['checkout', '-q', '-']);
+    fs.writeFileSync(path.join(tmpDir, 'f.txt'), 'a\nB-main\nc\n');
+    runGit(tmpDir, ['commit', '-qam', 'main']);
+    expect(() => runGit(tmpDir, ['merge', 'other'])).toThrow();
+
+    for (const staged of [false, true]) {
+      const diff = await getDiff(tmpDir, { path: 'f.txt', staged });
+      expect(diff).toMatch(/^diff --git a\/f\.txt b\/f\.txt$/m);
+      expect(diff).toMatch(/^@@ -1,3 \+1,7 @@/m);
+      expect(diff).toContain('\n a\n+<<<<<<< HEAD\n B-main\n+=======\n+B-other\n+>>>>>>> other\n c\n');
+    }
+    await expect(applyHunk(tmpDir, 'f.txt', { patch: splitHunks(await getDiff(tmpDir, { path: 'f.txt' }))[0], action: 'discard' }))
+      .rejects.toThrow('Resolve the merge conflict');
+    expect(fs.readFileSync(path.join(tmpDir, 'f.txt'), 'utf8')).toContain('<<<<<<< HEAD');
+  });
+
   it('rejects fatal conversion errors while preserving other batch entries', async () => {
     const { tmpDir } = await createTempRepo();
     runGit(tmpDir, ['config', 'diff.broken.textconv', 'false']);
