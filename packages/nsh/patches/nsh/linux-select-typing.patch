@@ -55,7 +55,7 @@ index fda17c8..75e293d 100644
              arm_tab();
          }
 diff --git a/crates/nsh-platform-linux/src/selectable_view.rs b/crates/nsh-platform-linux/src/selectable_view.rs
-index 8d446de..52d8228 100644
+index 8d446de..43bd583 100644
 --- a/crates/nsh-platform-linux/src/selectable_view.rs
 +++ b/crates/nsh-platform-linux/src/selectable_view.rs
 @@ -21,12 +21,11 @@
@@ -69,10 +69,10 @@ index 8d446de..52d8228 100644
 -//!   which also ends a single text's selection when an area takes the
 -//!   focus, and the other way around.
 +//! - Pointer selection keeps an already focused input in the same window.
-+//!   The window routes Copy to the area until the input selects text
-+//!   itself. The input keeps its editing keys and input method. Tab can
-+//!   focus the area itself, where Ctrl+A selects all, Ctrl+C / Ctrl+Insert
-+//!   copy, and Escape clears the selection without moving focus.
++//!   It replaces any selection in that input. The window routes Copy to
++//!   the area until the input selects text itself. Tab can focus the area,
++//!   where Ctrl+A selects all, Ctrl+C / Ctrl+Insert copy, and Escape clears
++//!   the selection without moving focus.
  //! - Each text draws its part ([`ViewState::area_selection`]) with the
  //!   single-text highlight (`text::draw`); texts in an area never run a
  //!   selection of their own.
@@ -184,7 +184,7 @@ index 8d446de..52d8228 100644
  fn apply(surface: &Surface, id: NodeId, area: &NshView, texts: &Texts) {
      let (ranges, empty, old, kept) = {
          let mut areas = surface.selection.areas.borrow_mut();
-@@ -908,9 +963,21 @@ fn apply(surface: &Surface, id: NodeId, area: &NshView, texts: &Texts) {
+@@ -908,9 +963,22 @@ fn apply(surface: &Surface, id: NodeId, area: &NshView, texts: &Texts) {
      }
      // No borrows held: focus changes run the focus controllers, which may
      // clear other selections.
@@ -203,12 +203,13 @@ index 8d446de..52d8228 100644
 +        && let Some(input) = focus.ancestor(NshView::static_type()).and_downcast::<NshView>()
 +        && crate::text_input::editor(&input).as_ref() == Some(&focus)
 +    {
++        crate::text_input::collapse_selection(&input);
 +        surface.selection.retained.replace(Some((id, focus.downgrade())));
 +    } else {
          area.set_focusable(true);
          area.grab_focus();
      }
-@@ -1023,6 +1090,118 @@ mod tests {
+@@ -1023,6 +1091,130 @@ mod tests {
      use super::*;
      use crate::gtk_test::{run, show, surface, wait_until};
  
@@ -226,7 +227,7 @@ index 8d446de..52d8228 100644
 +    fn selecting_transcript_keeps_typing_copy_and_keyboard_access() {
 +        use crate::{
 +            input::{Simulated, simulate},
-+            xtest::{CONTROL_L, Xtest, char_keysym, key_keysym},
++            xtest::{CONTROL_L, SHIFT_L, Xtest, char_keysym, key_keysym},
 +        };
 +        use nsh_core::{desktop::MenuRole, keymap::Key};
 +
@@ -275,6 +276,10 @@ index 8d446de..52d8228 100644
 +                assert!(wait_until(|| window.is_active() && editor.has_focus()));
 +                assert!(x.stroke(&[], char_keysym('d')));
 +                assert!(wait_until(|| value() == "d"));
++                assert!(x.stroke(&[], key_keysym(Key::Home)));
++                assert!(x.stroke(&[SHIFT_L], key_keysym(Key::End)));
++                assert!(wait_until(|| editor.buffer().selection_bounds()
++                    .is_some_and(|(start, end)| (start.offset(), end.offset()) == (0, 1))));
 +
 +                let content = line.state().text.as_ref().unwrap().content;
 +                let at = |dx: f32| {
@@ -286,6 +291,11 @@ index 8d446de..52d8228 100644
 +                let (from, to) = (at(1.0), at(75.0));
 +                simulate(&surface, Simulated::Down(from.x(), from.y()));
 +                simulate(&surface, Simulated::Move(to.x(), to.y()));
++                assert!(has_selection(&surface, &area), "the drag selects the transcript");
++                assert!(
++                    editor.buffer().selection_bounds().is_none(),
++                    "the drag clears the older draft selection before claiming the primary clipboard"
++                );
 +                simulate(&surface, Simulated::Up(to.x(), to.y()));
 +                let (_, chosen) = selected_text(&surface, area.id()).expect("the drag selected text");
 +                assert!(editor.has_focus(), "selecting {chosen:?} moved the editor's focus");
@@ -301,7 +311,10 @@ index 8d446de..52d8228 100644
 +                assert!(x.stroke(&[CONTROL_L], char_keysym('a')));
 +                assert!(wait_until(|| editor.buffer().selection_bounds()
 +                    .is_some_and(|(start, end)| (start.offset(), end.offset()) == (0, 2))));
-+                assert!(!has_selection(&surface, &area), "selecting the draft clears the transcript");
++                assert!(
++                    wait_until(|| !has_selection(&surface, &area)),
++                    "selecting the draft clears the transcript"
++                );
 +                for key in [char_keysym('c'), key_keysym(Key::Insert)] {
 +                    assert_copy(&clipboard, "dy", || {
 +                        assert!(x.stroke(&[CONTROL_L], key));
@@ -328,7 +341,7 @@ index 8d446de..52d8228 100644
      const DOC: &str = "\
  1. **one**
 diff --git a/crates/nsh-platform-linux/src/text_input.rs b/crates/nsh-platform-linux/src/text_input.rs
-index 0cc567e..05f5072 100644
+index 0cc567e..969c9ce 100644
 --- a/crates/nsh-platform-linux/src/text_input.rs
 +++ b/crates/nsh-platform-linux/src/text_input.rs
 @@ -417,7 +417,7 @@ impl Ctx {
@@ -348,7 +361,7 @@ index 0cc567e..05f5072 100644
          if view.state().events.contains(EventKind::SelectionChange) {
              let (start, end) = editor.selection();
              let text = editor.text();
-@@ -1306,6 +1307,16 @@ pub(crate) fn editor(view: &NshView) -> Option<gtk::Widget> {
+@@ -1306,6 +1307,29 @@ pub(crate) fn editor(view: &NshView) -> Option<gtk::Widget> {
      Some(input.editor.borrow().widget())
  }
  
@@ -360,6 +373,19 @@ index 0cc567e..05f5072 100644
 +    widget
 +        .downcast_ref::<gtk::TextView>()
 +        .is_some_and(|view| view.buffer().selection_bounds().is_some())
++}
++
++/// Clears an input's selection at its caret without changing focus.
++pub(crate) fn collapse_selection(view: &NshView) {
++    let Some(input) = view.state().input.clone() else {
++        return;
++    };
++    let editor = input.editor.borrow().clone();
++    let (start, end) = editor.selection();
++    if start != end {
++        let caret = editor.caret();
++        editor.select(caret, caret);
++    }
 +}
 +
  /// `Input`.
