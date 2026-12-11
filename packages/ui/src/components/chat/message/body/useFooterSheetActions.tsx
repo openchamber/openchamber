@@ -3,6 +3,8 @@ import { toast } from '@/components/ui';
 import { Icon } from '@/components/icon/Icon';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
+import type { ImageExportTarget } from '@/stores/useUIStore';
+import { imageExportActionKey, useImageExportTarget } from '../imageExportTarget';
 
 export type FooterSheetAction = { id: string; label: string; icon: React.ReactNode; disabled?: boolean; onPointerRow?: true; onSelect: () => void };
 
@@ -17,6 +19,7 @@ type FooterSheetActionsParams = {
     handleForkFromHere: () => void;
     handleSaveAsPlanClick: () => void;
     hasCopyableText: boolean;
+    imageExportTarget: ImageExportTarget;
     isFooterTTSPlaying: boolean;
     isMiniChatSurface: boolean;
     isReviewSessionView: boolean;
@@ -31,9 +34,10 @@ type FooterSheetActionsParams = {
     stopFooterTTS: () => void;
 };
 
-export const useFooterSheetActions = (params: FooterSheetActionsParams) => {
+export const useFooterSheetActions = (params: Omit<FooterSheetActionsParams, 'imageExportTarget'>) => {
     const { t } = useI18n();
-    return React.useMemo(() => buildFooterSheetActions(params, t), [params, t]);
+    const imageExportTarget = useImageExportTarget();
+    return React.useMemo(() => buildFooterSheetActions({ ...params, imageExportTarget }, t), [imageExportTarget, params, t]);
 };
 
 export const buildFooterSheetActions = ({
@@ -47,6 +51,7 @@ export const buildFooterSheetActions = ({
     handleForkFromHere,
     handleSaveAsPlanClick,
     hasCopyableText,
+    imageExportTarget,
     isFooterTTSPlaying,
     isMiniChatSurface,
     isReviewSessionView,
@@ -96,8 +101,8 @@ export const buildFooterSheetActions = ({
     if (!isMiniChatSurface) {
         actions.push({
             id: 'share-image',
-            label: t('chat.messageBody.actions.saveAsImage'),
-            icon: <Icon name="image-download" className="h-3.5 w-3.5" />,
+            label: t(imageExportActionKey(imageExportTarget)),
+            icon: <Icon name={imageExportTarget === 'clipboard' ? 'file-copy' : 'image-download'} className="h-3.5 w-3.5" />,
             disabled: !hasCopyableText,
             onSelect: () => { void shareTurnAsImage(); },
         });

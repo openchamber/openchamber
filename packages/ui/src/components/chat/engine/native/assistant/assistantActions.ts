@@ -14,6 +14,7 @@ import { cn } from '@/lib/utils';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { messageSelectionKey, useMessageSelectionStore } from '@/stores/useMessageSelectionStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { canCopyImageToClipboard, resolveImageExportTarget } from '@/components/chat/message/imageExportTarget';
 import { setContextObligatoryMessage } from '@/sync/session-actions';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { assistantImageActions } from '../../../message/body/useAssistantImageShare';
@@ -176,7 +177,8 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
         const transfer = reviewTransferAction({ sessionId, effectiveDirectory: env.effectiveDirectory, assistantPlanText,
             effectiveReviewTransferDirection: !context.device.isMobile && !env.isVSCode ? row.reviewTransferDirection ?? null : null }, t);
         const image = assistantImageActions({ messageId, messageContentRef: contentRef, messageTextContentRef: textRef, assistantTextParts: input.parts,
-            earlierAssistantText: row.turnGroupingContext?.earlierAssistantText }, { t, theme: context.assistant?.theme, vscode: env.vscode, sliced: Boolean(row.slice) });
+            earlierAssistantText: row.turnGroupingContext?.earlierAssistantText }, { t, theme: context.assistant?.theme, vscode: env.vscode, sliced: Boolean(row.slice),
+            imageExportTarget: resolveImageExportTarget(useUIStore.getState().imageExportTarget, canCopyImageToClipboard()) });
         const onCopyLink = copyMessageLinkAction(sessionId, messageId, t);
         const onCopyFooter = row.turnGroupingContext?.earlierAssistantText ? copyTurn : copyMessage;
         const turnId = row.turnGroupingContext?.turnId;
@@ -233,7 +235,7 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
                 handleForkClick: () => { if (assistantPlanText.trim()) dialog('fork'); },
                 handleForkFromHere: () => { if (sessionId) void useSessionUIStore.getState().forkAfterMessage(sessionId, messageId); },
                 handleSaveAsPlanClick: () => { if (assistantPlanText.trim()) dialog('plan'); },
-                hasCopyableText: copyable, isFooterTTSPlaying, isMiniChatSurface, isReviewSessionView,
+                hasCopyableText: copyable, imageExportTarget: resolveImageExportTarget(useUIStore.getState().imageExportTarget, canCopyImageToClipboard()), isFooterTTSPlaying, isMiniChatSurface, isReviewSessionView,
                 onCopyFooter, onCopyLink, onSelectMessages, onToggleContextPin,
                 playFooterTTS: toggleReading, reviewTransferAction: transfer, shareTurnAsImage: image.shareTurnAsImage,
                 showMessageTTSButtons: env.showTTS, stopFooterTTS: () => stopReadingUnderKey(messageId),

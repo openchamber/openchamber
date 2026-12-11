@@ -226,6 +226,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'codeBlockLineWrap'
   | 'tableCellWrap'
   | 'copyMessagesAsPlainText'
+  | 'imageExportTarget'
   | 'selectionApprovalText'
   | 'showToolFileIcons'
   | 'showTurnChangedFiles'
@@ -475,6 +476,7 @@ export const createInitialUIState = (): Pick<UIStore,
   codeBlockLineWrap: true,
   tableCellWrap: true,
   copyMessagesAsPlainText: true,
+  imageExportTarget: 'file',
   selectionApprovalText: '',
   showToolFileIcons: true,
   showTurnChangedFiles: false,
