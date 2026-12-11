@@ -204,7 +204,7 @@ The relay has no route for it, and sends only ever start from this server's list
   - `removePushSubscription(uiSessionToken, endpoint)`
   - `removePushDevicesOfSessions(sessionKeys, keep)`
   - `sendPushToAllUiSessions(payload, options?)`
-  - `updateUiVisibility(token, visible)`
+  - `updateUiVisibility(token, visible, platform?, clientId?)`
   - `isAnyUiVisible()`
   - `isUiVisible(token)`
 
@@ -377,6 +377,10 @@ Each tag identifies a banner, and one session can have several banners. The abso
 ### Why mobile push reads interactive-client presence and not phone visibility
 
 A suspended WKWebView cannot reliably report that it is hidden, so native and mobile-PWA push suppression uses fresh visibility from interactive clients. Native iOS suppresses its own foreground banner, and the PWA service worker checks focused clients; non-mobile web subscriptions use the any-visible gate. A heartbeat without a platform preserves the previous platform classification.
+
+### Why UI visibility is tracked per window and not per token
+
+Several OpenChamber windows and browser tabs share one UI session token. A single slot per token let a window that lost focus hide the token while another window was still focused, so mobile push went out while the user was reading in the other window. Each window sends a client id and the runtime keeps one recency-ordered slot per client under the token, with the empty slot for older clients that send none. A token keeps at most 32 slots; older windows drop out so a page that opens windows without bound cannot grow the map.
 
 ### Why relay registrations repeat and not only for new tokens
 
