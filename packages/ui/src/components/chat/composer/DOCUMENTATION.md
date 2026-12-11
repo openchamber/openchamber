@@ -242,6 +242,11 @@ list, which is why trimming that list never drops a session with a pending
 request and never drops the newest session first (session ids descend with
 time; the reducer trims by creation time).
 
+The read-only banner also carries the session's waits as its top rows
+(`PullRequestWatchStrip`, `ExtensionWaitStrip`, the same rows the composer
+shows), because a lead's worker is read-only and still waits, and its own chat
+is where the user sees what it waits on and stops it.
+
 The composer's top rows render inside the box and inside the mobile pill, so
 the surface stays one shape. Top to bottom: the session's folder being gone
 (`SessionFolderMissingRow`), a folder the user declined to trust
@@ -577,7 +582,10 @@ composer is back at rest. Only the composer itself at its natural height sets
 the resting height: what stands in for it in the slot (a subagent's read-only
 banner, the mobile comment composer) carries `data-composer-transient`, and a
 slot the pill morph pins carries an inline height; both are shorter than the
-resting composer and, kept as the floor, left it "grown" until a reload. The hint lies under the latest answer's footer as an
+resting composer and, kept as the floor, left it "grown" until a reload. Before
+any composer was measured in the column, a transient slot is weighed against
+the default composer height, so a banner tall with wait rows still clears the
+transcript's end. The hint lies under the latest answer's footer as an
 overlay over this gap (`MessageBody`), taking no room, so its arrival and
 leaving move nothing (maintainer, 2026-10-29); a composer grown into the gap
 would cover it.
