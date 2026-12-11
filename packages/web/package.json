@@ -76,7 +76,7 @@
     "psychoscript": "0.3.0",
     "qrcode-terminal": "^0.12.0",
     "reflect-metadata": "^0.2.2",
-    "sherpa-onnx-node": "2.0.3",
+    "sherpa-onnx-node": "2.0.4",
     "simple-git": "^4.0.2",
     "undici": "8.12.3",
     "web-push": "^3.6.7",
