@@ -97,8 +97,6 @@ import type { MobileChangesInitialDiff } from '@/hooks/useMobileChangesNavigatio
 import { connectMobileWorkspaceOpener, shownMobileWorkspaceTabs, type MobileWorkspaceTab } from '@/lib/mobileWorkspaceTabs';
 import { GuestHosts } from '@/components/layout/GuestHosts';
 import { useGuestPages, usePhoneGuestPanelModes } from '@/hooks/useGuestSurfaces';
-import { phoneGuestPanelModes } from '@/lib/guests/phone';
-import { useGuestsStore } from '@/lib/guests/store';
 import { isPluginContextPanelMode, pluginModeFromId } from '@/lib/surfaces/modes';
 import { MobileAppScope, type MobileAppActions } from './MobileAppScope';
 import { autoConnectLastInstance, getAutoConnectTargetLabel, logMobileConnectEvent, reprobeActiveConnection, resumeMobileConnection, suppressAutoConnectUntilManualConnect, type AutoConnectOutcome } from './mobileConnections';
@@ -156,14 +154,14 @@ const MobileShell: React.FC<{
     const { mobileWorkspaceTabOrder, mobileWorkspaceHiddenTabs } = useUIStore.getState();
     return shownMobileWorkspaceTabs(mobileWorkspaceTabOrder, mobileWorkspaceHiddenTabs)[0];
   });
+  const extensionTabs = usePhoneGuestPanelModes();
   const openWorkspace = React.useCallback(() => {
     const { mobileWorkspaceTabOrder, mobileWorkspaceHiddenTabs } = useUIStore.getState();
-    const extensions = phoneGuestPanelModes(useGuestsStore.getState().guests);
-    const shown = shownMobileWorkspaceTabs(mobileWorkspaceTabOrder, mobileWorkspaceHiddenTabs, extensions);
+    const shown = shownMobileWorkspaceTabs(mobileWorkspaceTabOrder, mobileWorkspaceHiddenTabs, extensionTabs);
     const pagesShown = isSharedPagesSurfaceShown();
     setWorkspaceTab((current) => (shown.some((id) => id === current) || (current === 'pages' && pagesShown) || current === 'workflows' ? current : shown[0]));
     setWorkspaceOpen(true);
-  }, []);
+  }, [extensionTabs]);
   const [openPlan, setOpenPlan] = React.useState<MobilePlan | null>(null);
   const [openReceivedPage, setOpenReceivedPage] = React.useState<{ receivedId: string; title: string } | null>(null);
 
@@ -171,7 +169,6 @@ const MobileShell: React.FC<{
   const [changesRequest, setChangesRequest] = React.useState<{ diff: MobileChangesInitialDiff } | { commit: MobileChangesCommitRequest } | null>(null);
   const pendingChangesDiff = changesRequest && 'diff' in changesRequest ? changesRequest.diff : null;
   const pendingChangesCommit = changesRequest && 'commit' in changesRequest ? changesRequest.commit : null;
-  const extensionTabs = usePhoneGuestPanelModes();
   React.useEffect(() => {
     if (!isPluginContextPanelMode(workspaceTab) || extensionTabs.includes(workspaceTab)) return;
     const { mobileWorkspaceTabOrder, mobileWorkspaceHiddenTabs } = useUIStore.getState();

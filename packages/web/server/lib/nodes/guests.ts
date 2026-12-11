@@ -1,0 +1,143 @@
+import { GUEST_REQUEST_RESPONSE_MAX } from '@openchamber/sdk';
+import { z } from 'zod';
+
+import type { JsonValue } from '../event-stream/contracts.js';
+import type { Application, ExpressFactory, Request, Response } from '../shared/http-contracts.js';
+import { NodeError } from './errors.js';
+import type { NodesHost } from './host.js';
+import { NODE_ID } from './registry.js';
+import { readAnswerBytes, readAnswerText } from './transport.js';
+
+const ROUTE = '/api/openchamber/nodes/:id/guests';
+const TIMEOUT_MS = 20_000;
+const MAX_FILE_BYTES = 16 * 1024 * 1024;
+const MAX_ICON_BYTES = 64 * 1024;
+const ICON_TIMEOUT_MS = 5_000;
+const MAX_CALL_BYTES = 2 * GUEST_REQUEST_RESPONSE_MAX;
+
+const GUEST_ID = /^[a-z][a-z0-9-]{0,63}$/;
+const CONTENT_TYPE = /^[a-z0-9.+-]{1,64}\/[a-z0-9.+-]{1,64}$/;
+const PACKAGE_FILE = /^(?:[\w@-][\w.@-]*\/){0,16}[\w@-][\w.@-]*\.[a-z0-9]{1,8}$/i;
+
+const text = z.string().min(1).max(200);
+
+const guestSchema = z.object({
+  id: z.string().regex(GUEST_ID),
+  name: text,
+  icon: text,
+  entry: z.string().regex(PACKAGE_FILE),
+  entryMobile: z.literal(true).optional(),
+  version: text.optional(),
+  revision: z.number().optional(),
+  enabled: z.boolean().optional(),
+  folders: z.array(z.string().max(4_096)).max(100).optional(),
+  capabilities: z.object({ requested: z.array(text).max(64), granted: z.array(text).max(64) }),
+});
+
+const catalogSchema = z.object({ guests: z.array(z.unknown()).max(100) });
+
+const fileSchema = z.object({ path: z.string().max(500).regex(PACKAGE_FILE), icon: z.literal(true).optional() });
+
+const callSchema = z.discriminatedUnion('call', [
+  z.object({ call: z.literal('service'), payload: z.record(z.string(), z.json()) }),
+  z.object({ call: z.literal('storage'), payload: z.record(z.string(), z.json()) }),
+  z.object({ call: z.literal('service-status') }),
+]);
+
+const CALLS = {
+  service: { method: 'POST', path: 'service/request' },
+  storage: { method: 'POST', path: 'storage' },
+  'service-status': { method: 'GET', path: 'service/status' },
+} as const;
+
+const targetSchema = z.object({ id: z.string().regex(NODE_ID), guestId: z.string().regex(GUEST_ID).optional() });
+
+const readJson = (value: string): JsonValue => {
+  try {
+    return JSON.parse(value);
+  } catch {
+    throw new NodeError('node_unreachable', 'The machine sent an answer the hub cannot read');
+  }
+};
+
+export function registerNodeGuestRoutes(app: Application, { express, getHost, blockedMessage, isHubCaller, fail }: {
+  express: ExpressFactory;
+  getHost: () => NodesHost | null;
+  blockedMessage: string;
+  isHubCaller: (req: Request) => Promise<boolean>;
+  fail: (res: Response, error: Error) => void;
+}) {
+  const withMachine = (work: (context: { req: Request; res: Response; nodeId: string; guestId: string; host: NodesHost }) => Promise<void>) => (req: Request, res: Response) => {
+    const host = getHost();
+    if (!host) {
+      res.status(403).json({ error: blockedMessage, code: 'enterprise_mode' });
+      return;
+    }
+    const target = targetSchema.safeParse(req.params);
+    if (!target.success) {
+      res.status(400).json({ error: 'Name a machine and an extension', code: 'invalid_request' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    void (async () => {
+      if (await isHubCaller(req)) {
+        res.status(403).json({ error: 'A machine does not pass requests on to its own machines', code: 'hub_internal_only' });
+        return;
+      }
+      if (!await host.isKnown(target.data.id)) {
+        res.status(404).json({ error: 'There is no such machine', code: 'node_not_found' });
+        return;
+      }
+      host.want(target.data.id);
+      await work({ req, res, host, nodeId: target.data.id, guestId: target.data.guestId ?? '' });
+    })().catch((error) => fail(res, error instanceof Error ? error : new Error(String(error))));
+  };
+
+  app.get(ROUTE, withMachine(async ({ res, host, nodeId }) => {
+    const answer = await host.request(nodeId, { path: '/api/guests', headers: { accept: 'application/json' }, timeoutMs: TIMEOUT_MS });
+    const body = await readAnswerText(answer.body, MAX_CALL_BYTES);
+    if (answer.status !== 200) throw new NodeError('node_unreachable', `The machine answered its extension list with ${answer.status}`);
+    const catalog = catalogSchema.safeParse(readJson(body));
+    if (!catalog.success) throw new NodeError('node_unreachable', 'The machine sent an extension list the hub cannot read');
+    res.json({ guests: catalog.data.guests.flatMap((row) => guestSchema.safeParse(row).data ?? []) });
+  }));
+
+  app.post(`${ROUTE}/:guestId/file`, express.json({ limit: '8kb' }), withMachine(async ({ req, res, host, nodeId, guestId }) => {
+    const parsed = fileSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Name a file of the extension', code: 'invalid_request' });
+      return;
+    }
+    const answer = await host.request(nodeId, { path: `/api/guests/${guestId}/${parsed.data.path}`, timeoutMs: parsed.data.icon ? ICON_TIMEOUT_MS : TIMEOUT_MS });
+    const bytes = await readAnswerBytes(answer.body, parsed.data.icon ? MAX_ICON_BYTES : MAX_FILE_BYTES);
+    if (answer.status !== 200) {
+      res.status(404).json({ error: 'The machine has no such file', code: 'not_found' });
+      return;
+    }
+    const type = String(answer.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
+    res.setHeader('X-OpenChamber-File-Type', CONTENT_TYPE.test(type) ? type : 'application/octet-stream');
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Disposition', 'attachment');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.status(200).send(bytes);
+  }));
+
+  app.post(`${ROUTE}/:guestId/call`, express.json({ limit: '80kb' }), withMachine(async ({ req, res, host, nodeId, guestId }) => {
+    const parsed = callSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'HOST_REJECTED', message: 'The hub does not pass this call on to a machine.' });
+      return;
+    }
+    const call = CALLS[parsed.data.call];
+    const body = 'payload' in parsed.data ? Buffer.from(JSON.stringify(parsed.data.payload), 'utf8') : null;
+    const answer = await host.request(nodeId, {
+      method: call.method,
+      path: `/api/guests/${guestId}/${call.path}`,
+      headers: { accept: 'application/json', ...(body && { 'content-type': 'application/json' }) },
+      body,
+      timeoutMs: TIMEOUT_MS,
+    });
+    res.status(answer.status === 200 ? 200 : 502).json(readJson(await readAnswerText(answer.body, MAX_CALL_BYTES)));
+  }));
+}
