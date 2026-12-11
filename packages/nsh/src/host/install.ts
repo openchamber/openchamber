@@ -10,3 +10,4 @@ import "./keyboard-event";
 import "./window";
 import "./dom-parser";
 import "./fetch";
+import "./event-source";
