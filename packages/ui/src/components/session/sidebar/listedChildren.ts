@@ -31,7 +31,7 @@ const holdsSession = (root: SessionNode, sessionId: string): boolean => {
   return false;
 };
 
-export type ChildListPage = {
+type ChildListPage = {
   shown: SessionNode[];
   control: { more: boolean; fewer: boolean; hiddenNodes: SessionNode[]; currentCount: number; requestedCount: number; increment: number } | null;
 };
