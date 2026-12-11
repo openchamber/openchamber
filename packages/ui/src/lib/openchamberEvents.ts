@@ -22,6 +22,7 @@ import { isJsonValue, type JsonValue } from '@openchamber/sdk';
 import { z } from 'zod';
 import { trackedItemRecordsSchema } from './trackedItems/model';
 import type { SyncEvent } from './opencode/events';
+import type { UpstreamKey } from './locations/location';
 import { classifyStreamPayload } from '@/sync/event-pipeline';
 import { dispatchAppearanceChangedEvent, type AppearanceChangedEvent } from './appearanceEvents';
 import { signalEventFor, type SignalEvent } from './openchamberSignalEvents';
@@ -177,10 +178,16 @@ const eventStreamReadySchema = z.object({ connectionId: z.string().min(1).option
 const sourceControlActivitySchema = z.object({ directory: z.string().min(1) });
 const spaceStreamConnectedSchema = z.object({ spaceId: z.string().regex(/^[0-9a-f]{12}$/), status: z.literal('connected') });
 const nodeQueueStreamConnectedSchema = z.object({ nodeId: z.string().regex(/^[0-9a-f]{12}$/), status: z.literal('connected') });
+const terminalSessionsChangedSchema = z.object({ spaceId: z.string().regex(/^[0-9a-f]{12}$/).optional(), nodeId: z.string().regex(/^[0-9a-f]{12}$/).optional() });
+const terminalSessionsUpstreamOf = ({ spaceId, nodeId }: z.infer<typeof terminalSessionsChangedSchema>): UpstreamKey => {
+  if (spaceId) return `space:${spaceId}`;
+  if (nodeId) return `node:${nodeId}`;
+  return 'host';
+};
 
 type OpenChamberEvent =
   | AppearanceChangedEvent
-  | { type: 'terminal-sessions-changed' }
+  | { type: 'terminal-sessions-changed'; upstream: UpstreamKey }
   | { type: 'notification'; payload: z.infer<typeof notificationPropertiesSchema> }
   | { type: 'event-stream-ready'; connectionId: string | null }
   | TrackedItemsChangedEvent
@@ -360,7 +367,10 @@ export const dispatchToolViewEvent = (envelope: { type: string; properties: unkn
 
 const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) => {
   if (envelope.type === 'openchamber:terminal-sessions-changed') {
-    for (const listener of listeners) listener({ type: 'terminal-sessions-changed' });
+    const parsed = terminalSessionsChangedSchema.safeParse(envelope.properties ?? {});
+    if (!parsed.success) return;
+    const upstream = terminalSessionsUpstreamOf(parsed.data);
+    for (const listener of listeners) listener({ type: 'terminal-sessions-changed', upstream });
     return;
   }
   if (envelope.type === 'openchamber:notification') {

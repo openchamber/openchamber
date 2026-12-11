@@ -183,7 +183,7 @@ describe('createSpaceEventSources: the queue connection', () => {
   const requestInside = async (spaceId, request) => {
     if (request.path === '/api/sessions/status') return jsonResponse(200, { sessions: {} });
     const stream = sseResponse();
-    streams.push({ spaceId, path: request.path, stream });
+    streams.push({ spaceId, path: request.path, stream, at: Date.now() });
     return stream;
   };
   const logs = [];
@@ -213,15 +213,93 @@ describe('createSpaceEventSources: the queue connection', () => {
     start();
     sources.sync([ID]);
     expect(await until(() => Boolean(controlStream()))).toBe(true);
-    expect(await until(() => broadcast.length === 1)).toBe(true);
-    expect(broadcast[0]).toEqual({ type: 'openchamber:space-queue-stream', properties: { spaceId: ID, status: 'connected' } });
+    expect(await until(() => broadcast.length === 2)).toBe(true);
+    expect(broadcast).toEqual([
+      { type: 'openchamber:space-queue-stream', properties: { spaceId: ID, status: 'connected' } },
+      { type: 'openchamber:terminal-sessions-changed', properties: { spaceId: ID } },
+    ]);
 
     controlStream().write(`data: ${JSON.stringify(queueUpdate('s1', `/spaces/${ID}/repo`, { injected: 'x' }))}\n\n`);
-    expect(await until(() => broadcast.length === 2)).toBe(true);
-    expect(broadcast[1]).toEqual({
+    expect(await until(() => broadcast.length === 3)).toBe(true);
+    expect(broadcast[2]).toEqual({
       type: 'openchamber:message-queue.updated',
       properties: { revision: 3, session: { sessionId: 's1', directory: `/spaces/${ID}/repo`, items: [{ id: 'q1', content: 'next' }], sendingId: null }, spaceId: ID },
     });
+  });
+
+  it('passes terminal changes on as the space\'s id alone, at most once a second across a reconnect, with one after the last change', async () => {
+    index = createSpaceSessionIndex({ logger });
+    broadcast = [];
+    const notices = [];
+    sources = createSpaceEventSources({ requestInside, index, hub: makeHub(), logger, stallTimeoutMs: 0, broadcastUiEvent: (event) => {
+      broadcast.push(event);
+      if (event.type === 'openchamber:terminal-sessions-changed') notices.push({ at: Date.now(), event });
+    } });
+    const latestControl = () => streams.filter((entry) => entry.spaceId === ID && entry.path === '/api/openchamber/events').at(-1)?.stream;
+    const burst = () => {
+      for (let change = 0; change < 20; change += 1) {
+        latestControl().write(`data: ${JSON.stringify({ type: 'openchamber:terminal-sessions-changed', properties: { spaceId: OTHER, nodeId: 'f0f00f5875a1', directory: '/home/me/project' } })}\n\n`);
+      }
+      return Date.now();
+    };
+    sources.sync([ID]);
+    expect(await until(() => notices.length === 1)).toBe(true);
+    burst();
+    expect(await until(() => notices.length === 2)).toBe(true);
+    const first = latestControl();
+    first.end();
+    expect(await until(() => latestControl() !== first, 4_000)).toBe(true);
+    const lastChange = burst();
+    expect(await until(() => notices.length === 4, 3_000)).toBe(true);
+    await sleep(1_200);
+    expect(notices).toHaveLength(4);
+    expect(notices.every(({ event }) => event.properties.spaceId === ID && Object.keys(event.properties).length === 1)).toBe(true);
+    expect(notices.slice(1).every((notice, index) => notice.at - notices[index].at >= 950)).toBe(true);
+    expect(notices.at(-1).at).toBeGreaterThan(lastChange);
+  });
+
+  it('sends no pending terminal notice for a removed space, while another space keeps its trailing notice and its window across a reconnect', async () => {
+    index = createSpaceSessionIndex({ logger });
+    const notices = [];
+    sources = createSpaceEventSources({ requestInside, index, hub: makeHub(), logger, stallTimeoutMs: 0, broadcastUiEvent: (event) => {
+      if (event.type === 'openchamber:terminal-sessions-changed') notices.push({ at: Date.now(), spaceId: event.properties.spaceId });
+    } });
+    const controlEntryOf = (spaceId) => streams.filter((entry) => entry.spaceId === spaceId && entry.path === '/api/openchamber/events').at(-1);
+    const controlOf = (spaceId) => controlEntryOf(spaceId)?.stream;
+    const change = (spaceId) => controlOf(spaceId).write(`data: ${JSON.stringify({ type: 'openchamber:terminal-sessions-changed', properties: {} })}\n\n`);
+    sources.sync([ID, OTHER]);
+    expect(await until(() => notices.length === 2)).toBe(true);
+    change(ID);
+    change(OTHER);
+    await sleep(100);
+    const firstOther = controlOf(OTHER);
+    firstOther.end();
+    sources.sync([OTHER]);
+    const removedAt = Date.now();
+    expect(await until(() => controlOf(OTHER) !== firstOther, 4_000)).toBe(true);
+    const reconnectedAt = controlEntryOf(OTHER).at;
+    await sleep(2_200);
+    expect(notices.filter((notice) => notice.spaceId === ID && notice.at >= removedAt)).toEqual([]);
+    const other = notices.filter((notice) => notice.spaceId === OTHER);
+    expect(other.length).toBeGreaterThanOrEqual(2);
+    expect(other.slice(1).every((notice, index) => notice.at - other[index].at >= 950)).toBe(true);
+    expect(other.at(-1).at).toBeGreaterThanOrEqual(reconnectedAt);
+  });
+
+  it('sends no pending terminal notice for a space that was paused and then removed', async () => {
+    index = createSpaceSessionIndex({ logger });
+    const notices = [];
+    sources = createSpaceEventSources({ requestInside, index, hub: makeHub(), logger, stallTimeoutMs: 0, broadcastUiEvent: (event) => {
+      if (event.type === 'openchamber:terminal-sessions-changed') notices.push(event);
+    } });
+    sources.sync([ID]);
+    expect(await until(() => notices.length === 1)).toBe(true);
+    controlStream().write(`data: ${JSON.stringify({ type: 'openchamber:terminal-sessions-changed', properties: {} })}\n\n`);
+    await sleep(100);
+    sources.sync([ID], { paused: new Set([ID]) });
+    sources.sync([]);
+    await sleep(1_200);
+    expect(notices).toHaveLength(1);
   });
 
   it('drops a change for a directory outside the space, a session of the host or of another space, and every other event', async () => {
@@ -239,7 +317,7 @@ describe('createSpaceEventSources: the queue connection', () => {
     write(queueUpdate('good', `/spaces/${ID}/repo`));
     expect(await until(() => broadcast.some((event) => event.properties.session?.sessionId === 'good'))).toBe(true);
     expect(broadcast.map((event) => event.type === 'openchamber:message-queue.updated' ? event.properties.session.sessionId : event.type))
-      .toEqual(['openchamber:space-queue-stream', 'good']);
+      .toEqual(['openchamber:space-queue-stream', 'openchamber:terminal-sessions-changed', 'good']);
     expect(logs.filter((line) => line.includes('dropped a queue update'))).toHaveLength(4);
     expect(logs.join('\n')).not.toContain('/home/me/project');
   });

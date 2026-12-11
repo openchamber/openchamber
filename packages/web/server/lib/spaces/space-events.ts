@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS } from '../event-stream/upstream-reader.js';
 import { createUpstreamEventSources, readCappedText } from '../upstreams/event-sources.js';
+import { createNoticePacer } from '../upstreams/notice-pacer.js';
 import { SPACE_TASK_TITLE_EVENT, SPACE_TASK_TITLE_ROUTE, sanitizeSpaceTaskTitle } from './task-title.js';
 import { spaceErrorProperty } from './errors.js';
 import type { createSpaceDispatcher } from './dispatcher.js';
@@ -16,6 +17,7 @@ type RequestInside = ReturnType<typeof createSpaceDispatcher>['requestInside'];
 type WithSpace<Event extends { properties: object }> = Omit<Event, 'properties'> & { properties: Event['properties'] & { spaceId: string } };
 type UiEvent =
   | { type: 'openchamber:space-queue-stream'; properties: { spaceId: string; status: 'connected' } }
+  | { type: typeof TERMINAL_SESSIONS_CHANGED; properties: { spaceId: string } }
   | WithSpace<z.infer<typeof queueUpdateSchema>>
   | WithSpace<z.infer<typeof autoReviewUpdateSchema>>;
 
@@ -39,6 +41,7 @@ const CONTROL_PATH = '/api/openchamber/events';
 const STATUS_PATH = '/api/sessions/status';
 const QUEUE_UPDATED = 'openchamber:message-queue.updated';
 const AUTO_REVIEW_UPDATED = 'openchamber:auto-review.updated';
+const TERMINAL_SESSIONS_CHANGED = 'openchamber:terminal-sessions-changed';
 const SPACE_PROGRESS = 'openchamber:space-progress';
 const SPACE_STATE_STALL_TIMEOUT_MS = UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS;
 const STATUS_TIMEOUT_MS = 10_000;
@@ -99,6 +102,9 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
   };
 
   const inject = (spaceId: string, payload: JsonValue, directory: string) => hub.injectEvent({ payload, directory, spaceId });
+  const terminalNotices = createNoticePacer((spaceId) => {
+    if (sources.has(spaceId)) broadcastUiEvent?.({ type: TERMINAL_SESSIONS_CHANGED, properties: { spaceId } });
+  });
 
   const announce = (spaceId: string, status: 'connected' | 'disconnected', wasReady: boolean) => {
     inject(spaceId, { type: 'openchamber:space-stream', properties: { spaceId, status, wasReady, timestamp: now() } }, 'global');
@@ -167,6 +173,7 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
       path: CONTROL_PATH,
       onConnect(spaceId, isRunning) {
         broadcastUiEvent({ type: 'openchamber:space-queue-stream', properties: { spaceId, status: 'connected' } });
+        terminalNotices.note(spaceId);
         if (!onTaskTitle) return;
         const revision = bumpTitle(spaceId);
         seedTaskTitle(spaceId, () => isRunning() && revision === titleRevisions.get(spaceId))
@@ -176,6 +183,7 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
         const type = payloadType(payload) ? payload.type : undefined;
         if (type === QUEUE_UPDATED) forwardQueueUpdate(spaceId, payload);
         else if (type === AUTO_REVIEW_UPDATED) forwardAutoReviewUpdate(spaceId, payload);
+        else if (type === TERMINAL_SESSIONS_CHANGED) terminalNotices.note(spaceId);
         else if (type === SPACE_TASK_TITLE_EVENT && onTaskTitle) {
           const proposal = titleProposalSchema.safeParse(payload);
           if (!proposal.success || proposal.data.properties.spaceId !== spaceId) return;
@@ -208,6 +216,7 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
     has: (spaceId: string) => sources.has(spaceId),
     close() {
       for (const spaceId of sources.keys()) stop(spaceId);
+      terminalNotices.close();
     },
   };
 }
