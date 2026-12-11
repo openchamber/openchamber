@@ -42,7 +42,7 @@ export const useTrackerSignIn = () => {
         const previous = accountIds(await refresh());
         const { authorizationUrl } = await trackers.authStart(provider, isDesktopShell() ? 'desktop' : 'web');
         if (!live()) return;
-        void openExternalUrl(authorizationUrl);
+        void openExternalUrl(authorizationUrl, { system: true });
         const deadline = Date.now() + WATCH_MS;
         let checking = false;
         cancel.current = everyDelay(POLL_MS, () => {

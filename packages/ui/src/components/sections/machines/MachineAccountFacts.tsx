@@ -33,7 +33,7 @@ export function MachineAccountMenuItems({ account }: { account?: MachineAccount 
         {t('settings.machines.account.inAccount')}
         {account.hasKeys ? ` · ${t('settings.machines.account.hasKeys')}` : ''}
       </DropdownMenuLabel>
-      <DropdownMenuItem onClick={() => void openExternalUrl(accountDevicesUrl(account.siteUrl))}>
+      <DropdownMenuItem onClick={() => void openExternalUrl(accountDevicesUrl(account.siteUrl), { system: true })}>
         {t('settings.machines.account.remove')}
       </DropdownMenuItem>
     </>

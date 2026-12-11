@@ -58,6 +58,29 @@ describe('normalizeBrowserUrl', () => {
   });
 });
 
+describe('normalizeBrowserUrl as typed in the address bar', () => {
+  test('searches for words, sentences and questions', () => {
+    expect(normalizeBrowserUrl('black friday')).toBe('https://www.google.com/search?q=black%20friday');
+    expect(normalizeBrowserUrl('what is 2+2?')).toBe('https://www.google.com/search?q=what%20is%202%2B2%3F');
+    expect(normalizeBrowserUrl('google')).toBe('https://www.google.com/search?q=google');
+    expect(normalizeBrowserUrl('npm run dev')).toBe('https://www.google.com/search?q=npm%20run%20dev');
+  });
+
+  test('keeps anything that looks like an address', () => {
+    expect(normalizeBrowserUrl('example.com')).toBe('https://example.com/');
+    expect(normalizeBrowserUrl('www.google.com/search?q=openchamber')).toBe('https://www.google.com/search?q=openchamber');
+    expect(normalizeBrowserUrl('localhost:5173')).toBe('http://localhost:5173/');
+    expect(normalizeBrowserUrl('127.0.0.1:3000/app')).toBe('http://127.0.0.1:3000/app');
+    expect(normalizeBrowserUrl('intranet:8080')).toBe('https://intranet:8080/');
+    expect(normalizeBrowserUrl('https://example.com/a')).toBe('https://example.com/a');
+  });
+
+  test('is blank for empty input', () => {
+    expect(normalizeBrowserUrl('')).toBe(BLANK_URL);
+    expect(normalizeBrowserUrl('   ')).toBe(BLANK_URL);
+  });
+});
+
 describe('isLoopbackUrl', () => {
   test('recognizes loopback hosts', () => {
     expect(isLoopbackUrl('http://localhost:5173/')).toBe(true);

@@ -3,7 +3,7 @@ import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ComposerEditor, type ComposerEditorHandle } from '../ComposerEditor';
-import type { ComposerLanguageContext } from '../../language/tokenize';
+import type { ComposerChipTarget, ComposerLanguageContext } from '../../language/tokenize';
 
 const languageContext: ComposerLanguageContext = {
     inputMode: 'normal', knownAgentNames: new Set(), confirmedMentions: new Set(),
@@ -71,4 +71,17 @@ describe('composer page navigation at document boundaries', () => {
             }
         }
     }
+
+    test('clicking a skill chip opens that skill', async () => {
+        const opened: ComposerChipTarget[] = [];
+        await act(async () => root.render(
+            <ComposerEditor ref={editor} value="$a11y-debugging " placeholder="Build or ask"
+                languageContext={{ ...languageContext, knownSkillNames: new Set(['a11y-debugging']), onChipOpen: (target) => opened.push(target) }}
+                onChange={() => {}} />,
+        ));
+        const chip = browser.document.querySelector('[data-chip-open="skill:a11y-debugging"]');
+        expect(chip).not.toBeNull();
+        await act(async () => { chip?.dispatchEvent(new browser.MouseEvent('click', { bubbles: true })); });
+        expect(opened).toEqual([{ kind: 'skill', name: 'a11y-debugging' }]);
+    });
 });
