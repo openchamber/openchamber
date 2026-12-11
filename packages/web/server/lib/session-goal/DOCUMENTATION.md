@@ -239,6 +239,24 @@ before touching the filesystem). Rationale: metadata rides every
      An archive made while the server was down is not seen: restart recovery
      lists only unarchived sessions, so that goal stays active and idle until
      the next message;
+    - a turn that failed on a usage, quota or rate limit does not block
+      (`usage-limit.ts`). `readLimitError` parses the assistant error once;
+      `isUsageLimitError` accepts the limit-failover error types, status 429,
+      or limit wording such as "You've hit your session limit". Like Claude
+      Code's auto-continue, the goal stays `active` with `statusReason`
+      "waiting for usage limit reset (until ...)" and a timer for
+      `limitResumeAt`: the provider's retry-after, else a reset hint in the
+      error body (`parseLimitResetAt`), else the reset the message names
+      ("resets 4:20pm (America/New_York)", "resets Mon 12:00am"), else a probe
+      after 30 minutes, plus a one-minute buffer. The wait has no cap, so a
+      weekly limit is waited out too. The reason is written only when it
+      changes, because a goal write on the first turn re-arms the loop. At
+      the reset the tick sends one continuation that says the limit reset. It
+      does not go through `sendReserved`: that rollback takes back a turn, and
+      these resumes never count toward the auto-turn cap, so repeated probes
+      cannot exhaust it. The token budget still settles the goal, and Resume
+      continues at once. After a restart `recoverActiveGoals` re-derives the
+      wait from the transcript;
     - terminal checks, cheapest first: assistant turn error → `blocked`;
       `tokensUsed >= tokenBudget` → `budgetLimited`;
       `turnsUsed >= ` the turn limit (Settings → Goal, `sessionGoalMaxAutoTurns`, 1–200, default 20; read on every tick) → `blocked`;

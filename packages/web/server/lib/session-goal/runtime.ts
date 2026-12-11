@@ -5,6 +5,8 @@ import path from 'path';
 import { assertPromptResponse } from '../opencode/prompt-response.js';
 import { GOAL_OBJECTIVE_CHAR_LIMIT, readObjective } from './objectives.js';
 import { buildContinuationPrompt } from './continuation.js';
+import { getErrorName, hasRepeatedLengthTail, isLengthTruncated } from './turn-errors.js';
+import { createUsageLimitWaits } from './usage-limit.js';
 import { extractAbortedAssistant, extractArchivedSession, extractSessionStatus, extractSessionUpdate, isArchivedSession } from './events.js';
 import { createGoalInterruptions, type GoalTick, type PersistSessionGoal } from './interruption.js';
 import {
@@ -114,7 +116,6 @@ const isJsonArray = (value: JsonValue | undefined): value is JsonValue[] => Arra
 const isInteger = (value: unknown): value is number => Number.isInteger(value);
 const isFiniteNumber = (value: unknown): value is number => Number.isFinite(value);
 const isCallable = (value: unknown): value is CallableFunction => typeof value === 'function';
-const hasTrim = (value: unknown): value is { trim?: unknown } => value != null;
 const hasErrorFields = (value: unknown): value is { message?: unknown; statusCode?: unknown } => value != null;
 const positiveNumber = (value: unknown): value is number => isFiniteNumber(value) && value > 0;
 const errorDetail = (cause: unknown) => (hasErrorFields(cause) ? cause.message : undefined) || cause;
@@ -196,7 +197,7 @@ interface LoopInfo {
   time: JsonObject;
 }
 
-interface AssistantInfo extends LoopInfo {
+export interface AssistantInfo extends LoopInfo {
   role: 'assistant';
   summary: boolean;
   agent?: JsonValue | undefined;
@@ -208,7 +209,7 @@ interface AssistantInfo extends LoopInfo {
   error?: { name: JsonValue | undefined } | undefined;
 }
 
-interface LoopMessage {
+export interface LoopMessage {
   info: AssistantInfo | (LoopInfo & { role: 'user'; synthetic: boolean });
   parts: { type: 'text'; text: string }[];
 }
@@ -291,57 +292,6 @@ const messageTokenTotal = (info: AssistantInfo) => {
   const cache = jsonFields(tokens.cache);
   const cachedRead = isFiniteNumber(cache?.read) ? Math.max(0, cache.read) : 0;
   return input + cachedRead + output;
-};
-
-const getErrorName = (error: AssistantInfo['error']) => {
-  const name = error?.name;
-  const trim = hasTrim(name) ? name.trim : undefined;
-  if (trim == null) return '';
-  if (!isCallable(trim)) throw new TypeError('error?.name?.trim is not a function');
-  const trimmed: unknown = Function.prototype.call.call(trim, name);
-  return trimmed ?? '';
-};
-
-const isLengthTruncated = (info: AssistantInfo | undefined, { errorName = getErrorName(info?.error) }: { errorName?: unknown } = {}) => {
-  const error = info?.error;
-  const hasError = error !== null && error !== undefined;
-  return errorName === 'MessageOutputLengthError' || (!hasError && info?.finish === 'length');
-};
-
-const hasRepeatedLengthTail = (messages: LoopMessage[], latestAssistant: LoopMessage | null, goalCreatedAt: number) => {
-  const latestInfo = latestAssistant?.info;
-  if (!latestAssistant || latestInfo?.role !== 'assistant' || latestInfo.summary === true) return false;
-  const latestIndex = messages.indexOf(latestAssistant);
-  const latestCreated = latestInfo?.time?.created;
-  if (
-    latestIndex < 0
-    || !(Number(latestInfo.time.completed) > 0)
-    || !positiveNumber(latestCreated)
-    || !isLengthTruncated(latestInfo)
-  ) return false;
-
-  let previous = null;
-  for (let i = 0; i < messages.length; i += 1) {
-    const info = messages[i]?.info;
-    if (info?.role !== 'assistant' || info.summary === true || !(Number(info.time.completed) > 0)) continue;
-    const created = info.time?.created;
-    if (!positiveNumber(created)) continue;
-    if (i === latestIndex) continue;
-    if (created > latestCreated || (created === latestCreated && i > latestIndex)) continue;
-    if (
-      !previous
-      || created > previous.created
-      || (created === previous.created && i > previous.index)
-    ) {
-      previous = { info, created, index: i };
-    }
-  }
-
-  return Boolean(
-    previous
-    && previous.created > goalCreatedAt
-    && isLengthTruncated(previous.info),
-  );
 };
 
 export const createSessionGoalRuntime = ({
@@ -549,6 +499,7 @@ export const createSessionGoalRuntime = ({
     return { verdict, evaluationProviderID: checked.evaluationProviderID, evaluationModelID: checked.evaluationModelID };
   };
 
+  const usageLimits = createUsageLimitWaits({ writeGoal, settleGoal, armTimer: (id, dir, ms) => armTimer(id, dir, ms), tailId: async (id, dir) => (await fetchRecentMessages(id, dir))?.at(-1)?.info.id, prompt: async (id, dir, text) => { await openCodeFetch(`/api/session/${encodeURIComponent(id)}/prompt`, { directory: dir, method: 'POST', body: { text } }); } });
   const sendContinuation = async ({ sessionId, directory, goal }: GoalSession) => {
     await openCodeFetch(`/api/session/${encodeURIComponent(sessionId)}/prompt`, {
       directory,
@@ -793,6 +744,8 @@ export const createSessionGoalRuntime = ({
       if (paused) console.log(`[session-goal] ${sessionId} paused after user abort`);
       return;
     }
+
+    if (await usageLimits.handle({ sessionId, directory, goal, error: abortedTail ? undefined : error, lastAssistantInfo, tailId: lastMessageInfo?.id, accounting: { tokensUsed, tokensBaseline, tokensCommitted, lastAccountedMessageID }, objective: effectiveObjective, isCurrent })) return;
 
     if (!abortedTail && !lengthTail && hasError) {
       await settleGoal({
