@@ -26,8 +26,8 @@ export const SortableSidebarSection: React.FC<{
     ref={setRef}
     style={{ transform: CSS.Translate.toString(transform), transition }}
     className={cn('focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50', !disabled && 'cursor-grab active:cursor-grabbing', isDragging && 'opacity-0')}
-    {...attributes}
-    aria-label={label}
+    {...(disabled ? undefined : attributes)}
+    aria-label={disabled ? undefined : label}
     {...listeners}
   >
     {children}

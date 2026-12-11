@@ -7,13 +7,14 @@ const REVEAL_LABEL = /Finder|Explorer|file manager/i;
 const COPY_PATH_LABEL = /^Copy path$/;
 const SOURCE_BOARD_LABEL = /^Issues and PRs$/;
 
-type ProjectMenuOptions = { onOpenFolder?: () => void; fileManager?: FileManager; isRepo?: boolean; onOpenSourceBoard?: () => void };
+type ProjectMenuOptions = { onOpenFolder?: () => void; fileManager?: FileManager; isRepo?: boolean; onOpenSourceBoard?: () => void; sortDisabled?: boolean };
 
-const ProjectItem = ({ onOpenFolder, fileManager, isRepo = false, onOpenSourceBoard, SortableProjectItem }: ProjectMenuOptions & { SortableProjectItem: typeof import('./sortableItems').SortableProjectItem }) => {
+const ProjectItem = ({ onOpenFolder, fileManager, isRepo = false, onOpenSourceBoard, sortDisabled, SortableProjectItem }: ProjectMenuOptions & { SortableProjectItem: typeof import('./sortableItems').SortableProjectItem }) => {
   const [openMenuKey, setOpenMenuKey] = React.useState<string | null>(null);
   return (
     <SortableProjectItem
       id="project-1"
+      disabled={sortDisabled}
       projectLabel="repo"
       projectDescription="/repo"
       projectDirectory="/repo"
@@ -56,6 +57,7 @@ const renderOpenProjectMenu = async (options: ProjectMenuOptions = {}) => {
   const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
   const { I18nProvider } = await import('@/lib/i18n');
   const { SortableProjectItem } = await import('./sortableItems');
+  const { SortableSidebarSection } = await import('./SortableSidebarSection');
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -63,6 +65,11 @@ const renderOpenProjectMenu = async (options: ProjectMenuOptions = {}) => {
     <ThemeSystemProvider>
       <I18nProvider>
         <ProjectItem {...options} SortableProjectItem={SortableProjectItem} />
+        {options.sortDisabled !== undefined ? (
+          <SortableSidebarSection sectionId="pinned" rowKey="pinned" disabled={options.sortDisabled} label="Pinned section">
+            <span data-sort-section="">Pinned</span>
+          </SortableSidebarSection>
+        ) : null}
       </I18nProvider>
     </ThemeSystemProvider>,
   ));
@@ -82,8 +89,26 @@ const renderOpenProjectMenu = async (options: ProjectMenuOptions = {}) => {
     }
     await win.happyDOM.close();
   };
-  return { revealItem, copyPathItem, sourceBoardItem, copied, cleanup };
+  return { container, revealItem, copyPathItem, sourceBoardItem, copied, cleanup };
 };
+
+for (const sortDisabled of [true, false]) {
+  test(`project and section sort handles only expose a button when enabled (disabled: ${sortDisabled})`, async () => {
+    const { container, cleanup } = await renderOpenProjectMenu({ sortDisabled });
+    try {
+      const project = container.querySelector('[data-row-drag]')?.parentElement;
+      const section = container.querySelector('[data-sort-section]')?.parentElement;
+      if (!project || !section) throw new Error('Missing project or section sort handle');
+      for (const handle of [project, section]) {
+        expect(handle.tabIndex).toBe(sortDisabled ? -1 : 0);
+        expect(handle.getAttribute('role')).toBe(sortDisabled ? null : 'button');
+        expect(handle.getAttribute('aria-roledescription')).toBe(sortDisabled ? null : 'sortable');
+      }
+    } finally {
+      await cleanup();
+    }
+  });
+}
 
 const fileManagers = [
   ['finder', 'Reveal in Finder'],

@@ -1852,6 +1852,10 @@ rest it is as quiet as the button was.
 - Session rows allow vertical touch panning before the long-press drag activates.
   The TouchSensor owns movement only after activation; disabling touch panning on
   the whole row prevents quick swipes from scrolling even when no drag starts.
+- Session row wrappers expose a keyboard drag control only when the row can
+  be dragged to a folder; the row's own button opens the session. Project and
+  section sort handles expose a separate keyboard control only while sorting
+  is enabled.
 - `folders/SessionSidebarFolderItem.tsx` owns activity subscriptions for mounted
   collapsed folder headers. It includes descendant activity without mounting
   those sessions; a subtask is never unread on its own. Expanded and archived

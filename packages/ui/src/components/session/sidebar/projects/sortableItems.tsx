@@ -393,7 +393,7 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
             <div
               ref={setActivatorNodeRef}
               className={cn('relative flex items-center gap-1 py-1 ps-4 pe-3.5', !disabled && 'cursor-grab active:cursor-grabbing')}
-              {...attributes}
+              {...(disabled ? undefined : attributes)}
               {...listeners}
             >
               {isProjectPicker ? (

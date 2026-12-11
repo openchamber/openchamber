@@ -39,9 +39,10 @@ export const DraggableSessionRow: React.FC<{
 }> = ({ sessionId, dragKey, ownerKey = null, sessionDirectory, sessionTitle, archivedBucket = false, children }) => {
   const folderOwners = React.useContext(SessionFolderOwnersContext);
   const hasFolderToDropInto = folderOwners === null || (ownerKey !== null && folderOwners.has(ownerKey));
+  const disabled = archivedBucket || !hasFolderToDropInto;
   const { attributes, listeners, setNodeRef, node, isDragging } = useDraggable({
     id: getSessionDragId(dragKey ?? sessionId),
-    disabled: archivedBucket || !hasFolderToDropInto,
+    disabled,
     data: { type: 'session', sessionId, ownerKey, sessionDirectory, sessionTitle, archivedBucket, element: () => node.current },
   });
 
@@ -59,7 +60,7 @@ export const DraggableSessionRow: React.FC<{
   return (
     <div
       ref={setNodeRef}
-      {...attributes}
+      {...(disabled ? undefined : attributes)}
       {...listeners}
       onPointerDown={handlePointerDown}
       className={`touch-pan-y select-none${isDragging ? ' opacity-30' : ''}`}
