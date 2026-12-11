@@ -32,6 +32,7 @@ export interface GenerationOptions {
   preferredModelID?: unknown;
   responseSchema?: JsonValue | undefined;
   timeoutMs?: unknown;
+  noDeadline?: boolean;
   signal?: AbortSignal | undefined;
   onOverflow?: 'truncate' | 'error';
   sessionID?: string | undefined;
@@ -309,13 +310,14 @@ const extractJsonText = (raw: string) => {
   }
 };
 
-const requestOptions = ({ timeoutMs, promptChars, signal }: {
+const requestOptions = ({ timeoutMs, noDeadline, promptChars, signal }: {
   timeoutMs: unknown;
+  noDeadline: boolean | undefined;
   promptChars: number;
   signal: AbortSignal | undefined;
 }) => {
   const budgetMs = Number(timeoutMs) > 0 ? Number(timeoutMs) : generationBudgetMs(promptChars);
-  const deadline = AbortSignal.timeout(budgetMs);
+  const deadline = noDeadline ? new AbortController().signal : AbortSignal.timeout(budgetMs);
   return {
     budgetMs,
     deadline,
@@ -323,7 +325,7 @@ const requestOptions = ({ timeoutMs, promptChars, signal }: {
   };
 };
 
-export async function generateSmallModelText({ prompt, system, maxOutputTokens, model, variant: requestVariant, directory: rawDirectory, preferredProviderID, preferredModelID, responseSchema, timeoutMs, signal, onOverflow = 'truncate' }: GenerationOptions) {
+export async function generateSmallModelText({ prompt, system, maxOutputTokens, model, variant: requestVariant, directory: rawDirectory, preferredProviderID, preferredModelID, responseSchema, timeoutMs, noDeadline, signal, onOverflow = 'truncate' }: GenerationOptions) {
   if (!isString(prompt) || !prompt.trim()) {
     throw Object.assign(new Error('prompt is required'), { statusCode: 400 });
   }
@@ -372,7 +374,7 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
   const withInstructions = (text: string) => [systemText, text, schemaText].filter(Boolean).join('\n\n');
   let fullPrompt = withInstructions(clamped.prompt);
 
-  const generationOptions = requestOptions({ timeoutMs, promptChars: fullPrompt.length, signal });
+  const generationOptions = requestOptions({ timeoutMs, noDeadline, promptChars: fullPrompt.length, signal });
   const unavailableMessage = `Model unavailable: ${resolved.providerID}/${resolved.modelID}`;
 
   const deadlineError = (cause: unknown) => Object.assign(

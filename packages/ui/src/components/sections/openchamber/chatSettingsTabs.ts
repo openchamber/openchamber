@@ -55,6 +55,7 @@ const SEARCH_TARGET_TABS = new Map<string, ChatSettingsTab>([
   ['chat.session-goal', 'assistance'],
   ['chat.session-goal-checker', 'assistance'],
   ['chat.session-goal-max-turns', 'assistance'],
+  ['chat.session-goal-audit-timeout', 'assistance'],
   ['chat.session-goal-budget', 'assistance'],
 ]);
 

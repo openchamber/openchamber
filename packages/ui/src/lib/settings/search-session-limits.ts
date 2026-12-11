@@ -23,6 +23,13 @@ export const SESSION_GOAL_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     isAvailable: (ctx) => !ctx.isVSCode,
   },
   {
+    id: 'chat.session-goal-audit-timeout',
+    page: 'chat',
+    titleKey: 'settings.openchamber.visual.goal.auditTimeoutLabel',
+    keywords: ['goal', 'progress', 'check', 'timeout', 'wait', 'deadline', 'local model', 'slow'],
+    isAvailable: (ctx) => !ctx.isVSCode,
+  },
+  {
     id: 'chat.session-goal-budget',
     page: 'chat',
     titleKey: 'settings.openchamber.visual.goal.budgetLabel',

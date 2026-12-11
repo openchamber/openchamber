@@ -147,7 +147,7 @@ type ClearableStringSettingsKey =
   | 'fallbackModel' | 'fallbackVariant' | 'defaultGitIdentityId' | 'zenModel' | 'chatsDefaultModel' | 'chatsDefaultVariant' | 'chatsDefaultAgent';
 
 type NumberSettingsKey =
-  | 'inputHistoryLimit' | 'sidebarSessionBatchSize' | 'liveBrowserTabLimit' | 'sessionGoalMaxAutoTurns'
+  | 'inputHistoryLimit' | 'sidebarSessionBatchSize' | 'liveBrowserTabLimit' | 'sessionGoalMaxAutoTurns' | 'sessionGoalAuditTimeoutSeconds'
   | 'sessionGoalDefaultBudget' | 'sessionCostWarnThreshold' | 'sessionCostCriticalThreshold' | 'sessionWorkAutoDoneDays' | 'summaryThreshold' | 'summaryLength' | 'maxLastMessageLength' | 'autoDeleteAfterDays' | 'nodeAgentSlots'
   | 'tunnelSessionTtlMs' | 'tunnelHttpsPort' | 'fontSize' | 'chatFontSize' | 'terminalFontSize' | 'editorFontSize'
   | 'padding' | 'cornerRadius' | 'inputBarOffset';
@@ -195,7 +195,7 @@ export type SanitizedSettings = Partial<Record<BooleanSettingsKey, boolean>>
     largeTextPasteBehavior?: 'ask' | 'attach' | 'inline' | 'inline-double-paste';
     documentAttachBehavior?: 'ask' | 'save' | 'convert';
     fileEditorKeymap?: 'default' | 'vim';
-    sessionGoalChecker?: 'classifier' | 'small-model';
+    sessionGoalChecker?: 'classifier' | 'small-model'; sessionGoalAuditTimeout?: 'default' | 'custom' | 'none';
     notificationMode?: 'always' | 'hidden-only';
     notificationTemplates?: object;
     sessionRetentionAction?: 'archive' | 'delete';

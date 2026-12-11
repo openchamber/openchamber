@@ -242,6 +242,10 @@ before touching the filesystem). Rationale: metadata rides every
     - terminal checks, cheapest first: assistant turn error → `blocked`;
       `tokensUsed >= tokenBudget` → `budgetLimited`;
       `turnsUsed >= ` the turn limit (Settings → Goal, `sessionGoalMaxAutoTurns`, 1–200, default 20; read on every tick) → `blocked`;
+    - the progress audit's deadline is Settings → Goal, `sessionGoalAuditTimeout` (`default`, `custom` or `none`) with
+      `sessionGoalAuditTimeoutSeconds` (1–3600), read on every tick. `default` keeps today's deadlines (15 s on the
+      classifier path, the prompt-size budget on the small-model path); `custom` replaces both; `none` removes only
+      that application deadline (see *Why the audit deadline is configurable*);
     - error classification is independent of `finish`: `aborted` and `MessageAbortedError`
       keeps the pause/resume behavior; only a `finish: "length"` with no
       error, or `MessageOutputLengthError`, is an in-progress truncation that
@@ -585,3 +589,21 @@ The predicate also rejects a retry window invalidated by a goal change, session
 status event, user abort or runtime stop.
 A rejected write returns `false` and emits no settlement notification. Direct
 OpenCode writes outside this store still lack a cross-process compare-and-set.
+
+### Why the audit deadline is configurable and not longer by default
+
+A local, single-slot evaluator endpoint queues the audit behind other work for
+longer than the default deadline (#7383); the late answer was discarded and the
+fallback queued at the same provider. The goal setting `sessionGoalAuditTimeout`
+lets that user raise the deadline (`custom`, seconds) or remove it (`none`) for
+the goal audit only. Unset keeps today's deadlines, so nobody else waits longer.
+The fallback chain, the two-failure `progress audit unavailable` block and the
+blocked-verdict rule do not change.
+
+`none` removes the application deadline, not cancellation. Each read attempt
+owns an `AbortController`; a pause, abort, archive, goal change, status event or
+runtime stop aborts the in-flight audit, and its result is dropped as stale
+without counting as a failed audit. Audits for one goal never overlap, because
+the next tick waits for the in-flight one. It is not unlimited waiting: the
+OpenCode SDK and Node `fetch` keep their own transport limits (about five
+minutes without response headers) and a provider may close the request.

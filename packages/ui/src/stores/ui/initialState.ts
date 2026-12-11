@@ -1,4 +1,4 @@
-import { DEFAULT_SESSION_GOAL_MAX_AUTO_TURNS } from '@/lib/sessionGoalTurnLimit';
+import { DEFAULT_SESSION_GOAL_AUDIT_TIMEOUT_SECONDS, DEFAULT_SESSION_GOAL_MAX_AUTO_TURNS } from '@/lib/sessionGoalTurnLimit';
 import { EMPTY_NOTIFICATION_TEMPLATES } from '../utils/notificationTemplates';
 import { DEFAULT_MONO_FONT, DEFAULT_UI_FONT, DEFAULT_UI_FONT_WEIGHT } from '@/lib/fontOptions';
 import { getStoredMobileKeyboardMode } from '@/lib/mobileKeyboardMode';
@@ -97,6 +97,8 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'sessionGoalEnabled'
   | 'sessionGoalChecker'
   | 'sessionGoalMaxAutoTurns'
+  | 'sessionGoalAuditTimeout'
+  | 'sessionGoalAuditTimeoutSeconds'
   | 'sessionGoalDefaultBudgetEnabled'
   | 'sessionGoalDefaultBudget'
   | 'collapsibleThinkingBlocks'
@@ -341,6 +343,8 @@ export const createInitialUIState = (): Pick<UIStore,
   sessionGoalEnabled: true,
   sessionGoalChecker: 'small-model',
   sessionGoalMaxAutoTurns: DEFAULT_SESSION_GOAL_MAX_AUTO_TURNS,
+  sessionGoalAuditTimeout: 'default',
+  sessionGoalAuditTimeoutSeconds: DEFAULT_SESSION_GOAL_AUDIT_TIMEOUT_SECONDS,
   sessionGoalDefaultBudgetEnabled: false,
   sessionGoalDefaultBudget: 200_000,
   collapsibleThinkingBlocks: true,

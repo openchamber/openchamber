@@ -93,6 +93,36 @@ describe('jev client timeout', () => {
     expect(calls.map((call) => call.signal.aborted)).toEqual([false, false]);
   });
 
+  it('waits past the default deadline when a call asks for none, and still answers', async () => {
+    vi.useFakeTimers();
+    const { calls, fetchImpl } = pendingFetch();
+    const pending = client(fetchImpl).ask({}, ENDPOINT, { timeoutMs: null });
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(calls[0].signal.aborted).toBe(false);
+    calls[0].respond();
+    await expect(pending).resolves.toMatchObject({ answers: ANSWER.answers });
+  });
+
+  it('applies a per-call deadline instead of the client default', async () => {
+    vi.useFakeTimers();
+    const { fetchImpl } = pendingFetch();
+    const pending = client(fetchImpl).ask({}, ENDPOINT, { timeoutMs: 30_000 });
+    const failed = expect(pending).rejects.toMatchObject({ code: 'timeout', message: expect.stringContaining('30000ms') });
+    await vi.advanceTimersByTimeAsync(29_000);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await failed;
+  });
+
+  it('aborts the request when the caller cancels, with or without a deadline', async () => {
+    const { calls, fetchImpl } = pendingFetch();
+    const cancel = new AbortController();
+    const pending = client(fetchImpl).ask({}, ENDPOINT, { timeoutMs: null, signal: cancel.signal });
+    const failed = expect(pending).rejects.toThrow();
+    cancel.abort();
+    await failed;
+    expect(calls[0].signal.aborted).toBe(true);
+  });
+
   it('reports an HTTP error before the timeout as it is', async () => {
     const fetchImpl = async () => ({ ok: false, status: 401, text: async () => '' });
     await expect(client(fetchImpl).ask({}, ENDPOINT)).rejects.toMatchObject({ status: 401 });
