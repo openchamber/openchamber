@@ -45,7 +45,11 @@ struct Reads {
 
 impl Reads {
     fn abandoned(&self) -> bool {
-        self.waiting == 0 && self.last.elapsed() > ABANDONED_AFTER
+        self.abandoned_at(Instant::now())
+    }
+
+    fn abandoned_at(&self, now: Instant) -> bool {
+        self.waiting == 0 && now.saturating_duration_since(self.last) > ABANDONED_AFTER
     }
 }
 
@@ -93,6 +97,12 @@ fn deliver(send: &mpsc::Sender<RouteStreamEvent>, reads: &SharedReads, abort: &P
 /// Starts reading `path` with `headers` on a thread of its own. Returns the
 /// stream's id.
 pub(super) fn open(server: Server, path: String, headers: Vec<(String, String)>) -> Result<u32, String> {
+    start(server, path, headers).map(|(id, _reader)| id)
+}
+
+/// `open`, also handing back the reading thread, which `open` lets run on
+/// its own.
+fn start(server: Server, path: String, headers: Vec<(String, String)>) -> Result<(u32, std::thread::JoinHandle<()>), String> {
     let id = NEXT_STREAM.fetch_add(1, Ordering::Relaxed);
     let abort = PreviewAbort::new();
     let reads: SharedReads = Arc::new(Mutex::new(Reads { waiting: 0, last: Instant::now() }));
@@ -132,11 +142,13 @@ pub(super) fn open(server: Server, path: String, headers: Vec<(String, String)>)
             forget(id);
         }
     });
-    if let Err(error) = reader {
-        forget(id);
-        return Err(error.to_string());
+    match reader {
+        Ok(reader) => Ok((id, reader)),
+        Err(error) => {
+            forget(id);
+            Err(error.to_string())
+        }
     }
-    Ok(id)
 }
 
 struct Waiting(SharedReads);
@@ -190,5 +202,248 @@ pub(super) async fn read(id: u32) -> Vec<RouteStreamEvent> {
 pub(super) fn close(id: u32) {
     if let Some(stream) = forget(id) {
         stream.abort.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::task::{Context, Poll, Wake, Waker};
+
+    const EVENT_STREAM_HEAD: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+
+    struct Unpark(std::thread::Thread);
+
+    impl Wake for Unpark {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+
+    /// Runs `read`'s future on this thread; tokio's channel and mutex wake it.
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        let waker = Waker::from(Arc::new(Unpark(std::thread::current())));
+        let mut context = Context::from_waker(&waker);
+        let mut future = std::pin::pin!(future);
+        loop {
+            if let Poll::Ready(output) = future.as_mut().poll(&mut context) {
+                return output;
+            }
+            std::thread::park();
+        }
+    }
+
+    fn listen() -> (TcpListener, String) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let hub = format!("http://{}", listener.local_addr().unwrap());
+        (listener, hub)
+    }
+
+    /// Accepts one request: the open connection, and its request line and
+    /// headers in lower case.
+    fn accept(listener: &TcpListener) -> (TcpStream, Vec<String>) {
+        let (stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut lines = Vec::new();
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if line == "\r\n" || line.is_empty() {
+                return (stream, lines);
+            }
+            lines.push(line.trim_end().to_ascii_lowercase());
+        }
+    }
+
+    /// Whether the client closed the connection; false when it is still open
+    /// after the 5 s read timeout.
+    fn closed_by_client(mut stream: TcpStream) -> bool {
+        let mut byte = [0u8; 1];
+        match stream.read(&mut byte) {
+            Ok(read) => read == 0,
+            Err(error) => !matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut),
+        }
+    }
+
+    fn registered(id: u32) -> bool {
+        open_streams().lock().unwrap().contains_key(&id)
+    }
+
+    fn finished(batch: &[RouteStreamEvent]) -> bool {
+        batch.is_empty() || batch.last().is_some_and(|step| step.kind == "end" || step.kind == "error")
+    }
+
+    fn read_to_the_end(id: u32) -> Vec<RouteStreamEvent> {
+        let mut steps = Vec::new();
+        loop {
+            let batch = block_on(read(id));
+            let done = finished(&batch);
+            steps.extend(batch);
+            if done {
+                return steps;
+            }
+        }
+    }
+
+    fn kinds(steps: &[RouteStreamEvent]) -> Vec<&str> {
+        steps.iter().map(|step| step.kind.as_str()).collect()
+    }
+
+    fn long_ago() -> Instant {
+        Instant::now().checked_sub(ABANDONED_AFTER + Duration::from_secs(1)).expect("the monotonic clock started over 91 s ago")
+    }
+
+    fn reads(last: Instant, waiting: usize) -> SharedReads {
+        Arc::new(Mutex::new(Reads { waiting, last }))
+    }
+
+    #[test]
+    fn delivers_the_head_then_the_body_in_order_then_the_end() {
+        let (listener, hub) = listen();
+        let server = std::thread::spawn(move || {
+            let (mut stream, request) = accept(&listener);
+            stream.write_all(EVENT_STREAM_HEAD).unwrap();
+            stream.write_all(b"data: one\n\n").unwrap();
+            stream.flush().unwrap();
+            stream.write_all(b"data: two\n\n").unwrap();
+            request
+        });
+        let headers = vec![
+            ("last-event-id".to_owned(), "7".to_owned()),
+            ("x-opencode-directory".to_owned(), "/repo".to_owned()),
+            ("authorization".to_owned(), "Bearer from-js".to_owned()),
+        ];
+        let (id, reader) = start(Server::anonymous(&hub), "/api/openchamber/events?heartbeat=25000".to_owned(), headers).unwrap();
+        let steps = read_to_the_end(id);
+        reader.join().unwrap();
+        let request = server.join().unwrap();
+
+        assert_eq!(request[0], "get /api/openchamber/events?heartbeat=25000 http/1.1");
+        assert!(request.contains(&"last-event-id: 7".to_owned()));
+        assert!(request.contains(&"x-opencode-directory: /repo".to_owned()));
+        assert!(!request.iter().any(|line| line.starts_with("authorization:")));
+        let kinds = kinds(&steps);
+        assert_eq!(kinds.first(), Some(&"open"));
+        assert_eq!(kinds.last(), Some(&"end"));
+        assert!(kinds[1..kinds.len() - 1].iter().all(|kind| *kind == "bytes"));
+        assert_eq!(steps[0].status, Some(200));
+        assert_eq!(steps[0].content_type.as_deref(), Some("text/event-stream"));
+        let body: Vec<u8> = steps.iter().filter_map(|step| step.bytes.clone()).flatten().collect();
+        assert_eq!(body, b"data: one\n\ndata: two\n\n");
+        assert!(!registered(id));
+    }
+
+    #[test]
+    fn a_refused_or_unreachable_stream_ends_in_an_error() {
+        let (listener, hub) = listen();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = accept(&listener);
+            stream.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy").unwrap();
+        });
+        let (id, reader) = start(Server::anonymous(&hub), "/api/openchamber/events".to_owned(), Vec::new()).unwrap();
+        let steps = read_to_the_end(id);
+        reader.join().unwrap();
+        server.join().unwrap();
+        assert_eq!(kinds(&steps), ["open", "error"]);
+        assert_eq!(steps[0].status, Some(503));
+        assert_eq!(steps[0].content_type.as_deref(), Some("text/plain"));
+        assert!(!registered(id));
+
+        let (gone, hub) = listen();
+        drop(gone);
+        let (id, reader) = start(Server::anonymous(&hub), "/api/openchamber/events".to_owned(), Vec::new()).unwrap();
+        let steps = read_to_the_end(id);
+        reader.join().unwrap();
+        assert_eq!(kinds(&steps), ["error"]);
+        assert_eq!(steps[0].message.as_deref(), Some("Could not reach the OpenChamber server"));
+        assert!(!registered(id));
+    }
+
+    #[test]
+    fn closing_from_js_aborts_the_upstream_and_forgets_the_stream() {
+        let (listener, hub) = listen();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = accept(&listener);
+            stream.write_all(EVENT_STREAM_HEAD).unwrap();
+            stream.write_all(b"data: one\n\n").unwrap();
+            stream.flush().unwrap();
+            closed_by_client(stream)
+        });
+        let (id, reader) = start(Server::anonymous(&hub), "/api/openchamber/events".to_owned(), Vec::new()).unwrap();
+        let mut steps = Vec::new();
+        while !steps.iter().any(|step: &RouteStreamEvent| step.kind == "bytes") {
+            let batch = block_on(read(id));
+            assert!(!finished(&batch), "the stream ended before its first bytes: {:?}", kinds(&batch));
+            steps.extend(batch);
+        }
+        close(id);
+        assert!(!registered(id));
+        reader.join().unwrap();
+        assert!(server.join().unwrap(), "the upstream connection stayed open after close");
+        assert!(block_on(read(id)).is_empty());
+    }
+
+    #[test]
+    fn a_stream_no_read_waits_on_is_reaped_at_its_next_step() {
+        let (listener, hub) = listen();
+        let (heartbeat, wait_for_heartbeat) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = accept(&listener);
+            stream.write_all(EVENT_STREAM_HEAD).unwrap();
+            stream.flush().unwrap();
+            wait_for_heartbeat.recv().unwrap();
+            stream.write_all(b": heartbeat\n\n").unwrap();
+            stream.flush().unwrap();
+            closed_by_client(stream)
+        });
+        let (id, reader) = start(Server::anonymous(&hub), "/api/openchamber/events".to_owned(), Vec::new()).unwrap();
+        assert_eq!(kinds(&block_on(read(id))), ["open"]);
+        open_streams().lock().unwrap().get(&id).unwrap().reads.lock().unwrap().last = long_ago();
+        heartbeat.send(()).unwrap();
+        reader.join().unwrap();
+        assert!(!registered(id));
+        assert!(server.join().unwrap(), "the upstream connection stayed open after the reaper closed the stream");
+        assert!(block_on(read(id)).is_empty());
+    }
+
+    #[test]
+    fn a_stream_is_abandoned_only_after_ninety_quiet_seconds_without_a_waiting_read() {
+        let start = Instant::now();
+        let quiet = Reads { waiting: 0, last: start };
+        assert!(!quiet.abandoned_at(start));
+        assert!(!quiet.abandoned_at(start + ABANDONED_AFTER));
+        assert!(quiet.abandoned_at(start + ABANDONED_AFTER + Duration::from_millis(1)));
+        let waited_on = Reads { waiting: 1, last: start };
+        assert!(!waited_on.abandoned_at(start + ABANDONED_AFTER * 10));
+    }
+
+    #[test]
+    fn a_full_queue_holds_the_next_step_until_there_is_room() {
+        let (send, mut receive) = mpsc::channel(1);
+        send.try_send(RouteStreamEvent::new("first")).unwrap();
+        assert!(matches!(send.try_send(RouteStreamEvent::new("probe")), Err(TrySendError::Full(_))));
+        let waiter = {
+            let (send, reads, abort) = (send.clone(), reads(Instant::now(), 0), PreviewAbort::new());
+            std::thread::spawn(move || deliver(&send, &reads, &abort, RouteStreamEvent::new("second")))
+        };
+        assert_eq!(receive.blocking_recv().map(|step| step.kind), Some("first".to_owned()));
+        assert!(waiter.join().unwrap());
+        assert_eq!(receive.blocking_recv().map(|step| step.kind), Some("second".to_owned()));
+        assert!(receive.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_full_queue_gives_up_when_the_stream_is_aborted_abandoned_or_closed() {
+        let (send, receive) = mpsc::channel(1);
+        send.try_send(RouteStreamEvent::new("first")).unwrap();
+        let aborted = PreviewAbort::new();
+        aborted.abort();
+        assert!(!deliver(&send, &reads(Instant::now(), 0), &aborted, RouteStreamEvent::new("second")));
+        assert!(!deliver(&send, &reads(long_ago(), 0), &PreviewAbort::new(), RouteStreamEvent::new("second")));
+        drop(receive);
+        assert!(!deliver(&send, &reads(Instant::now(), 0), &PreviewAbort::new(), RouteStreamEvent::new("second")));
     }
 }
