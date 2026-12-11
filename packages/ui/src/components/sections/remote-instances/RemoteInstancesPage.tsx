@@ -56,7 +56,6 @@ import {
   type DesktopSshPortForwardType,
 } from '@/lib/desktopSsh';
 import {
-  desktopHostProbe,
   desktopHostsGet,
   desktopHostsPatch,
   desktopHostsSet,
@@ -64,13 +63,11 @@ import {
   desktopPairingRedeemRequest,
   getDesktopHostApiUrl,
   normalizeHostUrl,
-  probeRelayDesktopHost,
   redactSensitiveUrl,
   resolveDesktopHostUrl,
   relayHostDisplayUrl,
   type DesktopHost,
   type DesktopHostRelay,
-  type HostProbeResult,
 } from '@/lib/desktopHosts';
 import { createRelayTunnelClient } from '@/lib/relay/tunnel-client';
 import { getDesktopLanAddress, isDesktopLocalOriginActive, isDesktopShell } from '@/lib/desktop';
@@ -78,12 +75,13 @@ import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 import { loadDesktopSettings } from '@/lib/persistence';
 import { captureRuntimeInstance, getRuntimeApiBaseUrl, getRuntimeKey, subscribeRuntimeEndpointChanged, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import type { PairingTransportOptions } from './pairingTransport';
-import { runtimeKeyForDesktopHost } from '@/lib/desktopCurrentHost';
+import { LOCAL_HOST_ID, resolveCurrentDesktopHost, runtimeKeyForDesktopHost } from '@/lib/desktopCurrentHost';
 import { useDurationTickerNow, useWaitingBlink } from '@/hooks/useDurationTicker';
 import { Spinner } from '@/components/ui/spinner';
 import { useSshConfirmation } from './useSshConfirmation';
 import { ConnectedDevicesList } from './ConnectedDevicesList';
 import { desktopWindowControls } from './desktopWindowControls';
+import { useHostProbes } from './useHostProbes';
 import { MachineAccessField, MachinesSection, ThisComputerSection, type DesktopWindows } from '@/components/sections/machines/MachinesSection';
 import { machineRequestErrorText } from '@/components/sections/machines/machine-error';
 import { addMachine as registerMachine } from '@/lib/locations/nodes-api';
@@ -462,7 +460,7 @@ export const RemoteInstancesPage: React.FC = () => {
   const [isPrimaryActionPending, setIsPrimaryActionPending] = React.useState(false);
   const [isRetryPending, setIsRetryPending] = React.useState(false);
   const [directHosts, setDirectHosts] = React.useState<DesktopHost[]>([]);
-  const [directHostStatus, setDirectHostStatus] = React.useState<Record<string, HostProbeResult>>({});
+  const directHostStatus = useHostProbes(directHosts, showInstanceManagement);
   const [directDefaultHostId, setDirectDefaultHostId] = React.useState<string | null>('local');
   const [directLoading, setDirectLoading] = React.useState(false);
   const [directSaving, setDirectSaving] = React.useState(false);
@@ -529,6 +527,11 @@ export const RemoteInstancesPage: React.FC = () => {
   React.useEffect(() => {
     void loadDirectHosts();
   }, [loadDirectHosts]);
+
+  const rereadDirectHosts = React.useCallback(() => void desktopHostsGet().then(({ hosts, defaultHostId }) => {
+    setDirectDefaultHostId(defaultHostId || 'local');
+    setDirectHosts((current) => (JSON.stringify(current) === JSON.stringify(hosts) ? current : hosts));
+  }, () => undefined), []);
 
   const persistDirectHosts = React.useCallback(async (hosts: DesktopHost[], defaultHostId: string | null = directDefaultHostId) => {
     setDirectSaving(true);
@@ -806,38 +809,6 @@ export const RemoteInstancesPage: React.FC = () => {
   const setDefaultDirectHost = React.useCallback(async (id: string) => {
     await persistDirectHosts(directHosts, id);
   }, [directHosts, persistDirectHosts]);
-
-  React.useEffect(() => {
-    if (!showInstanceManagement || directHosts.length === 0) return;
-    let cancelled = false;
-    void Promise.all(directHosts.map(async (host) => {
-      const relayProbe = () => probeRelayDesktopHost(host.relay!, { clientToken: host.clientToken || null, requestHeaders: host.requestHeaders || null }).catch((): HostProbeResult => ({ status: 'unreachable', latencyMs: 0 }));
-      if (host.relay && !host.apiUrl) {
-        return [host.id, await relayProbe()] as const;
-      }
-      const url = normalizeHostUrl(getDesktopHostApiUrl(host));
-      if (!url) {
-        return [host.id, host.relay ? await relayProbe() : ({ status: 'unreachable', latencyMs: 0 } as HostProbeResult)] as const;
-      }
-      const direct = await desktopHostProbe(url, {
-        clientToken: host.clientToken || null,
-        requestHeaders: host.requestHeaders || null,
-        expectedServerId: host.relay?.serverId ?? null,
-      })
-        .catch((): HostProbeResult => ({ status: 'unreachable', latencyMs: 0 }));
-      if ((direct.status === 'unreachable' || direct.status === 'wrong-service' || direct.status === 'incompatible') && host.relay) {
-        const relayResult = await relayProbe();
-        if (relayResult.status === 'ok' || relayResult.status === 'relay-limit') return [host.id, relayResult] as const;
-      }
-      return [host.id, direct] as const;
-    })).then((entries) => {
-      if (cancelled) return;
-      setDirectHostStatus(Object.fromEntries(entries));
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [directHosts, showInstanceManagement]);
 
   const loadRemoteClients = React.useCallback(async (options?: { silent?: boolean }) => {
     if (!clientAuth) return;
@@ -1127,10 +1098,12 @@ export const RemoteInstancesPage: React.FC = () => {
     setSettingsDialogOpen(false);
   }, [setSettingsDialogOpen, t]);
 
+  const currentHost = directHosts.find((host) => runtimeKeyForDesktopHost(host) === runtimeKey) ?? resolveCurrentDesktopHost(runtimeKey.startsWith('host:') ? [] : directHosts);
   const desktopWindows: DesktopWindows | undefined = showInstanceManagement ? {
     hosts: directHosts,
+    otherServerName: currentHost.id === LOCAL_HOST_ID ? undefined : currentHost.label,
     loading: directLoading || isLoading,
-    refresh: loadDirectHosts,
+    refresh: rereadDirectHosts,
     connectAccountMachine: async (machine, granted) => {
       const outcome = await connectDesktopAccountMachine(machine, granted);
       if (outcome === 'connected') setSettingsDialogOpen(false);
@@ -1139,6 +1112,7 @@ export const RemoteInstancesPage: React.FC = () => {
     controlsFor: desktopWindowControls({
       t,
       defaultHostId: directDefaultHostId,
+      currentHostId: currentHost.id,
       probes: directHostStatus,
       sshInstances: instances,
       sshStatuses: statusesById,

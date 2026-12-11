@@ -26,6 +26,7 @@ import { browserCanOpen, machineDetails, machineNotice, visibleProjects } from '
 import { satelliteSummaryOf, satelliteTone } from './satellite-readiness';
 import { SatelliteProjects } from './SatelliteProjects';
 import { MachineUpdateAction, MachineUpdateStatus } from './MachineUpdateAction';
+import { AccountMachineConnect, AccountMachineState, type AccountMachineLink } from './AccountMachineRow';
 import { AccountWindowNotice } from './AccountWindowNotice';
 import { MachineAccountMenuItems, MachineAccountNotice, type MachineAccount } from './MachineAccountFacts';
 import type { AccountWindowAction } from './useAccountWindows';
@@ -43,6 +44,7 @@ export interface MachineWindowControls {
   address: string;
   status: { reach: Machine['reach']; text: string } | null;
   isDefault: boolean;
+  isCurrent: boolean;
   connection?: { connected: boolean; toggle: () => void };
   switchTo: () => void;
   openWindow: () => void;
@@ -54,18 +56,20 @@ export interface MachineWindowControls {
 interface MachineRowProps {
   machine: Machine | null;
   controls?: MachineWindowControls[];
+  listedOnOtherServer?: string | undefined;
   onChange: (id: string, change: (previous: Machine | undefined) => Machine | null | undefined) => void;
   onSetUpAccount?: (() => void) | undefined;
   onPairAgain?: () => void;
   accountWindow?: AccountWindowAction | null;
+  accountLink?: AccountMachineLink | undefined;
   account?: MachineAccount | null;
   accountPending?: boolean;
 }
 
-export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, onPairAgain, accountWindow, account, accountPending = false }: MachineRowProps) {
+export function MachineRow({ machine, controls = [], listedOnOtherServer, onChange, onSetUpAccount, onPairAgain, accountWindow, accountLink, account, accountPending = false }: MachineRowProps) {
   const { t } = useI18n();
   const { isMobile } = useDeviceInfo();
-  const [dialog, setDialog] = React.useState<'rename' | 'remove' | 'slots' | null>(null);
+  const [dialog, setDialog] = React.useState<'rename' | 'remove' | 'remove-connection' | 'slots' | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [name, setName] = React.useState('');
   const [slotCount, setSlotCount] = React.useState(1);
@@ -88,7 +92,8 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
     }));
   }, [localProjects, node?.projects]);
   const fromAccount = machine?.source === 'account';
-  const primary = controls[0];
+  const hasWindow = controls.length > 0;
+  const primary = listedOnOtherServer === undefined ? controls[0] : undefined;
   const displayName = machine?.name ?? primary?.label ?? '';
   const direct = machine?.routes.find((route) => route.kind === 'direct');
   const openUrl = primary ? undefined : direct?.url ?? undefined;
@@ -159,8 +164,14 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
           const { revoked } = await removeMachine(machine.id);
           if (!revoked) toast.warning(t('settings.machines.removedWithoutRevocation', { name: displayName }));
         }
-        for (const entry of controls) await entry.remove();
+        if (listedOnOtherServer === undefined) for (const entry of controls) await entry.remove();
         return () => null;
+      });
+    }
+    if (dialog === 'remove-connection') {
+      void run(async () => {
+        for (const entry of controls) await entry.remove();
+        return (previous) => previous;
       });
     }
     if (dialog === 'slots' && machine) {
@@ -182,6 +193,13 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
   const visibleUnlinkedProjects = projects.filter((project) => !linkedProjectPaths.has(normalizePath(project.directory)));
   const hasVisibleProjects = visibleLinkedCheckouts.length > 0 || visibleUnlinkedProjects.length > 0;
   const slots = online ? hub?.slots : undefined;
+  const removing = dialog === 'remove' || dialog === 'remove-connection';
+  const dialogTitle = {
+    rename: t('settings.machines.rename'),
+    slots: t('settings.machines.slotsEditTitle', { name: displayName }),
+    remove: listedOnOtherServer === undefined ? t('settings.machines.removeTitle', { name: displayName }) : t('settings.machines.removeFromTitle', { name: displayName, computer: listedOnOtherServer }),
+    'remove-connection': t('settings.machines.window.removeTitle', { name: displayName }),
+  };
 
   return (
     <div className="oc-tile flex min-w-0 flex-col gap-3 rounded-xl p-3.5">
@@ -191,6 +209,7 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
             <Icon name="server" className="size-4 shrink-0 text-muted-foreground" />
             <span dir="auto" className="truncate typography-ui-label font-medium" title={displayName}>{displayName}</span>
             <span className={cn('size-1.5 shrink-0 rounded-full', reachDot[reach])} title={reachText} role="img" aria-label={reachText} />
+            {controls.some((entry) => entry.isCurrent) && <span className="shrink-0 typography-micro text-muted-foreground">{t('desktopHostSwitcher.header.current')}</span>}
             {controls.some((entry) => entry.isDefault) && <span className="shrink-0 typography-micro text-muted-foreground">{t('desktopHostSwitcher.header.default')}</span>}
             {satelliteSummary && (
               <span className={cn('shrink-0 rounded-full px-1.5 py-0.5 typography-micro font-medium', satelliteTone[satelliteSummary])}>
@@ -213,8 +232,10 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
           {needsUpdate && <div dir="auto" className="typography-meta text-[var(--status-warning-text)]">{t('settings.machines.updateForSessions', { name: displayName })}</div>}
           {hub && <MachineUpdateStatus machine={hub} />}
           {error?.diagnostic && <div className="truncate typography-micro text-muted-foreground" dir="ltr" title={error.diagnostic}>{error.diagnostic}</div>}
+          {accountLink && <AccountMachineState {...accountLink} />}
           <AccountWindowNotice action={accountWindow} name={displayName} />
         </div>
+        {accountLink && <AccountMachineConnect {...accountLink} />}
         {hub && <MachineUpdateAction machine={hub} variant="row" className="mt-0.5" onMachineChange={(next) => onChange(hub.id, () => next)} />}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -253,10 +274,10 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
             ))}
             {accountWindow && (
               <DropdownMenuItem disabled={accountWindow.disabled} onClick={accountWindow.open}>
-                {t(primary ? 'settings.machines.window.reconnect' : 'settings.machines.window.switch')}
+                {t(hasWindow ? 'settings.machines.window.reconnect' : 'settings.machines.window.switch')}
               </DropdownMenuItem>
             )}
-            {machine && (primary || accountWindow) && <DropdownMenuSeparator />}
+            {machine && (hasWindow || accountWindow) && <DropdownMenuSeparator />}
             {machine && <DropdownMenuItem onClick={() => { setName(displayName); setDialog('rename'); }}>{t('settings.machines.rename')}</DropdownMenuItem>}
             {hub && (
               <DropdownMenuCheckboxItem
@@ -280,12 +301,17 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
             )}
             {openUrl && (canOpenHere
               ? <DropdownMenuItem onClick={() => void openExternalUrl(openUrl)}>{t('settings.machines.openTab')}</DropdownMenuItem>
-              : <DropdownMenuItem disabled>{t('settings.machines.openTabUnavailable', { name: displayName })}</DropdownMenuItem>)}
+              : !hasWindow && <DropdownMenuItem disabled>{t('settings.machines.openTabUnavailable', { name: displayName })}</DropdownMenuItem>)}
             {account && <DropdownMenuSeparator />}
             <MachineAccountMenuItems account={account} />
             <DropdownMenuSeparator />
+            {listedOnOtherServer !== undefined && (
+              <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setDialog('remove-connection')}>
+                {t('settings.machines.window.remove')}
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setDialog('remove')}>
-              {t('settings.machines.remove')}
+              {listedOnOtherServer === undefined ? t('settings.machines.remove') : t('settings.machines.removeFrom', { computer: listedOnOtherServer })}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -338,8 +364,9 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
       <Dialog open={dialog !== null} onOpenChange={(open) => { if (!open && !busy) setDialog(null); }}>
         <DialogContent className="sm:max-w-md" showCloseButton={!busy}>
           <DialogHeader>
-            <DialogTitle>{dialog === 'remove' ? t('settings.machines.removeTitle', { name: displayName }) : dialog === 'slots' ? t('settings.machines.slotsEditTitle', { name: displayName }) : t('settings.machines.rename')}</DialogTitle>
+            <DialogTitle>{dialogTitle[dialog ?? 'rename']}</DialogTitle>
             {dialog === 'remove' && <DialogDescription>{t(primary ? 'settings.machines.removeDescriptionWindow' : 'settings.machines.removeDescription')}</DialogDescription>}
+            {dialog === 'remove-connection' && <DialogDescription>{t('settings.machines.window.removeDescription', { name: displayName, computer: listedOnOtherServer ?? '' })}</DialogDescription>}
             {dialog === 'slots' && <DialogDescription>{t('settings.machines.slotsEditInfo', { name: displayName })}</DialogDescription>}
           </DialogHeader>
           <form className="space-y-4" onSubmit={submit}>
@@ -351,8 +378,8 @@ export function MachineRow({ machine, controls = [], onChange, onSetUpAccount, o
             )}
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setDialog(null)} disabled={busy}>{t('settings.machines.cancel')}</Button>
-              <Button type="submit" variant={dialog === 'remove' ? 'destructive' : 'default'} disabled={busy || (dialog === 'rename' && !name.trim())}>
-                {dialog === 'remove' ? t('settings.machines.remove') : t('settings.machines.save')}
+              <Button type="submit" variant={removing ? 'destructive' : 'default'} disabled={busy || (dialog === 'rename' && !name.trim())}>
+                {t(removing ? 'settings.machines.remove' : 'settings.machines.save')}
               </Button>
             </DialogFooter>
           </form>

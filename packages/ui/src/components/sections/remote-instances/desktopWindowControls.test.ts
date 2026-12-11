@@ -18,6 +18,7 @@ test('opens a disconnected SSH machine in its own window only after its connecti
   const controlsFor = desktopWindowControls({
     t: (key) => key,
     defaultHostId: null,
+    currentHostId: 'local',
     probes: {},
     sshInstances: [ssh],
     sshStatuses: {},
