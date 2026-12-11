@@ -68,6 +68,7 @@ export const movedSchema = z.object({
   sessionId: z.string().min(1),
   directory: text,
   worktree: z.object({ name: text, branch: text, path: text }).optional().catch(undefined),
+  stashNotDropped: text,
 });
 
 export const memorySavedSchema = z.object({

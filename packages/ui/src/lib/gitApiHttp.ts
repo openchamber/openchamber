@@ -62,6 +62,7 @@ import type {
   ResetToCommitResponse,
 } from './api/types';
 import { GitNetworkOperationRequestError, GitWorktreeRequestError } from './api/types';
+import { GitStashAppliedError } from './api/gitStashAppliedError';
 import {
   gitIdentityMutationResultSchema,
   gitIdentityProfileSchema,
@@ -1999,10 +2000,8 @@ const postStashRef = async (directory: string, path: string, options: { ref: str
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(options),
   });
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ error: response.statusText }));
-    throw new Error(error.error || `Failed to ${path}`);
-  }
+  const failure = response.ok ? null : await response.json().catch(() => ({ error: response.statusText }));
+  if (failure) throw failure.applied === true ? new GitStashAppliedError(failure.error) : new Error(failure.error || `Failed to ${path}`);
   return completeStatusMutation(directory, response);
 };
 

@@ -1,8 +1,9 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { simpleGit } from 'simple-git';
 
 import {
   createWorktree,
@@ -16,6 +17,7 @@ import {
   stashPush,
   waitForActiveWorktreeBootstrap,
 } from '../git/service.js';
+import { createStashOperations } from '../git/stash.js';
 import { createSessionWorktreeMover } from './worktree-move.js';
 
 const ROOT = '/repo/app';
@@ -68,7 +70,7 @@ const createMover = ({ changes = true, applyFails = false, moveFails = false, re
     }),
     stashDrop: vi.fn(async (directory, { ref }) => {
       calls.push(['stashDrop', directory, ref]);
-      const index = stashes.findIndex((entry) => entry.ref === ref);
+      const index = stashes.findIndex((entry) => entry.hash === ref);
       if (index === -1) throw new Error(`no stash ${ref}`);
       stashes.splice(index, 1);
     }),
@@ -564,5 +566,102 @@ describe('a move that fails after the worktree exists', () => {
     await expect(moveInto(repo, { branchName: 'made', startRef: 'feature' })).rejects.toMatchObject({ statusCode: 409 });
 
     expect(tipOf(repo, 'made')).toBe('');
+  }, 30_000);
+});
+
+describe('a move while another worktree stashes', () => {
+  // Another worktree pushes a stash right before the move's drop, a second
+  // after the carried stash or in the same second, when git cannot tell them apart.
+  const createFixture = ({ sameSecond }) => {
+    process.env.XDG_DATA_HOME = tempDir();
+    const repo = tempDir();
+    git(repo, 'init', '-q', '-b', 'main');
+    git(repo, 'config', 'user.email', 'test@example.com');
+    git(repo, 'config', 'user.name', 'Test User');
+    fs.writeFileSync(path.join(repo, 'carried.txt'), 'committed\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-qm', 'Initial commit');
+    fs.writeFileSync(path.join(repo, 'carried.txt'), 'the agent edit\n');
+    const other = path.join(tempDir(), 'other');
+    git(repo, 'worktree', 'add', '-q', '-b', 'other-task', other);
+    let pushed = false;
+    const stash = createStashOperations(async (directory) => {
+      const repository = simpleGit(directory);
+      return {
+        git: {
+          raw: async (args) => {
+            const drop = (args[0] === 'reflog' && args[1] === 'delete') || (args[0] === 'stash' && args[1] === 'drop');
+            if (drop && !pushed) {
+              pushed = true;
+              const loggedAt = /\{(\d+)\}/.exec(git(repo, 'log', '-g', '--date=unix', '-1', '--format=%gd', 'refs/stash'))[1];
+              fs.writeFileSync(path.join(other, 'other.txt'), 'other work\n');
+              execFileSync('git', ['stash', 'push', '-q', '-u', '-m', 'other work'], {
+                cwd: other, env: sameSecond ? { ...process.env, GIT_COMMITTER_DATE: `@${loggedAt} +0000` } : process.env,
+              });
+            }
+            return repository.raw(args);
+          },
+        },
+      };
+    }, async (directory, args) => spawn('git', args, { cwd: directory }));
+    const moveSession = vi.fn();
+    const mover = createSessionWorktreeMover({
+      createWorktree,
+      removeWorktree,
+      waitForWorktreeReady: async (directory) => {
+        await waitForActiveWorktreeBootstrap(directory);
+        return { setupStillRunning: false };
+      },
+      resolveStartDirectory: async ({ worktreeRoot }) => ({ directory: worktreeRoot, fallback: null }),
+      hydrateCheckout: async () => ({ status: 'not-needed', submodules: [], lfs: [] }),
+      bootstrapStore: { read: async () => null, write: async (_directory, state) => state, remove: async () => true },
+      stashPush,
+      getPathsWithoutChanges,
+      stashApply: stash.stashApply,
+      stashDrop: stash.stashDrop,
+      listStashes: stash.listStashes,
+      getBranches,
+      resolvePrimaryWorktreeRoot,
+      moveSession,
+      resolveWorktreeSetup: async () => NO_SETUP,
+      warn: vi.fn(),
+    });
+    const listed = () => git(repo, 'stash', 'list', '--format=%gs').trim().split('\n').filter(Boolean);
+    const move = () => mover.move({ sessionId: 'ses_1', directory: repo, name: 'carry-wt', carry: ['carried.txt'] });
+    return { repo, move, moveSession, listed };
+  };
+  const CARRIED = 'On main: OpenChamber: session ses_1 moved to worktree carry-wt';
+  const LOST = /Git dropped the stash "On other-task: other work", which another worktree added at that moment, in place of this one.*git fsck --lost-found/;
+
+  it('carries the files over, drops its stash and keeps the other worktree\'s stash pushed a second later', async () => {
+    const { repo, move, listed } = createFixture({ sameSecond: false });
+
+    const result = await move();
+
+    expect(fs.readFileSync(path.join(result.directory, 'carried.txt'), 'utf8')).toBe('the agent edit\n');
+    expect(fs.readFileSync(path.join(repo, 'carried.txt'), 'utf8')).toBe('committed\n');
+    expect(listed()).toEqual(['On other-task: other work']);
+    expect(result.stashNotDropped).toBeUndefined();
+  }, 30_000);
+
+  it('carries the files over and tells the agent how to find a stash git dropped in place of its own', async () => {
+    const { repo, move, listed } = createFixture({ sameSecond: true });
+
+    const result = await move();
+
+    expect(fs.readFileSync(path.join(result.directory, 'carried.txt'), 'utf8')).toBe('the agent edit\n');
+    expect(listed()).toEqual([CARRIED]);
+    expect(result.stashNotDropped).toMatch(new RegExp(`^The changes moved, but their stash [0-9a-f]{40} \\(${CARRIED}\\) could not be dropped: ${LOST.source}`));
+  }, 30_000);
+
+  it('puts the files back and says so when only dropping its stash fails', async () => {
+    const { repo, move, moveSession, listed } = createFixture({ sameSecond: true });
+    moveSession.mockRejectedValue(new Error('session not found'));
+
+    await expect(move()).rejects.toThrow(new RegExp(`^session not found\\. The uncommitted changes are back in .*, but dropping their stash [0-9a-f]{40} \\(.*\\) failed: ${LOST.source}`));
+
+    expect(fs.readFileSync(path.join(repo, 'carried.txt'), 'utf8')).toBe('the agent edit\n');
+    expect(listed()).toEqual([CARRIED]);
+    expect(git(repo, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(2);
   }, 30_000);
 });

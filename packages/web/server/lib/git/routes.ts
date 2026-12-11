@@ -68,7 +68,7 @@ type UncheckedFields = {
 };
 type ErrorFields = {
   readonly message?: unknown; readonly code?: unknown; readonly status?: unknown; readonly statusCode?: unknown;
-  readonly reason?: unknown; readonly stderr?: unknown; readonly stdout?: unknown; readonly remoteName?: unknown;
+  readonly reason?: unknown; readonly stderr?: unknown; readonly stdout?: unknown; readonly remoteName?: unknown; readonly applied?: unknown;
 };
 type RouteHandler = (req: Request, res: Response, next: NextFunction) => Promise<void | Response>;
 
@@ -1237,7 +1237,7 @@ export function registerGitRoutes(app: Application, {
       res.json(await stashPop(directory, fieldsOf(req.body)));
     } catch (error) {
       console.error('Failed to pop stash:', error);
-      res.status(errorFields(error)?.statusCode === 400 ? 400 : 500).json({ error: messageOf(error) || 'Failed to pop stash' });
+      res.status(errorFields(error)?.statusCode === 400 ? 400 : 500).json({ error: messageOf(error) || 'Failed to pop stash', applied: errorFields(error)?.applied === true });
     }
   });
 

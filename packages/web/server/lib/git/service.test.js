@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -9,6 +9,7 @@ import { createWorktreeBootstrapStore } from './worktree-bootstrap-storage.js';
 import { parseDiffFiles } from '../walkthrough/hunks.js';
 import { loadSourceSections, parseSource, sourceKey } from '../walkthrough/sources.js';
 import { registerGitRoutes } from './routes.js';
+import { createStashOperations } from './stash.js';
 import { isUserAction } from '../environment/refresh-scope.js';
 import { normalizeGitOutputPath } from './output-path.js';
 import { resolveSshAuthSock } from './ssh-auth-sock.js';
@@ -8997,6 +8998,499 @@ describe('carry path validation and stashing', () => {
     await expect(stashDrop(repo, { ref: popped.hash })).rejects.toThrow('no longer in the list');
     expect(fs.existsSync(path.join(repo, 'popped.txt'))).toBe(false);
     await expect(messages()).resolves.toHaveLength(2);
+  });
+
+  // `git stash drop` takes a position, so a stash another worktree adds while
+  // one is being dropped can take the requested one's place. `race` runs in
+  // place of the first command that drops a stash and returns what git printed;
+  // `onCommand` runs before every later git command. Stashes made here are
+  // dated OLD unless a time is given, so the drop can tell them by second.
+  const OLD = '2020-01-01T00:00:00Z';
+  // Git words a hook's refusal differently across versions.
+  const hookRefusal = (message) => message.replace(/fatal: (?:ref updates aborted by hook|in 'prepared' phase, update aborted by the reference-transaction hook)/, 'HOOK REFUSED');
+  const dropRace = (race, { older = false, reftable = false, folder = '' } = {}) => {
+    if (!canRunGit()) return null;
+    const repo = path.join(createTempDir(), folder);
+    fs.mkdirSync(repo, { recursive: true });
+    runGit(repo, ['init', '-b', 'main', ...(reftable ? ['--ref-format=reftable'] : [])]);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    runGit(repo, ['commit', '--allow-empty', '-m', 'Initial commit']);
+    const other = createTempDir();
+    fs.rmSync(other, { recursive: true, force: true });
+    runGit(repo, ['worktree', 'add', '-b', 'other-task', other, 'HEAD']);
+    const gitAt = (cwd, time, args) => execFileSync('git', args, {
+      cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: time ? { ...process.env, GIT_COMMITTER_DATE: time } : process.env,
+    });
+    let raced = false;
+    let onCommand = () => {};
+    let onRefDelete = () => {};
+    const startGit = async (directory, args) => {
+      if (args[0] === 'update-ref') onRefDelete();
+      return spawn('git', args, { cwd: directory });
+    };
+    const operations = createStashOperations(async (directory) => {
+      const git = simpleGit(directory);
+      return {
+        git: {
+          raw: async (args) => {
+            const drop = (args[0] === 'reflog' && args[1] === 'delete') || (args[0] === 'stash' && args[1] === 'drop');
+            if (drop && !raced) {
+              raced = true;
+              return race(() => git.raw(args));
+            }
+            onCommand(args);
+            return git.raw(args);
+          },
+        },
+      };
+    }, startGit);
+    const pushFromOther = (time = null) => {
+      fs.writeFileSync(path.join(other, 'agent.txt'), 'agent\n');
+      gitAt(other, time, ['stash', 'push', '-u', '-m', 'agent work']);
+      return runGit(other, ['rev-parse', 'stash@{0}']).trim();
+    };
+    const listed = () => runGit(repo, ['stash', 'list', '--format=%H %gs']).trim().split('\n').filter(Boolean);
+    const storeLabelled = (label = 'custom label', file = 'labelled.txt', time = OLD) => {
+      fs.writeFileSync(path.join(repo, file), `${label}\n`);
+      runGit(repo, ['add', file]);
+      const hash = runGit(repo, ['stash', 'create']).trim();
+      runGit(repo, ['reset', '-q', '--hard']);
+      gitAt(repo, time, ['stash', 'store', '-m', label, hash]);
+      return hash;
+    };
+    const oldest = older ? storeLabelled('older', 'older.txt') : null;
+    fs.writeFileSync(path.join(repo, 'mine.txt'), 'mine\n');
+    gitAt(repo, OLD, ['stash', 'push', '-u', '-m', 'mine']);
+    const mine = runGit(repo, ['rev-parse', 'stash@{0}']).trim();
+    return { repo, mine, oldest, operations, pushFromOther, listed, storeLabelled, gitAt, onCommand: (hook) => { onCommand = hook; }, onRefDelete: (hook) => { onRefDelete = hook; } };
+  };
+
+  it.each([['files', false], ['reftable', true]])('drops the last stash and leaves no stash ref behind (%s refs)', async (_format, reftable) => {
+    const fixture = dropRace((drop) => drop(), { reftable });
+    if (!fixture) return;
+    const { repo, mine, operations, listed } = fixture;
+
+    await operations.stashDrop(repo, { ref: mine });
+    expect(listed()).toEqual([]);
+    expect(() => runGit(repo, ['rev-parse', '-q', '--verify', 'refs/stash'])).toThrow();
+  });
+
+  // Git empties the list, and another window stores B and then the dropped
+  // commit again before the emptied stash ref is deleted.
+  // A reftable repository ignores a reflog file left at the files path, and git
+  // prints a folder name with a line break as it is.
+  it.each([
+    ['files refs', false, false, ''],
+    ['reftable refs', true, false, ''],
+    ['reftable refs with an empty reflog file left from files refs', true, true, ''],
+    ['files refs in a folder whose name holds a line break', false, false, 'line\nbreak'],
+    ['reftable refs in a folder whose name holds a line break', true, false, 'line\nbreak'],
+  ])('keeps a stash stored after the list was emptied and before the stash ref goes (%s)', async (_layout, reftable, leftFile, folder) => {
+    if (folder && process.platform === 'win32') return;
+    let other;
+    const fixture = dropRace((drop) => drop(), { reftable, folder });
+    if (!fixture) return;
+    const { repo, mine, operations, listed, storeLabelled, onRefDelete } = fixture;
+    if (leftFile) {
+      fs.mkdirSync(path.join(repo, '.git', 'logs', 'refs'), { recursive: true });
+      fs.writeFileSync(path.join(repo, '.git', 'logs', 'refs', 'stash'), '');
+    }
+    onRefDelete(() => {
+      onRefDelete(() => {});
+      other = storeLabelled('B label', 'b.txt', null);
+      runGit(repo, ['stash', 'store', '-m', 'again', mine]);
+    });
+
+    await expect(operations.stashDrop(repo, { ref: mine })).resolves.toEqual({ success: true, ref: mine });
+    expect(listed()).toEqual([`${mine} again`, `${other} B label`]);
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('keeps the stash ref and says so when the emptied stash reflog cannot be read', async () => {
+    const fixture = dropRace((drop) => drop());
+    if (!fixture) return;
+    const { repo, mine, operations, onRefDelete } = fixture;
+    const log = path.join(repo, '.git', 'logs', 'refs', 'stash');
+    onRefDelete(() => fs.chmodSync(log, 0o000));
+
+    await expect(operations.stashDrop(repo, { ref: mine })).rejects.toThrow(new RegExp(`^The stash was dropped, but refs/stash may still name its commit ${mine}, as removing that ref was not confirmed \\(EACCES`));
+    expect(runGit(repo, ['rev-parse', 'refs/stash']).trim()).toBe(mine);
+  });
+
+  it.each([['lets the drop remove the stash ref', false], ['refuses, so the stash ref stays and the drop says so', true]])('runs the reference-transaction hook set in core.hooksPath, which %s', async (_name, refuses) => {
+    const fixture = dropRace((drop) => drop());
+    if (!fixture) return;
+    const { repo, mine, operations, listed } = fixture;
+    const hooks = path.join(repo, 'own-hooks');
+    const calls = path.join(repo, 'hook-calls.txt');
+    fs.mkdirSync(hooks);
+    fs.writeFileSync(path.join(hooks, 'reference-transaction'), `#!/bin/sh\necho "$1 $(cat) $(git config core.hooksPath)" >> '${calls}'\n${refuses ? '[ "$1" = prepared ] && exit 1\n' : ''}exit 0\n`, { mode: 0o755 });
+    runGit(repo, ['config', 'core.hooksPath', hooks]);
+    const zero = '0'.repeat(mine.length);
+
+    const failure = await operations.stashDrop(repo, { ref: mine }).catch((error) => error);
+    if (refuses) {
+      expect(hookRefusal(failure.message)).toBe(`The stash was dropped, but refs/stash may still name its commit ${mine}, as removing that ref was not confirmed (HOOK REFUSED). While git stash list is empty, git stash pop and git stash apply without a stash name would apply it again; the next stash saved replaces it`);
+      expect(runGit(repo, ['rev-parse', 'refs/stash']).trim()).toBe(mine);
+    } else {
+      expect(failure).toEqual({ success: true, ref: mine });
+      expect(() => runGit(repo, ['rev-parse', '-q', '--verify', 'refs/stash'])).toThrow();
+    }
+    expect(listed()).toEqual([]);
+    // Git 2.54 and later also run the hook in a `preparing` state first.
+    expect(fs.readFileSync(calls, 'utf8').trim().split('\n').filter((call) => call.includes(mine) && !call.startsWith('preparing '))).toEqual([
+      `prepared ${mine} ${zero} refs/stash ${hooks}`,
+      `${refuses ? 'aborted' : 'committed'} ${mine} ${zero} refs/stash ${hooks}`,
+    ]);
+  });
+
+  it('says the stash ref may remain when it cannot be read after git emptied the list', async () => {
+    const fixture = dropRace((drop) => drop());
+    if (!fixture) return;
+    const { repo, mine, operations, onCommand } = fixture;
+    let failed = false;
+    onCommand((args) => {
+      if (args[0] !== 'rev-parse' || failed) return;
+      failed = true;
+      throw new Error('index.lock exists');
+    });
+
+    await expect(operations.stashDrop(repo, { ref: mine })).rejects.toThrow(`The stash was dropped, but refs/stash may still name its commit ${mine}, as removing that ref was not confirmed (refs/stash could not be read: index.lock exists)`);
+    expect(runGit(repo, ['rev-parse', 'refs/stash']).trim()).toBe(mine);
+  });
+
+  const lastStash = () => {
+    const repo = createTempDir();
+    runGit(repo, ['init', '-b', 'main']);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    runGit(repo, ['commit', '--allow-empty', '-m', 'Initial commit']);
+    fs.writeFileSync(path.join(repo, 'mine.txt'), 'mine\n');
+    execFileSync('git', ['stash', 'push', '-u', '-m', 'mine'], { cwd: repo, env: { ...process.env, GIT_COMMITTER_DATE: OLD } });
+    return { repo, mine: runGit(repo, ['rev-parse', 'refs/stash']).trim() };
+  };
+
+  // The git here is a wrapper that writes its own diagnostics to stderr first.
+  it('keeps the stash ref without starting a ref transaction on git before 2.33.1', async () => {
+    if (!canRunGit() || process.platform === 'win32') return;
+    const { repo, mine } = lastStash();
+    const startGit = vi.fn(async () => spawn('sh', ['-c', 'head -c 200000 /dev/zero >&2; echo git version 2.33.0']));
+    const operations = createStashOperations(async (directory) => ({ git: simpleGit(directory) }), startGit);
+
+    await expect(operations.stashDrop(repo, { ref: mine })).rejects.toThrow(`The stash was dropped, but refs/stash may still name its commit ${mine}, as removing that ref was not confirmed (git version 2.33.0 answers a ref transaction only when it exits, so the ref was left in place; git 2.33.1 or later removes it). While git stash list is empty, git stash pop and git stash apply without a stash name would apply it again`);
+    expect(startGit.mock.calls.map(([, args]) => args)).toEqual([['version']]);
+    expect(runGit(repo, ['rev-parse', 'refs/stash']).trim()).toBe(mine);
+  });
+
+  // A git that does not answer `prepare` as expected.
+  it('keeps the stash ref and says so when git does not report the ref locked in time', async () => {
+    if (!canRunGit() || process.platform === 'win32') return;
+    const { repo, mine } = lastStash();
+    const operations = createStashOperations(async (directory) => ({ git: simpleGit(directory) }), async (_directory, args) => {
+      if (args[0] === 'version') return spawn('git', args);
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      setImmediate(() => {
+        vi.advanceTimersByTime(10_000);
+        vi.useRealTimers();
+      });
+      return spawn('sh', ['-c', 'cat > /dev/null; printf "start: ok\\nprepare: ok\\nabort: ok\\n"']);
+    });
+
+    await expect(operations.stashDrop(repo, { ref: mine })).rejects.toThrow(`The stash was dropped, but refs/stash may still name its commit ${mine}, as removing that ref was not confirmed (git update-ref --stdin did not report the ref locked within 10 seconds)`);
+    expect(runGit(repo, ['rev-parse', 'refs/stash']).trim()).toBe(mine);
+  });
+
+  it('names no ref deletion when the stash ref can neither be removed nor read afterwards', async () => {
+    const fixture = dropRace((drop) => drop());
+    if (!fixture) return;
+    const { repo, mine, operations, onCommand, onRefDelete } = fixture;
+    onRefDelete(() => {
+      fs.writeFileSync(path.join(repo, '.git', 'hooks', 'reference-transaction'), '#!/bin/sh\n[ "$1" = prepared ] && exit 1\nexit 0\n', { mode: 0o755 });
+      onCommand(() => {
+        throw new Error('index.lock exists');
+      });
+    });
+
+    const failure = await operations.stashDrop(repo, { ref: mine }).catch((error) => error);
+    expect(hookRefusal(failure.message)).toBe(`The stash was dropped, but refs/stash may still name its commit ${mine}, as removing that ref was not confirmed (HOOK REFUSED; refs/stash could not be read: index.lock exists). While git stash list is empty, git stash pop and git stash apply without a stash name would apply it again; the next stash saved replaces it`);
+    expect(runGit(repo, ['rev-parse', 'refs/stash']).trim()).toBe(mine);
+  });
+
+  // Another worktree stores a stash under the requested one's label and second,
+  // git prunes it and keeps the requested one, and another window then drops
+  // the requested one: the lists alone look like a clean drop.
+  it('fails naming git fsck when git pruned a stash with the requested label', async () => {
+    const fixture = dropRace(async (drop) => {
+      fixture.storeLabelled('On main: mine', 'twin.txt');
+      const report = await drop();
+      runGit(fixture.repo, ['stash', 'drop', '-q', 'stash@{0}']);
+      return report;
+    });
+    if (!fixture) return;
+    const { repo, mine, operations, listed } = fixture;
+
+    await expect(operations.stashDrop(repo, { ref: mine })).rejects.toThrow(/^Git dropped the stash "On main: mine".*git fsck --lost-found/);
+    expect(listed()).toEqual([]);
+  });
+
+  it('drops a stash whose own label ends in a no-break space', async () => {
+    const fixture = dropRace((drop) => drop());
+    if (!fixture) return;
+    const { repo, mine, operations, listed, storeLabelled } = fixture;
+    const spaced = storeLabelled('ends in a no-break space\u00a0', 'spaced.txt');
+
+    await expect(operations.stashDrop(repo, { ref: spaced })).resolves.toEqual({ success: true, ref: spaced });
+    expect(listed()).toEqual([`${mine} On main: mine`]);
+  });
+
+  // Git keeps a trailing no-break space in a label.
+  it('tells apart a stash whose label differs from the requested one only by trailing white space', async () => {
+    const fixture = dropRace((drop) => {
+      runGit(fixture.repo, ['stash', 'drop', '-q', 'stash@{0}']);
+      fixture.storeLabelled('On main: mine\u00a0', 'twin.txt');
+      return drop();
+    }, { older: true });
+    if (!fixture) return;
+    const { repo, mine, oldest, operations, listed } = fixture;
+
+    await expect(operations.stashDrop(repo, { ref: mine })).rejects.toThrow(/^Git dropped the stash "On main: mine\u00a0", which another worktree added at that moment, in place of this one.*git fsck --lost-found/);
+    expect(listed()).toEqual([`${oldest} older`]);
+  });
+
+  // The list is [B, requested, B, mine] with two identical B rows; another
+  // window drops the requested stash, so git prunes the older B, and git stash
+  // store skips B because it is the newest stash.
+  it('names a duplicate row it could not put back, whose commit stays listed', async () => {
+    const fixture = dropRace((drop) => {
+      runGit(fixture.repo, ['stash', 'drop', '-q', 'stash@{1}']);
+      return drop();
+    });
+    if (!fixture) return;
+    const { repo, mine, operations, listed, storeLabelled, gitAt } = fixture;
+    const twin = storeLabelled('B label', 'b.txt');
+    const requested = storeLabelled('requested', 'requested.txt');
+    gitAt(repo, OLD, ['stash', 'store', '-m', 'B label', twin]);
+
+    const failure = await operations.stashDrop(repo, { ref: requested }).catch((error) => error);
+    expect(failure.message).toBe(`The stash list changed while this stash was being dropped, and a row of stash ${twin} "B label" was dropped in its place and is not listed again: its commit is still listed as "B label", so its changes are kept`);
+    expect(listed()).toEqual([`${twin} B label`, `${mine} On main: mine`]);
+  });
+
+  // The other worktree stores B and then the requested commit again before the
+  // drop runs. A drop can tell its stash from them only when they are newer by
+  // at least a second, as reflog times are whole seconds.
+  it.each([['a second later', null], ['in the same second', OLD]])('keeps a stash and a second copy of the last one stored %s', async (_when, time) => {
+    let other;
+    const fixture = dropRace((drop) => {
+      other = fixture.storeLabelled('B label', 'b.txt', time);
+      fixture.gitAt(fixture.repo, time, ['stash', 'store', '-m', 'new label', fixture.mine]);
+      return drop();
+    });
+    if (!fixture) return;
+    const { repo, mine, operations, listed } = fixture;
+
+    const failure = await operations.stashDrop(repo, { ref: mine }).catch((error) => error);
+    if (time) {
+      expect(failure.message).toContain('Git dropped the stash "new label"');
+      expect(failure.message).toContain('git fsck --lost-found');
+      expect(listed()).toEqual([`${other} B label`, `${mine} On main: mine`]);
+    } else {
+      expect(failure).toEqual({ success: true, ref: mine });
+      expect(listed()).toEqual([`${mine} new label`, `${other} B label`]);
+    }
+  });
+
+  it.each([['a second later', null], ['in the same second', OLD]])('keeps a stash pushed %s while the last one is being dropped, or says it was lost', async (_when, time) => {
+    let agent;
+    const fixture = dropRace((drop) => {
+      agent = fixture.pushFromOther(time);
+      return drop();
+    });
+    if (!fixture) return;
+    const { repo, mine, operations, listed } = fixture;
+
+    const failure = await operations.stashDrop(repo, { ref: mine }).catch((error) => error);
+    if (time) {
+      expect(failure.message).toMatch(/^Git dropped the stash "On other-task: agent work", which another worktree added at that moment, in place of this one.*git fsck --lost-found/);
+      expect(listed()).toEqual([`${mine} On main: mine`]);
+    } else {
+      expect(failure).toEqual({ success: true, ref: mine });
+      expect(listed()).toEqual([`${agent} On other-task: agent work`]);
+    }
+  });
+
+  // Git takes the stash pushed meanwhile, and another window drops the
+  // requested one before the list is read again: the lists alone look like a
+  // clean drop.
+  it('fails naming git fsck when another window drops the requested stash after git took a new one in its place', async () => {
+    const fixture = dropRace(async (drop) => {
+      fixture.pushFromOther(OLD);
+      const report = await drop();
+      runGit(fixture.repo, ['stash', 'drop', '-q', 'stash@{0}']);
+      return report;
+    }, { older: true });
+    if (!fixture) return;
+    const { repo, mine, oldest, operations, listed } = fixture;
+
+    await expect(operations.stashDrop(repo, { ref: mine })).rejects.toThrow(/^Git dropped the stash "On other-task: agent work".*git fsck --lost-found/);
+    expect(listed()).toEqual([`${oldest} older`]);
+  });
+
+  it.each(['stashDrop', 'stashPop'])('%s puts back the listed stash git dropped in place of the requested one, with its label', async (operation) => {
+    let agent;
+    const fixture = dropRace((drop) => {
+      agent = fixture.pushFromOther();
+      return drop();
+    });
+    if (!fixture) return;
+    const { repo, mine, operations, listed, storeLabelled } = fixture;
+    const labelled = storeLabelled();
+
+    const failure = await operations[operation](repo, { ref: mine }).catch((error) => error);
+    expect(failure.message).toMatch(operation === 'stashPop'
+      ? /^The changes are applied, but dropping the stash failed: .*so it is still listed\. Remove it with Drop/
+      : /so it is still listed$/);
+    expect(failure.applied).toBe(operation === 'stashPop' ? true : undefined);
+    expect(listed()).toEqual([`${labelled} custom label`, `${agent} On other-task: agent work`, `${mine} On main: mine`]);
+    expect(runGit(repo, ['status', '--porcelain']).trim()).toBe(operation === 'stashPop' ? '?? mine.txt' : '');
+    if (operation === 'stashPop') expect(fs.readFileSync(path.join(repo, 'mine.txt'), 'utf8')).toBe('mine\n');
+
+    await operations.stashDrop(repo, { ref: mine });
+    expect(listed()).toEqual([`${labelled} custom label`, `${agent} On other-task: agent work`]);
+  });
+
+  // The list is [requested, B "new label", mine, B "older"]; the other window
+  // drops the requested stash first, so this drop takes B's newer row.
+  it('puts back the row git dropped when a row with the same commit and another label stays', async () => {
+    const fixture = dropRace((drop) => {
+      runGit(fixture.repo, ['stash', 'drop', '-q', 'stash@{0}']);
+      return drop();
+    }, { older: true });
+    if (!fixture) return;
+    const { repo, mine, oldest, operations, listed, storeLabelled, gitAt } = fixture;
+    gitAt(repo, OLD, ['stash', 'store', '-m', 'new label', oldest]);
+    const requested = storeLabelled('requested', 'requested.txt');
+
+    await expect(operations.stashDrop(repo, { ref: requested })).rejects.toThrow('no longer in the list');
+    expect(listed()).toEqual([`${oldest} new label`, `${mine} On main: mine`, `${oldest} older`]);
+  });
+
+  // The list is [X, requested, X, mine] with one label and second; the other
+  // window drops the requested stash first, so this drop takes the older X.
+  it('fails naming git fsck when a duplicate row is gone and the requested one too', async () => {
+    const fixture = dropRace((drop) => {
+      runGit(fixture.repo, ['stash', 'drop', '-q', 'stash@{1}']);
+      return drop();
+    });
+    if (!fixture) return;
+    const { repo, mine, operations, listed, storeLabelled, gitAt } = fixture;
+    const shared = storeLabelled('shared', 'x.txt');
+    const requested = storeLabelled('shared', 'requested.txt');
+    gitAt(repo, OLD, ['stash', 'store', '-m', 'shared', shared]);
+
+    await expect(operations.stashDrop(repo, { ref: requested })).rejects.toThrow('git fsck --lost-found');
+    expect(listed()).toEqual([`${shared} shared`, `${mine} On main: mine`]);
+  });
+
+  // After the clock was set back, a newer stash can carry an earlier time; the
+  // drop then selects by position.
+  it('drops the requested stash when a newer one carries an earlier time', async () => {
+    const fixture = dropRace((drop) => drop());
+    if (!fixture) return;
+    const { repo, mine, operations, listed, storeLabelled } = fixture;
+    const earlier = storeLabelled('earlier', 'earlier.txt', '2019-12-31T00:00:00Z');
+
+    await operations.stashDrop(repo, { ref: mine });
+    expect(listed()).toEqual([`${earlier} earlier`]);
+  });
+
+  it('drops a stash logged in the future without waiting for its second', async () => {
+    const fixture = dropRace((drop) => drop());
+    if (!fixture) return;
+    const { repo, operations, listed, storeLabelled } = fixture;
+    const ahead = storeLabelled('ahead', 'ahead.txt', new Date(Date.now() + 3_600_000).toISOString());
+
+    await operations.stashDrop(repo, { ref: ahead });
+    expect(listed()).toHaveLength(1);
+  });
+
+  // Another window drops the requested stash first, so this drop takes the
+  // last one left and has to put it back.
+  const dropAfterOtherWindow = () => {
+    const fixture = dropRace((drop) => {
+      runGit(fixture.repo, ['stash', 'drop', '-q', 'stash@{0}']);
+      return drop();
+    });
+    if (!fixture) return null;
+    return { ...fixture, requested: fixture.storeLabelled() };
+  };
+
+  it('puts back the stash it dropped when another window dropped the requested one first', async () => {
+    const fixture = dropAfterOtherWindow();
+    if (!fixture) return;
+    const { repo, mine, requested, operations, listed } = fixture;
+
+    await expect(operations.stashDrop(repo, { ref: requested })).rejects.toThrow('no longer in the list');
+    expect(listed()).toEqual([`${mine} On main: mine`]);
+  });
+
+  it('names the stash git dropped in place of the requested one when the emptied stash ref cannot be removed', async () => {
+    const fixture = dropAfterOtherWindow();
+    if (!fixture) return;
+    const { repo, mine, requested, operations, listed } = fixture;
+    fs.writeFileSync(path.join(repo, '.git', 'hooks', 'reference-transaction'), '#!/bin/sh\n[ "$1" = prepared ] && exit 1\nexit 0\n', { mode: 0o755 });
+
+    const failure = await operations.stashDrop(repo, { ref: requested }).catch((error) => error);
+    expect(hookRefusal(failure.message)).toBe(`The stash list changed while this stash was being dropped, and git dropped stash ${mine} "On main: mine" in its place. It is no longer listed, and refs/stash may still name it, as removing that ref was not confirmed (HOOK REFUSED). Apply its changes with git stash apply ${mine}`);
+    expect(listed()).toEqual([]);
+    expect(runGit(repo, ['rev-parse', 'refs/stash']).trim()).toBe(mine);
+  });
+
+  it('names a stash it could not put back, with the command that puts it back', async () => {
+    const fixture = dropAfterOtherWindow();
+    if (!fixture) return;
+    const { repo, mine, requested, operations, listed, onCommand } = fixture;
+    onCommand((args) => {
+      if (args[0] === 'stash' && args[1] === 'store') throw new Error('index.lock exists');
+    });
+
+    const failure = await operations.stashDrop(repo, { ref: requested }).catch((error) => error);
+    expect(failure.message).toBe(`The stash list changed while this stash was being dropped, and a row of stash ${mine} "On main: mine" was dropped in its place and is not listed again (index.lock exists): put it back with git stash store -m 'On main: mine' ${mine}, or find it among the dangling commits git fsck --lost-found lists`);
+    expect(listed()).toEqual([]);
+  });
+
+  it('says the commit is still listed when another worktree stored it under another label just before the put-back', async () => {
+    const fixture = dropAfterOtherWindow();
+    if (!fixture) return;
+    const { repo, mine, requested, operations, listed, onCommand } = fixture;
+    let stored = false;
+    onCommand((args) => {
+      if (args[0] !== 'stash' || args[1] !== 'store' || stored) return;
+      stored = true;
+      runGit(repo, ['stash', 'store', '-m', 'other label', mine]);
+    });
+
+    const failure = await operations.stashDrop(repo, { ref: requested }).catch((error) => error);
+    expect(failure.message).toBe(`The stash list changed while this stash was being dropped, and a row of stash ${mine} "On main: mine" was dropped in its place and is not listed again: its commit is still listed as "other label", so its changes are kept`);
+    expect(listed()).toEqual([`${mine} other label`]);
+  });
+
+  it('says the outcome is unknown and names the stashes when the list cannot be read after the drop', async () => {
+    const fixture = dropRace((drop) => {
+      fixture.onCommand((args) => {
+        if (args[0] === 'stash' && args[1] === 'list') throw new Error('git stash list failed');
+      });
+      return drop();
+    }, { older: true });
+    if (!fixture) return;
+    const { repo, mine, oldest, operations, listed, onCommand } = fixture;
+
+    const failure = await operations.stashDrop(repo, { ref: mine }).catch((error) => error);
+    expect(failure.message).toMatch(/^The stash list could not be read after the drop \(git stash list failed\), so it is unknown whether the stash git removed, "On main: mine", is this one/);
+    expect(failure.message).toContain(`${oldest} "older"`);
+    expect(failure.message).toContain('git fsck --lost-found');
+    onCommand(() => {});
+    expect(listed()).toEqual([`${oldest} older`]);
   });
 
   it('keeps a stash identity intact when its message holds the field separator', async () => {

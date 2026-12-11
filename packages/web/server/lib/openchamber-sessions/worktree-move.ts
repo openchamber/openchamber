@@ -68,6 +68,7 @@ export interface MoveWorktreeResult {
   worktree: SessionMoveWorktree & { existingBranch?: string; startRef?: string | null };
   changesMoved: boolean;
   carried: string[];
+  stashNotDropped?: string;
   startDirectoryFallback?: Exclude<StartDirectoryResult['fallback'], null>;
   untrustedSetupCommandsSkipped?: string[];
 }
@@ -141,12 +142,7 @@ export const createSessionWorktreeMover = (dependencies: WorktreeMoverDependenci
 
   const dropStash = async (directory: string, stash: ControlErrorStash) => {
     const entry = await findStash(directory, (candidate) => candidate.hash === stash.hash);
-    if (entry) await stashDrop(directory, { ref: entry.ref });
-  };
-
-  const restoreChanges = async (source: string, stash: ControlErrorStash) => {
-    await stashApply(source, { ref: stash.hash });
-    await dropStash(source, stash);
+    if (entry) await stashDrop(directory, { ref: entry.hash });
   };
 
   const removeCreatedWorktree = (root: string, worktree: SessionMoveWorktree, ownsBranch: boolean) => removeWorktree(root, {
@@ -234,11 +230,19 @@ export const createSessionWorktreeMover = (dependencies: WorktreeMoverDependenci
       const pending = stash ?? failure.stash ?? null;
       if (pending) {
         try {
-          await restoreChanges(source, pending);
+          await stashApply(source, { ref: pending.hash });
         } catch (restoreError) {
           throw new OpenChamberControlError(
             `${failure.message}. The uncommitted changes are kept in git stash ${pending.hash} (${pending.message}); restoring them failed: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`,
             500,
+          );
+        }
+        const notDropped = await dropStash(source, pending).then(() => '', (error) => (error instanceof Error ? error.message : String(error)));
+        if (notDropped) {
+          await removal;
+          throw new OpenChamberControlError(
+            `${failure.message}. The uncommitted changes are back in ${source}, but dropping their stash ${pending.hash} (${pending.message}) failed: ${notDropped}`,
+            failure.statusCode,
           );
         }
       }
@@ -255,9 +259,11 @@ export const createSessionWorktreeMover = (dependencies: WorktreeMoverDependenci
       );
     }
 
+    let stashNotDropped: string | undefined;
     if (stash) {
       await dropStash(root, stash).catch((error) => {
         warn(`The moved changes are applied, but their stash ${stash.ref} could not be dropped:`, error);
+        stashNotDropped = `The changes moved, but their stash ${stash.hash} (${stash.message}) could not be dropped: ${error instanceof Error ? error.message : String(error)}`;
       });
     }
 
@@ -269,6 +275,7 @@ export const createSessionWorktreeMover = (dependencies: WorktreeMoverDependenci
       changesMoved: stash !== null,
       carried: paths,
     };
+    if (stashNotDropped) result.stashNotDropped = stashNotDropped;
     if (start.fallback) result.startDirectoryFallback = start.fallback;
     if (setup.untrustedSkipped.length > 0) result.untrustedSetupCommandsSkipped = setup.untrustedSkipped;
     return result;

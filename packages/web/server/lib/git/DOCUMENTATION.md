@@ -873,7 +873,7 @@ checks every named carry path for uncommitted changes in the session's directory
 before creating anything, rejecting unchanged or unresolvable paths with 400. It
 then moves the uncommitted changes of the files the agent named over with
 `stashPush` (`paths`, resolved against the session directory to absolute literal pathspecs),
-`stashApply` by commit hash and `stashDrop`, and removes the worktree again
+`stashApply` and `stashDrop` by commit hash, and removes the worktree again
 with `removeWorktree` when a later step fails, deleting the local branch only
 when the move made it, as `createWorktree` reports in `branchCreated`, and only that branch (`createdBranch`).
 
@@ -1165,6 +1165,103 @@ message as the last field, so a separator inside it cannot shift the ref or hash
 and the dialog disables the actions of a row without a full hash. These
 operations and `listStashes` live in `stash.ts`. VS Code does not mount the Git view, so its bridge
 handlers still take positions only.
+
+#### Why a drop asks git which stash it removed
+
+`git stash drop` takes a position, and the stash it prints is read before git
+counts the entries, so a stash another worktree adds or drops around the drop
+can be removed in place of the requested one with the requested hash printed.
+A drop by hash therefore runs `git reflog delete --rewrite --updateref --verbose`,
+which prints, under git's own lock, `keep` or `prune` with the label of every
+entry. It selects the stash by its reflog time, `stash@{@<seconds + 1>}`, which
+removes the newest entry older than that second; a stash added later normally
+carries a later second and is left alone. Reflog times are whole seconds, so a drop of a
+stash logged in the current second first waits for the next second and reads
+the list again. Git counts the entries older than the second and removes that
+many from the oldest end, so the time selects the stash only while every newer
+listed stash is logged later and every older one is not; otherwise, such as
+after the clock was set back, or for a stash logged in the future, which is
+never waited for, the drop selects by position.
+
+Git's report shows the label of every entry at the lock, kept or pruned, in
+order; it does not show commits or times. Labels are compared as git prints
+them, white space included, since git keeps a trailing no-break space; only the
+line break between records is removed. The drop succeeds only when the
+pruned label names rows of one commit among the rows the list before the drop
+had and the list after it lacks, rows counted with their duplicates, and that
+commit is the requested one. When the report holds more rows with that label
+than the list before the drop, git pruned one of them that the drop never saw,
+and the report cannot say which: the drop fails naming the label and
+`git fsck --lost-found`, where a lost stash is one of the dangling commits.
+When git emptied the list, `refs/stash` still names the commit it pruned, so
+that commit is known; a stash left in an empty list would come back with
+`git stash pop`, so the drop then deletes the ref in a ref transaction
+(`deleteRefUnderLock`; `service.ts` passes the git it starts). `git update-ref --stdin` with `start`,
+`delete refs/stash <commit>` and `prepare` locks the ref and checks that it
+still names that commit, and git runs the repository's own
+`reference-transaction` hook for it, with the usual states and input. While git
+holds the lock, the drop reads the stash reflog with the reader of the
+repository's ref backend. One `git rev-parse` names the backend first
+(`--show-ref-format`; a git before 2.45 prints the flag back, and its
+repositories use files) and then the reflog file
+(`--path-format=absolute --git-path logs/refs/stash`), so a line break in a
+folder name stays inside the path. With files refs the drop reads that file
+directly, because `git log -g` prints nothing and exits 0 for a reflog file it
+cannot read; a path that is not absolute, a missing file and any other read
+error abort. With reftable it runs `git log -g`, which fails there when the
+tables cannot be read, and ignores a file left at the files path. Only an empty reflog commits the deletion. A
+reflog with entries again, because another window stored a stash after the
+empty list was read, aborts it, and that stash stays with the ref naming it. A
+reflog that cannot be read and a hook that refuses end the transaction without
+the deletion too. A git older than 2.33.1, as `git version` reports when run
+the way the transaction runs, has no
+`start` or `prepare` before 2.27 and answers `prepare` only when it exits
+after that, so the drop does not start the transaction there. For any other
+git, the drop waits ten seconds for `prepare: ok`, then sends `abort` and waits
+for git to exit. That wait does not bound a `reference-transaction` hook that
+never returns: git exits only when the hook does. The drop does not kill git
+then, because a killed git can leave `refs/stash.lock` behind, which blocks
+every later stash command until someone deletes it.
+The drop then reads the ref again, and when it still names the commit or cannot
+be read, or could not be read right after the prune, the drop fails: `git stash pop` and `git stash apply` without a stash
+name would apply that commit while the list is empty, or, when git pruned
+another stash, `git stash apply <commit>` applies its changes. The ref is never
+deleted outside the transaction, and no error suggests a command that deletes
+it, as such a command would also remove a stash another worktree stored
+meanwhile.
+
+A pruned row that is not the requested one is stored again with its own label,
+at the top of the list, and the drop fails: "so it is still listed", or "no
+longer in the list" when another window dropped the requested stash first. The
+put-back is checked by counting that row in the list, and a row that is not
+there again is named with the command that fits: `git stash store` skips a
+commit that is the newest stash, so when the same commit is still listed,
+under its own label or another, the error says its changes are kept. A list
+that cannot be read after the drop leaves the outcome unknown, and the error
+names the label git pruned and every row of the list before.
+
+Git's report shows labels, not commits or times, so what stays open is a
+stash that takes the requested one's place before git takes its lock. When
+the requested stash is the newest, and in that moment another window drops it
+and stores a stash with the same label, git prunes the new stash, and the
+report and both lists read exactly like a clean drop: the drop reports success
+and that stash is lost. Selecting by time limits this to a stash logged no later
+than the requested one, such as one stored after the clock was set back, or a
+`git stash push` that started before the requested stash's second, since git
+takes a command's time once, when it starts; when the drop selects by
+position, any stash with that label can take the place. A stash with an early
+time that does not take the requested one's place is pruned in its place only
+when it is the newest, and the drop then fails naming its label, as one more
+row with that label in the report or a label the list before did not hold.
+Closing the rest takes the pruned commit from under git's lock, which
+`git reflog delete` does not print, or a rewrite of the stash reflog under that
+lock. The stash list needs git 2.9.4, the first with `--date=unix`, and
+removing the emptied stash ref needs 2.33.1; on an older git the drop keeps
+that ref and says so at once. Labels in the recovery commands are single-quoted for the
+shell. Pop applies before it drops, so a failed drop
+there says the changes are applied and points to Drop, and the Pop route adds
+`applied: true` to its error so the Update branch restore neither asks to
+restore the stash again nor applies it twice.
 
 ## Git from any shell
 

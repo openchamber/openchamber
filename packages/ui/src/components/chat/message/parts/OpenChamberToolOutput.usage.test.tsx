@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import React from 'react';
 import type { UsageWindow } from '@/types';
-import type { ToolPart } from '@/lib/opencode/model';
+import type { ToolInput, ToolPart } from '@/lib/opencode/model';
 
 const dom = new Window();
 Object.assign(globalThis, { window: dom, document: dom.document, CustomEvent: dom.CustomEvent, localStorage: dom.localStorage, HTMLElement: dom.HTMLElement, Event: dom.Event });
@@ -69,16 +69,16 @@ const openRouter = (windows: Record<string, UsageWindow>): UsageData => usageDat
 ]);
 
 const containers: HTMLElement[] = [];
-const render = (data: UsageData) => {
+const render = (data: UsageData | ToolInput, action = 'usage.read', input: ToolInput = {}) => {
   const container = document.createElement('div');
   document.body.appendChild(container);
   containers.push(container);
   flushSync(() => createRoot(container).render(
     <I18nProvider>
       <OpenChamberToolOutput
-        envelope={{ ok: true, action: 'usage.read', data, errorMessage: undefined }}
+        envelope={{ ok: true, action, data, errorMessage: undefined }}
         part={part}
-        input={{}}
+        input={input}
         directory="/repo"
         isMobile={false}
         rawToggle={null}
@@ -156,4 +156,11 @@ test('keeps every provider in its four grid cells when a spending row has no per
   // Another provider's `monthly_total` is not OpenRouter's breakdown, so it keeps the generic rule.
   expect(cells[8]?.textContent).toBe('Gemini');
   expect(cells[9]?.textContent).toBe('No limit to show');
+});
+
+test('a move that could not drop its stash shows why on the card', () => {
+  const warning = 'The changes moved, but their stash 0123 (On main: carry) could not be dropped: find it with git fsck --lost-found';
+  const moved = { sessionId: 'ses_1', directory: '/repo/wt', worktree: { name: 'wt', branch: 'wt', path: '/repo/wt' }, changesMoved: true, carried: ['a.ts'] };
+  expect(render(moved, 'session.moveToWorktree', { carry: ['a.ts'] }).textContent).not.toContain('could not be dropped');
+  expect(render({ ...moved, stashNotDropped: warning }, 'session.moveToWorktree', { carry: ['a.ts'] }).textContent).toContain(warning);
 });

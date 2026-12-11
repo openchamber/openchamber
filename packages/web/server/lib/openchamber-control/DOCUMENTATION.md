@@ -585,7 +585,10 @@ constructor retains its existing `Object.assign` behavior.
   session is moved last through OpenCode's
   `session.move`. A failure after the worktree exists removes it again and
   puts the changes back; when restoring fails too, the error names the stash
-  so nothing is lost. A 409 means the changes did not apply on the start ref.
+  so nothing is lost, and when only dropping the stash fails, the error says
+  the changes are back and the stash is still listed. A move that succeeded but
+  could not drop its stash says why in the result's `stashNotDropped`, with the
+  recovery steps the drop gave. A 409 means the changes did not apply on the start ref.
 - A new worktree from `session.create` (`worktree` or `pullRequest`) or
   `session.moveToWorktree` runs the project's setup commands, as one from the
   New worktree dialog does. The server resolves them itself
