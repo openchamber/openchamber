@@ -24,3 +24,5 @@ An app that sets the view's height from `onScroll` sets it a commit after the ro
 ## Tests
 
 `cargo test -p nsh-core --lib part_in_view`, `a_view_s_part_in_view`, `a_text_selection_s_ends`, and `cargo test -p nsh-base --lib diff::controller`.
+
+OpenChamber's `tests/ui/inline-diff.test.tsx` drives a diff of 3000 lines in the app's own scroll view, headless.
