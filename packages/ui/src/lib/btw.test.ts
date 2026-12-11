@@ -56,21 +56,25 @@ mock.module('@/sync/session-ui-store', () => ({
 mock.module('@/stores/useGlobalSessionsStore', () => ({
   useGlobalSessionsStore: { getState: () => ({ upsertSession: (session: unknown) => { upsertedSessions.push(session); } }) },
 }));
+const childStore = {
+  getState: () => ({ session: childStoreSessions }),
+  setState: (patch: { session: Session[] }) => { childStoreSessions.length = 0; childStoreSessions.push(...patch.session); },
+};
+// Mirrors ChildStoreManager.getChild: keys are normalized paths.
+const childStores = {
+  getChild: (directory: string) => (normalizePath(directory) === '/project' || normalizePath(directory) === 'C:/project' ? childStore : undefined),
+  children: [],
+};
 mock.module('@/sync/sync-refs', () => ({
   registerSessionDirectory: (sessionId: string, directory: string) => { registeredDirectories.push(`${sessionId}:${directory}`); },
   getAllSyncSessionMap: () => new Map(),
-  getSyncChildStores: () => ({
-    // Mirrors ChildStoreManager.getChild: keys are normalized paths.
-    getChild: (directory: string) => (normalizePath(directory) === '/project' || normalizePath(directory) === 'C:/project' ? {
-      getState: () => ({ session: childStoreSessions }),
-      setState: (patch: { session: Session[] }) => { childStoreSessions.length = 0; childStoreSessions.push(...patch.session); },
-    } : undefined),
-  }),
 }));
 
 const { preparePendingBtwSend, btwSessionTitle, startBtwSession, destroyBtwSession, promoteBtwSession, filterBtwTailMessages, buildBtwInFlightNote, BTW_BOUNDARY_INSTRUCTION, BTW_PROMOTION_NOTICE, buildBtwSyntheticTexts } =
   await import('@/lib/btw');
 const { useBtwStore } = await import('@/stores/useBtwStore');
+const { setLiveSessionStores } = await import('@/sync/live-session-writes');
+setLiveSessionStores(childStores);
 const { useSelectionStore } = await import('@/sync/selection-store');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { usePermissionStore } = await import('@/stores/permissionStore');

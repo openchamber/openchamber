@@ -684,6 +684,38 @@ function createChildStores(entries: Array<[string, TestStoreApi<DirectoryStore>]
   } as unknown as import("./child-store").ChildStoreManager
 }
 
+describe("live session writes and an in-flight directory list", () => {
+  test("keeps an inserted fork and a mirrored link over a list read that started before them", async () => {
+    const directory = "/test/project"
+    const parent = sessionFixture("session-a")
+    const sessionStore = createStore({}, { session: [parent] })
+    const childStores = createChildStores([[directory, sessionStore]])
+    const { setActionRefs } = await import("./session-actions")
+    const { insertLiveSession, mirrorSessionIntoLiveStores } = await import("./live-session-writes")
+    const { mergeBootstrapSessions } = await import("./reconnect-recovery")
+    setActionRefs(childStores, () => directory)
+
+    // The list read captures its baseline, then the /btw flow writes the fork and the link.
+    const baselineRevision = sessionStore.getState().sessionRevision ?? 0
+    const fork = sessionFixture("session-b")
+    insertLiveSession(fork, directory)
+    const linked = { ...parent, metadata: { openchamber: { btwSessionID: fork.id } } }
+    mirrorSessionIntoLiveStores(linked, directory)
+
+    // The list the read fetched holds neither write.
+    const fetchedBeforeTheWrites = [parent]
+    const written = sessionStore.getState()
+    const { sessions } = mergeBootstrapSessions(fetchedBeforeTheWrites, fetchedBeforeTheWrites, written.session, {
+      baselineRevision,
+      eventRevision: written.sessionEventRevision,
+      deletedRevision: written.sessionDeletedRevision,
+    })
+
+    expect(sessions.map((session) => session.id)).toEqual(["session-a", "session-b"])
+    expect(sessions[0].metadata?.openchamber).toEqual({ btwSessionID: fork.id })
+  })
+})
+
 describe("moveSessionToDirectory", () => {
   beforeEach(() => {
     replyCalls.length = 0

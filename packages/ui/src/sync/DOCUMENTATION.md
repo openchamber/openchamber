@@ -107,7 +107,7 @@ The read follows what is on screen. Context sources in Work Status (the desktop 
 
 A visit costs one `getSession` (retried up to three attempts on a transient failure, as every sync read is), plus one unscoped `getSessionUnscoped` lookup in `session-read-directory.ts` for a hub session whose directory the global index does not know yet. A machine selection stays on that machine. The visit never reads the history. A read already in flight for the same session joins it, and a running `syncSession` for it skips the read. A failed read changes nothing.
 
-The server's copy wins over both a partial event history and a persisted snapshot, but not over a write that landed while the read was in flight. The read keeps the row it saw when it started and reconciles field by field: a top-level field the shown row still holds unchanged takes the server's value, and a field something else changed meanwhile keeps that write. That covers live `session.patched` events (a usage patch keeps its cost and tokens while the fetched metadata still lands) and local writes that do not bump `sessionEventRevision`, such as an action mirroring its response through `updateLiveSession`. A session with no row in the store (one still being created from a draft) is not read; the chat column also skips the visit while the draft send is pending, since the create response brings the record. A fetched record that is archived is not written: leaving the active list belongs to the archive event in `event-reducer.ts`, which runs the cache cleanup only on the unarchived → archived transition. This repairs the next showing of a session; a session that stays on screen through a missed event is not re-read, and no off-screen resync exists.
+The server's copy wins over both a partial event history and a persisted snapshot, but not over a write that landed while the read was in flight. The read keeps the row it saw when it started and reconciles field by field: a top-level field the shown row still holds unchanged takes the server's value, and a field something else changed meanwhile keeps that write. That covers live `session.patched` events (a usage patch keeps its cost and tokens while the fetched metadata still lands) and a local write that landed while the read was in flight, whatever it recorded in `sessionEventRevision`. A session with no row in the store (one still being created from a draft) is not read; the chat column also skips the visit while the draft send is pending, since the create response brings the record. A fetched record that is archived is not written: leaving the active list belongs to the archive event in `event-reducer.ts`, which runs the cache cleanup only on the unarchived → archived transition. This repairs the next showing of a session; a session that stays on screen through a missed event is not re-read, and no off-screen resync exists.
 
 Rejected: polling the record on a timer (requests while the reader is idle, and an unbounded window before the repair), reading on every selection change regardless of what is shown (reads for columns and sessions whose record nobody looks at), and firing the refresh regardless of the snapshot (two concurrent reads on the most common open path).
 
@@ -166,6 +166,23 @@ newer than the load's baseline revision take precedence on every page. The final
 complete list alone sets authoritative coverage, reconciles missing sessions,
 and updates the root total. A later-page failure preserves the pages already
 published without claiming a complete snapshot.
+
+### Why a live session write records a mutation revision
+
+Directory bootstrap keeps a local row only when it carries a revision newer than
+the load's baseline, so a list fetched before a write cannot undo that write.
+The live-write helpers (`updateLiveSession`, `insertLiveSession`), the fork row
+insert in `openForkedSession`, and the staged, reverted and rolled-back rows in
+`stageRevertToMessage` record the session in `sessionEventRevision`. Without
+that record, a `/btw` fork inserted while a large directory's list read was
+still running was dropped by the read's final page, and the parent's `btwSessionID`
+link was replaced by the copy fetched before the link landed. The panel then had
+neither the link nor the fork to show, while both stayed on the server until a
+reload or a fresh read found them again.
+
+Rejected: reading the link and the fork from the global sessions store in the
+panel. The store still receives the same stale link, and the panel needs the
+fork's live status and messages from the directory store anyway.
 
 ## Cleanup after a runtime switch
 
