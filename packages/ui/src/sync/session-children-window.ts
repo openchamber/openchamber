@@ -169,6 +169,7 @@ function loadSessionChildLinks(): Promise<boolean> {
       notifyChildLinksChanged()
       forgetUnlinkedChildren(target)
       void reconcileGoneEvicted(target)
+      void reconcileHeldParents(target)
       if (lastSidebarRequest) requestSidebarChildren(lastSidebarRequest)
       loadDemand()
       return true
@@ -436,7 +437,8 @@ const reconcileHeldParents = async (target: WindowState): Promise<boolean> => {
   }
   if (!reader.isCurrent()) return false
   const fresh = records.filter((record) => (target.touched.get(record.id) ?? 0) <= reader.startedAt)
-  if (fresh.length > 0) useGlobalSessionsStore.getState().upsertSessions(fresh)
+  const newer = fresh.filter((record) => (record.time?.updated ?? 0) >= (heldSession(record.id)?.time?.updated ?? 0))
+  if (newer.length > 0) useGlobalSessionsStore.getState().upsertSessions(newer)
   return fresh.length === records.length
 }
 
@@ -467,12 +469,16 @@ export type SidebarChildrenRequest = {
 let lastSidebarRequest: SidebarChildrenRequest | null = null
 let sidebarRequestScheduled = false
 
+const shownHeldChild = (parentId: string, archived: boolean, listed: (session: Session) => boolean): string | undefined => getIndexedChildIds(parentId).find((id) => {
+  const session = heldSession(id)
+  return session !== undefined && Boolean(session.time?.archived) === archived && listed(session)
+})
+
 const probeFirstChild = async (target: WindowState, parentId: string, archived: boolean, listed: (session: Session) => boolean, filterKey: string) => {
-  if (target.probing.has(parentId)) return
+  if (target.probing.has(parentId) || shownHeldChild(parentId, archived, listed)) return
   const superseded = () => target.probeFilter !== filterKey
   const shown = (session: Session) => Boolean(session.time?.archived) === archived && listed(session)
   const candidates = getIndexedChildIds(parentId).filter((id) => Boolean(target.links.get(id)?.archived) === archived)
-  if (candidates.some((id) => { const session = heldSession(id); return session !== undefined && shown(session) })) return
   target.probing.add(parentId)
   try {
     for (const id of candidates) {
@@ -548,13 +554,7 @@ const neededChildIds = (): Set<string> => {
   const request = lastSidebarRequest
   const needed = new Set<string>([...(request?.expanded ?? []), ...(request?.collapsed ?? []).map(({ id }) => id)])
   for (const parentId of request?.expanded ?? []) for (const id of getIndexedChildIds(parentId)) needed.add(id)
-  for (const { id: parentId, archived } of request?.collapsed ?? []) {
-    const shown = getIndexedChildIds(parentId).find((id) => {
-      const session = heldSession(id)
-      return session !== undefined && Boolean(session.time?.archived) === archived && (request?.listed(session) ?? true)
-    })
-    if (shown) needed.add(shown)
-  }
+  for (const { id: parentId, archived } of request?.collapsed ?? []) needed.add(shownHeldChild(parentId, archived, request?.listed ?? (() => true)) ?? parentId)
   const currentSessionId = useSessionUIStore.getState().currentSessionId
   if (currentSessionId) for (const id of [currentSessionId, ...ancestorsOf(currentSessionId), ...subtreeOf(currentSessionId)]) needed.add(id)
   for (const id of liveSessionIds()) for (const candidate of [id, ...ancestorsOf(id)]) needed.add(candidate)
