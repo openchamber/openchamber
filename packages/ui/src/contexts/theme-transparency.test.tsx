@@ -63,6 +63,7 @@ test('theme rendering requires native alpha and authored surface alpha, and remo
     expect(css()).not.toContain('--oc-text-backdrop');
     expect(current().currentTheme.colors.surface.foreground).toBe('#abcdef80');
     expect(current().currentTheme.colors.markdown?.bold).toBe('#12345680');
+    expect(current().currentTheme.colors.markdown?.italic).toBeUndefined();
     expect(current().currentTheme.colors.syntax.base.string).toBe('#fedcba80');
 
     Object.defineProperty(dom, '__OPENCHAMBER_ELECTRON__', {
@@ -73,6 +74,8 @@ test('theme rendering requires native alpha and authored surface alpha, and remo
     expect(css()).toContain('--oc-text-backdrop');
     expect(current().currentTheme.colors.surface.foreground).toBe('#abcdef');
     expect(current().currentTheme.colors.markdown?.bold).toBe('#123456');
+    expect(current().currentTheme.colors.markdown?.italic).toBe('#9cbbda');
+    expect(css()).toContain('--markdown-italic: #9cbbda;');
     expect(current().currentTheme.colors.syntax.base.string).toBe('#fedcba');
     expect(dom.getComputedStyle(dom.document.documentElement).backgroundColor).toBe('transparent');
     await act(async () => current().setTheme(opaqueTheme.metadata.id));
@@ -89,8 +92,10 @@ test('theme rendering requires native alpha and authored surface alpha, and remo
     expect(css()).not.toContain('--oc-text-backdrop');
     expect(current().currentTheme.colors.surface.foreground).toBe('#abcdef80');
     expect(current().currentTheme.colors.markdown?.bold).toBe('#12345680');
+    expect(current().currentTheme.colors.markdown?.italic).toBeUndefined();
     expect(current().currentTheme.colors.syntax.base.string).toBe('#fedcba80');
     expect(theme.colors.surface.foreground).toBe('#abcdef80');
+    expect(theme.colors.markdown).toEqual({ bold: '#12345680' });
   } finally {
     await act(async () => root.unmount());
     for (const [name, descriptor] of originals) {
