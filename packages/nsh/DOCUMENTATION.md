@@ -105,7 +105,7 @@ Syntax coloring has a per-draft budget of 20,000 bytes and 512 syntax pieces. A 
 
 [`list-revealed-rows-keep-shown-rows.patch`](patches/nsh/list-revealed-rows-keep-shown-rows.md) keeps a list's rows on screen in place when a scroll towards the start reaches them before the rows above are laid out: those rows are measured whole in the viewport, and their difference from `estimatedItemSize` used to move everything below them. The transcript's rows estimate 96 points and many lay out much smaller, so a fast wheel up and back moved its end by about 1,000 points. `tests/chat/list-scroll-anchor.test.tsx` holds it headless, and `scripts/test-build/look.sh` on the packaged app (`list-end`).
 
-On Linux, [selecting transcript text](patches/nsh/linux-select-typing.md) leaves an already focused editor in place. Copy still takes the selected transcript text, and Tab can move keyboard focus into the transcript for Select All and Copy.
+On Linux, [selecting transcript text](patches/nsh/linux-select-typing.md) leaves an already focused editor in place. Copy takes the selected transcript text until the editor gets its own selection. Tab can move keyboard focus into the transcript for Select All and Copy.
 
 ## Terminal engine
 
