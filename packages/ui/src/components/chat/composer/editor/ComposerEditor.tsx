@@ -55,7 +55,7 @@ export interface ComposerEditorHandle {
     getSelection(): ComposerSelection;
     setSelection(start: number, end?: number): void;
     selectAll(): void;
-    insertText(text: string): void;
+    insertText(text: string, options?: { paste?: boolean }): void;
     replaceRange(from: number, to: number, text: string, selectionStart?: number, selectionEnd?: number): void;
     caretCoords(position?: number): { top: number; bottom: number; left: number } | null;
     getScrollDOM(): HTMLElement | null;
@@ -584,13 +584,13 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
                 if (!view) return;
                 view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
             },
-            insertText(text) {
+            insertText(text, options) {
                 const view = viewRef.current;
                 if (!view || !text) return;
                 const { from, to } = view.state.selection.main;
                 view.dispatch({
                     ...replaceWithCaret(view.state, from, to, text),
-                    userEvent: 'input.type',
+                    userEvent: options?.paste ? 'input.paste' : 'input.type',
                 });
             },
             replaceRange(from, to, text, selectionStart, selectionEnd = selectionStart) {

@@ -69,6 +69,19 @@ Puoi anche incollare un'immagine o trascinare un file direttamente sulla casella
 
 I file Word, PowerPoint, Excel e OpenDocument (docx, pptx, xlsx, odt, odp, ods) che trascini, incolli o scegli ti chiedono cosa fare. **Allega così com'è** mette l'originale dove gira OpenCode e lo collega tramite percorso, così l'agente lo apre con i suoi strumenti. **Converti in testo** invia il testo estratto. Scegli una volta per tutte in **Impostazioni → Chat**, alla voce **Documenti Office**. Un file trascinato dal pannello File o menzionato con `@` funziona come prima.
 
+## Incollare testo formattato
+
+Copia il testo formattato, per esempio da Word, Outlook, Google Docs o da una pagina web, e incollalo nella casella della chat. OpenChamber mantiene la formattazione come Markdown (testo semplice con alcuni segni), così l'agente vede ciò che hai messo in evidenza: grassetto, corsivo, link, titoli, elenchi e blocchi di codice. Un incollaggio lungo che la casella della chat propone di allegare come file mantiene lo stesso Markdown.
+
+Alcuni incollaggi restano testo semplice: il codice copiato da un editor o da un terminale, le celle di un foglio di calcolo e tutto ciò che è copiato dalla chat di OpenChamber. In modalità shell (un messaggio che inizia con `!`) l'incollaggio è sempre testo semplice.
+
+Per incollare solo testo semplice:
+
+- In un browser, premi **Ctrl+Maiusc+V** su Windows e Linux, oppure **Cmd+Opzione+Maiusc+V** su macOS (**Cmd+Maiusc+V** in Firefox).
+- Nell'app desktop premi **Ctrl+Maiusc+V** su Windows e Linux. Su ogni sistema puoi fare clic destro sulla casella della chat e scegliere **Incolla e adegua lo stile**.
+
+OpenChamber non aggiunge un proprio incollaggio come testo semplice nell'estensione per VS Code né nelle app per smartphone.
+
 ## Eseguire un comando shell
 
 Inizia il messaggio con `!` e OpenChamber lo esegue come comando shell, senza inviare nulla all'agente. Premi **Esc**, oppure cancella fino a lasciare la casella vuota, per uscire dalla modalità shell.

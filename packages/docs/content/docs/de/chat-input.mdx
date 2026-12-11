@@ -69,6 +69,19 @@ Du kannst auch ein Bild einfügen oder eine Datei direkt auf das Chat-Feld ziehe
 
 Bei Word-, PowerPoint-, Excel- und OpenDocument-Dateien (docx, pptx, xlsx, odt, odp, ods), die du ablegst, einfügst oder auswählst, fragt OpenChamber, was damit passieren soll. **Unverändert anhängen** legt das Original dort ab, wo OpenCode läuft, und verlinkt es per Pfad, damit der Agent es mit seinen eigenen Werkzeugen öffnet. **In Text umwandeln** sendet den extrahierten Text. Eine feste Wahl triffst du unter **Einstellungen → Chat** bei **Office-Dokumente**. Eine aus dem Dateien-Panel gezogene oder mit `@` erwähnte Datei verhält sich wie bisher.
 
+## Formatierten Text einfügen
+
+Kopiere formatierten Text, zum Beispiel aus Word, Outlook, Google Docs oder von einer Webseite, und füge ihn in das Chat-Feld ein. OpenChamber behält die Formatierung als Markdown (reiner Text mit einfachen Zeichen), sodass der Agent sieht, was du hervorgehoben hast: Fett, Kursiv, Links, Überschriften, Listen und Codeblöcke. Ein langer Text, den das Chat-Feld als Datei anhängen will, behält dasselbe Markdown.
+
+Manches bleibt reiner Text: Code aus einem Editor oder Terminal, Tabellenzellen und alles, was aus dem Chat von OpenChamber kopiert wurde. Im Shell-Modus (eine Nachricht, die mit `!` beginnt) ist jedes Einfügen reiner Text.
+
+So fügst du nur unformatierten Text ein:
+
+- Im Browser drückst du **Strg+Umschalt+V** unter Windows und Linux oder **Cmd+Option+Umschalt+V** unter macOS (**Cmd+Umschalt+V** in Firefox).
+- In der Desktop-App drückst du unter Windows und Linux **Strg+Umschalt+V**. Auf jedem System kannst du mit der rechten Maustaste auf das Chat-Feld klicken und **Einsetzen und Stil anpassen** wählen.
+
+OpenChamber bietet in der VS-Code-Erweiterung und in den Smartphone-Apps kein eigenes Einfügen von reinem Text an.
+
 ## Einen Shell-Befehl ausführen
 
 Beginne die Nachricht mit `!`, und OpenChamber führt sie als Shell-Befehl aus und sendet nichts an den Agenten. Drücke **Esc** oder lösche bis zum leeren Feld, um den Shell-Modus zu verlassen.
