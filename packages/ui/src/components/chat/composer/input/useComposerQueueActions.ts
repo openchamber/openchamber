@@ -106,6 +106,12 @@ export function useComposerQueueActions({
         const draftKey = chatDraftIdentity ? getChatDraftIdentityKey(chatDraftIdentity) : null;
         if (startedInDraft !== undefined && startedInDraft !== draftKey) return;
         if (largeTextPasteOffer) return;
+        const input = await composerRef.current?.waitForPendingInput();
+        if (input === 'gone') return;
+        if (input === 'read') {
+            void handleQueueMessageRef.current(draftKey);
+            return;
+        }
         if (await waitForPendingAttachments()) {
             void handleQueueMessageRef.current(draftKey);
             return;

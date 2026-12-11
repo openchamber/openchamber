@@ -50,8 +50,8 @@ preferences are inputs to these owners.
   keyCode 229 fallback.
 - A picked command goes into the editor directly. Command rows select on the
   touch `pointerup` and keep editor focus, so a keyboard that composes the typed
-  word is still composing then, and the controlled writeback skips every write
-  during composition.
+  word is still composing then, and the controlled writeback holds every write
+  until the composition ends.
 - Shell-mode entry consumes its trigger in the same transaction, including
   mobile keyboard and paste paths, so a later caret write cannot use stale text.
 - In normal mode, empty-composer history recall edits the newest queued message

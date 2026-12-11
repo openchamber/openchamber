@@ -51,6 +51,8 @@ describe('useComposerPaste large-text choice', () => {
             blur() { focused = false; },
             isFocused: () => focused,
             getValue: () => value,
+            getSettledValue: () => value,
+            waitForPendingInput: async () => 'none',
             getSelection: () => selection,
             setSelection(start, end = start) { selection = { start, end }; },
             selectAll() { selection = { start: 0, end: value.length }; },

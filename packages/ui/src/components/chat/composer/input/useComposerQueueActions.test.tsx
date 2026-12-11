@@ -93,6 +93,7 @@ function Probe({ session }: { session: Session }) {
 
 const render = (session: Session) => act(() => { root.render(<Probe session={session} />); });
 const finishFileReads = () => act(async () => {
+    for (let tick = 0; tick < 20; tick += 1) await Promise.resolve();
     releaseFileReads();
     for (let tick = 0; tick < 20; tick += 1) await Promise.resolve();
 });

@@ -227,7 +227,7 @@ export function useComposerEditorActions({
         }, 700);
     }, [suppressNextFileMentionPasteRef, suppressNextFileMentionPasteTimeoutRef]);
 
-    const handleComposerChange = ({ value, selection, changes, fromPaste, insertedText, fromValueProp }: ComposerChange) => {
+    const handleComposerChange = ({ value, settledValue, selection, changes, fromPaste, insertedText, fromValueProp }: ComposerChange) => {
         const pastedSessionId = pastedSessionIds.applyChange({ value, changes, fromPaste, fromValueProp });
         if (pastedSessionId) void linkPastedSessionId(pastedSessionId);
         if (fromValueProp) {
@@ -243,7 +243,7 @@ export function useComposerEditorActions({
         }
         if (shellTriggerNormalizationRef.current) {
             shellTriggerNormalizationRef.current = false;
-            composerText.set(value);
+            composerText.set(settledValue);
             return;
         }
 
@@ -288,7 +288,7 @@ export function useComposerEditorActions({
             return;
         }
 
-        composerText.set(value);
+        composerText.set(settledValue);
         if (fromValueProp) {
             closeAutocomplete();
             return;
