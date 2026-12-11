@@ -24,6 +24,36 @@ describe('provider model discovery: gateway limit fields', () => {
   });
 });
 
+describe('provider model discovery: display names', () => {
+  const namesOf = (...models: unknown[]) => Object.fromEntries(
+    normalizeProviderResponse({ data: models }).map((model) => [model.id, model.name]),
+  );
+
+  it('prefers name, then display_name or displayName, then the id', () => {
+    expect(namesOf(
+      { id: 'both', name: 'Name', display_name: 'Display name' },
+      { id: 'anthropic', display_name: 'Gemini 4 Hydrogen', type: 'model' },
+      { id: 'camel', displayName: 'Camel name' },
+      { id: 'blank', name: ' ', display_name: ' ' },
+      { id: 'number', display_name: 7 },
+      { id: 'blank-name', name: '  ', display_name: 'From display_name' },
+      { id: 'number-name', name: 42, display_name: 'Numeric name ignored' },
+      { id: 'both-display', display_name: 'Snake', displayName: 'Camel' },
+      { id: 'blank-snake', display_name: ' ', displayName: 'Camel fallback' },
+    )).toEqual({
+      both: 'Name',
+      anthropic: 'Gemini 4 Hydrogen',
+      camel: 'Camel name',
+      blank: 'blank',
+      number: 'number',
+      'blank-name': 'From display_name',
+      'number-name': 'Numeric name ignored',
+      'both-display': 'Snake',
+      'blank-snake': 'Camel fallback',
+    });
+  });
+});
+
 // A gateway that bills its own models publishes prices on `/models` in USD per
 // million tokens. Input and output alone are a usable price; the cache spellings
 // a gateway may choose all land in the same two fields.
