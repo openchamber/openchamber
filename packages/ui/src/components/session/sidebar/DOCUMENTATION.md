@@ -1902,8 +1902,10 @@ rest it is as quiet as the button was.
 ## Project action indicators
 
 `SidebarTerminalActivity` shares terminal discovery with the project action views and the
-terminal panel while the sidebar is visible. One server listing covers all directories, including
-collapsed projects. The sidebar keeps that loop running only while a project action is
+terminal panel while the sidebar is visible. One server listing covers every directory on this
+computer's server, including collapsed projects. A directory in an isolated space or on another
+machine is not in that listing, so the sidebar never reconciles it from there; while such a
+directory has a running project action, the sidebar lists that directory on its own server. The sidebar keeps that loop running only while a project action is
 known to be running anywhere; with nothing running it lists once on mount, to pick up
 runs another client started, and then stays quiet so an idle sidebar costs no polling. It preserves local mutations newer than the listing and keeps known
 state on failure. Terminal discovery is separate from OpenCode session bootstrap.

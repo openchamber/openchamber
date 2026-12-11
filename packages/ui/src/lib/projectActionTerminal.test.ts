@@ -24,7 +24,7 @@ const fakeTerminal = () => {
 describe('project action terminal lifecycle', () => {
   test('resolves on live exit and closes its temporary subscription', async () => {
     const fake = fakeTerminal();
-    const result = waitForTerminalExit(fake.terminal, 'term-1', 100);
+    const result = waitForTerminalExit(fake.terminal, 'term-1', '/repo', 100);
     fake.emit({ type: 'exit', sequence: 2, exitCode: 0 });
     expect(await result).toBe(true);
     expect(fake.isClosed()).toBe(true);
@@ -32,14 +32,14 @@ describe('project action terminal lifecycle', () => {
 
   test('recognizes an already-exited reconnect snapshot', async () => {
     const fake = fakeTerminal();
-    const result = waitForTerminalExit(fake.terminal, 'term-1', 100);
+    const result = waitForTerminalExit(fake.terminal, 'term-1', '/repo', 100);
     fake.emit({ type: 'snapshot', sequence: 2, status: 'exited', data: 'done' });
     expect(await result).toBe(true);
   });
 
   test('returns false on timeout so the caller can force-kill', async () => {
     const fake = fakeTerminal();
-    expect(await waitForTerminalExit(fake.terminal, 'term-1', 5)).toBe(false);
+    expect(await waitForTerminalExit(fake.terminal, 'term-1', '/repo', 5)).toBe(false);
     expect(fake.isClosed()).toBe(true);
   });
 
@@ -243,6 +243,7 @@ describe('project action terminal lifecycle', () => {
     await stopProjectActionTerminalSession({
       terminal,
       sessionId: 'srv-1',
+      directory: '/repo',
       isExecutionStillCurrent: () => current,
       markStopping: () => { stopping += 1; },
       restoreRunning: () => { restored += 1; },
@@ -275,6 +276,7 @@ describe('project action terminal lifecycle', () => {
     await stopProjectActionTerminalSession({
       terminal,
       sessionId: 'srv-1',
+      directory: '/repo',
       isExecutionStillCurrent: () => true,
       markStopping: () => undefined,
       restoreRunning: () => { restored += 1; },

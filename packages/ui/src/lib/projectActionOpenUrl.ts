@@ -11,6 +11,24 @@ export const hasOpenUrlTemplate = (value: string | undefined): boolean => (
   /\{(worktree|branch)\}/.test(value ?? '')
 );
 
+export const normalizeManualOpenUrl = (value: string | undefined): string | null => {
+  const raw = (value || '').trim();
+  if (!raw) {
+    return null;
+  }
+
+  const candidate = /^https?:\/\//i.test(raw) ? raw : `http://${raw}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+};
+
 const shortHash = async (value: string): Promise<string | null> => {
   const subtle = globalThis.crypto?.subtle;
   if (!subtle) return null;
