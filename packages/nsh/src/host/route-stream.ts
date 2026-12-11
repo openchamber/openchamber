@@ -12,6 +12,12 @@ function abortReason(signal: AbortSignal) {
   return signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
 }
 
+const closeOnCollect = "FinalizationRegistry" in globalThis
+  ? new FinalizationRegistry<number>((id) => {
+      void import("openchamber-native").then(({ Routes }) => Routes.closeStream(id));
+    })
+  : null;
+
 const bytesOf = (bytes: Uint8Array | readonly number[]) => (bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes));
 
 export function acceptsEventStream(headers: Headers): boolean {
@@ -74,5 +80,6 @@ export async function streamedRoute(path: string, headers: readonly RouteStreamH
       close();
     },
   });
+  closeOnCollect?.register(body, id);
   return new Response(body, { status, headers: answerHeaders });
 }
