@@ -15,8 +15,10 @@ mod bridge;
 mod control_events;
 mod generated;
 mod pairing;
+#[cfg(not(target_arch = "wasm32"))]
+mod stream;
 mod upload;
-pub use bridge::{RouteAnswer, RouteHeader, Routes};
+pub use bridge::{RouteAnswer, RouteHeader, RouteStreamEvent, Routes};
 pub use control_events::{ControlEvent, ControlEvents};
 pub use generated::*;
 pub use pairing::{PairedHub, Pairing};
@@ -67,8 +69,9 @@ impl Client {
 
     /// Runs one native control-stream connection on the caller's blocking worker.
     /// An ended or refused connection is an error so the store can reconnect
-    /// and refresh its authoritative snapshots. Uses the kit's existing
-    /// cancellable byte transport; its 120-second ceiling applies here too.
+    /// and refresh its authoritative snapshots. Reads through the kit's
+    /// cancellable `forward_stream`, with no overall deadline and
+    /// `stream::STREAM_IDLE` as the longest silence.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn read_control_events(
         &self,
@@ -80,11 +83,10 @@ impl Client {
         let mut decoder = ControlEvents::default();
         let mut body_result = Ok(true);
         let mut status = None;
-        self.0.preview_stream(
-            "GET",
+        self.0.forward_stream(
             &path,
-            None,
-            u64::MAX,
+            &[("accept", "text/event-stream")],
+            stream::STREAM_IDLE,
             abort,
             |head| {
                 status = Some(head.status);

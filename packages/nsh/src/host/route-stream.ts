@@ -1,0 +1,78 @@
+type RouteStreamHeader = { readonly name: string; readonly value: string };
+
+type RouteStreamStep = {
+  readonly kind: string;
+  readonly status?: number | null;
+  readonly contentType?: string | null;
+  readonly bytes?: Uint8Array | readonly number[] | null;
+  readonly message?: string | null;
+};
+
+function abortReason(signal: AbortSignal) {
+  return signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+}
+
+const bytesOf = (bytes: Uint8Array | readonly number[]) => (bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes));
+
+export function acceptsEventStream(headers: Headers): boolean {
+  return (headers.get("accept") ?? "").toLowerCase().includes("text/event-stream");
+}
+
+export async function streamedRoute(path: string, headers: readonly RouteStreamHeader[], expectedBase: string | null, signal: AbortSignal | null): Promise<Response> {
+  if (signal?.aborted) throw abortReason(signal);
+  const { Routes } = await import("openchamber-native");
+  const id = await Routes.openStream(path, [...headers], expectedBase);
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    signal?.removeEventListener("abort", close);
+    Routes.closeStream(id);
+  };
+  signal?.addEventListener("abort", close, { once: true });
+  const queue: RouteStreamStep[] = [];
+  const next = async (): Promise<RouteStreamStep | null> => {
+    if (queue.length === 0 && !closed) queue.push(...(await Routes.readStream(id)));
+    return queue.shift() ?? null;
+  };
+  const head = await next();
+  if (signal?.aborted) {
+    close();
+    throw abortReason(signal);
+  }
+  const status = head?.kind === "open" ? (head.status ?? null) : null;
+  if (status === null) {
+    close();
+    throw new TypeError(head?.message ?? "The OpenChamber server did not answer the stream");
+  }
+  const answerHeaders = new Headers();
+  if (head?.contentType) answerHeaders.set("content-type", head.contentType);
+  if (status !== 200) {
+    close();
+    return new Response(null, { status, headers: answerHeaders });
+  }
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const step = await next();
+      if (signal?.aborted) {
+        controller.error(abortReason(signal));
+        return;
+      }
+      if (step === null || step.kind === "end") {
+        close();
+        controller.close();
+        return;
+      }
+      if (step.kind === "error") {
+        close();
+        controller.error(new TypeError(step.message ?? "The OpenChamber server's stream broke off"));
+        return;
+      }
+      if (step.bytes) controller.enqueue(bytesOf(step.bytes));
+    },
+    cancel() {
+      close();
+    },
+  });
+  return new Response(body, { status, headers: answerHeaders });
+}

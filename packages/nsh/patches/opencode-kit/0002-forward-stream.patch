@@ -1,0 +1,96 @@
+diff --git a/crates/opencode-kit/src/client/preview.rs b/crates/opencode-kit/src/client/preview.rs
+--- a/crates/opencode-kit/src/client/preview.rs
++++ b/crates/opencode-kit/src/client/preview.rs
+@@ -336,6 +336,92 @@
+             connector,
+             AbortablePreviewResolver { abort: abort.clone() },
+         )
++    }
++
++    /// The agent of [`Self::forward_stream`]: [`Self::preview_agent`]'s, with no global deadline
++    /// and `idle` as the longest wait for the next read.
++    fn stream_agent(&self, abort: &PreviewAbort, idle: Duration) -> ureq::Agent {
++        let cfg = net_trust::agent_config_for(&self.base)
++            .http_status_as_error(false)
++            .max_redirects(0)
++            .max_idle_connections(0)
++            .timeout_resolve(Some(PREVIEW_RESOLVE_TIMEOUT))
++            .timeout_connect(Some(PREVIEW_CONNECT_TIMEOUT))
++            .timeout_recv_response(Some(PREVIEW_HEADER_TIMEOUT))
++            .timeout_per_read(Some(idle))
++            .timeout_global(None);
++        let built = if http::loopback(&self.base) {
++            cfg.proxy(None).build()
++        } else {
++            cfg.build()
++        };
++        let connector = net_trust::connector_for(&built);
++        ureq::Agent::with_parts(
++            built,
++            connector,
++            AbortablePreviewResolver { abort: abort.clone() },
++        )
++    }
++
++    /// Streams the body of a `GET` of `path` on this server that does not end on its own (an
++    /// event stream) to `on_chunk`, with this connection's credential and `headers` (an
++    /// `Authorization` among them is dropped), calling `on_head` first. Reading stops when
++    /// `on_head` or `on_chunk` returns `false`. Unlike [`Self::preview_stream`] there is no global
++    /// deadline and no byte cap: only `idle`, the longest wait for the next byte, which the
++    /// caller sets above the stream's heartbeat. `abort` shuts it down at once, as for previews.
++    /// Returns `true` only when the server ended the body.
++    pub fn forward_stream(
++        &self,
++        path: &str,
++        headers: &[(&str, &str)],
++        idle: Duration,
++        abort: &PreviewAbort,
++        on_head: impl FnOnce(&PreviewHttpHead) -> bool,
++        mut on_chunk: impl FnMut(&[u8]) -> bool,
++    ) -> bool {
++        if abort.is_aborted() || !path.starts_with('/') || path.starts_with("//") {
++            return false;
++        }
++        let agent = self.stream_agent(abort, idle);
++        let Some(_lease) = abort.register_agent(&agent) else {
++            return false;
++        };
++        let url = format!("{}{path}", self.base);
++        let mut req = agent.get(&url).header("Accept-Encoding", "identity");
++        if let Some(auth) = &self.auth {
++            req = req.header("Authorization", auth);
++        }
++        for (name, value) in headers {
++            if !name.eq_ignore_ascii_case("authorization") {
++                req = req.header(*name, *value);
++            }
++        }
++        let Ok(mut resp) = req.call() else {
++            return false;
++        };
++        if abort.is_aborted() {
++            return false;
++        }
++        if !on_head(&extract_head(&resp)) {
++            return false;
++        }
++        let mut reader = resp.body_mut().as_reader();
++        let mut buf = vec![0u8; PREVIEW_CHUNK_BYTES];
++        loop {
++            if abort.is_aborted() {
++                return false;
++            }
++            match reader.read(&mut buf) {
++                Ok(0) => return !abort.is_aborted(),
++                Ok(n) => {
++                    if !on_chunk(&buf[..n]) {
++                        return false;
++                    }
++                }
++                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
++                Err(_) => return false,
++            }
++        }
+     }
+ 
+     /// Streams a `GET` or `HEAD` preview response from `path` with optional `Range` header,

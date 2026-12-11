@@ -1,4 +1,5 @@
 import { getRuntimeApiBaseUrl, IN_APP_ORIGIN } from "../state/runtime-switch";
+import { acceptsEventStream, streamedRoute } from "./route-stream";
 
 const PARSE_BASE = "http://route.invalid";
 const NO_BODY_STATUS = new Set([101, 204, 205, 304]);
@@ -66,6 +67,7 @@ async function bridged(route: ServerRoute, input: FetchInput, init: RequestInit 
     }
     pathname = pathname.slice(prefix.length) || "/";
   }
+  if (method === "GET" && acceptsEventStream(request.headers)) return streamedRoute(`${pathname}${target.search}`, headers, expectedBase, signal);
   const send = () => Routes.request(method, `${pathname}${target.search}`, headers, bytes && bytes.byteLength > 0 ? bytes : null, expectedBase);
   const answer = await sendUnlessAborted(send, signal);
   const responseHeaders = new Headers();

@@ -23,6 +23,40 @@ pub struct RouteAnswer {
     pub body: Vec<u8>,
 }
 
+/// One step of a streamed route, in order: `open` once the server answered,
+/// then `bytes` for each piece of the body, then `end` or `error`.
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct RouteStreamEvent {
+    /// `open`, `bytes`, `end` or `error`.
+    pub kind: String,
+    /// The answer's status (`open`).
+    pub status: Option<u16>,
+    /// The answer's content type (`open`).
+    pub content_type: Option<String>,
+    /// A piece of the body (`bytes`).
+    pub bytes: Option<Vec<u8>>,
+    /// Why the stream stopped (`error`).
+    pub message: Option<String>,
+}
+
+impl RouteStreamEvent {
+    pub(super) fn new(kind: &str) -> Self {
+        Self { kind: kind.to_owned(), status: None, content_type: None, bytes: None, message: None }
+    }
+
+    pub(super) fn open(status: u16, content_type: String) -> Self {
+        Self { status: Some(status), content_type: Some(content_type), ..Self::new("open") }
+    }
+
+    pub(super) fn bytes(bytes: &[u8]) -> Self {
+        Self { bytes: Some(bytes.to_vec()), ..Self::new("bytes") }
+    }
+
+    pub(super) fn error(message: &str) -> Self {
+        Self { message: Some(message.to_owned()), ..Self::new("error") }
+    }
+}
+
 const TIMEOUT: Duration = Duration::from_secs(60);
 const BODY_LIMIT: u64 = 64 << 20;
 
@@ -56,7 +90,64 @@ impl Routes {
         let headers = forwarded_headers(headers);
         crate::sync::off_thread(move || forward(&server, method, &path, &headers, body.as_deref())).await?
     }
+
+    /// Opens a streamed GET of `path` on the connected OpenChamber server (an
+    /// event stream, whose body `request` would wait on forever) and returns
+    /// the stream's id for `readStream` and `closeStream`. Of `headers` the
+    /// same go as for `request`, with the connection's credential. The stream
+    /// has no overall deadline; 75 seconds without a byte, longer than any
+    /// heartbeat the server sends, ends it as `error`. Rejects before
+    /// `Data.connect`, for a path that is not one, and on the web, where the
+    /// browser streams.
+    pub fn open_stream(path: String, headers: Vec<RouteHeader>, expected_base: Option<String>) -> Result<u32, String> {
+        let path = route_path(&path)?.to_owned();
+        let server = crate::sync::hub().ok_or("not connected")?;
+        if expected_base.as_deref().is_some_and(|base| base != server.base) {
+            return Err("The native connection changed before the stream was opened".into());
+        }
+        open_route_stream(server, path, forwarded_headers(headers))
+    }
+
+    /// The stream's next steps, in order, waiting for at least one: `open`
+    /// with the status and content type, `bytes` as the body arrives, then
+    /// `end` or `error`. None once the stream is over or closed.
+    pub async fn read_stream(id: u32) -> Vec<RouteStreamEvent> {
+        read_route_stream(id).await
+    }
+
+    /// Stops a stream `openStream` opened; its reads return nothing more.
+    pub fn close_stream(id: u32) {
+        close_route_stream(id);
+    }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+fn open_route_stream(server: Server, path: String, headers: Vec<(String, String)>) -> Result<u32, String> {
+    super::stream::open(server, path, headers)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn open_route_stream(_server: Server, _path: String, _headers: Vec<(String, String)>) -> Result<u32, String> {
+    Err("On the web the browser streams OpenChamber routes itself".into())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn read_route_stream(id: u32) -> Vec<RouteStreamEvent> {
+    super::stream::read(id).await
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn read_route_stream(_id: u32) -> Vec<RouteStreamEvent> {
+    Vec::new()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn close_route_stream(id: u32) {
+    super::stream::close(id);
+}
+
+#[cfg(target_arch = "wasm32")]
+fn close_route_stream(_id: u32) {}
 
 pub(crate) fn forward(server: &Server, method: &str, path: &str, headers: &[(String, String)], body: Option<&[u8]>) -> Result<RouteAnswer, String> {
     let headers: Vec<(&str, &str)> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
