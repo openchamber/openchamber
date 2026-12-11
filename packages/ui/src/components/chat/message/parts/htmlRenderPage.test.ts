@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { Window, type Event as HappyEvent, type Node as HappyNode, type Range as HappyRange } from 'happy-dom';
+import { Window, type Element as HappyElement, type Event as HappyEvent, type Node as HappyNode, type Range as HappyRange } from 'happy-dom';
 
 import { locateChatQuote } from '@/lib/chatQuoteAnchor';
 
@@ -705,6 +705,63 @@ describe('the page scrollbar', () => {
         expect(root.hasAttribute('data-oc-pointer')).toBe(true);
         page.send(htmlRenderPointerMessage(false));
         expect(root.hasAttribute('data-oc-pointer')).toBe(false);
+    });
+});
+
+describe('pictures in rendered pages', () => {
+    const markLoaded = (img: HappyElement | null, loaded = true) => {
+        if (!img) throw new Error('missing img');
+        Object.defineProperty(img, 'complete', { value: loaded, configurable: true });
+        Object.defineProperty(img, 'naturalWidth', { value: loaded ? 400 : 0, configurable: true });
+    };
+
+    test('clicking a plain picture reports the page gallery in order and skips interactive or hidden pictures', () => {
+        const body = [
+            '<img id="a" src="data:image/png;base64,AA==" alt="First shot" />',
+            '<a href="https://example.test"><img id="linked" src="data:image/png;base64,AA==" alt="Link" /></a>',
+            '<button type="button"><img id="btn" src="data:image/png;base64,AA==" alt="Btn" /></button>',
+            '<div class="oc-option"><img id="opt" src="data:image/png;base64,AA==" alt="Opt" /></div>',
+            '<div role="option"><img id="aria-opt" src="data:image/png;base64,AA==" alt="Picker" /></div>',
+            '<div role="radio"><img id="aria-radio" src="data:image/png;base64,AA==" alt="Radio" /></div>',
+            '<div tabindex="0"><img id="focus-card" src="data:image/png;base64,AA==" alt="Card" /></div>',
+            '<img id="remote" src="https://example.test/remote.png" alt="Remote" />',
+            '<img id="hidden" aria-hidden="true" src="data:image/png;base64,AA==" alt="Hidden" />',
+            '<img id="broken" src="data:image/png;base64,AA==" alt="Broken" />',
+            '<img id="b" src="data:image/webp;base64,UklGRg==" title="Second shot" />',
+        ].join('');
+        const page = mountPage(undefined, body);
+        const { win } = page;
+        for (const id of ['a', 'linked', 'btn', 'opt', 'aria-opt', 'aria-radio', 'focus-card', 'remote', 'hidden', 'b']) {
+            markLoaded(win.document.getElementById(id), true);
+        }
+        markLoaded(win.document.getElementById('broken'), false);
+
+        const openImageReports = () => page.reports.filter((report) => report?.kind === 'open-image');
+
+        for (const id of ['linked', 'btn', 'opt', 'aria-opt', 'aria-radio', 'focus-card', 'remote', 'hidden', 'broken']) {
+            win.document.getElementById(id)?.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+        }
+        expect(openImageReports()).toEqual([]);
+
+        win.document.getElementById('b')?.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+        expect(openImageReports()).toEqual([{
+            kind: 'open-image',
+            images: [
+                { src: 'data:image/png;base64,AA==', title: 'First shot' },
+                { src: 'data:image/webp;base64,UklGRg==', title: 'Second shot' },
+            ],
+            index: 1,
+        }]);
+    });
+
+    test('respects defaultPrevented from a page click handler', () => {
+        const page = mountPage(undefined, '<img id="pic" src="data:image/png;base64,AA==" alt="Custom" />');
+        const { win } = page;
+        const pic = win.document.getElementById('pic');
+        markLoaded(pic, true);
+        pic?.addEventListener('click', (event) => event.preventDefault());
+        pic?.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+        expect(page.reports.filter((report) => report?.kind === 'open-image')).toEqual([]);
     });
 });
 

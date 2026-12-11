@@ -3,10 +3,12 @@ import React from 'react';
 import { toast } from '@/components/ui';
 import { ToolbarTooltipButton } from '@/components/ui/action-toolbar';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { OverlayContainerContext } from '@/components/ui/overlay-container';
 import { Spinner } from '@/components/ui/spinner';
 import { useFrameAnnotation } from '@/components/browser/useFrameAnnotation';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import type { BrowserAnnotationPayload } from '@/lib/browser/contract';
+import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
@@ -43,10 +45,12 @@ import {
     htmlRenderThemeMessage,
     readHtmlRenderFrameMessage,
     type HtmlRenderAnswerState,
+    type HtmlRenderImage,
     type HtmlRenderKeyChord,
     type HtmlRenderSubmission,
     withPageNote,
 } from './htmlRender';
+import type { ToolPopupContent } from '../types';
 import { pageAnswerSummary } from '../../uiBlocks/answer';
 import { NoteOnlyButton, NoteToggle, ShortTextarea } from '../../uiBlocks/NoteField';
 import { useRenderPageHtml } from './renderPageImages';
@@ -77,6 +81,32 @@ function replayKeyChord(frame: HTMLIFrameElement, chord: HtmlRenderKeyChord) {
     }
 }
 
+const ToolOutputDialog = lazyWithChunkRecovery(() => import('../ToolOutputDialog'));
+const CLOSED_IMAGE_POPUP: ToolPopupContent = { open: false, title: '', content: '' };
+
+const sanitizeRenderImageFilename = (title: string | undefined): string | undefined => {
+    if (!title) return undefined;
+    const cleaned = title.replace(/[\\/:*?"<>|\p{Cc}]+/gu, ' ').replace(/\s+/g, ' ').trim();
+    return cleaned || undefined;
+};
+
+function renderPageImagePopup(images: readonly HtmlRenderImage[], index: number, pageTitle: string): ToolPopupContent | null {
+    const selected = images[index];
+    if (!selected) return null;
+    const gallery = images.map((item) => ({
+        url: item.src,
+        filename: sanitizeRenderImageFilename(item.title),
+    }));
+    const selectedFilename = gallery[index]?.filename;
+    return {
+        open: true,
+        title: pageTitle,
+        content: '',
+        metadata: { tool: 'html-render-image-preview', filename: selectedFilename },
+        image: { url: selected.src, filename: selectedFilename, gallery, index },
+    };
+}
+
 const NO_ANSWER: HtmlRenderAnswerState = { waiting: false, answer: null };
 const NO_RECT = { top: 0, left: 0, width: 0, height: 0 };
 
@@ -93,11 +123,12 @@ interface HtmlRenderDocumentProps {
     onDeclinePlaced?: (placed: boolean) => void;
     onScriptError?: (errors: string[]) => void;
     onContentHeight?: (height: number) => void;
+    onOpenImage?: (images: readonly HtmlRenderImage[], index: number) => void;
     frameRef?: React.RefObject<HTMLIFrameElement | null>;
 }
 
 function HtmlRenderDocument({
-    partId, html, title, className, style, contained = false, answerState = NO_ANSWER, onSubmit, onDecline, onDeclinePlaced, onScriptError, onContentHeight, frameRef: outerFrameRef,
+    partId, html, title, className, style, contained = false, answerState = NO_ANSWER, onSubmit, onDecline, onDeclinePlaced, onScriptError, onContentHeight, onOpenImage, frameRef: outerFrameRef,
 }: HtmlRenderDocumentProps) {
     const { t } = useI18n();
     const theme = useHtmlRenderTheme();
@@ -123,10 +154,10 @@ function HtmlRenderDocument({
     }, [answerState, theme]);
     React.useEffect(postState, [postState]);
 
-    const submitRef = React.useRef({ answerState, onSubmit, onDecline, onDeclinePlaced, onScriptError });
+    const submitRef = React.useRef({ answerState, onSubmit, onDecline, onDeclinePlaced, onScriptError, onOpenImage });
     React.useLayoutEffect(() => {
-        submitRef.current = { answerState, onSubmit, onDecline, onDeclinePlaced, onScriptError };
-    }, [answerState, onSubmit, onDecline, onDeclinePlaced, onScriptError]);
+        submitRef.current = { answerState, onSubmit, onDecline, onDeclinePlaced, onScriptError, onOpenImage };
+    }, [answerState, onSubmit, onDecline, onDeclinePlaced, onScriptError, onOpenImage]);
 
     const postMarks = React.useCallback(() => {
         frameRef.current?.contentWindow?.postMessage(htmlRenderMarksMessage(getPageMarks(partId)), '*');
@@ -190,6 +221,11 @@ function HtmlRenderDocument({
                 onContentHeight?.(message.height);
             }
             if (message?.kind === 'open-link') void openExternalUrl(message.url);
+            if (message?.kind === 'open-image') {
+                if (frame.ownerDocument.activeElement === frame && (!navigator.userActivation || navigator.userActivation.isActive)) {
+                    submitRef.current.onOpenImage?.(message.images, message.index);
+                }
+            }
             if (message?.kind === 'key') replayKeyChord(frame, message.chord);
             if (message?.kind === 'scroll') dispatchFrameScroll(frame, message.direction);
             if (message?.kind === 'submit') {
@@ -264,22 +300,56 @@ function FullscreenPage({ partId, messageId, html, title, initialHeight, answerS
     controls: React.ReactNode;
 }) {
     const [height, setHeight] = React.useState(initialHeight);
+    const [imagePopup, setImagePopup] = React.useState<ToolPopupContent>(CLOSED_IMAGE_POPUP);
+    const frameRef = React.useRef<HTMLIFrameElement>(null);
+    const returnFocusRef = React.useRef<HTMLDivElement>(null);
     const handleContentHeight = React.useCallback((contentHeight: number) => setHeight(Math.ceil(contentHeight)), []);
+    const handleOpenImage = React.useCallback((images: readonly HtmlRenderImage[], index: number) => {
+        const next = renderPageImagePopup(images, index, title);
+        if (next) setImagePopup(next);
+    }, [title]);
+    const handleImagePopupChange = React.useCallback((open: boolean) => {
+        setImagePopup((previous) => ({ ...previous, open }));
+    }, []);
+    const handleImagePopupComplete = React.useCallback((open: boolean) => {
+        if (!open) {
+            setImagePopup((previous) => (previous.open ? previous : CLOSED_IMAGE_POPUP));
+        }
+    }, []);
+    const hasImagePopup = Boolean(imagePopup.image);
+    const dialogContent = hasImagePopup ? frameRef.current?.closest<HTMLElement>('[data-slot="dialog-content"]') ?? null : null;
     return (
         <PageSelectionScope messageId={messageId} className="flex min-h-0 flex-col px-5 pb-5">
-            <HtmlRenderDocument
-                partId={partId}
-                html={html}
-                title={title}
-                className="block min-h-0 w-full shrink border-0 bg-transparent"
-                style={{ height }}
-                contained
-                answerState={answerState}
-                onSubmit={onSubmit}
-                onDecline={onDecline}
-                onContentHeight={handleContentHeight}
-            />
-            {controls ? <div className="shrink-0">{controls}</div> : null}
+            <div ref={returnFocusRef} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none" inert={imagePopup.open || undefined}>
+                <HtmlRenderDocument
+                    partId={partId}
+                    html={html}
+                    title={title}
+                    className="block min-h-0 w-full shrink border-0 bg-transparent"
+                    style={{ height }}
+                    contained
+                    answerState={answerState}
+                    onSubmit={onSubmit}
+                    onDecline={onDecline}
+                    onContentHeight={handleContentHeight}
+                    onOpenImage={handleOpenImage}
+                    frameRef={frameRef}
+                />
+                {controls ? <div className="shrink-0">{controls}</div> : null}
+            </div>
+            {hasImagePopup ? (
+                <OverlayContainerContext.Provider value={dialogContent}>
+                    <React.Suspense fallback={null}>
+                        <ToolOutputDialog
+                            popup={imagePopup}
+                            onOpenChange={handleImagePopupChange}
+                            onOpenChangeComplete={handleImagePopupComplete}
+                            returnFocus={returnFocusRef.current ?? undefined}
+                            isMobile={false}
+                        />
+                    </React.Suspense>
+                </OverlayContainerContext.Provider>
+            ) : null}
         </PageSelectionScope>
     );
 }
@@ -313,14 +383,14 @@ function PageSelectionScope({
     );
 }
 
-export function ShownPage({ part }: { part: ToolPart }) {
+export function ShownPage({ part, onShowPopup }: { part: ToolPart; onShowPopup?: (content: ToolPopupContent, trigger?: HTMLElement) => void }) {
     const { t } = useI18n();
     const page = React.useMemo(() => renderedPage(part.tool, part.state), [part.tool, part.state]);
     const ask = usePageAsk(part, page?.ask);
     if (!page || !ask) return null;
     const plainPage = page.ui
         ? <UiPageFrame part={part} source={page.ui} ask={ask} />
-        : page.html ? <HtmlRenderFrame part={part} html={page.html} title={page.title || t('chat.htmlRender.untitled')} ask={ask} /> : null;
+        : page.html ? <HtmlRenderFrame part={part} html={page.html} title={page.title || t('chat.htmlRender.untitled')} ask={ask} onShowPopup={onShowPopup} /> : null;
     if (page.share) return <SharedPageCard part={part} page={{ ...page, share: page.share }} plainPage={plainPage} />;
     return plainPage;
 }
@@ -330,9 +400,10 @@ interface HtmlRenderFrameProps {
     html: string;
     title: string;
     ask: RenderedPageAsk;
+    onShowPopup?: (content: ToolPopupContent, trigger?: HTMLElement) => void;
 }
 
-function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
+function HtmlRenderFrame({ part, html, title, ask, onShowPopup }: HtmlRenderFrameProps) {
     const { t } = useI18n();
     const partId = part.id;
     const messageId = part.messageID;
@@ -343,6 +414,7 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
     const [fullscreen, setFullscreen] = React.useState(false);
 
     const frameRef = React.useRef<HTMLIFrameElement>(null);
+    const blockRef = React.useRef<HTMLDivElement>(null);
     const directory = useEffectiveDirectory() ?? '';
     const describePage = React.useCallback((payload: BrowserAnnotationPayload): BrowserAnnotationPayload => (
         { ...payload, pageUrl: '', pageTitle: title }
@@ -362,6 +434,25 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
     }, [partId]);
 
     const isMobile = useUIStore((state) => state.isMobile);
+    const [ownImagePopup, setOwnImagePopup] = React.useState<ToolPopupContent>(CLOSED_IMAGE_POPUP);
+    const handleOpenImage = React.useCallback((images: readonly HtmlRenderImage[], index: number) => {
+        if (annotation.isAnnotating) return;
+        const next = renderPageImagePopup(images, index, title);
+        if (!next) return;
+        if (onShowPopup) {
+            onShowPopup(next, blockRef.current ?? undefined);
+        } else {
+            setOwnImagePopup(next);
+        }
+    }, [annotation.isAnnotating, onShowPopup, title]);
+    const handleOwnImagePopupChange = React.useCallback((open: boolean) => {
+        setOwnImagePopup((previous) => ({ ...previous, open }));
+    }, []);
+    const handleOwnImagePopupComplete = React.useCallback((open: boolean) => {
+        if (!open) {
+            setOwnImagePopup((previous) => (previous.open ? previous : CLOSED_IMAGE_POPUP));
+        }
+    }, []);
     const canDownload = !isVSCodeRuntime();
     const handleDownload = React.useCallback(async () => {
         const fileName = htmlRenderFileName(title);
@@ -459,13 +550,12 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
             ) : null}
         </>
     ) : null;
-    const blockRef = React.useRef<HTMLDivElement>(null);
     React.useEffect(() => {
         if (blocking) dispatchPageWaiting(blockRef.current);
     }, [height, blocking]);
 
     return (
-        <div ref={blockRef} className="group/html-render my-2" data-waiting-page={blocking ? partId : undefined}>
+        <div ref={blockRef} tabIndex={-1} className="group/html-render my-2 outline-none" data-waiting-page={blocking ? partId : undefined}>
         {waiting && offline ? <p className="typography-meta text-muted-foreground">{t('connection.unavailable.reconnectToSubmit')}</p> : null}
         {isMobile ? null : (
             <div className={cn(
@@ -506,9 +596,21 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
                     onDeclinePlaced={setDeclineInPage}
                     onScriptError={handleScriptError}
                     onContentHeight={handleContentHeight}
+                    onOpenImage={handleOpenImage}
                     frameRef={frameRef}
                 />
             )}
+            {!onShowPopup && ownImagePopup.image ? (
+                <React.Suspense fallback={null}>
+                    <ToolOutputDialog
+                        popup={ownImagePopup}
+                        onOpenChange={handleOwnImagePopupChange}
+                        onOpenChangeComplete={handleOwnImagePopupComplete}
+                        returnFocus={blockRef.current ?? undefined}
+                        isMobile={isMobile}
+                    />
+                </React.Suspense>
+            ) : null}
             {isMobile ? null : (
                 <>
                     <Dialog open={fullscreen} onOpenChange={setFullscreen}>

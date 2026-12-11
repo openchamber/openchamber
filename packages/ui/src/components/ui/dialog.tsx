@@ -6,10 +6,9 @@ import { useI18n } from '@/lib/i18n'
 import { Icon } from "@/components/icon/Icon";
 import { PopupOverlayScrollbar } from "@/components/ui/AttachedOverlayScrollbar";
 import { DockedPanelSurfaceContext } from "@/hooks/usePageColors";
+import { useDialogOpenClass } from "@/hooks/useDialogOpenClass";
 import { useDeviceInfo, useTabletLayout } from "@/lib/device";
 import { OverlayContainerContext } from "./overlay-container";
-
-let openDialogCount = 0;
 
 type AsChildProps = { asChild?: boolean };
 type AsChildRenderProps = {
@@ -50,16 +49,7 @@ const DialogOverlay = React.forwardRef<
   HTMLDivElement,
   React.ComponentPropsWithoutRef<typeof BaseDialog.Backdrop>
 >(({ className, ...props }, ref) => {
-  React.useEffect(() => {
-    openDialogCount += 1;
-    document.documentElement.classList.add('oc-dialog-open');
-    return () => {
-      openDialogCount = Math.max(0, openDialogCount - 1);
-      if (openDialogCount === 0) {
-        document.documentElement.classList.remove('oc-dialog-open');
-      }
-    };
-  }, []);
+  useDialogOpenClass(true);
 
   return (
     <BaseDialog.Backdrop

@@ -18,6 +18,7 @@ const MESSAGE_PREFIX = 'openchamber:html-render:';
 const THEME_MESSAGE = `${MESSAGE_PREFIX}theme`;
 const SIZE_MESSAGE = `${MESSAGE_PREFIX}size`;
 const OPEN_LINK_MESSAGE = `${MESSAGE_PREFIX}open-link`;
+const OPEN_IMAGE_MESSAGE = `${MESSAGE_PREFIX}open-image`;
 const KEY_MESSAGE = `${MESSAGE_PREFIX}key`;
 const ANSWER_STATE_MESSAGE = `${MESSAGE_PREFIX}answer-state`;
 const DECLINE_MESSAGE = `${MESSAGE_PREFIX}decline`;
@@ -35,6 +36,11 @@ const HTML_RENDER_SELECTION_MAX_LENGTH = 20_000;
 const SCRIPT_ERROR_MAX_COUNT = 5;
 const SCRIPT_ERROR_MAX_LENGTH = 500;
 const SCRIPT_ERROR_SETTLE_MS = 400;
+const IMAGE_MAX_COUNT = 100;
+const IMAGE_TITLE_MAX_LENGTH = 200;
+const IMAGE_DATA_URL_MAX_LENGTH = 36 * 1024 * 1024;
+const IMAGE_INTERACTIVE_SELECTOR = 'a[href],button,[role="button"],[role="link"],[role="option"],[role="radio"],[role="checkbox"],[role="tab"],[role="menuitem"],[role="switch"],[tabindex]:not([tabindex="-1"]),[onclick],label,summary,.oc-option,.oc-button';
+const SAFE_RENDER_IMAGE_SRC = /^data:image\/(?:png|jpe?g|gif|webp|avif);base64,[A-Za-z0-9+/=\s]+$/i;
 const ANSWER_CONTROLS = 'button:not([data-oc-decline]),input:not([type=hidden]),select,textarea,a[href],label,summary,.oc-option,.oc-button,[onclick],[role=button],[tabindex]:not([tabindex="-1"]),[contenteditable]:not([contenteditable=false])';
 const HTML_RENDER_FLASH_DURATION_MS = 1600;
 
@@ -177,6 +183,7 @@ const SCROLLBAR_CSS = 'html::-webkit-scrollbar{width:0;height:10px;background:tr
 const BASE_CSS = 'html{background:transparent;color:var(--foreground);font-family:var(--font-sans);font-size:var(--oc-text,14px);line-height:1.5;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;overflow-x:auto;overscroll-behavior-x:none}'
     + SCROLLBAR_CSS
     + 'body{margin:0}a{color:var(--primary)}code,kbd,pre,samp{font-family:var(--font-mono)}img,svg,video,canvas,iframe,object,embed{max-width:100%;box-sizing:border-box}'
+    + `:where(img[src^="data:image/"i]:not([src^="data:image/svg"i]):not([aria-hidden="true"])){cursor:zoom-in}:where(${IMAGE_INTERACTIVE_SELECTOR}) :where(img),:where(img):where(${IMAGE_INTERACTIVE_SELECTOR}){cursor:inherit}`
     + '::highlight(oc-chat-quote),::highlight(oc-chat-quote-focus),::highlight(oc-chat-quote-flash){background-color:var(--oc-quote-mark,rgba(127,127,127,.35))}'
     + OPTION_CSS
     + KIT_CSS;
@@ -216,6 +223,12 @@ const BOOTSTRAP_SCRIPT = `(function(){var s=document.getElementById("oc-html-ren
     + `window.addEventListener("message",function(e){var d=e.data;if(e.source!==window.parent||!d||d.type!==${JSON.stringify(THEME_MESSAGE)}||!d.variables||typeof d.variables!=="object")return;var c=":root{color-scheme:"+(d.appearance==="light"?"light":"dark")+";";for(var k in d.variables){if(/^--[a-z0-9-]+$/.test(k))c+=k+":"+String(d.variables[k]).replace(/[;{}<>]/g,"")+";";}s.textContent=c+"}"+B;});`
     + `window.addEventListener("message",function(e){var d=e.data;if(e.source!==window.parent||!d||d.type!==${JSON.stringify(POINTER_MESSAGE)})return;if(d.over===true)document.documentElement.setAttribute("data-oc-pointer","");else document.documentElement.removeAttribute("data-oc-pointer");});`
     + `document.addEventListener("click",function(e){var t=e.target,a=t&&t.closest?t.closest("a[href]"):null,u;if(!a)return;try{u=new URL(a.getAttribute("href"),document.baseURI);}catch(x){return;}if(!/^https?:$/.test(u.protocol))return;e.preventDefault();window.parent.postMessage({type:${JSON.stringify(OPEN_LINK_MESSAGE)},url:u.href},"*");},true);`
+    + `var IS=function(m){var u=m&&(m.currentSrc||m.getAttribute("src")||"");return u.length<=${IMAGE_DATA_URL_MAX_LENGTH}&&${SAFE_RENDER_IMAGE_SRC}.test(u)?u:"";},`
+    + `IP=function(m){return !!m&&m.tagName==="IMG"&&m.complete&&m.naturalWidth>0&&m.getAttribute("aria-hidden")!=="true"&&!(m.closest&&m.closest(${JSON.stringify(IMAGE_INTERACTIVE_SELECTOR)}))&&!!IS(m);};`
+    + `document.addEventListener("click",function(e){var t=e.target,g=window.getSelection(),a,l=[],i,k=-1,u,n;if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||g&&!g.isCollapsed||!IP(t))return;`
+    + `a=document.querySelectorAll("img");for(i=0;i<a.length&&l.length<${IMAGE_MAX_COUNT};i++){if(!IP(a[i]))continue;if(a[i]===t)k=l.length;u=IS(a[i]);n=(a[i].alt||a[i].title||"").trim().slice(0,${IMAGE_TITLE_MAX_LENGTH});l.push(n?{src:u,title:n}:{src:u});}`
+    + `if(k<0){u=IS(t);n=(t.alt||t.title||"").trim().slice(0,${IMAGE_TITLE_MAX_LENGTH});l=[n?{src:u,title:n}:{src:u}];k=0;}`
+    + `window.parent.postMessage({type:${JSON.stringify(OPEN_IMAGE_MESSAGE)},images:l,index:k},"*");});`
     + ANNOTATION_BRIDGE
     + `var h,G=0,HN=0,HF=new WeakMap(),Y=function(){var i=window.innerHeight-document.documentElement.clientHeight;return i&&Math.max(i,G);},z=function(){var r=document.documentElement,d=document.body,v=r.scrollHeight>r.clientHeight?r.scrollHeight:r.getBoundingClientRect().height,i,b,k,g;`
     + `if(d&&!/^(?:hidden|clip|scroll|auto)$/.test(getComputedStyle(d).overflowY)){b=d.getBoundingClientRect();b=b.top+window.scrollY+(d.clientTop+d.scrollHeight)*(d.offsetHeight?b.height/d.offsetHeight:1);if(b>v)v=b;}if(N){N=0;W();}`
@@ -423,9 +436,20 @@ const pageAnchorSchema = z.object({
     start: z.number().int().min(0),
 });
 
+export interface HtmlRenderImage {
+    src: string;
+    title?: string;
+}
+
+const renderImageSchema = z.object({
+    src: z.string().max(IMAGE_DATA_URL_MAX_LENGTH).regex(SAFE_RENDER_IMAGE_SRC),
+    title: z.string().max(IMAGE_TITLE_MAX_LENGTH).optional(),
+});
+
 type HtmlRenderFrameMessage =
     | { kind: 'size'; height: number }
     | { kind: 'open-link'; url: string }
+    | { kind: 'open-image'; images: HtmlRenderImage[]; index: number }
     | { kind: 'key'; chord: HtmlRenderKeyChord }
     | { kind: 'submit'; id: JsonRpcId; submission: HtmlRenderSubmission }
     | { kind: 'selection'; text: string; rect: z.infer<typeof selectionRectSchema>; anchor?: Omit<ChatQuoteAnchor, 'page'>; dismiss?: boolean }
@@ -445,6 +469,11 @@ export interface HtmlRenderMark {
 const frameMessageSchema = z.discriminatedUnion('type', [
     z.object({ type: z.literal(SIZE_MESSAGE), height: z.number().positive() }),
     z.object({ type: z.literal(OPEN_LINK_MESSAGE), url: z.string().regex(/^https?:\/\//i) }),
+    z.object({
+        type: z.literal(OPEN_IMAGE_MESSAGE),
+        images: z.array(renderImageSchema).min(1).max(IMAGE_MAX_COUNT),
+        index: z.number().int().min(0),
+    }),
     keyChordSchema.extend({ type: z.literal(KEY_MESSAGE) }),
     z.object({
         type: z.literal(SELECTION_MESSAGE),
@@ -493,6 +522,10 @@ export function readHtmlRenderFrameMessage(event: Pick<MessageEvent, 'data'>): H
     const message = parsed.data;
     if (message.type === SIZE_MESSAGE) return { kind: 'size', height: message.height };
     if (message.type === OPEN_LINK_MESSAGE) return { kind: 'open-link', url: message.url };
+    if (message.type === OPEN_IMAGE_MESSAGE) {
+        if (message.index >= message.images.length) return null;
+        return { kind: 'open-image', images: message.images, index: message.index };
+    }
     if (message.type === SELECTION_MESSAGE) {
         const text = message.text.trim();
         const selection: Extract<HtmlRenderFrameMessage, { kind: 'selection' }> = { kind: 'selection', text, rect: message.rect };

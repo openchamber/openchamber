@@ -1,11 +1,11 @@
 import React from 'react';
-import { flushSync } from 'react-dom';
 
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { ContentLoadingState, ContentState } from '@/components/ui/content-state';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { isEditableEventTarget } from '@/hooks/keyboard-shortcut-dom';
+import { useImageZoom } from '@/hooks/useImageZoom';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/lib/i18n';
@@ -14,21 +14,10 @@ import { ArtifactMetaBar } from './ArtifactMetaBar';
 import { formatArtifactDimensions, formatArtifactSize } from './artifactMeta';
 import {
   IMAGE_VIEWPORT_PADDING,
-  clampImageScale,
-  fitImageScale,
   stepImageScale,
-  wheelZoomFactor,
 } from './imageZoom';
 
 type Size = { width: number; height: number };
-
-type ZoomAnchor = { imageX: number; imageY: number; clientX: number; clientY: number };
-
-type DragState = { pointerId: number; x: number; y: number; left: number; top: number };
-
-type TouchPinch = { distance: number; scale: number };
-
-const touchDistance = (a: Touch, b: Touch): number => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
 
 export type ImageNeighbor = { name: string; open: () => void };
 
@@ -70,17 +59,13 @@ export type ImageArtifactProps = {
 
 const ImageArtifactView: React.FC<ImageArtifactProps> = ({ src, name, sizeBytes, neighbors, onRetry, download, fullscreen, lead, barClassName }) => {
   const { t, direction } = useI18n();
-  const [scale, setScale] = React.useState<number | null>(null);
   const [natural, setNatural] = React.useState<Size | null>(null);
   const [failed, setFailed] = React.useState(false);
   const [attempt, setAttempt] = React.useState(0);
   const [viewport, setViewport] = React.useState<Size | null>(null);
-  const [dragging, setDragging] = React.useState(false);
-  const viewportRef = React.useRef<HTMLDivElement | null>(null);
+  const [viewportElement, setViewportElement] = React.useState<HTMLElement | null>(null);
   const viewerRef = React.useRef<HTMLDivElement | null>(null);
   const imageRef = React.useRef<HTMLImageElement | null>(null);
-  const anchorRef = React.useRef<ZoomAnchor | null>(null);
-  const dragRef = React.useRef<DragState | null>(null);
 
   const retry = () => {
     setFailed(false);
@@ -89,157 +74,22 @@ const ImageArtifactView: React.FC<ImageArtifactProps> = ({ src, name, sizeBytes,
   };
 
   React.useEffect(() => {
-    const element = viewportRef.current;
-    if (!element) return;
+    if (!viewportElement) return;
     const observer = new ResizeObserver(() => {
-      setViewport({ width: element.clientWidth, height: element.clientHeight });
+      setViewport({ width: viewportElement.clientWidth, height: viewportElement.clientHeight });
     });
-    observer.observe(element);
+    observer.observe(viewportElement);
     return () => observer.disconnect();
-  }, []);
+  }, [viewportElement]);
 
-  const fitScale = natural && viewport ? fitImageScale(natural, viewport) : 1;
-  const shownScale = scale ?? fitScale;
-  const canPan = scale !== null && natural !== null && viewport !== null && (
-    natural.width * scale + IMAGE_VIEWPORT_PADDING * 2 > viewport.width
-    || natural.height * scale + IMAGE_VIEWPORT_PADDING * 2 > viewport.height
-  );
-
-  const zoomTo = (nextScale: number, clientX: number, clientY: number) => {
-    const image = imageRef.current;
-    if (!image || !natural) return;
-    const rect = image.getBoundingClientRect();
-    const rendered = image.clientWidth / natural.width;
-    if (rendered <= 0) return;
-    anchorRef.current = {
-      imageX: (clientX - rect.left - image.clientLeft) / rendered,
-      imageY: (clientY - rect.top - image.clientTop) / rendered,
-      clientX,
-      clientY,
-    };
-    flushSync(() => setScale(clampImageScale(nextScale, fitScale)));
-  };
-
-  const zoomAtCenter = (nextScale: number) => {
-    const element = viewportRef.current;
-    if (!element) return;
-    const rect = element.getBoundingClientRect();
-    zoomTo(nextScale, rect.left + rect.width / 2, rect.top + rect.height / 2);
-  };
-
-  React.useLayoutEffect(() => {
-    const anchor = anchorRef.current;
-    const element = viewportRef.current;
-    const image = imageRef.current;
-    anchorRef.current = null;
-    if (!anchor || !element || !image || scale === null || image.naturalWidth <= 0) return;
-    const rect = image.getBoundingClientRect();
-    const rendered = image.clientWidth / image.naturalWidth;
-    element.scrollLeft += rect.left + image.clientLeft + anchor.imageX * rendered - anchor.clientX;
-    element.scrollTop += rect.top + image.clientTop + anchor.imageY * rendered - anchor.clientY;
-  }, [scale]);
-
-  // external: https://github.com/facebook/react/issues/19651 React wheel and touch listeners are passive, so zoom uses native listeners.
-  const gestureHandlersRef = React.useRef({ zoomTo, shownScale });
-  gestureHandlersRef.current = { zoomTo, shownScale };
-  React.useEffect(() => {
-    const element = viewportRef.current;
-    if (!element) return;
-    let touchCount = 0;
-    let touchPinch: TouchPinch | null = null;
-    let gestureBase: number | null = null;
-
-    const onWheel = (event: WheelEvent) => {
-      if (!event.ctrlKey && !event.metaKey) return;
-      event.preventDefault();
-      const handlers = gestureHandlersRef.current;
-      handlers.zoomTo(handlers.shownScale * wheelZoomFactor(event.deltaY, event.deltaMode), event.clientX, event.clientY);
-    };
-    const onTouchStart = (event: TouchEvent) => {
-      touchCount = event.touches.length;
-      if (event.touches.length !== 2) return;
-      touchPinch = {
-        distance: touchDistance(event.touches[0], event.touches[1]),
-        scale: gestureHandlersRef.current.shownScale,
-      };
-    };
-    const onTouchMove = (event: TouchEvent) => {
-      if (!touchPinch || event.touches.length !== 2 || touchPinch.distance <= 0) return;
-      event.preventDefault();
-      const [first, second] = [event.touches[0], event.touches[1]];
-      gestureHandlersRef.current.zoomTo(
-        touchPinch.scale * (touchDistance(first, second) / touchPinch.distance),
-        (first.clientX + second.clientX) / 2,
-        (first.clientY + second.clientY) / 2,
-      );
-    };
-    const onTouchEnd = (event: TouchEvent) => {
-      touchCount = event.touches.length;
-      if (event.touches.length < 2) touchPinch = null;
-    };
-    const onGestureStart = (event: GestureEvent) => {
-      event.preventDefault();
-      gestureBase = touchCount > 0 ? null : gestureHandlersRef.current.shownScale;
-    };
-    const onGestureChange = (event: GestureEvent) => {
-      event.preventDefault();
-      if (gestureBase === null) return;
-      gestureHandlersRef.current.zoomTo(gestureBase * event.scale, event.clientX, event.clientY);
-    };
-    const onGestureEnd = (event: GestureEvent) => {
-      event.preventDefault();
-      gestureBase = null;
-    };
-
-    element.addEventListener('wheel', onWheel, { passive: false });
-    element.addEventListener('touchstart', onTouchStart, { passive: true });
-    element.addEventListener('touchmove', onTouchMove, { passive: false });
-    element.addEventListener('touchend', onTouchEnd, { passive: true });
-    element.addEventListener('touchcancel', onTouchEnd, { passive: true });
-    element.addEventListener('gesturestart', onGestureStart);
-    element.addEventListener('gesturechange', onGestureChange);
-    element.addEventListener('gestureend', onGestureEnd);
-    return () => {
-      element.removeEventListener('wheel', onWheel);
-      element.removeEventListener('touchstart', onTouchStart);
-      element.removeEventListener('touchmove', onTouchMove);
-      element.removeEventListener('touchend', onTouchEnd);
-      element.removeEventListener('touchcancel', onTouchEnd);
-      element.removeEventListener('gesturestart', onGestureStart);
-      element.removeEventListener('gesturechange', onGestureChange);
-      element.removeEventListener('gestureend', onGestureEnd);
-    };
-  }, []);
-
-  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!canPan || event.pointerType !== 'mouse' || event.button !== 0) return;
-    const element = event.currentTarget;
-    const bounds = element.getBoundingClientRect();
-    if (event.clientX - bounds.left >= element.clientWidth || event.clientY - bounds.top >= element.clientHeight) return;
-    event.preventDefault();
-    element.setPointerCapture(event.pointerId);
-    dragRef.current = {
-      pointerId: event.pointerId,
-      x: event.clientX,
-      y: event.clientY,
-      left: element.scrollLeft,
-      top: element.scrollTop,
-    };
-    setDragging(true);
-  };
-
-  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    event.currentTarget.scrollLeft = drag.left - (event.clientX - drag.x);
-    event.currentTarget.scrollTop = drag.top - (event.clientY - drag.y);
-  };
-
-  const handlePointerEnd = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (dragRef.current?.pointerId !== event.pointerId) return;
-    dragRef.current = null;
-    setDragging(false);
-  };
+  const { scale, setScale, shownScale, canPan, dragging, zoomAtCenter, handlers } = useImageZoom({
+    natural,
+    viewport,
+    viewportElement,
+    imageRef,
+    padding: IMAGE_VIEWPORT_PADDING,
+    minScaleMode: 'absolute',
+  });
 
   const handleKeyDown = (event: KeyboardEvent) => {
     if (!neighbors || scale !== null || event.defaultPrevented) return;
@@ -278,14 +128,6 @@ const ImageArtifactView: React.FC<ImageArtifactProps> = ({ src, name, sizeBytes,
       document.removeEventListener('pointerdown', onPointerDown, true);
     };
   }, []);
-
-  const handleDoubleClick = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (scale === null) {
-      zoomTo(1, event.clientX, event.clientY);
-      return;
-    }
-    setScale(null);
-  };
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -371,18 +213,20 @@ const ImageArtifactView: React.FC<ImageArtifactProps> = ({ src, name, sizeBytes,
           <ContentLoadingState label={t('filesView.artifact.state.loading')} className="pointer-events-none absolute inset-0" />
         ) : null}
         <ScrollableOverlay
-          ref={viewportRef}
+          ref={setViewportElement}
+          dir="ltr"
           tabIndex={neighbors ? 0 : undefined}
           outerClassName={cn('min-h-0 flex-1', failed && 'hidden')}
           className={cn(
             'outline-none',
             canPan && (dragging ? 'cursor-grabbing' : 'cursor-grab'),
           )}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerEnd}
-          onPointerCancel={handlePointerEnd}
-          onDoubleClick={handleDoubleClick}
+          style={{ touchAction: 'none' }}
+          onPointerDown={handlers.onPointerDown}
+          onPointerMove={handlers.onPointerMove}
+          onPointerUp={handlers.onPointerUp}
+          onPointerCancel={handlers.onPointerCancel}
+          onDoubleClick={handlers.onDoubleClick}
         >
           <div
             className={cn(
