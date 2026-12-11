@@ -1,0 +1,794 @@
+diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
+index 998c15fecdf76d53be492e002731755f91ea2819..6f07740d96c2f0e86c435739e96aab4c8cb25549 100644
+--- a/crates/nsh-base/src/lib.rs
++++ b/crates/nsh-base/src/lib.rs
+@@ -122,10 +122,11 @@ pub use crate::emoji_picker::{
+ #[cfg(feature = "term")]
+ pub use crate::term::{
+     Terminal, TerminalApi, TerminalCell, TerminalColor, TerminalColors, TerminalCursor,
+-    TerminalElement, TerminalEmulator, TerminalEmulatorEvent, TerminalEmulatorFactory,
+-    TerminalEvent, TerminalKey, TerminalLine, TerminalModes, TerminalMouse, TerminalMouseAction,
+-    TerminalMouseButton, TerminalMouseFormat, TerminalMouseTracking, TerminalPoint, TerminalProps,
+-    TerminalRange, TerminalRun, TerminalSelect, TerminalSize, TerminalStyle, VtEmulator,
++    TerminalCursorShape, TerminalElement, TerminalEmulator, TerminalEmulatorEvent,
++    TerminalEmulatorFactory, TerminalEvent, TerminalKey, TerminalLine, TerminalModes,
++    TerminalMouse, TerminalMouseAction, TerminalMouseButton, TerminalMouseFormat,
++    TerminalMouseTracking, TerminalPalette, TerminalPoint, TerminalProps, TerminalRange,
++    TerminalRun, TerminalSelect, TerminalSize, TerminalStyle, VtEmulator,
+     set_default_terminal_emulator, terminal,
+ };
+ pub use crate::{
+diff --git a/crates/nsh-base/src/term/emulator.rs b/crates/nsh-base/src/term/emulator.rs
+index ba37f8fdc9f225ff85bfe2260c3444295234158f..b06be5ce7db72e80dc08cf8fc938ff0fe8b26126 100644
+--- a/crates/nsh-base/src/term/emulator.rs
++++ b/crates/nsh-base/src/term/emulator.rs
+@@ -155,6 +155,22 @@ pub struct TerminalCursor {
+     pub col: u16,
+     /// Its row, 0 the screen's first.
+     pub row: u16,
++    /// The shape the program asked for, `None` the terminal's own.
++    pub shape: Option<TerminalCursorShape>,
++    /// Whether the program asked for it to blink, `None` when it did not
++    /// say.
++    pub blink: Option<bool>,
++}
++
++/// A cursor's shape.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum TerminalCursorShape {
++    /// Over the whole cell.
++    Block,
++    /// Along its bottom.
++    Underline,
++    /// At its start.
++    Bar,
+ }
+ 
+ /// The modes a program set that change what input becomes.
+diff --git a/crates/nsh-base/src/term/mod.rs b/crates/nsh-base/src/term/mod.rs
+index 3058730788cbc8b06ed7743b2d2fc9982a595fba..0aed47c66101406cbb5f0ebb0f5773df4d6a057a 100644
+--- a/crates/nsh-base/src/term/mod.rs
++++ b/crates/nsh-base/src/term/mod.rs
+@@ -36,11 +36,11 @@ use nsh_core::{
+ 
+ pub use self::{
+     emulator::{
+-        TerminalCell, TerminalColor, TerminalColors, TerminalCursor, TerminalEmulator,
+-        TerminalEmulatorEvent, TerminalEmulatorFactory, TerminalKey, TerminalLine, TerminalModes,
+-        TerminalMouse, TerminalMouseAction, TerminalMouseButton, TerminalMouseFormat,
+-        TerminalMouseTracking, TerminalPoint, TerminalRange, TerminalRun, TerminalSelect,
+-        TerminalSize, TerminalStyle, set_default_terminal_emulator,
++        TerminalCell, TerminalColor, TerminalColors, TerminalCursor, TerminalCursorShape,
++        TerminalEmulator, TerminalEmulatorEvent, TerminalEmulatorFactory, TerminalKey,
++        TerminalLine, TerminalModes, TerminalMouse, TerminalMouseAction, TerminalMouseButton,
++        TerminalMouseFormat, TerminalMouseTracking, TerminalPoint, TerminalRange, TerminalRun,
++        TerminalSelect, TerminalSize, TerminalStyle, set_default_terminal_emulator,
+     },
+     vt::VtEmulator,
+ };
+@@ -80,6 +80,92 @@ pub struct TerminalProps {
+     /// send those letters and erase them.
+     #[prop(default)]
+     pub send_composing: Prop<bool>,
++    /// The colors it draws with, in place of the theme's and NSH's 16: an
++    /// app's own terminal theme. The view's background stays the app's
++    /// `class` and `style`.
++    pub palette: Prop<Option<TerminalPalette>>,
++    /// Draw the cursor as terminals do (default false): blinking while the
++    /// terminal has the focus, unless the program asks for a steady one or
++    /// the user for less motion, and hollow while it has not. Without it
++    /// the cursor is steady and the same either way.
++    #[prop(default)]
++    pub live_cursor: Prop<bool>,
++}
++
++/// The colors of a [`Terminal`] (its `palette`).
++#[derive(Debug, Clone, Default, PartialEq, JsObject)]
++pub struct TerminalPalette {
++    /// The default text color.
++    pub foreground: Hsla,
++    /// The default background, as the program is told and where colors are
++    /// swapped.
++    pub background: Hsla,
++    /// The cursor's.
++    pub cursor: Hsla,
++    /// The selection's.
++    pub selection: Hsla,
++    /// The 16 ANSI colors: black, red, green, yellow, blue, magenta, cyan
++    /// and white, then their bright ones. Any left out stay NSH's.
++    pub ansi: Vec<Hsla>,
++}
++
++impl TerminalPalette {
++    fn ansi(&self) -> [u32; 16] {
++        let mut ansi = ANSI;
++        for (to, from) in ansi.iter_mut().zip(&self.ansi) {
++            *to = hex(*from);
++        }
++        ansi
++    }
++
++    /// What the emulator is told.
++    fn colors(&self) -> TerminalColors {
++        let rgb = |hex: u32| {
++            let [_, r, g, b] = hex.to_be_bytes();
++            (r, g, b)
++        };
++        TerminalColors {
++            foreground: rgb(hex(self.foreground)),
++            background: rgb(hex(self.background)),
++            cursor: rgb(hex(self.cursor)),
++            ansi: self.ansi().map(rgb),
++        }
++    }
++}
++
++/// `0xRRGGBB`.
++fn hex(color: Hsla) -> u32 {
++    u32::from(Rgba::from(color)) >> 8
++}
++
++/// What the app's palette draws with.
++#[derive(Debug, Clone, Copy, PartialEq)]
++struct Paint {
++    foreground: AdaptiveColor,
++    background: AdaptiveColor,
++    cursor: AdaptiveColor,
++    ansi: [u32; 16],
++}
++
++impl Paint {
++    fn of(palette: &TerminalPalette) -> Self {
++        Self {
++            foreground: palette.foreground.into(),
++            background: palette.background.into(),
++            cursor: palette.cursor.into(),
++            ansi: palette.ansi(),
++        }
++    }
++}
++
++/// The default text color.
++fn foreground(paint: Option<Paint>) -> AdaptiveColor {
++    paint.map_or_else(|| theme().foreground, |p| p.foreground)
++}
++
++/// The default background.
++fn background(paint: Option<Paint>) -> AdaptiveColor {
++    paint.map_or_else(|| theme().background, |p| p.background)
+ }
+ 
+ /// The events of a [`Terminal`].
+@@ -169,6 +255,10 @@ struct Term {
+     rows_frame: Signal<Bounds<Points>>,
+     /// What of the hidden input's text was sent.
+     sink_text: Rc<RefCell<SinkText>>,
++    /// What the app's palette draws with, `None` without one.
++    paint: Memo<Option<Paint>>,
++    /// The cursor is in the dark half of its blink.
++    blinked: Signal<bool>,
+ }
+ 
+ /// What the hidden input's text held and what of it the program has, so
+@@ -437,6 +527,26 @@ impl Term {
+         self.send(&data);
+     }
+ 
++    /// Blinks the cursor while `live` and it should, from its light half
++    /// at each output, so it shows where the program moves it.
++    fn blink(&self, live: Prop<bool>) {
++        let term = self.clone();
++        effect(move || {
++            term.rev.get();
++            let asked = term
++                .emu
++                .borrow()
++                .cursor()
++                .is_some_and(|c| c.blink != Some(false));
++            term.blinked.set(false);
++            if live.get() && asked && term.focused.get() && !reduce_motion() {
++                let blinked = term.blinked;
++                let task = set_interval(BLINK, move || blinked.update(|b| *b = !*b));
++                cleanup(move || task.cancel());
++            }
++        });
++    }
++
+     fn bind_keys(&self) {
+         let term = self.clone();
+         effect(move || {
+@@ -470,6 +580,11 @@ impl Term {
+ /// How long a new size must hold before the terminal takes it.
+ const RESIZE_SETTLE: Duration = Duration::from_millis(80);
+ 
++/// How long each half of the cursor's blink lasts.
++const BLINK: Duration = Duration::from_millis(600);
++/// How thick a bar or an underline cursor is.
++const CURSOR_LINE: Points = Points(2.0);
++
+ /// The CSS `font` shorthand `measure_text` takes.
+ fn font_css(family: &str, size: Points) -> String {
+     let families = nsh_core::css_font_families(family);
+@@ -522,10 +637,10 @@ fn fit_cells(term: &Term, frame: Bounds<Points>, cell_width: Points, line_height
+ /// keyboard (text, arrows and control keys as the program expects them,
+ /// bracketed pastes) and its size in cells, and leaves the rest to the app:
+ /// the program and how bytes reach it, its background, padding and cursor
+-/// look. Colors are those the program asks for: the 16 ANSI colors in a
+-/// fixed palette (VS Code's terminal's), 256 and 24-bit colors as given; the default
+-/// foreground is the theme's `foreground`, the default background the
+-/// view's own.
++/// look. Colors are those the program asks for: the 16 ANSI colors in the
++/// app's `palette` or a fixed one (VS Code's terminal's), 256 and 24-bit
++/// colors as given; the default foreground is the palette's or the theme's
++/// `foreground`, the default background the view's own.
+ ///
+ /// Rust apps replace the emulator with [`TerminalEmulatorFactory`].
+ #[component(methods = TerminalApi)]
+@@ -547,6 +662,8 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+         composition: signal(None),
+         rows_frame: signal(Bounds::default()),
+         sink_text: Rc::default(),
++        paint: computed(move || props.palette.get().map(|p| Paint::of(&p))),
++        blinked: signal(false),
+     };
+     cx.methods(TerminalApi { term: term.clone() });
+     term.bind_keys();
+@@ -565,6 +682,16 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+         });
+     }
+ 
++    {
++        let term = term.clone();
++        effect(move || {
++            if let Some(palette) = props.palette.get() {
++                term.emu.borrow_mut().set_colors(&palette.colors());
++            }
++        });
++    }
++    term.blink(props.live_cursor);
++
+     let count = {
+         let term = term.clone();
+         move || {
+@@ -580,11 +707,12 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+     .estimated_item_size(lh.get_untracked());
+ 
+     let (layout_term, press_term) = (term.clone(), term.clone());
++    let paint = term.paint;
+     view()
+         .overflow_hidden()
+         .font_family(family)
+         .text_size(move || Length::from(props.font_size.get()))
+-        .text_color(move || theme().foreground)
++        .text_color(move || foreground(paint.get()))
+         .on_press(move |_: &PressEvent| press_term.sink.focus())
+         // A press focuses the sink: Tab goes to the sink, not to the box.
+         .focusable(false)
+@@ -640,7 +768,8 @@ fn row(
+             (at.index() == first_screen + at_cursor.row as usize).then_some(at_cursor.col)
+         })
+     };
+-    let composition = term.composition;
++    let (composition, paint, blinked, focused) =
++        (term.composition, term.paint, term.blinked, term.focused);
+     // The composition on this line.
+     let composing = computed(move || {
+         caret.get()?;
+@@ -657,7 +786,24 @@ fn row(
+         let rows = term.size.get().unwrap_or_default().rows;
+         let first_screen = emu.line_count().checked_sub(rows as usize)?;
+         let cursor = emu.cursor()?;
+-        (at.index() == first_screen + cursor.row as usize).then_some(cursor.col)
++        (at.index() == first_screen + cursor.row as usize).then_some(cursor)
++    });
++    let shape = move || {
++        cursor
++            .get()
++            .and_then(|c| c.shape)
++            .unwrap_or(TerminalCursorShape::Block)
++    };
++    // The cursor's outline alone, while the keyboard is elsewhere.
++    let hollow = move || props.live_cursor.get() && !focused.get();
++    // What is under a block that hides it: drawn again over the block.
++    let under = computed(move || {
++        let cursor = cursor.get()?;
++        paint.get()?;
++        let shown = shape() == TerminalCursorShape::Block && !hollow() && !blinked.get();
++        shown
++            .then(|| line.with(|l| cell_at(l, cursor.col as usize)))
++            .flatten()
+     });
+     let backgrounds = line;
+     view()
+@@ -671,7 +817,7 @@ fn row(
+             let mut boxes = Vec::new();
+             for run in backgrounds.get().runs {
+                 let cols = columns(&run);
+-                if let (_, Some(bg)) = colors(run.style) {
++                if let (_, Some(bg)) = colors(run.style, paint.get()) {
+                     boxes.push(
+                         view()
+                             .absolute()
+@@ -702,6 +848,7 @@ fn row(
+         .child(dynamic(move || {
+             let cw = cell_width.get().0;
+             let font = font.get();
++            let paint = paint.get();
+             let line = line.get();
+             let parts = segments(&line, cw, |g| advance(&font, g));
+             if parts.is_empty() {
+@@ -728,7 +875,12 @@ fn row(
+                                 .absolute()
+                                 .left(px(part.x))
+                                 .when(part.spacing != 0.0, |t| t.letter_spacing(px(part.spacing)))
+-                                .children(part.runs.into_iter().map(run_view).collect::<Vec<_>>())
++                                .children(
++                                    part.runs
++                                        .into_iter()
++                                        .map(|run| run_view(run, paint))
++                                        .collect::<Vec<_>>(),
++                                )
+                                 .into_element()
+                         })
+                         .collect::<Vec<_>>(),
+@@ -746,7 +898,7 @@ fn row(
+                     .bottom_0()
+                     .left(move || Length::from(cell_width.get() * caret.get().unwrap_or(0) as f32))
+                     .justify_center()
+-                    .bg(move || theme().background)
++                    .bg(move || background(paint.get()))
+                     .pointer_events(PointerEvents::None)
+                     .child(
+                         text(move || SharedString::from(composing.get().unwrap_or_default()))
+@@ -757,15 +909,46 @@ fn row(
+         .child(when(
+             move || cursor.get().is_some(),
+             move || {
++                let col = move || cursor.get().map_or(0, |c| c.col);
++                let color = move || paint.get().map_or(AdaptiveColor::TRANSPARENT, |p| p.cursor);
+                 view()
+                     .absolute()
+-                    .top_0()
++                    .top(move || {
++                        Length::from(match shape() {
++                            TerminalCursorShape::Underline => lh.get() - CURSOR_LINE,
++                            _ => px(0.0),
++                        })
++                    })
+                     .bottom_0()
+-                    .left(move || Length::from(cell_width.get() * cursor.get().unwrap_or(0) as f32))
+-                    .w(move || Length::from(cell_width.get()))
++                    .left(move || Length::from(cell_width.get() * col() as f32))
++                    .w(move || {
++                        Length::from(match shape() {
++                            TerminalCursorShape::Bar => CURSOR_LINE,
++                            _ => cell_width.get(),
++                        })
++                    })
++                    .justify_center()
+                     .pointer_events(PointerEvents::None)
++                    .bg(move || {
++                        if hollow() {
++                            AdaptiveColor::TRANSPARENT
++                        } else {
++                            color()
++                        }
++                    })
++                    .border(move || px(if hollow() { 1.0 } else { 0.0 }))
++                    .border_color(color)
++                    .opacity(move || if blinked.get() { 0.0_f32 } else { 1.0 })
+                     .app_class(props.cursor_class)
+                     .inline_style(props.cursor_style)
++                    .child(when(
++                        move || under.with(Option::is_some),
++                        move || {
++                            text(move || SharedString::from(under.get().unwrap_or_default()))
++                                .whitespace_nowrap()
++                                .text_color(move || background(paint.get()))
++                        },
++                    ))
+             },
+         ))
+ }
+@@ -814,6 +997,20 @@ fn cells(run: &TerminalRun) -> Vec<(&str, usize)> {
+     out
+ }
+ 
++/// The text of the cell at column `col` of `line`.
++fn cell_at(line: &TerminalLine, col: usize) -> Option<String> {
++    let mut at = 0;
++    for run in &line.runs {
++        for (text, cols) in cells(run) {
++            if (at..at + cols.max(1)).contains(&col) {
++                return Some(text.to_owned());
++            }
++            at += cols;
++        }
++    }
++    None
++}
++
+ /// How many columns `run` takes.
+ fn columns(run: &TerminalRun) -> usize {
+     match run.cells {
+@@ -914,26 +1111,30 @@ fn text_width(text: &str) -> usize {
+ }
+ 
+ /// A run's text and cell colors, `None` the defaults, swapped when it is
+-/// inverse (the defaults then the theme's, in either appearance).
+-fn colors(s: TerminalStyle) -> (Option<AdaptiveColor>, Option<AdaptiveColor>) {
++/// inverse (the defaults then the palette's, or the theme's in either
++/// appearance).
++fn colors(
++    s: TerminalStyle,
++    paint: Option<Paint>,
++) -> (Option<AdaptiveColor>, Option<AdaptiveColor>) {
++    let ansi = paint.map_or(ANSI, |p| p.ansi);
+     let (fg, bg) = (
+-        s.fg.map(|c| AdaptiveColor::from(color(c))),
+-        s.bg.map(|c| AdaptiveColor::from(color(c))),
++        s.fg.map(|c| AdaptiveColor::from(color(c, &ansi))),
++        s.bg.map(|c| AdaptiveColor::from(color(c, &ansi))),
+     );
+     if !s.inverse {
+         return (fg, bg);
+     }
+-    let theme = theme();
+     (
+-        Some(bg.unwrap_or(theme.background)),
+-        Some(fg.unwrap_or(theme.foreground)),
++        Some(bg.unwrap_or_else(|| background(paint))),
++        Some(fg.unwrap_or_else(|| foreground(paint))),
+     )
+ }
+ 
+-fn run_view(run: TerminalRun) -> AnyElement {
++fn run_view(run: TerminalRun, paint: Option<Paint>) -> AnyElement {
+     let s = run.style;
+     let mut el = text(run.text);
+-    if let (Some(fg), _) = colors(s) {
++    if let (Some(fg), _) = colors(s, paint) {
+         el = el.text_color(fg);
+     }
+     if s.bold {
+@@ -961,18 +1162,18 @@ const ANSI: [u32; 16] = [
+     0xf14c4c, 0x23d18b, 0xf5f543, 0x3b8eea, 0xd670d6, 0x29b8db, 0xffffff,
+ ];
+ 
+-fn color(c: TerminalColor) -> Hsla {
++fn color(c: TerminalColor, ansi: &[u32; 16]) -> Hsla {
+     let hex = match c {
+         TerminalColor::Rgb(r, g, b) => (r as u32) << 16 | (g as u32) << 8 | b as u32,
+-        TerminalColor::Indexed(n) => indexed(n),
++        TerminalColor::Indexed(n) => indexed(n, ansi),
+     };
+     nsh_core::color::rgb(hex).into()
+ }
+ 
+ /// The 256-color palette: 16 ANSI, a 6×6×6 cube, 24 grays.
+-fn indexed(n: u8) -> u32 {
++fn indexed(n: u8, ansi: &[u32; 16]) -> u32 {
+     match n {
+-        0..=15 => ANSI[n as usize],
++        0..=15 => ansi[n as usize],
+         16..=231 => {
+             let n = n - 16;
+             let level = |v: u8| if v == 0 { 0 } else { 55 + v as u32 * 40 };
+@@ -1461,9 +1662,64 @@ mod tests {
+ 
+     #[test]
+     fn palette() {
+-        assert_eq!(indexed(1), 0xcd3131);
+-        assert_eq!(indexed(16), 0);
+-        assert_eq!(indexed(231), 0xffffff);
+-        assert_eq!(indexed(232), 0x080808);
++        assert_eq!(indexed(1, &ANSI), 0xcd3131);
++        assert_eq!(indexed(16, &ANSI), 0);
++        assert_eq!(indexed(231, &ANSI), 0xffffff);
++        assert_eq!(indexed(232, &ANSI), 0x080808);
++    }
++
++    fn palette_of(ansi: Vec<Hsla>) -> TerminalPalette {
++        TerminalPalette {
++            foreground: rgb(0x112233).into(),
++            background: rgb(0x445566).into(),
++            ansi,
++            ..TerminalPalette::default()
++        }
++    }
++
++    #[test]
++    fn the_palette_colors_the_sixteen() {
++        let paint = Some(Paint::of(&palette_of(vec![
++            rgb(0x010203).into(),
++            rgb(0xabcdef).into(),
++        ])));
++        let of = |hex: u32| Some(AdaptiveColor::from(Hsla::from(rgb(hex))));
++        assert_eq!(colors(red(), paint).0, of(0xabcdef));
++        // A color left out stays NSH's, and the cube and the grays do.
++        let indexed = |n| TerminalStyle {
++            fg: Some(TerminalColor::Indexed(n)),
++            ..TerminalStyle::default()
++        };
++        assert_eq!(colors(indexed(2), paint).0, of(0x0dbc79));
++        assert_eq!(colors(indexed(231), paint).0, of(0xffffff));
++        // Swapped, the defaults are the palette's.
++        let inverse = TerminalStyle {
++            inverse: true,
++            ..TerminalStyle::default()
++        };
++        assert_eq!(colors(inverse, paint), (of(0x445566), of(0x112233)));
++    }
++
++    #[test]
++    fn the_emulator_is_told_the_palette() {
++        let told = palette_of(vec![rgb(0x010203).into()]).colors();
++        assert_eq!(told.foreground, (0x11, 0x22, 0x33));
++        assert_eq!(told.background, (0x44, 0x55, 0x66));
++        assert_eq!(told.ansi[0], (1, 2, 3));
++        assert_eq!(told.ansi[1], (0xcd, 0x31, 0x31), "NSH's");
++    }
++
++    #[test]
++    fn the_cell_under_the_cursor() {
++        let line = TerminalLine::new(vec![
++            TerminalRun::new("a中", red()),
++            TerminalRun::new("b", TerminalStyle::default()),
++        ]);
++        let at = |col| cell_at(&line, col);
++        assert_eq!(at(0).as_deref(), Some("a"));
++        assert_eq!(at(1).as_deref(), Some("中"));
++        assert_eq!(at(2).as_deref(), Some("中"), "either half");
++        assert_eq!(at(3).as_deref(), Some("b"));
++        assert_eq!(at(4), None, "past the text");
+     }
+ }
+diff --git a/crates/nsh-base/src/term/vt.rs b/crates/nsh-base/src/term/vt.rs
+index bc191fc1303bd4a1fcb25a66f6a44f3e3f23e00e..5de18603fa0ce45d3c2272277b4738e114218943 100644
+--- a/crates/nsh-base/src/term/vt.rs
++++ b/crates/nsh-base/src/term/vt.rs
+@@ -16,9 +16,9 @@ use unicode_width::UnicodeWidthChar;
+ use vte::{Params, Parser, Perform};
+ 
+ use super::emulator::{
+-    TerminalColor, TerminalCursor, TerminalEmulator, TerminalEmulatorEvent, TerminalLine,
+-    TerminalModes, TerminalMouseFormat, TerminalMouseTracking, TerminalRun, TerminalSize,
+-    TerminalStyle,
++    TerminalColor, TerminalColors, TerminalCursor, TerminalCursorShape, TerminalEmulator,
++    TerminalEmulatorEvent, TerminalLine, TerminalModes, TerminalMouseFormat, TerminalMouseTracking,
++    TerminalRun, TerminalSize, TerminalStyle,
+ };
+ 
+ /// How much of a character a cell holds.
+@@ -217,6 +217,11 @@ struct State {
+     top: usize,
+     bottom: usize,
+     cursor_visible: bool,
++    /// The cursor the program asked for (DECSCUSR, mode 12).
++    cursor_shape: Option<TerminalCursorShape>,
++    cursor_blink: Option<bool>,
++    /// What the terminal draws with, once it said.
++    colors: Option<TerminalColors>,
+     auto_wrap: bool,
+     modes: TerminalModes,
+     events: Vec<TerminalEmulatorEvent>,
+@@ -254,6 +259,9 @@ impl VtEmulator {
+                 top: 0,
+                 bottom: rows - 1,
+                 cursor_visible: true,
++                cursor_shape: None,
++                cursor_blink: None,
++                colors: None,
+                 auto_wrap: true,
+                 modes: TerminalModes::default(),
+                 events: Vec::new(),
+@@ -289,11 +297,7 @@ impl TerminalEmulator for VtEmulator {
+     }
+ 
+     fn cursor(&self) -> Option<TerminalCursor> {
+-        let s = &self.state;
+-        s.cursor_visible.then(|| TerminalCursor {
+-            col: s.x.min(s.cols - 1) as u16,
+-            row: s.y as u16,
+-        })
++        self.state.cursor_visible.then(|| self.cursor_position())
+     }
+ 
+     fn cursor_position(&self) -> TerminalCursor {
+@@ -301,6 +305,8 @@ impl TerminalEmulator for VtEmulator {
+         TerminalCursor {
+             col: s.x.min(s.cols - 1) as u16,
+             row: s.y as u16,
++            shape: s.cursor_shape,
++            blink: s.cursor_blink,
+         }
+     }
+ 
+@@ -318,6 +324,10 @@ impl TerminalEmulator for VtEmulator {
+     fn dropped_lines(&self) -> u64 {
+         self.state.dropped
+     }
++
++    fn set_colors(&mut self, colors: &TerminalColors) {
++        self.state.colors = Some(*colors);
++    }
+ }
+ 
+ /// A row as runs, its trailing default blanks left out, unless its text
+@@ -528,6 +538,7 @@ impl State {
+             match (private, p[0]) {
+                 (true, 1) => self.modes.application_cursor = on,
+                 (true, 7) => self.auto_wrap = on,
++                (true, 12) => self.cursor_blink = Some(on),
+                 (true, 25) => self.cursor_visible = on,
+                 (true, 2004) => self.modes.bracketed_paste = on,
+                 (true, 9) => self.track_mouse(TerminalMouseTracking::X10, on),
+@@ -556,6 +567,31 @@ impl State {
+         self.modes.mouse_format = if on { format } else { TerminalMouseFormat::X10 };
+     }
+ 
++    /// The cursor the program asks for: DECSCUSR's `n`.
++    fn set_cursor(&mut self, n: usize) {
++        use TerminalCursorShape::{Bar, Block, Underline};
++        (self.cursor_shape, self.cursor_blink) = match n {
++            1 | 2 => (Some(Block), Some(n == 1)),
++            3 | 4 => (Some(Underline), Some(n == 3)),
++            5 | 6 => (Some(Bar), Some(n == 5)),
++            _ => (None, None),
++        };
++    }
++
++    /// Answers a program that asks for a color (OSC `what` `;?`), once the
++    /// terminal said what it draws with. `bell`: the question ended in a
++    /// bell, and so does the answer.
++    fn answer_color(&mut self, what: &str, color: impl FnOnce(&TerminalColors) -> Rgb, bell: bool) {
++        let Some(colors) = &self.colors else {
++            return;
++        };
++        let (r, g, b) = color(colors);
++        let end = if bell { "\x07" } else { "\x1b\\" };
++        let reply = format!("\x1b]{what};rgb:{r:02x}{r:02x}/{g:02x}{g:02x}/{b:02x}{b:02x}{end}");
++        self.events
++            .push(TerminalEmulatorEvent::Reply(reply.into_bytes()));
++    }
++
+     /// What the program prints from here on is linked to `url`, empty to
+     /// nothing (OSC 8).
+     fn link_to(&mut self, url: &[u8]) {
+@@ -591,6 +627,20 @@ impl State {
+     }
+ }
+ 
++/// Red, green and blue.
++type Rgb = (u8, u8, u8);
++
++/// The color of index `n`.
++fn indexed(colors: &TerminalColors, n: u8) -> Rgb {
++    match colors.ansi.get(n as usize) {
++        Some(color) => *color,
++        None => {
++            let [_, r, g, b] = super::indexed(n, &super::ANSI).to_be_bytes();
++            (r, g, b)
++        }
++    }
++}
++
+ fn is_blank(row: &Row) -> bool {
+     row.iter().all(|c| *c == Cell::default())
+ }
+@@ -703,8 +753,19 @@ impl Perform for State {
+         }
+     }
+ 
+-    fn osc_dispatch(&mut self, params: &[&[u8]], _bell_terminated: bool) {
++    fn osc_dispatch(&mut self, params: &[&[u8]], bell: bool) {
+         match params {
++            [b"4", n, b"?"] => {
++                let n = std::str::from_utf8(n)
++                    .ok()
++                    .and_then(|n| n.parse::<u8>().ok());
++                if let Some(n) = n {
++                    self.answer_color(&format!("4;{n}"), |c| indexed(c, n), bell);
++                }
++            }
++            [b"10", b"?"] => self.answer_color("10", |c| c.foreground, bell),
++            [b"11", b"?"] => self.answer_color("11", |c| c.background, bell),
++            [b"12", b"?"] => self.answer_color("12", |c| c.cursor, bell),
+             [b"0" | b"2", title, ..] => self.events.push(TerminalEmulatorEvent::Title(
+                 String::from_utf8_lossy(title).into_owned(),
+             )),
+@@ -829,6 +890,7 @@ impl Perform for State {
+                 }
+             }
+             'm' if intermediates.is_empty() => self.sgr(params),
++            'q' if intermediates == b" " => self.set_cursor(arg(params, 0, 0)),
+             'h' => self.set_mode(params, private, true),
+             'l' => self.set_mode(params, private, false),
+             'n' if !private && arg(params, 0, 0) == 6 => {
+@@ -873,9 +935,11 @@ impl Perform for State {
+                 let (cols, rows, max) = (self.cols, self.rows, self.max_scrollback);
+                 let events = std::mem::take(&mut self.events);
+                 let dropped = self.dropped + (self.scrollback.len() + rows) as u64;
++                let colors = self.colors;
+                 *self = VtEmulator::new(TerminalSize::new(cols as u16, rows as u16), max).state;
+                 self.events = events;
+                 self.dropped = dropped;
++                self.colors = colors;
+             }
+             _ => {}
+         }
+@@ -926,7 +990,7 @@ mod tests {
+         t.feed(b"abcdef\r\nxy");
+         assert_eq!(screen(&t), ["ef", "xy"]);
+         assert_eq!(t.line(0).text(), "abcd");
+-        assert_eq!(t.cursor(), Some(TerminalCursor { col: 2, row: 1 }));
++        assert_eq!(t.cursor().map(|c| (c.col, c.row)), Some((2, 1)));
+     }
+ 
+     #[test]
+@@ -960,7 +1024,7 @@ mod tests {
+         let mut t = term(4, 1);
+         t.feed("中文".as_bytes());
+         assert_eq!(t.line(0).text(), "中文");
+-        assert_eq!(t.cursor(), Some(TerminalCursor { col: 3, row: 0 }));
++        assert_eq!(t.cursor().map(|c| (c.col, c.row)), Some((3, 0)));
+     }
+ 
+     #[test]
+@@ -1104,6 +1168,56 @@ mod tests {
+         assert_eq!(t.modes(), TerminalModes::default(), "a reset ends them");
+     }
+ 
++    #[test]
++    fn the_cursor_is_the_one_the_program_asked_for() {
++        let mut t = term(5, 2);
++        let look = |t: &VtEmulator| t.cursor().map(|c| (c.shape, c.blink));
++        assert_eq!(look(&t), Some((None, None)));
++        t.feed(b"\x1b[5 q");
++        assert_eq!(look(&t), Some((Some(TerminalCursorShape::Bar), Some(true))));
++        t.feed(b"\x1b[4 q");
++        assert_eq!(
++            look(&t),
++            Some((Some(TerminalCursorShape::Underline), Some(false)))
++        );
++        t.feed(b"\x1b[?12h");
++        assert_eq!(look(&t).and_then(|(_, blink)| blink), Some(true));
++        // `CSI q` without the space is another sequence.
++        t.feed(b"\x1b[2q");
++        assert_eq!(
++            look(&t).and_then(|(shape, _)| shape),
++            Some(TerminalCursorShape::Underline)
++        );
++        t.feed(b"\x1b[ q");
++        assert_eq!(look(&t), Some((None, None)));
++    }
++
++    #[test]
++    fn answers_what_colors_it_draws_with() {
++        let mut t = term(5, 2);
++        t.feed(b"\x1b]11;?\x07");
++        assert!(t.take_events().is_empty(), "not before it knows");
++        let mut ansi = [(0, 0, 0); 16];
++        ansi[1] = (0xcd, 0x31, 0x31);
++        t.set_colors(&TerminalColors {
++            foreground: (1, 2, 3),
++            background: (0x1e, 0x1f, 0x20),
++            cursor: (4, 5, 6),
++            ansi,
++        });
++        t.feed(b"\x1b]11;?\x07\x1b]10;?\x1b\\\x1b]4;1;?\x07\x1b]4;231;?\x07");
++        let reply = |s: &str| TerminalEmulatorEvent::Reply(s.as_bytes().to_vec());
++        assert_eq!(
++            t.take_events(),
++            [
++                reply("\x1b]11;rgb:1e1e/1f1f/2020\x07"),
++                reply("\x1b]10;rgb:0101/0202/0303\x1b\\"),
++                reply("\x1b]4;1;rgb:cdcd/3131/3131\x07"),
++                reply("\x1b]4;231;rgb:ffff/ffff/ffff\x07"),
++            ]
++        );
++    }
++
+     #[test]
+     fn the_alternate_screen_is_a_mode() {
+         let mut t = term(5, 2);
