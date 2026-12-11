@@ -29,6 +29,7 @@ import {
 } from './catalog';
 import {
   answerFieldNotes,
+  answerFieldValues,
   describeUiBlockAnswer,
   pageAnswerNamesButton,
   describeUiBlockReplyAnswer,
@@ -1283,10 +1284,8 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
   const fields = React.useMemo(() => (root && complete ? blockFields(root) : []), [root, complete]);
   const decisions = React.useMemo(() => (root ? blockDecisions(root) : []), [root]);
   const titles = React.useMemo(() => (root ? decisionTitles(root) : new Set<string>()), [root]);
-  const answerValues = React.useMemo<Record<string, UiBlockFieldValue>>(() => ({
-    ...Object.fromEntries(fields.flatMap((field) => (field.initial === undefined ? [] : [[field.name, field.initial]]))),
-    ...values,
-  }), [fields, values]);
+  const showsAnswer = host.answered !== null;
+  const answerValues = React.useMemo(() => (showsAnswer ? values : answerFieldValues(fields, values)), [showsAnswer, fields, values]);
   const answerNotes = React.useMemo(() => answerFieldNotes(fields, fieldNotes), [fields, fieldNotes]);
   const disabled = !host.submit || !complete || sending || sent;
   const pageData = React.useCallback((button: string | undefined, value: string | undefined): UiBlockAnswerData => {

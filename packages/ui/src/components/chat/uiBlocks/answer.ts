@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { BlockField } from './catalog';
+import { startingValues, type BlockField } from './catalog';
 
 const fieldValue = z.union([z.string(), z.array(z.string())]);
 export type UiBlockFieldValue = z.infer<typeof fieldValue>;
@@ -119,6 +119,10 @@ export function answerFieldNotes(fields: BlockField[], notes: ReadonlyMap<string
   });
   return kept.length ? Object.fromEntries(kept) : undefined;
 }
+
+export const answerFieldValues = (fields: readonly BlockField[], values: Record<string, UiBlockFieldValue>): Record<string, UiBlockFieldValue> => Object.fromEntries(
+  Object.entries({ ...startingValues(fields), ...values }).filter(([, value]) => (Array.isArray(value) ? value.length > 0 : value !== '')),
+);
 
 export const pageAnswerNamesButton = (decisionCount: number, fieldCount: number): boolean => (
   decisionCount > 1 || (decisionCount === 1 && fieldCount === 0)

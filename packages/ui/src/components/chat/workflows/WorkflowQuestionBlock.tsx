@@ -35,23 +35,23 @@ const QuestionForm: React.FC<{ run: WorkflowRun; question: WorkflowQuestion }> =
         <span className="min-w-0 whitespace-pre-wrap break-words">{question.question}</span>
       </p>
       {choices.length > 0 ? (
-        <div role="radiogroup" aria-label={question.question} className="flex flex-col gap-0.5">
+        <div role="group" aria-label={question.question} className="flex flex-col gap-0.5">
           {choices.map((option) => {
             const selected = option === choice;
+            const toggle = () => setChoice(selected ? null : option);
             return (
               <button
                 key={option}
                 type="button"
-                role="radio"
-                aria-checked={selected}
+                aria-pressed={selected}
                 disabled={sending}
-                onClick={() => setChoice(selected ? null : option)}
+                onClick={toggle}
                 className={cn(
                   'flex w-full items-center gap-2 rounded px-1.5 py-1 text-start transition-colors hover:bg-interactive-hover/30',
                   selected && 'bg-interactive-selection/20',
                 )}
               >
-                <Radio checked={selected} onChange={() => setChoice(option)} disabled={sending} />
+                <Radio checked={selected} onChange={toggle} disabled={sending} deselectable />
                 <span dir="auto" className={cn('min-w-0 break-words typography-meta', selected ? 'font-medium text-foreground' : 'text-foreground/80')}>{option}</span>
               </button>
             );
