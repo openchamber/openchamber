@@ -59,6 +59,7 @@ const DIFF_LAYOUT_OPTIONS: ChipOption<'dynamic' | 'inline' | 'side-by-side'>[] =
 const CHAT_WIDTH_OPTIONS: ChipOption<ChatWidth>[] = [
   { id: 'default', labelKey: 'settings.openchamber.visual.option.chatWidth.default.label' },
   { id: 'wider', labelKey: 'settings.openchamber.visual.option.chatWidth.wider.label' },
+  { id: 'full', labelKey: 'settings.openchamber.visual.option.chatWidth.full.label' },
 ];
 
 const FOLLOW_UP_BEHAVIOR_OPTIONS: ChipOption<FollowUpBehavior>[] = [

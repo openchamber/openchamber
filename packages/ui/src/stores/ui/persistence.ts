@@ -67,12 +67,8 @@ const uiStorePersistOptions = {
     if (version < 33) state.keepEarlierReplies = true;
 
     if (version < 30) {
-      state.chatWidth = state.wideChatLayoutEnabled === true ? 'wider' : 'default';
+      state.chatWidth = state.wideChatLayoutEnabled === true ? 'full' : 'default';
       delete state.wideChatLayoutEnabled;
-    }
-
-    if (version < 32 && state.chatWidth === 'full') {
-      state.chatWidth = 'wider';
     }
 
     if (version < 21 && state.workStatusHiddenSectionsExplicit !== true) {

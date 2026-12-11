@@ -400,7 +400,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     page: 'chat',
     titleKey: 'settings.openchamber.visual.field.chatWidth',
     descriptionKey: 'settings.openchamber.visual.field.chatWidthInfo',
-    keywords: ['layout', 'wide', 'wider', 'width', 'column', 'messages'],
+    keywords: ['layout', 'wide', 'wider', 'full', 'width', 'column', 'messages'],
   },
   {
     id: 'chat.message-appearance',

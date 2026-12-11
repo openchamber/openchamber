@@ -40,7 +40,7 @@ export type LargeTextPasteBehavior = 'ask' | 'attach' | 'inline' | 'inline-doubl
 
 export type DocumentAttachBehavior = 'ask' | 'save' | 'convert';
 
-export type ChatWidth = 'default' | 'wider';
+export type ChatWidth = 'default' | 'wider' | 'full';
 
 export type SessionGoalChecker = 'classifier' | 'small-model';
 

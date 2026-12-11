@@ -2581,6 +2581,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.chatWidthInfo': "Predefinita e Più ampia mantengono i messaggi in una colonna centrata. Completa lascia che i messaggi usino tutta la chat, mentre il campo messaggio mantiene la larghezza Più ampia.",
   'settings.openchamber.visual.option.chatWidth.default.label': "Predefinita",
   'settings.openchamber.visual.option.chatWidth.wider.label': "Più ampia",
+  'settings.openchamber.visual.option.chatWidth.full.label': "Completa",
   'settings.openchamber.visual.field.codeBlockLineWrapAria': "Manda a capo le righe dei blocchi di codice",
   'settings.openchamber.visual.field.codeBlockLineWrap': "Manda a capo le righe dei blocchi di codice",
   'settings.openchamber.visual.field.tableCellWrap': "Manda a capo il testo delle celle",
