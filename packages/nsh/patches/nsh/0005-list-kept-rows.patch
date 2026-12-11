@@ -1,0 +1,530 @@
+diff --git a/crates/nsh-core/src/core/cull.rs b/crates/nsh-core/src/core/cull.rs
+index 120d7ea..05a4f1f 100644
+--- a/crates/nsh-core/src/core/cull.rs
++++ b/crates/nsh-core/src/core/cull.rs
+@@ -978,8 +978,9 @@ impl<M: TextEngine> Core<M> {
+         }
+     }
+ 
+-    /// The nodes whose views must outlive scrolling away: the focus, the
+-    /// hosts of open overlays and the ends of a text selection.
++    /// The nodes whose views must outlive scrolling away: the focus, what
++    /// has the touches (a row being dragged), the hosts of open overlays and
++    /// the ends of a text selection.
+     fn view_holders(&self) -> Vec<Key> {
+         let mut holders: Vec<Key> = self
+             .selection_kept
+@@ -989,6 +990,12 @@ impl<M: TextEngine> Core<M> {
+         if let Some((key, _)) = self.focus {
+             holders.push(key);
+         }
++        holders.extend(
++            self.components
++                .touch
++                .holders()
++                .filter_map(|id| self.key(id).ok()),
++        );
+         // A reveal is resolved after layout; its target must survive the
+         // culling pass until that command has its text attachment's position.
+         holders.extend(self.commands.iter().filter_map(|(id, command)| {
+diff --git a/crates/nsh-core/src/core/list.rs b/crates/nsh-core/src/core/list.rs
+index ae5519b..a24dd7f 100644
+--- a/crates/nsh-core/src/core/list.rs
++++ b/crates/nsh-core/src/core/list.rs
+@@ -714,6 +714,10 @@ pub(super) struct ListState {
+     /// holding the keyboard focus, an open overlay or an end of a text
+     /// selection, which must outlive scrolling away.
+     kept: Vec<u32>,
++    /// `keptIndices`, sorted: the items the app keeps rendered wherever
++    /// they are, by their places among the items now (no change of the
++    /// items moves them, unlike `kept`, which the core finds again).
++    kept_app: Vec<u32>,
+     /// `stickyHeaderOffset`: sticky items stick this far from the
+     /// viewport's start.
+     sticky_offset: f32,
+@@ -849,6 +853,7 @@ impl ListState {
+             alignment: ListAlignment::Top,
+             sticky: Vec::new(),
+             kept: Vec::new(),
++            kept_app: Vec::new(),
+             sticky_offset: 0.0,
+             sticky_node: None,
+             sent_sticky: Vec::new(),
+@@ -2133,6 +2138,17 @@ impl ListState {
+         }
+     }
+ 
++    /// Keeps the app's `items` rendered outside the window (`keptIndices`),
++    /// besides [`Self::set_kept`]'s.
++    pub(super) fn set_kept_app(&mut self, mut items: Vec<u32>) {
++        items.sort_unstable();
++        items.dedup();
++        if items != self.kept_app {
++            self.kept_app = items;
++            self.dirty = true;
++        }
++    }
++
+     pub(super) fn set_sticky(&mut self, mut sticky: Vec<u32>) {
+         sticky.sort_unstable();
+         sticky.dedup();
+@@ -2656,11 +2672,13 @@ impl ListState {
+                 .copied()
+         });
+         let kept = std::mem::take(&mut self.kept);
++        let kept_app = std::mem::take(&mut self.kept_app);
++        let is_kept = |i: u32| kept.contains(&i) || kept_app.binary_search(&i).is_ok();
+         let wanted = |i: u32| {
+             range.is_some_and(|(f, l)| (f..=l).contains(&i))
+                 || sticky == Some(i)
+                 || before == Some(i)
+-                || kept.contains(&i)
++                || is_kept(i)
+         };
+ 
+         for slot in 0..self.slots.len() as u32 {
+@@ -2735,7 +2753,7 @@ impl ListState {
+             for s in [before, sticky].into_iter().flatten() {
+                 bind(self, s, own);
+             }
+-            for &i in kept.iter().filter(|&&i| i < count) {
++            for &i in kept.iter().chain(&kept_app).filter(|&&i| i < count) {
+                 bind(self, i, own);
+             }
+         }
+@@ -2750,7 +2768,7 @@ impl ListState {
+             if !self.paced
+                 || sticky == Some(i)
+                 || before == Some(i)
+-                || kept.contains(&i)
++                || is_kept(i)
+                 || self.item_overlaps(i, start, end)
+             {
+                 self.slots[slot].requested = Some(i);
+@@ -2760,6 +2778,7 @@ impl ListState {
+         }
+         binds[new..].sort_unstable_by_key(|b| b.1);
+         self.kept = kept;
++        self.kept_app = kept_app;
+ 
+         let total = self.blocks().total;
+         let near_end = at + self.viewport >= total - self.viewport * self.end_threshold;
+@@ -4668,6 +4687,52 @@ mod tests {
+         assert!(!bound(&l, 3));
+     }
+ 
++    #[test]
++    fn rows_the_app_keeps_stay_bound_out_of_the_window() {
++        let mut l = list(100, 50.0, 400.0);
++        // In any order, repeated, past the end.
++        l.set_kept_app(vec![7, 2, 2, 400]);
++        l.offset = 3000.0;
++        let mut binds = Vec::new();
++        l.update_window(&mut binds);
++        let bound = |l: &ListState, i: u32| l.slots.iter().any(|s| s.index == Some(i));
++        assert!(bound(&l, 2) && bound(&l, 7), "{binds:?}");
++        assert!(!bound(&l, 3) && !bound(&l, 400));
++        // Places among the items: an item inserted before them leaves the
++        // list keeping the items there now.
++        l.splice(0, 0, 1);
++        binds.clear();
++        l.update_window(&mut binds);
++        assert!(bound(&l, 2) && bound(&l, 7), "{binds:?}");
++        assert!(!bound(&l, 3) && !bound(&l, 8), "{binds:?}");
++        l.set_kept_app(Vec::new());
++        binds.clear();
++        l.update_window(&mut binds);
++        assert!(!bound(&l, 2) && !bound(&l, 7));
++    }
++
++    #[test]
++    fn the_core_and_the_app_keep_rows_apart() {
++        let mut l = list(100, 50.0, 400.0);
++        // The focus is in row 2; the app keeps it too, and row 5.
++        l.set_kept(vec![2]);
++        l.set_kept_app(vec![2, 5]);
++        l.offset = 3000.0;
++        let mut binds = Vec::new();
++        l.update_window(&mut binds);
++        let bound = |l: &ListState, i: u32| l.slots.iter().any(|s| s.index == Some(i));
++        assert!(bound(&l, 2) && bound(&l, 5));
++        // The focus leaves: the app's rows stay.
++        l.set_kept(Vec::new());
++        l.update_window(&mut binds);
++        assert!(bound(&l, 2) && bound(&l, 5));
++        // The app lets go: the core's row stays.
++        l.set_kept(vec![2]);
++        l.set_kept_app(Vec::new());
++        l.update_window(&mut binds);
++        assert!(bound(&l, 2) && !bound(&l, 5));
++    }
++
+     /// An inverted chat scrolled into its history (rows 84..92 on screen),
+     /// laid out as the core lays it out: measurements, then the splice's
+     /// scroll, then `anchor_end`. Returns where row 84 is on screen.
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index fcec320..d663aad 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -3065,9 +3065,9 @@ impl<M: TextEngine> Core<M> {
+ 
+     /// Keeps the rows of lists rendered wherever they scroll while they
+     /// hold what must outlive scrolling away: [`Core::set_kept`]'s nodes,
+-    /// the keyboard focus and open overlays (a row's menu or popover). A
+-    /// recycled cell would show another row, drop the focus and close the
+-    /// overlay. Each list's kept rows are all that hold one; in a list in
++    /// the keyboard focus, open overlays (a row's menu or popover) and what
++    /// has the touches (a row being dragged). A recycled cell would show
++    /// another row, drop the focus, close the overlay and end the drag. Each list's kept rows are all that hold one; in a list in
+     /// another list's row, both rows are kept. The rows on either side of
+     /// the focus's are kept with it, so that the platform's Tab and
+     /// Shift+Tab, which only reach views that exist, move on to the next
+@@ -3087,6 +3087,12 @@ impl<M: TextEngine> Core<M> {
+             .filter(|&(key, id)| self.nodes.get(key as usize).is_some_and(|n| n.id == id))
+             .map(|(key, _)| key);
+         holders.extend(focus);
++        holders.extend(
++            self.components
++                .touch
++                .holders()
++                .filter_map(|id| self.key(id).ok()),
++        );
+         // A shown overlay is in `shown_overlays`: not every hint of a document.
+         let at = holders.len();
+         holders.extend(
+@@ -4565,9 +4571,10 @@ impl<M: TextEngine> Core<M> {
+             self.sync_key_parents();
+             self.sync_key_contents();
+         }
+-        // The rows holding the focus or an open overlay stay rendered,
+-        // before the lists update their windows.
++        // The rows holding the focus, an open overlay or the touches stay
++        // rendered, before the lists update their windows.
+         if self.focus.is_some()
++            || self.components.touch.holders().next().is_some()
+             || !self.overlay_state.shown_overlays.is_empty()
+             || !self.kept_lists.is_empty()
+         {
+@@ -7833,6 +7840,11 @@ impl<M: TextEngine> Core<M> {
+                     list.set_sticky_node(node_id);
+                 }
+             }
++            Prop::KeptIndices(indices) => {
++                if let Some(list) = node.list.as_mut() {
++                    list.set_kept_app(indices);
++                }
++            }
+             Prop::ListContent(content) => {
+                 if let Some(list) = node.list.as_mut()
+                     && list.set_content(content)
+diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
+index f7b1e56..f6e7d8f 100644
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -26984,6 +26984,93 @@ mod touch {
+         assert_eq!(values.pinch, Some(created[0]));
+         assert_eq!(values.rotation, Some(created[1]));
+     }
++
++    /// A long list of its own rows, each dragged by a press on it.
++    #[component]
++    fn DraggedRows() -> impl IntoElement {
++        list(500, move |at| {
++            view()
++                .h(px(40.0))
++                .claim_touches(TouchClaim::on_start())
++                .child(text(move || format!("item {}", at.index())))
++        })
++        .estimated_item_size(px(40.0))
++        .flex_1()
++    }
++
++    /// The row a drag holds stays rendered wherever the list scrolls, the
++    /// components' responder's and JS's, until the drag lets go.
++    #[test]
++    fn a_row_holding_a_responder_stays_bound_until_it_lets_go() {
++        for js in [false, true] {
++            let mut c = core();
++            c.mount_root(&crate::element::Root::new::<DraggedRows>(|| ()));
++            let batch = c.commit().unwrap();
++            let list = batch
++                .items
++                .iter()
++                .find_map(|i| match i {
++                    MountItem::Create { id, kind } if *kind == ViewKind::Scroll => Some(*id),
++                    _ => None,
++                })
++                .expect("a list");
++            let label = batch
++                .items
++                .iter()
++                .find_map(|i| match i {
++                    MountItem::Text { id, text, .. } if text.text == "item 5" => Some(*id),
++                    _ => None,
++                })
++                .expect("row 5's text");
++            let key = c.key(label).unwrap();
++            let row = c.nodes[c.nodes[key as usize].parent as usize].id;
++            let bound = |c: &Core<FakeEngine>, row: u32| {
++                let key = c.key(list).unwrap();
++                let list = c.nodes[key as usize].list.as_ref().unwrap();
++                list.slots.iter().any(|s| s.index == Some(row))
++            };
++            let scroll = |c: &mut Core<FakeEngine>, y: f32, applied| {
++                c.set_scroll_offset(list, point(px(0.0), px(y)), applied);
++                for _ in 0..3 {
++                    let _ = c.commit();
++                }
++            };
++            if js {
++                let command = Command::SetJsResponder { block: true };
++                apply(&mut c, vec![Op::Command { id: row, command }]);
++            } else {
++                c.component_event(
++                    ROOT_ID,
++                    EventKind::Touch,
++                    &touch(TouchPhase::Start, &[row], 20.0, 0.0),
++                );
++            }
++            let _ = c.commit();
++            scroll(&mut c, 12000.0, 1);
++            assert!(bound(&c, 5), "the dragged row stays (js: {js})");
++            assert!(!bound(&c, 4) && !bound(&c, 6), "it alone (js: {js})");
++            assert!(c.key(row).is_ok(), "its view is the one pressed (js: {js})");
++            if js {
++                let command = Command::ClearJsResponder;
++                apply(
++                    &mut c,
++                    vec![Op::Command {
++                        id: ROOT_ID,
++                        command,
++                    }],
++                );
++            } else {
++                c.component_event(
++                    ROOT_ID,
++                    EventKind::Touch,
++                    &touch(TouchPhase::End, &[row], 20.0, 16.0),
++                );
++            }
++            let _ = c.commit();
++            scroll(&mut c, 16000.0, 2);
++            assert!(!bound(&c, 5), "the drag let go (js: {js})");
++        }
++    }
+ }
+ 
+ /// Rust components' drawings (`ui::Painter`).
+diff --git a/crates/nsh-core/src/core/touch.rs b/crates/nsh-core/src/core/touch.rs
+index e03ba11..998d01d 100644
+--- a/crates/nsh-core/src/core/touch.rs
++++ b/crates/nsh-core/src/core/touch.rs
+@@ -57,6 +57,17 @@ impl TouchState {
+     fn blocking(&self) -> Option<NodeId> {
+         self.blocks[self.newest].or(self.blocks[1 - self.newest])
+     }
++
++    /// The views that have the touches, whose rows stay rendered
++    /// ([`Core::sync_kept`]): the components' responder, and JS's while it
++    /// blocks native scroll views (as a drag does; the core hears of no
++    /// other).
++    pub(super) fn holders(&self) -> impl Iterator<Item = NodeId> + use<> {
++        let responder = self.responder.map(|(id, _)| id);
++        [responder, self.blocks[Side::Js as usize]]
++            .into_iter()
++            .flatten()
++    }
+ }
+ 
+ /// Which listener of a responder an event goes to.
+diff --git a/crates/nsh-core/src/element/virtual_list.rs b/crates/nsh-core/src/element/virtual_list.rs
+index be4adbc..ca2bf41 100644
+--- a/crates/nsh-core/src/element/virtual_list.rs
++++ b/crates/nsh-core/src/element/virtual_list.rs
+@@ -383,6 +383,17 @@ impl List {
+         self
+     }
+ 
++    /// These rows stay rendered wherever the list scrolls, out of its
++    /// window too (a row being dragged, renamed or animated, which a
++    /// recycled cell would lose), by their places among the rows now: give
++    /// them reactively where the rows change. Keep few (TS: `keptIndices`).
++    pub fn kept_indices(mut self, indices: impl IntoReactive<Vec<usize>>) -> Self {
++        super::host::bind_prop(&mut self.0, indices, |indices: Vec<usize>| {
++            Prop::KeptIndices(indices.into_iter().map(|i| i as u32).collect())
++        });
++        self
++    }
++
+     /// Scrolls to row `index` before the first frame (TS:
+     /// `initialScrollIndex`). Replaces any earlier initial scroll setting.
+     pub fn initial_scroll_index(mut self, index: usize) -> Self {
+@@ -580,6 +591,8 @@ impl Accessible for List {}
+ impl Interactive for List {}
+ impl super::Scrollable for List {}
+ 
++crate::static_reactive!(Vec<usize>: Vec<usize>);
++
+ #[cfg(test)]
+ mod tests {
+     use super::ViewableItems;
+diff --git a/crates/nsh-core/src/js/host_values.rs b/crates/nsh-core/src/js/host_values.rs
+index 70766e5..ccced03 100644
+--- a/crates/nsh-core/src/js/host_values.rs
++++ b/crates/nsh-core/src/js/host_values.rs
+@@ -769,15 +769,22 @@ pub(crate) fn splice<I: HostInput>(input: &I, _: &mut HostCx) -> Option<Prop> {
+ 
+ /// `stickyHeaderIndices`: the indexes, negative ones skipped.
+ pub(crate) fn sticky<I: HostInput>(input: &I, _: &mut HostCx) -> Option<Prop> {
+-    Some(Prop::StickyIndices(
+-        input
+-            .items()
+-            .iter()
+-            .filter_map(|v| v.as_number())
+-            .filter(|v| *v >= 0.0)
+-            .map(|v| v as u32)
+-            .collect(),
+-    ))
++    Some(Prop::StickyIndices(indices(input)))
++}
++
++/// `keptIndices`: the indexes, negative ones skipped.
++pub(crate) fn kept<I: HostInput>(input: &I, _: &mut HostCx) -> Option<Prop> {
++    Some(Prop::KeptIndices(indices(input)))
++}
++
++fn indices<I: HostInput>(input: &I) -> Vec<u32> {
++    input
++        .items()
++        .iter()
++        .filter_map(|v| v.as_number())
++        .filter(|v| *v >= 0.0)
++        .map(|v| v as u32)
++        .collect()
+ }
+ 
+ /// `selection`: `{ start, end }` (a caret without `end`); nothing without
+diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
+index a0eeea2..62fb42c 100644
+--- a/crates/nsh-core/src/ops.rs
++++ b/crates/nsh-core/src/ops.rs
+@@ -3831,6 +3831,12 @@ pub enum Prop {
+     /// far from the start of the viewport, following the value (below a
+     /// header that moves); the platforms read it as they pin.
+     StickyOffsetNode(Option<crate::animation::NodeId>),
++    /// `keptIndices`: items that stay rendered wherever the list scrolls, out
++    /// of its window too (a row being dragged, renamed or animated, which a
++    /// recycled cell would lose), by their places among the items now: set
++    /// them again when the items change. Keep few.
++    #[prop(js = "keptIndices", with = crate::js::host_values::kept, reset = Prop::KeptIndices(Vec::new()), on = LIST)]
++    KeptIndices(Vec<u32>),
+     /// `viewport`: `"parent"` lays the list out at its full length in its
+     /// parent and renders the rows near the viewport of the scroll view
+     /// around it, which scrolls it (a page of headers and lists); `"own"`
+diff --git a/crates/nsh-js/src/list.rs b/crates/nsh-js/src/list.rs
+index ce93cfb..1bf21af 100644
+--- a/crates/nsh-js/src/list.rs
++++ b/crates/nsh-js/src/list.rs
+@@ -55,6 +55,7 @@ const FORWARDED: &[&str] = &[
+     "maintainVisibleContentPosition",
+     "stickyHeaderIndices",
+     "stickyHeaderOffset",
++    "keptIndices",
+     "contentStyle",
+     "contentClass",
+     "viewabilityConfig",
+diff --git a/crates/nsh-platform-linux/src/input.rs b/crates/nsh-platform-linux/src/input.rs
+index 4762f04..55aed1a 100644
+--- a/crates/nsh-platform-linux/src/input.rs
++++ b/crates/nsh-platform-linux/src/input.rs
+@@ -4154,4 +4154,90 @@ mod tests {
+             assert_eq!(rects_hidden, 1, "only the shown page takes the pointer");
+         });
+     }
++
++    /// A file tree as it mounts: rows 8 and 10 of a list (6), in a
++    /// horizontal scroll view (4) in the vertical one that scrolls them (2,
++    /// 200 × 200); the rows are 500 points wide, the content 600 tall.
++    fn file_tree(surface: &Rc<Surface>) {
++        use nsh_core::{MountItem, geometry::size};
++
++        use crate::gtk_test::{apply, frame};
++
++        let config = |id: NodeId, horizontal| MountItem::ScrollConfig {
++            id,
++            horizontal,
++            scrollbar_visible: true,
++            replaced: false,
++            scroll_value: None,
++            pull_value: None,
++            keyboard_dismiss: Default::default(),
++            mirrored: false,
++        };
++        let mut items = Vec::new();
++        for (id, parent, kind, (x, y, w, h)) in [
++            (2, ROOT_ID, ViewKind::Scroll, (0.0, 0.0, 200.0, 200.0)),
++            (4, 2, ViewKind::Scroll, (0.0, 0.0, 200.0, 600.0)),
++            (6, 4, ViewKind::View, (0.0, 0.0, 500.0, 600.0)),
++            (8, 6, ViewKind::View, (0.0, 0.0, 500.0, 30.0)),
++            (10, 6, ViewKind::View, (0.0, 30.0, 500.0, 30.0)),
++        ] {
++            items.push(MountItem::Create { id, kind });
++            items.push(MountItem::Insert {
++                parent,
++                child: id,
++                before: None,
++            });
++            items.push(MountItem::Frame {
++                id,
++                frame: frame(x, y, w, h),
++            });
++        }
++        items.extend([
++            config(2, false),
++            MountItem::ScrollContent {
++                id: 2,
++                size: size(Points(200.0), Points(600.0)),
++            },
++            config(4, true),
++            MountItem::ScrollContent {
++                id: 4,
++                size: size(Points(500.0), Points(600.0)),
++            },
++        ]);
++        apply(surface, &items);
++    }
++
++    /// The row a drag holds (`SetJsResponder`) keeps its widget, in the
++    /// window, as its list scrolls it away: GTK makes none again, and the
++    /// drag goes on until it lets go.
++    #[test]
++    fn a_dragged_row_keeps_its_widget_while_the_list_scrolls() {
++        use crate::gtk_test::{run, show, surface, view, wait_until};
++
++        run(|| {
++            let surface = surface();
++            file_tree(&surface);
++            let v = |id| view(&surface, id);
++            let window = show(&surface);
++            assert!(wait_until(|| v(8).is_mapped() && v(8).width() > 0));
++            let row = v(8);
++            command(&surface, 8, &Command::SetJsResponder { block: true });
++            let held = surface.input.js_block.get();
++            crate::scroll::scroll_by(&surface, &v(2), 0.0, 300.0);
++            let moved = v(2)
++                .state()
++                .scroll
++                .as_ref()
++                .is_some_and(|s| s.y == Points(300.0));
++            let same = v(8) == row && row.parent() == Some(v(6).upcast::<gtk::Widget>());
++            let holds = surface.input.js_block.get();
++            command(&surface, ROOT_ID, &Command::ClearJsResponder);
++            let let_go = !surface.input.js_block.get();
++            window.destroy();
++            assert!(held && moved, "the drag holds it, and the list scrolled");
++            assert!(same, "the same widget, where it was");
++            assert!(holds, "scrolling does not end the drag");
++            assert!(let_go);
++        });
++    }
+ }

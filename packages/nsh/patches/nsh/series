@@ -10,3 +10,4 @@ web-transcript-native-scrollbar.patch
 diff-marks.patch
 diff-scroll-to-position.patch
 diff-rows-in-outer-scroll.patch
+0005-list-kept-rows.patch
