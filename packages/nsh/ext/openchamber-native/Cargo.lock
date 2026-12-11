@@ -2274,12 +2274,23 @@ dependencies = [
 [[package]]
 name = "net-trust"
 version = "0.0.1"
+dependencies = [
+ "rustls",
+ "rustls-native-certs",
+ "ureq",
+ "ureq-web 0.0.1",
+ "webpki-root-certs",
+]
+
+[[package]]
+name = "net-trust"
+version = "0.0.1"
 source = "git+https://github.com/anomalyco/opencode-rune?rev=e3c954cece700cbe72b341675aa8db4b9071e4f1#e3c954cece700cbe72b341675aa8db4b9071e4f1"
 dependencies = [
  "rustls",
  "rustls-native-certs",
  "ureq",
- "ureq-web",
+ "ureq-web 0.0.1 (git+https://github.com/anomalyco/opencode-rune?rev=e3c954cece700cbe72b341675aa8db4b9071e4f1)",
  "webpki-root-certs",
 ]
 
@@ -2329,8 +2340,6 @@ dependencies = [
 [[package]]
 name = "nsh-base"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f3ae811d476a63b86f9f72e9faeb79fb5142905aa56fc1a1226dc3cacb9225f"
 dependencies = [
  "chrono",
  "html5ever",
@@ -2448,8 +2457,6 @@ checksum = "3fdbf74676d25880061befe982ebc46a060e48c7777153113ba5d11fc68ff15e"
 [[package]]
 name = "nsh-js"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9dd4509f324d23df7d96d5516fbf5f72fe4cd07f46f4deb0a1461ab8d6953cfb"
 dependencies = [
  "futures-util",
  "getrandom 0.4.4",
@@ -2766,27 +2773,30 @@ dependencies = [
 name = "openchamber-native"
 version = "0.1.0"
 dependencies = [
- "net-trust",
+ "core-foundation-sys",
+ "libloading",
+ "net-trust 0.0.1 (git+https://github.com/anomalyco/opencode-rune?rev=e3c954cece700cbe72b341675aa8db4b9071e4f1)",
  "nsh-base",
  "nsh-core",
+ "nsh-js",
  "nsh-platform-macos",
  "opencode-kit",
  "rustls",
  "serde",
  "serde_json",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "opencode-kit"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/opencode-rune?rev=e3c954cece700cbe72b341675aa8db4b9071e4f1#e3c954cece700cbe72b341675aa8db4b9071e4f1"
 dependencies = [
  "base64 0.22.1",
  "flate2",
  "getrandom 0.3.4",
  "js-sys",
- "net-trust",
+ "net-trust 0.0.1",
  "polling",
  "rune-core",
  "rune-text",
@@ -2796,7 +2806,7 @@ dependencies = [
  "tempfile",
  "tungstenite",
  "ureq",
- "ureq-web",
+ "ureq-web 0.0.1",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -4952,6 +4962,17 @@ dependencies = [
 [[package]]
 name = "ureq-web"
 version = "0.0.1"
+dependencies = [
+ "http",
+ "js-sys",
+ "rune-core",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "ureq-web"
+version = "0.0.1"
 source = "git+https://github.com/anomalyco/opencode-rune?rev=e3c954cece700cbe72b341675aa8db4b9071e4f1#e3c954cece700cbe72b341675aa8db4b9071e4f1"
 dependencies = [
  "http",
@@ -5926,6 +5947,10 @@ checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
 dependencies = [
  "zune-core",
 ]
+
+[[patch.unused]]
+name = "nsh-dev"
+version = "0.9.0"
 
 [[patch.unused]]
 name = "nsh-platform-android"
