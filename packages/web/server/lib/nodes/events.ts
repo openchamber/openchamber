@@ -26,6 +26,7 @@ export const DISPATCH_OUTBOX_EVENT = 'openchamber:dispatch.outbox';
 const QUEUE_UPDATED = 'openchamber:message-queue.updated';
 const AUTO_REVIEW_UPDATED = 'openchamber:auto-review.updated';
 const WORKTREE_CHANGED = 'openchamber:worktree-changed';
+const GUESTS_CHANGED = 'openchamber:guests-changed';
 
 const SYNC_INTERVAL_MS = 15_000;
 
@@ -189,6 +190,7 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
           if (parsed.success) host.acceptStatus(nodeId, parsed.data.properties);
         } else if (type === DISPATCH_OUTBOX_EVENT) onOutbox(nodeId);
         else if (type === WORKTREE_CHANGED) host.rereadProjects(nodeId);
+        else if (type === GUESTS_CHANGED) broadcastUiEvent({ type: 'openchamber:node-guests-changed', properties: { nodeId } });
         else if (type === TURN_END_EVENT) forwardTurnEnd(nodeId, payload);
       },
     },

@@ -239,7 +239,7 @@ export const openRouteConnection = (route: NodeRoute, context: RouteContext): Ro
   }
 };
 
-export const readAnswerText = async (body: Readable, limit = MAX_ANSWER_BYTES) => {
+export const readAnswerBytes = async (body: Readable, limit = MAX_ANSWER_BYTES) => {
   const chunks: Buffer[] = [];
   let received = 0;
   for await (const chunk of body) {
@@ -248,8 +248,10 @@ export const readAnswerText = async (body: Readable, limit = MAX_ANSWER_BYTES) =
     if (received > limit) throw new NodeError('node_answer_too_large', 'The machine sent more than the hub reads');
     chunks.push(bytes);
   }
-  return Buffer.concat(chunks).toString('utf8');
+  return Buffer.concat(chunks);
 };
+
+export const readAnswerText = async (body: Readable, limit = MAX_ANSWER_BYTES) => (await readAnswerBytes(body, limit)).toString('utf8');
 
 export const sendToNode = async (connection: RouteConnection, { method = 'GET', path: requestPath, headers = {}, body = null, timeoutMs, signal }: NodeRequest): Promise<NodeAnswer> => {
   const payload = body === null ? null : Buffer.from(body, 'utf8');

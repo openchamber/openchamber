@@ -238,6 +238,7 @@ describe('client CORS headers', () => {
     const exposed = headers['Access-Control-Expose-Headers'].split(',').map((h) => h.trim().toLowerCase());
     expect(exposed).toContain('content-length');
     expect(exposed).toContain('content-encoding');
+    expect(exposed).toContain('x-openchamber-file-type');
   });
 
   test('reflects any valid field-name token, with space or tab around commas', () => {

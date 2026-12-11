@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { useGuestScopeSync } from '@/hooks/useGuestScopeSync';
+import { useMachineGuestsSync } from '@/lib/guests/machine-store';
 import { useGuestDialogStore } from '@/lib/guests/dialog-store';
 import { useGuestModelPickStore } from '@/lib/guests/model-pick';
 import { useGuestResolveHostStore } from '@/lib/guests/run-command';
@@ -15,6 +16,7 @@ const GuestModelPicker = lazyWithChunkRecovery(() => import('./GuestModelPicker'
 
 const GuestScopeSync: React.FC = () => {
   useGuestScopeSync();
+  useMachineGuestsSync();
   return null;
 };
 

@@ -34,6 +34,7 @@ import {
 } from '@/lib/shortcuts';
 import { ShortcutRegistry } from '@/lib/shortcuts/registry';
 import { guestsInScope, useGuestScopeStore } from '@/lib/guests/folders';
+import { machineGuestSurfacesInScope } from '@/lib/guests/machine-store';
 import { enabledGuestSurfaces } from '@/lib/guests/surfaces';
 import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 import { useGuestsStore } from '@/lib/guests/store';
@@ -485,10 +486,13 @@ export const useKeyboardShortcuts = () => {
             workflowsShown: isWorkflowsSurfaceShown(effectiveDirectory),
             receivedPagesShown: isSharedPagesSurfaceShown(),
             subagentsShown: isSubagentsSurfaceShown(childStores),
-            extras: enabledGuestSurfaces(
-              guestsInScope(useGuestsStore.getState().guests, useGuestScopeStore.getState().paths),
-              getRuntimeUrlResolver().authenticatedAsset,
-            ),
+            extras: [
+              ...enabledGuestSurfaces(
+                guestsInScope(useGuestsStore.getState().guests, useGuestScopeStore.getState().paths),
+                getRuntimeUrlResolver().authenticatedAsset,
+              ),
+              ...machineGuestSurfacesInScope(),
+            ],
           });
           const target = visibleSurfaces[switchSurfaceDigit - 1];
           if (target) {
