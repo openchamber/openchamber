@@ -112,7 +112,8 @@ export const DISPATCH_GUIDANCE = "To hand work to another session, call tools.op
   + " ownWork: true: it nests under you, the user does not talk to it, and its answer comes back to you."
   + " Nesting and ownership come only from session.create with ownWork: true. To get back the answer to a turn you"
   + " give through session.send or session.fork, pass returnResult: true with the prompt. Smaller pieces"
-  + " of your own task go to your subagent tool.";
+  + " of your own task go to your subagent tool. A subagent or an ownWork session wakes you with its result, so start no wait.start timer or script to watch it:"
+  + " wait.start is for what reports to nobody, such as a pull request or a time of day.";
 
 export const WAKE_REPLY_GUIDANCE = "When a background result or another session wakes you, the chat folds your earlier replies to the same user message into one line each."
   + " So the reply you end such a turn with repeats what still waits on the user: an unanswered question, a decision, a step only they can take.";

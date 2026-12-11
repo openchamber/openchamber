@@ -288,3 +288,14 @@ Extension waits already allow several per session, up to the 20-wait cap, and
 each one shows in `wait.list` and the composer row with a Stop. Replacing the
 session's running timer, as watching the same pull request again replaces
 its watch, would end a wait the agent still counts on without a wake.
+
+### Why the copy says what a wait is not for, and no wake cancels a timer
+
+A background subagent or an `ownWork` session wakes its parent with its result,
+so a timer armed to watch one is redundant. The `wait.start` description, a
+started timer's `next` and the wake footer tell the agent to start another
+wait only for what will not wake it itself. They used to say "start it again
+to keep waiting", which invited a re-arm after every wake. The lifecycle is
+unchanged: only `wait.stop`, the composer's Stop, archive and a workflow's end
+drop a wait. A native wake does not cancel timers, because the session may hold
+an independent timer for an external event that nothing else will report.
