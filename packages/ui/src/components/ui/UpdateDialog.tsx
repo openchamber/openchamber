@@ -217,7 +217,7 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
   };
 
   const handleOpenExternal = useCallback(async (url: string) => {
-    await openExternalUrl(url);
+    await openExternalUrl(url, { system: true });
   }, []);
   const handleWebUpdate = useCallback(async () => {
     setWebUpdateState('updating');

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
-import { getUrlScheme, isAppLinkUrl, isLoopbackHttpUrl, isMailtoUrl, extractLoopbackUrls, openConfirmedAppLinkUrl, openExternalUrl, openMailtoUrl } from '@/lib/url';
+import { getUrlScheme, isAppLinkUrl, isLoopbackHttpUrl, isMailtoUrl, extractLoopbackUrls, openConfirmedAppLinkUrl, openExternalUrl, openMailtoUrl, registerBrowserPanelLinkOpener } from '@/lib/url';
 
 describe('confirmed desktop app links', () => {
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
@@ -80,6 +80,72 @@ describe('confirmed desktop app links', () => {
     } });
     expect(await openConfirmedAppLinkUrl('vscode://file/Project/a.ts:12')).toBe(true);
     expect(browserOpened).toEqual(['vscode://file/Project/a.ts:12']);
+  });
+});
+
+describe('built-in browser link opener', () => {
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  afterEach(() => {
+    registerBrowserPanelLinkOpener(null);
+    if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
+  });
+
+  const installWindow = () => {
+    const bridgeOpened: string[] = [];
+    const browserOpened: string[] = [];
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+      __OPENCHAMBER_DESKTOP__: { openExternal: async (url: string) => { bridgeOpened.push(url); } },
+      open: (url: string) => { browserOpened.push(url); },
+    } });
+    return { bridgeOpened, browserOpened };
+  };
+
+  test('takes a web link before the desktop bridge when the panel accepts it', async () => {
+    const { bridgeOpened, browserOpened } = installWindow();
+    const panelOpened: string[] = [];
+    registerBrowserPanelLinkOpener((url) => {
+      panelOpened.push(url);
+      return true;
+    });
+
+    expect(await openExternalUrl('https://example.test/page')).toBe(true);
+    expect(panelOpened).toEqual(['https://example.test/page']);
+    expect(bridgeOpened).toEqual([]);
+    expect(browserOpened).toEqual([]);
+  });
+
+  test('system: true bypasses the panel for sign-in and update links', async () => {
+    const { bridgeOpened } = installWindow();
+    let asked = false;
+    registerBrowserPanelLinkOpener(() => {
+      asked = true;
+      return true;
+    });
+
+    expect(await openExternalUrl('https://example.test/oauth', { system: true })).toBe(true);
+    expect(asked).toBe(false);
+    expect(bridgeOpened).toEqual(['https://example.test/oauth']);
+  });
+
+  test('falls back to the system browser when the panel declines', async () => {
+    const { bridgeOpened } = installWindow();
+    registerBrowserPanelLinkOpener(() => false);
+
+    expect(await openExternalUrl('https://example.test/')).toBe(true);
+    expect(bridgeOpened).toEqual(['https://example.test/']);
+  });
+
+  test('never sends a non-http URL to the panel', async () => {
+    installWindow();
+    let asked = false;
+    registerBrowserPanelLinkOpener(() => {
+      asked = true;
+      return true;
+    });
+
+    expect(await openExternalUrl('mailto:user@example.test')).toBe(false);
+    expect(asked).toBe(false);
   });
 });
 

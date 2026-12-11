@@ -782,7 +782,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           if (!authorizationUrl || disposed || getRuntimeKey() !== runtimeKey) {
             return false;
           }
-          void openExternalUrl(authorizationUrl);
+          void openExternalUrl(authorizationUrl, { system: true });
           stopOauthPoll();
           const deadline = Date.now() + AUTHORIZATION_WATCH_MS;
           oauthPollRef.current = window.setInterval(() => {

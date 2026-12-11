@@ -533,7 +533,7 @@ export const TunnelSettings: React.FC = () => {
     return createTunnelDependencyInstallInfo(tunnelProvider);
   }, [dependencyInstallInfo, tunnelProvider]);
   const openExternal = React.useCallback(async (url: string) => {
-    await openExternalUrl(url);
+    await openExternalUrl(url, { system: true });
   }, []);
 
   const applyDependencyCheck = React.useCallback((checkData: TunnelCheckResponse, fallbackProvider: string): boolean => {

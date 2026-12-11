@@ -53,7 +53,7 @@ const MobileAccountSignIn: React.FC = () => {
       setFailure(accountFailureMessage(t, result.reason));
       return;
     }
-    void openExternalUrl(result.value.verificationUriComplete ?? result.value.verificationUri);
+    void openExternalUrl(result.value.verificationUriComplete ?? result.value.verificationUri, { system: true });
   };
   if (waiting) {
     return (
@@ -63,7 +63,7 @@ const MobileAccountSignIn: React.FC = () => {
           code={waiting.userCode}
           description={t('settings.account.flow.description', { host: new URL(waiting.verificationUri).host })}
           openLabel={t('settings.account.actions.openBrowser')}
-          onOpen={() => void openExternalUrl(waiting.verificationUriComplete ?? waiting.verificationUri)}
+          onOpen={() => void openExternalUrl(waiting.verificationUriComplete ?? waiting.verificationUri, { system: true })}
           onCancel={() => void accountActions.cancelSignIn()}
           disabled={false}
         />

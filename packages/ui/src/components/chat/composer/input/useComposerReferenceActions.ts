@@ -31,6 +31,7 @@ import { isGuestActive } from '@/lib/guests/capabilities';
 import { pluginModeFromId } from '@/lib/surfaces/modes';
 import { type ComposerChipTarget } from '../../composer/language/tokenize';
 import { useOpenAttachment } from '../../message/useOpenAttachment';
+import { openSkillSettings } from '@/components/sections/skills/openSkillSettings';
 import { findAttachmentPart, resolveAttachmentOpenTarget } from '@/lib/messages/attachmentPreview';
 
 type Dependencies = {
@@ -151,6 +152,10 @@ export function useComposerReferenceActions({
                 return;
             }
             openAttachmentTarget({ kind: 'external', url: target.url });
+            return;
+        }
+        if (target.kind === 'skill') {
+            openSkillSettings(target.name, currentDirectory);
             return;
         }
         if (target.kind === 'path') {

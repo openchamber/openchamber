@@ -49,7 +49,7 @@ export const AboutUpdateBanners: React.FC<AboutUpdateBannersProps> = ({ main, re
       )}
       {appDownload && (
         <Banner title={t(TITLE_KEYS.app, { version: appDownload.version })}>
-          <Button size="sm" variant="default" onClick={() => void openExternalUrl(appDownload.url)}>
+          <Button size="sm" variant="default" onClick={() => void openExternalUrl(appDownload.url, { system: true })}>
             {t('settings.openchamber.about.actions.download')}
           </Button>
         </Banner>

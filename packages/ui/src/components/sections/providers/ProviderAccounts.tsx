@@ -102,7 +102,7 @@ const SignInAgainButton: React.FC<{ connection: ConnectionInfo; account: string 
     <Button
       variant="outline"
       size="xs"
-      onClick={() => { void openExternalUrl(url); }}
+      onClick={() => { void openExternalUrl(url, { system: true }); }}
       aria-label={t('settings.providers.accounts.signInAria', { account })}
     >
       {t('settings.providers.accounts.signIn')}

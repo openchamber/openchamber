@@ -2679,7 +2679,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.sidebarEdgePeekAria': 'Slide the collapsed sidebar over the chat when the mouse rests on the window edge',
   'settings.openchamber.visual.field.sidebarEdgePeekInfo': 'With the sidebar collapsed, a mouse resting on the window\'s start edge slides it over the chat. Turn off to keep it closed until it is clicked open.',
   'settings.openchamber.visual.field.openLinksInBrowserPanel': 'Open links in the built-in browser',
-  'settings.openchamber.visual.field.openLinksInBrowserPanelInfo': 'Links in chat open in a browser tab next to the chat. Cmd+click or Ctrl+click opens them in your default browser.',
+  'settings.openchamber.visual.field.openLinksInBrowserPanelInfo': 'Links in OpenChamber open in a browser tab next to the chat. Cmd+click or Ctrl+click opens them in your default browser.',
   'settings.openchamber.visual.field.liveBrowserTabs': 'Browser tabs kept loaded',
   'settings.openchamber.visual.field.liveBrowserTabsInfo': 'Your browser tabs across all projects stay loaded up to this number, so a tab you return to shows the page as you left it. Older tabs load their page again when you open them. Each loaded tab uses memory.',
   'settings.openchamber.visual.field.liveBrowserTabsUnit': 'tabs',

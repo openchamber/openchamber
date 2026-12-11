@@ -180,8 +180,30 @@ const openValidatedExternalUrl = async (url: string, browserFallback = true): Pr
   }
 };
 
-export const openExternalUrl = (url: string): Promise<boolean> =>
-  isExternalHttpUrl(url) ? openValidatedExternalUrl(url) : Promise.resolve(false);
+type OpenExternalOptions = {
+  system?: boolean;
+};
+
+type BrowserPanelLinkOpener = (url: string) => boolean;
+let browserPanelLinkOpener: BrowserPanelLinkOpener | null = null;
+
+export const registerBrowserPanelLinkOpener = (opener: BrowserPanelLinkOpener | null): void => {
+  browserPanelLinkOpener = opener;
+};
+
+const openInBrowserPanel = (url: string) => {
+  try {
+    return browserPanelLinkOpener?.(url.trim()) === true;
+  } catch {
+    return false;
+  }
+};
+
+export const openExternalUrl = (url: string, options?: OpenExternalOptions): Promise<boolean> => {
+  if (!isExternalHttpUrl(url)) return Promise.resolve(false);
+  if (!options?.system && openInBrowserPanel(url)) return Promise.resolve(true);
+  return openValidatedExternalUrl(url);
+};
 
 export const openConfirmedAppLinkUrl = (url: string): Promise<boolean> =>
   isAppLinkUrl(url) ? openValidatedExternalUrl(url) : Promise.resolve(false);
