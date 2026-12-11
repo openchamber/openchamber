@@ -34,7 +34,7 @@ describe('push visibility route', () => {
 
     await post({ visible: true, platform: 'desktop', clientId: '  window-a  ' });
 
-    expect(updateUiVisibility).toHaveBeenCalledWith('ui-token', true, 'desktop', 'window-a');
+    expect(updateUiVisibility).toHaveBeenCalledWith('ui-token', true, 'desktop', 'window-a', undefined);
   });
 
   it('drops unusable client ids without failing the request', async () => {
@@ -43,7 +43,7 @@ describe('push visibility route', () => {
 
       const res = await post({ visible: false, clientId });
 
-      expect(updateUiVisibility).toHaveBeenCalledWith('ui-token', false, undefined, undefined);
+      expect(updateUiVisibility).toHaveBeenCalledWith('ui-token', false, undefined, undefined, undefined);
       expect(res.json).toHaveBeenCalledWith({ ok: true });
     }
   });
@@ -54,6 +54,18 @@ describe('push visibility route', () => {
 
     await post({ visible: true, clientId });
 
-    expect(updateUiVisibility).toHaveBeenCalledWith('ui-token', true, undefined, clientId);
+    expect(updateUiVisibility).toHaveBeenCalledWith('ui-token', true, undefined, clientId, undefined);
+  });
+
+  it('forwards a boolean desktop activity and drops anything else', async () => {
+    const active = createVisibilityRoute();
+    await active.post({ visible: false, desktopActive: true });
+    expect(active.updateUiVisibility).toHaveBeenCalledWith('ui-token', false, undefined, undefined, true);
+
+    for (const desktopActive of [1, 'true', null, {}, []]) {
+      const ignored = createVisibilityRoute();
+      await ignored.post({ visible: false, desktopActive });
+      expect(ignored.updateUiVisibility).toHaveBeenCalledWith('ui-token', false, undefined, undefined, undefined);
+    }
   });
 });

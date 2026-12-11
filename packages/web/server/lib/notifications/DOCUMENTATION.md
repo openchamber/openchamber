@@ -204,8 +204,9 @@ The relay has no route for it, and sends only ever start from this server's list
   - `removePushSubscription(uiSessionToken, endpoint)`
   - `removePushDevicesOfSessions(sessionKeys, keep)`
   - `sendPushToAllUiSessions(payload, options?)`
-  - `updateUiVisibility(token, visible, platform?, clientId?)`
+  - `updateUiVisibility(token, visible, platform?, clientId?, desktopActive?)`
   - `isAnyUiVisible()`
+  - `isAnyInteractiveClientVisible()`
   - `isUiVisible(token)`
 
 ### APNs runtime API (apns-runtime.js)
@@ -377,6 +378,10 @@ Each tag identifies a banner, and one session can have several banners. The abso
 ### Why mobile push reads interactive-client presence and not phone visibility
 
 A suspended WKWebView cannot reliably report that it is hidden, so native and mobile-PWA push suppression uses fresh visibility from interactive clients. Native iOS suppresses its own foreground banner, and the PWA service worker checks focused clients; non-mobile web subscriptions use the any-visible gate. A heartbeat without a platform preserves the previous platform classification.
+
+### Why desktop activity suppresses mobile push without suppressing desktop banners
+
+An OpenChamber window can sit unfocused while the user is actively working in another app on the same computer. The Electron shell adds its OS idle state to the visibility heartbeat as `desktopActive`. `isAnyInteractiveClientVisible()` treats an active non-mobile client as present even while its window is unfocused, so mobile push stays quiet. `isAnyUiVisible()` and `isUiVisible(token)` deliberately keep reading the window's own visibility: desktop native notifications and open-window toasts must still reach an unfocused but active desktop.
 
 ### Why UI visibility is tracked per window and not per token
 
