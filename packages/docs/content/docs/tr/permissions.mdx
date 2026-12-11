@@ -40,7 +40,7 @@ Alt ajanlar, kendilerini başlatan oturumu izler; onlar çalışırken modu değ
 
 Bu modda OpenChamber, kurallarınızın "ask" dediği her istek için [Jev](/tr/classification-providers/)'e sorar: Bu rutin mi, yoksa karar sizin mi olmalı? Kurallarınızın izin verdiği eylemler, karttaki "Her zaman izin ver" ile izin verdikleriniz de dahil, kontrol edilmeden çalışır. Jev komutun tamamını, ajanın yazdığı haliyle görür.
 
-Jev eylemin en riskli adımını bulur ve türünü söyler. Rutin işler geçer: okuma, arama, derleme, testleri çalıştırma, proje dosyalarını düzenleme, ajanın kendi dalındaki sıradan commit ve push'lar ve geçici klasörlerdeki işler.
+Jev eylemin en riskli adımını bulur ve türünü söyler. Rutin işler geçer: okuma, arama, derleme, testleri çalıştırma, proje dosyalarını düzenleme, ajanın kendi dalındaki sıradan commit ve push'lar, ajanın kendi dalı için kendi pull request'ini açma ya da düzenleme ve geçici klasörlerdeki işler.
 
 Şunlar sizi bekler:
 
@@ -55,7 +55,7 @@ Jev eylemin en riskli adımını bulur ve türünü söyler. Rutin işler geçer
 - yerel dosyaları ya da özel verileri dışarı göndermek
 - ssh üzerinden başka bir makinenin sistemini değiştirmek
 - sürüm denetimi dışında tuttuğunuz verileri silmek
-- ajanın kendi pull request'i dahil GitHub, GitLab ya da Linear'a yazmak: pull request açma ya da düzenleme, yorumlar, onaylar, kapatma, sürümler, CI'ı yeniden çalıştırma
+- ajanın kendi pull request'i dışında GitHub, GitLab ya da Linear'a yazmak: yorumlar, onaylar, birleştirme, kapatma, issue açma, sürümler, CI'ı yeniden çalıştırma, başkasının deposunda pull request
 - başka bir dış hizmette bir şeyi değiştirmek: bulut kaynakları, dağıtımlar, uzak veritabanları, mesajlar, ödemeler
 
 Bu türlerden hiçbirini söylemeyen bir yanıt da sizi bekler.

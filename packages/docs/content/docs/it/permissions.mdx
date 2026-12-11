@@ -40,7 +40,7 @@ I subagenti seguono la sessione che li ha avviati, anche se cambi modalità ment
 
 In questa modalità OpenChamber chiede a [Jev](/it/classification-providers/), per ogni richiesta su cui le tue regole dicono "ask": è routine, o devi decidere tu? Le azioni che le tue regole consentono girano senza controllo, comprese quelle che hai consentito con "Consenti sempre" su una scheda. Jev vede l'intero comando così come l'ha scritto l'agente.
 
-Jev cerca il passo più rischioso dell'azione e ne nomina il tipo. Il lavoro di routine passa: lettura, ricerca, build, esecuzione dei test, modifica dei file del progetto, commit e push ordinari del branch dell'agente e lavoro in cartelle temporanee.
+Jev cerca il passo più rischioso dell'azione e ne nomina il tipo. Il lavoro di routine passa: lettura, ricerca, build, esecuzione dei test, modifica dei file del progetto, commit e push ordinari del branch dell'agente, apertura o modifica della pull request dell'agente per il suo branch e lavoro in cartelle temporanee.
 
 Questo aspetta te:
 
@@ -55,7 +55,7 @@ Questo aspetta te:
 - inviare all'esterno file locali o dati privati
 - modificare il sistema di un'altra macchina via ssh
 - cancellare dati che tieni fuori dal controllo di versione
-- scrivere su GitHub, GitLab o Linear, anche sulla pull request dell'agente: aprire o modificare una pull request, commenti, approvazioni, chiusure, release, riavvii della CI
+- scrivere su GitHub, GitLab o Linear oltre la pull request dell'agente: commenti, approvazioni, merge, chiusure, apertura di issue, release, riavvii della CI, pull request nel repository di qualcun altro
 - modificare qualcosa in un altro servizio esterno: risorse cloud, deploy, database remoti, messaggi, pagamenti
 
 Anche una risposta che non nomina nessuno di questi tipi aspetta te.

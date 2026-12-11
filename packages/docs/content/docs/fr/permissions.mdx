@@ -40,7 +40,7 @@ Les sous-agents suivent la session qui les a lancés, y compris un changement fa
 
 Dans ce mode, OpenChamber interroge [Jev](/fr/classification-providers/) sur chaque demande pour laquelle vos règles disent « ask » : est-ce courant, ou est-ce à vous de décider ? Les actions que vos règles autorisent s’exécutent sans vérification, y compris celles que vous avez autorisées avec « Toujours autoriser » sur une carte. Jev voit la commande entière, telle que l’agent l’a écrite.
 
-Jev cherche l’étape la plus risquée de l’action et nomme son type. Le travail courant passe : lire, chercher, compiler, lancer les tests, modifier les fichiers du projet, faire des commits et des pushs ordinaires de la branche de l’agent et travailler dans des dossiers temporaires.
+Jev cherche l’étape la plus risquée de l’action et nomme son type. Le travail courant passe : lire, chercher, compiler, lancer les tests, modifier les fichiers du projet, faire des commits et des pushs ordinaires de la branche de l’agent, ouvrir ou modifier la pull request de l’agent pour sa branche et travailler dans des dossiers temporaires.
 
 Ceci attend votre décision :
 
@@ -55,7 +55,7 @@ Ceci attend votre décision :
 - envoyer des fichiers locaux ou des données privées à l’extérieur
 - modifier le système d’une autre machine par ssh
 - supprimer des données que vous gardez hors du contrôle de version
-- écrire sur GitHub, GitLab ou Linear, y compris sur la pull request de l’agent : ouvrir ou modifier une pull request, commentaires, approbations, fermetures, releases, relances de la CI
+- écrire sur GitHub, GitLab ou Linear au-delà de la pull request de l’agent : commentaires, approbations, merges, fermetures, ouverture d’issues, releases, relances de la CI, pull requests dans le dépôt de quelqu’un d’autre
 - modifier quoi que ce soit dans un autre service externe : ressources cloud, déploiements, bases de données distantes, messages, paiements
 
 Une réponse qui ne nomme aucun de ces types attend aussi votre décision.

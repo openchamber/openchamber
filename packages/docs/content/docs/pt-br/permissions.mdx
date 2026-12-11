@@ -40,7 +40,7 @@ Os subagentes seguem a sessão que os iniciou, inclusive quando você muda o mod
 
 Nesse modo, o OpenChamber pergunta ao [Jev](/pt-br/classification-providers/) sobre cada pedido em que as suas regras dizem "ask": é rotina ou a decisão é sua? As ações que as suas regras permitem rodam sem verificação, inclusive as que você permitiu com "Permitir sempre" em um cartão. O Jev vê o comando inteiro, do jeito que o agente escreveu.
 
-O Jev procura o passo mais arriscado da ação e diz de que tipo ele é. O trabalho de rotina passa: ler, buscar, compilar, rodar testes, editar arquivos do projeto, fazer commits e pushes comuns do branch do próprio agente e trabalhar em pastas temporárias.
+O Jev procura o passo mais arriscado da ação e diz de que tipo ele é. O trabalho de rotina passa: ler, buscar, compilar, rodar testes, editar arquivos do projeto, fazer commits e pushes comuns do branch do próprio agente, abrir ou editar o pull request do próprio agente para o branch dele e trabalhar em pastas temporárias.
 
 Isto espera por você:
 
@@ -55,7 +55,7 @@ Isto espera por você:
 - enviar para fora arquivos locais ou dados privados
 - mudar o sistema de outra máquina por ssh
 - apagar dados que você guarda fora do controle de versão
-- escrever no GitHub, GitLab ou Linear, inclusive no pull request do próprio agente: abrir ou editar um pull request, comentários, aprovações, fechamentos, releases, reexecuções da CI
+- escrever no GitHub, GitLab ou Linear além do pull request do próprio agente: comentários, aprovações, merges, fechamentos, abrir issues, releases, reexecuções da CI, pull requests no repositório de outra pessoa
 - mudar algo em outro serviço externo: recursos na nuvem, deploys, bancos de dados remotos, mensagens, pagamentos
 
 Uma resposta que não nomeia nenhum desses tipos também espera por você.

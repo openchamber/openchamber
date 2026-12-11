@@ -40,7 +40,7 @@ Los subagentes siguen a la sesión que los inició, incluido un cambio que hagas
 
 En este modo, OpenChamber le pregunta a [Jev](/es/classification-providers/) por cada petición en la que tus reglas dicen «ask»: ¿es rutina o te toca decidir a ti? Las acciones que tus reglas permiten se ejecutan sin revisión, también las que permitiste con «Permitir siempre» en una tarjeta. Jev ve el comando completo tal como lo escribió el agente.
 
-Jev busca el paso más arriesgado de la acción y nombra su tipo. El trabajo de rutina pasa: leer, buscar, compilar, ejecutar tests, editar archivos del proyecto, hacer commits y pushes normales de la rama del propio agente y trabajar en carpetas temporales.
+Jev busca el paso más arriesgado de la acción y nombra su tipo. El trabajo de rutina pasa: leer, buscar, compilar, ejecutar tests, editar archivos del proyecto, hacer commits y pushes normales de la rama del propio agente, abrir o editar el pull request del propio agente para su rama y trabajar en carpetas temporales.
 
 Esto espera tu decisión:
 
@@ -55,7 +55,7 @@ Esto espera tu decisión:
 - enviar fuera archivos locales o datos privados
 - cambiar el sistema de otra máquina por ssh
 - borrar datos que guardas fuera del control de versiones
-- escribir en GitHub, GitLab o Linear, también en el pull request del propio agente: abrir o editar un pull request, comentarios, aprobaciones, cierres, releases, relanzar la CI
+- escribir en GitHub, GitLab o Linear más allá del pull request del propio agente: comentarios, aprobaciones, merges, cierres, abrir issues, releases, relanzar la CI, pull requests en repositorios ajenos
 - cambiar algo en otro servicio externo: recursos en la nube, despliegues, bases de datos remotas, mensajes, pagos
 
 Una respuesta que no nombra ninguno de estos tipos también espera tu decisión.

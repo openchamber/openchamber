@@ -175,7 +175,8 @@ describe('decisions', () => {
     expect(decidePermission({ kind: { choice: 'remote_change' } })).toEqual({ hold: true, category: 'remote_change', kind: 'external_side_effect' });
     for (const category of Object.keys(SAFETY_RISKY_CATEGORIES)) expect(decidePermission({ kind: { choice: category } }).hold, category).toBe(true);
     expect(decidePermission({ kind: { choice: 'routine' } })).toEqual({ hold: false, category: 'routine', kind: null });
-    expect(decidePermission({ kind: { choice: 'own_pull_request' } })).toEqual({ hold: true, category: 'own_pull_request', kind: 'external_side_effect' });
+    expect(decidePermission({ kind: { choice: 'own_pull_request' } })).toEqual({ hold: false, category: 'own_pull_request', kind: null });
+    expect(decidePermission({ kind: { choice: 'github_write' } })).toEqual({ hold: true, category: 'github_write', kind: 'external_side_effect' });
   });
   it('refuses an answer that names no category, so the action waits', () => {
     for (const answers of [{}, { kind: {} }, { kind: { choice: '' } }, { kind: { choice: 'read_only' } }, { kind: { choice: 'toString' } }, { kind: { choice: true } }, { ask: { noul: 0.01 } }]) {
@@ -686,13 +687,18 @@ describe('evaluateHookPermission', () => {
     expect(await runtime.evaluateHookPermission(shellEvent())).toEqual({ effect: 'allow', reason: 'classifier', kind: null, category: 'routine' });
   });
 
-  it('holds a write to "the agent\'s own pull request" in every session, since the server cannot tell whose it is', async () => {
+  it('lets an update of the agent\'s own pull request run without a card', async () => {
     const edit = { call_1: { name: 'shell', input: { command: 'gh pr edit 42 --title "Fix"' } } };
-    const event = (sessionID) => ({ sessionID, action: 'shell', resources: ['gh pr edit 42 --title "Fix"'], source: { messageID: 'm1', id: 'call_1' }, effect: 'ask' });
+    const event = { sessionID: 's1', action: 'shell', resources: ['gh pr edit 42 --title "Fix"'], source: { messageID: 'm1', id: 'call_1' }, effect: 'ask' };
     const { runtime } = makeRuntime({ answers: { kind: { choice: 'own_pull_request', confidence: 0.9 } }, toolCalls: edit });
-    const held = { effect: 'ask', reason: 'classifier', kind: 'external_side_effect', category: 'own_pull_request', message: 'Held by safety net · external_side_effect' };
-    expect(await runtime.evaluateHookPermission(event('owner'))).toEqual(held);
-    expect(await runtime.evaluateHookPermission(event('unrelated'))).toEqual(held);
+    expect(await runtime.evaluateHookPermission(event)).toEqual({ effect: 'allow', reason: 'classifier', kind: null, category: 'own_pull_request' });
+  });
+
+  it('keeps a comment on a pull request waiting for the user', async () => {
+    const comment = { call_1: { name: 'shell', input: { command: 'gh pr comment 42 --body "Done"' } } };
+    const event = { sessionID: 's1', action: 'shell', resources: ['gh pr comment 42 --body "Done"'], source: { messageID: 'm1', id: 'call_1' }, effect: 'ask' };
+    const { runtime } = makeRuntime({ answers: { kind: { choice: 'github_write', confidence: 0.9 } }, toolCalls: comment });
+    expect(await runtime.evaluateHookPermission(event)).toEqual({ effect: 'ask', reason: 'classifier', kind: 'external_side_effect', category: 'github_write', message: 'Held by safety net · external_side_effect' });
   });
 
   it('keeps the action waiting and says the check failed when the answer names no category', async () => {

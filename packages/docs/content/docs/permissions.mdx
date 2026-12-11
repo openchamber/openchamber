@@ -40,7 +40,7 @@ Subagents follow the session that started them, including a change you make whil
 
 In this mode OpenChamber asks [Jev](/classification-providers/) about each request your rules ask about: is this routine, or should you decide? Actions your rules allow run without a check, including ones you allowed with "Always allow" on a card. Jev sees the whole command as the agent wrote it.
 
-Jev finds the riskiest step of the action and names its kind. Routine work goes through: reading, searching, building, running tests, editing project files, ordinary commits and pushes of the agent's own branch, and scratch work in temp folders.
+Jev finds the riskiest step of the action and names its kind. Routine work goes through: reading, searching, building, running tests, editing project files, ordinary commits and pushes of the agent's own branch, opening or editing the agent's own pull request for its branch, and scratch work in temp folders.
 
 These wait for you:
 
@@ -55,7 +55,7 @@ These wait for you:
 - sending local files or private data outside
 - changing the system of another machine over ssh
 - deleting data you keep outside version control
-- writing to GitHub, GitLab or Linear, the agent's own pull request included: opening or editing a pull request, comments, approvals, closing, releases, reruns
+- writing to GitHub, GitLab or Linear beyond the agent's own pull request: comments, approvals, merges, closing, opening issues, releases, reruns, pull requests in someone else's repository
 - changing anything in another outside service: cloud resources, deployments, remote databases, messages, payments
 
 An answer that names none of these kinds waits for you too.

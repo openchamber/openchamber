@@ -123,11 +123,8 @@ export const decideRouting = (answer: JevAnswers[string], { categories, minConfi
   return { category, reason: 'routed', confidence: parsed.data.confidence };
 };
 
-const OWN_PULL_REQUEST_KIND = SAFETY_CATEGORY_KINDS.github_write;
-
 export const decidePermission = (answers: JevAnswers) => {
   const category = permissionAnswersSchema.safeParse(answers).data?.kind.choice;
-  if (category === 'own_pull_request') return { hold: true, category, kind: OWN_PULL_REQUEST_KIND };
   if (category !== undefined && Object.hasOwn(SAFETY_ROUTINE_CATEGORIES, category)) return { hold: false, category, kind: null };
   if (category !== undefined && isRiskyCategory(category)) return { hold: true, category, kind: SAFETY_CATEGORY_KINDS[category] };
   throw new Error('Jev gave no usable answer');

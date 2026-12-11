@@ -132,6 +132,7 @@ Features that send a question to a classification model.
 - Declined: collapsing noisy tool output, semantic search in settings, skill or command chips, a stuck-agent detector, a "said done but wasn't" check, automatic review on completion, automatic pick of a pull request remote, and anything that sends diffs or code. Changed files are not a done signal, because agents share one checkout.
 - One call per turn at most, with questions batched into it. Each feature has its own setting and is off until the user turns it on.
 - Criteria are general common sense, never phrases taken from one user's messages.
+- Safety net: a write to the agent's own pull request (open it for its branch, edit title, description or draft state, upload its screenshots to a secret gist) runs without a card. The server does not prove ownership, and a decision shared across sessions for the same write is fine: a PR write is easy to undo. Comments, merges, closes and other people's repositories still ask (decided by the maintainer, 2026-12-11).
 
 ## Releases
 

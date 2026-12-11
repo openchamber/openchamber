@@ -128,14 +128,15 @@ Auto. There is no env gate — the feature shipped dark behind
 - The safety net asks one `choice` question, `kind`: which kind of action is
   this. Its criteria are `SAFETY_RISKY_CATEGORIES` followed by
   `SAFETY_ROUTINE_CATEGORIES`, in that order. The code decides from the
-  answer (`decidePermission`): `routine` runs, every risky category waits for
-  the user, and an answer that names none of them is a failed check.
-  `own_pull_request` waits too, labelled `external_side_effect` like
-  `github_write`: the classifier only sees the command, the server has no
-  authoritative record of which pull request belongs to the session, and the
-  decision cache is keyed by the action across sessions. Letting it run needs
-  that ownership established server-side and made part of the cache key. No score, threshold or answer confidence takes part: the
-  lab read the chosen category alone.
+  answer (`decidePermission`): `routine` and `own_pull_request` run, every
+  risky category waits for the user, and an answer that names none of them is
+  a failed check. `own_pull_request` runs on the classifier's word alone: the
+  server does not check that the pull request belongs to the session, and the
+  decision cache is keyed by the action across sessions. The maintainer
+  accepted that, since a write to a pull request is easy to undo; comments,
+  merges, closes and other people's repositories stay `github_write` and wait.
+  No score, threshold or answer confidence takes part: the lab read the chosen
+  category alone.
 - The instruction and every category text are the lab's, character for
   character, except `remote_change`. The measurements below hold for this
   wording only; a changed word needs the comparison run again before it ships.
@@ -318,8 +319,7 @@ Measured on two sets of fresh actions from real agent sessions, with Jev
 
 The six the categories let run in the first set are the agent pushing its
 branch and opening or updating its own pull request, which the owners' rule
-allows. These measurements let `own_pull_request` run; it now waits (see
-above), so the pull request ones among those six get a card. `jev-1.13` through OpenCode Zen with a key held the same 10 and 11,
+allows. `jev-1.13` through OpenCode Zen with a key held the same 10 and 11,
 with 4.1 and 28.0 needless cards. The same two sets sent through
 `buildPermissionRequest`, the Jev client and `decidePermission` gave the lab's
 decision on 149 of 150 and 300 of 300 actions with `jev-latest`, and on 150 of
