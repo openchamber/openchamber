@@ -1,0 +1,543 @@
+diff --git a/crates/nsh-core/src/core/list.rs b/crates/nsh-core/src/core/list.rs
+index a24dd7f..ec7d918 100644
+--- a/crates/nsh-core/src/core/list.rs
++++ b/crates/nsh-core/src/core/list.rs
+@@ -822,6 +822,17 @@ pub(super) struct ListState {
+     /// Parent mode: the spacer that gives the list its length in layout,
+     /// and the length it was given.
+     pub(super) spacer: Option<(taffy::NodeId, f32)>,
++    /// `fitWidth`: as wide as its widest row ([`Self::fits`]).
++    fit: bool,
++    /// While it fits: how wide each cell's content is by itself, as last
++    /// laid out.
++    cell_widths: FxHashMap<u32, f32>,
++    /// While it fits: how wide each row seen is by itself, those scrolled
++    /// away included, and the widest of them.
++    widths: BTreeMap<u32, f32>,
++    widest: f32,
++    /// The width the spacer was given (0: none of its own).
++    pub(super) spacer_width: f32,
+     /// What parent mode turned off (`inverted`, `follow_end`), given back
+     /// if the list goes back to its own scroll view before it is made.
+     set_aside: Option<Box<SetAside>>,
+@@ -889,6 +900,11 @@ impl ListState {
+             outer_start: f32::NAN,
+             limits: (0.0, 0.0),
+             spacer: None,
++            fit: false,
++            cell_widths: FxHashMap::default(),
++            widths: BTreeMap::new(),
++            widest: 0.0,
++            spacer_width: 0.0,
+             set_aside: None,
+             ignored: 0,
+             warned: 0,
+@@ -1106,6 +1122,7 @@ impl ListState {
+     fn reorder_sparse(&mut self, diff: &ListDiff) {
+         let mut olds: Vec<u32> = self.sizes.items.keys().copied().collect();
+         olds.extend_from_slice(&self.kept);
++        olds.extend(self.widths.keys());
+         for s in &self.slots {
+             olds.extend(
+                 [s.placed, s.index, s.requested, s.rendered]
+@@ -1166,6 +1183,12 @@ impl ListState {
+     /// runtime is told follow them.
+     fn follow_items(&mut self, shift: impl Fn(u32) -> Option<u32>) {
+         self.kept = self.kept.iter().filter_map(|&i| shift(i)).collect();
++        if !self.widths.is_empty() {
++            self.widths = (self.widths.iter())
++                .filter_map(|(&i, &width)| Some((shift(i)?, width)))
++                .collect();
++            self.find_widest();
++        }
+         self.by_index.clear();
+         // New indices not sent yet (items that moved before): the runtime
+         // is told where they are now, or nothing for a cell that shows no
+@@ -1963,6 +1986,10 @@ impl ListState {
+             self.sizes.items.split_off(&count);
+             self.sizes.row_deltas.truncate(self.row_count());
+         }
++        if count < old && !self.widths.is_empty() {
++            self.widths.split_off(&count);
++            self.find_widest();
++        }
+         let kept_rows = old.div_ceil(self.columns).min(self.row_count());
+         if self.columns > 1 && kept_rows > 0 && !self.sizes.items.is_empty() {
+             self.update_row_delta(kept_rows - 1);
+@@ -2483,6 +2510,7 @@ impl ListState {
+     }
+ 
+     pub(super) fn remove_cell(&mut self, cell: u32) {
++        self.cell_widths.remove(&cell);
+         for slot in &mut self.slots {
+             if slot.cell == cell {
+                 slot.cell = u32::MAX;
+@@ -2525,6 +2553,61 @@ impl ListState {
+         }
+     }
+ 
++    // --- Width -------------------------------------------------------------
++
++    /// `fitWidth`: whether it changed.
++    pub(super) fn set_fit(&mut self, fit: bool) -> bool {
++        if fit == self.fit {
++            return false;
++        }
++        self.fit = fit;
++        self.cell_widths.clear();
++        self.widths.clear();
++        self.widest = 0.0;
++        // Every cell is laid out again, and measured.
++        self.cells_cross = f32::NAN;
++        self.dirty = true;
++        true
++    }
++
++    /// Whether it is as wide as its widest row: a vertical list of one
++    /// column, in its parent's viewport (its own would clip it).
++    pub(super) fn fits(&self) -> bool {
++        self.fit && self.parent && !self.horizontal && self.columns == 1
++    }
++
++    /// Whether a list that fits has yet to see how wide `cell` is.
++    pub(super) fn unseen_width(&self, cell: u32) -> bool {
++        !self.cell_widths.contains_key(&cell)
++    }
++
++    /// `cell`'s content is `width` wide by itself.
++    pub(super) fn cell_width(&mut self, cell: u32, width: f32) {
++        self.cell_widths.insert(cell, width);
++    }
++
++    /// `cell` shows item `index`: the row is as wide as the cell.
++    pub(super) fn row_width(&mut self, index: u32, cell: u32) {
++        let Some(&width) = self.cell_widths.get(&cell) else {
++            return;
++        };
++        let old = self.widths.insert(index, width);
++        if width >= self.widest {
++            self.widest = width;
++        } else if old.is_some_and(|old| old >= self.widest) {
++            self.find_widest();
++        }
++    }
++
++    fn find_widest(&mut self) {
++        self.widest = self.widths.values().copied().fold(0.0, f32::max);
++    }
++
++    /// The width the list asks for in layout (0: none).
++    pub(super) fn fit_width(&self) -> f32 {
++        if self.fits() { self.widest } else { 0.0 }
++    }
++
+     // --- Window ------------------------------------------------------------
+ 
+     /// Item range `first..=last` of rows overlapping the natural span
+@@ -4733,6 +4816,62 @@ mod tests {
+         assert!(bound(&l, 2) && !bound(&l, 5));
+     }
+ 
++    /// A list that fits its rows, each shown once by cell `1000 + row`.
++    fn fitting(widths: &[(u32, f32)]) -> ListState {
++        let mut l = list(100, 50.0, 400.0);
++        l.set_parent(true);
++        assert!(l.set_fit(true) && !l.set_fit(true));
++        for &(row, width) in widths {
++            l.cell_width(1000 + row, width);
++            l.row_width(row, 1000 + row);
++        }
++        l
++    }
++
++    #[test]
++    fn a_fit_list_is_as_wide_as_its_widest_row_and_remembers_it() {
++        let mut l = fitting(&[(0, 320.0), (1, 80.0), (2, 200.0)]);
++        assert_eq!(l.fit_width(), 320.0);
++        // Row 0's cell shows row 50, far away: row 0 is still the widest.
++        l.cell_width(1000, 90.0);
++        l.row_width(50, 1000);
++        assert_eq!(l.fit_width(), 320.0);
++        // Back, renamed shorter: the next widest.
++        l.cell_width(1000, 100.0);
++        l.row_width(0, 1000);
++        assert_eq!(l.fit_width(), 200.0);
++        // A cell no layout saw says nothing.
++        assert!(l.unseen_width(2000) && !l.unseen_width(1000));
++        l.row_width(60, 2000);
++        assert_eq!(l.fit_width(), 200.0);
++        // It fits in its parent's viewport, down it.
++        l.set_horizontal(true);
++        assert_eq!(l.fit_width(), 0.0);
++        l.set_horizontal(false);
++        assert!(l.set_fit(false));
++        assert_eq!(l.fit_width(), 0.0);
++    }
++
++    #[test]
++    fn a_fit_list_forgets_the_width_of_a_removed_row() {
++        let mut l = fitting(&[(3, 320.0), (40, 200.0), (90, 260.0)]);
++        // A row before them goes: they keep their widths.
++        l.splice(0, 1, 0);
++        assert_eq!(l.fit_width(), 320.0);
++        // The widest goes.
++        l.splice(2, 1, 0);
++        assert_eq!(l.fit_width(), 260.0);
++        // It moves (by key), past others: it keeps its width.
++        let (old, new) = moved_row(98, 88, 10);
++        l.reorder(&ListDiff::new(&old, &new).unwrap());
++        assert_eq!(l.fit_width(), 260.0);
++        l.splice(10, 1, 0);
++        assert_eq!(l.fit_width(), 200.0);
++        // The list ends before the last one.
++        l.set_count(5);
++        assert_eq!(l.fit_width(), 0.0);
++    }
++
+     /// An inverted chat scrolled into its history (rows 84..92 on screen),
+     /// laid out as the core lays it out: measurements, then the splice's
+     /// scroll, then `anchor_end`. Returns where row 84 is on screen.
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index d663aad..07a00c5 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -7840,6 +7840,13 @@ impl<M: TextEngine> Core<M> {
+                     list.set_sticky_node(node_id);
+                 }
+             }
++            Prop::FitWidth(fit) => {
++                if let Some(list) = node.list.as_mut()
++                    && list.set_fit(fit)
++                {
++                    self.needs_layout = true;
++                }
++            }
+             Prop::KeptIndices(indices) => {
+                 if let Some(list) = node.list.as_mut() {
+                     list.set_kept_app(indices);
+@@ -13433,6 +13440,7 @@ impl<M: TextEngine> Core<M> {
+             let list_state = self.nodes[key as usize].list.as_mut().expect("list");
+             let resized = list_state.cells_cross != cross;
+             list_state.cells_cross = cross;
++            let fits = list_state.fits();
+             let cells = std::mem::take(&mut self.nodes[key as usize].children);
+             for &cell in &cells {
+                 let node = &self.nodes[cell as usize];
+@@ -13444,8 +13452,28 @@ impl<M: TextEngine> Core<M> {
+                     Some(CellSlot::Item(_)) | None => item_cross,
+                     Some(_) => extra_cross,
+                 };
++                let row = matches!(node.slot, Some(CellSlot::Item(_)) | None);
+                 self.layout.set_host(cell_layout, list_layout);
+-                if resized || self.layout.dirty(cell_layout) {
++                let mut again = resized || self.layout.dirty(cell_layout);
++                // How wide the row is by itself: the list is as wide as its
++                // widest, and then lays every row out at that width.
++                if fits && row {
++                    let list = self.nodes[key as usize].list.as_ref().expect("list");
++                    if self.layout.dirty(cell_layout) || list.unseen_width(cell) {
++                        self.layout_root(
++                            cell_layout,
++                            taffy::Size {
++                                width: AvailableSpace::MaxContent,
++                                height: AvailableSpace::MaxContent,
++                            },
++                        );
++                        let width = self.layout.unrounded_layout(cell_layout).size.width;
++                        let list = self.nodes[key as usize].list.as_mut().expect("list");
++                        list.cell_width(cell, width.ceil());
++                        again = true;
++                    }
++                }
++                if again {
+                     self.layout_root(cell_layout, available(c));
+                     self.nodes[cell as usize].relaid = true;
+                 }
+@@ -14493,6 +14521,7 @@ impl<M: TextEngine> Core<M> {
+                 let size = main_of(self.rounded_layout(cell_layout).size);
+                 let list = self.nodes[key as usize].list.as_mut().expect("list");
+                 anchor += list.measured(index, size);
++                list.row_width(index, cell);
+             }
+         }
+ 
+diff --git a/crates/nsh-core/src/core/parent_viewport.rs b/crates/nsh-core/src/core/parent_viewport.rs
+index 0f1ce39..70eed3a 100644
+--- a/crates/nsh-core/src/core/parent_viewport.rs
++++ b/crates/nsh-core/src/core/parent_viewport.rs
+@@ -142,9 +142,15 @@ pub(super) struct OuterInput {
+     pub(super) cross: f32,
+ }
+ 
+-/// The layout style of a list's spacer: `len` along its main axis.
+-fn spacer_style(horizontal: bool, len: f32) -> taffy::Style {
++/// The layout style of a list's spacer: `len` along its main axis, and
++/// `width` wide in a vertical list that fits its rows (0: as the list).
++fn spacer_style(horizontal: bool, len: f32, width: f32) -> taffy::Style {
+     let len = taffy::Dimension::length(len.max(0.0));
++    let width = if width > 0.0 {
++        taffy::Dimension::length(width)
++    } else {
++        taffy::Dimension::auto()
++    };
+     taffy::Style {
+         size: if horizontal {
+             taffy::Size {
+@@ -152,10 +158,7 @@ fn spacer_style(horizontal: bool, len: f32) -> taffy::Style {
+                 height: taffy::Dimension::auto(),
+             }
+         } else {
+-            taffy::Size {
+-                width: taffy::Dimension::auto(),
+-                height: len,
+-            }
++            taffy::Size { width, height: len }
+         },
+         flex_shrink: 0.0,
+         ..Default::default()
+@@ -219,9 +222,12 @@ impl<M: TextEngine> Core<M> {
+         list.set_parent(parent);
+         if parent {
+             let len = list.content_len();
+-            let spacer = self.layout.new_leaf(spacer_style(list.horizontal, len));
++            let spacer = self
++                .layout
++                .new_leaf(spacer_style(list.horizontal, len, 0.0));
+             self.layout.add_child(layout, spacer);
+             list.spacer = Some((spacer, len));
++            list.spacer_width = 0.0;
+             self.parent_lists.push(key);
+             self.outer_moved = true;
+         } else {
+@@ -258,8 +264,8 @@ impl<M: TextEngine> Core<M> {
+         }
+     }
+ 
+-    /// Gives list `key`'s spacer its content length (and its axis, with
+-    /// `axis`); a change lays the page out again in this commit.
++    /// Gives list `key`'s spacer its content length and, when it fits its
++    /// rows, its width (and its axis, with `axis`); a change lays the page out again in this commit.
+     pub(super) fn sync_spacer(&mut self, key: Key, axis: bool) {
+         let Some(list) = self.nodes[key as usize].list.as_mut() else {
+             return;
+@@ -268,12 +274,14 @@ impl<M: TextEngine> Core<M> {
+             return;
+         };
+         let new = list.content_len();
+-        if new == len && !axis {
++        let width = list.fit_width();
++        if new == len && width == list.spacer_width && !axis {
+             return;
+         }
+         list.spacer = Some((spacer, new));
++        list.spacer_width = width;
+         self.layout
+-            .set_style(spacer, spacer_style(list.horizontal, new));
++            .set_style(spacer, spacer_style(list.horizontal, new, width));
+         self.needs_layout = true;
+         self.extent_changed = true;
+     }
+diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
+index f6e7d8f..b983205 100644
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -46528,6 +46528,97 @@ fn a_page_lists_padding_and_border_place_its_cells() {
+     );
+ }
+ 
++/// A list that fits its rows, in a horizontal scroll view in a vertical
++/// one (a file tree of long names): as wide as the scroll view while its
++/// rows are narrower, as its widest row once one is wider, and every row as
++/// wide as the list.
++#[test]
++fn a_fit_list_lays_its_rows_out_at_its_widest_ones_width() {
++    let mut c = core();
++    let insert = |parent, child| Op::Insert {
++        parent,
++        child,
++        before: None,
++    };
++    let set = |id, prop| Op::SetProp { id, prop };
++    apply(
++        &mut c,
++        vec![
++            Op::Create {
++                id: 2,
++                tag: Tag::Scroll,
++            },
++            style_op(2, &[("height", StyleValue::Number(400.0))]),
++            Op::Create {
++                id: 3,
++                tag: Tag::Scroll,
++            },
++            set(3, Prop::Horizontal(true)),
++            Op::Create {
++                id: 4,
++                tag: Tag::List,
++            },
++            set(4, Prop::ListViewport(crate::ListViewport::Parent)),
++            set(4, Prop::FitWidth(true)),
++            set(4, Prop::EstimatedItemSize(px(50.0))),
++            set(4, Prop::Count(3)),
++            style_op(
++                4,
++                &[
++                    ("minWidth", StyleValue::Str("100%")),
++                    ("flexShrink", StyleValue::Number(0.0)),
++                ],
++            ),
++            insert(3, 4),
++            insert(2, 3),
++            insert(ROOT_ID, 2),
++        ],
++    );
++    c.commit();
++    let (mut next_id, mut cells) = (100, Vec::new());
++    render_binds(&mut c, &mut next_id, &mut cells, 50.0);
++    c.commit();
++    let width = |c: &Core<FakeEngine>, id| c.nodes[c.key(id).unwrap() as usize].frame.size.width.0;
++    // Nothing wider than the 320 points of the scroll view.
++    assert_eq!(width(&c, 4), 320.0);
++    assert_eq!(width(&c, cells[0]), 320.0);
++    // Row 1's name is 500 points long.
++    apply(
++        &mut c,
++        vec![
++            Op::Create {
++                id: 50,
++                tag: Tag::View,
++            },
++            style_op(
++                50,
++                &[
++                    ("width", StyleValue::Number(500.0)),
++                    ("height", StyleValue::Number(20.0)),
++                ],
++            ),
++            insert(cells[1], 50),
++        ],
++    );
++    c.commit();
++    assert_eq!(width(&c, 4), 500.0);
++    for &cell in &cells {
++        assert_eq!(width(&c, cell), 500.0, "every row is as wide");
++    }
++    let content = |c: &Core<FakeEngine>, id| {
++        let scroll = c.nodes[c.key(id).unwrap() as usize].scroll.as_ref();
++        scroll.unwrap().content.unwrap()
++    };
++    assert_eq!(content(&c, 3).width, px(500.0), "it scrolls sideways");
++    assert_eq!(content(&c, 2).height, px(150.0), "and down, by its rows");
++    // Renamed shorter: the list fills the scroll view again.
++    c.apply(style_op(50, &[("width", StyleValue::Number(90.0))]))
++        .unwrap();
++    c.commit();
++    assert_eq!(width(&c, 4), 320.0);
++    assert_eq!(width(&c, cells[1]), 320.0);
++}
++
+ #[test]
+ fn a_page_list_with_no_scroll_view_around_it_renders_for_the_screen() {
+     let mut c = core();
+diff --git a/crates/nsh-core/src/element/builder.rs b/crates/nsh-core/src/element/builder.rs
+index 081dde1..bd745f3 100644
+--- a/crates/nsh-core/src/element/builder.rs
++++ b/crates/nsh-core/src/element/builder.rs
+@@ -640,6 +640,7 @@ pub struct ListConfig {
+     pub(crate) follow_end_animated: Option<bool>,
+     pub(crate) alignment: Option<crate::ListAlignment>,
+     pub(crate) viewport: Option<crate::ListViewport>,
++    pub(crate) fit_width: Option<bool>,
+ }
+ 
+ impl ListConfig {
+@@ -680,6 +681,9 @@ impl ListConfig {
+         if self.viewport != old.viewport {
+             out.push(Prop::ListViewport(self.viewport.unwrap_or_default()));
+         }
++        if self.fit_width != old.fit_width {
++            out.push(Prop::FitWidth(self.fit_width.unwrap_or(false)));
++        }
+     }
+ }
+ 
+diff --git a/crates/nsh-core/src/element/virtual_list.rs b/crates/nsh-core/src/element/virtual_list.rs
+index ca2bf41..29baf78 100644
+--- a/crates/nsh-core/src/element/virtual_list.rs
++++ b/crates/nsh-core/src/element/virtual_list.rs
+@@ -74,6 +74,15 @@ pub trait ListLayout: Sized {
+         self
+     }
+ 
++    /// As wide as its widest row, and every row as wide as the list (TS:
++    /// `fitWidth`): a list in its parent's viewport ([`Self::viewport`]) in
++    /// a horizontal scroll view, itself in the vertical one that scrolls the
++    /// rows, whose rows do not wrap (a file tree's names). A row counts once
++    /// it was rendered, also after it scrolled away.
++    fn fit_width(self, fit: impl IntoReactive<bool>) -> Self {
++        self.layout(fit, |c, fit| c.fit_width = Some(fit))
++    }
++
+     /// Item 0 at the end (chats), starting scrolled to the end.
+     fn inverted(mut self) -> Self {
+         self.config().inverted = Some(true);
+diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
+index 62fb42c..2a55ac6 100644
+--- a/crates/nsh-core/src/ops.rs
++++ b/crates/nsh-core/src/ops.rs
+@@ -3844,6 +3844,15 @@ pub enum Prop {
+     /// list is made.
+     #[prop(js = "viewport", on = LIST)]
+     ListViewport(ListViewport),
++    /// `fitWidth`: the list is as wide as its widest row, and every row as
++    /// wide as the list: a list with `viewport="parent"` in a horizontal
++    /// `Scroll` (itself in the vertical one that scrolls the rows) whose rows
++    /// do not wrap (a file tree's names). Give it `min-w-full` to fill a
++    /// wider one, and `shrink-0`. A row counts once it was rendered, also
++    /// after it scrolled away. One column; ignored in a viewport of its own
++    /// and on horizontal lists.
++    #[prop(js = "fitWidth", on = LIST)]
++    FitWidth(bool),
+     /// `contentStyle`: padding and gaps of the content.
+     #[prop(js = "contentStyle", on = LIST)]
+     ListContent(ListContentStyle),
+diff --git a/crates/nsh-js/src/list.rs b/crates/nsh-js/src/list.rs
+index 1bf21af..011789b 100644
+--- a/crates/nsh-js/src/list.rs
++++ b/crates/nsh-js/src/list.rs
+@@ -36,6 +36,7 @@ const UNDEFINED: JsValue = qjs::JS_UNDEFINED;
+ /// mode decides how the core takes the others).
+ const FORWARDED: &[&str] = &[
+     "viewport",
++    "fitWidth",
+     "style",
+     "testID",
+     "horizontal",
+diff --git a/crates/nsh-platform-linux/src/input.rs b/crates/nsh-platform-linux/src/input.rs
+index 55aed1a..d8897c2 100644
+--- a/crates/nsh-platform-linux/src/input.rs
++++ b/crates/nsh-platform-linux/src/input.rs
+@@ -4240,4 +4240,23 @@ mod tests {
+             assert!(let_go);
+         });
+     }
++
++    /// Rows wider than the scroll views around them (a list that fits its
++    /// rows, `fitWidth`) get their whole width of GTK: a selected row's fill
++    /// reaches the end of the longest name.
++    #[test]
++    fn a_fit_lists_rows_are_allocated_the_widest_rows_width() {
++        use crate::gtk_test::{run, show, surface, view, wait_until};
++
++        run(|| {
++            let surface = surface();
++            file_tree(&surface);
++            let v = |id| view(&surface, id);
++            let window = show(&surface);
++            assert!(wait_until(|| v(10).is_mapped() && v(10).width() > 0));
++            let widths = [2, 4, 6, 8, 10].map(|id| v(id).width());
++            window.destroy();
++            assert_eq!(widths, [200, 200, 500, 500, 500]);
++        });
++    }
+ }
