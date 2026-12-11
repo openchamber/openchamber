@@ -820,18 +820,10 @@ The runtime maintains active-session count incrementally from idempotent activit
   - `scheduleBootstrapRetry(bootstrap, onAlreadyRunning)`: when the last bootstrap left no managed OpenCode, runs `bootstrap` again after 5, 15, 30 and then every 60 seconds, or `onAlreadyRunning` if a restart has started OpenCode by then, and answers whether it scheduled a run
   - `startHealthMonitoring(healthCheckIntervalMs)`
   - `waitForPortRelease(port, timeoutMs, hostname?)`
-  - `killProcessOnPort(port)`
 
-### Why Windows frees the OpenCode port with netstat and not PowerShell
+### Why stopping OpenCode never frees its port by force
 
-Starting PowerShell hangs while a mapped drive is offline (*Why the Windows
-snapshot reads the registry*), so the port lookup blocked the thread for its whole
-timeout and then stopped nothing. `windows-port-processes.ts` runs `netstat` and
-`taskkill` asynchronously, and callers await it. It picks the same processes
-`Get-NetTCPConnection -State Listen` did: those listening on the port, never this one.
-A listener is recognised by remote port 0, because Windows translates the state
-column. Quitting during a restart joins the cleanup already running for that port:
-a second one could hold a PID Windows has since given to another process.
+A restart, a switch to the shared service and shutdown stop the managed OpenCode through its own handle: its process group on macOS and Linux, its stdin lease and process tree on Windows. The port can still be held after that by a client that has not closed its connection yet, or by a program that took the port once OpenCode let it go. Cleanup by port number (`lsof` on macOS, `netstat` and `taskkill` on Windows) could not tell those from OpenCode and force-killed them, so the port is only waited for. When it stays taken, restart and shutdown log the timeout; OpenCode on an allocated port starts on a new one, and OpenCode on a fixed `OPENCODE_PORT` fails to start with the port conflict in its error.
 
 ### Why lifecycle errors retain unchecked fields
 
