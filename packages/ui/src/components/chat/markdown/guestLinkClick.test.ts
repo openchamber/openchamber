@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 
 const toasts: string[] = [];
-mock.module('@/components/ui', () => ({ toast: { info: (message: string) => { toasts.push(message); }, error: (message: string) => { toasts.push(message); } } }));
+let onError = (_message: string): void => undefined;
+mock.module('@/components/ui', () => ({ toast: { info: (message: string) => { toasts.push(message); }, error: (message: string) => onError(message) } }));
 
 const { runGuestLink } = await import('./guestLinkClick');
 const { useGuestsStore } = await import('@/lib/guests/store');
@@ -64,11 +65,11 @@ test('a panel limited to another project leaves a clicked link to the browser an
 test('with the panel in its own window, a click goes there and leaves nothing waiting in this one', async () => {
   useContextWindowStore.setState({ detached: true });
   useDirectoryStore.setState({ currentDirectory: '/repo' });
+  const failed = new Promise<string>((resolve) => { onError = resolve; });
   expect(runGuestLink({ guestId: 'tasks', action: 'open', identifier: 'DEMO-1' }, 'link', '/repo', t)).toBe(true);
   expect(useGuestItemStore.getState().pendingItemByGuest.tasks).toBeUndefined();
   // No panel window answers here, so the click ends in a message.
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(toasts).toEqual(['chat.toolPart.cardOpenFailed']);
+  expect(await failed).toBe('chat.toolPart.cardOpenFailed');
 });
 
 // Last: the mini chat mark lasts for the rest of this file.

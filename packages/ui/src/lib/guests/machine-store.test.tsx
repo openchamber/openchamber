@@ -56,7 +56,8 @@ const { setGuestScopePaths } = await import('./folders');
 const { useGuestLinkRules } = await import('./links');
 const { useGuestToolPresentation } = await import('./tool-presentation');
 const { GuestMachine } = await import('./GuestMachine');
-const { useMachineGuestsSync, useMachineGuestSurfaces } = await import('./machine-store');
+const { guestInWindow, machineGuestOfMode, useMachineGuestsSync, useMachineGuestSurfaces } = await import('./machine-store');
+const { pluginModeFromId } = await import('@/lib/surfaces/modes');
 const { guestPanelInstallationKey, useGuestItemStore } = await import('./item-store');
 const { openDetachedGuestSurface } = await import('./open-surface');
 const { contextWindowRuntimeKey } = await import('@/lib/contextWindow/runtime');
@@ -134,7 +135,7 @@ test('a machine shows its extensions on its own sessions, and one it may have pa
 });
 
 test('a chat reads links, tool cards and logos from the extensions of its own computer', async () => {
-  const seen: Record<string, object> = {};
+  const seen: Record<string, { links: string[][]; tool: (string | undefined)[] | null; icon?: string }> = {};
   let openAttachment: ReturnType<typeof useOpenTrackerItem> = () => 'app';
   function Chat({ name }: { name: string }) {
     const tool = useGuestToolPresentation('tasks_list');
@@ -146,7 +147,10 @@ test('a chat reads links, tool cards and logos from the extensions of its own co
   const machine = `node:${NODE}:tasks`;
   const there = { links: [[machine, 'THERE']], tool: [machine, 'THERE'], icon: `data:image/svg+xml,${encodeURIComponent('<svg/>')}` };
   const root = createRoot(document.body.appendChild(document.createElement('div')));
-  const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  const until = async (reached: () => boolean) => {
+    for (let round = 0; round < 50 && !reached(); round += 1) await act(async () => {});
+  };
+  const logo = JSON.stringify({ path: 'acme.svg', logo: 'dark' });
   useGuestsStore.setState({ guests: parseGuestCatalogJson(JSON.stringify({ guests: [row('tasks', true, rulesOf('HERE'))] }))?.guests });
   served = [row('tasks', true, rulesOf('THERE'))];
   files.length = 0;
@@ -155,9 +159,9 @@ test('a chat reads links, tool cards and logos from the extensions of its own co
     <GuestMachine nodeId={NODE}><Chat name="there" /></GuestMachine>
     <Chat name="outside" />
   </>));
-  await settle();
+  await until(() => guestInWindow(machine)?.icons?.['tool.svg'] !== undefined && files.includes(logo));
   expect(seen).toEqual({ here, there, outside: here });
-  expect(files).toContain(JSON.stringify({ path: 'acme.svg', logo: 'dark' }));
+  expect(files).toContain(logo);
 
   const folder = `/nodes/${NODE}/home/shop/app`;
   await act(async () => setGuestScopePaths([folder]));
@@ -170,16 +174,16 @@ test('a chat reads links, tool cards and logos from the extensions of its own co
 
   status = 502;
   await act(async () => EventSourceFixture.instances.at(-1)?.emit('openchamber:node-guests-changed', { nodeId: NODE }));
-  await settle();
+  await until(() => machineGuestOfMode(pluginModeFromId(machine)) === null);
+  expect(machineGuestOfMode(pluginModeFromId(machine))).toBeNull();
   expect(seen.there).toEqual(there);
   await act(async () => markMachine('unreachable'));
-  await settle();
   expect(seen.there).toEqual(there);
 
   status = 200;
   served = [row('tasks', false, rulesOf('THERE'))];
   await act(async () => markMachine('online'));
-  await settle();
+  await until(() => guestInWindow(machine)?.enabled === false);
   expect(seen).toEqual({ here, there: { links: [], tool: null, icon: undefined }, outside: here });
   await act(async () => root.unmount());
 });
