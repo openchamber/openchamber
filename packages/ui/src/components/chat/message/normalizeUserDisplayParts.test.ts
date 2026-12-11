@@ -4,6 +4,7 @@ import { CONTEXT_METADATA_KEY, type ContextPartPayload } from '@/lib/messages/co
 import { unknownProviderDescriptor } from '@/lib/source-control/providers/descriptor';
 import { gitlabLikeDescriptor } from '@/lib/source-control/providers/descriptor.fixture';
 import { normalizeUserDisplayParts } from './normalizeUserDisplayParts';
+import { savedFileNoteText } from '@/sync/attachment-files';
 
 // SAFETY: a synthetic context part as the composer builds it; normalization
 // reads only its identity, type, text and metadata.
@@ -32,5 +33,25 @@ describe('normalizeUserDisplayParts', () => {
     // drawn again with the lookup that holds it.
     expect(filenameOf(normalizeUserDisplayParts(parts, generic))).toBe('PR #12: Fix login');
     expect(filenameOf(normalizeUserDisplayParts(parts, (id) => (id === gitlab.id ? gitlab : unknownProviderDescriptor(id ?? ''))))).toBe('!12: Fix login');
+  });
+
+  test('a note to a saved copy is hidden when the message carries that file, and kept when it stands alone', () => {
+    const file = (id: string, mime: string, filename: string, url: string): Part => ({ id, sessionID: 'ses_1', messageID: 'msg_1', type: 'file', mime, filename, url });
+    const note = (detail: string) => `data:text/plain;base64,${btoa(savedFileNoteText('beeps.wav', '/tmp/opencode/openchamber/a/beeps.wav', detail))}`;
+    const audio = file('prt_audio', 'audio/wav', 'beeps.wav', `data:audio/wav;base64,${btoa('RIFF')}`);
+    const copy = file('prt_copy', 'text/plain', 'beeps.wav', note('The same file is attached to this message.'));
+    const pathOnly = file('prt_path', 'text/plain', 'beeps.wav', note('The model cannot read this attachment directly.'));
+    const otherText = file('prt_text', 'text/plain', 'beeps.wav', `data:text/plain;base64,${btoa('plain text')}`);
+
+    expect(normalizeUserDisplayParts([audio, copy], generic)).toEqual([audio]);
+    expect(normalizeUserDisplayParts([pathOnly], generic)).toEqual([pathOnly]);
+    expect(normalizeUserDisplayParts([audio, otherText], generic)).toEqual([audio, otherText]);
+  });
+
+  test('a note is hidden next to a file mentioned by path, which the composer sends as text/plain until OpenCode reads it', () => {
+    const mentioned: Part = { id: 'prt_mention', sessionID: 'ses_1', messageID: 'msg_1', type: 'file', mime: 'text/plain', filename: '/tmp/clips/beeps.wav', url: 'file:///tmp/clips/beeps.wav' };
+    const copy: Part = { id: 'prt_copy', sessionID: 'ses_1', messageID: 'msg_1', type: 'file', mime: 'text/plain', filename: '/tmp/clips/beeps.wav', url: `data:text/plain;x-openchamber=path-note;base64,${btoa(savedFileNoteText('beeps.wav', '/tmp/clips/beeps.wav', 'The same file is attached to this message.'))}` };
+
+    expect(normalizeUserDisplayParts([mentioned, copy], generic)).toEqual([mentioned]);
   });
 });
