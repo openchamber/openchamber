@@ -91,24 +91,35 @@ index 4e306a1cd5f4477f1529e9430a4fa9446b611814..363b905410e011b6eea000344070ebc8
      /**
       * Draws the SVG {@code bytes} for a view {@code maxPx} pixels on its longer side, with its shorter side that long
 diff --git a/crates/nsh-platform-linux/src/input.rs b/crates/nsh-platform-linux/src/input.rs
-index 4762f04bef6d6abb3bf3d29f9120184cabbf72c4..bf989d2e7918170618cb34d5066cc787a9de48c5 100644
+index 4762f04bef6d6abb3bf3d29f9120184cabbf72c4..a602902d3631a1ee6b644900998d13b88b93d218 100644
 --- a/crates/nsh-platform-linux/src/input.rs
 +++ b/crates/nsh-platform-linux/src/input.rs
-@@ -767,6 +767,13 @@ fn dispatch(surface: &Rc<Surface>, event: &gdk::Event, hit: Option<Hit>) -> glib
-     };
-     let time = event_time(surface, Some(event));
-     let button = || event.downcast_ref::<gdk::ButtonEvent>().map(|b| b.button());
-+    // Before what the press does (a context menu).
-+    if ty == T::ButtonPress
-+        && !event.is_pointer_emulated()
-+        && let Some(button) = button().and_then(mouse_button)
-+    {
-+        mouse_down(surface, x, y, event.modifier_state(), button);
-+    }
-     match ty {
-         // Touchscreens report touches; pointer events emulated from them
-         // would press twice.
-@@ -1548,6 +1555,7 @@ pub(crate) fn simulate(surface: &Rc<Surface>, action: Simulated) {
+@@ -801,14 +801,19 @@ fn dispatch(surface: &Rc<Surface>, event: &gdk::Event, hit: Option<Hit>) -> glib
+             return glib::Propagation::Stop;
+         }
+         T::ButtonPress if button() == Some(gdk::BUTTON_PRIMARY) => {
++            mouse_down(surface, x, y, event.modifier_state(), MouseButton::Left);
+             *surface.input.control_press.borrow_mut() = window_control(surface, x, y);
+             down(surface, Key::Mouse, x, y, time, event.modifier_state())
+         }
+-        T::ButtonPress
+-            if button() == Some(gdk::BUTTON_SECONDARY)
+-                && context_menu(surface, x, y, event.modifier_state()) =>
+-        {
+-            return glib::Propagation::Stop;
++        T::ButtonPress => {
++            let Some(button) = button().and_then(mouse_button) else {
++                return glib::Propagation::Proceed;
++            };
++            let state = event.modifier_state();
++            mouse_down(surface, x, y, state, button);
++            if button == MouseButton::Right && context_menu(surface, x, y, state) {
++                return glib::Propagation::Stop;
++            }
+         }
+         T::ButtonRelease if button() == Some(gdk::BUTTON_PRIMARY) => {
+             mouse_up(surface, x, y, event.modifier_state(), MouseButton::Left);
+@@ -1548,6 +1553,7 @@ pub(crate) fn simulate(surface: &Rc<Surface>, action: Simulated) {
          Simulated::Down(x, y) => {
              // Simulated drags carry no state: the button held is recorded.
              surface.input.button.set(Some(MouseButton::Left));
@@ -116,7 +127,7 @@ index 4762f04bef6d6abb3bf3d29f9120184cabbf72c4..bf989d2e7918170618cb34d5066cc787
              down(surface, Key::Mouse, x, y, time, held);
          }
          Simulated::Up(x, y) => {
-@@ -1589,6 +1597,7 @@ pub(crate) fn simulate(surface: &Rc<Surface>, action: Simulated) {
+@@ -1589,6 +1595,7 @@ pub(crate) fn simulate(surface: &Rc<Surface>, action: Simulated) {
          // A right click: the press opens the menu, the release follows,
          // as a real one's does.
          Simulated::ContextMenu(x, y) => {
@@ -124,7 +135,7 @@ index 4762f04bef6d6abb3bf3d29f9120184cabbf72c4..bf989d2e7918170618cb34d5066cc787
              context_menu(surface, x, y, held);
              mouse_up(surface, x, y, held, MouseButton::Right);
          }
-@@ -3210,20 +3219,9 @@ fn mouse_moved(surface: &Surface, x: f32, y: f32, state: gdk::ModifierType) {
+@@ -3210,20 +3217,9 @@ fn mouse_moved(surface: &Surface, x: f32, y: f32, state: gdk::ModifierType) {
  /// and the views they are inside, inside out, each with the mouse in it and
  /// the button that was released.
  fn mouse_up(surface: &Surface, x: f32, y: f32, state: gdk::ModifierType, button: MouseButton) {
@@ -147,7 +158,7 @@ index 4762f04bef6d6abb3bf3d29f9120184cabbf72c4..bf989d2e7918170618cb34d5066cc787
              point(Points(x), Points(y)),
              modifiers(state),
              button,
-@@ -3232,6 +3230,45 @@ fn mouse_up(surface: &Surface, x: f32, y: f32, state: gdk::ModifierType, button:
+@@ -3232,6 +3228,45 @@ fn mouse_up(surface: &Surface, x: f32, y: f32, state: gdk::ModifierType, button:
      }
  }
  
@@ -193,7 +204,7 @@ index 4762f04bef6d6abb3bf3d29f9120184cabbf72c4..bf989d2e7918170618cb34d5066cc787
  /// A modifier key pressed or released while the mouse rests with no
  /// button down: the views under it that listen hear `onMouseMove` again
  /// where it is, with the modifiers as they are now (an editor underlines
-@@ -4097,6 +4134,68 @@ mod tests {
+@@ -4097,6 +4132,68 @@ mod tests {
          });
      }
  

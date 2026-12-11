@@ -1,9 +1,9 @@
 diff --git a/crates/nsh-base/src/term/links.rs b/crates/nsh-base/src/term/links.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..30ccc7f74cdff873e90b09417882748c56799607
+index 0000000000000000000000000000000000000000..6de05e08b8bef8ad4764029ccfc1606184db69f5
 --- /dev/null
 +++ b/crates/nsh-base/src/term/links.rs
-@@ -0,0 +1,257 @@
+@@ -0,0 +1,263 @@
 +//! The links in a terminal's lines: the ones a program made (OSC 8), and
 +//! the web addresses its text holds, which may run over wrapped lines.
 +
@@ -140,8 +140,11 @@ index 0000000000000000000000000000000000000000..30ccc7f74cdff873e90b09417882748c
 +fn trimmed(address: &str) -> &str {
 +    let mut out = address.trim_end_matches(['.', ',', ';', '!', '?']);
 +    for (open, close) in [('(', ')'), ('[', ']'), ('{', '}')] {
-+        while out.ends_with(close) && out.matches(open).count() < out.matches(close).count() {
++        let opened = out.matches(open).count();
++        let mut closed = out.matches(close).count();
++        while closed > opened && out.ends_with(close) {
 +            out = &out[..out.len() - close.len_utf8()];
++            closed -= 1;
 +        }
 +    }
 +    out
@@ -188,6 +191,9 @@ index 0000000000000000000000000000000000000000..30ccc7f74cdff873e90b09417882748c
 +        );
 +        assert_eq!(found("HTTPS://X.Y"), ["HTTPS://X.Y"]);
 +        assert_eq!(found("https://x.y/дім!"), ["https://x.y/дім"]);
++        // However many: at once, not a count of them all for each.
++        let many = format!("https://x.y/({}", ")".repeat(200_000));
++        assert_eq!(found(&many), ["https://x.y/()"]);
 +    }
 +
 +    #[test]
@@ -262,7 +268,7 @@ index 0000000000000000000000000000000000000000..30ccc7f74cdff873e90b09417882748c
 +    }
 +}
 diff --git a/crates/nsh-base/src/term/mod.rs b/crates/nsh-base/src/term/mod.rs
-index 8e763ab49523776e793cabe4235a115af3e5ca7b..150190642a978b820993da98b5c1a0da699b87a8 100644
+index d621ae18668ea764bef8e5ffb5e1e21693f0e958..9874f4a6de6e869bfb65dce0dcb0bc89ce7f1fd7 100644
 --- a/crates/nsh-base/src/term/mod.rs
 +++ b/crates/nsh-base/src/term/mod.rs
 @@ -19,6 +19,7 @@
@@ -292,7 +298,7 @@ index 8e763ab49523776e793cabe4235a115af3e5ca7b..150190642a978b820993da98b5c1a0da
  use crate::{input, theme};
  
  /// The props of [`Terminal`].
-@@ -103,6 +107,13 @@ pub struct TerminalProps {
+@@ -104,6 +108,13 @@ pub struct TerminalProps {
      /// itself: the app calls `selectWordAt` and `extendSelectionTo`.
      #[prop(default)]
      pub cell_selection: Prop<bool>,
@@ -306,7 +312,7 @@ index 8e763ab49523776e793cabe4235a115af3e5ca7b..150190642a978b820993da98b5c1a0da
  }
  
  /// The colors of a [`Terminal`] (its `palette`).
-@@ -201,6 +212,9 @@ pub enum TerminalEvent {
+@@ -202,6 +213,9 @@ pub enum TerminalEvent {
      /// (`cellSelection`): `null` for none.
      #[args(selection)]
      SelectionChange(Option<TerminalSelection>),
@@ -316,7 +322,7 @@ index 8e763ab49523776e793cabe4235a115af3e5ca7b..150190642a978b820993da98b5c1a0da
  }
  
  /// A cell of a [`Terminal`].
-@@ -390,8 +404,16 @@ struct Term {
+@@ -391,8 +405,18 @@ struct Term {
      /// The press that may drag, and the scrolling of one past the edge.
      drag: Rc<Cell<Option<Drag>>>,
      drag_scroll: Rc<Cell<Option<Spawned<()>>>>,
@@ -324,6 +330,8 @@ index 8e763ab49523776e793cabe4235a115af3e5ca7b..150190642a978b820993da98b5c1a0da
 +    links: Prop<bool>,
 +    /// The cells of the link marked under the mouse.
 +    hovered: Signal<Option<TerminalRange>>,
++    /// Where the mouse was last over the terminal, with which keys held.
++    hovering: Rc<Cell<Option<(f32, f32, nsh_core::keymap::Modifiers)>>>,
 +    /// The link pressed, and from the root view to the terminal.
 +    pressed_link: Rc<RefCell<Option<PressedLink>>>,
  }
@@ -333,17 +341,18 @@ index 8e763ab49523776e793cabe4235a115af3e5ca7b..150190642a978b820993da98b5c1a0da
  /// What the hidden input's text held and what of it the program has, so
  /// each change sends only what is new, and an input method's composition
  /// only what it commits, once.
-@@ -849,6 +871,9 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+@@ -850,6 +874,10 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
          selection: signal(None),
          drag: Rc::default(),
          drag_scroll: Rc::default(),
 +        links: props.links,
 +        hovered: signal(None),
++        hovering: Rc::default(),
 +        pressed_link: Rc::default(),
      };
      cx.methods(TerminalApi { term: term.clone() });
      term.bind_keys();
-@@ -879,11 +904,16 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+@@ -880,6 +908,10 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
      term.blink(props.live_cursor);
      if term.cells {
          term.bind_copy();
@@ -354,13 +363,7 @@ index 8e763ab49523776e793cabe4235a115af3e5ca7b..150190642a978b820993da98b5c1a0da
          let term = term.clone();
          effect(move || {
              // The lines there are, and where the rows end up for them.
-             term.rev.get();
-             term.selected(false);
-+            term.unhover();
-             term.find_scroll();
-         });
-     }
-@@ -902,7 +932,7 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+@@ -903,7 +935,7 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
      .alignment(ListAlignment::Bottom)
      .estimated_item_size(lh.get_untracked())
      .element_ref(&term.rows);
@@ -369,7 +372,7 @@ index 8e763ab49523776e793cabe4235a115af3e5ca7b..150190642a978b820993da98b5c1a0da
          let term = term.clone();
          rows.on_scroll(move |_: &ScrollEvent| term.find_scroll())
      } else {
-@@ -912,7 +942,7 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+@@ -913,7 +945,7 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
      let (layout_term, press_term) = (term.clone(), term.clone());
      let paint = term.paint;
      let cells = term.cells;
@@ -378,7 +381,7 @@ index 8e763ab49523776e793cabe4235a115af3e5ca7b..150190642a978b820993da98b5c1a0da
      view()
          .overflow_hidden()
          .font_family(family)
-@@ -920,21 +950,50 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+@@ -921,21 +953,50 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
          .text_color(move || foreground(paint.get()))
          .on_press(move |_: &PressEvent| press_term.sink.focus())
          .when_some(mouse, |v, term| {
@@ -436,7 +439,7 @@ index 8e763ab49523776e793cabe4235a115af3e5ca7b..150190642a978b820993da98b5c1a0da
          })
          // A press focuses the sink: Tab goes to the sink, not to the box.
          .focusable(false)
-@@ -1019,7 +1078,20 @@ fn row(
+@@ -1021,7 +1082,22 @@ fn row(
      };
      // The cursor's outline alone, while the keyboard is elsewhere.
      let hollow = move || props.live_cursor.get() && !focused.get();
@@ -450,15 +453,17 @@ index 8e763ab49523776e793cabe4235a115af3e5ca7b..150190642a978b820993da98b5c1a0da
 +    // The columns of the link marked on this line.
 +    let link = {
 +        let size = size.clone();
++        let rev = term.rev;
 +        computed(move || {
++            rev.get();
 +            let range = hovered.get()?;
 +            columns_in(range, at.index(), size.get()?.cols)
 +        })
 +    };
      // The columns selected on this line.
+     let rev = term.rev;
      let selected = computed(move || {
-         let range = selection.get()?;
-@@ -1134,6 +1206,21 @@ fn row(
+@@ -1139,6 +1215,21 @@ fn row(
                  )
                  .into_element()
          }))
@@ -481,7 +486,7 @@ index 8e763ab49523776e793cabe4235a115af3e5ca7b..150190642a978b820993da98b5c1a0da
          // on, underlined as platforms mark it, on the theme's background.
          .child(when(
 diff --git a/crates/nsh-base/src/term/pointer.rs b/crates/nsh-base/src/term/pointer.rs
-index a0ed5bd8f29fbcbd79dde29038aff8a0cdb6af84..9dfe00166b683ec1a9fa722634882dac08d6effc 100644
+index a0ed5bd8f29fbcbd79dde29038aff8a0cdb6af84..e12a29f4bbc305fccd5c472f3acb73fe8912a5a1 100644
 --- a/crates/nsh-base/src/term/pointer.rs
 +++ b/crates/nsh-base/src/term/pointer.rs
 @@ -3,9 +3,13 @@
@@ -517,7 +522,15 @@ index a0ed5bd8f29fbcbd79dde29038aff8a0cdb6af84..9dfe00166b683ec1a9fa722634882dac
  /// What a drag selects by.
  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
  enum By {
-@@ -375,6 +389,63 @@ impl Term {
+@@ -159,6 +173,7 @@ impl Term {
+                 }
+             }
+             term.finding.set(false);
++            term.rehover();
+         };
+         // The terminal's, not that of what asked: an effect's next run
+         // would end it.
+@@ -375,6 +390,76 @@ impl Term {
          self.drag_scroll.set(Some(task));
      }
  
@@ -538,12 +551,25 @@ index a0ed5bd8f29fbcbd79dde29038aff8a0cdb6af84..9dfe00166b683ec1a9fa722634882dac
 +    /// The mouse is at `x`, `y` in the terminal, with `modifiers`: the
 +    /// link under it, with the keys that open one, is marked.
 +    pub(super) fn hover(&self, x: f32, y: f32, modifiers: Modifiers) {
++        self.hovering.set(Some((x, y, modifiers)));
 +        let link = (self.drag.get().is_none() && opens_links(modifiers, apple_keys()))
 +            .then(|| self.link_at(x, y))
 +            .flatten();
 +        let range = link.map(|link| link.range);
 +        if self.hovered.get_untracked() != range {
 +            self.hovered.set(range);
++        }
++    }
++
++    /// The lines changed under the mouse: the link marked is the one under
++    /// it now, if any.
++    pub(super) fn rehover(&self) {
++        if self.hovered.get_untracked().is_none() {
++            return;
++        }
++        match self.hovering.get() {
++            Some((x, y, modifiers)) => self.hover(x, y, modifiers),
++            None => self.unhover(),
 +        }
 +    }
 +
@@ -581,7 +607,7 @@ index a0ed5bd8f29fbcbd79dde29038aff8a0cdb6af84..9dfe00166b683ec1a9fa722634882dac
      /// Copies the selection.
      pub(super) fn copy(&self) {
          let text = self.emu.borrow().selection_text();
-@@ -497,6 +568,23 @@ mod tests {
+@@ -497,6 +582,23 @@ mod tests {
          assert_eq!(columns_in(range, 2, 4), None);
      }
  

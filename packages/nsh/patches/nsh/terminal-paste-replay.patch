@@ -12,10 +12,10 @@ index 6f07740d96c2f0e86c435739e96aab4c8cb25549..9b139417dff58afe84dd9c293424e32e
      TerminalMouseTracking, TerminalPalette, TerminalPoint, TerminalProps, TerminalRange,
      TerminalRun, TerminalSelect, TerminalSize, TerminalStyle, VtEmulator,
 diff --git a/crates/nsh-base/src/term/mod.rs b/crates/nsh-base/src/term/mod.rs
-index 0aed47c66101406cbb5f0ebb0f5773df4d6a057a..0ccadb85fe9db109978b0bf37e8920b8788c6b0b 100644
+index f24e4a2d430e58f8decc561d845c2045b071fa9b..27d3d03c7a26fe6a854c1671d7c2c77cfb2ca429 100644
 --- a/crates/nsh-base/src/term/mod.rs
 +++ b/crates/nsh-base/src/term/mod.rs
-@@ -186,6 +186,23 @@ pub enum TerminalEvent {
+@@ -187,6 +187,23 @@ pub enum TerminalEvent {
      Bell,
  }
  
@@ -39,7 +39,7 @@ index 0aed47c66101406cbb5f0ebb0f5773df4d6a057a..0ccadb85fe9db109978b0bf37e8920b8
  /// The methods of a [`Terminal`]'s ref.
  pub struct TerminalApi {
      term: Term,
-@@ -212,6 +229,23 @@ impl TerminalApi {
+@@ -213,6 +230,23 @@ impl TerminalApi {
          self.term.write(b"\x1bc");
      }
  
@@ -63,7 +63,7 @@ index 0aed47c66101406cbb5f0ebb0f5773df4d6a057a..0ccadb85fe9db109978b0bf37e8920b8
      /// The text of every line, scrollback and screen, one per line.
      pub fn text(&self) -> String {
          let emu = self.term.emu.borrow();
-@@ -412,6 +446,23 @@ impl Term {
+@@ -413,6 +447,23 @@ impl Term {
          }
      }
  
@@ -87,7 +87,7 @@ index 0aed47c66101406cbb5f0ebb0f5773df4d6a057a..0ccadb85fe9db109978b0bf37e8920b8
      fn send(&self, data: &str) {
          if !data.is_empty() {
              self.cx.emit(TerminalEvent::Data(data.to_owned().into()));
-@@ -577,6 +628,33 @@ impl Term {
+@@ -578,6 +629,33 @@ impl Term {
      }
  }
  
@@ -121,7 +121,7 @@ index 0aed47c66101406cbb5f0ebb0f5773df4d6a057a..0ccadb85fe9db109978b0bf37e8920b8
  /// How long a new size must hold before the terminal takes it.
  const RESIZE_SETTLE: Duration = Duration::from_millis(80);
  
-@@ -1393,6 +1471,87 @@ mod tests {
+@@ -1395,6 +1473,87 @@ mod tests {
          assert_eq!(cells(&cut), [("中", 2)]);
      }
  

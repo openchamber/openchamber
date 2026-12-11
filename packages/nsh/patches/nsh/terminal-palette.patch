@@ -46,7 +46,7 @@ index ba37f8fdc9f225ff85bfe2260c3444295234158f..b06be5ce7db72e80dc08cf8fc938ff0f
  
  /// The modes a program set that change what input becomes.
 diff --git a/crates/nsh-base/src/term/mod.rs b/crates/nsh-base/src/term/mod.rs
-index 3058730788cbc8b06ed7743b2d2fc9982a595fba..0aed47c66101406cbb5f0ebb0f5773df4d6a057a 100644
+index 3058730788cbc8b06ed7743b2d2fc9982a595fba..f24e4a2d430e58f8decc561d845c2045b071fa9b 100644
 --- a/crates/nsh-base/src/term/mod.rs
 +++ b/crates/nsh-base/src/term/mod.rs
 @@ -36,11 +36,11 @@ use nsh_core::{
@@ -66,7 +66,7 @@ index 3058730788cbc8b06ed7743b2d2fc9982a595fba..0aed47c66101406cbb5f0ebb0f5773df
      },
      vt::VtEmulator,
  };
-@@ -80,6 +80,92 @@ pub struct TerminalProps {
+@@ -80,6 +80,93 @@ pub struct TerminalProps {
      /// send those letters and erase them.
      #[prop(default)]
      pub send_composing: Prop<bool>,
@@ -74,10 +74,11 @@ index 3058730788cbc8b06ed7743b2d2fc9982a595fba..0aed47c66101406cbb5f0ebb0f5773df
 +    /// app's own terminal theme. The view's background stays the app's
 +    /// `class` and `style`.
 +    pub palette: Prop<Option<TerminalPalette>>,
-+    /// Draw the cursor as terminals do (default false): blinking while the
-+    /// terminal has the focus, unless the program asks for a steady one or
-+    /// the user for less motion, and hollow while it has not. Without it
-+    /// the cursor is steady and the same either way.
++    /// Draw the cursor as terminals do (default false): in the shape the
++    /// program asks for, blinking while the terminal has the focus, unless
++    /// the program asks for a steady one or the user for less motion, and
++    /// hollow while it has not. Without it the cursor is a steady block
++    /// either way.
 +    #[prop(default)]
 +    pub live_cursor: Prop<bool>,
 +}
@@ -159,7 +160,7 @@ index 3058730788cbc8b06ed7743b2d2fc9982a595fba..0aed47c66101406cbb5f0ebb0f5773df
  }
  
  /// The events of a [`Terminal`].
-@@ -169,6 +255,10 @@ struct Term {
+@@ -169,6 +256,10 @@ struct Term {
      rows_frame: Signal<Bounds<Points>>,
      /// What of the hidden input's text was sent.
      sink_text: Rc<RefCell<SinkText>>,
@@ -170,7 +171,7 @@ index 3058730788cbc8b06ed7743b2d2fc9982a595fba..0aed47c66101406cbb5f0ebb0f5773df
  }
  
  /// What the hidden input's text held and what of it the program has, so
-@@ -437,6 +527,26 @@ impl Term {
+@@ -437,6 +528,26 @@ impl Term {
          self.send(&data);
      }
  
@@ -197,7 +198,7 @@ index 3058730788cbc8b06ed7743b2d2fc9982a595fba..0aed47c66101406cbb5f0ebb0f5773df
      fn bind_keys(&self) {
          let term = self.clone();
          effect(move || {
-@@ -470,6 +580,11 @@ impl Term {
+@@ -470,6 +581,11 @@ impl Term {
  /// How long a new size must hold before the terminal takes it.
  const RESIZE_SETTLE: Duration = Duration::from_millis(80);
  
@@ -209,7 +210,7 @@ index 3058730788cbc8b06ed7743b2d2fc9982a595fba..0aed47c66101406cbb5f0ebb0f5773df
  /// The CSS `font` shorthand `measure_text` takes.
  fn font_css(family: &str, size: Points) -> String {
      let families = nsh_core::css_font_families(family);
-@@ -522,10 +637,10 @@ fn fit_cells(term: &Term, frame: Bounds<Points>, cell_width: Points, line_height
+@@ -522,10 +638,10 @@ fn fit_cells(term: &Term, frame: Bounds<Points>, cell_width: Points, line_height
  /// keyboard (text, arrows and control keys as the program expects them,
  /// bracketed pastes) and its size in cells, and leaves the rest to the app:
  /// the program and how bytes reach it, its background, padding and cursor
@@ -224,7 +225,7 @@ index 3058730788cbc8b06ed7743b2d2fc9982a595fba..0aed47c66101406cbb5f0ebb0f5773df
  ///
  /// Rust apps replace the emulator with [`TerminalEmulatorFactory`].
  #[component(methods = TerminalApi)]
-@@ -547,6 +662,8 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+@@ -547,6 +663,8 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
          composition: signal(None),
          rows_frame: signal(Bounds::default()),
          sink_text: Rc::default(),
@@ -233,7 +234,7 @@ index 3058730788cbc8b06ed7743b2d2fc9982a595fba..0aed47c66101406cbb5f0ebb0f5773df
      };
      cx.methods(TerminalApi { term: term.clone() });
      term.bind_keys();
-@@ -565,6 +682,16 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+@@ -565,6 +683,16 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
          });
      }
  
@@ -250,7 +251,7 @@ index 3058730788cbc8b06ed7743b2d2fc9982a595fba..0aed47c66101406cbb5f0ebb0f5773df
      let count = {
          let term = term.clone();
          move || {
-@@ -580,11 +707,12 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+@@ -580,11 +708,12 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
      .estimated_item_size(lh.get_untracked());
  
      let (layout_term, press_term) = (term.clone(), term.clone());
@@ -264,7 +265,7 @@ index 3058730788cbc8b06ed7743b2d2fc9982a595fba..0aed47c66101406cbb5f0ebb0f5773df
          .on_press(move |_: &PressEvent| press_term.sink.focus())
          // A press focuses the sink: Tab goes to the sink, not to the box.
          .focusable(false)
-@@ -640,7 +768,8 @@ fn row(
+@@ -640,7 +769,8 @@ fn row(
              (at.index() == first_screen + at_cursor.row as usize).then_some(at_cursor.col)
          })
      };
@@ -274,7 +275,7 @@ index 3058730788cbc8b06ed7743b2d2fc9982a595fba..0aed47c66101406cbb5f0ebb0f5773df
      // The composition on this line.
      let composing = computed(move || {
          caret.get()?;
-@@ -657,7 +786,24 @@ fn row(
+@@ -657,7 +787,25 @@ fn row(
          let rows = term.size.get().unwrap_or_default().rows;
          let first_screen = emu.line_count().checked_sub(rows as usize)?;
          let cursor = emu.cursor()?;
@@ -284,6 +285,7 @@ index 3058730788cbc8b06ed7743b2d2fc9982a595fba..0aed47c66101406cbb5f0ebb0f5773df
 +    let shape = move || {
 +        cursor
 +            .get()
++            .filter(|_| props.live_cursor.get())
 +            .and_then(|c| c.shape)
 +            .unwrap_or(TerminalCursorShape::Block)
 +    };
@@ -300,7 +302,7 @@ index 3058730788cbc8b06ed7743b2d2fc9982a595fba..0aed47c66101406cbb5f0ebb0f5773df
      });
      let backgrounds = line;
      view()
-@@ -671,7 +817,7 @@ fn row(
+@@ -671,7 +819,7 @@ fn row(
              let mut boxes = Vec::new();
              for run in backgrounds.get().runs {
                  let cols = columns(&run);
@@ -309,7 +311,7 @@ index 3058730788cbc8b06ed7743b2d2fc9982a595fba..0aed47c66101406cbb5f0ebb0f5773df
                      boxes.push(
                          view()
                              .absolute()
-@@ -702,6 +848,7 @@ fn row(
+@@ -702,6 +850,7 @@ fn row(
          .child(dynamic(move || {
              let cw = cell_width.get().0;
              let font = font.get();
@@ -317,7 +319,7 @@ index 3058730788cbc8b06ed7743b2d2fc9982a595fba..0aed47c66101406cbb5f0ebb0f5773df
              let line = line.get();
              let parts = segments(&line, cw, |g| advance(&font, g));
              if parts.is_empty() {
-@@ -728,7 +875,12 @@ fn row(
+@@ -728,7 +877,12 @@ fn row(
                                  .absolute()
                                  .left(px(part.x))
                                  .when(part.spacing != 0.0, |t| t.letter_spacing(px(part.spacing)))
@@ -331,7 +333,7 @@ index 3058730788cbc8b06ed7743b2d2fc9982a595fba..0aed47c66101406cbb5f0ebb0f5773df
                                  .into_element()
                          })
                          .collect::<Vec<_>>(),
-@@ -746,7 +898,7 @@ fn row(
+@@ -746,7 +900,7 @@ fn row(
                      .bottom_0()
                      .left(move || Length::from(cell_width.get() * caret.get().unwrap_or(0) as f32))
                      .justify_center()
@@ -340,7 +342,7 @@ index 3058730788cbc8b06ed7743b2d2fc9982a595fba..0aed47c66101406cbb5f0ebb0f5773df
                      .pointer_events(PointerEvents::None)
                      .child(
                          text(move || SharedString::from(composing.get().unwrap_or_default()))
-@@ -757,15 +909,46 @@ fn row(
+@@ -757,15 +911,46 @@ fn row(
          .child(when(
              move || cursor.get().is_some(),
              move || {
@@ -390,7 +392,7 @@ index 3058730788cbc8b06ed7743b2d2fc9982a595fba..0aed47c66101406cbb5f0ebb0f5773df
              },
          ))
  }
-@@ -814,6 +997,20 @@ fn cells(run: &TerminalRun) -> Vec<(&str, usize)> {
+@@ -814,6 +999,20 @@ fn cells(run: &TerminalRun) -> Vec<(&str, usize)> {
      out
  }
  
@@ -411,7 +413,7 @@ index 3058730788cbc8b06ed7743b2d2fc9982a595fba..0aed47c66101406cbb5f0ebb0f5773df
  /// How many columns `run` takes.
  fn columns(run: &TerminalRun) -> usize {
      match run.cells {
-@@ -914,26 +1111,30 @@ fn text_width(text: &str) -> usize {
+@@ -914,26 +1113,30 @@ fn text_width(text: &str) -> usize {
  }
  
  /// A run's text and cell colors, `None` the defaults, swapped when it is
@@ -451,7 +453,7 @@ index 3058730788cbc8b06ed7743b2d2fc9982a595fba..0aed47c66101406cbb5f0ebb0f5773df
          el = el.text_color(fg);
      }
      if s.bold {
-@@ -961,18 +1162,18 @@ const ANSI: [u32; 16] = [
+@@ -961,18 +1164,18 @@ const ANSI: [u32; 16] = [
      0xf14c4c, 0x23d18b, 0xf5f543, 0x3b8eea, 0xd670d6, 0x29b8db, 0xffffff,
  ];
  
@@ -474,7 +476,7 @@ index 3058730788cbc8b06ed7743b2d2fc9982a595fba..0aed47c66101406cbb5f0ebb0f5773df
          16..=231 => {
              let n = n - 16;
              let level = |v: u8| if v == 0 { 0 } else { 55 + v as u32 * 40 };
-@@ -1461,9 +1662,64 @@ mod tests {
+@@ -1461,9 +1664,64 @@ mod tests {
  
      #[test]
      fn palette() {
@@ -544,7 +546,7 @@ index 3058730788cbc8b06ed7743b2d2fc9982a595fba..0aed47c66101406cbb5f0ebb0f5773df
      }
  }
 diff --git a/crates/nsh-base/src/term/vt.rs b/crates/nsh-base/src/term/vt.rs
-index bc191fc1303bd4a1fcb25a66f6a44f3e3f23e00e..5de18603fa0ce45d3c2272277b4738e114218943 100644
+index 700466e2e4028e86f45fd4aec6e8b51b3218386b..5962d5db15934945b9ebff8432185feaba95b5c0 100644
 --- a/crates/nsh-base/src/term/vt.rs
 +++ b/crates/nsh-base/src/term/vt.rs
 @@ -16,9 +16,9 @@ use unicode_width::UnicodeWidthChar;
@@ -676,7 +678,7 @@ index bc191fc1303bd4a1fcb25a66f6a44f3e3f23e00e..5de18603fa0ce45d3c2272277b4738e1
  fn is_blank(row: &Row) -> bool {
      row.iter().all(|c| *c == Cell::default())
  }
-@@ -703,8 +753,19 @@ impl Perform for State {
+@@ -708,8 +758,19 @@ impl Perform for State {
          }
      }
  
@@ -697,7 +699,7 @@ index bc191fc1303bd4a1fcb25a66f6a44f3e3f23e00e..5de18603fa0ce45d3c2272277b4738e1
              [b"0" | b"2", title, ..] => self.events.push(TerminalEmulatorEvent::Title(
                  String::from_utf8_lossy(title).into_owned(),
              )),
-@@ -829,6 +890,7 @@ impl Perform for State {
+@@ -838,6 +899,7 @@ impl Perform for State {
                  }
              }
              'm' if intermediates.is_empty() => self.sgr(params),
@@ -705,7 +707,7 @@ index bc191fc1303bd4a1fcb25a66f6a44f3e3f23e00e..5de18603fa0ce45d3c2272277b4738e1
              'h' => self.set_mode(params, private, true),
              'l' => self.set_mode(params, private, false),
              'n' if !private && arg(params, 0, 0) == 6 => {
-@@ -873,9 +935,11 @@ impl Perform for State {
+@@ -882,9 +944,11 @@ impl Perform for State {
                  let (cols, rows, max) = (self.cols, self.rows, self.max_scrollback);
                  let events = std::mem::take(&mut self.events);
                  let dropped = self.dropped + (self.scrollback.len() + rows) as u64;
@@ -717,7 +719,7 @@ index bc191fc1303bd4a1fcb25a66f6a44f3e3f23e00e..5de18603fa0ce45d3c2272277b4738e1
              }
              _ => {}
          }
-@@ -926,7 +990,7 @@ mod tests {
+@@ -935,7 +999,7 @@ mod tests {
          t.feed(b"abcdef\r\nxy");
          assert_eq!(screen(&t), ["ef", "xy"]);
          assert_eq!(t.line(0).text(), "abcd");
@@ -726,7 +728,7 @@ index bc191fc1303bd4a1fcb25a66f6a44f3e3f23e00e..5de18603fa0ce45d3c2272277b4738e1
      }
  
      #[test]
-@@ -960,7 +1024,7 @@ mod tests {
+@@ -969,7 +1033,7 @@ mod tests {
          let mut t = term(4, 1);
          t.feed("中文".as_bytes());
          assert_eq!(t.line(0).text(), "中文");
@@ -735,7 +737,7 @@ index bc191fc1303bd4a1fcb25a66f6a44f3e3f23e00e..5de18603fa0ce45d3c2272277b4738e1
      }
  
      #[test]
-@@ -1104,6 +1168,56 @@ mod tests {
+@@ -1132,6 +1196,56 @@ mod tests {
          assert_eq!(t.modes(), TerminalModes::default(), "a reset ends them");
      }
  

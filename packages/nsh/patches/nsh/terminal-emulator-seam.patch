@@ -605,7 +605,7 @@ index 30103184fd7f04d29a815143747c7bc57122647f..3058730788cbc8b06ed7743b2d2fc998
      fn an_empty_line_has_no_segments() {
          assert!(segments(&TerminalLine::default(), 8.0, |_| 13.0).is_empty());
 diff --git a/crates/nsh-base/src/term/vt.rs b/crates/nsh-base/src/term/vt.rs
-index 867f675a328c722dd696693bef8e2e7c0ad68322..bc191fc1303bd4a1fcb25a66f6a44f3e3f23e00e 100644
+index 867f675a328c722dd696693bef8e2e7c0ad68322..700466e2e4028e86f45fd4aec6e8b51b3218386b 100644
 --- a/crates/nsh-base/src/term/vt.rs
 +++ b/crates/nsh-base/src/term/vt.rs
 @@ -3,16 +3,22 @@
@@ -948,7 +948,21 @@ index 867f675a328c722dd696693bef8e2e7c0ad68322..bc191fc1303bd4a1fcb25a66f6a44f3e
          } else {
              self.x += width;
              self.wrap_pending = false;
-@@ -562,10 +704,22 @@ impl Perform for State {
+@@ -552,7 +694,12 @@ impl Perform for State {
+             0x09 => {
+                 self.x = ((self.x / 8 + 1) * 8).min(self.cols - 1);
+             }
+-            0x0a..=0x0c => self.linefeed(),
++            0x0a..=0x0c => {
++                // The program ends the line here, whatever it held before.
++                let y = self.y;
++                self.screen[y].wrapped = false;
++                self.linefeed();
++            }
+             0x0d => {
+                 self.x = 0;
+                 self.wrap_pending = false;
+@@ -562,10 +709,25 @@ impl Perform for State {
      }
  
      fn osc_dispatch(&mut self, params: &[&[u8]], _bell_terminated: bool) {
@@ -961,6 +975,8 @@ index 867f675a328c722dd696693bef8e2e7c0ad68322..bc191fc1303bd4a1fcb25a66f6a44f3e
 +            )),
 +            // `8 ; id=… ; url`, the URL split where it holds a `;`.
 +            // A parser without `std` cuts a longer one short.
++            // What cannot be read whole links to nothing, never to what
++            // the one before did.
 +            [b"8", _, url @ ..] if params.len() < 16 => {
 +                let bytes: usize = params.iter().map(|p| p.len()).sum();
 +                let url = if bytes < 1024 {
@@ -970,11 +986,12 @@ index 867f675a328c722dd696693bef8e2e7c0ad68322..bc191fc1303bd4a1fcb25a66f6a44f3e
 +                };
 +                self.link_to(&url);
 +            }
++            [b"8", ..] => self.link_to(&[]),
 +            _ => {}
          }
      }
  
-@@ -605,7 +759,10 @@ impl Perform for State {
+@@ -605,7 +767,10 @@ impl Perform for State {
                              self.erase(r, 0, self.cols);
                          }
                      }
@@ -986,7 +1003,15 @@ index 867f675a328c722dd696693bef8e2e7c0ad68322..bc191fc1303bd4a1fcb25a66f6a44f3e
                      _ => {}
                  }
              }
-@@ -646,6 +803,7 @@ impl Perform for State {
+@@ -633,6 +798,7 @@ impl Perform for State {
+                 clear_wide_at(row, cols - n);
+                 row[x..].rotate_right(n);
+                 row[x..x + n].fill(cell);
++                row.wrapped = false;
+                 self.check_row(y);
+             }
+             'P' => {
+@@ -646,6 +812,7 @@ impl Perform for State {
                  unmark_wrap_spacer(row);
                  row[x..].rotate_left(n);
                  row[cols - n..].fill(cell);
@@ -994,7 +1019,7 @@ index 867f675a328c722dd696693bef8e2e7c0ad68322..bc191fc1303bd4a1fcb25a66f6a44f3e
                  self.check_row(y);
              }
              'L' | 'M' if (self.top..=self.bottom).contains(&self.y) => {
-@@ -687,8 +845,10 @@ impl Perform for State {
+@@ -687,8 +854,10 @@ impl Perform for State {
                  self.events
                      .push(TerminalEmulatorEvent::Reply(b"\x1b[?62;22c".to_vec()));
              }
@@ -1007,7 +1032,7 @@ index 867f675a328c722dd696693bef8e2e7c0ad68322..bc191fc1303bd4a1fcb25a66f6a44f3e
              _ => {}
          }
      }
-@@ -712,8 +872,10 @@ impl Perform for State {
+@@ -712,8 +881,10 @@ impl Perform for State {
              ([], b'c') => {
                  let (cols, rows, max) = (self.cols, self.rows, self.max_scrollback);
                  let events = std::mem::take(&mut self.events);
@@ -1018,7 +1043,7 @@ index 867f675a328c722dd696693bef8e2e7c0ad68322..bc191fc1303bd4a1fcb25a66f6a44f3e
              }
              _ => {}
          }
-@@ -846,11 +1008,141 @@ mod tests {
+@@ -846,11 +1017,160 @@ mod tests {
      }
  
      #[test]
@@ -1048,6 +1073,10 @@ index 867f675a328c722dd696693bef8e2e7c0ad68322..bc191fc1303bd4a1fcb25a66f6a44f3e
 +        let mut t = term(4, 3);
 +        t.feed(b"abcdef\x1b[1;1Hwxyz\r\n");
 +        assert_eq!(wrapped(&t), [false, false, false]);
++        // Nor one a shorter line was printed over.
++        let mut t = term(4, 3);
++        t.feed(b"abcdef\x1b[1;1Hxy\r\n");
++        assert_eq!(wrapped(&t), [false, false, false]);
 +        // A wide character that wraps, without its spacer.
 +        let mut t = term(3, 2);
 +        t.feed("ab中".as_bytes());
@@ -1061,6 +1090,21 @@ index 867f675a328c722dd696693bef8e2e7c0ad68322..bc191fc1303bd4a1fcb25a66f6a44f3e
 +        t.feed(b"abcdef");
 +        t.resize(TerminalSize::new(6, 2));
 +        assert_eq!(wrapped(&t), [false, false]);
++    }
++
++    #[test]
++    fn an_osc_8_too_long_to_read_ends_the_link_before() {
++        let mut t = term(20, 2);
++        t.feed(b"\x1b]8;;https://x.y\x1b\\a");
++        let many = ";".repeat(40);
++        t.feed(format!("\x1b]8;;https://z.w/{many}\x1b\\b").as_bytes());
++        let line = t.line(0);
++        let links: Vec<_> = line
++            .runs
++            .iter()
++            .map(|r| (r.text.as_str(), r.link.as_deref()))
++            .collect();
++        assert_eq!(links, [("a", Some("https://x.y")), ("b", None)]);
 +    }
 +
 +    #[test]

@@ -154,10 +154,10 @@ index bcd54b2cef9d4c8069ffbe6f6e29d2060fce1246..8110423c6eadcd20090dac673161af02
      fn cursor_keys_follow_the_mode() {
          let app = TerminalModes {
 diff --git a/crates/nsh-base/src/term/mod.rs b/crates/nsh-base/src/term/mod.rs
-index 83a7b0d5617984cfff62fe74404de6e05d8b4dcf..a6c23a8f223f3e8647c309ec02fa43bb362fa8d6 100644
+index 7c6f76b4c5c2e5dd5554a513c759dda0f67bc190..33889422aa8dc1072c69b33a05e9b60f60354b68 100644
 --- a/crates/nsh-base/src/term/mod.rs
 +++ b/crates/nsh-base/src/term/mod.rs
-@@ -759,6 +759,7 @@ impl Term {
+@@ -762,6 +762,7 @@ impl Term {
              }
              for (keys, bytes) in keys::bindings(apple_keys()) {
                  let term = term.clone();
@@ -165,7 +165,7 @@ index 83a7b0d5617984cfff62fe74404de6e05d8b4dcf..a6c23a8f223f3e8647c309ec02fa43bb
                  on_key_with(
                      &keys,
                      KeyOptions {
-@@ -768,10 +769,9 @@ impl Term {
+@@ -771,10 +772,9 @@ impl Term {
                          ..Default::default()
                      },
                      move |_| {

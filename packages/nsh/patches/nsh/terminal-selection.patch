@@ -19,7 +19,7 @@ index 9b139417dff58afe84dd9c293424e32e0bb609ab..0a4474a1331308f7c23dfd0586886d6d
  };
  pub use crate::{
 diff --git a/crates/nsh-base/src/term/mod.rs b/crates/nsh-base/src/term/mod.rs
-index 0ccadb85fe9db109978b0bf37e8920b8788c6b0b..8e763ab49523776e793cabe4235a115af3e5ca7b 100644
+index 27d3d03c7a26fe6a854c1671d7c2c77cfb2ca429..d621ae18668ea764bef8e5ffb5e1e21693f0e958 100644
 --- a/crates/nsh-base/src/term/mod.rs
 +++ b/crates/nsh-base/src/term/mod.rs
 @@ -19,6 +19,7 @@
@@ -38,8 +38,8 @@ index 0ccadb85fe9db109978b0bf37e8920b8788c6b0b..8e763ab49523776e793cabe4235a115a
  pub use self::{
      emulator::{
          TerminalCell, TerminalColor, TerminalColors, TerminalCursor, TerminalCursorShape,
-@@ -90,6 +92,17 @@ pub struct TerminalProps {
-     /// the cursor is steady and the same either way.
+@@ -91,6 +93,17 @@ pub struct TerminalProps {
+     /// either way.
      #[prop(default)]
      pub live_cursor: Prop<bool>,
 +    /// Select by cell, as terminals do, in place of the platform's text
@@ -56,7 +56,7 @@ index 0ccadb85fe9db109978b0bf37e8920b8788c6b0b..8e763ab49523776e793cabe4235a115a
  }
  
  /// The colors of a [`Terminal`] (its `palette`).
-@@ -184,6 +197,39 @@ pub enum TerminalEvent {
+@@ -185,6 +198,39 @@ pub enum TerminalEvent {
      TitleChange(SharedString),
      /// The program rang the bell.
      Bell,
@@ -96,7 +96,7 @@ index 0ccadb85fe9db109978b0bf37e8920b8788c6b0b..8e763ab49523776e793cabe4235a115a
  }
  
  /// A size in cells (`resetAndWrite`).
-@@ -246,6 +292,39 @@ impl TerminalApi {
+@@ -247,6 +293,39 @@ impl TerminalApi {
              .replay(data.as_bytes(), size.map(TerminalGrid::size));
      }
  
@@ -136,7 +136,7 @@ index 0ccadb85fe9db109978b0bf37e8920b8788c6b0b..8e763ab49523776e793cabe4235a115a
      /// The text of every line, scrollback and screen, one per line.
      pub fn text(&self) -> String {
          let emu = self.term.emu.borrow();
-@@ -293,6 +372,24 @@ struct Term {
+@@ -294,6 +373,24 @@ struct Term {
      paint: Memo<Option<Paint>>,
      /// The cursor is in the dark half of its blink.
      blinked: Signal<bool>,
@@ -161,7 +161,7 @@ index 0ccadb85fe9db109978b0bf37e8920b8788c6b0b..8e763ab49523776e793cabe4235a115a
  }
  
  /// What the hidden input's text held and what of it the program has, so
-@@ -742,6 +839,16 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+@@ -743,6 +840,16 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
          sink_text: Rc::default(),
          paint: computed(move || props.palette.get().map(|p| Paint::of(&p))),
          blinked: signal(false),
@@ -178,7 +178,7 @@ index 0ccadb85fe9db109978b0bf37e8920b8788c6b0b..8e763ab49523776e793cabe4235a115a
      };
      cx.methods(TerminalApi { term: term.clone() });
      term.bind_keys();
-@@ -755,6 +862,7 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+@@ -756,6 +863,7 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
          let term = term.clone();
          effect(move || {
              let (cw, lh) = (cell_width.get(), lh.get());
@@ -186,7 +186,7 @@ index 0ccadb85fe9db109978b0bf37e8920b8788c6b0b..8e763ab49523776e793cabe4235a115a
              term.emu.borrow_mut().set_cell_size(cw.0, lh.0);
              fit_cells(&term, term.rows_frame.get_untracked(), cw, lh);
          });
-@@ -769,6 +877,16 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+@@ -770,6 +878,16 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
          });
      }
      term.blink(props.live_cursor);
@@ -203,7 +203,7 @@ index 0ccadb85fe9db109978b0bf37e8920b8788c6b0b..8e763ab49523776e793cabe4235a115a
  
      let count = {
          let term = term.clone();
-@@ -782,22 +900,48 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+@@ -783,22 +901,48 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
          row(row_term.clone(), props, font, cell_width, lh, at)
      })
      .alignment(ListAlignment::Bottom)
@@ -254,7 +254,7 @@ index 0ccadb85fe9db109978b0bf37e8920b8788c6b0b..8e763ab49523776e793cabe4235a115a
                  .flex_1()
                  .min_h(px(0.0))
                  .on_layout(move |b: &Bounds<Points>| {
-@@ -846,6 +990,7 @@ fn row(
+@@ -847,6 +991,7 @@ fn row(
              (at.index() == first_screen + at_cursor.row as usize).then_some(at_cursor.col)
          })
      };
@@ -262,20 +262,23 @@ index 0ccadb85fe9db109978b0bf37e8920b8788c6b0b..8e763ab49523776e793cabe4235a115a
      let (composition, paint, blinked, focused) =
          (term.composition, term.paint, term.blinked, term.focused);
      // The composition on this line.
-@@ -874,6 +1019,12 @@ fn row(
+@@ -876,6 +1021,15 @@ fn row(
      };
      // The cursor's outline alone, while the keyboard is elsewhere.
      let hollow = move || props.live_cursor.get() && !focused.get();
 +    let (cells, size, selection) = (selectable.cells, selectable.size, selectable.selection);
 +    // The columns selected on this line.
++    let rev = term.rev;
 +    let selected = computed(move || {
++        // The columns there are.
++        rev.get();
 +        let range = selection.get()?;
 +        columns_in(range, at.index(), size.get()?.cols)
 +    });
      // What is under a block that hides it: drawn again over the block.
      let under = computed(move || {
          let cursor = cursor.get()?;
-@@ -918,6 +1069,24 @@ fn row(
+@@ -920,6 +1074,24 @@ fn row(
                  .pointer_events(PointerEvents::None)
                  .children(boxes)
          }))
@@ -300,7 +303,7 @@ index 0ccadb85fe9db109978b0bf37e8920b8788c6b0b..8e763ab49523776e793cabe4235a115a
          // The text, placed by cell as the backgrounds and the cursor are:
          // a font's own advances drift off the grid (a wide character's is
          // rarely two cells, and the text engine spaces CJK from Latin), so
-@@ -932,7 +1101,7 @@ fn row(
+@@ -934,7 +1106,7 @@ fn row(
              if parts.is_empty() {
                  // An empty line keeps its empty text: a blank line stays in
                  // a copy.
@@ -309,7 +312,7 @@ index 0ccadb85fe9db109978b0bf37e8920b8788c6b0b..8e763ab49523776e793cabe4235a115a
              }
              view()
                  .absolute()
-@@ -947,7 +1116,7 @@ fn row(
+@@ -949,7 +1121,7 @@ fn row(
                          .enumerate()
                          .map(|(i, part)| {
                              text("")
@@ -844,7 +847,7 @@ index 0000000000000000000000000000000000000000..a0ed5bd8f29fbcbd79dde29038aff8a0
 +    }
 +}
 diff --git a/crates/nsh-base/src/term/vt.rs b/crates/nsh-base/src/term/vt.rs
-index 5de18603fa0ce45d3c2272277b4738e114218943..777cbffac3667214a1d12ba5ba9af1ef3a22ce46 100644
+index 5962d5db15934945b9ebff8432185feaba95b5c0..c4117b65e4d3d6e46329d65ed67915ddf868160c 100644
 --- a/crates/nsh-base/src/term/vt.rs
 +++ b/crates/nsh-base/src/term/vt.rs
 @@ -18,7 +18,7 @@ use vte::{Params, Parser, Perform};
@@ -1109,7 +1112,7 @@ index 5de18603fa0ce45d3c2272277b4738e114218943..777cbffac3667214a1d12ba5ba9af1ef
                  self.screen = screen;
                  if save_cursor {
                      self.goto(saved.x, saved.y);
-@@ -1218,6 +1419,120 @@ mod tests {
+@@ -1246,6 +1447,120 @@ mod tests {
          );
      }
  

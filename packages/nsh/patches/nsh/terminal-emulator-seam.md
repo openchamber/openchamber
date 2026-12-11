@@ -21,6 +21,7 @@ Limits: links are kept until a reset, 4 MiB of them at most; a resize to another
 - `emulator::tests::a_range_starts_at_its_first_cell`
 - `vt::tests::a_wrapped_line_says_so`
 - `vt::tests::osc_8_links_the_cells_it_covers`
+- `vt::tests::an_osc_8_too_long_to_read_ends_the_link_before`
 - `vt::tests::links_have_a_limit`
 - `vt::tests::mouse_modes_set_and_reset`
 - `vt::tests::the_alternate_screen_is_a_mode`

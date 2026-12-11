@@ -4,12 +4,14 @@ Programs such as `vim`, `htop` and `tmux` ask the terminal for the mouse. `Termi
 
 With `reportMouse` (read when the terminal is made, off by default):
 
-- While the program asks, presses, drags, moves and the wheel go to it through `onData`, in the format it chose. Shift gives the mouse back to the user. A drag that leaves the terminal is followed until its release.
+- While the program asks, presses, drags, moves and the wheel go to it through `onData`, in the format it chose. Shift gives the mouse back to the user. A primary button's drag that leaves the terminal is followed until its release; another button comes up for the program as the mouse leaves.
 - On the alternate screen of a program that does not ask, the wheel sends arrows, so `less` scrolls.
 - `onMouseReportingChange` and the ref's `mouseReporting()` say whether the program asks. A context menu around the terminal is the app's to keep closed meanwhile.
 - `onMiddleClick` reports a middle press that is not the program's, for pasting the selection on Linux.
 
-Positions past column or row 95 are not told in the oldest format: it writes them as bytes that are not text, and `onData` is text.
+The oldest format holds positions up to 223, past 95 as bytes that are not text. `onData` is text, so the terminal does not send those. Mode 1016 counts device pixels from 1.
+
+The wheel sends one row a line; on GTK, which counts notches, three rows a notch.
 
 Needs `mouse-down-event`.
 

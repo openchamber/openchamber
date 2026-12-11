@@ -1,8 +1,32 @@
 diff --git a/crates/nsh-base/src/term/emulator.rs b/crates/nsh-base/src/term/emulator.rs
-index b06be5ce7db72e80dc08cf8fc938ff0fe8b26126..95e5701c0556097fd775ace8a3e4b71e1e34eec1 100644
+index b06be5ce7db72e80dc08cf8fc938ff0fe8b26126..04f13e57a27f828b067f78325e506517825c348b 100644
 --- a/crates/nsh-base/src/term/emulator.rs
 +++ b/crates/nsh-base/src/term/emulator.rs
-@@ -438,8 +438,7 @@ pub trait TerminalEmulator {
+@@ -322,11 +322,12 @@ pub struct TerminalMouse {
+     pub col: u16,
+     /// Its row on the screen.
+     pub row: u16,
+-    /// How far the mouse is from the screen's left edge, in points.
++    /// How far the mouse is from the screen's left edge, in device
++    /// pixels.
+     pub x: f32,
+     /// How far from its top.
+     pub y: f32,
+-    /// A cell's width, in points.
++    /// A cell's width, in device pixels.
+     pub cell_width: f32,
+     /// A cell's height.
+     pub cell_height: f32,
+@@ -395,7 +396,7 @@ pub trait TerminalEmulator {
+     fn modes(&self) -> TerminalModes {
+         TerminalModes::default()
+     }
+-    /// How big a cell is drawn, in points: for an emulator that reports
++    /// How big a cell is drawn, in device pixels: for an emulator that reports
+     /// sizes in pixels. Called before a [`Self::resize`].
+     fn set_cell_size(&mut self, width: f32, height: f32) {
+         let _ = (width, height);
+@@ -438,8 +439,7 @@ pub trait TerminalEmulator {
      }
      /// What `mouse` sends in the modes the program set, `None` nothing.
      fn encode_mouse(&mut self, mouse: &TerminalMouse) -> Option<Vec<u8>> {
@@ -13,7 +37,7 @@ index b06be5ce7db72e80dc08cf8fc938ff0fe8b26126..95e5701c0556097fd775ace8a3e4b71e
      /// What `key` sends, for an emulator with a keyboard protocol of its
      /// own (Kitty's); `None`: what xterm sends.
 diff --git a/crates/nsh-base/src/term/mod.rs b/crates/nsh-base/src/term/mod.rs
-index 150190642a978b820993da98b5c1a0da699b87a8..83a7b0d5617984cfff62fe74404de6e05d8b4dcf 100644
+index 9874f4a6de6e869bfb65dce0dcb0bc89ce7f1fd7..7c6f76b4c5c2e5dd5554a513c759dda0f67bc190 100644
 --- a/crates/nsh-base/src/term/mod.rs
 +++ b/crates/nsh-base/src/term/mod.rs
 @@ -20,6 +20,7 @@
@@ -24,7 +48,7 @@ index 150190642a978b820993da98b5c1a0da699b87a8..83a7b0d5617984cfff62fe74404de6e0
  mod pointer;
  mod vt;
  
-@@ -114,6 +115,14 @@ pub struct TerminalProps {
+@@ -115,6 +116,14 @@ pub struct TerminalProps {
      /// and a press reports `onLinkActivate`; the app opens it.
      #[prop(default)]
      pub links: Prop<bool>,
@@ -39,7 +63,7 @@ index 150190642a978b820993da98b5c1a0da699b87a8..83a7b0d5617984cfff62fe74404de6e0
  }
  
  /// The colors of a [`Terminal`] (its `palette`).
-@@ -215,6 +224,14 @@ pub enum TerminalEvent {
+@@ -216,6 +225,14 @@ pub enum TerminalEvent {
      /// A link was pressed (`links`): its address, an `http` or `https` one.
      #[args(url)]
      LinkActivate(SharedString),
@@ -54,7 +78,7 @@ index 150190642a978b820993da98b5c1a0da699b87a8..83a7b0d5617984cfff62fe74404de6e0
  }
  
  /// A cell of a [`Terminal`].
-@@ -339,6 +356,11 @@ impl TerminalApi {
+@@ -340,6 +357,11 @@ impl TerminalApi {
          self.term.scroll_lines(lines);
      }
  
@@ -66,8 +90,8 @@ index 150190642a978b820993da98b5c1a0da699b87a8..83a7b0d5617984cfff62fe74404de6e0
      /// The text of every line, scrollback and screen, one per line.
      pub fn text(&self) -> String {
          let emu = self.term.emu.borrow();
-@@ -410,6 +432,18 @@ struct Term {
-     hovered: Signal<Option<TerminalRange>>,
+@@ -413,6 +435,18 @@ struct Term {
+     hovering: Rc<Cell<Option<(f32, f32, nsh_core::keymap::Modifiers)>>>,
      /// The link pressed, and from the root view to the terminal.
      pressed_link: Rc<RefCell<Option<PressedLink>>>,
 +    /// The program gets the mouse when it asks; that it did, as last
@@ -85,9 +109,9 @@ index 150190642a978b820993da98b5c1a0da699b87a8..83a7b0d5617984cfff62fe74404de6e0
  }
  
  type PressedLink = (Link, (f32, f32));
-@@ -874,6 +908,12 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
-         links: props.links,
+@@ -878,6 +912,12 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
          hovered: signal(None),
+         hovering: Rc::default(),
          pressed_link: Rc::default(),
 +        report_mouse: props.report_mouse.get_untracked(),
 +        tracking: Rc::default(),
@@ -98,21 +122,42 @@ index 150190642a978b820993da98b5c1a0da699b87a8..83a7b0d5617984cfff62fe74404de6e0
      };
      cx.methods(TerminalApi { term: term.clone() });
      term.bind_keys();
-@@ -905,8 +945,12 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+@@ -892,7 +932,10 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+         effect(move || {
+             let (cw, lh) = (cell_width.get(), lh.get());
+             term.cell.set((cw.0, lh.0));
+-            term.emu.borrow_mut().set_cell_size(cw.0, lh.0);
++            let ratio = nsh_core::element::pixel_ratio();
++            term.emu
++                .borrow_mut()
++                .set_cell_size(cw.0 * ratio, lh.0 * ratio);
+             fit_cells(&term, term.rows_frame.get_untracked(), cw, lh);
+         });
+     }
+@@ -908,9 +951,21 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+     term.blink(props.live_cursor);
      if term.cells {
          term.bind_copy();
-     }
++        // A press that ends elsewhere (its window lost the focus) may not
++        // report that it came up.
++        let term = term.clone();
++        effect(move || {
++            if !term.focused.get() {
++                term.released();
++            }
++        });
++    }
 +    let report = term.report_mouse;
 +    if report {
 +        term.watch_mouse();
-+    }
+     }
      // Where the mouse is is of use.
 -    let pointed = term.cells || props.links.get_untracked();
 +    let pointed = term.cells || report || props.links.get_untracked();
      if pointed {
          let term = term.clone();
          effect(move || {
-@@ -943,6 +987,7 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+@@ -946,6 +1001,7 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
      let paint = term.paint;
      let cells = term.cells;
      let mouse = (pointed && is_desktop()).then(|| term.clone());
@@ -120,7 +165,7 @@ index 150190642a978b820993da98b5c1a0da699b87a8..83a7b0d5617984cfff62fe74404de6e0
      view()
          .overflow_hidden()
          .font_family(family)
-@@ -963,14 +1008,26 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+@@ -966,14 +1022,34 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
                      move || hovered.with(Option::is_some),
                      |s| s.cursor(Cursor::Pointer),
                  )
@@ -131,6 +176,9 @@ index 150190642a978b820993da98b5c1a0da699b87a8..83a7b0d5617984cfff62fe74404de6e0
 +                })
                  .on_mouse_move(move |e: &MouseEvent| {
 -                    if moved.links.get_untracked() {
++                    if e.pressed_button.is_none() {
++                        moved.not_dragging();
++                    }
 +                    if report {
 +                        moved.mouse_moved(e);
 +                    }
@@ -140,7 +188,13 @@ index 150190642a978b820993da98b5c1a0da699b87a8..83a7b0d5617984cfff62fe74404de6e0
                          moved.hover(e.position.x.0, e.position.y.0, e.modifiers);
                      }
                  })
-                 .on_mouse_leave(move |_: &MouseEvent| term.unhover())
+-                .on_mouse_leave(move |_: &MouseEvent| term.unhover())
++                .on_mouse_leave(move |e: &MouseEvent| {
++                    term.unhover();
++                    if report {
++                        term.mouse_left(e);
++                    }
++                })
                  .on_press_down(move |e: &PressEvent| {
 -                    if down.for_link(e.modifiers) {
 +                    if down.reports(e.modifiers) {
@@ -149,7 +203,7 @@ index 150190642a978b820993da98b5c1a0da699b87a8..83a7b0d5617984cfff62fe74404de6e0
                          down.press_link(e);
                      } else if cells {
                          down.sink.focus();
-@@ -979,13 +1036,18 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+@@ -982,18 +1058,24 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
                  })
                  // The drag is the terminal's, wherever it goes.
                  .claim_touches(TouchClaim::on_start().ask(move |request: &ClaimRequest| {
@@ -170,7 +224,14 @@ index 150190642a978b820993da98b5c1a0da699b87a8..83a7b0d5617984cfff62fe74404de6e0
                      up.released();
                      up.release_link(e.page);
                      up.sink.focus();
-@@ -1015,6 +1077,27 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+                 })
+-                .on_responder_terminate(move |_: &ResponderEvent| {
++                .on_responder_terminate(move |e: &ResponderEvent| {
++                    end.mouse_released(e.page, e.modifiers);
+                     end.released();
+                     end.pressed_link.borrow_mut().take();
+                 })
+@@ -1018,6 +1100,27 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
                      );
                  }),
          )
@@ -200,14 +261,14 @@ index 150190642a978b820993da98b5c1a0da699b87a8..83a7b0d5617984cfff62fe74404de6e0
  
 diff --git a/crates/nsh-base/src/term/mouse.rs b/crates/nsh-base/src/term/mouse.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..ed5eac6c0307de580834b6e8de5f8897837d23c1
+index 0000000000000000000000000000000000000000..549258d1c4aca2a1adaaf482627fa197afedaaa5
 --- /dev/null
 +++ b/crates/nsh-base/src/term/mouse.rs
-@@ -0,0 +1,405 @@
+@@ -0,0 +1,426 @@
 +//! The mouse of a program that asked for it: what its events are written
 +//! as, and which the program gets rather than the user.
 +
-+use nsh_core::{keymap::Modifiers, prelude::*};
++use nsh_core::{element::pixel_ratio, keymap::Modifiers, prelude::*};
 +
 +use super::{
 +    Term, TerminalEvent,
@@ -215,8 +276,9 @@ index 0000000000000000000000000000000000000000..ed5eac6c0307de580834b6e8de5f8897
 +    pointer::{col_at, shift_of},
 +};
 +
-+/// How many lines a notch of the wheel is.
-+const NOTCH: f32 = 3.0;
++/// How many rows one of the wheel's lines is. GTK counts notches; the
++/// other platforms count the lines of a notch themselves.
++const LINE: f32 = if cfg!(target_os = "linux") { 3.0 } else { 1.0 };
 +
 +/// What `mouse` is written as in `modes`, as xterm does; `None` when the
 +/// program did not ask for it or it cannot be written.
@@ -262,19 +324,21 @@ index 0000000000000000000000000000000000000000..ed5eac6c0307de580834b6e8de5f8897
 +    let text = match modes.mouse_format {
 +        Sgr => format!("\x1b[<{code};{col};{row}{end}"),
 +        SgrPixels => {
-+            let (x, y) = (mouse.x.max(0.0) as u32, mouse.y.max(0.0) as u32);
++            // Counted from 1, as the cells are.
++            let (x, y) = (mouse.x.max(0.0) as u32 + 1, mouse.y.max(0.0) as u32 + 1);
 +            format!("\x1b[<{code};{x};{y}{end}")
 +        }
 +        Urxvt => format!("\x1b[{};{col};{row}M", code + 32),
 +        // A position past what the format can hold is not told.
-+        format => {
-+            let most = if format == Utf8 { 2015 } else { 95 };
-+            if col > most || row > most {
-+                return None;
-+            }
++        Utf8 if col.max(row) <= 2015 => {
 +            let of = |n: u32| char::from_u32(n + 32).unwrap_or(' ');
 +            format!("\x1b[M{}{}{}", of(code), of(col), of(row))
 +        }
++        TerminalMouseFormat::X10 => {
++            let of = |n: u32| u8::try_from(n + 32).ok();
++            return Some(vec![0x1b, b'[', b'M', of(code)?, of(col)?, of(row)?]);
++        }
++        Utf8 => return None,
 +    };
 +    Some(text.into_bytes())
 +}
@@ -360,15 +424,16 @@ index 0000000000000000000000000000000000000000..ed5eac6c0307de580834b6e8de5f8897
 +        let frame = self.rows_frame.get_untracked();
 +        let above = (frame.size.height.0 - height * f32::from(size.rows)).max(0.0);
 +        let (x, y) = (x - frame.origin.x.0, y - frame.origin.y.0 - above);
++        let ratio = pixel_ratio();
 +        let mouse = TerminalMouse {
 +            action,
 +            button,
 +            col: col_at(x, width, size.cols),
 +            row: col_at(y, height, size.rows),
-+            x,
-+            y,
-+            cell_width: width,
-+            cell_height: height,
++            x: x * ratio,
++            y: y * ratio,
++            cell_width: width * ratio,
++            cell_height: height * ratio,
 +            shift: modifiers.shift,
 +            alt: modifiers.alt,
 +            ctrl: modifiers.ctrl,
@@ -440,6 +505,16 @@ index 0000000000000000000000000000000000000000..ed5eac6c0307de580834b6e8de5f8897
 +        }
 +    }
 +
++    /// The mouse left the terminal. The primary button's drag is followed
++    /// outside; another button's release there is not heard, so for the
++    /// program it comes up here.
++    pub(super) fn mouse_left(&self, e: &MouseEvent) {
++        let held = self.held.get().map(|(button, _)| button);
++        if held.is_some_and(|button| button != TerminalMouseButton::Left) {
++            self.let_go((e.position.x.0, e.position.y.0), e.modifiers);
++        }
++    }
++
 +    /// The button the program was told is down, if any, came up.
 +    fn let_go(&self, at: (f32, f32), modifiers: Modifiers) {
 +        if let Some((button, _)) = self.held.take() {
@@ -455,7 +530,7 @@ index 0000000000000000000000000000000000000000..ed5eac6c0307de580834b6e8de5f8897
 +        }
 +        let delta = match e.delta {
 +            WheelDelta::Points(by) => by.y.0 / height,
-+            WheelDelta::Lines(by) => by.y * NOTCH,
++            WheelDelta::Lines(by) => by.y * LINE,
 +        };
 +        let (rows, left) = rows_of(self.wheeled.get(), delta);
 +        self.wheeled.set(left);
@@ -547,7 +622,7 @@ index 0000000000000000000000000000000000000000..ed5eac6c0307de580834b6e8de5f8897
 +        let of = |m: &TerminalMouse, format| text(m, any(format)).expect("heard");
 +        assert_eq!(of(&press, Format::Sgr), "\x1b[<2;5;10M");
 +        assert_eq!(of(&release, Format::Sgr), "\x1b[<2;5;10m");
-+        assert_eq!(of(&press, Format::SgrPixels), "\x1b[<2;35;170M");
++        assert_eq!(of(&press, Format::SgrPixels), "\x1b[<2;36;171M");
 +        assert_eq!(of(&press, Format::Urxvt), "\x1b[34;5;10M");
 +        assert_eq!(of(&release, Format::Urxvt), "\x1b[35;5;10M");
 +        // 32 and the button; 32 and the column; 32 and the row.
@@ -588,7 +663,14 @@ index 0000000000000000000000000000000000000000..ed5eac6c0307de580834b6e8de5f8897
 +        };
 +        let last = TerminalMouse { col: 94, ..far };
 +        let of = |m, format| text(m, modes(Track::Normal, format));
-+        assert_eq!(of(&far, Format::X10), None);
++        // A byte, of which 255 is the last.
++        let bytes = |col| {
++            let mouse = TerminalMouse { col, ..far };
++            encode(&mouse, modes(Track::Normal, Format::X10))
++        };
++        assert_eq!(bytes(95), Some(vec![0x1b, b'[', b'M', b' ', 128, b'*']));
++        assert_eq!(bytes(222), Some(vec![0x1b, b'[', b'M', b' ', 255, b'*']));
++        assert_eq!(bytes(223), None);
 +        assert_eq!(of(&last, Format::X10).as_deref(), Some("\x1b[M \x7f*"));
 +        assert_eq!(
 +            of(&far, Format::Utf8).as_deref(),
@@ -610,7 +692,7 @@ index 0000000000000000000000000000000000000000..ed5eac6c0307de580834b6e8de5f8897
 +    }
 +}
 diff --git a/crates/nsh-base/src/term/pointer.rs b/crates/nsh-base/src/term/pointer.rs
-index 9dfe00166b683ec1a9fa722634882dac08d6effc..de2bc9bd629445571586f493e779ac676bfcaf34 100644
+index e12a29f4bbc305fccd5c472f3acb73fe8912a5a1..f04d52ec68a07e04c6058e056e05368cc0f54a3c 100644
 --- a/crates/nsh-base/src/term/pointer.rs
 +++ b/crates/nsh-base/src/term/pointer.rs
 @@ -33,8 +33,14 @@ fn line_at(at: ScrolledTo, y: f32, height: f32, lines: usize) -> usize {
@@ -630,7 +712,7 @@ index 9dfe00166b683ec1a9fa722634882dac08d6effc..de2bc9bd629445571586f493e779ac67
      // A negative number is 0, and one too large the most.
      ((x / width) as u16).min(cols.saturating_sub(1))
  }
-@@ -276,7 +282,7 @@ impl Term {
+@@ -277,7 +283,7 @@ impl Term {
              by,
              base,
              dropped: self.emu.borrow().dropped_lines(),
@@ -639,7 +721,23 @@ index 9dfe00166b683ec1a9fa722634882dac08d6effc..de2bc9bd629445571586f493e779ac67
              last: (x, y),
          }));
      }
-@@ -431,7 +437,7 @@ impl Term {
+@@ -348,6 +354,15 @@ impl Term {
+         self.stop_scroll();
+     }
+ 
++    /// The mouse moved with no button held: a drag whose end nothing
++    /// reported is over.
++    pub(super) fn not_dragging(&self) {
++        if let Some(task) = self.drag_scroll.take() {
++            task.cancel();
++            self.drag.set(None);
++        }
++    }
++
+     fn stop_scroll(&self) {
+         if let Some(task) = self.drag_scroll.take() {
+             task.cancel();
+@@ -445,7 +460,7 @@ impl Term {
      /// A press for a link: it opens once released on the same one.
      pub(super) fn press_link(&self, e: &PressEvent) {
          let (x, y) = (e.position.x.0, e.position.y.0);
