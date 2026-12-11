@@ -16,11 +16,10 @@ import { StatusRowContainer } from '../StatusRowContainer';
 import { ChatInput } from '../ChatInput';
 import { PermissionDock } from '../PermissionDock';
 import { FormDock } from '../FormDock';
-import { PullRequestWatchStrip } from '../PullRequestWatchStrip';
-import { ExtensionWaitStrip } from '../ExtensionWaitStrip';
 import { MessageSelectionBar } from '../messageSelection/MessageSelectionBar';
 import { useChatColumnActions } from '../chatColumnSession';
 import { ReadOnlyPromptBanner } from './ReadOnlyPromptBanner';
+import { ReadOnlySessionRows } from './ReadOnlySessionRows';
 import { FolderGoneMoveButton } from '../SessionFolderMissingRow';
 import { useFolderGone } from '@/lib/locations/folderPresence';
 import { nodeIdOfLocation } from '@/lib/locations/location';
@@ -115,12 +114,7 @@ const ReadOnlyComposer: React.FC<{
                 action={spaceArchiveName === null && outsideFolder && folderMissing
                     ? <FolderGoneMoveButton sessionId={sessionId} directory={outsideFolder} busy={sessionStatusType !== 'idle'} />
                     : null}
-                topRows={(
-                    <>
-                        <PullRequestWatchStrip key={sessionId ?? ''} sessionId={sessionId} />
-                        <ExtensionWaitStrip sessionId={sessionId} />
-                    </>
-                )}
+                topRows={<ReadOnlySessionRows sessionId={sessionId} directory={directory} folderInBanner={outsideFolder !== null} />}
                 leading={recording ? (
                     <DictationStatusControls
                         view={recording.view}

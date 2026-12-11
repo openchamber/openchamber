@@ -242,10 +242,17 @@ list, which is why trimming that list never drops a session with a pending
 request and never drops the newest session first (session ids descend with
 time; the reducer trims by creation time).
 
-The read-only banner also carries the session's waits as its top rows
-(`PullRequestWatchStrip`, `ExtensionWaitStrip`, the same rows the composer
-shows), because a lead's worker is read-only and still waits, and its own chat
-is where the user sees what it waits on and stops it.
+The read-only banner also carries, as its top rows, every composer row that
+says what the session waits on or runs (`ReadOnlySessionRows`: trust pause,
+worktree setup, goal, auto-review, PR watch, extension waits, background
+commands, the queue), the same components in the same order, because a lead's
+worker is read-only and still waits, and its own chat is where the user sees
+what it waits on and stops it. Rows that feed the next message (suggestion,
+done and review hints, the agent for the next message, reverted messages) stay
+out, and queued messages there offer reorder and remove but no Edit or Send:
+nobody writes into a session another agent runs until they take it over. A
+folder the banner already names (outside the project, or gone) hides the trust
+pause row, as the composer's folder-missing row does.
 
 The composer's top rows render inside the box and inside the mobile pill, so
 the surface stays one shape. Top to bottom: the session's folder being gone

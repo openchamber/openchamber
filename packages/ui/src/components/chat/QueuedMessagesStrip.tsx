@@ -59,8 +59,8 @@ interface QueuedMessageRowProps {
     message: QueuedMessage;
     target: MessageQueueTarget;
     composerAgentName: string | null | undefined;
-    onEdit: (message: QueuedMessage) => void;
-    onSend: (message: QueuedMessage) => void;
+    onEdit?: (message: QueuedMessage) => void;
+    onSend?: (message: QueuedMessage) => void;
     lead: React.ReactNode;
 }
 
@@ -98,7 +98,7 @@ const QueuedMessageRow: React.FC<QueuedMessageRowProps> = ({ message, target, co
             {capturedAgentName && capturedAgentName !== composerAgentName ? (
                 <QueuedMessageAgentBadge agentName={capturedAgentName} />
             ) : null}
-            {!message.scheduledTask ? (
+            {!message.scheduledTask && onEdit && onSend ? (
                 <>
                     <Tooltip>
                         <TooltipTrigger asChild>
@@ -195,8 +195,8 @@ SortableQueuedMessageRow.displayName = 'SortableQueuedMessageRow';
 interface QueuedMessagesStripProps {
     target: MessageQueueTarget | null;
     composerAgentName: string | null | undefined;
-    onEditMessage: (messageId: string) => void;
-    onSendMessage: (messageId: string) => void;
+    onEditMessage?: (messageId: string) => void;
+    onSendMessage?: (messageId: string) => void;
 }
 
 const EMPTY_QUEUE: QueuedMessage[] = [];
@@ -247,12 +247,13 @@ export const QueuedMessagesStrip = memo(({ target, composerAgentName, onEditMess
     }, [target, reorderQueue]);
 
     const handleEdit = React.useCallback((message: QueuedMessage) => {
-        onEditMessage(message.id);
+        onEditMessage?.(message.id);
     }, [onEditMessage]);
 
     const handleSend = React.useCallback((message: QueuedMessage) => {
-        onSendMessage(message.id);
+        onSendMessage?.(message.id);
     }, [onSendMessage]);
+    const writable = Boolean(onEditMessage && onSendMessage);
 
     if (!target || queuedMessages.length === 0) return null;
 
@@ -263,8 +264,8 @@ export const QueuedMessagesStrip = memo(({ target, composerAgentName, onEditMess
                     message={queuedMessages[0]}
                     target={target}
                     composerAgentName={composerAgentName}
-                    onEdit={handleEdit}
-                    onSend={handleSend}
+                    onEdit={writable ? handleEdit : undefined}
+                    onSend={writable ? handleSend : undefined}
                     lead={<Icon name="time" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
                 />
             </div>
@@ -318,8 +319,8 @@ export const QueuedMessagesStrip = memo(({ target, composerAgentName, onEditMess
                                     message={message}
                                     target={target}
                                     composerAgentName={composerAgentName}
-                                    onEdit={handleEdit}
-                                    onSend={handleSend}
+                                    onEdit={writable ? handleEdit : undefined}
+                                    onSend={writable ? handleSend : undefined}
                                 />
                             ))}
                         </ScrollableOverlay>
