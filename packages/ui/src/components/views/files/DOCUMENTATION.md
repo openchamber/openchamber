@@ -770,9 +770,7 @@ every column can exceed CSS limits and collapse the table to its drawn cells.
   that held data, hidden from the grid or brought back by an Undo, is never
   overwritten, a second paste under a small sheet lands whole, and rows the cap
   leaves out are dropped.
-- That check covers rows past the grid only. An ODS row repeated more than
-  1,000 times still shows its next copy as the grid's empty last row, and typing
-  there overwrites it (#8536).
+- That check covers rows past the grid only. The copies an ODS repeat holds past the 1,000 it expands never enter the grid, and an edit drops the cells that land on them (*Workbook round-trip invariants*).
 
 ### Why workbook operations share a queue and not independent promises
 
@@ -787,6 +785,7 @@ authoritative sheet because the optimistic typed values are already visible.
   Readers keep these counts independently of capped ODS repeat expansion and grid
   rows. Empty ODS padding does not extend them, and successful edits adopt the
   counts from the read-back document.
+- An ODS repeat expands into at most 1,000 copies. The copies after those (`unreadRows`, listed in row order) stay out of the grid, its spare row included, and an edit drops the cells that land on them, because the view never read what they hold.
 - Undo restores stored cell values directly. Re-parsing their display text
   could turn a text value such as `00123` into a number.
 - SpreadsheetML parts normalize namespace prefixes on open, so reading and

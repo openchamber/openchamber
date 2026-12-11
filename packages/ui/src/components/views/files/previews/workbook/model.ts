@@ -21,6 +21,7 @@ export type BookSheet = {
   cells: Map<string, BookCell>;
   locked: Set<string>;
   protected: boolean;
+  unreadRows?: Array<{ first: number; last: number }>;
 };
 
 export type CellChange = { sheet: number; row: number; column: number; next: BookCell | null; edited: boolean };

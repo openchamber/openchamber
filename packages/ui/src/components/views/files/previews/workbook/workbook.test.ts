@@ -326,6 +326,19 @@ describe('ODS', () => {
     expect(session.document.sheets[0].cells.size).toBe(1_000);
   });
 
+  test('the copies a capped repeat did not read stay out of the editable grid and its writes', async () => {
+    const kept = '<table:table-row table:number-rows-repeated="1002"><table:table-cell office:value-type="string"><text:p>keep</text:p></table:table-cell></table:table-row>';
+    const after = '<table:table-row><table:table-cell office:value-type="string"><text:p>after</text:p></table:table-cell></table:table-row>';
+    const session = await open(ods(kept), 'book.ods');
+    expect(sheetGrid(session.document.sheets[0], 100_000, true).rowNumbers.slice(-2)).toEqual([999, 1_000]);
+    const between = sheetGrid((await open(ods(`${kept}${after}`), 'book.ods')).document.sheets[0], 100_000, true);
+    expect(between.rowNumbers.slice(-4)).toEqual([999, 1_000, 1_003, 1_004]);
+    const outcome = await session.edit(0, [{ row: 1_000, column: 0, input: 'pasted-a' }, { row: 1_001, column: 0, input: 'pasted-b' }]);
+    if (outcome.status !== 'changed') throw new Error(outcome.status);
+    const reread = await open(outcome.bytes, 'book.ods');
+    expect([1_000, 1_001, 1_002].map((row) => shown(reread, row, 0))).toEqual(['pasted-a', 'keep', 'keep']);
+  });
+
   test('counts repeated columns beyond the materialized cells through edits', async () => {
     const session = await open(ods(`<table:table-row>
       <table:table-cell/>
