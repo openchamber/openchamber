@@ -60,6 +60,7 @@ import {
 } from '../sessionWorktreeMenu';
 import { normalizePath } from '../utils';
 import { getWorkFolderScope } from './sessionFolderIdentity';
+import { isSplitByComputer, useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { machineCheckoutScopesOf as machineCheckoutScopesOfNodes } from '../list/machineProjects';
 import { canShowSessionWorktreeMenu, getSessionWorktreeMenuDisabled } from './sessionNodeItemUtils';
 import { collectSessionMoveDescendants } from './sessionSubtreeActions';
@@ -336,7 +337,7 @@ export function SessionActionsMenuItems({
   };
 
   const machineCheckoutScopesOf = (projectRoot: string): string[] => (
-    machineCheckoutScopesOfNodes(useNodesStore.getState().nodes, useProjectsStore.getState().projects.map((entry) => entry.path), projectRoot)
+    isSplitByComputer(useSessionDisplayStore.getState()) ? [] : machineCheckoutScopesOfNodes(useNodesStore.getState().nodes, useProjectsStore.getState().projects.map((entry) => entry.path), projectRoot)
   );
 
   const renderFolderMenu = (placement: SessionMenuFolders, sessionDirectory: string) => {

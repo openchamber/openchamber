@@ -5,6 +5,8 @@ export interface NodeProject {
   projectId?: string;
   directory: string;
   name: string;
+  icon?: string;
+  color?: string;
   identity: string | null;
   identityUnread: boolean;
   defaultBranch: string | null;
@@ -12,7 +14,7 @@ export interface NodeProject {
 }
 
 export interface NodeProjectsDependencies {
-  readProjects: () => Promise<{ id?: string; path: string; label: string | null }[]>;
+  readProjects: () => Promise<{ id?: string; path: string; label: string | null; icon?: string; color?: string }[]>;
   readRemotes: (directory: string) => Promise<RepositoryRemote[]>;
   readDefaultBranch: (directory: string) => Promise<string | null>;
   readWorktrees: (directory: string) => Promise<{ path: string; branch: string; title?: string; pinnedAt?: number; pinList?: string }[]>;
@@ -23,7 +25,7 @@ const toForwardSlashes = (value: string) => value.replace(/\\/g, '/');
 const baseName = (directory: string) => toForwardSlashes(directory).replace(/\/+$/, '').split('/').pop() || directory;
 
 export function createNodeProjectsReader(dependencies: NodeProjectsDependencies) {
-  const readOne = async ({ id, path, label }: { id?: string; path: string; label: string | null }): Promise<NodeProject> => {
+  const readOne = async ({ id, path, label, icon, color }: Awaited<ReturnType<NodeProjectsDependencies['readProjects']>>[number]): Promise<NodeProject> => {
     const [remotes, defaultBranch, worktrees] = await Promise.all([
       dependencies.readRemotes(path).catch(() => null),
       dependencies.readDefaultBranch(path).catch(() => null),
@@ -34,6 +36,8 @@ export function createNodeProjectsReader(dependencies: NodeProjectsDependencies)
       directory: root,
       ...(id && { projectId: id }),
       name: label || baseName(path),
+      ...(icon && { icon }),
+      ...(color && { color }),
       identity: remotes && repositoryIdentityOfRemotes(remotes),
       identityUnread: !remotes,
       defaultBranch,

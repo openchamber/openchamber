@@ -56,11 +56,14 @@ import { isVSCodeWithoutWorkspace, sidebarOpensVSCodeSessionTabs } from '@/lib/v
 import { isCapacitorApp } from '@/lib/platform';
 import { deriveTimelineActivityItems } from '../recent/activitySections';
 import { resolveSidebarSessionLocations, type SidebarSessionLocation } from '../recent/sessionLocation';
-import type { SessionSidebarBlock } from '../sessionSidebarBlocks';
+import { ACTIVITY_TITLE_KEY } from '../sessionSidebarActivityLabels';
+import { sidebarComputerKey } from '../sessionSidebarBlocks';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { buildSessionSidebarRowModel, PROJECTS_CAPTION_COLLAPSE_KEY, sidebarSectionActivityKey, type SearchResultSection, type SessionSidebarOwnerAuthority, type SessionSidebarTimelineEntry, type SessionSidebarWorkEntry } from '../sessionSidebarRowModel';
 import { useSidebarBlockDragStore } from './blockDrag';
 import { retainSidebarRows } from '../retainSidebarRows';
-import { resolveSidebarSectionMembership, resolveVisibleSidebarSections } from '../sections/sectionMembership';
+import { resolveVisibleSidebarSections } from '../sections/sectionMembership';
+import { buildSidebarBlocks, resolveComputersMembership, resolveSidebarComputer } from '../sections/sidebarComputers';
 import { useSidebarPages } from '../pages/useSidebarPages';
 import { buildSidebarWorkFacts } from '../sections/workFacts';
 import { useSidebarClocks, useSidebarLiveFacts, useSidebarPlanSessions } from '../sections/useSidebarLiveFacts';
@@ -185,7 +188,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const { toggleGroup, toggleWork, toggleProject, setCollapsedActivities } = projectViewActions;
   const collection = useSessionProjectCollection({ knownDirectories: topology.knownDirectories, isVSCode: topology.isVSCode, isVisible: true, searchActive: view.isVisible && view.hasSessionSearchQuery, projectSortOrder: view.projectSortOrder });
   const authoritativeProjects = useGlobalSyncStore((state) => state.projects);
-  const { spaceList, spaceLabelById, liveSpaceIds, spacesByProject, machineWorks, machineNames, machineNodes, machineEvidence } = useSidebarRemoteWorks(topology.projects, topology.isVSCode);
+  const { spaceList, spaceLabelById, liveSpaceIds, spacesByProject, machineWorks, machineNames, machineNodes, machineEvidence, machineSidebars } = useSidebarRemoteWorks(topology.projects, topology.isVSCode);
   const ownership = React.useMemo(
     () => createSessionOwnershipIndex(collection.sessions, topology.projects, topology.availableWorktreesByProject, topology.isVSCode, collection.archivedSessions, authoritativeProjects, spaceList, collection.nestedSessionOwners, machineWorks.ownership, machineEvidence, collection.goneDirectories),
     [authoritativeProjects, collection.archivedSessions, collection.goneDirectories, collection.nestedSessionOwners, collection.sessions, machineEvidence, machineWorks.ownership, spaceList, topology.availableWorktreesByProject, topology.isVSCode, topology.projects],
@@ -468,30 +471,34 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     customSections: !topology.isVSCode,
     pages: listsPages,
   }), [hiddenSections, keepPinnedInPlace, keepWorkInPlace, listsPages, savedSections, sectionDraft, sectionDraftIsNew, focusSection, sessionWorkEnabled, showChatsSection, showPinnedSection, showWorkSection, topology.isVSCode]);
-  const showPinned = visibleSections.some((section) => section.kind === 'pinned');
-  const showWork = visibleSections.some((section) => section.kind === 'work');
-  const customTimeSections = visibleSections.some((section) => section.kind === 'custom' && section.section.grouping === 'time');
-  const customPinSections = visibleSections.some((section) => section.kind === 'custom' && section.section.grouping === 'time' && section.section.filter.pins.length > 0);
-  const liveFacts = useSidebarLiveFacts(view.isVisible && visibleSections.some((section) => (
+  const computers = React.useMemo(() => (focusSection ? [] : machineSidebars.map((machine) => (
+    resolveSidebarComputer(machine, { work: sessionWorkEnabled, keepWorkInPlace, keepPinnedInPlace })
+  ))), [focusSection, keepPinnedInPlace, keepWorkInPlace, machineSidebars, sessionWorkEnabled]);
+  const listedSections = React.useMemo(() => [...visibleSections, ...computers.flatMap((computer) => computer.sections)], [computers, visibleSections]);
+  const showPinned = listedSections.some((section) => section.kind === 'pinned');
+  const showWork = listedSections.some((section) => section.kind === 'work');
+  const customTimeSections = listedSections.some((section) => section.kind === 'custom' && section.section.grouping === 'time');
+  const customPinSections = listedSections.some((section) => section.kind === 'custom' && section.section.grouping === 'time' && section.section.filter.pins.length > 0);
+  const liveFacts = useSidebarLiveFacts(view.isVisible && listedSections.some((section) => (
     section.kind === 'custom' && section.section.grouping === 'time' && sidebarSectionReadsLiveState(section.section.filter)
   )));
   const planProjectIds = React.useMemo(() => {
     if (!view.isVisible) return null;
     const ids = new Set<string>();
-    for (const section of visibleSections) {
+    for (const section of listedSections) {
       if (section.kind !== 'custom' || section.section.grouping !== 'time' || !sidebarSectionReadsPlans(section.section.filter)) continue;
       const named = section.section.filter.projectIds;
       if (named.length === 0) return 'all';
       named.forEach((id) => ids.add(id));
     }
     return ids.size > 0 ? ids : null;
-  }, [view.isVisible, visibleSections]);
+  }, [view.isVisible, listedSections]);
   const planProjects = React.useMemo(() => {
     if (!planProjectIds) return NO_PLAN_PROJECTS;
     return topology.projects.filter((project) => planProjectIds === 'all' || planProjectIds.has(project.id));
   }, [planProjectIds, topology.projects]);
   const planSessionIds = useSidebarPlanSessions(planProjects);
-  const { activityFilterNow, timelineTodayStart } = useSidebarClocks(view.isVisible, timeGrouping, visibleSections.some((section) => (
+  const { activityFilterNow, timelineTodayStart } = useSidebarClocks(view.isVisible, timeGrouping, listedSections.some((section) => (
     section.kind === 'custom' && section.section.grouping === 'time' && section.section.filter.activity !== 'any'
   )));
   const workIndex = React.useMemo(() => buildSidebarWorkIndex(projectSections), [projectSections]);
@@ -601,13 +608,14 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const membership = React.useMemo(() => {
     const context = { sessionById: collection.sessionById, childrenMap: collection.childrenMap, runKeyBySessionId, live: liveFacts, planSessionIds, folderByMember, doneHintEnabled: sessionDoneHintEnabled };
     const factsByKey = new Map<string, SidebarWorkFacts>();
-    return resolveSidebarSectionMembership({
+    const directoryByProject = new Map(topology.projects.map((project) => [project.id, project.normalizedPath]));
+    return resolveComputersMembership({
       sections: visibleSections,
-      pinned: sectionCandidates.pinned,
-      work: sectionCandidates.work,
+      computers,
+      candidates: sectionCandidates,
       isPinned: isPinnedWork,
-      all: sectionCandidates.all,
       projectIds,
+      computerOf: (ref) => nodeIdOfLocation(ref.projectId ? directoryByProject.get(ref.projectId) : ref.kind === 'session' ? collection.sessionById.get(ref.rootSessionId)?.directory : null),
       factsOf: (ref) => {
         const cached = factsByKey.get(ref.key);
         if (cached) return cached;
@@ -617,7 +625,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
       },
       now: Math.max(activityFilterNow, Date.now()),
     });
-  }, [activityFilterNow, collection.childrenMap, collection.sessionById, folderByMember, isPinnedWork, liveFacts, planSessionIds, projectIds, runKeyBySessionId, sectionCandidates, sessionDoneHintEnabled, visibleSections]);
+  }, [activityFilterNow, collection.childrenMap, collection.sessionById, computers, folderByMember, isPinnedWork, liveFacts, planSessionIds, projectIds, runKeyBySessionId, sectionCandidates, sessionDoneHintEnabled, topology.projects, visibleSections]);
   React.useEffect(() => {
     if (!sectionDraft) return;
     const count = sectionDraft.grouping === 'project'
@@ -734,25 +742,16 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     };
   }, [membership.claimedKeys, sectionCandidates]);
   const pageStates = React.useMemo(() => sidebarPages.map((page) => ({ id: page.id, open: page.open })), [sidebarPages]);
-  const sidebarBlocks = React.useMemo((): readonly SessionSidebarBlock[] => visibleSections.map((section): SessionSidebarBlock => {
-    switch (section.kind) {
-      case 'pages':
-        return { kind: 'pages', pages: pageStates };
-      case 'chats':
-      case 'pinned':
-        return { kind: section.kind };
-      case 'work':
-        return { kind: 'work' };
-      case 'projects':
-        return { kind: 'projects', excludedProjectIds: membership.claimedProjectIds };
-      case 'custom': {
-        const { section: definition, preview } = section;
-        return definition.grouping === 'project'
-          ? { kind: 'project-group', id: definition.id, name: definition.name, projectIds: membership.projectGroups.get(definition.id) ?? [], hideWhenEmpty: definition.hideWhenEmpty, preview }
-          : { kind: 'custom', id: definition.id, name: definition.name, entries: customEntries.get(definition.id) ?? EMPTY_WORK_ENTRIES, hideWhenEmpty: definition.hideWhenEmpty, preview, pending: section.focus ? focusPending : undefined };
-      }
-    }
-  }), [customEntries, membership.claimedProjectIds, membership.projectGroups, focusPending, pageStates, visibleSections]);
+  const sidebarBlocks = React.useMemo(() => buildSidebarBlocks({
+    sections: visibleSections, computers, membership, entriesById: customEntries, pages: pageStates, focusPending,
+    names: {
+      hub: machineSidebars[0]?.hubName || t('chat.chatInput.machines.thisComputer'),
+      machine: t('sessions.sidebar.grouping.machineUnnamed'),
+      pinned: t(ACTIVITY_TITLE_KEY.pinned),
+      work: t(ACTIVITY_TITLE_KEY.work),
+      projects: t(ACTIVITY_TITLE_KEY.timeline),
+    },
+  }), [computers, customEntries, focusPending, machineSidebars, membership, pageStates, t, visibleSections]);
   useRevealMachineCheckoutInTree(projectSections, membership.projectGroups, projectView, projectViewActions);
   const urlMatcher = useRepositoryUrlMatcher();
   const shownPrs = React.useMemo(() => {
@@ -1112,8 +1111,8 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     : projectView.collapsedProjects), [blockDrag, orderedSectionsForRender, projectView.collapsedProjects]);
   const rowCollapsedActivities = React.useMemo(() => (blockDrag === 'section'
     ? new Set<string>(['chats', 'pinned', 'work', 'timeline', PROJECTS_CAPTION_COLLAPSE_KEY, ...visibleSections.flatMap((section) => (
-      section.kind === 'custom' ? [sidebarSectionActivityKey(section.section.id)] : []))])
-    : projectView.collapsedActivities), [blockDrag, projectView.collapsedActivities, visibleSections]);
+      section.kind === 'custom' ? [sidebarSectionActivityKey(section.section.id)] : [])), ...computers.map((computer) => sidebarComputerKey(computer.nodeId))])
+    : projectView.collapsedActivities), [blockDrag, computers, projectView.collapsedActivities, visibleSections]);
   const searchSectionsWithMore = conversationSearch.sectionsWithMore;
   const searchIncomplete = conversationSearch.contentStatus.kind === 'loading' || (conversationSearch.contentStatus.kind === 'ready'
     && (conversationSearch.contentStatus.indexing !== null || !conversationSearch.contentStatus.lifecycleComplete));
@@ -1164,7 +1163,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     openNestedSessionId,
     runIndex,
     blocks: sidebarBlocks,
-  }), { temporary: blockDrag !== null, showSubagentSessions, liveSectionKeys: new Set(visibleSections.flatMap((section) => (section.kind === 'custom' && (sidebarSectionReadsLiveState(section.section.filter) || sidebarSectionReadsPlans(section.section.filter)) ? [sidebarSectionActivityKey(section.section.id)] : []))) }), [visibleSections, blockDrag, sidebarBlocks, runIndex, archivedChatGroup, chatGroup, showChatsSection, rowCollapsedActivities, pinnedItems, pinnedWorktreeEntries, workEntries, timeEntries, timelineTodayStart, draftPlacement, movedSessionIds, movedGroupKeys, detailedZoneRows, showSubagentSessions, collapsedFolderIds, collection.pinnedSessionIds, expandedParents, folderAuthorityByOwner, foldersMap, remoteSessions, machineNodes, groupStatusByKey, orderedSectionsForRender, ownership.bySessionId, projectSections, collapsedGroups, rowCollapsedProjects, selectedSingleProjectId, sessionOrderIndex, singleProjectMode, view.activeProjectId, view.hasSessionSearchQuery, view.hideDirectoryControls, view.homeDirectory, view.showOnlyMainWorkspace, sessionBatchSize, openNestedSessionId, visibleCountByContainer, worktreeArchive, liveSpaceIds, conversationResults, revealedSearchSections, searchSectionsWithMore, searchIncomplete, searchLocationById, searchProjectById]);
+  }), { temporary: blockDrag !== null, showSubagentSessions, liveSectionKeys: new Set(listedSections.flatMap((section) => (section.kind === 'custom' && (sidebarSectionReadsLiveState(section.section.filter) || sidebarSectionReadsPlans(section.section.filter)) ? [sidebarSectionActivityKey(section.section.id)] : []))) }), [listedSections, blockDrag, sidebarBlocks, runIndex, archivedChatGroup, chatGroup, showChatsSection, rowCollapsedActivities, pinnedItems, pinnedWorktreeEntries, workEntries, timeEntries, timelineTodayStart, draftPlacement, movedSessionIds, movedGroupKeys, detailedZoneRows, showSubagentSessions, collapsedFolderIds, collection.pinnedSessionIds, expandedParents, folderAuthorityByOwner, foldersMap, remoteSessions, machineNodes, groupStatusByKey, orderedSectionsForRender, ownership.bySessionId, projectSections, collapsedGroups, rowCollapsedProjects, selectedSingleProjectId, sessionOrderIndex, singleProjectMode, view.activeProjectId, view.hasSessionSearchQuery, view.hideDirectoryControls, view.homeDirectory, view.showOnlyMainWorkspace, sessionBatchSize, openNestedSessionId, visibleCountByContainer, worktreeArchive, liveSpaceIds, conversationResults, revealedSearchSections, searchSectionsWithMore, searchIncomplete, searchLocationById, searchProjectById]);
   React.useEffect(() => {
     onSearchMatchCountChange(searchTotalCount);
   }, [searchTotalCount, onSearchMatchCountChange]);

@@ -53,15 +53,19 @@ const projectSchema = z.object({
   projectId: z.string().optional(),
   directory: z.string(),
   name: z.string(),
+  icon: z.string().optional(),
+  color: z.string().optional(),
   identity: z.string().nullable(),
   identityUnread: z.boolean().optional(),
   defaultBranch: z.string().nullable(),
   worktrees: z.array(z.object({ directory: z.string(), branch: z.string().nullable(), title: z.string().optional(), pinnedAt: z.number().optional(), pinList: z.string().optional() })),
 });
-const projectsSchema = z.object({ projects: z.array(projectSchema) });
+const sidebarSchema = z.object({ sections: z.array(z.unknown()), hiddenSections: z.array(z.string()) });
+const projectsSchema = z.object({ projects: z.array(projectSchema), sidebar: sidebarSchema.optional().catch(undefined) });
 
 export type NodeLiveStatus = z.infer<typeof statusSchema>;
 export type NodeProjectEntry = z.infer<typeof projectSchema>;
+export type NodeSidebarEntry = z.infer<typeof sidebarSchema>;
 
 interface NodeState {
   reach: NodeReach;
@@ -69,6 +73,7 @@ interface NodeState {
   routeKey: string | null;
   status: NodeLiveStatus | null;
   projects: NodeProjectEntry[] | null;
+  sidebar: NodeSidebarEntry | null;
   projectsReadAt: number;
   readingProjects: Promise<void> | null;
   error: string | null;
@@ -194,7 +199,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   const stateOf = (nodeId: string) => {
     let state = states.get(nodeId);
     if (!state) {
-      state = { reach: 'checking', route: null, routeKey: null, status: null, projects: null, projectsReadAt: -Infinity, readingProjects: null, error: null, errorCode: null, failures: 0, checkedAt: null, timer: null, probing: null, connections: new Map(), controlConnected: false, wantedAt: -Infinity, demandAt: -Infinity, retryAt: -Infinity, demandRelay: false };
+      state = { reach: 'checking', route: null, routeKey: null, status: null, projects: null, sidebar: null, projectsReadAt: -Infinity, readingProjects: null, error: null, errorCode: null, failures: 0, checkedAt: null, timer: null, probing: null, connections: new Map(), controlConnected: false, wantedAt: -Infinity, demandAt: -Infinity, retryAt: -Infinity, demandRelay: false };
       states.set(nodeId, state);
     }
     return state;
@@ -260,7 +265,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
 
   const readProjects = async (connection: RouteConnection, token: string) => {
     const answer = await sendToNode(connection, { path: '/api/openchamber/node/projects', headers: { authorization: `Bearer ${token}` }, timeoutMs: PROJECTS_TIMEOUT_MS });
-    return answer.status === 200 ? parseJsonAnswer(answer, projectsSchema)?.projects ?? null : null;
+    return answer.status === 200 ? parseJsonAnswer(answer, projectsSchema) : null;
   };
 
   const isLive = (nodeId: string, state: NodeState) => !closed && states.get(nodeId) === state;
@@ -314,9 +319,12 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       state.checkedAt = now();
       if (verified || `${state.reach}:${state.route}` !== before) changed(nodeId, true);
       if (!state.readingProjects && result.status && token && now() - state.projectsReadAt >= PROJECTS_MAX_AGE_MS) {
-        state.readingProjects = readProjects(result.connection, token).then((projects) => {
-          if (isLive(nodeId, state) && projects && JSON.stringify(state.projects) !== JSON.stringify(projects)) {
+        state.readingProjects = readProjects(result.connection, token).then((answer) => {
+          if (!answer) return;
+          const { projects, sidebar = null } = answer;
+          if (isLive(nodeId, state) && JSON.stringify([state.projects, state.sidebar]) !== JSON.stringify([projects, sidebar])) {
             state.projects = projects;
+            state.sidebar = sidebar;
             changed(nodeId, true);
           }
         }).catch(() => undefined).finally(() => {
@@ -699,7 +707,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
 
   const liveOf = (nodeId: string) => {
     const state = states.get(nodeId);
-    return { reach: state?.reach ?? 'checking', route: state?.route ?? null, status: state?.status ?? null, projects: state?.projects ?? null, checkedAt: state?.checkedAt ?? null };
+    return { reach: state?.reach ?? 'checking', route: state?.route ?? null, status: state?.status ?? null, projects: state?.projects ?? null, sidebar: state?.sidebar ?? null, checkedAt: state?.checkedAt ?? null };
   };
 
   const demandRoute = async (nodeId: string, signal: AbortSignal, retry = false) => {

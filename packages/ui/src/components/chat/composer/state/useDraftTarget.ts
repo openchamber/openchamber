@@ -25,7 +25,7 @@ import { traitsOf } from '@/lib/locations/traits';
 import { draftSpaceTarget, isSpaceCreationRequest, spaceOfCreationRequest } from '@/lib/spaces/space-creation-requests';
 import { spacesOfProject, useSpacesStore } from '@/lib/spaces/spaces-store';
 import { noteMachineWorktrees, useNodesStore, type NodeMark } from '@/lib/locations/nodes-store';
-import { draftMachineOptions, keptMachineProject, LOCAL_MACHINE_ID, machineDraftProjects, machineTargetOptions, projectsForMachine, sendFirstMachineOf, unavailableMachineOf } from './machineTargetOptions';
+import { draftMachineOptions, keptMachineProject, listedDraftProjectId, LOCAL_MACHINE_ID, machineDraftProjects, machineTargetOptions, projectsForMachine, sendFirstMachineOf, unavailableMachineOf } from './machineTargetOptions';
 import { useMachineWorktreeOptions } from './useMachineWorktreeOptions';
 import { openMachineWorkDialog } from '@/components/machine-work/machineWorkDialogState';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -470,12 +470,11 @@ export function useDraftTarget(enabled: boolean) {
         if (draft?.pendingWorktreeRequestId || draft?.bootstrapPendingDirectory) {
             return;
         }
+        const listedProjectId = listedDraftProjectId(selectedDraftProject, visibleProjects);
         if (machineId === LOCAL_MACHINE_ID) {
             if (selectedMachineId === null) return;
             releaseDraftDirectoryPin();
-            const localMatch = selectedDraftProject
-                ? configuredProjects.find((entry) => entry.id === selectedDraftProject.id)
-                : undefined;
+            const localMatch = configuredProjects.find((entry) => entry.id === listedProjectId);
             const activeMatch = activeProjectId
                 ? configuredProjects.find((entry) => entry.id === activeProjectId)
                 : undefined;
@@ -490,10 +489,7 @@ export function useDraftTarget(enabled: boolean) {
         }
         if (selectedMachineId === machineId) return;
         const remoteProjects = projectsForMachine(machineNodes, machineId, configuredProjects, chatProject);
-        const match = selectedDraftProject
-            ? remoteProjects.find((entry) => entry.id === selectedDraftProject.id) ?? null
-            : null;
-        const target = match ?? remoteProjects[0] ?? null;
+        const target = remoteProjects.find((entry) => entry.id === listedProjectId) ?? remoteProjects[0] ?? null;
         if (target) {
             releaseDraftDirectoryPin();
             setNewSessionDraftTarget({ projectId: target.id, directoryOverride: target.path }, { force: true });
@@ -508,7 +504,7 @@ export function useDraftTarget(enabled: boolean) {
                 next: { kind: 'draft', projectId: selectedDraftProject.id, draftId: draft.draftId },
             });
         }
-    }, [activeProjectId, chatProject, configuredProjects, draftProjectLabel, machineNodes, selectedDraftProject, selectedMachineId, setActiveProjectIdOnly, setNewSessionDraftTarget]);
+    }, [activeProjectId, chatProject, configuredProjects, draftProjectLabel, machineNodes, selectedDraftProject, selectedMachineId, setActiveProjectIdOnly, setNewSessionDraftTarget, visibleProjects]);
 
     const handleDraftProjectChange = React.useCallback((projectId: string) => {
         const draft = useSessionUIStore.getState().newSessionDraft;

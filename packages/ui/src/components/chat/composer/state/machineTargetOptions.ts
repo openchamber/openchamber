@@ -67,6 +67,10 @@ export const projectsForMachine = (
   });
 };
 
+export const listedDraftProjectId = (project: { id: string; path: string } | null, listed: readonly DraftTargetProject[]): string | undefined => (
+  listed.find((entry) => entry.path === project?.path)?.id ?? project?.id
+);
+
 export type MachineTargetOption = { value: string; label: string; unavailable?: true; missing?: true; startsInWorktree?: true };
 
 const SEND_FIRST_PREFIX = 'machine-send:';

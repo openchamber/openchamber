@@ -19,6 +19,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils';
 import { Icon } from "@/components/icon/Icon";
 import type { IconName } from "@/components/icon/icons";
+import { useNodesStore } from '@/lib/locations/nodes-store';
 import { resolveSidebarGrouping, useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 import { useI18n, type I18nKey } from '@/lib/i18n';
@@ -105,6 +106,9 @@ export function SidebarHeader(props: Props): React.ReactNode {
   const setProjectSortOrder = useSessionDisplayStore((state) => state.setProjectSortOrder);
   const sidebarGrouping = useSessionDisplayStore(resolveSidebarGrouping);
   const setSidebarGrouping = useSessionDisplayStore((state) => state.setSidebarGrouping);
+  const splitByComputer = useSessionDisplayStore((state) => state.splitByComputer);
+  const setSplitByComputer = useSessionDisplayStore((state) => state.setSplitByComputer);
+  const hasMachines = useNodesStore((state) => state.nodes.size > 0);
   const projectDisplayMode = useSessionDisplayStore((state) => state.projectDisplayMode);
   const setProjectDisplayMode = useSessionDisplayStore((state) => state.setProjectDisplayMode);
   const timeGrouping = showProjectDisplayControls && sidebarGrouping === 'time';
@@ -179,6 +183,10 @@ export function SidebarHeader(props: Props): React.ReactNode {
     ] as const, projectDisplayMode, (mode) => {
       setProjectDisplayMode(mode);
       void updateDesktopSettings({ sidebarProjectDisplayMode: mode });
+    }) : null}
+    {showProjectDisplayControls && hasMachines && !isSingleProjectMode ? toggleItem({ labelKey: 'sessions.sidebar.header.displayMode.splitByComputer', icon: 'computer' }, splitByComputer, () => {
+      setSplitByComputer(!splitByComputer);
+      void updateDesktopSettings({ sidebarSplitByComputer: !splitByComputer });
     }) : null}
   </>);
   if (showSectionControls) {

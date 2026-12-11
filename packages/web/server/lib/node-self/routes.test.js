@@ -29,6 +29,7 @@ const createApp = async (agentsOff = async () => false) => {
   registerNodeSelfRoutes(app, {
     readStatus: async () => ({ slots: { total: 2, busy: 0, free: 2 } }),
     readProjects: async () => [],
+    readSidebar: async () => ({ sections: [], hiddenSections: [] }),
     isActiveClientToken: async () => true,
     hubOf,
     agentsOff,
