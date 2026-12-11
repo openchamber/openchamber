@@ -616,9 +616,9 @@ const addOrUpdatePushSubscription: typeof pushRuntime.addOrUpdatePushSubscriptio
 const removePushSubscription: typeof pushRuntime.removePushSubscription = (...args) => pushRuntime.removePushSubscription(...args);
 const sendPushToAllUiSessions: typeof pushRuntime.sendPushToAllUiSessions = (...args) => pushRuntime.sendPushToAllUiSessions(...args);
 let clearPendingPushBadge = () => {};
-const updateUiVisibility = (token: string, visible: boolean, platform?: string) => {
+const updateUiVisibility = (token: string, visible: boolean, platform?: string, clientId?: string) => {
   if (visible === true) clearPendingPushBadge();
-  return pushRuntime.updateUiVisibility(token, visible, platform);
+  return pushRuntime.updateUiVisibility(token, visible, platform, clientId);
 };
 const isAnyUiVisible: typeof pushRuntime.isAnyUiVisible = (...args) => pushRuntime.isAnyUiVisible(...args);
 const isAnyInteractiveClientVisible: typeof pushRuntime.isAnyInteractiveClientVisible = (...args) => pushRuntime.isAnyInteractiveClientVisible(...args);
