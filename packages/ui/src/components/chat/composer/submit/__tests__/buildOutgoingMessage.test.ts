@@ -42,7 +42,7 @@ const input = (overrides: Partial<OutgoingMessageInput> = {}): OutgoingMessageIn
     composerText: null,
     composerAttachments: [],
     inlineComments: [],
-    syntheticTexts: [],
+    synthetic: [],
     references: [],
     ...overrides,
 });
@@ -250,7 +250,7 @@ describe('context drafts', () => {
         const result = buildOutgoingMessage(input({
             composerText: 'body',
             inlineComments: [commentDraft()],
-            syntheticTexts: ['conflict note'],
+            synthetic: [{ text: 'conflict note' }],
         }), deps());
         expect(result.additionalParts.map((p) => p.text.startsWith('The user selected') ? 'comment' : p.text))
             .toEqual(['comment', 'conflict note']);
@@ -367,7 +367,7 @@ describe('synthetic context', () => {
     test('synthetic texts precede the linked references', () => {
         const result = buildOutgoingMessage(input({
             composerText: 'x',
-            syntheticTexts: ['conflict note'],
+            synthetic: [{ text: 'conflict note' }],
             references: [{ kind: 'repository-issue', number: 3, title: 'Bug', url: 'https://x/issues/3', contextText: 'issue body' }],
         }), deps());
         expect(result.additionalParts.map((p) => p.text))
@@ -433,7 +433,7 @@ describe('full assembly order', () => {
         const result = buildOutgoingMessage(input({
             queued: [{ text: 'q1' }, { text: 'q2' }],
             composerText: 'typed /deploy',
-            syntheticTexts: ['synthetic'],
+            synthetic: [{ text: 'synthetic' }],
             references: [
                 { kind: 'repository-issue', number: 3, title: 'Bug', url: 'https://x/issues/3', contextText: 'issue' },
                 { kind: 'change-request', provider: 'github', number: 7, title: 'PR', url: 'https://x/pr/7', context: 'pr-diff' },
@@ -455,7 +455,7 @@ describe('full assembly order', () => {
 describe('capturing composer context for the queue', () => {
     const contextInput = (overrides: Partial<ComposerContextInput> = {}): ComposerContextInput => ({
         inlineComments: [],
-        syntheticTexts: [],
+        synthetic: [],
         references: [],
         ...overrides,
     });
@@ -463,7 +463,7 @@ describe('capturing composer context for the queue', () => {
     test('captures everything attached, in send order', () => {
         const context = buildComposerContext(contextInput({
             inlineComments: [commentDraft()],
-            syntheticTexts: ['conflict note'],
+            synthetic: [{ text: 'conflict note' }],
             references: [
                 { kind: 'repository-issue', number: 3, title: 'Bug', url: 'https://x/issues/3', contextText: 'issue' },
                 { kind: 'change-request', provider: 'github', number: 7, title: 'PR', url: 'https://x/pr/7', context: 'pr-diff' },
@@ -509,7 +509,7 @@ describe('capturing composer context for the queue', () => {
     test('delivering captured context reproduces the composer parts exactly', () => {
         const input = contextInput({
             inlineComments: [commentDraft()],
-            syntheticTexts: ['conflict note'],
+            synthetic: [{ text: 'conflict note' }],
             references: [{ kind: 'change-request', provider: 'github', number: 7, title: 'PR', url: 'https://x/pr/7', context: 'pr-diff' }],
         });
         const captured: QueuedContextPart[] = buildComposerContext(input);

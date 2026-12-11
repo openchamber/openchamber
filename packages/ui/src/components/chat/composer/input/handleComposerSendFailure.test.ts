@@ -30,7 +30,7 @@ const fail = (error: Error) => {
     isBtwActive: false,
     allAttachments: [attachment],
     submitRuntimeKey: 'local',
-    restoreConsumedDrafts: () => {},
+    restoreConsumedContext: () => {},
     restoreComposerText: (target) => { restoredText.push(target); },
   });
   return { restoredText, restoredFiles };

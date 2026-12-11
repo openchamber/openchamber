@@ -144,7 +144,7 @@ send never re-resolves mutable UI state:
   context: [      // what the composer had attached, in send order
     { kind: 'context', text, metadata, instructions? },  // a draft chip or linked issue/PR; metadata is the UI's structured payload
     { kind: 'instruction', text },                       // derived from the text (skill instruction)
-    { kind: 'synthetic', text },                         // handed to the composer by another surface
+    { kind: 'synthetic', text, id? },                    // handed to the composer by another surface; id: a message id it already went out under
   ],
   sendConfig: { providerID, modelID, agent?, variant?, keepSessionModel?, keepSessionAgent? },  // required
   goal?: { objective?, tokenBudget },  // queued with "run as goal" armed
@@ -317,6 +317,9 @@ persisted "sending" flag would strand a message forever.
    context and the message leaves each synthetic record in the session once.
    The ids end at the mint time, one millisecond apart, so they sort in
    admission order and ahead of the message, whose id OpenCode assigns.
+   A synthetic part that arrives with its own id goes out under it instead:
+   the composer gives one to hidden context a failed send may already have
+   admitted, and the same id keeps that context in the session once.
 6. The next item goes out after the next busy → idle cycle.
 
 A 2xx HTML app-shell response is a failed dispatch, not acceptance. The queued item stays persisted and uses the existing retry backoff.

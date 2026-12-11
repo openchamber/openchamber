@@ -193,6 +193,7 @@ function Probe({ text, sessionPhase, queuedMessages = [] }: ProbeProps) {
             handoffDraft: () => {},
             restoreDraft: () => {},
             persistDraftImmediately: () => {},
+            clearDraft: () => {},
             messageHistory: {
                 isBrowsing: false,
                 older: () => null,
@@ -210,7 +211,7 @@ function Probe({ text, sessionPhase, queuedMessages = [] }: ProbeProps) {
             sanitizeAttachmentsForSend: (attachments) => [...(attachments ?? [])],
         },
         referenceDrafts: { updateLinkedReferencesFor: () => {} },
-        queueActions: { restoreQueuedContext: () => {} },
+        queueActions: { restoreQueuedToDraft: () => {} },
     });
     sendHandlers.handleSubmitRef.current = submission.handleSubmit;
     return null;

@@ -27,7 +27,7 @@ const serverContextPartSchema = z.discriminatedUnion('kind', [
         instructions: z.string().optional(),
     }),
     z.object({ kind: z.literal('instruction'), text: z.string() }),
-    z.object({ kind: z.literal('synthetic'), text: z.string() }),
+    z.object({ kind: z.literal('synthetic'), text: z.string(), id: z.string().optional() }),
 ]);
 
 const serverItemBaseSchema = z.object({

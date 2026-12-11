@@ -8,6 +8,7 @@ import { withoutShareLinkKeys } from '@/lib/received-pages/link';
 import { contextPayloadFromDraft, createContextPart, type ContextPartMetadata, type ContextPartPayload } from '@/lib/messages/contextParts';
 
 export interface OutgoingPart {
+    id?: string;
     text: string;
     attachments?: AttachedFile[];
     synthetic?: boolean;
@@ -57,7 +58,7 @@ export type ComposerContextReference =
 
 export interface ComposerContextInput {
     inlineComments: readonly InlineCommentDraft[];
-    syntheticTexts: readonly string[];
+    synthetic: readonly { text: string; id?: string }[];
     references: readonly ComposerContextReference[];
 }
 
@@ -149,8 +150,8 @@ export function buildComposerContext(input: ComposerContextInput): QueuedContext
         attach(createContextPart(contextPayloadFromDraft(draft)));
     }
 
-    for (const text of input.syntheticTexts) {
-        context.push({ kind: 'synthetic', text });
+    for (const { text, id } of input.synthetic) {
+        context.push({ kind: 'synthetic', text, ...(id && { id }) });
     }
 
     for (const reference of input.references) {
@@ -221,7 +222,7 @@ export function queuedContextToParts(context: readonly QueuedContextPart[]): Out
     const parts: OutgoingPart[] = [];
     for (const part of context) {
         if (part.kind !== 'context') {
-            parts.push({ text: part.text, synthetic: true });
+            parts.push({ text: part.text, synthetic: true, ...(part.kind === 'synthetic' && part.id && { id: part.id }) });
             continue;
         }
         if (part.instructions) parts.push({ text: part.instructions, synthetic: true });
