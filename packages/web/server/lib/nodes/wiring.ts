@@ -19,7 +19,7 @@ import { createNodeProjectsReader } from '../node-self/projects.js';
 import type { NodeProject } from '../node-self/projects.js';
 import { registerNodeWorkflowAgents } from '../node-self/workflow-agents.js';
 import type { NodeWorkflowAgentsOptions } from '../node-self/workflow-agents.js';
-import { registerNodeSelfRoutes } from '../node-self/routes.js';
+import { registerHubAgentGate, registerNodeSelfRoutes } from '../node-self/routes.js';
 import type { HubCaller } from '../node-self/routes.js';
 import { createSlotReservations } from '../node-self/slots.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
@@ -145,7 +145,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => {
 type GlobalEventHub = ReturnType<typeof createGlobalMessageStreamHub>;
 type UpgradeListener = (req: IncomingMessage, socket: Duplex, head: Buffer) => void;
 type UpgradeAuth = Parameters<typeof createUpgradeAuthorizer>[0] & Pick<TerminalAdmissionOptions, 'tunnelAuthController'>;
-type ClientAuthentication = { client?: { clientKind: string | null; label?: string; deviceName?: string | null }; hubServerId?: string | null } | null;
+type ClientAuthentication = { client?: { clientKind: string | null; label?: string; deviceName?: string | null; agentsOff?: boolean }; hubServerId?: string | null } | null;
 type Metadata = SessionMetadata | undefined;
 
 interface ActiveMachines {
@@ -236,7 +236,7 @@ export interface MachinesExtension {
   hiddenSources?: readonly string[];
 }
 
-export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes, version, readSettings, readSessionStates, openCodeClient, getServerId, getRelayIdentity, authenticateClientToken, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, publishedStatus, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, extend }: {
+export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes, version, readSettings, readSessionStates, openCodeClient, getServerId, getRelayIdentity, authenticateClientToken, agentsOff, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, publishedStatus, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, extend }: {
   pendingWorkflowNodes?: () => Promise<Set<string>>;
   updateSettings?: UpdateSettingsFromDisk;
   desktopForward?: DesktopForward | null;
@@ -247,6 +247,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
   isSessionArchived?: (sessionId: string) => boolean | Promise<boolean>;
   writeSlotSetting?: (total: number) => Promise<void>;
   authenticateClientToken: (token: string, req: HubCandidate) => Promise<ClientAuthentication>;
+  agentsOff?: { hubs: () => Promise<string[]>; subscribe: (listener: () => void) => () => void };
   dataDir: string;
   version: string;
   readSettings: () => Promise<Settings>;
@@ -296,6 +297,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     readSessionParent: async (sessionId) => (await openCodeClient().session.get({ sessionID: sessionId })).parentID ?? null,
     readModels,
     readSatellite: () => satelliteRuntime.status(),
+    ...(agentsOff && { readAgentsOff: agentsOff.hubs }),
   });
 
   const projects = createNodeProjectsReader({
@@ -389,12 +391,13 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
       return { included: settings.autoIncludesLocal !== false, free: slots.free, total: slots.total, models };
     },
   };
+  const agentSources = { ...autoSources, agentsOf: getServerId };
   const machineWorkRouter = createMachineWork({
     host,
     delegation,
     delegations,
     holderOf: sessions.findHolder,
-    autoSources,
+    autoSources: agentSources,
     reserveLocalSlot: reserveSlot,
     localName: readServerLabel,
     blockedMessage: REMOTE_MACHINES_BLOCKED_ERROR,
@@ -403,10 +406,13 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
       events.reread(nodeId);
     },
   });
-  attachMachineAgentPort(createMachineAgentPort({ host, delegation, autoSources, localName: readServerLabel, drain: (nodeId) => { void outboxReader.drain(nodeId); } }));
-  const hubCallerOf = async (req: IncomingMessage): Promise<HubCaller | null> => {
+  attachMachineAgentPort(createMachineAgentPort({ host, delegation, autoSources: agentSources, localName: readServerLabel, drain: (nodeId) => { void outboxReader.drain(nodeId); } }));
+  const clientOf = async (req: IncomingMessage) => {
     const token = getBearerTokenFromRequest(req);
-    const authenticated = token ? await authenticateClientToken(token, req) : null;
+    return token ? authenticateClientToken(token, req) : null;
+  };
+  const hubCallerOf = async (req: IncomingMessage): Promise<HubCaller | null> => {
+    const authenticated = await clientOf(req);
     if (authenticated?.client?.clientKind !== HUB_CLIENT_KIND || !authenticated.hubServerId) return null;
     return { hub: authenticated.hubServerId, hubLabel: authenticated.client.deviceName || authenticated.client.label || 'another OpenChamber' };
   };
@@ -422,6 +428,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
   const unsubscribeHubStatus = globalEventHub.subscribeStatus((hubStatus) => {
     if (hubStatus.type === 'connect') sessions.forgetInconclusiveOwners();
   });
+  const unsubscribeAgentsOff = agentsOff?.subscribe(() => publisher.notify());
   const unsubscribeStatus = globalEventHub.subscribeEvent((event) => {
     for (const translated of event.translated()) if (translated.type === 'session.status') publisher.notify();
   });
@@ -545,8 +552,10 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
 
   let workflowAgents: ReturnType<typeof registerNodeWorkflowAgents> | undefined;
   const registerRoutes = (app: Application, express: ExpressFactory, tunnelScope: { classifyRequestScope: (req: Request) => string }, workflow: Pick<NodeWorkflowAgentsOptions, 'sessions' | 'schemaEnabled' | 'holdAnswer'>) => {
-    workflowAgents = registerNodeWorkflowAgents(app, { ...workflow, dataDir, hubOf: hubCallerOf, outbox: () => outbox, reserveSlot });
-    registerNodeSelfRoutes(app, { readStatus: status.read, readProjects: projects, isActiveClientToken: async (token, req) => Boolean(await authenticateClientToken(token, req)), hubOf: hubCallerOf, outbox, writeSlotSetting });
+    const agentsOffFor = async (req: Request) => (await clientOf(req))?.client?.agentsOff;
+    registerHubAgentGate(app, agentsOffFor);
+    workflowAgents = registerNodeWorkflowAgents(app, { ...workflow, dataDir, hubOf: hubCallerOf, agentsOff: agentsOffFor, outbox: () => outbox, reserveSlot });
+    registerNodeSelfRoutes(app, { readStatus: status.read, readProjects: projects, isActiveClientToken: async (token, req) => Boolean(await authenticateClientToken(token, req)), hubOf: hubCallerOf, agentsOff: agentsOffFor, outbox, writeSlotSetting });
     registerNodesRoutes(app, {
       express,
       getHost: () => (areRemoteMachinesBlocked() ? null : host),
@@ -580,6 +589,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     events.close();
     publisher.close();
     unsubscribeStatus();
+    unsubscribeAgentsOff?.();
     unsubscribeHubStatus();
     dispatcher.close();
     unsubscribeSatellite();

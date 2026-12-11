@@ -30,6 +30,7 @@ export interface NodeStatus {
   slots: NodeSlots;
   models: string[];
   satellite: SatelliteStatus[];
+  agentsOff: string[];
 }
 
 const MAX_SLOTS = 64;
@@ -52,6 +53,7 @@ export interface NodeStatusDependencies {
   readSessionParent: (sessionId: string) => Promise<string | null>;
   readModels: () => Promise<string[]>;
   readSatellite?: () => SatelliteStatus[];
+  readAgentsOff?: () => Promise<string[]>;
   reservations?: SlotReservations;
 }
 
@@ -100,6 +102,7 @@ export function createNodeStatusReader(dependencies: NodeStatusDependencies) {
     slots: await readSlots(),
     models: await dependencies.readModels().catch(() => []),
     satellite: dependencies.readSatellite?.() ?? [],
+    agentsOff: (await dependencies.readAgentsOff?.()) ?? [],
   });
 
   return { read, readSlots, reserveSlot: () => reservations.reserve(readSlots) };

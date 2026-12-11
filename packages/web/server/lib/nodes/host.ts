@@ -47,6 +47,7 @@ const statusSchema = z.object({
   slots: slotsSchema,
   models: z.array(z.string()).optional().catch(undefined),
   satellite: z.array(satelliteStatusSchema).optional().catch(undefined),
+  agentsOff: z.array(z.string()).optional().catch(undefined),
 });
 const projectSchema = z.object({
   projectId: z.string().optional(),

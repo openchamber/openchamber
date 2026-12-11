@@ -9,7 +9,7 @@ export type { GitWorktreeInfo } from './git-worktree-info';
 export type { GitWorktreeValidationResult };
 import type { PushAPI } from './push';
 import type { FilesAPI } from './files-api';
-import type { RemoteClientRecord } from './remote-client-record';
+import type { HubAgentsAPI, RemoteClientRecord } from './remote-client-record';
 export type { RemoteClientRecord } from './remote-client-record';
 import type { RepositoryReferenceReviewer } from './repositoryReferenceTypes';
 import type { RepositoryReferenceDetail } from './repository-reference-detail';
@@ -1659,7 +1659,7 @@ export interface PairingSessionCreateResult {
   server: { label: string; serverId?: string; candidates: Array<Record<string, unknown>> };
 }
 
-export interface ClientAuthAPI {
+export interface ClientAuthAPI extends HubAgentsAPI {
   listClients(): Promise<RemoteClientRecord[]>;
   createClient(input?: { label?: string }): Promise<RemoteClientCreateResult>;
   createPairingSession(input?: {

@@ -17,7 +17,7 @@ import { createMachineWork } from './machine-work.js';
 import { projectDelegatedEvent, projectDelegatedParent } from './projection.js';
 import { createAgentToolRuntime } from '../agent-tool/runtime.js';
 import { classifyNodeRoute } from './policy.js';
-import { NODE_AGENT_ROUTE } from './agent-actions.js';
+import { AGENTS_OFF, NODE_AGENT_ROUTE } from './agent-actions.js';
 
 const ISLAND = { id: 'a1b2c3d4e5f6', name: 'island', auto: true, routes: [{ kind: 'relay' }] };
 const DESK = { id: 'f6e5d4c3b2a1', name: 'desk', auto: true };
@@ -64,6 +64,7 @@ const createFakeMachine = ({ total = 1, promptDispatched = true, sendDispatched 
     if (body.action === 'session.status') {
       const status = statusErrors.get(body.input.sessionId);
       if (status === 404) return answer(404, { error: `Session not found: ${body.input.sessionId}`, code: 'session_not_found' });
+      if (status === 403) return answer(403, AGENTS_OFF);
       if (status === 503) return answer(503, { error: 'OpenCode is restarting' });
       return answer(200, { sessionId: body.input.sessionId, directory: '/srv/app', sessionStatus: { type: 'busy' } });
     }
@@ -125,7 +126,7 @@ describe('paired agent actions', () => {
   });
 });
 
-const createHub = async ({ machines = { [ISLAND.id]: createFakeMachine() }, nodes = [ISLAND], local = { included: false, free: 0, total: 1, models: null }, reach = () => 'online', liveStatus = () => ({ ...LIVE_STATUS, capabilities: ['node.agent-tools.v1'] }), isBlocked = () => false } = {}) => {
+const createHub = async ({ machines = { [ISLAND.id]: createFakeMachine() }, nodes = [ISLAND], local = { included: false, free: 0, total: 1, models: null }, reach = () => 'online', liveStatus = () => ({ ...LIVE_STATUS, capabilities: ['node.agent-tools.v1'] }), isBlocked = () => false, agentsOf } = {}) => {
   const delegations = createDelegations({ directory: await makeDirectory() });
   const host = {
     known: async () => nodes,
@@ -151,7 +152,7 @@ const createHub = async ({ machines = { [ISLAND.id]: createFakeMachine() }, node
     delegation,
     delegations,
     holderOf: () => null,
-    autoSources: { askStatus: async () => null, local: async () => local },
+    autoSources: { askStatus: async () => null, local: async () => local, agentsOf },
     reserveLocalSlot: createNodeStatusReader({
       readServerId: async () => 'hub', readName: () => 'laptop', version: '1', platform: 'darwin', readSlotSetting: async () => local.total,
       machine: () => ({ cores: 8, totalMemoryBytes: 16 * 1024 ** 3 }), readSessionStates: () => ({}), readSessionParent: async () => null, readModels: async () => [],
@@ -192,6 +193,41 @@ describe('machines.list', () => {
       bare: [],
       new: null,
     });
+  });
+});
+
+describe('a machine whose owner turned off this hub\'s agents', () => {
+  const refusing = () => createHub({
+    agentsOf: async () => 'hub',
+    liveStatus: (nodeId) => ({ ...LIVE_STATUS, agentsOff: nodeId === ISLAND.id ? ['hub'] : ['another-hub'] }),
+    nodes: [ISLAND, DESK],
+    machines: { [ISLAND.id]: createFakeMachine(), [DESK.id]: createFakeMachine() },
+  });
+
+  it('is marked in machines.list and passed over by auto, while a machine that refuses another hub is not', async () => {
+    const hub = await refusing();
+    const { machines } = await hub.work.route('machines.list', {}, hub.context, hub.here);
+    expect(machines.map(({ name, refusesAgents }) => [name, Boolean(refusesAgents)])).toEqual([[ISLAND.name, true], [DESK.name, false]]);
+    const created = await hub.work.route('session.create', { prompt: 'x', ownWork: true, target: { kind: 'auto' } }, hub.context, hub.here);
+    expect(created.target.name).toBe(DESK.name);
+    expect(hub.machines[ISLAND.id].sessions).toEqual([]);
+  });
+
+  it('gives the reason on a child it holds, in a list of the caller\'s own children that asks only for busy ones', async () => {
+    const island = createFakeMachine();
+    const hub = await createHub({ machines: { [ISLAND.id]: island } });
+    await hub.work.route('session.create', { prompt: 'x', ownWork: true, target: { kind: 'node', node: 'island' } }, hub.context, hub.here);
+    island.statusErrors.set('ses_island1', 403);
+    for (const filter of [{}, { busy: true }, { inWork: true }, { leads: true }]) {
+      const { sessions } = await hub.work.route('session.list', { mine: true, ...filter }, hub.context, async () => ({ sessions: [] }));
+      expect(sessions).toMatchObject([{ id: 'ses_island1', status: { type: 'refused', reason: AGENTS_OFF.error } }]);
+    }
+  });
+
+  it('says why when it was the only machine', async () => {
+    const hub = await createHub({ agentsOf: async () => 'hub', liveStatus: () => ({ ...LIVE_STATUS, agentsOff: ['hub'] }) });
+    await expect(hub.work.route('session.create', { prompt: 'x', ownWork: true, target: { kind: 'auto' } }, hub.context, hub.here))
+      .rejects.toMatchObject({ code: 'no_machine_free', message: expect.stringContaining('island: its owner turned off agents from this computer') });
   });
 });
 

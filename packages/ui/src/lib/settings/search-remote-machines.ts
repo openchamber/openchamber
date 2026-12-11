@@ -6,7 +6,7 @@ export const REMOTE_MACHINE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     page: 'remote-instances',
     titleKey: 'settings.machines.devices.title',
     descriptionKey: 'settings.remoteInstances.clientAuth.description',
-    keywords: ['pairing link', 'client token', 'connect desktop', 'remote access', 'relay', 'devices', 'connect from anywhere'],
+    keywords: ['pairing link', 'client token', 'connect desktop', 'remote access', 'relay', 'devices', 'connect from anywhere', 'agents', 'workflows'],
     isAvailable: (ctx) => !ctx.isVSCode && ctx.policyKnown !== false && ctx.devicesBlocked !== true,
   },
   {

@@ -178,7 +178,7 @@ describe('workflow agents run for a hub', () => {
   it.each(['/nodes/a1b2c3d4e5f6/repo', '/spaces/isolated/repo'])('refuses a directory key in the HTTP body: %s', async (directory) => {
     const { options, calls } = await setup();
     const app = express();
-    const agents = registerNodeWorkflowAgents(app, { ...options, hubOf: async () => HUB });
+    const agents = registerNodeWorkflowAgents(app, { ...options, hubOf: async () => HUB, agentsOff: async () => false });
     const refused = await request(app).post(MACHINE_AGENT_PATH).send({ ...startRequest, input: { ...startRequest.input, directory } }).expect(400);
     expect(refused.body.code).toBe('no_transit');
     expect(calls).toEqual([]);

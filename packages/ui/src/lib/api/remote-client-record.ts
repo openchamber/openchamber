@@ -14,4 +14,9 @@ export interface RemoteClientRecord {
   devicePlatform?: string | null;
   usesRelay?: boolean;
   lastTransport?: 'relay' | 'direct' | null;
+  agentsOff?: boolean;
+}
+
+export interface HubAgentsAPI {
+  setAgentsOff(id: string, agentsOff: boolean): Promise<void>;
 }

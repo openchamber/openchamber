@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { registerOpenChamberControlRoutes } from '../openchamber-control/routes.js';
 import { createDispatchOutboxStore } from './outbox.js';
-import { registerNodeSelfRoutes } from './routes.js';
+import { registerHubAgentGate, registerNodeSelfRoutes } from './routes.js';
+import { registerNodeWorkflowAgents } from './workflow-agents.js';
 
 const HUBS = { 'Bearer oc_client_a': { hub: 'hub-a-server-id-000000', hubLabel: 'Laptop' }, 'Bearer oc_client_b': { hub: 'hub-b-server-id-000000', hubLabel: 'Desktop' } };
 const directories = [];
@@ -18,17 +19,19 @@ afterEach(async () => {
 
 const hubOf = async (req) => HUBS[req.headers.authorization] ?? null;
 
-const createApp = async () => {
+const createApp = async (agentsOff = async () => false) => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-node-self-'));
   directories.push(dataDir);
   const outbox = createDispatchOutboxStore({ dataDir });
   const writeSlotSetting = vi.fn(async () => undefined);
   const app = express();
+  registerHubAgentGate(app, agentsOff);
   registerNodeSelfRoutes(app, {
     readStatus: async () => ({ slots: { total: 2, busy: 0, free: 2 } }),
     readProjects: async () => [],
     isActiveClientToken: async () => true,
     hubOf,
+    agentsOff,
     outbox,
     writeSlotSetting,
   });
@@ -118,5 +121,88 @@ describe('the control route on a machine', () => {
     await call('/api/openchamber/control', 'schedule.create').expect(403);
     await call(peer, 'schedule.run', { target: { kind: 'node', node: 'next' } }).expect(400);
     expect(execute).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a hub whose agents the owner of this machine turned off', () => {
+  const setup = async () => {
+    const off = new Set();
+    const agentsOff = async (req) => off.has((await hubOf(req))?.hub);
+    const server = await createApp(agentsOff);
+    const sessions = { readUsage: vi.fn(async () => null), sessionGone: async () => false };
+    registerNodeWorkflowAgents(server.app, { dataDir: server.dataDir, sessions, hubOf, agentsOff, outbox: () => server.outbox });
+    return { ...server, off, sessions };
+  };
+
+  it('is refused on every agent route from the next request, alone, and gets them back when they are on again', async () => {
+    const { app, off, sessions } = await setup();
+    const execute = vi.fn(async () => ({ ok: true }));
+    registerOpenChamberControlRoutes(app, { controlService: { execute }, hubCallerOf: hubOf });
+
+    const asks = [
+      ...['session.create', 'session.send', 'session.fork', 'session.status', 'session.messages', 'session.archive', 'models.search']
+        .map((action) => ['post', '/api/openchamber/control', { action, input: {} }]),
+      ...['projects.list', 'session.list', 'usage.read', 'models.list', 'schedule.create', 'session.markDone']
+        .map((action) => ['post', '/api/openchamber/node/agent-action', { action, input: {} }]),
+      ['post', '/API/OpenChamber/Control/', { action: 'session.create', input: {} }],
+      ['post', '/api/openchamber/node/workflow-agent', { action: 'workflow-agent.usage', input: { directory: '/work', sessionId: 'ses_1' } }],
+    ];
+    const answers = async (token) => {
+      const statuses = [];
+      for (const [method, url, body] of asks) statuses.push(await request(app)[method](url).set('authorization', token).send(body));
+      return statuses;
+    };
+    const statusesOf = async (token) => [...new Set((await answers(token)).map(({ status }) => status))];
+
+    expect(await statusesOf('Bearer oc_client_a')).toEqual([200]);
+    off.add(HUBS['Bearer oc_client_a'].hub);
+    execute.mockClear();
+    sessions.readUsage.mockClear();
+    const refused = await answers('Bearer oc_client_a');
+    for (const answer of refused) {
+      expect(answer.status).toBe(403);
+      expect(answer.body).toEqual({ code: 'refused_by_policy', error: expect.stringContaining('owner turned off agent tools and workflows') });
+    }
+    expect(execute).not.toHaveBeenCalled();
+    expect(sessions.readUsage).not.toHaveBeenCalled();
+    await request(app).get('/api/openchamber/node/status').set('authorization', 'Bearer oc_client_a').expect(200);
+    await request(app).get('/api/openchamber/node/projects').set('authorization', 'Bearer oc_client_a').expect(200);
+    expect(await statusesOf('Bearer oc_client_b')).toEqual([200]);
+
+    off.clear();
+    expect(await statusesOf('Bearer oc_client_a')).toEqual([200]);
+  });
+
+  it('ends its workflow agents that already run as failed with the reason, and tells a waiting parent session why its child\'s answer does not come', async () => {
+    const { app, outbox, off } = await setup();
+    const { hub } = HUBS['Bearer oc_client_a'];
+    const collected = async () => (await request(app).get('/api/openchamber/node/outbox').set('authorization', 'Bearer oc_client_a').expect(200)).body.entries;
+    await outbox.write({ ...result('msg_0000000000000000000001', hub), text: 'the child answer', metadata: { source: 'openchamber-session', sessionID: 'ses_child', state: 'completed', title: 'Child work' } });
+    await outbox.write({
+      ...result('msg_0000000000000000000002', hub), text: 'the answer', recipient: { kind: 'workflow-agent', runId: 'wf_run0000000001', agentKey: 'finished' },
+      metadata: { source: 'openchamber-session', sessionID: 'ses_child', state: 'completed', outcome: { turn: 'ses_child:', errorMessage: '', answer: { value: 'the answer' }, usage: null } },
+    });
+
+    off.add(hub);
+    await request(app).post('/api/openchamber/node/workflow-agent').set('authorization', 'Bearer oc_client_a')
+      .send({ action: 'workflow-agent.attach', input: { runId: 'wf_run0000000001', agentKey: 'running', directory: '/work', sessionId: 'ses_1', afterIdleId: null } })
+      .expect(200, { armed: false });
+    const ended = await collected();
+    const [notice, ...turns] = ended;
+    expect(notice).toMatchObject({
+      id: 'msg_0000000000000000000001', recipient: { kind: 'session', sessionId: 'ses_parent' }, sessionId: 'ses_child', wake: true, final: true,
+      metadata: { source: 'openchamber-session', sessionID: 'ses_child', state: 'error', status: 'failed', title: 'Child work' },
+    });
+    expect(notice.text).toMatch(/^<openchamber-session sessionID="ses_child" state="error" status="failed" title="Child work">\n/);
+    expect(notice.text).toContain('owner turned off agent tools and workflows');
+    expect(turns.map(({ recipient, metadata }) => [recipient.agentKey, metadata.state, metadata.outcome.turn, metadata.outcome.errorMessage]))
+      .toEqual([['finished', 'ses_child:'], ['running', 'ses_1:']].map(([key, turn]) => [key, 'error', turn, expect.stringContaining('owner turned off agent tools and workflows')]));
+    expect(JSON.stringify(ended)).not.toContain('the answer');
+    expect(JSON.stringify(ended)).not.toContain('the child answer');
+
+    await request(app).post('/api/openchamber/node/outbox/ack').set('authorization', 'Bearer oc_client_a').send({ ids: ended.map(({ id }) => id) }).expect(200, { acknowledged: 3 });
+    expect(await collected()).toEqual([]);
+    off.clear();
+    expect(await collected()).toEqual([]);
   });
 });
