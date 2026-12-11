@@ -30,3 +30,23 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 nsh-platform-macos = "=0.9.0"
+
+# The collator behind localeCompare and Intl.Collator (src/collation/apple.rs).
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+core-foundation-sys = "=0.8.7"
+nsh-js = { version = "=0.9.0", default-features = false, optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Globalization"] }
+nsh-js = { version = "=0.9.0", default-features = false, optional = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+libloading = "=0.8.9"
+nsh-js = { version = "=0.9.0", default-features = false, optional = true }
+
+[features]
+default = ["locale-compare-hook"]
+# Registers the collator with nsh-js's localeCompare hook. Needs
+# patches/nsh-js-locale-compare-hook.patch in patches/nsh/series (and nsh-js
+# in patches/nsh/crates): without it nsh_js::set_collator does not exist.
+locale-compare-hook = ["dep:nsh-js"]

@@ -2,7 +2,7 @@ import React from 'react';
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { updateDesktopSettings } from '@/lib/persistence';
-import { useI18n } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n/useI18n';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import {

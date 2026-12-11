@@ -16,7 +16,7 @@ const defaultDependencies: ResumeDependencies = {
   restore: unarchiveSession,
   reportFailure: async () => {
     const { toast } = await import('sonner');
-    const { formatMessage, useI18nStore } = await import('@/lib/i18n');
+    const { formatMessage, useI18nStore } = await import('@/lib/i18n/store');
     toast.error(formatMessage(useI18nStore.getState().dictionary, 'sessions.sidebar.session.restore.error'));
   },
 };

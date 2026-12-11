@@ -70,8 +70,9 @@ mock.module('@/components/ui', () => ({
   },
 }));
 
-mock.module('@/lib/i18n', () => ({
+mock.module('@/lib/i18n/store', () => ({
   formatMessage: (_dictionary: unknown, key: string) => key,
+  initializeLocale: () => undefined,
   useI18nStore: { getState: () => ({ dictionary: {} }) },
 }));
 

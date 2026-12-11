@@ -3,7 +3,7 @@ import { resolveWorktreeTeardownCommands } from '@/lib/sharedTrustConfirmation';
 import { normalizePath as normalizePathImpl } from '@/lib/pathNormalization';
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { toast } from '@/components/ui';
-import { formatMessage, useI18nStore } from '@/lib/i18n';
+import { formatMessage, useI18nStore } from '@/lib/i18n/store';
 import type { WorktreeMetadata } from '@/types/worktree';
 import { git } from '@/lib/gitApi';
 import { runBoundRemoteBranchDelete } from '@/lib/boundGitNetworkOperation';

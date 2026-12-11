@@ -1,0 +1,96 @@
+packages/ui/src/lib/desktop.ts	packages/ui/src/lib/desktop.test.ts
+packages/ui/src/lib/device.ts	packages/ui/src/lib/device.test.ts
+packages/ui/src/lib/locations/location.ts	packages/ui/src/lib/locations/location.test.ts
+packages/ui/src/contexts/useThemeSystem.ts	none linked
+packages/ui/src/hooks/useRuntimeAPIs.ts	none linked
+packages/ui/src/hooks/useSettingsDirectory.ts	packages/ui/src/hooks/useSettingsDirectory.test.ts
+packages/ui/src/lib/url.ts	packages/ui/src/lib/url.test.ts
+packages/ui/src/lib/vscodeBootstrap.ts	packages/ui/src/lib/vscodeBootstrap.test.ts
+packages/ui/src/lib/shortcuts/index.ts	none linked
+packages/ui/src/lib/platform.ts	none linked
+packages/ui/src/lib/runtimeSurface.ts	packages/ui/src/lib/runtimeSurface.test.ts
+packages/ui/src/components/references/useReferenceImagePreview.tsx	packages/ui/src/components/references/useReferenceImagePreview.test.ts
+packages/ui/src/components/chat/columnAgentLevel.ts	packages/ui/src/components/chat/columnAgentLevel.test.ts
+packages/ui/src/components/chat/composer/input/composerMentionTokens.ts	none linked
+packages/ui/src/components/chat/composer/input/handleComposerSendFailure.ts	packages/ui/src/components/chat/composer/input/handleComposerSendFailure.test.ts
+packages/ui/src/components/chat/composer/input/recordLinkedReferences.ts	none linked
+packages/ui/src/components/chat/composer/input/refuseSpaceModel.ts	none linked
+packages/ui/src/components/chat/composer/input/saveAttachmentsHeldForSend.ts	none linked
+packages/ui/src/components/chat/composer/sessionReferences.ts	packages/ui/src/components/chat/composer/sessionReferences.test.ts
+packages/ui/src/components/chat/composer/state/machineTargetOptions.ts	packages/ui/src/components/chat/composer/state/machineTargetOptions.test.ts
+packages/ui/src/components/chat/composer/submit/buildOutgoingMessage.ts	none linked
+packages/ui/src/components/chat/inputHistory.ts	packages/ui/src/components/chat/inputHistory.test.ts
+packages/ui/src/components/chat/lib/runningActionsNote.ts	packages/ui/src/components/chat/lib/runningActionsNote.test.ts
+packages/ui/src/components/chat/sharePages/received/takeShareLink.ts	none linked
+packages/ui/src/components/layout/sidebarFilesTree/treePaths.ts	none linked
+packages/ui/src/components/views/files/moveWorkspacePath.ts	packages/ui/src/components/views/files/moveWorkspacePath.test.ts
+packages/ui/src/components/views/files/view/fileViewEntries.ts	none linked
+packages/ui/src/components/views/files/view/fileViewPaths.ts	packages/ui/src/components/views/files/view/fileViewPaths.test.ts
+packages/ui/src/hooks/useEffectiveDirectory.ts	none linked
+packages/ui/src/lib/attachmentIdentity.ts	packages/ui/src/lib/attachmentIdentity.test.ts
+packages/ui/src/lib/btw.ts	packages/ui/src/lib/btw.test.ts
+packages/ui/src/lib/chatDirectories.ts	packages/ui/src/lib/chatDirectories.test.ts
+packages/ui/src/lib/chatDraftPersistence.ts	packages/ui/src/lib/chatDraftPersistence.test.ts
+packages/ui/src/lib/cycleThinkingVariant.ts	none linked
+packages/ui/src/lib/fileDrafts.ts	packages/ui/src/lib/fileDrafts.test.ts
+packages/ui/src/lib/guests/mentions.ts	none linked
+packages/ui/src/lib/guests/run-command.ts	none linked
+packages/ui/src/lib/magicPrompts.ts	packages/ui/src/lib/magicPrompts.test.ts
+packages/ui/src/lib/messages/contextParts.ts	packages/ui/src/lib/messages/contextParts.test.ts
+packages/ui/src/lib/modelEfforts.ts	packages/ui/src/lib/modelEfforts.test.ts
+packages/ui/src/lib/received-pages/link.ts	none linked
+packages/ui/src/lib/shortcuts/schema.ts	packages/ui/src/lib/shortcuts/schema.test.ts
+packages/ui/src/lib/spaces/space-model-access.ts	packages/ui/src/lib/spaces/space-model-access.test.ts
+packages/ui/src/lib/spaces/space-repair.ts	packages/ui/src/lib/spaces/space-repair.test.ts
+packages/ui/src/lib/spaces/space-send.ts	packages/ui/src/lib/spaces/space-send.test.ts
+packages/ui/src/stores/messageQueueAttachments.ts	none linked
+packages/ui/src/stores/messageQueueStore.ts	packages/ui/src/stores/messageQueueStore.test.ts;packages/ui/src/stores/messageQueueStore.server.test.ts
+packages/ui/src/stores/useAutoReviewStore.ts	packages/ui/src/stores/useAutoReviewStore.test.ts
+packages/ui/src/stores/useEnterprisePolicyStore.ts	packages/ui/src/stores/useEnterprisePolicyStore.test.ts
+packages/ui/src/stores/useFileSearchStore.ts	packages/ui/src/stores/useFileSearchStore.test.ts
+packages/ui/src/stores/useFilesViewTabsStore.ts	packages/ui/src/stores/useFilesViewTabsStore.windows.test.ts;packages/ui/src/stores/useFilesViewTabsStore.test.ts
+packages/ui/src/stores/useHeldQueuedSendStore.ts	none linked
+packages/ui/src/stores/usePermissionHookStore.ts	packages/ui/src/stores/usePermissionHookStore.test.ts
+packages/ui/src/stores/useRoutingStore.ts	packages/ui/src/stores/useRoutingStore.test.ts
+packages/ui/src/stores/useSessionGoalArmStore.ts	none linked
+packages/ui/src/stores/useSnippetsStore.ts	packages/ui/src/stores/useSnippetsStore.test.ts
+packages/ui/src/sync/model-attachment-paths.ts	packages/ui/src/sync/model-attachment-paths.test.ts
+packages/ui/src/sync/opencode-startup-gate.ts	packages/ui/src/sync/opencode-startup-gate.test.ts
+packages/ui/src/sync/selection-store.ts	packages/ui/src/sync/selection-store.test.ts
+packages/ui/src/sync/session-actions.ts	packages/ui/src/sync/session-actions.compact.test.ts;packages/ui/src/sync/session-actions.retry-pick.test.ts;packages/ui/src/sync/session-actions.test.ts;packages/ui/src/sync/session-actions.connection-lost.test.ts
+packages/ui/src/sync/session-selection.ts	packages/ui/src/sync/session-selection.test.ts
+packages/ui/src/sync/user-message-resume.ts	packages/ui/src/sync/user-message-resume.test.ts
+packages/ui/src/components/chat/chatColumnSession.ts	none linked
+packages/ui/src/components/chat/composer/input/useStableHandler.ts	none linked
+packages/ui/src/components/chat/composer/state/composerText.ts	none linked
+packages/ui/src/components/chat/composer/state/useDictationOrigin.ts	none linked
+packages/ui/src/components/chat/composer/state/usePendingComposerText.ts	none linked
+packages/ui/src/components/chat/pinnedComposerSelection.ts	packages/ui/src/components/chat/pinnedComposerSelection.test.ts
+packages/ui/src/components/chat/useChatSurfaceMode.ts	none linked
+packages/ui/src/hooks/useHeldQueuedSendRestore.ts	none linked
+packages/ui/src/hooks/useKeybind.ts	none linked
+packages/ui/src/hooks/useSendWhenSpaceReady.ts	none linked
+packages/ui/src/hooks/useSessionActivity.ts	packages/ui/src/hooks/useSessionActivity.test.tsx
+packages/ui/src/lib/dictation/composerRecording.ts	none linked
+packages/ui/src/lib/spaces/space-model-offer.ts	none linked
+packages/ui/src/lib/spaces/useComposerFollowsSpace.ts	none linked
+packages/ui/src/lib/trackers/matchTrackerUrl.ts	packages/ui/src/lib/trackers/matchTrackerUrl.test.ts
+packages/ui/src/sync/use-session-permission-mode.ts	none linked
+packages/ui/src/components/chat/composer/state/abortShortcutReach.ts	packages/ui/src/components/chat/composer/state/abortShortcutReach.test.ts
+packages/ui/src/components/chat/composer/state/promptHistorySearchRoute.ts	packages/ui/src/components/chat/composer/state/promptHistorySearchRoute.test.ts
+packages/ui/src/components/chat/hooks/useChatTurnNavigation.ts	packages/ui/src/components/chat/hooks/useChatTurnNavigation.test.ts
+packages/ui/src/components/connection/connectionRecovery.ts	none linked
+packages/ui/src/components/layout/rightSlot.ts	none linked
+packages/ui/src/hooks/useDebouncedValue.ts	none linked
+packages/ui/src/hooks/usePermissionModesLock.ts	none linked
+packages/ui/src/lib/closeTabTarget.ts	packages/ui/src/lib/closeTabTarget.test.ts
+packages/ui/src/lib/locations/nodes-store.ts	packages/ui/src/lib/locations/nodes-store.test.ts
+packages/ui/src/lib/runtime-auth-expiry.ts	none linked
+packages/ui/src/lib/trackers/sessionStatus.ts	packages/ui/src/lib/trackers/sessionStatus.test.ts
+packages/ui/src/lib/unconfirmedSends.ts	packages/ui/src/lib/unconfirmedSends.test.ts
+packages/ui/src/lib/utils.ts	none linked
+packages/ui/src/stores/contextStore.ts	none linked
+packages/ui/src/stores/useAgentsStore.ts	packages/ui/src/stores/useAgentsStore.catalog-refresh.test.ts;packages/ui/src/stores/useAgentsStore.subagents.test.tsx;packages/ui/src/stores/useAgentsStore.config-reload.test.ts;packages/ui/src/stores/useAgentsStore.test.ts
+packages/ui/src/stores/useInlineCommentDraftStore.ts	packages/ui/src/stores/useInlineCommentDraftStore.windows.test.ts;packages/ui/src/stores/useInlineCommentDraftStore.callerId.test.ts;packages/ui/src/stores/useInlineCommentDraftStore.bounds.test.ts;packages/ui/src/stores/useInlineCommentDraftStore.provider.test.ts;packages/ui/src/stores/useInlineCommentDraftStore.terminal.test.ts
+packages/ui/src/sync/input-store.ts	packages/ui/src/sync/input-store.desktopPath.test.ts;packages/ui/src/sync/input-store.test.ts
+packages/ui/src/sync/sync-context.tsx	packages/ui/src/sync/sync-context-selection-boundary.test.tsx

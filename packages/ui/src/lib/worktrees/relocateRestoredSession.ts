@@ -1,7 +1,7 @@
 import type { Session } from '@/lib/opencode/model';
 import { toast } from '@/components/ui';
 import { createSessionOwnershipIndex } from '@/components/session/sidebar/sessions/sessionOwnership';
-import { formatMessage, useI18nStore } from '@/lib/i18n';
+import { formatMessage, useI18nStore } from '@/lib/i18n/store';
 import { opencodeClient } from '@/lib/opencode/client';
 import { normalizePath } from '@/lib/pathNormalization';
 import { createSessionLineage } from '@/stores/sessionLineage';

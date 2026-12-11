@@ -1,5 +1,5 @@
 import { toast } from 'sonner';
-import { formatMessage, useI18nStore } from '@/lib/i18n';
+import { formatMessage, useI18nStore } from '@/lib/i18n/store';
 import { useRoutingStore } from '@/stores/useRoutingStore';
 import { useUIStore } from '@/stores/useUIStore';
 

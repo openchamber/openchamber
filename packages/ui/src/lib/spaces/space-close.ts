@@ -1,7 +1,7 @@
 
 import { toast } from '@/components/ui';
 import { isVSCodeRuntime } from '@/lib/desktop';
-import { formatMessage, useI18nStore, type I18nKey, type I18nParams } from '@/lib/i18n';
+import { formatMessage, useI18nStore, type I18nKey, type I18nParams } from '@/lib/i18n/store';
 import { normalizePath } from '@/lib/pathNormalization';
 import { useGlobalSessionStatusStore } from '@/sync/global-session-status';
 import { useUIStore } from '@/stores/useUIStore';

@@ -185,6 +185,7 @@ mock.module("@/stores/useSessionGoalArmStore", () => ({
 
 mock.module("@/stores/useGlobalSessionsStore", () => ({
   useGlobalSessionsStore: {
+    subscribe: () => () => undefined,
     getState: () => ({
       activeSessions: [],
       archivedSessions: [],

@@ -5,3 +5,4 @@ macos-oversized-text-rgba8.patch
 0004-test-text-lines.patch
 web-transcript-native-scrollbar.patch
 0003-load-error-fails-file.patch
+../nsh-js-locale-compare-hook.patch

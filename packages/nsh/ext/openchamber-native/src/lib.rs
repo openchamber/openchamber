@@ -5,6 +5,7 @@
 
 use nsh_core::prelude::*;
 
+mod collation;
 mod composer_language;
 mod emoji;
 mod files;
@@ -14,6 +15,7 @@ mod sync;
 mod text_probe;
 pub mod transcript;
 
+pub use collation::Collation;
 pub use composer_language::{Chip, ComposerLanguage, LanguageContext, Reading, Segment, SessionLink};
 pub use emoji::{Emoji, EmojiMatch};
 pub use files::{DroppedFile, DroppedFiles, FileDropEvent, FileDropZone};
@@ -25,8 +27,10 @@ pub use transcript::{PartImage, PartText, ToolDiff, ToolOutput, Transcript};
 /// What the crate exports to TSX, imported from `openchamber-native`.
 #[native_module("openchamber-native")]
 fn native(registry: &mut Registry) {
+    collation::register();
     registry
         .module::<Native>()
+        .module::<Collation>()
         .module::<Data>()
         .module::<Workspace>()
         .module::<TextProbe>()

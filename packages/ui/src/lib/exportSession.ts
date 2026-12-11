@@ -1,7 +1,7 @@
 import type { Message, Part } from '@/lib/opencode/model';
 import { hasParts } from '@/lib/opencode/model';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
-import { getCurrentIntlLocale } from '@/lib/i18n';
+import { getCurrentIntlLocale } from '@/lib/i18n/intl';
 import { isVSCodeRuntime, openDesktopPath, revealDesktopPath, saveDesktopMarkdownFile } from '@/lib/desktop';
 import { getRevealLabelKey } from '@/lib/utils';
 import { readContextPart } from '@/lib/messages/contextParts';

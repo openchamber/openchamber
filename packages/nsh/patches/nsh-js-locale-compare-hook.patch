@@ -1,0 +1,380 @@
+diff --git a/crates/nsh-js/src/collator.rs b/crates/nsh-js/src/collator.rs
+new file mode 100644
+index 0000000..3f960c9
+--- /dev/null
++++ b/crates/nsh-js/src/collator.rs
+@@ -0,0 +1,48 @@
++//! The collator `String.prototype.localeCompare` asks, provided by the
++//! host. QuickJS has no ICU, and its `localeCompare` compares code units
++//! (`"a".localeCompare("B")` is 1 where a browser's is -1) and ignores
++//! `numeric`; a host that has a collator (the platform's, an ICU it ships)
++//! registers it here, and `localeCompare` answers with it. Without one,
++//! or where it declines a pair, the engine's comparison answers as before.
++
++use std::cmp::Ordering;
++use std::sync::{Arc, PoisonError, RwLock};
++
++/// `Intl.Collator`'s `sensitivity`: which differences make two strings
++/// unequal.
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
++pub enum Sensitivity {
++    /// Base letters only: `a = á = A`.
++    Base,
++    /// Base letters and accents: `a ≠ á`, `a = A`.
++    Accent,
++    /// Base letters and case: `a ≠ A`, `a = á`.
++    Case,
++    /// Every difference; the default.
++    Variant,
++}
++
++/// Compares `a` with `b` in `locale` (a BCP 47 tag without its Unicode
++/// extension; `None` for the host's default) at `sensitivity`, with runs
++/// of digits by value when `numeric`. `None` declines: the engine's own
++/// comparison answers.
++pub type Collator =
++    Arc<dyn Fn(&str, &str, Option<&str>, Sensitivity, bool) -> Option<Ordering> + Send + Sync>;
++
++static COLLATOR: RwLock<Option<Collator>> = RwLock::new(None);
++
++/// Sets the collator every runtime of the process asks from its next
++/// `localeCompare` call on (`None`: none, the engine's comparison). It is
++/// read at each call, so a collator set after a runtime started still
++/// serves that runtime's later calls.
++pub fn set_collator(collator: Option<Collator>) {
++    *COLLATOR.write().unwrap_or_else(PoisonError::into_inner) = collator;
++}
++
++/// The collator set, if any.
++pub(crate) fn collator() -> Option<Collator> {
++    COLLATOR
++        .read()
++        .unwrap_or_else(PoisonError::into_inner)
++        .clone()
++}
+diff --git a/crates/nsh-js/src/lib.rs b/crates/nsh-js/src/lib.rs
+index a4012fe..cf046e2 100644
+--- a/crates/nsh-js/src/lib.rs
++++ b/crates/nsh-js/src/lib.rs
+@@ -15,6 +15,7 @@ mod canvas;
+ mod chunks;
+ mod classes;
+ mod clock;
++mod collator;
+ mod components;
+ mod console;
+ mod coverage;
+@@ -70,6 +71,7 @@ pub use crate::{
+         BUNDLE_NAME, BYTECODE_VERSION, Strip, compile_bytecode, compile_bytecode_with,
+         compile_chunk_bytecode,
+     },
++    collator::{Collator, Sensitivity, set_collator},
+     coverage::{COVERAGE_GLOBAL, CoveragePoint, CoverageSink, CoverageSnapshot, CoveredModule},
+     declarations::type_definitions,
+     env::Release,
+diff --git a/crates/nsh-js/src/web/format/collate.rs b/crates/nsh-js/src/web/format/collate.rs
+new file mode 100644
+index 0000000..596d3e2
+--- /dev/null
++++ b/crates/nsh-js/src/web/format/collate.rs
+@@ -0,0 +1,178 @@
++//! `String.prototype.localeCompare` (ECMA-402 §19.1.1) over the host's
++//! collator ([`crate::set_collator`]). The arguments are taken as
++//! `Intl.Collator` takes them: `this` must not be null or undefined, both
++//! strings go through `ToString`, `locales` is canonicalized and `options`
++//! read in the constructor's order, so a malformed tag or an option out of
++//! range throws as in a browser. The collator gets the first requested
++//! locale (else the device's), `sensitivity` and `numeric`. `usage:
++//! "search"`, `caseFirst: "upper"`/`"lower"`, `ignorePunctuation: true`
++//! and a `collation` ask for what it does not take: they, a missing
++//! collator and a pair it declines get the engine's comparison, which was
++//! the method before.
++
++use std::cmp::Ordering;
++use std::ffi::c_int;
++
++use rquickjs::qjs;
++
++use super::{bool_option, get, options, requested, string_option};
++use crate::collator::{Sensitivity, collator};
++use crate::web::js::{self, Args, Ctx, R, Raw, Throw, V};
++
++fn sensitivity(name: Option<&str>) -> Sensitivity {
++    match name {
++        Some("base") => Sensitivity::Base,
++        Some("accent") => Sensitivity::Accent,
++        Some("case") => Sensitivity::Case,
++        _ => Sensitivity::Variant,
++    }
++}
++
++/// A Unicode `type` sequence (`phonebk`, `pinyin-x`): `collation`'s form.
++fn is_collation_type(value: &str) -> bool {
++    value.split('-').all(|part| {
++        (3..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric())
++    })
++}
++
++/// The locale the collator gets: the tag without its Unicode extension.
++fn collator_locale(tag: &str) -> Option<&str> {
++    let base = tag.split("-u-").next().unwrap_or_default();
++    (!base.is_empty()).then_some(base)
++}
++
++fn compare(cx: Ctx, this: Raw, args: Args<'_>, engine: Raw) -> R<V> {
++    if js::is_nullish(this) {
++        return Err(js::type_error(
++            cx,
++            "String.prototype.localeCompare called on null or undefined",
++        ));
++    }
++    // SAFETY: ToString of live values; each result is owned by its `V`.
++    let text = V::checked(cx, unsafe { qjs::JS_ToString(cx, this) })?;
++    // SAFETY: as above.
++    let that = V::checked(cx, unsafe { qjs::JS_ToString(cx, args.get(0)) })?;
++    let requested = requested(cx, args.get(1))?;
++    let o = options(cx, args.get(2))?;
++    let usage = string_option(cx, &o, "usage", &["sort", "search"])?;
++    string_option(cx, &o, "localeMatcher", &["lookup", "best fit"])?;
++    let collation = js::opt_string(cx, get(cx, &o, "collation")?.raw())?;
++    if let Some(name) = &collation
++        && !is_collation_type(name)
++    {
++        return Err(js::range_error(cx, &format!("Invalid collation: {name}")));
++    }
++    let numeric = bool_option(cx, &o, "numeric")?.unwrap_or(false);
++    let case_first = string_option(cx, &o, "caseFirst", &["upper", "lower", "false"])?;
++    let sensitivity = sensitivity(string_option(
++        cx,
++        &o,
++        "sensitivity",
++        &["base", "accent", "case", "variant"],
++    )?);
++    let ignore_punctuation = bool_option(cx, &o, "ignorePunctuation")?.unwrap_or(false);
++    let taken = usage != Some("search")
++        && matches!(case_first, None | Some("false"))
++        && !ignore_punctuation
++        && collation.is_none();
++    if taken && let Some(collator) = collator() {
++        if js::same(text.raw(), that.raw()) {
++            return Ok(V::num(0.0));
++        }
++        let a = js::to_string(cx, text.raw())?;
++        let b = js::to_string(cx, that.raw())?;
++        let tag = match requested.first() {
++            Some(tag) => tag.clone(),
++            None => crate::env::locale(cx).as_str().to_owned(),
++        };
++        if let Some(order) = collator(&a, &b, collator_locale(&tag), sensitivity, numeric) {
++            return Ok(V::num(match order {
++                Ordering::Less => -1.0,
++                Ordering::Equal => 0.0,
++                Ordering::Greater => 1.0,
++            }));
++        }
++    }
++    js::call(cx, engine, text.raw(), &[that.raw()])
++}
++
++/// The method: the engine's own `localeCompare` is its one data value.
++unsafe extern "C" fn locale_compare(
++    cx: Ctx,
++    this: Raw,
++    argc: c_int,
++    argv: *mut Raw,
++    _magic: c_int,
++    data: *mut Raw,
++) -> Raw {
++    // SAFETY: QuickJS passes `argc` live arguments and the data value
++    // `install` gave the function.
++    let (args, engine) = unsafe { (Args::new(argc, argv), *data) };
++    match compare(cx, this, args, engine) {
++        Ok(v) => v.take(),
++        Err(Throw) => qjs::JS_EXCEPTION,
++    }
++}
++
++/// Replaces `String.prototype.localeCompare` with the method above, which
++/// keeps the engine's for what the collator does not answer. Runs with the
++/// host's globals, before hardening freezes the prototype.
++pub(super) fn install(cx: Ctx) -> R<()> {
++    let g = js::global(cx);
++    let string = js::get(cx, g.raw(), "String")?;
++    let proto = js::get(cx, string.raw(), "prototype")?;
++    let engine = js::get(cx, proto.raw(), "localeCompare")?;
++    if !js::is_function(cx, engine.raw()) {
++        return Ok(());
++    }
++    let mut data = [engine.raw()];
++    // SAFETY: the new function keeps its own reference to the data value.
++    let method = V::checked(cx, unsafe {
++        qjs::JS_NewCFunctionData(cx, Some(locale_compare), 1, 0, 1, data.as_mut_ptr())
++    })?;
++    let name = js::string(cx, "localeCompare")?;
++    // SAFETY: the properties take the values; non-enumerable, as built-in
++    // methods and their names are.
++    unsafe {
++        qjs::JS_DefinePropertyValueStr(
++            cx,
++            method.raw(),
++            c"name".as_ptr(),
++            name.take(),
++            qjs::JS_PROP_CONFIGURABLE as c_int,
++        );
++        qjs::JS_DefinePropertyValueStr(
++            cx,
++            proto.raw(),
++            c"localeCompare".as_ptr(),
++            method.take(),
++            (qjs::JS_PROP_WRITABLE | qjs::JS_PROP_CONFIGURABLE) as c_int,
++        );
++    }
++    Ok(())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn reads_the_sensitivity_option() {
++        assert_eq!(sensitivity(Some("base")), Sensitivity::Base);
++        assert_eq!(sensitivity(Some("accent")), Sensitivity::Accent);
++        assert_eq!(sensitivity(Some("case")), Sensitivity::Case);
++        assert_eq!(sensitivity(Some("variant")), Sensitivity::Variant);
++        assert_eq!(sensitivity(None), Sensitivity::Variant);
++    }
++
++    #[test]
++    fn takes_collation_types_and_strips_the_unicode_extension() {
++        assert!(is_collation_type("phonebk"));
++        assert!(is_collation_type("pinyin-abc"));
++        assert!(!is_collation_type("ab"));
++        assert!(!is_collation_type("toolongname"));
++        assert_eq!(collator_locale("uk-UA"), Some("uk-UA"));
++        assert_eq!(collator_locale("de-DE-u-co-phonebk"), Some("de-DE"));
++        assert_eq!(collator_locale(""), None);
++    }
++}
+diff --git a/crates/nsh-js/src/web/format/mod.rs b/crates/nsh-js/src/web/format/mod.rs
+index b03caa4..2432061 100644
+--- a/crates/nsh-js/src/web/format/mod.rs
++++ b/crates/nsh-js/src/web/format/mod.rs
+@@ -45,6 +45,9 @@
+ //! named zones the app ships. TypeScript declares all of it in its
+ //! ECMAScript library (`lib.es2023`), so `globals.d.ts` does not.
+ //!
++//! `String.prototype.localeCompare` compares with the collator the host
++//! provides ([`crate::set_collator`]; `collate.rs`), else as the engine does.
++//!
+ //! Not there: `Collator`, `PluralRules`, `DisplayNames`, `Segmenter`,
+ //! `Intl.Locale`; named time
+ //! zones the app does not ship, long zone names of languages other than
+@@ -54,6 +57,7 @@
+ //! `currencySign: "accounting"` (written as `standard`) and currency names
+ //! (written as codes). The constructors need `new`.
+ 
++mod collate;
+ mod date;
+ mod list;
+ mod locale;
+@@ -1593,7 +1597,7 @@ pub(crate) fn install(cx: Ctx) -> R<()> {
+             }
+         }
+     }
+-    Ok(())
++    collate::install(cx)
+ }
+ 
+ /// The `Intl` object: the namespace of the classes.
+diff --git a/crates/nsh-js/tests/web.rs b/crates/nsh-js/tests/web.rs
+index fabee56..fba426c 100644
+--- a/crates/nsh-js/tests/web.rs
++++ b/crates/nsh-js/tests/web.rs
+@@ -1,7 +1,9 @@
+ //! Web APIs installed by the host: encoding, URL, headers, abort and fetch.
+ 
+ use nsh_core::{Op, platform::HttpCache};
+-use nsh_js::{FetchEvent, FetchOp, Host, HttpBody, HttpHead, HttpRequest, NetworkQueue};
++use nsh_js::{
++    FetchEvent, FetchOp, Host, HostOptions, HttpBody, HttpHead, HttpRequest, NetworkQueue,
++};
+ 
+ /// The requests started in `queue`.
+ fn started(queue: &NetworkQueue) -> Vec<(u32, &HttpRequest)> {
+@@ -68,6 +70,75 @@ fn lazy_globals_resolve_and_can_be_replaced() {
+     );
+ }
+ 
++/// `localeCompare` asks the collator the host set, takes its arguments as
++/// `Intl.Collator` does, keeps the engine's comparison where the collator
++/// is unset or the options ask for more, and survives hardening. One test:
++/// the collator is process-wide.
++#[test]
++fn locale_compare_asks_the_host_collator() {
++    use std::cmp::Ordering;
++    use std::sync::{Arc, Mutex};
++
++    use nsh_js::Sensitivity;
++
++    const SCRIPT: &str = r#"
++        const name = (run) => { try { run(); return "none"; } catch (e) { return e.name; } };
++        globalThis.out = [
++            Math.sign("a".localeCompare("B")),
++            Math.sign("B".localeCompare("a")),
++            Math.sign("x".localeCompare("x")),
++            Math.sign("file10".localeCompare("file2", "uk-UA", { numeric: true, sensitivity: "base" })),
++            Math.sign("b".localeCompare("A", undefined, { caseFirst: "upper" })),
++            Math.sign(String.prototype.localeCompare.call(5, 10)),
++            String.prototype.localeCompare.length,
++            String.prototype.localeCompare.name,
++            name(() => String.prototype.localeCompare.call(null, "a")),
++            name(() => "a".localeCompare("b", undefined, { sensitivity: "loose" })),
++            name(() => "a".localeCompare("b", "not a tag")),
++            Object.isFrozen(String.prototype),
++        ].join(",");
++    "#;
++
++    let plain = Host::new().unwrap();
++    assert_eq!(
++        run(&plain, SCRIPT),
++        "1,-1,0,-1,1,1,1,localeCompare,TypeError,RangeError,RangeError,false"
++    );
++
++    let calls = Arc::new(Mutex::new(Vec::new()));
++    let seen = calls.clone();
++    nsh_js::set_collator(Some(Arc::new(
++        move |a: &str, b: &str, locale: Option<&str>, sensitivity: Sensitivity, numeric: bool| {
++            seen.lock()
++                .unwrap()
++                .push(format!("{a}|{b}|{}|{sensitivity:?}|{numeric}", locale.unwrap_or("-")));
++            Some(a.to_lowercase().cmp(&b.to_lowercase()))
++        },
++    )));
++    let hardened = Host::with_options(HostOptions {
++        harden: true,
++        ..HostOptions::default()
++    })
++    .unwrap();
++    let out = run(&hardened, SCRIPT);
++    // A collator that declines leaves the engine's answer.
++    nsh_js::set_collator(Some(Arc::new(
++        |_: &str, _: &str, _: Option<&str>, _: Sensitivity, _: bool| -> Option<Ordering> { None },
++    )));
++    let declined = run(&hardened, "globalThis.out = Math.sign(\"a\".localeCompare(\"B\"));");
++    nsh_js::set_collator(None);
++
++    assert_eq!(
++        out,
++        "-1,1,0,-1,1,1,1,localeCompare,TypeError,RangeError,RangeError,true"
++    );
++    assert_eq!(declined, "1");
++    let calls = calls.lock().unwrap();
++    assert_eq!(calls.len(), 4, "{calls:?}");
++    assert!(calls.contains(&"file10|file2|uk-UA|Base|true".to_owned()), "{calls:?}");
++    assert!(calls[0].starts_with("a|B|") && calls[0].ends_with("|Variant|false"), "{calls:?}");
++}
++
+ #[test]
+ fn text_encoding_round_trips() {
+     let host = Host::new().unwrap();

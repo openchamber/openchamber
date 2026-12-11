@@ -61,6 +61,9 @@ const subscribers: AppSubscribers = {
   },
 };
 
+/** The stop of every listener added and not yet removed, for removeAllListeners. */
+const active = new Set<() => void>();
+
 export const App = {
   async getState(): Promise<AppState> {
     return { isActive: untracked(lifecycle) === "active" };
@@ -77,9 +80,16 @@ export const App = {
     throw unimplemented("App", "minimizeApp");
   },
   async addListener<Name extends keyof AppEvents>(event: Name, listener: Listener<AppEvents[Name]>): Promise<PluginListenerHandle> {
-    return handle(subscribers[event](listener));
+    if (!Object.prototype.hasOwnProperty.call(subscribers, event)) throw unimplemented("App", `addListener("${String(event)}")`);
+    const stop = subscribers[event](listener);
+    active.add(stop);
+    return handle(() => {
+      active.delete(stop);
+      stop();
+    });
   },
   async removeAllListeners(): Promise<void> {
-    throw unimplemented("App", "removeAllListeners");
+    for (const stop of [...active]) stop();
+    active.clear();
   },
 };

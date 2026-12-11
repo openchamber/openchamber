@@ -1,7 +1,7 @@
 import { abortCurrentOperation, patchSessionMetadata, type MetadataWriteCondition } from '@/sync/session-actions';
 import type { Metadata } from '@/lib/opencode/model';
 import { distillGoalObjective } from '@/lib/smallModel';
-import { formatMessage, useI18nStore } from '@/lib/i18n';
+import { formatMessage, useI18nStore } from '@/lib/i18n/store';
 import { toast } from '@/components/ui';
 import { deleteGoalObjectiveFile, writeEditedGoalObjectiveFile, writeGoalObjectiveFile } from '@/lib/goalObjectiveFiles';
 import { wrapSystemReminder } from '@/lib/systemReminder';

@@ -1,7 +1,7 @@
 
 import { toast } from '@/components/ui';
 import { resolveGitRepositoryPrefix, validateWorktreeDirectory } from '@/lib/gitApi';
-import { formatMessage, useI18nStore } from '@/lib/i18n';
+import { formatMessage, useI18nStore } from '@/lib/i18n/store';
 import type { ProjectRef } from '@/lib/openchamberConfig';
 import { normalizePath } from '@/lib/pathNormalization';
 import { waitForWorktreeGitReady } from '@/lib/worktrees/worktreeBootstrap';

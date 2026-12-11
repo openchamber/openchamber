@@ -3022,8 +3022,6 @@ dependencies = [
 [[package]]
 name = "nsh-js"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9dd4509f324d23df7d96d5516fbf5f72fe4cd07f46f4deb0a1461ab8d6953cfb"
 dependencies = [
  "futures-util",
  "getrandom 0.4.4",
@@ -3576,15 +3574,19 @@ dependencies = [
 name = "openchamber-native"
 version = "0.1.0"
 dependencies = [
+ "core-foundation-sys",
+ "libloading",
  "net-trust",
  "nsh-base",
  "nsh-core",
+ "nsh-js",
  "nsh-platform-macos",
  "opencode-kit",
  "rustls",
  "serde",
  "serde_json",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

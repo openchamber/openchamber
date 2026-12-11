@@ -67,7 +67,7 @@ import { resolveCheckedSendSelection } from "./session-selection"
 export { resolveSendSelection } from "./session-selection"
 import { markSessionViewed } from "./notification-store"
 import { releaseKeptUnreadMarks } from "./session-unread"
-import { setActiveSession } from "./sync-context"
+import { setActiveSession } from "./viewed-sessions"
 import {
   adoptSessionMove,
   createSession as createSessionAction,

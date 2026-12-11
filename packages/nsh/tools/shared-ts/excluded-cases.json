@@ -30,5 +30,15 @@
       "module": null,
       "reason": "the error is JSON.stringify's own, and each engine words it differently (Bun: \"JSON.stringify cannot serialize cyclic structures.\", QuickJS: \"circular reference\")"
     }
+  },
+  "lib/magicPrompts.test.ts": {
+    "loadMagicPrompts > reads the prompts of the directory as sessionDirectory, so a space folder stays on the host": {
+      "module": null,
+      "reason": "the test's fetch mock parses the request URL without a base; packages/ui's runtime switch makes it absolute, NSH's sends a same-origin path that the host fetch carries over the Routes bridge (window repair 4a0b5dbba0 bridges test). cases/lib/magicPrompts.cases.js records the same path, query and headers with a base"
+    },
+    "loadMagicPrompts > a failed or malformed read rejects instead of giving built-in text": {
+      "module": null,
+      "reason": "the test's fetch mock parses the request URL without a base; packages/ui's runtime switch makes it absolute, NSH's sends a same-origin path that the host fetch carries over the Routes bridge (window repair 4a0b5dbba0 bridges test). cases/lib/magicPrompts.cases.js records the same path, query and headers with a base"
+    }
   }
 }

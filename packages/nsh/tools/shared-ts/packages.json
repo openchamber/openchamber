@@ -12,5 +12,6 @@
   "unified": "the markdown pipeline core, plain JavaScript",
   "remark-parse": "markdown to mdast, plain JavaScript",
   "mdast-util-from-markdown": "markdown to mdast, plain JavaScript; decode-named-character-reference is aliased off its DOM build",
-  "@openuidev/lang-core": "the UI block language parser, plain JavaScript"
+  "@openuidev/lang-core": "the UI block language parser, plain JavaScript",
+  "@opencode/client": "the OpenCode SDK client; in NSH its requests go through the window seam's fetch to the native Routes bridge (SDK to Routes with x-opencode-directory is proven by the window repair 4a0b5dbba0's bridges test)"
 }

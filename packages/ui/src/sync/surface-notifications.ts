@@ -3,7 +3,7 @@ import { toast } from "@/components/ui"
 import { openSessionFromToast } from "./session-navigation"
 import { getRuntimeKey } from "@/lib/runtime-switch"
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry"
-import { formatMessage, useI18nStore } from "@/lib/i18n"
+import { formatMessage, useI18nStore } from "@/lib/i18n/store"
 import { trimmedOrUndefined, showPluginNotificationToast } from "./sync-request-notifications"
 
 export const isUiFocused = (): boolean => (

@@ -1,0 +1,16 @@
+packages/ui/src/lib/pathNormalization.ts	packages/ui/src/lib/pathNormalization.test.ts
+packages/ui/src/lib/clipboard.ts	packages/ui/src/lib/clipboard.test.ts
+packages/ui/src/lib/sessionEvents.ts	packages/ui/src/lib/sessionEvents.test.ts
+packages/ui/src/lib/agentLabel.ts	packages/ui/src/lib/agentLabel.test.ts
+packages/ui/src/lib/agentColors.ts	packages/ui/src/lib/agentColors.test.ts
+packages/ui/src/components/chat/composer/editor/autocorrect.ts	packages/ui/src/components/chat/composer/editor/__tests__/autocorrect.test.ts
+packages/ui/src/components/chat/composer/editor/hostMouseDown.ts	packages/ui/src/components/chat/composer/editor/__tests__/hostMouseDown.test.ts
+packages/ui/src/components/chat/lib/scroll/timelineScrollIntent.ts	packages/ui/src/components/chat/lib/scroll/timelineScrollIntent.test.ts
+packages/ui/src/components/chat/useMobileAutocompleteMaxHeight.ts	packages/ui/src/components/chat/useMobileAutocompleteMaxHeight.test.tsx
+packages/ui/src/hooks/useAvatarImage.ts	packages/ui/src/hooks/useAvatarImage.test.tsx
+packages/ui/src/lib/dictation/use-dictation-audio-source.ts	packages/ui/src/lib/dictation/use-dictation-audio-source.test.tsx
+packages/ui/src/contexts/runtimeAPIContext.ts	none linked
+packages/ui/src/components/layout/contextPanelHeaderSlotContext.ts	none linked
+packages/ui/src/components/chat/markdown/remarkGuestLinks.ts	none linked
+packages/ui/src/lib/quota/index.ts	none linked
+packages/ui/src/lib/shortcuts/index.ts	none linked

@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import type { AccountMachine, MachineConnectOutcome, MachineGrant } from '@/lib/account/machines';
 import { accountRelayWake, type RelayWake } from '@/lib/account/relayWake';
-import { useI18n } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n/useI18n';
 import { delay } from '@/lib/timing/delay';
 import { withDeadline } from '@/lib/timing/withDeadline';
 import type { PairingConnectionPayload, PairingEndpointCandidate } from '@/lib/connectionPayload';

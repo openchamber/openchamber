@@ -338,7 +338,7 @@ bun tools/i18n/intl.mjs --check       # exit 1 when the tables differ from what 
 - A skeleton's key (`year=numeric,month=short`) lists its fields in one fixed order, `SKELETON_FIELDS` in both `intl-extract.cjs` and `date-time-format.ts`; the two lists must stay equal, or the formatter finds no pattern.
 - Locale tags whose tables are equal share one table.
 
-Time zones: the local one, `UTC` and offsets (`+08:00`) always; a named zone (scheduled tasks pick one) goes through NSH's `Intl`, which knows only the zones `nsh.json` `timeZones` lists. `Intl.Collator` (numeric table sorting), `Segmenter` and non-Gregorian calendars (the easter eggs' Chinese, Hebrew and Islamic dates) are not ported.
+Time zones: the local one, `UTC` and offsets (`+08:00`) always; a named zone (scheduled tasks pick one) goes through NSH's `Intl`, which knows only the zones `nsh.json` `timeZones` lists. `Segmenter` and non-Gregorian calendars (the easter eggs' Chinese, Hebrew and Islamic dates) are not ported; `Intl.Collator` is a host adapter (*Host adapters*).
 
 ### The differential run
 
@@ -369,6 +369,8 @@ It bundles `tools/i18n/differential/react-runner.ts`, which calls the React app'
 | Startup and config update overlays | `ui/AppStartupOverlay.tsx`, `ui/ConfigUpdateOverlay.tsx` | `src/ui/startup-overlays.tsx` on the ported logo: the slow hint after 10 s, restarted by a new start, a 300 ms fade once ready; the config overlay while `updating`; `AppStartupOverlay.test.tsx` ported | The splash colour is `surface-background` (the web page's `--splash-background` is set by `index.html`, not a theme); `updating` comes in as a prop instead of `lib/configUpdate`'s store |
 
 ## The transcript
+
+**Live chat performance gate.** The combined desktop chat passed the relative JavaScript-time gate on Mac2 at 1.179487× the control, 82.8 ms per reply versus 70.2 ms. The absolute limit of 75 ms per reply still needs verification on the designated physical M5. The retained Mac2 run reported an absolute failure because it misidentified the host as the reference machine.
 
 The desktop app (`src/chat/LiveChatScreen.tsx`) has the real sidebar, the native transcript and the shared floating composer, all bound to the one session the data layer has open. The sidebar lists the project's sessions from `Data.sessions()`; a press calls `Data.openSession(id)`, and the transcript opens that session's history. The composer sends through `Data.prompt` with the text and files it holds, and waits for the server's answer; a failed send leaves the text and its files in that session's draft and shows the error in the composer. The same composer is used by the replay and phone fixtures. The replay window (`src/chat/ChatScreen.tsx`) still exercises the same transcript and composer at 1280×800 from `host.params.fixtures` or the transcript performance flags; the phone entry keeps its fixture replay.
 
@@ -509,6 +511,7 @@ packages/ui's logic that is not UI but reads a platform API (the ledger's class 
 | Timers, clock | `setTimeout`, `setInterval`, `queueMicrotask`, `requestAnimationFrame`, `performance.now`, `Date` | none; `requestIdleCallback` is absent, and the modules that use it fall back to `setTimeout` as they do under Bun |
 | Transport | `fetch` (under `capabilities.network`), `URL`, `URLSearchParams`, `AbortController`/`AbortSignal` (with `timeout` and `any`), `Headers`, `Request`, `Response`, streams, `TextEncoder`/`TextDecoder`, `WebSocket`, `Blob`, `File`, `FormData` | `src/host/fetch.ts`: a `fetch` of a server path (`/api/...`, no scheme or host) goes to `Routes.request`, the route bridge (*The route bridge*, below); any other URL goes to NSH's `fetch` and its capabilities as before. `EventSource`, `FileReader`, `CompressionStream`/`DecompressionStream` are absent |
 | Locale | an `Intl` with `NumberFormat`, `DateTimeFormat`, `ListFormat`, `RelativeTimeFormat`, no `PluralRules`, `Collator` or `Segmenter`, English output for uk, ar, he, gl | `src/host/locale.ts` defines the port's `src/lib/i18n/intl` classes on the global `Intl`, so `new Intl.NumberFormat("uk-UA")` writes what the React app writes (*Numbers and dates*) |
+| Collation | no `Intl.Collator`; `localeCompare` compares code units and ignores its options | `src/host/collator.ts` defines `Intl.Collator` over `openchamber-native`'s `Collation`, the platform's collator: Core Foundation on macOS and iOS, `CompareStringEx` on Windows, the system ICU loaded at run time on Linux and on Android 12 and later (*Why collation is the platform's*, below). It takes the locale (`navigator.language` when none is given), `sensitivity` and `numeric`, all packages/ui passes; `usage: "search"`, `caseFirst`, `ignorePunctuation` and a non-default `collation` are read and reported as a browser does and compare as the engine does, and so does every collator where the platform has none (Linux without ICU). `String.prototype.localeCompare` is the runtime's, on the same collator once `patches/nsh-js-locale-compare-hook.patch` is in the series (*What NSH keeps locked*) |
 | Storage | none | `src/host/storage.ts`: `localStorage` and `sessionStorage` are the copies `src/state/storage.ts` keeps |
 | Navigator | none | `src/host/navigator.ts`: `platform` and `userAgent` from `nsh`'s `platform` in the browser's forms (`MacIntel`, `Win32`, `iPhone`), `language`/`languages` from `locale()`, `onLine` from `network()`, `maxTouchPoints`, `clipboard.writeText`/`readText`/`write` over `Clipboard` |
 | Clipboard items | `Clipboard.write({ text, html })`, `Clipboard.writeImage(dataUrl)`; no `ClipboardItem` | `src/host/clipboard.ts`: a `ClipboardItem` global (`supports` text/plain, text/html, image/png) and `navigator.clipboard.write` of one item, as Chromium takes: image/png goes to `writeImage` as a data URL (it wins over text in the same item, since NSH puts one or the other on the clipboard), text and HTML to `write`; another type, several items or a refusal reject with `NotAllowedError`, as a browser's denied write |
@@ -516,6 +519,9 @@ packages/ui's logic that is not UI but reads a platform API (the ledger's class 
 | Focused text field | no `document`, so no `document.activeElement`; NSH tells JS nothing about focus | `src/host/focus.ts`: a signal of the port's focused text field (`kind`, `blur`, and `value` and the selection where the field reports them). The port's text fields (`ui/input`, `ui/textarea`, `ui/search-field`, the composer) report through `reportFocus(kind, reads)`, whose `ref`, `onFocus` and `onBlur` go on the field and which clears the focus when the field unmounts; underneath, `setFocused` on focus and `clearFocusedIfHeldBy` on blur, which changes nothing unless that field still holds the focus, so a late blur of the old field never clears the new one. The window seam's `document.activeElement` reads it |
 | Encoding | `atob`, `btoa`, a `Buffer` without `base64url` | `src/host/buffer.ts` teaches `Buffer.from` and `toString` `base64url` (`lib/connectionPayload.ts` prefers `Buffer` when one exists) |
 | Build environment | `import.meta.env` is undefined | packages/ui reads it through the seam `@/lib/buildEnv`, which `nsh.json` aliases to `src/host/build-env.ts` (production values) |
+| Toasts | `src/ui/toast.ts` drawn by `src/ui/sonner.tsx` | `src/host/sonner.ts`, aliased as `sonner` in nsh.json: `toast`, its kinds, `promise`, `dismiss` and `custom` put packages/ui toasts on the native toaster; React content becomes its text, and `getHistory` is empty |
+| Secure storage | no keychain in NSH 0.9.0, ext/openchamber-native or the desktop shell | `src/host/secure-storage.ts`, aliased as `@aparajita/capacitor-secure-storage`: every method rejects with code `UNAVAILABLE` and nothing falls back to plain storage; packages/ui then reports a token or header write as failed and a saved token as unusable. A real keychain needs an ext function per operation over the platform store |
+| HEIC conversion | no canvas encoder and no conversion of arbitrary image bytes; `Picker.pickImages` already hands HEIC photos over as JPEG | `src/host/heic2any.ts`, aliased as `heic2any`: the conversion rejects with `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, so a dropped or shared HEIC takes packages/ui's `HeicConversionError` path (held in the draft, the agent converts it) and the client sends the original |
 | Packages | the bundler resolves the `browser` export condition, and a workspace package through its `exports`, which name a `dist` nobody builds here | `decode-named-character-reference` (micromark) is aliased to its plain entry; its browser one reads `document` at load. `@openchamber/sdk` and `@openchamber/account-core` are aliased to their sources |
 
 `window`, `document`, `location` and the DOM observers are not provided: Bun has none of them either, so a module guarded by `typeof window` takes the same branch here as in its tests. Installing a `window` would switch every such guard to its browser branch, which then reaches `document`, `addEventListener` and the rest of the DOM.
@@ -525,23 +531,8 @@ packages/ui's logic that is not UI but reads a platform API (the ledger's class 
 NSH freezes the built-in prototypes. `Function.prototype.call` and `apply`, `Date.prototype.toLocaleDateString`/`toLocaleTimeString` and `String.prototype.localeCompare` are non-writable and non-configurable; `Number.prototype.toLocaleString`, `Date.prototype.toLocaleString` and `Object.prototype.toString` are accessors whose setter leaves the prototype as it was. Hence:
 
 - `toLocale*String` cannot be replaced: they keep NSH's output (English for uk, ar, he, gl) where React writes the language's. Call the port's `Intl` (or `src/lib/i18n/intl`'s `formatNumberToLocaleString` and `dateTo*String`) instead.
-- `localeCompare` compares code units (`A B Z _x a b`) where Bun and browsers collate (`_x a A b B`); a sort through it orders differently.
+- The runtime patch `patches/nsh-js-locale-compare-hook.patch` installs `localeCompare` before prototype hardening. The native extension registers the platform collator before the runtime starts. Without a supported platform collator, the method falls back to the engine's code-unit comparison.
 - An assignment that shadows a frozen property throws in strict code. `@opencode/client` 2.4.6's `make2` does `Object.assign(makeRpc2(raw, events), raw.rpc)`, and `raw.rpc` has a `call`, so it failed with `'call' is read-only`, and with it `lib/opencode/client.ts`, which builds its service when it loads, and every module that imports it. The repository's patch of the package (`bun-patches/@opencode%2Fclient@2.4.6.patch`, `patchedDependencies`) defines those properties instead (`Object.defineProperties`), which every engine accepts; `tests/host/opencode-client.test.tsx` fails when a new version of the package needs the patch again.
-
-### The route bridge
-
-packages/ui calls the OpenChamber server with relative paths through `fetch` (`runtimeFetch` keeps them relative where no browser origin is set). `Routes.request(method, path, headers, body)` (`ext/openchamber-native/src/routes/bridge.rs`) sends such a request through the connection `Data.connect` made: opencode-kit's agent, its trust and its credential. JS never holds the credential, names no host, and gets no network access it did not have:
-
-- `path` is a path of the server: it starts with one `/`, and has no scheme, host, fragment, backslash, space or control character. A method other than GET, HEAD, POST, PUT, PATCH and DELETE is refused.
-- Of the request's headers only the server's own go: `x-opencode-*`, `x-openchamber-*`, `accept`, `content-type`, `if-none-match`, `if-match`, `if-modified-since`, `last-event-id`. `authorization`, `cookie`, `host` and the rest stay behind, a value with a line break is dropped, and the connection adds its own `Authorization`.
-- Redirects are not followed. The answer comes back whatever its status, without `set-cookie` and the `*-authenticate` headers; the body is read up to 64 MB within 60 s.
-- Before `Data.connect` it rejects (`not connected`), as a request that never left.
-
-opencode-kit sends it through `Server::forward`, which a carried patch adds (`patches/opencode-kit`, with its upstream pull request text): `scripts/nsh-patches.sh` copies the opencode-rune checkout at the rev `ext/openchamber-native/Cargo.toml` pins to `$OPENCHAMBER_NSH_HOME/opencode-rune-patched/<revision>` (an APFS clone where it can), applies the series, and points `[patch."https://github.com/anomalyco/opencode-rune"]` at it in `.cargo/config.toml`.
-
-### Why the bridge uses opencode-kit's transport and not NSH's fetch
-
-NSH's `fetch`, from JS or from Rust, is held to `nsh.json`'s `capabilities.network`, so a bridge on it would need a grant of the server's `/api` paths, and that grant would let the app's JS reach them too, without the connection's credential but with no other limit. opencode-kit's agent is the one `Data` and `Workspace` already read the server through, outside those capabilities, so the bridge adds no network access; it only lets packages/ui's requests take the same road with the same credential.
 
 ### The route bridge
 
@@ -569,6 +560,19 @@ On the 448 own test files of the class b modules (`d1726db391`'s ledger) Bun pas
 ### Why openExternal checks addresses with packages/ui's rules
 
 `openExternal` admits what `lib/url.ts`'s `isExternalHttpUrl` and `isMailtoUrl` admit, so the addresses packages/ui hands to `window.open` and the ones the host opens cannot drift apart. App-link schemes (`openConfirmedAppLinkUrl`) are refused like every other scheme: opening one needs its own `openUrl` grant and a confirmed product path, neither of which exists yet.
+
+### Why collation is the platform's
+
+Chromium collates with the ICU it bundles: the locale's tailoring of the CLDR root order, tertiary strength (lowercase before uppercase, accents after base letters), punctuation not ignored, digits by value with `numeric`. QuickJS has no ICU, and a collator of our own would need ICU's data (`icu_collator` is not in the locks; `icu_collections`, `icu_normalizer` and `icu_locale_core` 2.4.0 are). Each platform already ships one, and `ext/openchamber-native/src/collation` maps the options onto it (its unit tests hold each mapping):
+
+| Platform | Collator | Known differences from Chromium |
+|---|---|---|
+| macOS, iOS | `CFStringCompareWithOptionsAndLocale` with `kCFCompareNonliteral`, case, diacritic and width insensitivity by sensitivity, `kCFCompareNumerically` | Core Foundation runs ICU at primary, then secondary strength with the case level (`CFStringUtilities.c`), with no tertiary pass beyond case: at `variant`, full-width `ａ` equals `a` and `①` equals `1`. The system's ICU and CLDR versions, not Chromium's |
+| Windows | `CompareStringEx` with `SORT_STRINGSORT` (hyphens and apostrophes count), `LINGUISTIC_IGNORECASE`/`LINGUISTIC_IGNOREDIACRITIC` by sensitivity, `NORM_IGNOREWIDTH` and `NORM_IGNOREKANATYPE` below `variant`, `SORT_DIGITSASNUMBERS` | Windows' NLS tables, not CLDR's: symbols order among themselves differently (`_`, `-`, `.`, `~`), some scripts tailor differently, and leading zeros may count with `numeric` |
+| Linux | ICU from `libicui18n.so` or `libicui18n.so.<major>` (99 down to 44), functions found under the major's suffix (`ucol_open_74`), with V8's attributes | Only the ICU and CLDR versions. Without ICU every collator compares code units |
+| Android | the NDK's `libicu.so` (Android 12, API 31, and later), unversioned | As Linux; before Android 12 none, code units |
+
+`Collation.backend()` names the one in use (`core-foundation`, `compare-string-ex`, `icu`, or `""`). `tools/shared-ts/cases/components/views/files/previews/tableCells.cases.js` holds `Intl.Collator` to Bun's ICU on mixed case, punctuation, numeric runs, directory names, Cyrillic (Ukrainian `ґ є і ї`), CJK, Arabic and accents; `views/files/view/fileViewPaths.cases.js` does the same for `localeCompare`, which agrees only with the runtime patch above in place.
 
 ### Why the adapters are globals and not aliased modules
 
@@ -703,7 +707,7 @@ packages/ui decides layout, lifecycle and platform from `window`, `document` and
 | `window.open`, `focus`, `close` | `openExternal` (http, https and mailto through `openUrl`); the desktop window's `focus`/`close` | |
 | `requestIdleCallback` | a timer of at most 50 ms | |
 | `document.documentElement`, `document.body` | element stand-ins that keep attributes, classes, `lang`, `dir` and style properties; NSH does not draw from them | |
-| `window.Capacitor` (phones only), `@capacitor/core`, `app`, `keyboard`, `status-bar`, `push-notifications` | `src/host/capacitor/*`, aliased in `nsh.json`: the native-platform identity, `App` state from `lifecycle()`, launch and opened links from `UrlScheme`, the Android back button from `BackHandler`, `Keyboard` show/hide from `keyboardFrame()`, `ClipboardText` from `Clipboard`, `WindowLayout` edge-to-edge; every other plugin method rejects with `UNIMPLEMENTED`, as Capacitor does for a plugin the native app lacks | `appStateChange`, `resume`, `pause`, `appUrlOpen`, `backButton`, `keyboardWillShow`/`DidShow`/`WillHide`/`DidHide` |
+| `window.Capacitor` (phones only), `@capacitor/core`, `app`, `keyboard`, `status-bar`, `push-notifications` | `src/host/capacitor/*`, aliased in `nsh.json`: the native-platform identity, `App` state from `lifecycle()` (`removeAllListeners` removes them all; an event it does not know rejects), launch and opened links from `UrlScheme`, the Android back button from `BackHandler`, `Keyboard` show/hide from `keyboardFrame()`, `ClipboardText` from `Clipboard`, `WindowLayout` edge-to-edge, both also in `Capacitor.Plugins` on phones; `PushNotifications` rejects every query (permission, register, delivered) with `UNAVAILABLE`, since the app has no push service, and its listeners hear nothing; `CapacitorHttp.request` over NSH's native `fetch` (an object body as JSON, a JSON answer parsed, `disableRedirects` as `redirect: "manual"`); every other plugin method (`FileShare`, `BarcodeScanner`'s absence included) rejects with `UNIMPLEMENTED`, as Capacitor does for a plugin the native app lacks | `appStateChange`, `resume`, `pause`, `appUrlOpen`, `backButton`, `keyboardWillShow`/`DidShow`/`WillHide`/`DidHide` |
 
 The desktop shell's own globals (`__OPENCHAMBER_DESKTOP__`, `__OPENCHAMBER_ELECTRON__`, `__OPENCHAMBER_PLATFORM__`) come from `installDesktopShell(bridge, identity)`, and its native events reach packages/ui's `window` listeners through `emitToPackagesUi(event, detail)`, as Electron's preload dispatches them; the bridge itself is `src/desktop` (`createDesktopBridge`).
 
@@ -726,7 +730,9 @@ What the seam does not answer, and what a user of the NSH app sees until somethi
 
 `bun tools/state/classify.ts <ledger.tsv> <out.tsv> --layer --window-map <map.tsv> --window-seam` judges each window or document read and event from the host adapters' map against what the seam answers.
 
-NSH's headless test file defaults to iOS. Desktop-browser suites use `tests/support/desktop-browser.ts` to select their intended browser identity while keeping the window seam installed. The phone-account suite substitutes the secure-store boundary; it does not validate a native keychain in NSH. `mobileConnections.test.ts` starts real loopback HTTP peers with `node:http`, which NSH does not provide; the unchanged suite needs Bun for those cases.
+NSH's headless test file defaults to iOS. Desktop-browser suites use `tests/support/desktop-browser.ts` to select their intended browser identity while keeping the window seam installed. The phone-account suite substitutes the secure-store boundary; it does not validate a native keychain in NSH.
+
+The shared UI suite `packages/ui/src/apps/mobileConnections.test.ts` starts real loopback HTTP peers via `node:http`. It runs in the shared UI Bun suite and must not have a wrapper in NSH test discovery. For a focused run, use `bun test ./src/apps/mobileConnections.test.ts` from `packages/ui`.
 
 ## What to expect from NSH
 

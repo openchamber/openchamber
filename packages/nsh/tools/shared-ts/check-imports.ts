@@ -99,7 +99,6 @@ const hostProofImports = new Map<string, readonly string[]>([
   ]],
   ["tests/window/own/apps-deepLinkNavigation-share.test.tsx", ["@/apps/deepLinkNavigation.share.test"]],
   ["tests/window/own/apps-deepLinkNavigation.test.tsx", ["@/apps/deepLinkNavigation.test"]],
-  ["tests/window/own/apps-mobileConnections.test.tsx", ["@/apps/mobileConnections.test"]],
   ["tests/window/own/components-layout-openGuestFrameSurface.test.tsx", ["@/components/layout/openGuestFrameSurface.test"]],
   ["tests/window/own/components-machines-machine-row-text.test.tsx", ["@/components/sections/machines/machine-row-text.test"]],
   ["tests/window/own/components-session-sidebar-list-goneFolderArchive.test.tsx", ["@/components/session/sidebar/list/goneFolderArchive.test"]],

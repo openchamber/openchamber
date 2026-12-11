@@ -1,6 +1,6 @@
 import { getChatsRootFromDirectory } from '@/lib/chatDirectories';
 import type { SessionGroup, SessionGroupFolderScope } from '../types';
-import { normalizePath } from '../utils';
+import { normalizePath } from '@/lib/pathNormalization';
 import type { Session } from '@/lib/opencode/model';
 import type { DirectoryOwner } from './sessionOwnership';
 

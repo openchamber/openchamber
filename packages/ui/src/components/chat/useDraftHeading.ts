@@ -2,7 +2,7 @@ import { create } from 'zustand';
 
 import { useEasterEggCopy } from '@/lib/easter-eggs/easterEggCopy';
 import { draftMomentAt, draftTitleLine, type DraftMoment } from '@/lib/easter-eggs/lines';
-import { useI18n } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n/useI18n';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
 const SEED = Math.floor(Math.random() * 1000);

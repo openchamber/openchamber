@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { type CaseRecord, type Comparison, UNSTABLE } from "./runner";
@@ -42,10 +42,13 @@ interface Exclusion {
 }
 type Exclusions = Record<string, Record<string, Exclusion>>;
 interface AppConfig {
+  dependencies?: Record<string, { path: string }>;
   resolve: { alias: Record<string, string> };
 }
 // SAFETY: nsh.json is the app's config; its resolve.alias maps specifiers to paths relative to it.
 const appConfig = JSON.parse(readFileSync(path.join(packageDir, "nsh.json"), "utf8")) as AppConfig;
+const appDependencies = Object.fromEntries(Object.entries(appConfig.dependencies ?? {}).map(([name, dependency]) => [name, { ...dependency, path: path.resolve(packageDir, dependency.path) }]));
+const nativeTimeoutMs = Number(option("native-timeout", "2700")) * 1000;
 const appAliases = Object.fromEntries(Object.entries(appConfig.resolve.alias).map(([key, value]) => [key, path.resolve(packageDir, value)]));
 // SAFETY: excluded-cases.json maps a test file to its excluded cases, each with the module it blames and why.
 const exclusions = JSON.parse(readFileSync(path.join(here, "excluded-cases.json"), "utf8")) as Exclusions;
@@ -85,9 +88,9 @@ async function record(file: string, run: string, graph = false): Promise<Recorde
   return { file, status: "timeout", reason: `no record (exit ${child.exitCode}): ${(await new Response(child.stderr).text()).trim().split("\n").pop() ?? ""}`.slice(0, 300), graph: [], packages: [], apis: {}, aliased: false };
 }
 
-async function pool<T>(items: T[], work: (item: T) => Promise<void>) {
+async function pool<T>(items: T[], work: (item: T) => Promise<void>, width = jobs) {
   let next = 0;
-  await Promise.all(Array.from({ length: jobs }, async () => {
+  await Promise.all(Array.from({ length: width }, async () => {
     while (next < items.length) await work(items[next++]);
   }));
 }
@@ -118,7 +121,7 @@ const bunSeconds = (Date.now() - started) / 1000;
 
 writeFileSync(
   path.join(out, "app/nsh.json"),
-  `${JSON.stringify({ name: "SharedTs", id: "dev.openchamber.sharedts", version: "0.0.0", build: 1, nsh: "=0.9.0", resolve: { alias: { ...appAliases, "bun:test": path.join(here, "bun-test.ts") } } }, null, 2)}\n`,
+  `${JSON.stringify({ name: "SharedTs", id: "dev.openchamber.sharedts", version: "0.0.0", build: 1, nsh: "=0.9.0", dependencies: appDependencies, resolve: { alias: { ...appAliases, "bun:test": path.join(here, "bun-test.ts") } } }, null, 2)}\n`,
 );
 writeFileSync(path.join(out, "app/App.tsx"), 'import { View } from "nsh";\nexport default function App() {\n  return <View />;\n}\n');
 const runnable = [...results.values()].filter((r) => r.status === "ran" && (r.cases ?? []).some((c) => c.status === "pass"));
@@ -147,6 +150,60 @@ for (const result of runnable) {
 const nshStarted = Date.now();
 const nshBinary = path.join(nshHome, "nsh-0.9.0/bin", process.platform === "win32" ? "nsh.exe" : "nsh");
 const nshEnv = { ...process.env, NSH_HOME: path.join(nshHome, "home") };
+
+if (Object.keys(appDependencies).length > 0) {
+  const patched = Bun.spawnSync(["sh", path.join(packageDir, "scripts/nsh-patches.sh")], { stdout: "pipe", stderr: "pipe" });
+  if (patched.exitCode !== 0) {
+    console.error(`scripts/nsh-patches.sh failed:\n${patched.stderr.toString()}`);
+    process.exit(3);
+  }
+  mkdirSync(path.join(out, "app/.cargo"), { recursive: true });
+  copyFileSync(path.join(packageDir, ".cargo/config.toml"), path.join(out, "app/.cargo/config.toml"));
+  mkdirSync(path.join(out, "app/.nsh/rust"), { recursive: true });
+  copyFileSync(path.join(packageDir, "nsh-rust.lock"), path.join(out, "app/.nsh/rust/Cargo.lock"));
+}
+
+const localeCompareHooked = readFileSync(path.join(packageDir, "patches/nsh/series"), "utf8").split("\n").some((line) => ["../nsh-js-locale-compare-hook.patch", "nsh-js-locale-compare-hook.patch"].includes(line.trim()))
+  && /^default\s*=\s*\[[^\]]*"locale-compare-hook"/m.test(readFileSync(path.join(packageDir, "ext/openchamber-native/Cargo.toml"), "utf8"));
+if (installPath && "openchamber-native" in appDependencies) {
+  const control = "t/native-control.test.tsx";
+  writeFileSync(
+    path.join(out, "app", control),
+    [
+      'import { test } from "nsh/test";',
+      `import ${JSON.stringify(installPath)};`,
+      'import { Data, Routes } from "openchamber-native";',
+      "",
+      'test("the host adapters reach the real openchamber-native", async () => {',
+      '  const missing = [["Routes.request", typeof Routes.request], ["Routes.connectedBase", typeof Routes.connectedBase], ["Data.connect", typeof Data.connect]].filter(([, kind]) => kind !== "function").map(([name]) => name);',
+      '  if (missing.length > 0) throw new Error(`openchamber-native lacks ${missing.join(", ")}`);',
+      "  const base = await Routes.connectedBase();",
+      ...(localeCompareHooked
+        ? [
+            '  const collation = ["a".localeCompare("B"), "file10".localeCompare("file2", undefined, { numeric: true }), "_x".localeCompare("Z"), "a".localeCompare("A", undefined, { sensitivity: "base" })];',
+            '  console.log("SHARED-TS-COLLATION " + JSON.stringify(collation));',
+            '  if (!(collation[0] < 0 && collation[1] > 0 && collation[2] < 0 && collation[3] === 0)) throw new Error(`localeCompare is not on the platform collator: ${JSON.stringify(collation)}`);',
+          ]
+        : []),
+      '  console.log("SHARED-TS-NATIVE " + JSON.stringify({ base: base ?? null }));',
+      "});",
+      "",
+    ].join("\n"),
+  );
+  const child = Bun.spawn([nshBinary, "test", control], { cwd: path.join(out, "app"), env: nshEnv, stdout: "pipe", stderr: "pipe" });
+  const timer = setTimeout(() => child.kill(), nativeTimeoutMs);
+  const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  await child.exited;
+  clearTimeout(timer);
+  writeFileSync(path.join(out, "native-control.log"), `${stdout}\n${stderr}`);
+  if (child.exitCode !== 0 || !`${stdout}\n${stderr}`.includes("SHARED-TS-NATIVE ")) {
+    const why = child.signalCode ? `did not finish in ${nativeTimeoutMs / 1000} s` : `exited ${child.exitCode}`;
+    writeFileSync(path.join(out, "report.md"), `Native control failed (${why}): the generated app could not load the host adapters with the real openchamber-native, so no module verdicts were taken. See native-control.log.\n`);
+    console.error(`native control failed (${why}); see ${path.join(out, "native-control.log")}`);
+    process.exit(3);
+  }
+  console.log(`native control passed in ${((Date.now() - nshStarted) / 1000).toFixed(1)} s`);
+}
 const fileLogs: string[] = [];
 await pool(runnable, async (result) => {
   const testFile = `t/${slug(result.file)}.test.tsx`;
@@ -156,7 +213,7 @@ await pool(runnable, async (result) => {
   await child.exited;
   clearTimeout(timer);
   fileLogs.push(child.signalCode ? `\n✗ ${testFile} › hung\n    the file did not finish in 60 s (a throw while it loads hangs nsh test's runner)\n` : `${stdout}\n${stderr}`);
-});
+}, 1);
 const nshSeconds = (Date.now() - nshStarted) / 1000;
 const log = fileLogs.join("\n");
 writeFileSync(path.join(out, "nsh.log"), log);
@@ -269,6 +326,19 @@ const javascriptOf = (file: string): string => {
   return text;
 };
 const RUNTIME_ERRORS = new Set(["TS2305", "TS2693", "TS2812", "TS7017"]);
+const HOST_PROPERTY_ERRORS = new Set(["TS2339", "TS2551", "TS7017"]);
+const HOST_RECEIVER = /(?:^|[^.\w$])(?:globalThis|window|self|document|location|navigator|history)(?:\??\.(?:window|self|document|location|navigator|history))*\??\.\s*$/;
+const sourceLines = new Map<string, string[]>();
+const hostPropertyMissing = (absolute: string, line: number, column: number, error: string): boolean => {
+  if (!installPath || !HOST_PROPERTY_ERRORS.has(error.slice(0, error.indexOf(":")))) return false;
+  if (!sourceLines.has(absolute)) sourceLines.set(absolute, existsSync(absolute) ? readFileSync(absolute, "utf8").split("\n") : []);
+  const text = sourceLines.get(absolute)![line - 1] ?? "";
+  const property = /Property '([\w$]+)' does not exist/.exec(error)?.[1] ?? /^[\w$]+/.exec(text.slice(column - 1))?.[0];
+  if (!property) return false;
+  if (text.slice(column - 1, column - 1 + property.length) !== property || !HOST_RECEIVER.test(text.slice(0, column - 1))) return false;
+  const runtime = absolute.startsWith(uiSource) ? javascriptOf(path.relative(uiSource, absolute)) : readFileSync(absolute, "utf8");
+  return new RegExp(`\\.\\s*${property.replace(/\$/g, "\\$")}(?![\\w$])`).test(runtime);
+};
 const usedAtRuntime = (file: string, error: string): boolean => {
   const code = error.slice(0, error.indexOf(":"));
   if (RUNTIME_ERRORS.has(code)) return true;
@@ -281,7 +351,9 @@ if (!existsSync(nshConfig) || !existsSync(tsc)) {
 }
 rmSync(probeDir, { recursive: true, force: true });
 mkdirSync(probeDir, { recursive: true });
-writeFileSync(path.join(probeDir, "probe.ts"), passed.map((v, i) => `export * as m${i} from ${JSON.stringify(`@/${v.module.replace(/\.tsx?$/, "")}`)};\n`).join(""));
+const hostPropertyControl = path.join(here, "controls/host-property.ts");
+const APP_GLOBALS = ["types/desktop.d.ts", "types/runtime-surface.d.ts"];
+writeFileSync(path.join(probeDir, "probe.ts"), passed.map((v, i) => `export * as m${i} from ${JSON.stringify(`@/${v.module.replace(/\.tsx?$/, "")}`)};\n`).join("") + (installPath ? `export * as hostPropertyControl from ${JSON.stringify(hostPropertyControl)};\n` : ""));
 const nshTypes = ["globals", "assets", "tokens", "translations"].map((name) => path.join(nshTypeDir, "nsh", `${name}.d.ts`));
 const probeConfig = JSON.stringify({
   extends: nshConfig,
@@ -297,7 +369,7 @@ const probeConfig = JSON.stringify({
     },
   },
   include: [],
-  files: [...nshTypes, "./probe.ts"],
+  files: [...nshTypes, ...(installPath ? [installPath, ...APP_GLOBALS.map((file) => path.join(uiSource, file))] : []), "./probe.ts"],
 });
 writeFileSync(path.join(probeDir, "tsconfig.json"), probeConfig);
 const typeCheck = Bun.spawnSync([tsc, "-p", path.join(probeDir, "tsconfig.json")], { cwd: packageDir, stdout: "pipe", stderr: "pipe" });
@@ -307,11 +379,25 @@ if (typeCheck.exitCode !== 0 && diagnostics.length === 0) {
   console.error(`the type phase failed without file diagnostics (tsc exit ${typeCheck.exitCode}); no verdicts written:\n${typeCheck.stdout.toString()}${typeCheck.stderr.toString()}`.slice(0, 4000));
   process.exit(1);
 }
+const controlFindings = new Set<string>();
 for (const line of diagnostics) {
-  const error = /^(.+?)\(\d+,\d+\): error (TS\d+: .*)$/.exec(line);
+  const error = /^(.+?)\((\d+),(\d+)\): error (TS\d+: .*)$/.exec(line);
   if (!error) continue;
-  const file = path.relative(uiSource, path.resolve(packageDir, error[1]));
-  if (!typeErrors.has(file) && usedAtRuntime(file, error[2])) typeErrors.set(file, error[2].slice(0, 160));
+  const absolute = path.resolve(packageDir, error[1]);
+  const message = error[4];
+  const hostProperty = hostPropertyMissing(absolute, Number(error[2]), Number(error[3]), message);
+  if (absolute === hostPropertyControl) {
+    if (hostProperty) controlFindings.add(/^[\w$]+/.exec((sourceLines.get(absolute)![Number(error[2]) - 1] ?? "").slice(Number(error[3]) - 1))?.[0] ?? "");
+    continue;
+  }
+  const file = path.relative(uiSource, absolute);
+  if (!typeErrors.has(file) && (hostProperty || usedAtRuntime(file, message))) typeErrors.set(file, message.slice(0, 160));
+}
+if (installPath && !(controlFindings.has("AudioContext") && controlFindings.has("noSuchMethod"))) {
+  rmSync(probeDir, { recursive: true, force: true });
+  writeFileSync(path.join(out, "report.md"), `Type-pass negative control failed: with the host install's declarations, window.AudioContext and window.noSuchMethod in ${path.relative(packageDir, hostPropertyControl)} must block, and ${controlFindings.size === 0 ? "neither did" : `only ${[...controlFindings].join(", ")} did`}. No verdicts taken.\n`);
+  console.error("type-pass negative control failed; no verdicts written");
+  process.exit(3);
 }
 rmSync(probeDir, { recursive: true, force: true });
 const hostReplaced = new Set(Object.keys(appConfig.resolve.alias).filter((key) => key.startsWith("@/")).map((key) => key.slice(2)));
@@ -354,11 +440,13 @@ console.log(`${summary}\n${out}/report.md`);
 
 if (args.includes("--write-registry")) {
   const registryPath = path.join(packageDir, "shared-modules.json");
-  // SAFETY: shared-modules.json holds the known and hot maps this function writes back.
-  const previous = JSON.parse(readFileSync(registryPath, "utf8")) as { known: Record<string, string>; hot: Record<string, string> };
-  const modules: Record<string, { tests: string[]; cases: number }> = {};
-  for (const v of verdicts.filter((x) => x.verdict === "passed").sort((a, b) => (a.module < b.module ? -1 : 1))) {
-    modules[v.module] = { tests: v.tests, cases: v.cases };
+  // SAFETY: shared-modules.json holds the known, hot and modules maps this block writes back.
+  const previous = JSON.parse(readFileSync(registryPath, "utf8")) as { known: Record<string, string>; hot: Record<string, string>; modules: Record<string, { tests: string[]; cases: number }> };
+  const modules = { ...previous.modules };
+  for (const v of verdicts) {
+    if (v.verdict === "passed") modules[v.module] = { tests: v.tests, cases: v.cases };
+    else delete modules[v.module];
   }
-  writeFileSync(registryPath, `${JSON.stringify({ known: previous.known, hot: previous.hot, modules }, null, 2)}\n`);
+  const sorted = Object.fromEntries(Object.entries(modules).sort(([a], [b]) => (a < b ? -1 : 1)));
+  writeFileSync(registryPath, `${JSON.stringify({ known: previous.known, hot: previous.hot, modules: sorted }, null, 2)}\n`);
 }

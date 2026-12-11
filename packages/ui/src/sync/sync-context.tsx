@@ -77,6 +77,7 @@ import { handleEvent } from "./sync-event-dispatch"
 import { applyControlStreamOnlyEvent } from "./sync-control-events"
 import { createDirectoryEventBatch, publishDirectoryEventBatch } from "./directory-event-batch"
 import { dropCachedSessionMessageRecordsSnapshots } from "./session-message-records"
+import { isRecentBoot, markBooted, setBootingRoot } from "./boot-window"
 
 useWorkflowRunsStore.subscribe((state) => {
   setWorkflowRunningSessions(Object.entries(state.bySession).flatMap(([sessionId, entry]) => (
@@ -96,14 +97,9 @@ useGlobalBlockingRequestsStore.subscribe((state, previous) => {
 
 setHostTurnStartRequester(requestHostTurnStarts)
 
-let bootingRoot = false
-let bootedAt = 0
 let globalBootstrapGeneration = 0
-const BOOT_DEBOUNCE_MS = 1500
 
-export function isRecentBoot() {
-  return bootingRoot || Date.now() - bootedAt < BOOT_DEBOUNCE_MS
-}
+export { isRecentBoot }
 
 const childDiscoveryDirectories = new Set<string>()
 const SHOULD_DISPATCH_VSCODE_NOTIFICATIONS = isVSCodeRuntime()
@@ -492,7 +488,7 @@ export function SyncProvider(props: {
 
   useEffect(() => {
     const generation = ++globalBootstrapGeneration
-    bootingRoot = true
+    setBootingRoot(true)
     const globalActions = useGlobalSyncStore.getState().actions
     bootstrapGlobal((patch) => {
       if (globalBootstrapGeneration === generation) {
@@ -501,17 +497,17 @@ export function SyncProvider(props: {
     })
       .then(() => {
         if (globalBootstrapGeneration === generation) {
-          bootedAt = Date.now()
+          markBooted(Date.now())
         }
       })
       .finally(() => {
         if (globalBootstrapGeneration === generation) {
-          bootingRoot = false
+          setBootingRoot(false)
         }
       })
     return () => {
       if (globalBootstrapGeneration === generation) {
-        bootingRoot = false
+        setBootingRoot(false)
       }
     }
   }, [props.sdk])

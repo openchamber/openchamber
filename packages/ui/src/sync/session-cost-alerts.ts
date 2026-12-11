@@ -1,5 +1,5 @@
 import { toast } from "@/components/ui"
-import { formatMessage, useI18nStore } from "@/lib/i18n"
+import { formatMessage, useI18nStore } from "@/lib/i18n/store"
 import { subscribeRuntimeEndpointWillChange } from "@/lib/runtime-switch"
 import { readSessionCostSettings } from "@/stores/useSessionCostSettingsStore"
 import { computeSubtreeCost, formatCost, type SessionTree } from "@/components/chat/work-status/subagentCost"

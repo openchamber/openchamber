@@ -401,8 +401,8 @@ const windowProperties = {
   isSecureContext: { value: true, writable: true },
   matchMedia: { value: matchMedia, writable: true },
   open: {
-    value: (url?: string | URL) => {
-      return url ? openExternal(String(new URL(String(url), currentUrl()))) : null;
+    value: (url?: string | URL, target?: string, features?: string) => {
+      return url ? openExternal(String(new URL(String(url), currentUrl())), target, features) : null;
     },
     writable: true,
   },
@@ -515,7 +515,12 @@ export function emitToPackagesUi<Detail>(event: string, detail?: Detail): void {
 type HostWindowEvents = Pick<EventTarget, "addEventListener" | "removeEventListener" | "dispatchEvent">;
 
 declare global {
-  var window: typeof globalThis;
+  interface Window {
+    screen: typeof windowProperties.screen.value;
+    open: typeof windowProperties.open.value;
+  }
+
+  var window: typeof globalThis & Window;
   var document: typeof hostDocument;
   var location: typeof hostLocation;
   var history: typeof historyApi;

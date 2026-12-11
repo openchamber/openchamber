@@ -12,10 +12,18 @@ if (!target || !outFile) {
 const graphOnly = mode === "--graph";
 
 const hostInstalled = Boolean(process.env.SHARED_TS_HOST_INSTALL);
+// localeCompare runs on the platform collator only with the nsh-js hook patch
+// in the series and the ext's feature that registers the collator on
+// (patches/nsh-js-locale-compare-hook.md); until both, it compares code units.
+const packageRoot = path.resolve(import.meta.dir, "../..");
+const hookedLocaleCompare =
+  (await Bun.file(path.join(packageRoot, "patches/nsh/series")).text()).split("\n").some((line) => line.trim() === "../nsh-js-locale-compare-hook.patch" || line.trim() === "nsh-js-locale-compare-hook.patch")
+  && /^default\s*=\s*\[[^\]]*"locale-compare-hook"/m.test(await Bun.file(path.join(packageRoot, "ext/openchamber-native/Cargo.toml")).text());
+const localeCompareApi: [string, RegExp] = ["localeCompare", /\.localeCompare\s*\(/];
 const DIVERGENT_APIS: Array<[string, RegExp]> = hostInstalled
   ? [
-      ["Intl beyond the host's constructors", /\bIntl\s*\.(?!(?:DateTimeFormat|NumberFormat|RelativeTimeFormat|ListFormat|PluralRules)\b)|(?<!\bnew\s+)\bIntl\s*\.\w+\s*\(/],
-      ["localeCompare", /\.localeCompare\s*\(/],
+      ["Intl beyond the host's constructors", /\bIntl\s*\.(?!(?:DateTimeFormat|NumberFormat|RelativeTimeFormat|ListFormat|PluralRules|Collator)\b)|(?<!\bnew\s+)\bIntl\s*\.\w+\s*\(/],
+      ...(hookedLocaleCompare ? [] : [localeCompareApi]),
       ["toLocaleString", /\.toLocale(?:Date|Time)?String\s*\(/],
     ]
   : [
@@ -40,7 +48,8 @@ interface AppConfig {
 const appAliasConfig = (JSON.parse(await Bun.file(path.join(packageDir, "nsh.json")).text()) as AppConfig).resolve.alias;
 const appAliases = Object.keys(appAliasConfig);
 const appAliasTargets = new Map(Object.entries(appAliasConfig).map(([key, value]) => [key, path.resolve(packageDir, value)]));
-const hostedPackages = new Set(appAliases.map((key) => key.replace(/\$$/, "")).filter((key) => !key.startsWith("@") && !key.startsWith("bun:")));
+const hostPort = (key: string) => (appAliasTargets.get(key) ?? "").startsWith(path.join(packageDir, "src") + path.sep);
+const hostedPackages = new Set(appAliases.filter((key) => (key.startsWith("@") ? !/^@(?:ui)?(?:\/|$)/.test(key) && hostPort(key) : !key.startsWith("bun:"))).map((key) => key.replace(/\$$/, "")));
 const hosted = new Set<string>();
 // SAFETY: packages.json maps each package the sweep may bundle to why it runs without a DOM.
 const sharedPackages = new Set(Object.keys(JSON.parse(await Bun.file(path.join(here, "packages.json")).text()) as Record<string, string>));
