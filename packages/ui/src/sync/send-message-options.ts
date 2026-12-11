@@ -15,8 +15,12 @@ type CapturedSendTarget = {
 export type SendProgress = {
   sessionMinted?: (sessionId: string, chatDirectory: string | null) => void
   messageMinted?: (messageId: string) => void
-  requestLeaving?: () => void
+  requestLeaving?: () => void | Promise<void>
 }
+
+export type MessageIds = { message: string; context: (index: number) => string; skillInstruction: (names: readonly string[]) => string }
+
+export type SlashRoute = { kind: 'command'; name: string } | { kind: 'skill'; name: string } | { kind: 'prompt' }
 
 export type SendMessageOptions = {
   userInitiated?: boolean
@@ -37,4 +41,6 @@ export type SendMessageOptions = {
   keepSessionModel?: boolean
   shownModelFallback?: boolean
   keepSessionAgent?: boolean
+  messageIds?: MessageIds
+  slashRoute?: SlashRoute
 }

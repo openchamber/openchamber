@@ -25,6 +25,7 @@ import type { useComposerLargePasteState } from './useComposerLargePasteState';
 import type { useComposerQueueActions } from './useComposerQueueActions';
 import type { ComposerSendHandlers } from './composerSendHandlers';
 import { isServerOwnedMessageQueue, type QueuedMessage } from '@/stores/messageQueueStore';
+import { markQueuedSentByHand } from '@/stores/messageQueuePanels';
 import { holdForDraft, takeOwnPendingParts } from '@/stores/useHeldQueuedSendStore';
 import { readEffortRevision } from '@/lib/modelEfforts';
 import { useSessionUIStore, type SendMessageOptions, type SentMessage } from '@/sync/session-ui-store';
@@ -449,6 +450,14 @@ export function useComposerSubmission({
             const queuedGoal = queuedMessagesToSend.find((queued) => queued.goal)?.goal;
             if (queuedGoal || queuedOnly) {
                 sendMessageOptions = { ...sendMessageOptions, queuedGoal: queuedGoal ?? null };
+            }
+            if (!isServerOwnedMessageQueue() && queuedMessagesToSend.length > 0) {
+                const queuedIds = queuedMessagesToSend.map(({ id }) => id);
+                const { onSent } = sendMessageOptions;
+                sendMessageOptions = { ...sendMessageOptions, onSent: (sentMessage) => {
+                    onSent?.(sentMessage);
+                    if (sentMessage.route !== 'shell') void markQueuedSentByHand(queuedIds).catch(console.warn);
+                } };
             }
         }
 
