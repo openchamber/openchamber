@@ -1145,7 +1145,7 @@ const sessionLead = createSessionLeadServer({
   resolveSessionDirectory: (sessionID) => openChamberControlService.resolveSessionDirectory(sessionID),
   syncBriefEntry: (sessionID, directory, brief) => sessionKnowledgeRuntime.syncLeadBrief(sessionID, directory, brief),
   executeControl: (...args) => openChamberControlService.execute(...args),
-  listLeads: (signal) => sessionIndexRuntime.listLeads(signal),
+  listLeads: (signal) => sessionIndexRuntime.listLeads(signal), readArchiveOverlay: () => openChamberSessionService.archiveStore.getAll({ requireComplete: true }), runInArchiveQueue: (sessionID, work) => openChamberSessionService.sessionArchive.runForSession(sessionID, work),
   readWorkflowSettings: () => readWorkflowSettings(), readInstanceSettings: () => settingsRuntime.readAuthoritativeSettings(),
   createError: (message, status) => new OpenChamberControlError(message, status),
   buildOpenCodeUrl: (route, directory) => buildOpenCodeUrl(route, directory), getOpenCodeAuthHeaders: () => getOpenCodeAuthHeaders(), quiet: quietCompaction,

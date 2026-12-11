@@ -11,6 +11,10 @@ import { LEAD_BOT_KEYS as UI_LEAD_BOT_KEYS, LEAD_COLOR_KEYS as UI_LEAD_COLOR_KEY
 import { isHexColor } from '../../../../ui/src/lib/colorPresets.ts';
 import { mergeMetadataPatch } from '../openchamber-sessions/session-metadata-store.js';
 import { createSessionLeadRuntime, SLEEP_COMPACTION_MIN_TOKENS } from './runtime.js';
+import { createArchiveStore } from '../openchamber-sessions/archive-store.js';
+import { createSessionArchive } from '../openchamber-sessions/session-archive.js';
+import { guardOpenCodeFetch } from '../opencode-trust/fetch-guard.js';
+import { createQuietCompaction } from '../event-stream/quiet-compaction.js';
 
 const createError = (message, status) => Object.assign(new Error(message), { status });
 const LEAD = { openchamber: { lead: { at: 1 } } };
@@ -442,24 +446,33 @@ describe('lead actions', () => {
 });
 
 describe('sleep compaction', () => {
-  const setup = ({ metadata = LEAD, tokens = SLEEP_COMPACTION_MIN_TOKENS, busy = false, warm = false, revert = undefined, model = { id: 'm', providerID: 'p', cacheLifetimeMs: 60_000, window: 1_000_000 }, brief = '# Goal\n', onContext = () => {}, turnEndedAt = undefined, trailing = [], failing = {}, listLeads = async () => [{ id: 'ses_lead', directory: '/repo' }], settings = async () => ({}) } = {}) => {
+  const setup = ({ metadata = LEAD, tokens = SLEEP_COMPACTION_MIN_TOKENS, busy = false, warm = false, revert = undefined, live = {}, model = { id: 'm', providerID: 'p', cacheLifetimeMs: 60_000, window: 1_000_000 }, brief = '# Goal\n', onContext = () => {}, onRecord = () => {}, onActive = () => {}, overlay = async () => null, archiveQueue = (_sessionId, work) => work(), wrapFetch = (upstream) => upstream, deadline = undefined, quietCompaction = undefined, turnEndedAt = undefined, trailing = [], failing = {}, listLeads = async () => [{ id: 'ses_lead', directory: '/repo' }], settings = async () => ({}) } = {}) => {
     const timers = [];
     const requests = [];
     const fetchImpl = vi.fn(async (url, init = {}) => {
+      init.signal?.throwIfAborted();
       const route = new URL(String(url)).pathname;
       requests.push({ route, method: init.method ?? 'GET' });
       const json = (data) => new Response(JSON.stringify({ data }), { status: 200 });
-      if (route === '/api/session/active') return json(busy ? { ses_lead: {} } : {});
-      if (route === '/api/session/ses_lead') return json({ id: 'ses_lead', revert });
+      if (route === '/api/session/active') await onActive();
+      if (route === '/api/session/active') return json(busy || live.busy ? { ses_lead: {} } : {});
+      if (route === '/api/session/ses_lead') {
+        const record = failing.session ? new Response('{}', { status: 503 }) : json({ id: 'ses_lead', revert, time: { archived: live.archived } });
+        await onRecord();
+        return record;
+      }
       if (route.endsWith('/context') && failing.context) return new Response('{}', { status: 503 });
       if (route.endsWith('/context')) await onContext();
-      if (route.endsWith('/context')) return json([{ type: 'user' }, { type: 'assistant', time: { created: 1, completed: turnEndedAt }, tokens: { input: tokens, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } }, ...trailing]);
-      if (route.endsWith('/compact')) return json({ id: 'msg_1' });
+      if (route.endsWith('/context')) return json([{ type: 'user' }, { type: 'assistant', time: { created: 1, completed: turnEndedAt }, tokens: { input: tokens, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } }, ...trailing, ...(live.running ? [{ type: 'compaction', id: live.running, status: 'running' }] : [])]);
+      if (route.endsWith('/compact')) {
+        live.running = JSON.parse(init.body).id;
+        return json({ id: live.running });
+      }
       return new Response('{}', { status: 404 });
     });
     const briefs = { read: async () => (brief instanceof Error ? Promise.reject(brief) : brief), remove: vi.fn(async () => undefined) };
     const clearInherited = vi.fn(async () => ({ changed: true }));
-    const quiet = { mark: vi.fn(), unmark: vi.fn() };
+    const quiet = quietCompaction ?? { mark: vi.fn(), unmark: vi.fn() };
     let clock = 1_000;
     let reads = 0;
     const runtime = createSessionLeadRuntime({
@@ -472,9 +485,12 @@ describe('sleep compaction', () => {
       isSessionWarm: () => warm,
       listChildren: async () => [{ id: 'ses_child', title: 'Migrate git', status: { type: 'busy' } }],
       listLeads,
+      readArchiveOverlay: overlay,
+      runInArchiveQueue: archiveQueue,
       quiet,
       clearInherited,
-      fetchImpl,
+      fetchImpl: wrapFetch(fetchImpl),
+      requestDeadline: deadline,
       now: () => clock,
       setTimer: (run, delay) => { timers.push({ run, delay }); return timers.length; },
       clearTimer: () => undefined,
@@ -491,7 +507,61 @@ describe('sleep compaction', () => {
       await runtime.resumeSleep();
       await vi.waitFor(() => expect(timers.length).toBeGreaterThan(0));
     };
-    return { runtime, requests, briefs, timers, idle, resume, fire, tick: (ms) => { clock += ms; }, clearInherited, quiet, metadataReads: () => reads };
+    return { runtime, requests, briefs, timers, idle, resume, fire, tick: (ms) => { clock += ms; }, now: () => clock, clearInherited, quiet, metadataReads: () => reads };
+  };
+
+  const held = () => {
+    const reached = Promise.withResolvers();
+    const read = Promise.withResolvers();
+    const hold = () => {
+      reached.resolve();
+      return read.promise;
+    };
+    return { reached, read, hold };
+  };
+  const withArchiveService = async (entries, live, pushed = Promise.resolve()) => {
+    const directory = await dataDir();
+    await fs.writeFile(path.join(directory, 'sessions-archive.json'), JSON.stringify(entries));
+    const store = createArchiveStore({ dataDir: directory });
+    const order = [];
+    const archive = createSessionArchive({
+      store,
+      openCode: {
+        setArchived: async (_sessionID, archived) => {
+          await pushed;
+          order.push(archived ? 'archive' : 'restore');
+          live.archived = archived ? 95_000 : undefined;
+        },
+        readArchivedAt: async () => live.archived ?? null,
+        remove: async () => 'removed',
+        stopShells: () => {},
+      },
+    });
+    const queued = Promise.withResolvers();
+    const archiveQueue = (sessionID, work) => {
+      queued.resolve();
+      return archive.runForSession(sessionID, work);
+    };
+    return { store, archive, order, queued: queued.promise, options: { live, overlay: () => store.getAll({ requireComplete: true }), archiveQueue } };
+  };
+
+  const guardedBy = (refusalFor, inner = (upstream) => upstream) => (upstream) => guardOpenCodeFetch({
+    fetchImpl: inner(upstream),
+    openCodeTrust: { refusalFor },
+    buildOpenCodeUrl: (route) => `http://opencode${route}`,
+    getOpenCodeAuthHeaders: () => ({}),
+  });
+  const trustHoldsPosts = (trust) => async ({ method }) => (method === 'POST' ? trust.hold().then(() => null) : null);
+
+  const withQuiet = (options) => {
+    const clock = { now: () => 0 };
+    const quietCompaction = createQuietCompaction({
+      client: () => ({ session: { get: async () => ({ time: { idle: 1 } }), view: async () => undefined } }),
+      now: () => clock.now(),
+    });
+    const run = setup({ ...options, quietCompaction });
+    clock.now = run.now;
+    return { run, quietCompaction };
   };
 
   it('retries an incomplete inventory without arming compaction from it', async () => {
@@ -628,11 +698,11 @@ describe('sleep compaction', () => {
     expect(quiet.mark).toHaveBeenCalledWith('ses_lead');
     expect(quiet.unmark).not.toHaveBeenCalled();
 
-    const summary = await runtime.sleepSummary('ses_lead');
+    const summary = await runtime.sleepSummary('ses_lead', '/repo');
     expect(summary).toContain('session.messages for sessionId ses_lead');
     expect(summary).toContain('Keep it? Yes');
     expect(summary).toContain('Migrate git (ses_child): busy');
-    expect(await runtime.sleepSummary('ses_lead')).toBeNull();
+    expect(await runtime.sleepSummary('ses_lead', '/repo')).toBeNull();
   });
 
   it('leaves the summary to the model when the lead has no brief to wake up with, or it cannot be read', async () => {
@@ -641,17 +711,17 @@ describe('sleep compaction', () => {
       await idle();
       await fire();
       expect(requests).toContainEqual({ route: '/api/session/ses_lead/compact', method: 'POST' });
-      expect(await runtime.sleepSummary('ses_lead')).toBeNull();
+      expect(await runtime.sleepSummary('ses_lead', '/repo')).toBeNull();
     }
   });
 
-  it('leaves a small context, a warm session, a running one, a staged undo and a plain session to the model', async () => {
-    for (const options of [{ tokens: SLEEP_COMPACTION_MIN_TOKENS - 1 }, { warm: true }, { busy: true }, { revert: { messageID: 'msg_1' } }]) {
+  it('leaves a small context, a warm session, a running one, a staged undo, an archived lead and a plain session to the model', async () => {
+    for (const options of [{ tokens: SLEEP_COMPACTION_MIN_TOKENS - 1 }, { warm: true }, { busy: true }, { revert: { messageID: 'msg_1' } }, { live: { archived: 50_000 } }]) {
       const { runtime, requests, idle, fire } = setup(options);
       await idle();
       await fire();
       expect(requests.some((request) => request.route.endsWith('/compact'))).toBe(false);
-      expect(await runtime.sleepSummary('ses_lead')).toBeNull();
+      expect(await runtime.sleepSummary('ses_lead', '/repo')).toBeNull();
     }
     const plain = setup({ metadata: {} });
     plain.runtime.processPayload({ type: 'session.idle', properties: { sessionID: 'ses_lead' } }, '/repo');
@@ -723,7 +793,290 @@ describe('sleep compaction', () => {
     await run.idle();
     await run.fire();
     expect(run.requests.some((request) => request.route.endsWith('/compact'))).toBe(false);
-    expect(await run.runtime.sleepSummary('ses_lead')).toBeNull();
+    expect(await run.runtime.sleepSummary('ses_lead', '/repo')).toBeNull();
+  });
+
+  it('stands down when the lead is archived, also by dropping its legacy restore entry, or starts a turn during its last checks, or its record or archive file cannot be read, and leaves it unmarked', async () => {
+    const archive = { type: 'session.archived', properties: { sessionID: 'ses_lead' } };
+    const legacyFile = { ses_lead: null };
+    const legacyRestore = { live: { archived: 50_000 }, overlay: async () => ({ ...legacyFile }) };
+    const runs = [];
+    for (const [holdAt, during, options = {}] of [
+      ['mark', (live) => { live.archived = 95_000; }],
+      ['record', (live) => { live.busy = true; }],
+      ['last active read', (_live, runtime) => runtime.processPayload(archive, '/repo')],
+      ['last active read', () => { delete legacyFile.ses_lead; }, legacyRestore],
+    ]) {
+      const live = options.live ?? {};
+      const { reached, read, hold } = held();
+      let activeReads = 0;
+      const run = setup({
+        ...options,
+        live,
+        onRecord: holdAt === 'record' ? hold : undefined,
+        onActive: () => (holdAt === 'last active read' && (activeReads += 1) === 2 ? hold() : undefined),
+      });
+      if (holdAt === 'mark') run.quiet.mark.mockImplementationOnce(hold);
+      await run.idle();
+      const firing = run.fire();
+      await reached.promise;
+      during(live, run.runtime);
+      read.resolve();
+      await firing;
+      runs.push(run);
+    }
+
+    for (const options of [{ failing: { session: true } }, { overlay: async () => { throw new Error('Could not read the legacy session archive overlay'); } }]) {
+      const run = setup(options);
+      await run.idle();
+      await run.fire();
+      runs.push(run);
+    }
+
+    for (const run of runs) {
+      expect(run.requests.some((request) => request.route.endsWith('/compact'))).toBe(false);
+      expect(run.quiet.unmark).toHaveBeenCalledTimes(run.quiet.mark.mock.calls.length);
+    }
+  });
+
+  it('counts a lead the legacy archive file holds as archived over its record, and keeps the sleep of a lead archived and restored before its timer fires', async () => {
+    const compacts = async (options) => {
+      const { requests, idle, fire } = setup(options);
+      await idle();
+      await fire();
+      return requests.some((request) => request.route.endsWith('/compact'));
+    };
+    expect(await compacts({ overlay: async () => ({ ses_lead: 50_000 }) })).toBe(false);
+    expect(await compacts({ live: { archived: 50_000 }, overlay: async () => ({ ses_lead: null }) })).toBe(true);
+
+    const archive = { type: 'session.archived', properties: { sessionID: 'ses_lead' } };
+    const model = { id: 'm', providerID: 'p', cacheLifetimeMs: 60_000, window: 1_000_000 };
+    for (const archivedWhile of ['arming', 'waiting']) {
+      const reached = Promise.withResolvers();
+      const read = Promise.withResolvers();
+      const run = setup({ model: () => {
+        reached.resolve();
+        return archivedWhile === 'arming' ? read.promise : model;
+      } });
+      run.runtime.processPayload({ type: 'session.idle', properties: { sessionID: 'ses_lead' } }, '/repo');
+      await reached.promise;
+      if (archivedWhile === 'arming') {
+        run.runtime.processPayload(archive, '/repo');
+        read.resolve(model);
+      }
+      await vi.waitFor(() => expect(run.timers.length).toBeGreaterThan(0));
+      if (archivedWhile === 'waiting') run.runtime.processPayload(archive, '/repo');
+      await run.fire();
+      expect(run.requests).toContainEqual({ route: '/api/session/ses_lead/compact', method: 'POST' });
+    }
+  });
+
+  it('stops the attempt an archive overtakes and keeps the timer a reconnect sets meanwhile, so a lead restored before it fires still sleeps', async () => {
+    const model = { id: 'm', providerID: 'p', cacheLifetimeMs: 60_000, window: 1_000_000 };
+    const mark = held();
+    const reconnectModel = held();
+    const live = {};
+    let modelReads = 0;
+    const run = setup({ live, model: () => ((modelReads += 1) === 3 ? reconnectModel.hold() : model) });
+    run.quiet.mark.mockImplementationOnce(mark.hold);
+    await run.idle();
+    const attempt = run.fire();
+    await mark.reached.promise;
+    void run.runtime.resumeSleep();
+    await reconnectModel.reached.promise;
+    live.archived = 95_000;
+    run.runtime.processPayload({ type: 'session.archived', properties: { sessionID: 'ses_lead' } }, '/repo');
+    live.archived = undefined;
+    reconnectModel.read.resolve(model);
+    await vi.waitFor(() => expect(run.timers).toHaveLength(2));
+    mark.read.resolve();
+    await attempt;
+    expect(run.requests.some((request) => request.route.endsWith('/compact'))).toBe(false);
+    expect(run.quiet.unmark).toHaveBeenCalledWith('ses_lead');
+
+    await run.fire();
+    expect(run.requests).toContainEqual({ route: '/api/session/ses_lead/compact', method: 'POST' });
+  });
+
+  it('puts the last checks and the compaction request in the lead\'s archive queue, so dropping a legacy restore entry lands before the checks or after the request', async () => {
+    const pushing = Promise.withResolvers();
+    const before = await withArchiveService({ ses_lead: null }, { archived: 50_000 }, pushing.promise);
+    const run = setup(before.options);
+    await run.idle();
+    const archiving = before.archive.archive(['ses_lead'], 95_000);
+    const attempt = run.fire();
+    await Promise.race([before.queued, attempt]);
+    pushing.resolve();
+    await Promise.all([archiving, attempt]);
+    expect(run.requests.some((request) => request.route.endsWith('/compact'))).toBe(false);
+    expect(run.quiet.unmark).toHaveBeenCalledTimes(run.quiet.mark.mock.calls.length);
+
+    const during = await withArchiveService({ ses_lead: null }, { archived: 50_000 });
+    const trust = held();
+    const guarded = setup({
+      ...during.options,
+      wrapFetch: guardedBy(trustHoldsPosts(trust), (upstream) => async (url, init) => {
+        if (init?.method === 'POST') during.order.push('compact');
+        return upstream(url, init);
+      }),
+    });
+    await guarded.idle();
+    const compacting = guarded.fire();
+    await trust.reached.promise;
+    const archivingLater = during.archive.archive(['ses_lead'], 95_000);
+    await Promise.race([during.queued, during.archive.runForSession('ses_lead', async () => {})]);
+    expect(await during.store.entry('ses_lead')).toBeNull();
+    trust.read.resolve();
+    await Promise.all([compacting, archivingLater]);
+    expect(during.order).toEqual(['compact', 'archive']);
+    expect(await during.store.entry('ses_lead')).toBeUndefined();
+  });
+
+  it('decides on the archive the startup migration moves from the legacy file to OpenCode as one state, and compacts nothing', async () => {
+    const migrating = await withArchiveService({ ses_lead: 90_000 }, {});
+    const record = held();
+    const run = setup({ ...migrating.options, onRecord: record.hold });
+    await run.idle();
+    const attempt = run.fire();
+    await record.reached.promise;
+    const migration = migrating.archive.migrateLegacy();
+    await Promise.race([migrating.queued, migration]);
+    record.read.resolve();
+    await Promise.all([attempt, migration]);
+    expect(migrating.order).toEqual(['archive']);
+    expect(run.requests.some((request) => request.route.endsWith('/compact'))).toBe(false);
+    expect(run.quiet.unmark).toHaveBeenCalledTimes(run.quiet.mark.mock.calls.length);
+  });
+
+  it('gives up on a compaction request folder trust holds past its deadline: nothing goes out, Archive goes ahead, and no mark or note is left', async () => {
+    const service = await withArchiveService({}, {});
+    const trust = held();
+    const postReached = Promise.withResolvers();
+    const deadlines = [];
+    const { run, quietCompaction } = withQuiet({
+      ...service.options,
+      deadline: () => deadlines[deadlines.push(new AbortController()) - 1].signal,
+      wrapFetch: guardedBy(trustHoldsPosts(trust), (upstream) => (url, init) => {
+        if (init?.method === 'POST') postReached.resolve();
+        return upstream(url, init);
+      }),
+    });
+    await run.idle();
+    const attempt = run.fire();
+    await trust.reached.promise;
+    const archiving = service.archive.archive(['ses_lead'], 95_000);
+    deadlines.at(-1).abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+    await Promise.all([attempt, archiving]);
+    trust.read.resolve();
+    await postReached.promise;
+    expect(service.order).toEqual(['archive']);
+    expect(run.requests.some((request) => request.route.endsWith('/compact'))).toBe(false);
+    expect(quietCompaction.isQuiet('ses_lead')).toBe(false);
+    expect(await run.runtime.sleepSummary('ses_lead', '/repo')).toBeNull();
+  });
+
+  it('keeps the note and the quiet mark when OpenCode does not acknowledge a sent compaction request in time, lets Archive go ahead, and gives the note only to that compaction', async () => {
+    for (const admits of [true, false]) {
+      const service = await withArchiveService({}, {});
+      const answer = held();
+      const deadlines = [];
+      const { run, quietCompaction } = withQuiet({
+        ...service.options,
+        deadline: () => deadlines[deadlines.push(new AbortController()) - 1].signal,
+        wrapFetch: guardedBy(async () => null, (upstream) => async (url, init) => {
+          if (init?.method !== 'POST') return upstream(url, init);
+          const admitted = admits ? await upstream(url, init) : null;
+          const aborted = new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true }));
+          await Promise.race([answer.hold(), aborted]);
+          return admitted;
+        }),
+      });
+      await run.idle();
+      const attempt = run.fire();
+      await answer.reached.promise;
+      const archiving = service.archive.archive(['ses_lead'], 95_000);
+      deadlines.at(-1).abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+      await Promise.all([attempt, archiving]);
+      expect(service.order).toEqual(['archive']);
+      expect(quietCompaction.isQuiet('ses_lead')).toBe(true);
+      if (admits) {
+        expect(await run.runtime.sleepSummary('ses_lead', '/repo')).toContain('session.messages for sessionId ses_lead');
+      } else {
+        service.options.live.running = 'msg_manual';
+        expect(await run.runtime.sleepSummary('ses_lead', '/repo')).toBeNull();
+      }
+    }
+  });
+
+  it('stops a compaction request still waiting on folder trust when the lead is archived, so none goes out, and clears the note and the mark', async () => {
+    const trust = held();
+    const postReached = Promise.withResolvers();
+    const { run, quietCompaction } = withQuiet({
+      deadline: () => new AbortController().signal,
+      wrapFetch: guardedBy(trustHoldsPosts(trust), (upstream) => (url, init) => {
+        if (init?.method === 'POST') postReached.resolve();
+        return upstream(url, init);
+      }),
+    });
+    await run.idle();
+    const attempt = run.fire();
+    await trust.reached.promise;
+    run.runtime.processPayload({ type: 'session.archived', properties: { sessionID: 'ses_lead' } }, '/repo');
+    trust.read.resolve();
+    await Promise.all([attempt, postReached.promise]);
+    expect(run.requests.some((request) => request.route.endsWith('/compact'))).toBe(false);
+    expect(quietCompaction.isQuiet('ses_lead')).toBe(false);
+    expect(await run.runtime.sleepSummary('ses_lead', '/repo')).toBeNull();
+  });
+
+  it('stops every attempt still waiting on folder trust when the lead is archived, also one a reconnect replaced', async () => {
+    const trust = held();
+    const posted = [Promise.withResolvers(), Promise.withResolvers()];
+    let posts = 0;
+    const run = setup({
+      deadline: () => new AbortController().signal,
+      wrapFetch: guardedBy(async ({ method }) => {
+        if (method !== 'POST') return null;
+        posted[posts++]?.resolve();
+        await trust.read.promise;
+        return null;
+      }),
+    });
+    await run.idle();
+    const first = run.fire();
+    await posted[0].promise;
+    void run.runtime.resumeSleep();
+    await vi.waitFor(() => expect(run.timers).toHaveLength(2));
+    const second = run.fire();
+    await posted[1].promise;
+    run.runtime.processPayload({ type: 'session.archived', properties: { sessionID: 'ses_lead' } }, '/repo');
+    trust.read.resolve();
+    await Promise.all([first, second]);
+    expect(run.requests.some((request) => request.route.endsWith('/compact'))).toBe(false);
+  });
+
+  it('marks the compaction quiet once the archive queue lets the attempt in, so a restore that outlasts a mark keeps it quiet, and a skipped attempt leaves none', async () => {
+    const quietRun = async (live, change) => {
+      const pushing = Promise.withResolvers();
+      const service = await withArchiveService({}, live, pushing.promise);
+      const { run, quietCompaction } = withQuiet(service.options);
+      await run.idle();
+      const changing = change(service.archive);
+      const attempt = run.fire();
+      await Promise.race([service.queued, attempt]);
+      run.tick(31_000);
+      pushing.resolve();
+      await Promise.all([changing, attempt]);
+      return { run, quietCompaction };
+    };
+
+    const restored = await quietRun({ archived: 50_000 }, (archive) => archive.unarchive(['ses_lead']));
+    expect(restored.run.requests).toContainEqual({ route: '/api/session/ses_lead/compact', method: 'POST' });
+    expect(restored.quietCompaction.admit({ type: 'session.execution.started', data: { sessionID: 'ses_lead' } })).toEqual([]);
+
+    const archived = await quietRun({}, (archive) => archive.archive(['ses_lead'], 95_000));
+    expect(archived.run.requests.some((request) => request.route.endsWith('/compact'))).toBe(false);
+    expect(archived.quietCompaction.isQuiet('ses_lead')).toBe(false);
   });
 
   it("removes a deleted lead's brief", () => {
