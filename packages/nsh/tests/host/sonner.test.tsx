@@ -25,6 +25,15 @@ test("a sonner toast lands on the native toaster with its text, description and 
   toast.dismiss(id);
 });
 
+test("a toast's React content reads as React renders it: inline children side by side, nothing added", () => {
+  const id = toast("Pushed", {
+    id: "sonner-shim.inline",
+    description: { props: { children: ["Pushed ", { props: { children: 3 } }, " commits to ", { props: { children: ["origin", "/", { props: { children: "main" } }] } }, "."] } },
+  });
+  expect(contents()[id].description).toBe("Pushed 3 commits to origin/main.");
+  toast.dismiss(id);
+});
+
 test("toast.promise shows loading, then the success text under the same id", async () => {
   const { id, unwrap } = toast.promise(Promise.resolve(3), { loading: "Working", success: (value: number) => `Done ${value}` });
   expect(contents()[id].kind).toBe("loading");

@@ -25,11 +25,15 @@ function isObjectValue(value: ToastAction | ToastNode): value is ToastAction | T
   return value instanceof Object;
 }
 
-function textOf(value: ToastNode): string {
+function fragments(value: ToastNode): string {
   if (value === null || value === undefined || value === true || value === false) return "";
   if (!isObjectValue(value)) return String(value);
-  if (Array.isArray(value)) return value.map(textOf).join(" ").trim();
-  return textOf(value.props?.children);
+  if (Array.isArray(value)) return value.map(fragments).join("");
+  return fragments(value.props?.children);
+}
+
+function textOf(value: ToastNode): string {
+  return fragments(value).trim();
 }
 
 function isToastAction(value: ToastAction | ToastNode): value is ToastAction {
