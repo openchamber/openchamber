@@ -9,13 +9,14 @@ const PROJECT_MEMORY_MAX_ITEMS = 200;
 import { asNonEmptyString } from '../shared/guards.js';
 import { projectConfigFileStemOf } from '../projects/project-id.js';
 import { findThreatPattern } from './threat-patterns.js';
+import { writeJsonAtomic as writeJsonFile } from '../shared/atomic-json.js';
 import { z } from 'zod';
 import { isMemoryRecord, isMemoryText, isMemoryTimestamp, isMemoryType } from './contracts.js';
 import type { MemoryDocument, MemoryEntry, MemoryScope, MemoryTarget, MemoryWriteInput } from './contracts.js';
 
 interface MemoryRuntimeDependencies {
-  fsPromises: Pick<typeof import('node:fs/promises'), 'readFile' | 'mkdir' | 'writeFile' | 'rename' | 'rm'>;
-  path: Pick<typeof import('node:path'), 'join' | 'dirname'>;
+  fsPromises: Pick<typeof import('node:fs/promises'), 'readFile' | 'mkdir' | 'writeFile' | 'rename' | 'rm' | 'realpath' | 'lstat' | 'readlink'>;
+  path: Pick<typeof import('node:path'), 'join' | 'dirname' | 'resolve'>;
   projectsDirPath: string;
   userConfigRoot: string;
   createId?: () => string;
@@ -231,17 +232,7 @@ export const createAgentMemoryRuntime = (deps: MemoryRuntimeDependencies) => {
     }
   };
 
-  const writeJsonAtomic = async (filePath: string, value: MemoryDocument | (StoredDreamState & { version: number })) => {
-    const temporaryPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    await fsPromises.mkdir(path.dirname(filePath), { recursive: true });
-    try {
-      await fsPromises.writeFile(temporaryPath, JSON.stringify(value, null, 2), 'utf8');
-      await fsPromises.rename(temporaryPath, filePath);
-    } catch (error) {
-      await fsPromises.rm(temporaryPath, { force: true }).catch(() => {});
-      throw error;
-    }
-  };
+  const writeJsonAtomic = (filePath: string, value: MemoryDocument | (StoredDreamState & { version: number })) => writeJsonFile({ fsPromises, path }, filePath, value);
 
   const withWriteLock = async <T>(key: string, mutate: () => Promise<T>): Promise<T> => {
     const previous = writeLocks.get(key) || Promise.resolve();

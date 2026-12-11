@@ -1368,6 +1368,17 @@ describe('notes and todos in the repository', () => {
     expect((await readJson(repoFile())).todos).toHaveLength(2);
   });
 
+  test('a link in the checkout is replaced instead of written through', async () => {
+    const outside = path.join(projectsDirPath, 'outside.json');
+    await writeJson(outside, { notes: [], todos: [] });
+    await fsPromises.mkdir(path.dirname(repoFile()), { recursive: true });
+    await fsPromises.symlink(outside, repoFile());
+    await repoRuntime().createTodo(PROJECT_ID, { text: 'First' });
+    expect((await fsPromises.lstat(repoFile())).isSymbolicLink()).toBe(false);
+    expect((await readJson(repoFile())).todos.map((todo) => todo.text)).toEqual(['First']);
+    expect(await readJson(outside)).toEqual({ notes: [], todos: [] });
+  });
+
   test('another checkout with its own app data reads the same entries', async () => {
     const repo = repoRuntime();
     const { todo: first } = await repo.createTodo(PROJECT_ID, { text: 'First' });
@@ -1650,5 +1661,27 @@ describe('switching where notes and todos live', () => {
     await switchTo(true);
     await expect(switching.saveTodos(PROJECT_ID, fromRepository.todos, { store: fromRepository.notesTodosStore })).rejects.toMatchObject({ status: 409 });
     expect(todoIds((await readJson(repoFile())).todos)).toContain('added');
+  });
+});
+
+describe('symlinked context file', () => {
+  test('a write goes through the link to the shared file', async () => {
+    const shared = path.join(projectsDirPath, 'shared');
+    await writeJson(path.join(shared, 'context.json'), { version: 2, notes: [], todos: [] });
+    await fsPromises.mkdir(path.dirname(contextPath()), { recursive: true });
+    await fsPromises.symlink(path.join('..', 'shared', 'context.json'), contextPath());
+    await runtime.createTodo(PROJECT_ID, { text: 'ship it' });
+    expect((await fsPromises.lstat(contextPath())).isSymbolicLink()).toBe(true);
+    expect((await readJson(path.join(shared, 'context.json'))).todos.map((todo) => todo.text)).toEqual(['ship it']);
+    expect(await fsPromises.readdir(shared)).toEqual(['context.json']);
+  });
+
+  test('a dangling link creates its target', async () => {
+    const target = path.join(projectsDirPath, 'shared', 'nested', 'context.json');
+    await fsPromises.mkdir(path.dirname(contextPath()), { recursive: true });
+    await fsPromises.symlink(path.join('..', 'shared', 'nested', 'context.json'), contextPath());
+    await runtime.createTodo(PROJECT_ID, { text: 'ship it' });
+    expect((await fsPromises.lstat(contextPath())).isSymbolicLink()).toBe(true);
+    expect((await readJson(target)).todos).toHaveLength(1);
   });
 });

@@ -5,6 +5,7 @@ import { PLAN_FILE_MAX_BYTES, readPlanFile, writePlanFile } from './plan-file.js
 import { createContextImports } from './imports.js';
 import { constants as fsConstants } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { writeJsonAtomic as writeJsonFile } from '../shared/atomic-json.js';
 import { z } from 'zod';
 import type { NotesTodos, PlanInput, PlanLinks, ProjectContext, ProjectContextDependencies, ProjectNote, ProjectTodo, PublicPlan, ReadPlan, SharedPlansListing, StorageSwitch, StoredContext, StoredContextInput, StoredPlan, TodoInput, NoteInput } from './contracts.js';
 import {
@@ -158,17 +159,8 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
     }
   };
 
-  const writeJsonAtomic = async (filePath: string, value: StoredContextInput) => {
-    const temporaryPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    await fsPromises.mkdir(path.dirname(filePath), { recursive: true });
-    try {
-      await fsPromises.writeFile(temporaryPath, JSON.stringify(value, null, 2), 'utf8');
-      await fsPromises.rename(temporaryPath, filePath);
-    } catch (error) {
-      await fsPromises.rm(temporaryPath, { force: true }).catch(() => {});
-      throw error;
-    }
-  };
+  const writeJsonAtomic = (filePath: string, value: StoredContextInput) => writeJsonFile({ fsPromises, path }, filePath, value);
+  const writeRepositoryJson = (filePath: string, value: StoredContextInput) => writeJsonFile({ fsPromises, path }, filePath, value, { followLinks: false });
 
   const withStorageLock = async <T>(storageKey: string, mutate: () => Promise<T>): Promise<T> => {
     const previous = writeLocks.get(storageKey) || Promise.resolve();
@@ -428,7 +420,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
     }
     const next = { notes: context.notes, todos: context.todos };
     if (JSON.stringify(await readNotesTodosFile(notesTodosFile, now)) !== JSON.stringify(next)) {
-      await writeJsonAtomic(notesTodosFile, { version: 1, ...next });
+      await writeRepositoryJson(notesTodosFile, { version: 1, ...next });
     }
     notify(projectId);
   };
@@ -991,7 +983,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
       return;
     }
     if (file !== null && JSON.stringify(repository) !== JSON.stringify(merged)) {
-      await writeJsonAtomic(file, { version: 1, ...merged });
+      await writeRepositoryJson(file, { version: 1, ...merged });
     }
     await commitSwitch();
     try {
