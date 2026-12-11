@@ -34,7 +34,7 @@ export const guestPackageIconSrc = (
     : undefined
 );
 
-type GuestToolIcon = {
+export type GuestToolIcon = {
   icon: IconName;
   iconSrc?: string;
 };

@@ -16,7 +16,7 @@ import { isRunnableLanguage } from '@/lib/opencode/reply-command';
 import { getExternalFaviconUrl, isLoopbackHttpUrl } from '@/lib/url';
 import { claimGuestIdentifier, guestLinksVersion } from '@/lib/guests/links';
 import { useGuestScopeStore } from '@/lib/guests/folders';
-import { useGuestsStore } from '@/lib/guests/store';
+import { guestInWindow, subscribeGuests } from '@/lib/guests/machine-store';
 import { ensureFileTypeSymbol } from '@/lib/fileTypeIcons';
 import { buildAgentMentionUrl, INLINE_REFERENCE_CHIP_CLASS, INTERACTIVE_REFERENCE_CHIP_CLASS, REFERENCE_CHIP_LABEL_CLASS } from '@/lib/messages/inlineMessageLinks';
 import { useUIStore } from '@/stores/useUIStore';
@@ -198,7 +198,7 @@ export class NativeMarkdownView {
       }
     });
     const refreshGuests = () => this.syncGuests();
-    const unsubscribeGuests = options.guestLinks?.length ? useGuestsStore.subscribe(refreshGuests) : undefined;
+    const unsubscribeGuests = options.guestLinks?.length ? subscribeGuests(refreshGuests) : undefined;
     const unsubscribeGuestScope = options.guestLinks?.length ? useGuestScopeStore.subscribe(refreshGuests) : undefined;
     this.unsubscribe = () => { unsubscribeAppearance(); unsubscribeRuntime(); unsubscribeGuests?.(); unsubscribeGuestScope?.(); };
   }
@@ -661,8 +661,7 @@ export class NativeMarkdownView {
     let action: ReturnType<typeof markdownGuestIdentifier> = null;
     let current: Text | HTMLAnchorElement = fallback;
     const apply = () => {
-      const guest = useGuestsStore.getState().guests.find(({ id }) => id === claim.guestId);
-      action = markdownGuestIdentifier(claim, guest, useGuestScopeStore.getState().paths, translate);
+      action = markdownGuestIdentifier(claim, guestInWindow(claim.guestId), useGuestScopeStore.getState().paths, translate);
       if (action) setAttributes(link, { title: action.label, 'aria-label': action.label });
       const next = action ? link : fallback;
       if (next === current) return;

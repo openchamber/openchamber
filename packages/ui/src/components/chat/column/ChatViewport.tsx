@@ -2,6 +2,7 @@ import React from 'react';
 import { SessionRecapNote } from '@/components/chat/SessionRecapSpacer';
 import type { Message, Part } from '@/lib/opencode/model';
 import { ChatColumnSessionContext, type ChatColumnSession } from '../chatColumnSession';
+import { ChatGuestMachine } from './ChatGuestMachine';
 import { ChatTranscriptContext } from './ChatTranscriptContext';
 import { Button } from '@/components/ui/button';
 import { KeepAlive } from '@/components/ui/KeepAlive';
@@ -234,27 +235,29 @@ export const ChatViewport = React.memo(({
                     >
                         <ChatTranscriptContext.Provider value={tableExpansion}>
                             <ChatColumnSessionContext.Provider value={session}>
-                                <MessageList
-                                    key={currentSessionKey}
-                                    ref={messageListRef}
-                                    sessionKey={currentSessionId}
-                                    messages={renderedMessages}
-                                    sessionIsWorking={sessionIsWorking}
-                                    activeStreamingMessageId={streamingMessageId}
-                                    activeStreamingPhase={activeStreamingPhase}
-                                    retryOverlay={retryOverlay}
-                                    isLoadingOlder={isLoadingOlder}
-                                    scrollToBottom={scrollToBottom}
-                                    endPinningReleased={endPinningReleased}
-                                    directory={directory}
-                                    registerList={registerSessionList}
-                                    onIsAtEndChange={onIsAtEndChange}
-                                    onListMetricsChange={onListMetricsChange}
-                                    onTimelineDataChange={onTimelineDataChange}
-                                    listHeader={listHeader}
-                                    listFooter={listFooter}
-                                    scrollContainerProps={scrollContainerProps}
-                                />
+                                <ChatGuestMachine>
+                                    <MessageList
+                                        key={currentSessionKey}
+                                        ref={messageListRef}
+                                        sessionKey={currentSessionId}
+                                        messages={renderedMessages}
+                                        sessionIsWorking={sessionIsWorking}
+                                        activeStreamingMessageId={streamingMessageId}
+                                        activeStreamingPhase={activeStreamingPhase}
+                                        retryOverlay={retryOverlay}
+                                        isLoadingOlder={isLoadingOlder}
+                                        scrollToBottom={scrollToBottom}
+                                        endPinningReleased={endPinningReleased}
+                                        directory={directory}
+                                        registerList={registerSessionList}
+                                        onIsAtEndChange={onIsAtEndChange}
+                                        onListMetricsChange={onListMetricsChange}
+                                        onTimelineDataChange={onTimelineDataChange}
+                                        listHeader={listHeader}
+                                        listFooter={listFooter}
+                                        scrollContainerProps={scrollContainerProps}
+                                    />
+                                </ChatGuestMachine>
                             </ChatColumnSessionContext.Provider>
                         </ChatTranscriptContext.Provider>
                     </KeepAlive>

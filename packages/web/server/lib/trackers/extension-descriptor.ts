@@ -1,7 +1,7 @@
 import { isString } from '../shared/guards.js';
 import { extensionProviderId } from '../source-control/provider-id.js';
 
-import type { TrackerContribution } from '@openchamber/sdk';
+import { TRACKER_IDENTIFIER_KINDS, type TrackerContribution } from '@openchamber/sdk';
 import type { TrackerAuthMethod, TrackerDescriptor } from './tracker-contract.js';
 export type { TrackerContribution } from '@openchamber/sdk';
 
@@ -59,6 +59,18 @@ export const compileTrackerUrlTemplate = (template: string, kind: TrackerContrib
   const query = QUERY_TEMPLATE.exec(queryPart);
   if (!query || query[1] === undefined || ids !== 0) return fail('a query template is "?name={id}" with no {id} in the path');
   return { path: segments.length === 0 ? '^/$' : `^${source}(?:/|$)`, query: { name: query[1] } };
+};
+
+export const identifierOfPattern = (pattern: string) => TRACKER_IDENTIFIER_KINDS.find((kind) => identifierPatternOf(kind) === pattern) ?? null;
+
+export const templateOfTrackerUrl = (pattern: { path: string; query?: { name: string } | undefined }, kind: TrackerContribution['identifier']) => {
+  const path = pattern.path === '^/$' ? '/' : pattern.path
+    .replace(/^\^|\(\?:\/\|\$\)$/g, '')
+    .replaceAll(`/${SEGMENT}(?:/${SEGMENT}){0,19}`, '/{segments+}')
+    .replaceAll(`/${SEGMENT}`, '/{segment}')
+    .replaceAll(`/(${IDENTIFIER_GROUPS[kind]})`, '/{id}')
+    .replaceAll('\\.', '.');
+  return pattern.query ? `${path}?${pattern.query.name}={id}` : path;
 };
 
 const hostOf = (instance: string) => new URL(instance).hostname.replace(/^www\./, '').toLowerCase();

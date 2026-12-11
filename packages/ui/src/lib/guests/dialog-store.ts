@@ -5,9 +5,9 @@ import { pluginModeFromId } from '@/lib/surfaces/modes';
 
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 
+import { guestInWindow } from './machine-store.ts';
 import { openGuestSurface } from './open-surface.ts';
 import { mayGuestShowOnPhone } from './phone.ts';
-import { useGuestsStore } from './store.ts';
 import type { InstalledGuest } from './types.ts';
 
 type GuestDialogState = {
@@ -29,7 +29,7 @@ export const openGuestWithItem = (
 ): boolean => {
   const phone = isMobileSurfaceRuntime();
   if (phone) {
-    const installed = useGuestsStore.getState().guests.find((candidate) => candidate.id === guest.id);
+    const installed = guestInWindow(guest.id);
     if (!installed || !mayGuestShowOnPhone(installed, 'panel')) return false;
   }
   if (resolveAttachMode(guest.attach) === 'dialog') {

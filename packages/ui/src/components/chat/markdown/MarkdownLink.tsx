@@ -24,7 +24,7 @@ import { MarkdownMediaLinkContext, useMarkdownMedia } from './markdown-media-con
 import { openMarkdownDocumentLink } from '@/components/views/files/previews/useMarkdownLocalAssets';
 import { claimGuestIdentifier } from '@/lib/guests/links';
 import { useGuestScopeStore } from '@/lib/guests/folders';
-import { useGuestsStore } from '@/lib/guests/store';
+import { useGuestInWindow } from '@/lib/guests/machine-store';
 import {
   activateMarkdownAuxHref, activateMarkdownGuestIdentifier, activateMarkdownHref, activateTappedInlineCode,
   classifyMarkdownHref, markdownGuestIdentifier, markdownLinkText, SHORT_INLINE_CODE_CHARS, type MarkdownActivationEvent,
@@ -90,7 +90,7 @@ function GuestIdentifierLink({ identifier, className, children }: { identifier: 
   const { guestLinks, directory } = useMarkdownPresentation();
   const { t } = useI18n();
   const claim = guestLinks ? claimGuestIdentifier(guestLinks, identifier) : null;
-  const guest = useGuestsStore((state) => (claim ? state.guests.find((entry) => entry.id === claim.guestId) : undefined));
+  const guest = useGuestInWindow(claim?.guestId ?? '');
   const scopePaths = useGuestScopeStore((state) => state.paths);
   const openChatLink = useOpenChatLink(directory);
   const action = markdownGuestIdentifier(claim, guest, scopePaths, t);
