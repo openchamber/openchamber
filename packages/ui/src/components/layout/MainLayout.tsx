@@ -17,6 +17,7 @@ import { useContextWindowStore } from '@/lib/contextWindow/store';
 import { ContextPanelRail } from './ContextPanelRail';
 import { DetachedPanelRail } from './DetachedPanelRail';
 import { GuestHosts } from './GuestHosts';
+import { GuestPets } from '@/components/chat/pets/GuestPets';
 import { PluginPane } from './PluginPane';
 import { useGuestPages } from '@/hooks/useGuestSurfaces';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
@@ -233,6 +234,7 @@ export const MainLayout: React.FC = () => {
                                         </main>
                                         {contextPanelDetached ? null : <ContextPanel zone="bottom" />}
                                         </div>
+                                        <GuestPets />
                                         <ContextPanel zone="right" />
                                         {contextPanelDetached ? null : (
                                             <>

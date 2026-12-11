@@ -31,7 +31,7 @@ Public author pages live in `packages/docs/content/docs/sdk.mdx`, `sdk/host.mdx`
 
 ## Invariants
 
-- `contributes.pet` is `{ face, title?, size? }` (`PetContribution`). `face` is a package `.svg` or `.png` and fails as `invalid-pet` otherwise. `size` is 48..72. The server checks the file exists and publishes `petFace`. It does not start a frame or a script. The host paints the image in `GuestPets`. Phone, Mini Chat, and VS Code do not. Placement math lives in `chamberpets`.
+- `contributes.pet` is `{ face, title?, size? }` (`PetContribution`). `face` is a package `.svg` or `.png` and fails as `invalid-pet` otherwise. `size` is 48..72. The server checks the file exists and publishes `petFace`. It does not start a frame or a script. The host paints the image in `GuestPets`, mounted on the workspace shell beside the context panel, not inside the extension frame. Closing the panel does not unmount it. Phone, Mini Chat, and VS Code do not. Placement math lives in `chamberpets`.
 
 ### Why a pet is an in-window layer and not a native window
 

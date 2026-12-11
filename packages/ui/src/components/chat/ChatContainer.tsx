@@ -19,7 +19,7 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { SEMANTIC_TYPOGRAPHY, VSCODE_TYPOGRAPHY, getScaledTypographyStyle } from '@/lib/typography';
 import { ChatSearchBar } from './search/ChatSearchBar';
 import { WorkStatusPanel } from './work-status/WorkStatusPanel';
-import { GuestPets } from './pets/GuestPets';
+import { usePetSessionSignal } from '@/hooks/usePetSessionSignal';
 import { TimelineDialog } from './TimelineDialog';
 import { FormDockModeContext, resolveFormDockMode, resolveFormsInChat } from './formsInChat';
 import { ChatColumnProviders } from './column/ChatColumnProviders';
@@ -118,6 +118,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         sessionMessages,
         sync,
     });
+    usePetSessionSignal(pinned ? null : sessionIsWorking);
     const lastIdleAt = useSessionSelector(currentSessionId, effectiveSessionDirectory, selectSessionLastIdleAt);
     useColumnAutoReadAloud({
         pinned,
@@ -442,9 +443,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                     />
                     </FormDockModeContext.Provider>
 
-                    {!pinned && !isMobile && !isVSCode && chatSurfaceMode !== 'mini-chat' ? (
-                        <GuestPets directory={effectiveSessionDirectory} busy={sessionIsWorking} />
-                    ) : null}
+
                     {workStatusOverlayMountable ? (
                         <WorkStatusPanel
                             overlay

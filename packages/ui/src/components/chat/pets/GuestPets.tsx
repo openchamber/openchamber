@@ -11,14 +11,14 @@ import { useI18n } from '@/lib/i18n';
 import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 import { pluginModeFromId } from '@/lib/surfaces/modes';
 
+import { useDirectoryStore } from '@/stores/useDirectoryStore';
+
+import { getPetSessionBusy, subscribePetSessionBusy } from './pet-signal';
 import { readPetOrigin, writePetOrigin } from './place';
 
-type GuestPetsProps = {
-  directory: string | null;
-  busy: boolean;
-};
-
-export const GuestPets: React.FC<GuestPetsProps> = ({ directory, busy }) => {
+export const GuestPets: React.FC = () => {
+  const directory = useDirectoryStore((state) => state.currentDirectory || null);
+  const busy = React.useSyncExternalStore(subscribePetSessionBusy, getPetSessionBusy, getPetSessionBusy);
   const guests = useGuestsStore((state) => state.guests);
   const scope = toGuestScopePaths([directory]);
   const pets = guests.filter((guest) => guest.petFace && isGuestActive(guest) && isGuestInFolders(guest, scope));
