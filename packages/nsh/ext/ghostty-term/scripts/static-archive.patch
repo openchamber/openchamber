@@ -1,0 +1,55 @@
+--- a/build.zig
++++ b/build.zig
+@@ -129,6 +129,9 @@
+     const native_freestanding = config.target.result.os.tag == .freestanding and
+         !config.target.result.cpu.arch.isWasm();
+     const libghostty_vt_shared: ?buildpkg.GhosttyLibVt = shared: {
++        // OpenChamber: only the static archive is used.
++        if (true) break :shared null;
++
+         if (config.target.result.cpu.arch.isWasm()) {
+             break :shared try buildpkg.GhosttyLibVt.initWasm(
+                 b,
+--- a/pkg/highway/build.zig
++++ b/pkg/highway/build.zig
+@@ -18,6 +18,7 @@
+             .root_source_file = b.path("src/detect.zig"),
+             .target = target,
+             .optimize = optimize,
++            .strip = true,
+             // Our highway package is free of libc at runtime (uses no symbols)
+             // but does require libc headers at compile time.
+             .link_libc = true,
+--- a/pkg/simdutf/build.zig
++++ b/pkg/simdutf/build.zig
+@@ -10,6 +10,7 @@
+         .root_module = b.createModule(.{
+             .target = target,
+             .optimize = optimize,
++            .strip = true,
+             .link_libc = true,
+             // We link libcpp even with no_libcxx because simdutf requires
+             // libc++ headers at build time. But it doesn't require libc++ at
+--- a/src/build/GhosttyLibVt.zig
++++ b/src/build/GhosttyLibVt.zig
+@@ -271,7 +271,8 @@
+         }
+     }
+ 
+-    if (lib.rootModuleTarget().abi.isAndroid()) {
++    // OpenChamber: the NDK is for linking a shared library; the static archive is built without libc.
++    if (kind == .shared and lib.rootModuleTarget().abi.isAndroid()) {
+         // Support 16kb page sizes, required for Android 15+.
+         lib.link_z_max_page_size = 16384; // 16kb
+ 
+--- a/src/build/GhosttyZig.zig
++++ b/src/build/GhosttyZig.zig
+@@ -116,6 +116,8 @@
+         .root_source_file = b.path("src/lib_vt.zig"),
+         .target = cfg.target,
+         .optimize = cfg.optimize,
++        // OpenChamber: the archive carries no debug symbols.
++        .strip = true,
+ 
+         // SIMD requires libc. Vendored C++ dependencies are built with
+         // no-libcxx mode (HWY_NO_LIBCXX / SIMDUTF_NO_LIBCXX) so we
