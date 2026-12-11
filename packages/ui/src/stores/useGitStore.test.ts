@@ -456,6 +456,61 @@ describe('useGitStore', () => {
     expect(useGitStore.getState().getDirectoryState('/repo')?.status?.current).toBe('feature');
   });
 
+  test('the newest visible status read ends the loading state when it settles, also when a silent read outdates its answer', async () => {
+    setDirectoryStatus(createStatus());
+    const requests: Deferred<GitStatus>[] = [];
+    const git = createGitApi(() => {
+      const request = createDeferred<GitStatus>();
+      requests.push(request);
+      return request.promise;
+    });
+    const directory = () => useGitStore.getState().getDirectoryState('/repo');
+
+    const older = useGitStore.getState().fetchStatus('/repo', git, { force: true });
+    const newer = useGitStore.getState().fetchStatus('/repo', git, { force: true });
+    const silent = useGitStore.getState().fetchStatus('/repo', git, { silent: true, throwOnError: true, force: true });
+    await Promise.resolve();
+    expect(requests).toHaveLength(3);
+    expect(directory()?.isLoadingStatus).toBe(true);
+
+    // An older visible read leaves the loading state of the newer one alone.
+    requests[0].resolve(createStatus());
+    await older;
+    expect(directory()?.isLoadingStatus).toBe(true);
+
+    // A silent read publishes its answer but never takes the loading state.
+    requests[2].resolve({ ...createStatus(), current: 'feature' });
+    await silent;
+    expect(directory()?.status?.current).toBe('feature');
+    expect(directory()?.isLoadingStatus).toBe(true);
+
+    requests[1].resolve(createStatus());
+    await newer;
+    expect(directory()?.status?.current).toBe('feature');
+    expect(directory()?.isLoadingStatus).toBe(false);
+  });
+
+  test('a silent read that finds no repository leaves the loading state to the visible read still out', async () => {
+    useGitStore.setState({ directories: new Map([['/repo', { ...createDirectoryState(createStatus()), isGitRepo: null }]]), activeDirectory: '/repo' });
+    const probes: Deferred<boolean>[] = [];
+    const git: GitAPI = { ...createGitApi(async () => createStatus()), checkIsGitRepository: () => {
+      const probe = createDeferred<boolean>();
+      probes.push(probe);
+      return probe.promise;
+    } };
+    const directory = () => useGitStore.getState().getDirectoryState('/repo');
+
+    const visible = useGitStore.getState().fetchStatus('/repo', git, { force: true });
+    const silent = useGitStore.getState().fetchStatus('/repo', git, { silent: true, force: true });
+    probes[1].resolve(false);
+    await silent;
+    expect(directory()).toMatchObject({ isGitRepo: false, isLoadingStatus: true });
+
+    probes[0].resolve(false);
+    await visible;
+    expect(directory()).toMatchObject({ isGitRepo: false, isLoadingStatus: false });
+  });
+
   test('fetchAll({ force: true }) forces a fresh status fetch past the in-flight dedup', async () => {
     setDirectoryStatus(createStatus());
     const requests: Deferred<GitStatus>[] = [];

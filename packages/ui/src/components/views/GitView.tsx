@@ -76,6 +76,7 @@ import { GitEmptyState } from './git/GitEmptyState';
 import { ConflictDialog } from './git/ConflictDialog';
 import { StashDialog } from './git/StashDialog';
 import { DirtyBranchSwitchDialog } from './git/DirtyBranchSwitchDialog';
+import { revertAndSwitchBranch } from './git/revertAndSwitchBranch';
 import { InProgressOperationBanner } from './git/InProgressOperationBanner';
 import { BranchIntegrationSection, type OperationLogEntry } from './git/BranchIntegrationSection';
 import {
@@ -2147,19 +2148,17 @@ const GitViewBody: React.FC<GitViewProps> = ({
           const { message } = await generateSessionCommitMessage(gitDirectory, paths);
           return subjectWithGitmoji(message.subject?.trim() ?? '');
         }}
-        onRevertAndSwitch={async () => {
-          const branch = pendingDirtySwitchBranch;
-          if (!branch || !gitDirectory) return;
-          const paths = (status?.files ?? []).map((file) => file.path);
-          await revertPaths(gitDirectory, paths, { everything: true, scope: 'all' });
-          const fresh = await git.getGitStatus(gitDirectory);
-          if (!fresh.isClean && (fresh.files?.length ?? 0) > 0) {
-            toast.error(t('gitView.dirtySwitch.revertIncomplete'));
-            return;
-          }
-          setPendingDirtySwitchBranch(null);
-          await performCheckout(branch);
-        }}
+        onRevertAndSwitch={() => revertAndSwitchBranch({
+          branch: pendingDirtySwitchBranch,
+          directory: gitDirectory,
+          paths: (status?.files ?? []).map((file) => file.path),
+          revertAll: (directory, paths) => revertPaths(directory, paths, { everything: true, scope: 'all' }),
+          git,
+          toast,
+          t,
+          closeDialog: () => setPendingDirtySwitchBranch(null),
+          performCheckout,
+        })}
       />
 
       <StashDialog

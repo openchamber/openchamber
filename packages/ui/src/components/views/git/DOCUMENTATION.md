@@ -31,6 +31,7 @@ operation contracts belong to the runtime APIs and source-control modules.
   checkout, so local work cannot silently follow the switch or be lost. Cancel
   leaves the working tree untouched; an empty commit message uses the commit
   panel's generation pipeline.
+- Revert all, a folder's revert and Revert and switch belong to the server they were confirmed on. After a switch to another server, none of their remaining reverts is sent, and Revert and switch reads no status and checks out nothing there (`revertAndSwitchBranch`, which the desktop and the phone share). A LAN/relay swap of the same server lets them finish. When the reverts already sent have answered and the app is back on the server that got them, the stopped action runs one forced status read there, the read its refresh would have made, so that server's Git view does not stay loading; the remaining reverts, the checkout and the result toast stay cancelled.
 - A dirty-switch push preserves the tracked destination branch even when its
   name differs from the local branch. An upstream outside the available
   remotes has no automatic fallback because another destination could expose

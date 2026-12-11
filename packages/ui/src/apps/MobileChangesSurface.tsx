@@ -24,6 +24,7 @@ import { branchPathRevisions, isBranchScopeAvailable, isBranchScopeDefinitelyUna
 import { CommitSection } from '@/components/views/git/CommitSection';
 import { ConflictDialog } from '@/components/views/git/ConflictDialog';
 import { DirtyBranchSwitchDialog } from '@/components/views/git/DirtyBranchSwitchDialog';
+import { revertAndSwitchBranch } from '@/components/views/git/revertAndSwitchBranch';
 import { GitPanelSyncActions } from '@/components/views/git/GitPanelSyncActions';
 import { gitRequestErrorMessage } from '@/components/views/git/gitRequestErrorMessage';
 import { ContributorDestinationDialog } from '@/components/views/git/ContributorDestinationDialog';
@@ -1336,18 +1337,17 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
           const { message } = await generateCommitMessage(currentDirectory, paths);
           return message.subject?.trim() ?? '';
         }}
-        onRevertAndSwitch={async () => {
-          const branch = pendingDirtySwitchBranch;
-          if (!branch || !currentDirectory) return;
-          await working.revertAll((status?.files ?? []).map((file) => file.path));
-          const fresh = await git.getGitStatus(currentDirectory);
-          if (!fresh.isClean && (fresh.files?.length ?? 0) > 0) {
-            toast.error(t('gitView.dirtySwitch.revertIncomplete'));
-            return;
-          }
-          setPendingDirtySwitchBranch(null);
-          await performCheckout(branch);
-        }}
+        onRevertAndSwitch={() => revertAndSwitchBranch({
+          branch: pendingDirtySwitchBranch,
+          directory: currentDirectory,
+          paths: (status?.files ?? []).map((file) => file.path),
+          revertAll: (_directory, paths) => working.revertAll(paths),
+          git,
+          toast,
+          t,
+          closeDialog: () => setPendingDirtySwitchBranch(null),
+          performCheckout,
+        })}
       />
     </div>
   );

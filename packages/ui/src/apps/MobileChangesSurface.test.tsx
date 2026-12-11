@@ -366,6 +366,7 @@ const mountWorkingChanges = async (
         return Response.json({ current: 'feature', tracking: null, ahead: 0, behind: 0, files: [], isClean: true, diffStats: { staged: {}, working: {} } });
       case '/api/git/file-diff': return Response.json({ path: url.searchParams.get('path'), original: '', modified: '', isBinary: true });
       case '/api/git/revert': return revert(init, url);
+      case '/api/source-control/binding': return Response.json({ revision: 1, repository: { supported: true, repositoryId: 'repo', configRevision: 'rev', bare: false, remotes: [] }, binding: null });
       default: throw new Error(`Unexpected request ${url.pathname}`);
     }
   }, originalFetch);
@@ -392,7 +393,7 @@ const mountWorkingChanges = async (
   const now = Date.now();
   const directories = new Map(useGitStore.getState().directories);
   directories.set('/repo', {
-    ...previous, status: dirtyStatus, isGitRepo: true,
+    ...previous, status: dirtyStatus, isGitRepo: true, isLoadingStatus: false,
     branches: { all: ['feature', 'main'], current: 'feature', branches: {}, defaultBranches: { origin: 'main' } },
     log: { all: [], latest: null, total: 0 }, identity: { userName: 'Test Author', userEmail: 'test@example.com' },
     lastStatusFetch: now, lastBranchesFetch: now, lastLogFetch: now, lastIdentityFetch: now, lastRepoCheckAt: now,
@@ -503,6 +504,122 @@ for (const stage of ['reverts', 'status read'] as const) test(`a server switch d
     expect(success).not.toHaveBeenCalled();
   } finally {
     success.mockRestore();
+    await act(async () => { switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null }); });
+    await unmount();
+  }
+}, 30_000);
+
+// The phone can switch away and come back while its first reverts are still
+// out. The queued paths stay unsent, and once the reverts already sent have
+// answered, the first server's status is read again so the pane is usable,
+// also when reselecting the repository starts a background read meanwhile.
+test('a switch away and back during Revert All sends no queued revert and leaves the first server usable', async () => {
+  const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+  const { useGitStore } = await import('@/stores/useGitStore');
+  const { createWebAPIs } = await import('../../../web/src/api/index');
+  const files = Array.from({ length: 8 }, (_, index) => `src/file-${index}.ts`);
+  const homeKey = getRuntimeKey();
+  const revertOrigins: string[] = [];
+  const reverts = deferred<void>();
+  const status = deferred<void>();
+  let holdStatus = false;
+  let heldStatusReads = 0;
+  const { container, unmount } = await mountWorkingChanges(files.map((path) => ({ path, index: ' ', working_dir: 'M' })), async (_init, url) => {
+    revertOrigins.push(url.origin);
+    await reverts.promise;
+    return Response.json({ success: true });
+  }, async () => {
+    if (!holdStatus) return;
+    heldStatusReads += 1;
+    await status.promise;
+  });
+  const checkouts: string[] = [];
+  const serve = globalThis.fetch;
+  globalThis.fetch = Object.assign((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+    if (url.pathname === '/api/git/checkout') checkouts.push(url.origin);
+    return serve(input, init);
+  }, serve);
+  const git = createWebAPIs().git;
+  const loading = () => useGitStore.getState().directories.get('/repo')?.isLoadingStatus;
+  const control = (text: string) => [...container.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === text);
+  // The sync controls wait for the repository binding before they start.
+  const untilUsable = async () => {
+    for (let frame = 0; frame < 100 && (loading() || control('Publish')?.disabled); frame += 1) {
+      await act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))); });
+    }
+    expect([control('feature')?.disabled, control('Publish')?.disabled]).toEqual([false, false]);
+  };
+  try {
+    await untilUsable();
+    const revertAll = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Revert all');
+    if (!revertAll) throw new Error('Missing Revert all');
+    await act(async () => { revertAll.click(); });
+    const confirm = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((button) => button.textContent?.trim() === 'Revert all');
+    if (!confirm) throw new Error('Missing Revert all confirmation');
+    await act(async () => { confirm.click(); });
+    expect(revertOrigins).toEqual(['http://localhost', 'http://localhost']);
+    await act(async () => {
+      switchRuntimeEndpoint({ apiBaseUrl: 'http://other-server.test', runtimeKey: 'server:phone-away', clientToken: null });
+      switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+    });
+    expect(getRuntimeKey()).toBe(homeKey);
+    holdStatus = true;
+    // The pane's own read of the first server, sent past its cache, is out when the old replies land.
+    await act(async () => { void useGitStore.getState().fetchStatus('/repo', git, { force: true }); });
+    expect(heldStatusReads).toBe(1);
+    expect(loading()).toBe(true);
+    await act(async () => { reverts.resolve(); });
+    expect(heldStatusReads).toBe(2);
+    // Reselecting the repository starts the repository list's forced silent read, which takes over from the repair read.
+    await act(async () => { void useGitStore.getState().fetchStatus('/repo', git, { silent: true, throwOnError: true, force: true }); });
+    expect([control('feature')?.disabled, control('Publish')?.disabled]).toEqual([true, true]);
+    await act(async () => { status.resolve(); });
+    await untilUsable();
+    expect(loading()).toBe(false);
+    expect(container.querySelector('button[aria-label^="Revert changes in "]')).toBeNull();
+    expect(revertOrigins).toEqual(['http://localhost', 'http://localhost']);
+    expect(checkouts).toEqual([]);
+  } finally {
+    status.resolve();
+    await act(async () => { switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null }); });
+    await unmount();
+  }
+}, 30_000);
+
+// Revert and switch reverts everything and then checks out the branch. After a
+// switch to another server, the checkout would reach that server for the same
+// folder, so it never happens there.
+test('a server switch during Revert and switch checks out no branch on the new server', async () => {
+  const { switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+  const files = Array.from({ length: 8 }, (_, index) => `src/file-${index}.ts`);
+  const reverts = deferred<void>();
+  const { container, unmount } = await mountWorkingChanges(files.map((path) => ({ path, index: ' ', working_dir: 'M' })), async () => {
+    await reverts.promise;
+    return Response.json({ success: true });
+  });
+  const requests: URL[] = [];
+  const serve = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+    requests.push(url);
+    return serve(input, init);
+  }, serve);
+  try {
+    const branchButton = [...container.querySelectorAll<HTMLElement>('button')].find((button) => button.textContent?.trim() === 'feature');
+    if (!branchButton) throw new Error('Missing branch selector');
+    await act(async () => { branchButton.click(); });
+    const mainRow = [...document.querySelectorAll<HTMLElement>('button, [role="option"]')].find((row) => row.textContent?.trim() === 'main');
+    if (!mainRow) throw new Error('Missing main branch row');
+    await act(async () => { mainRow.click(); });
+    const revertAndSwitch = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((button) => button.textContent?.trim() === 'Revert and switch');
+    if (!revertAndSwitch) throw new Error('Missing Revert and switch');
+    await act(async () => { revertAndSwitch.click(); });
+    expect(requests.filter((url) => url.pathname === '/api/git/revert').length).toBe(2);
+    await act(async () => { switchRuntimeEndpoint({ apiBaseUrl: 'http://other-server.test', runtimeKey: 'server:other', clientToken: null }); });
+    await act(async () => { reverts.resolve(); });
+    expect(requests.filter((url) => url.pathname === '/api/git/checkout').map((url) => url.origin)).toEqual([]);
+  } finally {
     await act(async () => { switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null }); });
     await unmount();
   }

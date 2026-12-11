@@ -13,7 +13,7 @@ import { stageGitFile, stageGitFiles, unstageGitFile, unstageGitFiles } from '@/
 import { useI18n } from '@/lib/i18n';
 import { awaitsAutoNestedRepo, repositoryLabel } from '@/lib/nestedRepositories';
 import { activatesRepository, type ProjectRepository, type RepositoryFileAction } from '@/lib/projectRepositories';
-import { captureRuntimeInstance } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { useGitStore, useStaleClearedSelections } from '@/stores/useGitStore';
 import { settleGitFileReverts } from './mobileChangesOperations';
 import { MobileRepositoryListEnd, MobileRepositoryRow } from './MobileRepositoryRows';
@@ -129,13 +129,20 @@ export function useMobileWorkingChanges(options: {
     if (!directory || paths.length === 0 || revertingRef.current.has(directory)) return;
     const uniquePaths = Array.from(new Set(paths));
     const isCurrentRuntime = captureRuntimeInstance();
+    const runtimeKey = getRuntimeKey();
+    let reverted = false;
     setRevertingEverything((previous) => new Set([...previous, directory]));
     setRevertingPaths((previous) => withPaths(previous, directory, uniquePaths));
     try {
       const result = await settleGitFileReverts(uniquePaths, async (path) => {
-        if (isCurrentRuntime()) await git.revertGitFile(directory, path);
+        if (!isCurrentRuntime()) return;
+        await git.revertGitFile(directory, path);
+        reverted = true;
       }, REVERT_PATHS_CONCURRENCY);
-      if (!isCurrentRuntime()) return;
+      if (!isCurrentRuntime()) {
+        if (reverted && getRuntimeKey() === runtimeKey) void useGitStore.getState().fetchStatus(directory, git, { force: true });
+        return;
+      }
       await refresh(directory);
       if (!isCurrentRuntime()) return;
       const succeeded = uniquePaths.length - result.failures.length;
