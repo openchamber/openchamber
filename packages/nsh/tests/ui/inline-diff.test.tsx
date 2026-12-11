@@ -17,6 +17,12 @@ const isCentered = (app: App) => {
 
 const says = (app: App, start: string) => app.texts().some((line) => line.startsWith(start));
 
+const atPageTop = (app: App, selector: string) => {
+  const row = app.layout(selector);
+  const page = app.layout("id:page");
+  return !!row && !!page && Math.abs(row.y - page.y) <= 1;
+};
+
 describe("an inline DiffView in the page's scroll", () => {
   test("makes only the rows in view, at its full height, and lets go of those scrolled past", async () => {
     const app = await openDiff();
@@ -82,5 +88,20 @@ describe("an inline DiffView in the page's scroll", () => {
     await app.press("id:find");
     await app.waitFor(FAR);
     expect(app.spanStyle("id:page >> text:/needle/").backgroundColor).toBe("#ff000080");
+  });
+
+  test("navigates changes and ruler offsets in the surrounding scroll", async () => {
+    const app = await openDiff();
+    await app.press("id:first");
+    await app.waitUntil(() => atPageTop(app, "text:/^old first$/"));
+    await app.press("id:next");
+    await app.waitUntil(() => atPageTop(app, "text:/^old last$/"));
+    await app.press("id:previous");
+    await app.waitUntil(() => atPageTop(app, "text:/^old first$/"));
+    await app.press("id:ruler");
+    await app.waitUntil(() => atPageTop(app, "text:/^old last$/"));
+    await app.press("id:offset");
+    await app.waitUntil(() => says(app, "offset "));
+    expect(app.texts()).toContain("offset 60000");
   });
 });

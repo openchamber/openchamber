@@ -1,5 +1,5 @@
 diff --git a/crates/nsh-base/src/diff/controller.rs b/crates/nsh-base/src/diff/controller.rs
-index 6a3f429..c26cec2 100644
+index 6a3f4293..c26cec2e 100644
 --- a/crates/nsh-base/src/diff/controller.rs
 +++ b/crates/nsh-base/src/diff/controller.rs
 @@ -782,6 +782,11 @@ pub(crate) struct Dv {
@@ -55,7 +55,7 @@ index 6a3f429..c26cec2 100644
              }
          });
 diff --git a/crates/nsh-base/src/diff/files.rs b/crates/nsh-base/src/diff/files.rs
-index 41655bb..e1973d3 100644
+index 41655bbd..e1973d36 100644
 --- a/crates/nsh-base/src/diff/files.rs
 +++ b/crates/nsh-base/src/diff/files.rs
 @@ -25,7 +25,7 @@ use nsh_core::prelude::*;
@@ -107,21 +107,8 @@ index 41655bb..e1973d3 100644
      #[test]
      fn collapsed_files_stay_collapsed_while_the_patch_has_them() {
          let mut files = Files::default();
-diff --git a/crates/nsh-base/src/diff/marks.rs b/crates/nsh-base/src/diff/marks.rs
-index 108de48..03387ea 100644
---- a/crates/nsh-base/src/diff/marks.rs
-+++ b/crates/nsh-base/src/diff/marks.rs
-@@ -52,7 +52,7 @@ pub(crate) fn by_line(list: &[DiffMark]) -> Marks {
- /// The bytes each UTF-16 unit of `line` takes with the line's tabs
- /// expanded: those of the character the unit is in (both units of a
- /// surrogate pair give the pair's, a tab's gives its spaces).
--fn units(line: &str) -> Vec<Range<usize>> {
-+pub(super) fn units(line: &str) -> Vec<Range<usize>> {
-     let mut out = Vec::with_capacity(line.len());
-     let (mut at, mut column) = (0, 0);
-     for c in line.chars() {
 diff --git a/crates/nsh-base/src/diff/mod.rs b/crates/nsh-base/src/diff/mod.rs
-index db14064..bd14802 100644
+index db140646..bd148022 100644
 --- a/crates/nsh-base/src/diff/mod.rs
 +++ b/crates/nsh-base/src/diff/mod.rs
 @@ -12,6 +12,7 @@ mod marks;
@@ -194,7 +181,7 @@ index db14064..bd14802 100644
      pub fn scroll_offset(&self) -> Point<Points> {
 diff --git a/crates/nsh-base/src/diff/position.rs b/crates/nsh-base/src/diff/position.rs
 new file mode 100644
-index 0000000..389c151
+index 00000000..bad4222d
 --- /dev/null
 +++ b/crates/nsh-base/src/diff/position.rs
 @@ -0,0 +1,332 @@
@@ -212,7 +199,7 @@ index 0000000..389c151
 +    controller::{Dv, Jump, expand_tabs, line_at},
 +    geometry::wrap_starts,
 +    layout::Row,
-+    marks::units,
++    marks::expanded_units,
 +    view::PAD,
 +};
 +use crate::editor::controller::text_width;
@@ -225,21 +212,21 @@ index 0000000..389c151
 +/// and their bytes in that line of the text with its tabs expanded, after
 +/// the bytes it starts at.
 +fn place(
-+    units: &[Range<usize>],
++    line: &str,
 +    starts: &[usize],
 +    column: u32,
 +    end: Option<u32>,
 +) -> (usize, Range<usize>) {
-+    let len = units.last().map_or(0, |unit| unit.end);
++    let mut unit = expanded_units(line);
 +    let column = column as usize;
-+    let from = units.get(column).map_or(len, |unit| unit.start);
++    let from = unit(column).start;
 +    // At least the first character, up to the line's end.
 +    let last = end.map_or(column, |end| {
 +        (end as usize).max(column.saturating_add(1)) - 1
 +    });
-+    let to = units.get(last).map_or(len, |unit| unit.end);
++    let to = unit(last).end;
 +    let wrapped = starts.partition_point(|s| *s <= from).saturating_sub(1);
-+    let next = starts.get(wrapped + 1).copied().unwrap_or(len);
++    let next = starts.get(wrapped + 1).copied().unwrap_or(to);
 +    (wrapped, from..to.min(next).max(from))
 +}
 +
@@ -375,7 +362,7 @@ index 0000000..389c151
 +            Some(columns) => wrap_starts(&shown, columns),
 +            None => vec![0],
 +        };
-+        let (wrapped, range) = place(&units(text), &starts, position.column, position.end_column);
++        let (wrapped, range) = place(text, &starts, position.column, position.end_column);
 +        let lh = st.font.line_height;
 +        let y = st.geometry.top(row) + lh * wrapped as f32;
 +        // Wrapped lines, and a terminal's cut ones, never scroll sideways.
@@ -411,7 +398,7 @@ index 0000000..389c151
 +    fn at(line: &str, column: u32, end: Option<u32>, wrap: Option<usize>) -> (usize, String) {
 +        let shown = expand_tabs(line);
 +        let starts = wrap.map_or(vec![0], |columns| wrap_starts(&shown, columns));
-+        let (wrapped, range) = place(&units(line), &starts, column, end);
++        let (wrapped, range) = place(line, &starts, column, end);
 +        (wrapped, shown[range].to_string())
 +    }
 +
@@ -445,7 +432,7 @@ index 0000000..389c151
 +        // Three rows of one change: the first wraps in three and has an
 +        // annotation of 50 under it.
 +        let g = Geometry::new(&[3, 2, 1], &[px(50.0)], px(20.0));
-+        let (wrapped, _) = place(&units("aaaa bbbb"), &wrap_starts("aaaa bbbb", 5), 6, None);
++        let (wrapped, _) = place("aaaa bbbb", &wrap_starts("aaaa bbbb", 5), 6, None);
 +        assert_eq!(g.top(1) + px(20.0) * wrapped as f32, px(130.0));
 +    }
 +
@@ -531,7 +518,7 @@ index 0000000..389c151
 +    }
 +}
 diff --git a/crates/nsh-base/src/diff/view.rs b/crates/nsh-base/src/diff/view.rs
-index 8d9eb51..a3301eb 100644
+index 8d9eb51d..a3301eb8 100644
 --- a/crates/nsh-base/src/diff/view.rs
 +++ b/crates/nsh-base/src/diff/view.rs
 @@ -583,14 +583,32 @@ fn content(dv: Dv, column: Column, rows: Memo<Vec<usize>>) -> impl IntoElement {
@@ -573,7 +560,7 @@ index 8d9eb51..a3301eb 100644
      dv: Dv,
      row: usize,
 diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
-index 3f5789b..000e8f8 100644
+index 3f5789bc..000e8f8a 100644
 --- a/crates/nsh-base/src/lib.rs
 +++ b/crates/nsh-base/src/lib.rs
 @@ -114,7 +114,7 @@ use nsh_core::element::{ComponentSpec, Registry};

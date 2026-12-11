@@ -12,6 +12,7 @@ const top = await ref.scrollToPosition(
 ```
 
 - The line goes where `align` says (`"start"` by default). Sideways it moves as little as shows the characters, as CSSOM's `nearest`. The scroll is instant.
+- `line` is zero-based in the diff text for `side`. `column` starts at 0 by default. `endColumn` is exclusive and defaults to the unit after `column`. Columns are UTF-16 units of the line without its line break, so a JS string's offsets work as they are. A tab is one unit.
 - It scrolls the view's own rows and every `Scroll` around the diff, so a diff as tall as its rows comes into view in the app's scroll view too. The split sides go sideways together, as when a user scrolls one. A `List` around the diff is left alone, as `reveal` leaves one.
 - A collapsed line opens from the nearer change, with 20 lines past it. A collapsed file opens whole.
 - The result is the top of the line among the rows, for an app that scrolls something itself. It is `null` while the line does not show: the gap has just opened, the view has no size yet (it scrolls once it has one), or the texts have no such line. An app calls again while it is `null`.

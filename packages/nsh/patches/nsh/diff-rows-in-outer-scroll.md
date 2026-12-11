@@ -7,9 +7,16 @@ The view now makes the rows that the scroll views around it show. The app does n
 - A scroll step that stays within the rows made changes no row.
 - A diff further than a viewport out of view makes no rows. One that comes closer has its near rows made before it shows.
 - Before its place is known it makes 40 rows.
-- The rows of a text selection stay made, from its first line to its last.
+- When the backend reports selection endpoints, the rows between them stay made. NSH 0.9.0 sends them through `keep_rendered` on macOS, iOS, Android, Linux, Windows and in the headless backend. The web backend does not send them.
+- A zoomed ancestor's viewport is converted back to diff points before picking rows.
 
 The full height never depended on the rows made: it comes from the texts, the columns they wrap at and the annotations, which are always mounted. So scrolling changes no height.
+
+## Navigation
+
+When the diff fits at its laid-out height, `goToHunk`, `nextHunk`, `previousHunk`, `scrollToFile` and `setScrollOffset` reveal a point in the surrounding scrollers instantly. The target sits outside the diff's own scrollers, so the split sides keep their horizontal offsets. A ruler can pass `hunkBounds()`'s `bounds.y` into `setScrollOffset` as it does for a diff with its own scroll.
+
+In this mode, `scrollOffset().y` and `onScroll.offset.y` give the top of the surrounding viewport in diff points, clamped to the diff's content. `scrollOffset().x` stays zero. `onScroll` keeps reporting the diff's own layout and content sizes. Change navigation uses the surrounding viewport's actual interval, including when the diff is partly offscreen.
 
 ## Why not a list in its parent's viewport
 
@@ -25,4 +32,4 @@ An app that sets the view's height from `onScroll` sets it a commit after the ro
 
 `cargo test -p nsh-core --lib part_in_view`, `a_view_s_part_in_view`, `a_text_selection_s_ends`, and `cargo test -p nsh-base --lib diff::controller`.
 
-OpenChamber's `tests/ui/inline-diff.test.tsx` drives a diff of 3000 lines in the app's own scroll view, headless.
+OpenChamber's `tests/ui/inline-diff.test.tsx` drives a diff of 3,000 lines in the app's own scroll view, including change navigation and an offset from the ruler.

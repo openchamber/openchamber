@@ -20,16 +20,36 @@ const match: DiffPosition = {
 function InlineDiff() {
   const height = signal(400);
   const found = signal("not asked");
+  const offset = signal<number | null>(null);
   let view: DiffViewRef | null = null;
   const find = () => {
     void view?.scrollToPosition(match, { align: "center" }).then((top) => {
       found.set(top === null ? "opening" : `top ${top}`);
     });
   };
+  const pressRuler = () => {
+    const diff = view;
+    if (!diff) return;
+    void diff.hunkBounds().then((hunks) => {
+      const last = hunks.at(-1);
+      if (last) diff.setScrollOffset({ x: 0, y: last.bounds.y });
+    });
+  };
+  const readOffset = () => {
+    void view?.scrollOffset().then((point) => offset.set(point.y));
+  };
   return (
     <View class="w-full flex-1 flex-col bg-background">
-      <View testID="find" class="h-8 w-full" onPress={find} />
+      <View class="h-8 w-full flex-row">
+        <View testID="find" class="flex-1" onPress={find} />
+        <View testID="first" class="flex-1" onPress={() => view?.goToHunk(0)} />
+        <View testID="next" class="flex-1" onPress={() => { void view?.nextHunk(); }} />
+        <View testID="previous" class="flex-1" onPress={() => { void view?.previousHunk(); }} />
+        <View testID="ruler" class="flex-1" onPress={pressRuler} />
+        <View testID="offset" class="flex-1" onPress={readOffset} />
+      </View>
       <Text>{found()}</Text>
+      {() => offset() === null ? null : <Text>{`offset ${offset()}`}</Text>}
       <ScrollableOverlay testID="page" outerClass="flex-1">
         <View class="w-full">
           <View class="h-[300px] w-full" />

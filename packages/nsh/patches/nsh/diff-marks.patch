@@ -1,5 +1,5 @@
 diff --git a/crates/nsh-base/src/diff/controller.rs b/crates/nsh-base/src/diff/controller.rs
-index 27ee3a5..6a3f429 100644
+index 27ee3a5d..6a3f4293 100644
 --- a/crates/nsh-base/src/diff/controller.rs
 +++ b/crates/nsh-base/src/diff/controller.rs
 @@ -17,6 +17,7 @@ use super::{
@@ -54,7 +54,7 @@ index 27ee3a5..6a3f429 100644
              pending_jump: Rc::default(),
          };
 diff --git a/crates/nsh-base/src/diff/geometry.rs b/crates/nsh-base/src/diff/geometry.rs
-index 62653a7..c16c3cd 100644
+index 62653a73..c16c3cd2 100644
 --- a/crates/nsh-base/src/diff/geometry.rs
 +++ b/crates/nsh-base/src/diff/geometry.rs
 @@ -179,6 +179,7 @@ pub(crate) fn wrap_spans(spans: Vec<Span>, starts: &[usize]) -> Vec<Vec<Span>> {
@@ -75,10 +75,10 @@ index 62653a7..c16c3cd 100644
          // "abcd ef" at 5: "abcd ", "ef".
 diff --git a/crates/nsh-base/src/diff/marks.rs b/crates/nsh-base/src/diff/marks.rs
 new file mode 100644
-index 0000000..108de48
+index 00000000..9880363b
 --- /dev/null
 +++ b/crates/nsh-base/src/diff/marks.rs
-@@ -0,0 +1,430 @@
+@@ -0,0 +1,441 @@
 +//! The app's marks (`marks`, [`DiffMark`]): ranges of characters within
 +//! lines drawn over a background of their own, as the matches of a find.
 +//! They cut a line's spans when its row is drawn and are no part of its
@@ -87,7 +87,6 @@ index 0000000..108de48
 +
 +use std::{
 +    collections::{BTreeSet, HashMap},
-+    iter::repeat_n,
 +    ops::Range,
 +};
 +
@@ -130,38 +129,50 @@ index 0000000..108de48
 +    marks
 +}
 +
-+/// The bytes each UTF-16 unit of `line` takes with the line's tabs
-+/// expanded: those of the character the unit is in (both units of a
-+/// surrogate pair give the pair's, a tab's gives its spaces).
-+fn units(line: &str) -> Vec<Range<usize>> {
-+    let mut out = Vec::with_capacity(line.len());
-+    let (mut at, mut column) = (0, 0);
-+    for c in line.chars() {
-+        let (bytes, columns) = match c {
-+            '\t' => (TAB - column % TAB, TAB - column % TAB),
-+            _ => (c.len_utf8(), char_columns(c)),
-+        };
-+        out.extend(repeat_n(at..at + bytes, c.len_utf16()));
-+        at += bytes;
-+        column += columns;
++/// Look up UTF-16 units in nondecreasing order. Both units of a surrogate
++/// pair give its whole byte range, a tab gives its expanded spaces, and
++/// offsets past the line give an empty range at its end.
++pub(super) fn expanded_units(line: &str) -> impl FnMut(usize) -> Range<usize> + '_ {
++    let mut chars = line.chars();
++    let (mut units, mut column) = (0, 0);
++    let mut range = 0..0;
++    move |unit| {
++        while units <= unit {
++            let Some(c) = chars.next() else {
++                range = range.end..range.end;
++                break;
++            };
++            let (bytes, columns) = match c {
++                '\t' => (TAB - column % TAB, TAB - column % TAB),
++                _ => (c.len_utf8(), char_columns(c)),
++            };
++            range = range.end..range.end + bytes;
++            units += c.len_utf16();
++            column += columns;
++        }
++        range.clone()
 +    }
-+    out
 +}
 +
 +/// Where `marks` show in `line`, in order and apart: each cut to the line,
 +/// the later of two that overlap on top. A mark past the line or with no
 +/// characters shows nowhere.
 +fn runs(line: &str, marks: &[DiffMark]) -> Vec<MarkRun> {
-+    let units = units(line);
 +    // Where a mark starts (`true`) and ends, by its index.
 +    let mut edges = Vec::with_capacity(marks.len() * 2);
 +    for (index, mark) in marks.iter().enumerate() {
-+        let (start, end) = (mark.start as usize, units.len().min(mark.end as usize));
-+        if start < end {
-+            edges.push((units[start].start, true, index));
-+            edges.push((units[end - 1].end, false, index));
++        if mark.start < mark.end {
++            edges.push((mark.start as usize, true, index));
++            edges.push((mark.end as usize - 1, false, index));
 +        }
 +    }
++    edges.sort_unstable();
++    let mut unit = expanded_units(line);
++    edges.retain_mut(|(at, starts, _)| {
++        let range = unit(*at);
++        *at = if *starts { range.start } else { range.end };
++        !*starts || !range.is_empty()
++    });
 +    edges.sort_unstable();
 +    let mut open = BTreeSet::new();
 +    let mut from = 0;
@@ -466,7 +477,7 @@ index 0000000..108de48
 +    }
 +
 +    #[test]
-+    fn other_marks_draw_only_their_own_rows_again() {
++    fn unchanged_row_mark_runs_do_not_invalidate_dependent_memos() {
 +        let runtime = Runtime::default();
 +        let _entered = runtime.enter();
 +        let (owner, ()) = create_root(|| {
@@ -510,7 +521,7 @@ index 0000000..108de48
 +    }
 +}
 diff --git a/crates/nsh-base/src/diff/mod.rs b/crates/nsh-base/src/diff/mod.rs
-index 44f1ab2..db14064 100644
+index 44f1ab28..db140646 100644
 --- a/crates/nsh-base/src/diff/mod.rs
 +++ b/crates/nsh-base/src/diff/mod.rs
 @@ -8,6 +8,7 @@ mod controller;
@@ -568,7 +579,7 @@ index 44f1ab2..db14064 100644
      /// gutter of the line the pointer is over and of the last selected
      /// line: for the selected lines when the line is one of them, else for
 diff --git a/crates/nsh-base/src/diff/view.rs b/crates/nsh-base/src/diff/view.rs
-index 2aa13d7..8d9eb51 100644
+index 2aa13d7c..8d9eb51d 100644
 --- a/crates/nsh-base/src/diff/view.rs
 +++ b/crates/nsh-base/src/diff/view.rs
 @@ -18,6 +18,7 @@ use super::{
@@ -628,7 +639,7 @@ index 2aa13d7..8d9eb51 100644
          let (color, which) = match tint {
              Tint::Deleted => (DELETED, DiffViewPart::WordDeleted),
 diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
-index 1be7696..3f5789b 100644
+index 1be7696f..3f5789bc 100644
 --- a/crates/nsh-base/src/lib.rs
 +++ b/crates/nsh-base/src/lib.rs
 @@ -113,6 +113,8 @@ use nsh_core::element::{ComponentSpec, Registry};
@@ -641,7 +652,7 @@ index 1be7696..3f5789b 100644
  pub use crate::emoji_picker::{
      EmojiAnnotation, EmojiEntry, EmojiGroup, EmojiGroupId, EmojiGroupLabels, EmojiPicker,
 diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
-index fcec320..cb42157 100644
+index fcec3201..cb421575 100644
 --- a/crates/nsh-core/src/core/mod.rs
 +++ b/crates/nsh-core/src/core/mod.rs
 @@ -12297,6 +12297,11 @@ impl<M: TextEngine> Core<M> {
@@ -657,7 +668,7 @@ index fcec320..cb42157 100644
                      }
                      // `visibility: "hidden"` on a span hides its characters,
 diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
-index f7b1e56..70cca91 100644
+index f7b1e569..70cca913 100644
 --- a/crates/nsh-core/src/core/tests.rs
 +++ b/crates/nsh-core/src/core/tests.rs
 @@ -1623,6 +1623,68 @@ fn span_backgrounds_style_their_characters() {
@@ -730,7 +741,7 @@ index f7b1e56..70cca91 100644
  fn hidden_span_ops(hidden: bool) -> Vec<Op> {
      let visibility = if hidden { "hidden" } else { "visible" };
 diff --git a/crates/nsh-core/src/style.rs b/crates/nsh-core/src/style.rs
-index fc3b16e..08d6c94 100644
+index fc3b16e1..08d6c943 100644
 --- a/crates/nsh-core/src/style.rs
 +++ b/crates/nsh-core/src/style.rs
 @@ -60,6 +60,18 @@ impl Color {
