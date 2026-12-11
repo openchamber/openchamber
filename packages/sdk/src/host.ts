@@ -84,7 +84,7 @@ import {
   type GuestMicrophone,
 } from './microphone.ts';
 import { GUEST_SHELL_ID_MAX, GUEST_SHELL_OUTPUT_TAIL_MAX, type GuestRunningShellsSnapshot, type GuestShellOutputResult, type GuestShellStopResult, type GuestShellsScope } from './shells.ts';
-import { guestKnowledgeCalls, type GuestKnowledgeClient } from './knowledge-client.ts';
+import { guestReadCalls, type GuestReadClient } from './host-read-client.ts';
 import { HostRequestError, requireIdentity } from './host-errors.ts';
 export { HostRequestError } from './host-errors.ts';
 import { createGuestTrackerReadClient, type GuestTrackerClient } from './tracker-reads.ts';
@@ -166,7 +166,7 @@ export type HostClient = {
   requestFileSave: () => void;
   reportFileUnsupported: () => void;
   dispose: () => void;
-} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient & GuestModelPickerClient & GuestKnowledgeClient;
+} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient & GuestModelPickerClient & GuestReadClient;
 
 // external: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/instanceof#instanceof_and_multiple_realms Event constructors belong to their realm; non-browser runtimes may have none.
 const isKeyEvent = (event: Event): event is KeyboardEvent => 'key' in event && 'metaKey' in event && 'ctrlKey' in event;
@@ -288,7 +288,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       return;
     }
 
-    if (message.type === 'knowledge') return knowledge.push(message);
+    if (message.type === 'knowledge' || message.type === 'workflow-runs') return readers.push(message);
     if (message.type === 'microphone-audio' || message.type === 'microphone-ended') {
       microphone.handleMessage(message);
       return;
@@ -622,7 +622,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       ? Promise.reject(new HostRequestError('UNSUPPORTED', 'This host does not support popovers.'))
       : request({ ...envelope, type: 'popover-anchor', id: nextId(ids), payload: { id, active } })
   );
-  const knowledge = guestKnowledgeCalls({ send, post, emit, nextId: () => nextId(ids), isDisposed: () => disposed });
+  const readers = guestReadCalls({ send, post, emit, nextId: () => nextId(ids), isDisposed: () => disposed });
   target.addEventListener('message', onMessage);
   post({ ...envelope, type: 'hello' });
   target.addEventListener('keydown', onPopoverEscape, true);
@@ -642,7 +642,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     onWorktrees: (projectId, listener) => subscribeWorkspace({ kind: 'worktrees', projectId }, (snapshot) => { if (snapshot.kind === 'worktrees') listener(snapshot); }),
     onSessions: (projectId, listener) => subscribeWorkspace({ kind: 'sessions', projectId }, (snapshot) => { if (snapshot.kind === 'sessions') listener(snapshot); }),
     onRunningShells: (scope, listener) => subscribeShells(scope, listener),
-    ...knowledge.calls,
+    ...readers.calls,
     readShellOutput: async (shellId, options) => {
       requireIdentity(shellId, GUEST_SHELL_ID_MAX);
       const cursor = options?.cursor;
@@ -1076,7 +1076,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
         post({ ...envelope, type: 'shells-unsubscribe', id: nextId(ids), payload: { subscriptionId } });
       }
       shellsListeners.clear();
-      knowledge.dispose();
+      readers.dispose();
       microphone.release();
       disposed = true;
       resolveHandler = null;

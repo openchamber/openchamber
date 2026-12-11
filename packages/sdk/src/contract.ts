@@ -8,6 +8,7 @@ import type { GuestSessionLinkFeatures, GuestSessionLinkMessages } from './sessi
 import type { GuestServiceRequest, GuestServiceResult } from './service-bytes.ts';
 import type { GuestRunningShellsSnapshot, GuestShellOutputRequest, GuestShellOutputResult, GuestShellStopResult, GuestShellsSubscription } from './shells.ts';
 import type { GuestKnowledgeMessage, GuestKnowledgeResult, HostKnowledgeMessage } from './knowledge.ts';
+import type { GuestWorkflowMessage, GuestWorkflowRunsSnapshot, HostWorkflowRunsMessage } from './workflows.ts';
 import type { SessionSnapshot, GuestProjectIcon, GuestSessionWorktree, GuestStorageRequest, GuestStorageResult, GuestWorkspaceQuery, GuestWorkspaceSnapshot, GuestWorkspaceSubscription, GuestWorkspaceUpdate, GuestWorktree } from './workspace.ts';
 import type { Envelope, GuestCall } from './wire.ts';
 export type { GuestCall } from './wire.ts';
@@ -166,7 +167,7 @@ export type LateGenerateResult = { request: GenerateRequest } & (
 
 export type HostResultPayload =
   | GuestStorageResult
-  | GuestWorkspaceSnapshot | GuestProjectIcon | GuestKnowledgeResult
+  | GuestWorkspaceSnapshot | GuestProjectIcon | GuestKnowledgeResult | GuestWorkflowRunsSnapshot
   | GuestShellOutputResult
   | GuestShellStopResult
   | GuestServiceResult
@@ -503,7 +504,7 @@ export type HostMicrophoneEndedMessage = Envelope & { type: 'microphone-ended'; 
 export type HostMessage =
   | (Envelope & { type: 'workspace'; payload: GuestWorkspaceUpdate })
   | HostShellsMessage
-  | HostKnowledgeMessage
+  | HostKnowledgeMessage | HostWorkflowRunsMessage
   | HostMicrophoneAudioMessage
   | HostMicrophoneEndedMessage
   | HostReadyMessage
@@ -576,7 +577,7 @@ export type GuestMessage =
   | GuestShellsUnsubscribeMessage
   | GuestShellOutputMessage
   | GuestShellStopMessage
-  | GuestKnowledgeMessage
+  | GuestKnowledgeMessage | GuestWorkflowMessage
   | GuestMicrophoneOpenMessage
   | GuestMicrophoneCloseMessage
   | GuestPickModelMessage
@@ -652,7 +653,7 @@ export const isGenerateResult = (
 ): value is GenerateResult => Boolean(value && 'text' in value && String(value.text) === value.text && !('status' in value));
 
 const HOST_PUSH_TYPES: ReadonlySet<string> = new Set([
-  'workspace', 'shells', 'knowledge',
+  'workspace', 'shells', 'knowledge', 'workflow-runs',
   'ready', 'directory', 'session', 'connection', 'settings', 'session-lifecycle', 'item', 'resolve', 'action', 'service-event',
   'status-control-event', 'popover-closed',
   'file-open', 'file-snapshot', 'file-saved',

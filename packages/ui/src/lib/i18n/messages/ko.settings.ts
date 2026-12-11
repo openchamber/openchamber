@@ -1,3 +1,4 @@
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
@@ -13,6 +14,7 @@ import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 export const settingsDict = {
+  ...workflowRunsSettingsI18n.ko,
   'settings.machines.title': "머신",
   'settings.machines.description': "OpenChamber를 실행하는 다른 컴퓨터입니다. 세션이 이 창에 표시되며, 데스크톱에서는 창을 전환하거나 별도 창에서 열 수도 있습니다.",
   'settings.machines.empty': "아직 머신이 없습니다. 페어링 링크, 주소와 비밀번호 또는 SSH로 머신을 추가하세요.",

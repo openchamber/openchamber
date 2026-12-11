@@ -211,6 +211,20 @@ La instantánea es `{ kind: "shells", scope, shells, ended }`, donde `scope` rep
 
 OpenCode conserva la salida de un comando terminado para sus últimos 25 comandos terminados por directorio. Un comando detenido pierde su salida de inmediato. Leer un shell que OpenChamber nunca vio, o una salida que OpenCode ya no tiene, es `NOT_FOUND`. También lo es detener un shell que no está en ejecución. Una capacidad `shells` sin aprobar es `NOT_GRANTED`.
 
+## Ejecuciones de flujos de trabajo
+
+Declara `workflows` en `contributes.capabilities` y pide la aprobación del usuario. Usa el ID de una sesión que el host conozca, como `ready.session.id`.
+
+| Método | Resultado |
+| --- | --- |
+| `listWorkflowRuns(sessionId, options?)` | Lee una página actualizada de las ejecuciones de esa sesión, por defecto las 100 más recientes. Pasa `runsOffset: 100` para leer la página siguiente. Las ejecuciones de sesiones hijas se consultan por separado. |
+| `onWorkflowRuns(sessionId, listener)` | Entrega la primera página y sus cambios. Espera la llamada para obtener la función que cancela la suscripción. |
+| `openWorkflowRun(sessionId, runId)` | Abre una ejecución que aparece en el proyecto visible sin cambiar de chat. En el teléfono abre la pestaña de flujos de trabajo. En Mini Chat de Electron devuelve `UNSUPPORTED`. |
+
+`runsTotal` cuenta las ejecuciones antes de paginar. `complete` solo es `true` si la instantánea está lista e incluye todas las ejecuciones conservadas con todas sus fases y agentes, sin acortar ningún título de fase. Cada ejecución incluye hasta 100 fases y 100 agentes. Compara `agentsTotal` con `agents.length` para saber si faltan agentes. Los agentes escriben los nombres, las descripciones y los títulos de las fases. Se limitan a 64, 500 y 120 caracteres respectivamente, incluida la fase actual y la de cada agente. Cada agente incluye `index` (desde 0), `phase`, `state`, `sessionId`, `startedAt` y `endedAt`. Las claves y etiquetas de los agentes, los scripts, las instrucciones, los registros, los resultados y las respuestas siguen siendo privados.
+
+Una instantánea puede estar en `loading`, `ready`, `error` o `unavailable`. Un error conserva las ejecuciones anteriores. Una instantánea `unavailable` está vacía. Si la sesión desaparece, la suscripción envía una última instantánea `unavailable` y termina. Consulta la [referencia de ejecuciones](https://github.com/openchamber/openchamber/blob/main/packages/sdk/WORKFLOW_RUNS.md) para ver los estados, los campos y los códigos de error.
+
 ## Conocimiento del proyecto
 
 Declara `knowledge` en `contributes.capabilities`. El diálogo de aprobación dice: "Consulta los planes y las tareas en el conocimiento de todos los proyectos que has añadido, incluidos los planes personales, y abre un plan. Las notas y la memoria de los agentes siguen siendo privadas. No se puede modificar nada." Usa un `projectId` de `listProjects()`. Las rutas absolutas de archivos y la raíz de conocimiento de Chats también siguen siendo privadas.

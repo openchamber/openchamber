@@ -1,3 +1,4 @@
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
@@ -13,6 +14,7 @@ import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 export const settingsDict = {
+  ...workflowRunsSettingsI18n.tr,
   'settings.machines.title': "Makineler",
   'settings.machines.description': "OpenChamber çalıştıran diğer bilgisayarlar. Oturumları bu pencerede görünür; masaüstünde bir pencereyi onlara geçirebilir veya kendi penceresinde açabilirsiniz.",
   'settings.machines.empty': "Henüz makine yok. Eşleştirme bağlantısıyla, adres ve parolayla ya da SSH üzerinden bir makine ekleyin.",

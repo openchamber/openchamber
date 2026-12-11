@@ -211,6 +211,20 @@ Migawka to `{ kind: "shells", scope, shells, ended }`, gdzie `scope` powtarza za
 
 OpenCode przechowuje wyjście zakończonego polecenia dla 25 ostatnio zakończonych poleceń w każdym katalogu. Zatrzymane polecenie od razu traci wyjście. Odczyt powłoki, której OpenChamber nigdy nie widział, albo wyjścia, którego OpenCode już nie ma, to `NOT_FOUND`. Tak samo zatrzymanie powłoki, która nie działa. Niezatwierdzone uprawnienie `shells` to `NOT_GRANTED`.
 
+## Wykonania przepływów pracy
+
+Zadeklaruj `workflows` w `contributes.capabilities` i uzyskaj zgodę użytkownika. Użyj ID sesji znanej hostowi, na przykład `ready.session.id`.
+
+| Metoda | Wynik |
+| --- | --- |
+| `listWorkflowRuns(sessionId, options?)` | Odczytuje aktualną stronę wykonań z tej sesji, domyślnie 100 najnowszych. Przekaż `runsOffset: 100`, żeby odczytać następną stronę. Wykonania z sesji podrzędnych odczytuje się osobno. |
+| `onWorkflowRuns(sessionId, listener)` | Przekazuje pierwszą stronę i jej zmiany. Poczekaj na wywołanie, żeby dostać funkcję anulowania subskrypcji. |
+| `openWorkflowRun(sessionId, runId)` | Otwiera wykonanie z listy widocznego projektu bez zmiany czatu. Na telefonie otwiera kartę przepływów pracy. W Mini Chat w Electronie zwraca `UNSUPPORTED`. |
+
+`runsTotal` to liczba wykonań przed podziałem na strony. `complete` ma wartość `true` tylko wtedy, gdy migawka jest gotowa i zawiera wszystkie zachowane wykonania ze wszystkimi etapami i agentami, bez skróconych tytułów etapów. Każde wykonanie zawiera do 100 etapów i 100 agentów. Porównaj `agentsTotal` z `agents.length`, żeby sprawdzić, czy brakuje agentów. Nazwy, opisy i tytuły etapów tworzą agenci. Limity wynoszą odpowiednio 64, 500 i 120 znaków, także dla bieżącego etapu i etapu każdego agenta. Dane agenta zawierają `index` (od 0), `phase`, `state`, `sessionId`, `startedAt` i `endedAt`. Klucze i etykiety agentów, skrypty, polecenia, dzienniki, wyniki i odpowiedzi pozostają prywatne.
+
+Migawka może mieć stan `loading`, `ready`, `error` lub `unavailable`. Przy `error` zachowane są wcześniejsze wykonania. Migawka `unavailable` jest pusta. Gdy sesja znika, subskrypcja wysyła ostatnią migawkę `unavailable` i się kończy. Stany, pola i kody błędów opisuje [dokumentacja wykonań](https://github.com/openchamber/openchamber/blob/main/packages/sdk/WORKFLOW_RUNS.md).
+
 ## Wiedza projektu
 
 Zadeklaruj `knowledge` w `contributes.capabilities`. Okno zatwierdzania mówi: „Przeglądaj plany i zadania w wiedzy wszystkich dodanych przez siebie projektów, w tym plany osobiste, i otwieraj plany. Notatki i pamięć agentów pozostają prywatne. Nie można niczego zmienić.” Użyj `projectId` z `listProjects()`. Bezwzględne ścieżki plików i katalog główny wiedzy obszaru Czaty też pozostają prywatne.

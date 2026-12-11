@@ -211,6 +211,20 @@ if (projectId) {
 
 OpenCode 为每个目录保留最近 25 个已结束命令的输出。被停止的命令会立即丢失输出。读取 OpenChamber 从未见过的 Shell，或 OpenCode 已不再保留的输出，返回 `NOT_FOUND`。停止一个没有在运行的 Shell 同样如此。未批准的 `shells` 能力返回 `NOT_GRANTED`。
 
+## 工作流运行
+
+在 `contributes.capabilities` 中声明 `workflows`，并获得用户批准。使用宿主已知的会话 ID，例如 `ready.session.id`。
+
+| 方法 | 结果 |
+| --- | --- |
+| `listWorkflowRuns(sessionId, options?)` | 重新读取该会话的一页运行，默认是最新的 100 次。传入 `runsOffset: 100` 读取下一页。子会话启动的运行需要单独查询。 |
+| `onWorkflowRuns(sessionId, listener)` | 发送第一页以及该页的变化。等待调用完成以获得取消订阅函数。 |
+| `openWorkflowRun(sessionId, runId)` | 打开当前可见项目中列出的运行，不切换聊天。在手机上会打开工作流标签页。在 Electron Mini Chat 中返回 `UNSUPPORTED`。 |
+
+`runsTotal` 是分页前的运行总数。只有快照就绪、包含所有保留的运行及其全部阶段和智能体，且没有阶段标题被截短时，`complete` 才为 `true`。每次运行最多包含 100 个阶段和 100 个智能体。比较 `agentsTotal` 和 `agents.length` 可以判断是否有智能体被省略。运行名称、描述和阶段标题由智能体编写，长度上限分别为 64、500 和 120 个字符，当前阶段和各智能体的阶段也适用同一上限。每个智能体条目包含 `index`（从 0 开始）、`phase`、`state`、`sessionId`、`startedAt` 和 `endedAt`。智能体的键和标签、脚本、提示词、日志、结果和回答仍为私密内容。
+
+快照的状态可以是 `loading`、`ready`、`error` 或 `unavailable`。`error` 会保留之前的运行。`unavailable` 快照为空。会话消失后，订阅会发送最后一个 `unavailable` 快照并结束。状态、字段和错误代码请参阅[工作流运行参考](https://github.com/openchamber/openchamber/blob/main/packages/sdk/WORKFLOW_RUNS.md)。
+
 ## 项目知识
 
 在 `contributes.capabilities` 中声明 `knowledge`。批准对话框显示：「查看你添加的每个项目的项目知识中的计划和待办事项，包括个人计划，并打开计划。笔记和代理记忆仍为私密内容。无法更改任何内容。」使用 `listProjects()` 返回的 `projectId`。绝对文件路径和 Chats 的知识根目录同样保持私密。

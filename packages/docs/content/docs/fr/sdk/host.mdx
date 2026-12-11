@@ -211,6 +211,20 @@ L'instantané est `{ kind: "shells", scope, shells, ended }`, où `scope` repren
 
 OpenCode garde la sortie des 25 dernières commandes terminées par dossier. Une commande arrêtée perd sa sortie immédiatement. Lire un shell qu'OpenChamber n'a jamais vu, ou une sortie qu'OpenCode n'a plus, donne `NOT_FOUND`. Arrêter un shell qui ne tourne pas aussi. Une capacité `shells` non approuvée donne `NOT_GRANTED`.
 
+## Exécutions de workflows
+
+Déclarez `workflows` dans `contributes.capabilities` et demandez l'autorisation de l'utilisateur. Utilisez l'ID d'une session connue de l'hôte, par exemple `ready.session.id`.
+
+| Méthode | Résultat |
+| --- | --- |
+| `listWorkflowRuns(sessionId, options?)` | Lit une page à jour des exécutions de cette session, par défaut les 100 plus récentes. Passez `runsOffset: 100` pour lire la page suivante. Les exécutions des sessions enfants sont à consulter séparément. |
+| `onWorkflowRuns(sessionId, listener)` | Envoie la première page et ses changements. Attendez l'appel pour obtenir la fonction de désabonnement. |
+| `openWorkflowRun(sessionId, runId)` | Ouvre une exécution répertoriée pour le projet visible sans changer de chat. Sur téléphone, ouvre l'onglet Workflows. Dans le Mini Chat d'Electron, renvoie `UNSUPPORTED`. |
+
+`runsTotal` compte les exécutions avant la pagination. `complete` vaut `true` uniquement si l'instantané est prêt et contient toutes les exécutions conservées, avec toutes leurs phases et tous leurs agents, sans titre de phase raccourci. Chaque exécution contient jusqu'à 100 phases et 100 agents. Comparez `agentsTotal` à `agents.length` pour repérer les agents manquants. Les agents rédigent les noms, les descriptions et les titres des phases. Ils sont limités à 64, 500 et 120 caractères respectivement, y compris pour la phase actuelle et celle de chaque agent. Chaque agent est décrit par `index` (à partir de 0), `phase`, `state`, `sessionId`, `startedAt` et `endedAt`. Les clés et libellés des agents, les scripts, les prompts, les journaux, les résultats et les réponses restent privés.
+
+Un instantané peut être à l'état `loading`, `ready`, `error` ou `unavailable`. Une erreur conserve les exécutions précédentes. Un instantané `unavailable` est vide. Si la session disparaît, l'abonnement envoie un dernier instantané `unavailable` et se termine. Consultez la [référence des exécutions](https://github.com/openchamber/openchamber/blob/main/packages/sdk/WORKFLOW_RUNS.md) pour les états, les champs et les codes d'erreur.
+
 ## Connaissances du projet
 
 Déclarez `knowledge` dans `contributes.capabilities`. La boîte de dialogue d'approbation indique : « Consulte les plans et les tâches dans les connaissances de tous les projets que tu as ajoutés, y compris les plans personnels, et ouvre un plan. Les notes et la mémoire des agents restent privées. Rien ne peut être modifié. » Utilisez un `projectId` obtenu avec `listProjects()`. Les chemins absolus des fichiers et la racine des connaissances de Chats restent aussi privés.

@@ -211,6 +211,20 @@ De momentopname is `{ kind: "shells", scope, shells, ended }`, waarbij `scope` h
 
 OpenCode bewaart de uitvoer van beëindigde opdrachten voor de laatste 25 beëindigde opdrachten per map. Een gestopte opdracht verliest haar uitvoer meteen. Een shell lezen die OpenChamber nooit zag, of uitvoer die OpenCode niet meer heeft, geeft `NOT_FOUND`. Hetzelfde geldt voor het stoppen van een shell die niet draait. Een niet-goedgekeurd recht `shells` geeft `NOT_GRANTED`.
 
+## Workflowuitvoeringen
+
+Declareer `workflows` in `contributes.capabilities` en vraag de gebruiker om goedkeuring. Gebruik de ID van een sessie die de host kent, zoals `ready.session.id`.
+
+| Methode | Resultaat |
+| --- | --- |
+| `listWorkflowRuns(sessionId, options?)` | Leest een verse pagina met uitvoeringen uit die sessie, standaard de nieuwste 100. Geef `runsOffset: 100` mee voor de volgende pagina. Uitvoeringen uit onderliggende sessies vraag je afzonderlijk op. |
+| `onWorkflowRuns(sessionId, listener)` | Geeft de eerste pagina en wijzigingen daarin door. Wacht met `await` op de aanroep voor de afmeldfunctie. |
+| `openWorkflowRun(sessionId, runId)` | Opent een uitvoering uit de lijst van het zichtbare project zonder van chat te wisselen. Op de telefoon opent dit het tabblad Workflows. In Mini Chat van Electron krijg je `UNSUPPORTED` terug. |
+
+`runsTotal` telt de uitvoeringen vóór de verdeling in pagina's. `complete` is alleen `true` als de momentopname klaar is en alle bewaarde uitvoeringen met al hun fasen en agents bevat, zonder ingekorte fasetitels. Elke uitvoering bevat maximaal 100 fasen en 100 agents. Vergelijk `agentsTotal` met `agents.length` om te zien of er agents ontbreken. Agents schrijven de namen, beschrijvingen en fasetitels. De limieten zijn respectievelijk 64, 500 en 120 tekens, ook voor de huidige fase en de fase van elke agent. Per agent krijg je `index` (vanaf 0), `phase`, `state`, `sessionId`, `startedAt` en `endedAt`. Sleutels en labels van agents, scripts, prompts, logboeken, resultaten en antwoorden blijven privé.
+
+Een momentopname heeft de status `loading`, `ready`, `error` of `unavailable`. Bij `error` blijven eerdere uitvoeringen behouden. Een momentopname met `unavailable` is leeg. Verdwijnt de sessie, dan stuurt het abonnement nog één momentopname met `unavailable` en eindigt het. Zie de [referentie voor workflowuitvoeringen](https://github.com/openchamber/openchamber/blob/main/packages/sdk/WORKFLOW_RUNS.md) voor statussen, velden en foutcodes.
+
 ## Projectkennis
 
 Declareer `knowledge` in `contributes.capabilities`. Het goedkeuringsvenster zegt: "Bekijk de plannen en taken in Projectkennis voor elk project dat u hebt toegevoegd, inclusief persoonlijke plannen, en open een plan. Notities en het geheugen van agents blijven privé. Er kan niets worden gewijzigd." Gebruik een `projectId` uit `listProjects()`. Absolute bestandspaden en de kennismap van Chats blijven ook privé.

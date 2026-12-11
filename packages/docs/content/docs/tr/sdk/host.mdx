@@ -211,6 +211,20 @@ Anlık görüntü `{ kind: "shells", scope, shells, ended }` biçimindedir; `sco
 
 OpenCode, bitmiş bir komutun çıktısını her dizin için son 25 bitmiş komut boyunca saklar. Durdurulan bir komut çıktısını hemen kaybeder. OpenChamber'ın hiç görmediği bir kabuğu ya da OpenCode'un artık tutmadığı bir çıktıyı okumak `NOT_FOUND` olur. Çalışmayan bir kabuğu durdurmak da öyle. Onaylanmamış bir `shells` yeteneği `NOT_GRANTED` olur.
 
+## İş akışı çalıştırmaları
+
+`contributes.capabilities` içinde `workflows` bildirin ve kullanıcının onayını alın. Ana uygulamanın tanıdığı bir oturumun kimliğini kullanın, örneğin `ready.session.id`.
+
+| Metod | Sonuç |
+| --- | --- |
+| `listWorkflowRuns(sessionId, options?)` | O oturumdaki çalıştırmaların güncel bir sayfasını okur; varsayılan olarak en yeni 100 çalıştırma. Sonraki sayfa için `runsOffset: 100` verin. Alt oturumlardaki çalıştırmalar ayrı okunur. |
+| `onWorkflowRuns(sessionId, listener)` | İlk sayfayı ve o sayfadaki değişiklikleri iletir. Aboneliği bitiren işlev için çağrıyı `await` ile bekleyin. |
+| `openWorkflowRun(sessionId, runId)` | Görünür projede listelenen bir çalıştırmayı sohbet değiştirmeden açar. Telefonda İş Akışları sekmesini açar. Electron Mini Chat'te `UNSUPPORTED` döndürür. |
+
+`runsTotal` sayfalara bölünmeden önceki çalıştırma sayısıdır. `complete` yalnızca anlık görüntü hazırsa ve saklanan tüm çalıştırmaları, bütün aşamaları ve ajanlarıyla birlikte, hiçbir aşama başlığı kısaltılmadan içeriyorsa `true` olur. Her çalıştırma en fazla 100 aşama ve 100 ajan içerir. Eksik ajan olup olmadığını anlamak için `agentsTotal` ile `agents.length` değerlerini karşılaştırın. Adları, açıklamaları ve aşama başlıklarını ajanlar yazar. Bunlar sırasıyla 64, 500 ve 120 karakterle sınırlıdır; aşama sınırı geçerli aşama ve her ajanın aşaması için de geçerlidir. Ajan kaydı `index` (0'dan başlar), `phase`, `state`, `sessionId`, `startedAt` ve `endedAt` alanlarını içerir. Ajan anahtarları ve etiketleri, betikler, istemler, günlükler, sonuçlar ve yanıtlar gizli kalır.
+
+Anlık görüntünün durumu `loading`, `ready`, `error` veya `unavailable` olabilir. `error` durumunda önceki çalıştırmalar korunur. `unavailable` anlık görüntüsü boştur. Oturum artık yoksa abonelik son bir `unavailable` anlık görüntüsü gönderip sona erer. Durumlar, alanlar ve hata kodları için [çalıştırma başvurusuna](https://github.com/openchamber/openchamber/blob/main/packages/sdk/WORKFLOW_RUNS.md) bakın.
+
 ## Proje bilgisi
 
 `contributes.capabilities` içinde `knowledge` bildirin. Onay iletişim kutusu şunu söyler: "Eklediğin her projenin proje bilgisindeki planları ve yapılacakları, kişisel planlar dahil, gör ve bir planı aç. Notlar ve ajan belleği gizli kalır. Hiçbir şey değiştirilemez." `listProjects()` ile aldığınız bir `projectId` kullanın. Mutlak dosya yolları ve Sohbetler'in bilgi kökü de gizli kalır.

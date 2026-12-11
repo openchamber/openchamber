@@ -3,19 +3,7 @@ export { GUEST_SCROLLBAR_CSS, GUEST_SCROLLBAR_SCRIPT } from './scrollbar-style.t
 export { guestFramePolicy } from './frame-policy.ts';
 export type { GuestLoadState, GuestProject, GuestProjectIcon, GuestWorktree, GuestSessionActivity, GuestSessionRecord, GuestSessionLink, GuestSessionContext, GuestSessionTokenTotals, GuestDirectoryCoverage, GuestProjectsSnapshot, GuestWorktreesSnapshot, GuestSessionsSnapshot, GuestWorkspaceSnapshot, GuestWorkspaceQuery, GuestWorkspaceSubscription, GuestWorkspaceUpdate, GuestStorageRequest, GuestStorageResult, GuestStorageOptions, GuestStorageScope, GuestSessionWorktree } from './workspace.ts';
 export { GUEST_STORAGE_KEY_MAX, GUEST_STORAGE_KEYS_MAX, GUEST_STORAGE_VALUE_BYTES, GUEST_STORAGE_TOTAL_BYTES, GUEST_DEVICE_STORAGE_TOTAL_BYTES, GUEST_PROJECT_ICON_MAX_BYTES, GUEST_PROJECT_ICON_DATA_URL_MAX } from './workspace.ts';
-export type {
-  GuestRunningShell,
-  GuestEndedShell,
-  GuestShellEndStatus,
-  GuestRunningShellsSnapshot,
-  GuestShellsScope,
-  GuestShellsSubscription,
-  GuestShellOutputRequest,
-  GuestShellOutputResult,
-  GuestShellStopResult,
-} from './shells.ts';
-export { GUEST_KNOWLEDGE_ID_MAX, GUEST_KNOWLEDGE_LIST_MAX, type GuestKnowledgeListOptions, type GuestKnowledgeListRequest, type GuestKnowledgePlan, type GuestKnowledgePlanContent, type GuestKnowledgePlanRequest, type GuestKnowledgeSnapshot, type GuestKnowledgeSubscription, type GuestKnowledgeTodo, type GuestKnowledgeListMessage, type GuestKnowledgeSubscribeMessage, type GuestKnowledgeUnsubscribeMessage, type GuestKnowledgeReadPlanMessage, type GuestKnowledgeOpenPlanMessage, type HostKnowledgeMessage } from './knowledge.ts';
-export { GUEST_SHELL_END_STATUSES, GUEST_SHELL_ID_MAX, GUEST_SHELLS_MAX, GUEST_SHELL_OUTPUT_TAIL_MAX } from './shells.ts';
+export * from './host-read-exports.ts';
 export { GUEST_MICROPHONE_END_REASONS, GUEST_MICROPHONE_FRAME_MAX, GUEST_MICROPHONE_OPEN_TIMEOUT_MS, GUEST_MICROPHONE_SAMPLE_RATE_MAX, GUEST_MICROPHONE_SAMPLE_RATE_MIN, type GuestMicrophone, type GuestMicrophoneEndReason, type MicrophoneOpenRequest, type MicrophoneOpenResult } from './microphone.ts';
 export { GUEST_STATUS_CONTROLS_MAX, GUEST_STATUS_CONTROL_ID, GUEST_STATUS_CONTROL_LABEL_MAX, GUEST_STATUS_CONTROL_OPTIONS_MAX, GUEST_STATUS_CONTROL_VALUE_MAX, type GuestStatusControl, type GuestStatusControlEvent, type GuestStatusControlOption } from './status-controls.ts';
 export {

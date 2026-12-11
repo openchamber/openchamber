@@ -1,9 +1,9 @@
 import type { GuestActionContribution, GuestServiceProvides, OpenChamberContributes, ServiceContribution } from './manifest.ts';
 
-export const GUEST_CAPABILITIES = ['prompt', 'sessions', 'files', 'model', 'shells', 'knowledge', 'microphone', 'conversation', 'service', 'network', 'filesystem', 'origins', 'urlSchemes', 'transcript', 'sessionControl', 'sessionAnswers', 'instructions', 'skills', 'opencodePlugin', 'opencode', 'links', 'wake', 'marks', 'providerAccounts'] as const;
+export const GUEST_CAPABILITIES = ['prompt', 'sessions', 'files', 'model', 'shells', 'knowledge', 'workflows', 'microphone', 'conversation', 'service', 'network', 'filesystem', 'origins', 'urlSchemes', 'transcript', 'sessionControl', 'sessionAnswers', 'instructions', 'skills', 'opencodePlugin', 'opencode', 'links', 'wake', 'marks', 'providerAccounts'] as const;
 export type GuestCapability = (typeof GUEST_CAPABILITIES)[number];
 
-export const DECLARED_GUEST_CAPABILITIES = ['prompt', 'sessions', 'files', 'model', 'shells', 'knowledge', 'microphone'] as const;
+export const DECLARED_GUEST_CAPABILITIES = ['prompt', 'sessions', 'files', 'model', 'shells', 'knowledge', 'workflows', 'microphone'] as const;
 export type DeclaredGuestCapability = (typeof DECLARED_GUEST_CAPABILITIES)[number];
 
 export const serviceProvides = (

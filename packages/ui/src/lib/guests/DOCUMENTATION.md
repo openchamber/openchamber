@@ -7,6 +7,7 @@ This module is the client half of installed extensions: the catalog and its pars
 ## Invariants
 
 - `knowledge.ts` pages plans and todos from the context store for any registered project. A one-shot list waits for a refresh. The host shares one observer per runtime and project and compares the first-page snapshots before pushing. A refresh keeps loaded data `ready` until an error or a new snapshot arrives. A shared plans folder error keeps the snapshot partial even with cached shared plans present. Plan bodies use the existing plan read. Directly listed shared plans expose their file name as `shared:<file>.md`. Absolute paths, notes and agent memory stay in the host.
+- `workflows.ts` projects the workflow store by session. A list or open superseded by a newer read waits for that read to settle. Subscribers share one observer per server and session, keep their ready state during a refresh, and survive transport switches to the same server. A store reset leaves the snapshot incomplete. A removed session sends an empty terminal snapshot and releases its frame subscription slot. Guest reads and opens follow the run panel's feature and tool flags; the disabled panel only offers to enable workflows. Opening uses the panel's project scope and selects the run in the receiving window or the phone's Workflows tab. Mini Chat refuses opens before reading or changing panel state.
 
 - A guest takes part only when it is not paused and every capability its package asks for is approved (`isGuestActive`). Rail icons, attach rows, integration cards, actions, commands, tools, file editors, links, marks, mentions and the pane itself all use that one definition, and the server applies the same test before acting, so what the UI lists is what answers.
 - A catalog row this build cannot read is listed in `unreadable` and every other row still loads; only a response without a guest list is a failure. An unknown value inside a known field drops that field only, never the row: a newer server must not hide extensions a build already knows.
@@ -49,6 +50,10 @@ This module is the client half of installed extensions: the catalog and its pars
 - The Add dialog sends its folders with the install request, an empty list included (`useInstallFolders`). A folder typed but not added counts; a relative one stops the install with the invalid-folder toast (`withPendingFolder`), so a half-filled field never installs an extension everywhere. When the source is already installed and the field is empty, the field takes the stored folders once per dialog. A reinstall from the dialog sends what the field shows, so an emptied field clears the limit in the same server write as the replace. Installs started outside the dialog send no folders, and the server keeps the stored ones.
 
 ## Decisions
+
+### Why open a run using the panel's project scope
+
+The Workflows panel lists the visible chat directory, project root and known worktrees, so a guest may select any run already in that list without navigating the chat. With a detached side panel, `openWorkflowRun` and `openKnowledgePlan` resolve once the request is forwarded. The detached window runs the action without sending back an open confirmation.
 
 ### Why plan IDs cannot be dot segments
 

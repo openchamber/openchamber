@@ -211,6 +211,20 @@ if (projectId) {
 
 OpenCode は、ディレクトリごとに直近 25 件の終了したコマンドの出力を保持します。停止したコマンドの出力はすぐに失われます。OpenChamber が一度も見ていないシェルや、OpenCode がもう持っていない出力を読むと `NOT_FOUND` です。実行中でないシェルを停止しようとした場合も同じです。`shells` 権限が承認されていなければ `NOT_GRANTED` です。
 
+## ワークフローの実行
+
+`contributes.capabilities` に `workflows` を宣言し、ユーザーの承認を得ます。`ready.session.id` など、ホストが認識しているセッションの ID を使います。
+
+| メソッド | 結果 |
+| --- | --- |
+| `listWorkflowRuns(sessionId, options?)` | そのセッションの実行を最新の状態で 1 ページ分読み取ります。既定では新しいものから 100 件です。次のページを読むには `runsOffset: 100` を渡します。子セッションの実行は別に取得します。 |
+| `onWorkflowRuns(sessionId, listener)` | 最初のページとその変更を通知します。購読解除用の関数を受け取るには await します。 |
+| `openWorkflowRun(sessionId, runId)` | 表示中のプロジェクトの一覧にある実行を、チャットを切り替えずに開きます。スマートフォンではワークフロータブを開きます。Electron の Mini Chat では `UNSUPPORTED` を返します。 |
+
+`runsTotal` はページ分割前の実行の総数です。`complete` が `true` になるのは、スナップショットの準備が完了し、保持されているすべての実行とそのフェーズ、エージェントが含まれ、短縮されたフェーズのタイトルがない場合だけです。実行ごとに最大 100 フェーズと 100 エージェントが含まれます。省かれたエージェントがあるかどうかは、`agentsTotal` と `agents.length` を比べて確認します。名前、説明、フェーズのタイトルはエージェントが記述し、上限はそれぞれ 64、500、120 文字です。現在のフェーズと各エージェントのフェーズにも同じ上限が適用されます。各エージェントには `index`（0 始まり）、`phase`、`state`、`sessionId`、`startedAt`、`endedAt` が含まれます。エージェントのキーやラベル、スクリプト、プロンプト、ログ、結果、回答は公開されません。
+
+スナップショットの状態は `loading`、`ready`、`error`、`unavailable` のいずれかです。`error` では以前の実行が残ります。`unavailable` のスナップショットは空です。セッションがなくなると、最後に `unavailable` のスナップショットを通知して購読が終了します。状態、フィールド、エラーコードは[ワークフローの実行のリファレンス](https://github.com/openchamber/openchamber/blob/main/packages/sdk/WORKFLOW_RUNS.md)を参照してください。
+
 ## プロジェクトナレッジ
 
 `contributes.capabilities` に `knowledge` を宣言します。承認ダイアログには「追加したすべてのプロジェクトのプロジェクトナレッジで、個人用の計画を含む計画や ToDo を確認し、計画を開けます。メモとエージェントのメモリは非公開のままです。内容は変更できません。」と表示されます。`listProjects()` から取得した `projectId` を使ってください。絶対ファイルパスと Chats のナレッジのルートも非公開のままです。

@@ -211,6 +211,20 @@ O snapshot é `{ kind: "shells", scope, shells, ended }`, com `scope` repetindo 
 
 O OpenCode guarda a saída de um comando encerrado para os 25 últimos comandos encerrados de cada diretório. Um comando interrompido perde a saída na hora. Ler um shell que o OpenChamber nunca viu, ou uma saída que o OpenCode não tem mais, é `NOT_FOUND`. Interromper um shell que não está rodando também. Uma capacidade `shells` não aprovada é `NOT_GRANTED`.
 
+## Execuções de fluxos de trabalho
+
+Declare `workflows` em `contributes.capabilities` e obtenha a aprovação do usuário. Use o ID de uma sessão que o host conhece, como `ready.session.id`.
+
+| Método | Resultado |
+| --- | --- |
+| `listWorkflowRuns(sessionId, options?)` | Lê uma página atualizada das execuções dessa sessão, por padrão as 100 mais recentes. Passe `runsOffset: 100` para ler a página seguinte. As execuções das sessões filhas são consultadas separadamente. |
+| `onWorkflowRuns(sessionId, listener)` | Envia a primeira página e as mudanças nela. Aguarde a chamada para obter a função de cancelamento. |
+| `openWorkflowRun(sessionId, runId)` | Abre uma execução listada no projeto visível sem trocar de chat. No celular, abre a aba de fluxos de trabalho. No Mini Chat do Electron, retorna `UNSUPPORTED`. |
+
+`runsTotal` conta as execuções antes da paginação. `complete` só é `true` quando o snapshot está pronto e inclui todas as execuções mantidas, com todas as etapas e agentes, sem títulos de etapa encurtados. Cada execução inclui até 100 etapas e 100 agentes. Compare `agentsTotal` com `agents.length` para saber se faltam agentes. Os agentes escrevem os nomes, as descrições e os títulos das etapas. Os limites são de 64, 500 e 120 caracteres, respectivamente, inclusive para a etapa atual e a de cada agente. Cada agente inclui `index` (a partir de 0), `phase`, `state`, `sessionId`, `startedAt` e `endedAt`. Chaves e rótulos dos agentes, scripts, prompts, logs, resultados e respostas continuam privados.
+
+Um snapshot pode estar em `loading`, `ready`, `error` ou `unavailable`. Um erro mantém as execuções anteriores. Um snapshot `unavailable` é vazio. Se a sessão desaparecer, a assinatura envia um último snapshot `unavailable` e termina. Consulte a [referência das execuções](https://github.com/openchamber/openchamber/blob/main/packages/sdk/WORKFLOW_RUNS.md) para ver os estados, os campos e os códigos de erro.
+
 ## Conhecimento do projeto
 
 Declare `knowledge` em `contributes.capabilities`. O diálogo de aprovação diz: "Veja os planos e as tarefas no conhecimento de todos os projetos que você adicionou, incluindo planos pessoais, e abra um plano. As notas e a memória dos agentes continuam privadas. Nada pode ser alterado." Use um `projectId` de `listProjects()`. Caminhos absolutos de arquivos e a raiz de conhecimento de Chats também continuam privados.

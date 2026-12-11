@@ -1,3 +1,4 @@
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
@@ -13,6 +14,7 @@ import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 export const settingsDict = {
+  ...workflowRunsSettingsI18n['zh-CN'],
   'settings.machines.title': "机器",
   'settings.machines.description': "运行 OpenChamber 的其他电脑。它们的会话显示在此窗口中；在桌面版中，你还可以将窗口切换到它们，或在独立窗口中打开。",
   'settings.machines.empty': "还没有机器。可使用机器的配对链接、地址和密码，或通过 SSH 添加。",

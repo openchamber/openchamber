@@ -211,6 +211,20 @@ if (projectId) {
 
 OpenCode는 디렉터리마다 최근에 끝난 명령 25개의 출력만 보관합니다. 중지된 명령은 출력을 바로 잃습니다. OpenChamber가 본 적 없는 셸이나 OpenCode에 더 이상 없는 출력을 읽으면 `NOT_FOUND`입니다. 실행 중이 아닌 셸을 중지해도 마찬가지입니다. `shells` 권한이 승인되지 않았으면 `NOT_GRANTED`입니다.
 
+## 워크플로 실행
+
+`contributes.capabilities`에 `workflows`를 선언하고 사용자의 승인을 받습니다. `ready.session.id`처럼 호스트가 아는 세션의 ID를 사용합니다.
+
+| 메서드 | 결과 |
+| --- | --- |
+| `listWorkflowRuns(sessionId, options?)` | 해당 세션의 실행을 최신 상태로 한 페이지 읽습니다. 기본값은 최신 100개입니다. 다음 페이지는 `runsOffset: 100`을 넘겨 읽습니다. 하위 세션의 실행은 따로 조회합니다. |
+| `onWorkflowRuns(sessionId, listener)` | 첫 페이지와 그 변경 사항을 전달합니다. await해서 구독 해제 함수를 받으세요. |
+| `openWorkflowRun(sessionId, runId)` | 현재 프로젝트의 목록에 있는 실행을 채팅 전환 없이 엽니다. 휴대폰에서는 워크플로 탭을 엽니다. Electron 미니 채팅에서는 `UNSUPPORTED`를 반환합니다. |
+
+`runsTotal`은 페이지를 나누기 전의 전체 실행 수입니다. 스냅샷이 준비되었고 보관된 모든 실행과 그 단계, 에이전트가 포함되며 잘린 단계 제목이 없을 때만 `complete`가 `true`입니다. 실행마다 단계와 에이전트가 각각 최대 100개 포함됩니다. 빠진 에이전트가 있는지 확인하려면 `agentsTotal`과 `agents.length`를 비교하세요. 이름, 설명, 단계 제목은 에이전트가 작성하며 각각 64자, 500자, 120자로 제한됩니다. 현재 단계와 각 에이전트의 단계에도 같은 제한이 적용됩니다. 각 에이전트 항목에는 `index`(0부터 시작), `phase`, `state`, `sessionId`, `startedAt`, `endedAt`이 포함됩니다. 에이전트 키와 레이블, 스크립트, 프롬프트, 로그, 결과, 답변은 공개되지 않습니다.
+
+스냅샷의 상태는 `loading`, `ready`, `error`, `unavailable` 중 하나입니다. `error`에서는 이전 실행이 유지됩니다. `unavailable` 스냅샷은 비어 있습니다. 세션이 사라지면 마지막으로 `unavailable` 스냅샷을 보내고 구독을 종료합니다. 상태, 필드, 오류 코드는 [워크플로 실행 참조 문서](https://github.com/openchamber/openchamber/blob/main/packages/sdk/WORKFLOW_RUNS.md)를 확인하세요.
+
 ## 프로젝트 지식
 
 `contributes.capabilities`에 `knowledge`를 선언하세요. 승인 대화 상자에는 "추가한 모든 프로젝트의 프로젝트 지식에서 개인 계획을 포함한 계획과 할 일을 보고 계획을 열 수 있습니다. 노트와 에이전트 메모리는 비공개로 유지됩니다. 내용은 변경할 수 없습니다."라고 표시됩니다. 프로젝트 ID는 `listProjects()`에서 가져오세요. 절대 파일 경로와 Chats의 지식 루트도 비공개로 유지됩니다.

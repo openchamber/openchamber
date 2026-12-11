@@ -1,3 +1,4 @@
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
@@ -13,6 +14,7 @@ import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 export const settingsDict = {
+  ...workflowRunsSettingsI18n.fr,
   'settings.machines.title': "Machines",
   'settings.machines.description': "D’autres ordinateurs qui exécutent OpenChamber. Leurs sessions s’affichent dans cette fenêtre et, sur le bureau, vous pouvez aussi y basculer une fenêtre ou les ouvrir dans leur propre fenêtre.",
   'settings.machines.empty': "Aucune machine pour le moment. Ajoutez-en une avec son lien d’association, son adresse et son mot de passe, ou via SSH.",

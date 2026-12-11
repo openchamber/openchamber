@@ -211,6 +211,20 @@ Der Snapshot ist `{ kind: "shells", scope, shells, ended }`, wobei `scope` den B
 
 OpenCode behält die Ausgabe eines beendeten Befehls für seine letzten 25 beendeten Befehle pro Verzeichnis. Ein gestoppter Befehl verliert seine Ausgabe sofort. Eine Shell zu lesen, die OpenChamber nie gesehen hat, oder Ausgabe, die OpenCode nicht mehr hat, ist `NOT_FOUND`. Ebenso das Stoppen einer Shell, die nicht läuft. Eine nicht freigegebene Berechtigung `shells` ist `NOT_GRANTED`.
 
+## Workflow-Läufe
+
+Trage `workflows` in `contributes.capabilities` ein und hole die Freigabe des Nutzers ein. Verwende die ID einer Sitzung, die der Host kennt, zum Beispiel `ready.session.id`.
+
+| Methode | Ergebnis |
+| --- | --- |
+| `listWorkflowRuns(sessionId, options?)` | Liest eine aktuelle Seite der Läufe dieser Sitzung, standardmäßig die neuesten 100. Übergib `runsOffset: 100` für die nächste Seite. Läufe aus untergeordneten Sitzungen werden getrennt geführt. |
+| `onWorkflowRuns(sessionId, listener)` | Liefert die erste Seite und ihre Änderungen. Warte auf den Aufruf, um die Funktion zum Abmelden zu bekommen. |
+| `openWorkflowRun(sessionId, runId)` | Öffnet einen Lauf, der für das sichtbare Projekt aufgeführt ist, ohne den Chat zu wechseln. Auf dem Smartphone öffnet sich der Workflows-Tab. Im Mini Chat von Electron kommt `UNSUPPORTED` zurück. |
+
+`runsTotal` zählt die Läufe vor der Aufteilung in Seiten. `complete` ist nur dann `true`, wenn der Snapshot bereit ist und alle gespeicherten Läufe mit allen Phasen und Agenten enthält, ohne gekürzte Phasentitel. Jeder Lauf enthält bis zu 100 Phasen und 100 Agenten. Vergleiche `agentsTotal` mit `agents.length`, um fehlende Agenten zu erkennen. Agenten schreiben die Namen, Beschreibungen und Phasentitel. Sie sind auf 64, 500 bzw. 120 Zeichen begrenzt, auch bei der aktuellen Phase und der Phase jedes Agenten. Agenteneinträge enthalten `index` (ab 0), `phase`, `state`, `sessionId`, `startedAt` und `endedAt`. Agentenschlüssel und -bezeichnungen, Skripte, Prompts, Protokolle, Ergebnisse und Agentenantworten bleiben privat.
+
+Ein Snapshot hat den Status `loading`, `ready`, `error` oder `unavailable`. Bei `error` bleiben frühere Läufe erhalten. Ein Snapshot mit `unavailable` ist leer. Wenn die Sitzung wegfällt, sendet das Abonnement einen letzten Snapshot mit `unavailable` und endet. Status, Felder und Fehlercodes stehen in der [Referenz zu Workflow-Läufen](https://github.com/openchamber/openchamber/blob/main/packages/sdk/WORKFLOW_RUNS.md).
+
 ## Projektwissen
 
 Trage `knowledge` in `contributes.capabilities` ein. Der Freigabedialog sagt: „Sieh dir im Projektwissen die Pläne und Aufgaben aller Projekte an, die du hinzugefügt hast, einschließlich persönlicher Pläne, und öffne einen Plan. Notizen und das Gedächtnis der Agents bleiben privat. Änderungen sind nicht möglich.“ Verwende eine `projectId` aus `listProjects()`. Absolute Dateipfade und der Wissensbereich von Chats bleiben ebenfalls privat.
