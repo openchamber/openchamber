@@ -108,6 +108,11 @@ reads enforce these invariants without casts or non-null assertions.
   unresolved ones, and sends the prompt with the attachments (including the
   `Skill not found` fallback). Owns `catalogScope`, the `location[directory]`
   query every catalog read uses.
+- `slash-command.ts` — resolves leading `/command` invocations against
+  `/api/command` (exact match wins; a unique case-insensitive match also checks
+  `/api/skill` so an exact-case skill or cross-kind case conflict never runs a
+  different command). The name ends at the first space; a newline or tab after
+  the slash word keeps the text a plain prompt.
 - `runtime.test.js` — delivery, idleness gates, retries, held delivery, persistence,
   concurrency with in-flight sends, slash commands, and project knowledge.
 

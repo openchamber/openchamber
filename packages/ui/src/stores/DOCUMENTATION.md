@@ -1188,6 +1188,13 @@ come from, and starts on the Chats defaults. The app's directory stays on the pr
 that directory re-activates its catalog with no directory change to trigger it.
 Reading the active project's catalog instead started the chat on that project's
 `default_agent`, and the first send failed with the agent missing (#6283).
+`loadSkills()` resolves `true` also when `/api/config/skills` answers with
+`openCodeSkillsUnavailable: true`: the list then merges the scanned skills with
+the ones already known (`skillsPartialRead.ts`) and may still miss some.
+`skillsCompleteByDirectory` (`selectSkillsCatalogCompleteForDirectory`) records
+whether the last successful read was complete; a caller that acts on a skill
+being absent, such as case-insensitive slash lookup, checks it rather than the
+load result.
 Two surfaces read them at once: the app (chat, autocompletes, pickers), which
 wants the active project, and Settings, whose own project selector may point
 somewhere else.
