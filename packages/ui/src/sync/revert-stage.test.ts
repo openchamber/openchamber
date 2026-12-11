@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "
 import { opencodeClient } from "@/lib/opencode/client"
 import type { Message, Session } from "@/lib/opencode/model"
 import { switchRuntimeEndpoint } from "@/lib/runtime-switch"
+import { getRevertIgnoredConfirmation, settleRevertIgnoredConfirmation } from "./revert-ignored-confirmation"
 import { revertTurns, stageRevertRemovingFolders } from "./revert-stage"
 
 type Call = { url: URL; body: string }
@@ -70,6 +71,23 @@ describe("stageRevertRemovingFolders", () => {
     const changed = () => { throw new Error("Runtime changed while staging the revert.") }
     await expect(stageRevertRemovingFolders("s", "u2", turns, "/repo", changed)).rejects.toThrow("Runtime changed")
     expect(folderRequests()).toEqual([])
+  })
+
+  test("deletes ignored folders with files only after the person confirms", async () => {
+    answer = () => Response.json({ removed: [], needsConfirmation: ["/repo/exports"], checkedAt: 5000 })
+    const asked = async (confirmed: boolean) => {
+      const done = stageRevertRemovingFolders("s", "u2", [{ since: 1, until: null }], "/repo", ok)
+      for (let tick = 0; tick < 50 && !getRevertIgnoredConfirmation(); tick++) await Promise.resolve()
+      expect(getRevertIgnoredConfirmation()?.folders).toEqual(["exports"])
+      settleRevertIgnoredConfirmation(confirmed)
+      await done
+    }
+    await asked(false)
+    expect(folderRequests().map((call) => JSON.parse(call.body).removeIgnored)).toEqual([undefined])
+    await asked(true)
+    expect(folderRequests().map((call) => JSON.parse(call.body).removeIgnored)).toEqual([undefined, undefined, ["/repo/exports"]])
+    expect(JSON.parse(folderRequests()[2].body).files).toEqual([])
+    expect(JSON.parse(folderRequests()[2].body).turns).toEqual([{ since: 1, until: 5000 }])
   })
 
   test("a failed folder request leaves the revert as staged", async () => {

@@ -578,7 +578,10 @@ turn wrote. After each stage, in the session and in each descendant it cascades
 to, `revert-stage.ts` sends the staged revert's `deleted` paths and each reverted
 turn's span (its prompt to its last reply, open for a turn the revert stopped) to
 `POST /api/fs/reverted-folders/remove`, which removes the folders the turns made
-(`packages/web/server/lib/fs`). A failed request is logged and
+(`packages/web/server/lib/fs`). Ignored folders that hold files come back in
+`needsConfirmation`; `revert-ignored-confirmation.ts` asks the person, and only
+on yes does the client repeat the request with `removeIgnored` set to the folders it showed, after
+checking the runtime did not change meanwhile. A failed request is logged and
 leaves the folders; the revert stands.
 
 ### Why the reverted turns are read again from OpenCode

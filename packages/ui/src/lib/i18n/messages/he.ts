@@ -23,6 +23,7 @@ import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { u
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
 import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
+import { revertIgnoredFoldersI18n } from './revert-ignored-folders.i18n';
 import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
@@ -4077,6 +4078,7 @@ export const dict = {
   ...aboutReleaseNotesI18n.he,
   ...themePackageI18n.he,
   ...connectionUnavailableI18n.he,
+  ...revertIgnoredFoldersI18n.he,
   ...partLoadFailedI18n.he,
   ...updateCheckErrorsI18n.he,
   ...secretRequestI18n.he,

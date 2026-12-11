@@ -24,6 +24,7 @@ import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { u
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
 import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
+import { revertIgnoredFoldersI18n } from './revert-ignored-folders.i18n';
 import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
@@ -270,6 +271,7 @@ export const dict: Record<I18nKey, string> = {
   ...aboutReleaseNotesI18n['pt-BR'],
   ...themePackageI18n['pt-BR'],
   ...connectionUnavailableI18n['pt-BR'],
+  ...revertIgnoredFoldersI18n['pt-BR'],
   ...partLoadFailedI18n['pt-BR'],
   ...updateCheckErrorsI18n['pt-BR'],
   ...secretRequestI18n['pt-BR'],

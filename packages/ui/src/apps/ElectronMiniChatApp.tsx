@@ -7,7 +7,7 @@ import { registerRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { Toaster } from '@/components/ui/sonner';
 import { MiniChatLayout } from '@/components/mini-chat/MiniChatLayout';
-import { AppLinkConfirmDialog } from '@/components/chat/AppLinkConfirmDialog';
+import { ChatConfirmDialogs } from '@/components/chat/ChatConfirmDialogs';
 import { SnippetQuickCreateDialog } from '@/components/snippets/SnippetQuickCreateDialog';
 import { GlobalQuestionDialogs } from '@/components/layout/GlobalQuestionDialogs';
 import { OpenCodeTrustDialog } from '@/components/projects/OpenCodeTrustDialog';
@@ -333,7 +333,7 @@ export function ElectronMiniChatApp({ apis }: ElectronMiniChatAppProps) {
             <div className="h-full text-foreground bg-background">
               <ElectronMiniChatContent config={config} />
               <ThemeStateAttributes />
-              <AppLinkConfirmDialog />
+              <ChatConfirmDialogs />
               <SnippetQuickCreateDialog />
               <GlobalQuestionDialogs />
               <OpenCodeTrustDialog />

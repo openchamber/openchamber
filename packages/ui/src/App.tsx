@@ -3,7 +3,7 @@ import React from 'react';
 import { startDiagnosticCapture } from '@/lib/diagnostics/capture';
 import { AppStartupOverlay } from '@/components/ui/AppStartupOverlay';
 import { WindowLayout } from '@/components/layout/WindowLayout';
-import { AppLinkConfirmDialog } from '@/components/chat/AppLinkConfirmDialog';
+import { ChatConfirmDialogs } from '@/components/chat/ChatConfirmDialogs';
 import { SnippetQuickCreateDialog } from '@/components/snippets/SnippetQuickCreateDialog';
 import { GlobalQuestionDialogs } from '@/components/layout/GlobalQuestionDialogs';
 import { OpenCodeTrustDialog } from '@/components/projects/OpenCodeTrustDialog';
@@ -882,7 +882,7 @@ function App({ apis }: AppProps) {
                       fade only delays the moment it is seen. */}
                   {isDesktopRuntime && !(bootOutcomeKnown && bootViewIsMain) ? <AppStartupOverlay ready={false} /> : null}
                   <Toaster />
-                  <AppLinkConfirmDialog />
+                  <ChatConfirmDialogs />
                   <SnippetQuickCreateDialog />
                   <GlobalQuestionDialogs />
                   <OpenCodeTrustDialog />

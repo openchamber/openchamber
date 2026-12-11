@@ -13,7 +13,7 @@ import { ChatView } from '@/components/views/ChatView';
 import { PlanView } from '@/components/views/PlanView';
 import { NodePlanView } from '@/components/views/NodePlanView';
 import { SettingsView } from '@/components/views/SettingsView';
-import { AppLinkConfirmDialog } from '@/components/chat/AppLinkConfirmDialog';
+import { ChatConfirmDialogs } from '@/components/chat/ChatConfirmDialogs';
 import { SnippetQuickCreateDialog } from '@/components/snippets/SnippetQuickCreateDialog';
 import { GlobalQuestionDialogs } from '@/components/layout/GlobalQuestionDialogs';
 import { useOnMachineCheckoutReveal } from '@/hooks/useMachineCheckoutNavigation';
@@ -1187,7 +1187,7 @@ function MobileAppContent({ apis, hasRuntimeEndpoint }: MobileAppProps & { hasRu
                 switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null, runtimeKey: MOBILE_DISCONNECTED_RUNTIME_KEY });
                 setConnectionEpoch((value) => value + 1);
               }} />
-              <AppLinkConfirmDialog />
+              <ChatConfirmDialogs />
               <SnippetQuickCreateDialog />
               <GlobalQuestionDialogs />
               <OpenCodeTrustDialog />

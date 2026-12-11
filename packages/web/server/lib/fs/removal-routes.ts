@@ -75,7 +75,6 @@ export const registerRemovalRoutes = (app: Application, {
     if (!project.directory) {
       return res.status(400).json({ error: project.error || 'Directory is required' });
     }
-    const removed = await removeRevertedFolders({ directory: project.directory, ...input.data }, { fsPromises, path, listUntrackedFolders });
-    return res.json({ removed });
+    return res.json(await removeRevertedFolders({ directory: project.directory, ...input.data }, { fsPromises, path, listUntrackedFolders }));
   });
 };
