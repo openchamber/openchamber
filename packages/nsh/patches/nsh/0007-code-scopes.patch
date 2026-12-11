@@ -1,8 +1,8 @@
 diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
-index 1be7696..3535dde 100644
+index b0f6900..434fb99 100644
 --- a/crates/nsh-base/src/lib.rs
 +++ b/crates/nsh-base/src/lib.rs
-@@ -125,6 +125,8 @@ pub use crate::term::{
+@@ -127,6 +127,8 @@ pub use crate::term::{
      TerminalEmulatorEvent, TerminalEmulatorFactory, TerminalEvent, TerminalLine, TerminalModes,
      TerminalProps, TerminalRun, TerminalSize, TerminalStyle, VtEmulator, terminal,
  };

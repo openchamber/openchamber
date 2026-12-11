@@ -860,10 +860,10 @@ index d96dd8a..625ee48 100644
          EventKind::KeyPress,
          on::INPUT,
 diff --git a/crates/nsh-core/src/js/host_values.rs b/crates/nsh-core/src/js/host_values.rs
-index 70766e5..cee15be 100644
+index ccced03..efa0267 100644
 --- a/crates/nsh-core/src/js/host_values.rs
 +++ b/crates/nsh-core/src/js/host_values.rs
-@@ -794,8 +794,8 @@ pub(crate) fn selection<I: HostInput>(input: &I, _: &mut HostCx) -> Option<Prop>
+@@ -801,8 +801,8 @@ pub(crate) fn selection<I: HostInput>(input: &I, _: &mut HostCx) -> Option<Prop>
  /// `decorations`: `[{ start, end, color, backgroundColor, borderColor,
  /// borderRadius, height, fontWeight, fontStyle, fontScale, spaceAfter, icon,
  /// iconColor, iconInset, iconSize, label, labelInset, underline,
@@ -874,7 +874,7 @@ index 70766e5..cee15be 100644
  /// sorted by `start`; an entry without a range, or with an empty one, is
  /// left out.
  pub(crate) fn decorations<I: HostInput>(input: &I, _: &mut HostCx) -> Option<Prop> {
-@@ -865,6 +865,13 @@ fn decoration<I: HostInput>(item: &I) -> Option<crate::InputDecoration> {
+@@ -872,6 +872,13 @@ fn decoration<I: HostInput>(item: &I) -> Option<crate::InputDecoration> {
      d.collapsed = flag("collapsed");
      d.atomic = flag("atomic");
      d.block = flag("block");
@@ -939,7 +939,7 @@ index 5f904d7..a0ba44d 100644
  
  /// Everything about a text input except its text.
 diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
-index a0eeea2..6b96390 100644
+index 5049cdf..3c78821 100644
 --- a/crates/nsh-core/src/ops.rs
 +++ b/crates/nsh-core/src/ops.rs
 @@ -284,6 +284,8 @@ events! {
