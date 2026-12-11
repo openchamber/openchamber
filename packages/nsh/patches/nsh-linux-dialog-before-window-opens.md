@@ -20,4 +20,4 @@ Tests: `window::tests::a_dialog_presented_before_its_window_opens_shows_in_it` p
 - A dialog opened later, from an already open window, still shows over that window; a dialog of the main window still shows there.
 - Closing the dialog gives the focus back inside its window.
 
-For OpenChamber: this patch is outside `patches/nsh/series`. It fixes the app's Linux build only once it enters the series.
+For OpenChamber: `patches/nsh/series` applies this patch last, as `../nsh-linux-dialog-before-window-opens.patch`, so the app's Linux build carries it.
