@@ -201,6 +201,31 @@ describe('useSessionGrouping malformed hierarchy fallbacks', () => {
     expect(worktreeOrder()).toEqual(['zeta', 'alpha']);
   });
 
+  test('keeps a worktree row named while a rebase leaves its HEAD detached', () => {
+    const alpha: WorktreeMetadata = {
+      source: 'sdk', name: 'alpha', path: '/workspace/.wt/alpha', projectDirectory: '/workspace', branch: '', label: 'alpha',
+    };
+    const state: GroupingCapture = {};
+    const Harness = () => {
+      state.buildGroupedSessions = useSessionGrouping({
+        homeDirectory: null,
+        worktreeMetadata: new Map(),
+        pinnedSessionIds: new Set(),
+        sessionOrderRanks: new Map(),
+        gitBranches: new Map([['/workspace/.wt/alpha', 'HEAD']]),
+        isVSCode: false,
+        ...groupingFixture([]).authority,
+      }).buildGroupedSessions;
+      return null;
+    };
+    renderToStaticMarkup(React.createElement(I18nProvider, null, React.createElement(Harness)));
+    if (!state.buildGroupedSessions) throw new Error('grouping callback was not mounted');
+
+    const worktreeGroup = state.buildGroupedSessions([], '/workspace', [alpha], null, true).find((group) => group.worktree);
+
+    expect(worktreeGroup).toMatchObject({ label: 'alpha', branch: null });
+  });
+
   test('groups a session inside a worktree sub-folder under that worktree', () => {
     const alpha: WorktreeMetadata = {
       source: 'sdk', name: 'alpha', path: '/workspace/.wt/alpha', projectDirectory: '/workspace', branch: 'alpha', label: 'alpha',

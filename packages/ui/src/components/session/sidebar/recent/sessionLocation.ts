@@ -2,7 +2,7 @@ import type { Session } from '@/lib/opencode/model';
 import type { WorktreeMetadata } from '@/types/worktree';
 import type { DirectoryOwner } from '../sessions/sessionOwnership';
 import { formatDirectoryName } from '@/lib/utils';
-import { formatProjectLabel, normalizePath } from '../utils';
+import { formatProjectLabel, namedBranch, normalizePath } from '../utils';
 import { buildWorktreeByPathIndex, findPrefixWorktreeEntry, resolveBranchLiveFirst } from '../worktreeIndex';
 import type { RowPlace } from '../types';
 import { nodeIdOfLocation } from '@/lib/locations/location';
@@ -35,8 +35,6 @@ type ResolveArgs = {
   spaceLabelById?: ReadonlyMap<string, string>;
   machineNameById?: ReadonlyMap<string, string>;
 };
-
-const visibleBranch = (branch: string | null): string | null => (branch && branch !== 'HEAD' ? branch : null);
 
 export const resolveSidebarSessionLocations = ({
   sessions,
@@ -78,7 +76,7 @@ export const resolveSidebarSessionLocations = ({
         projectId: owner.id,
         groupDirectory: indexedOwner.scopeDirectory,
         projectLabel: formatProjectLabel(owner.label?.trim() || formatDirectoryName(owner.normalizedPath, homeDirectory) || owner.normalizedPath),
-        branchLabel: visibleBranch(resolveBranchLiveFirst(directory, indexedOwner.scopeDirectory, null, gitBranches)),
+        branchLabel: namedBranch(resolveBranchLiveFirst(directory, indexedOwner.scopeDirectory, null, gitBranches)),
         machineName: machineNameById?.get(nodeId) || null,
         place: 'machine',
         worktree: null,
