@@ -8,7 +8,7 @@ import { installHookTestDom } from '../test-utils/testDom';
 import { useProjectRepoStatus } from './useProjectRepoStatus';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 
-type Project = { id: string; path: string; normalizedPath: string; sidebarCollapsed?: boolean };
+type Project = { id: string; path: string; normalizedPath: string; sidebarCollapsed?: boolean; online?: boolean };
 
 // SAFETY: the hook only passes `git` through to the store's `ensureStatus`, which these tests replace.
 const runtimeAPIs = { git: {} } as RuntimeAPIs;
@@ -131,6 +131,14 @@ describe('useProjectRepoStatus', () => {
     switchRuntimeEndpoint({ apiBaseUrl: 'http://local.test', runtimeKey: 'local' });
     await act(async () => { release(); await held; });
     expect(reads).toEqual(['/a', '/b']);
+  });
+
+  test("a machine's project is read once its machine is back, and not while it is off", async () => {
+    await render([project('a'), project('notes', { online: false })]);
+    expect(reads).toEqual(['/a']);
+
+    await render([project('a'), project('notes', { online: true })]);
+    expect(reads).toEqual(['/a', '/notes']);
   });
 
   test('a failed read is retried on the next list change; a removed and re-added project is read again', async () => {

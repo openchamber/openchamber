@@ -182,6 +182,39 @@ describe('createNodeSessions', () => {
     expect(merged.nodes[0].projects[0]).toMatchObject({ hubProjectDirectory: '/Users/me/repo', hubProjectDirectories: ['/Users/me/repo', '/Users/me/repo-copy'] });
   });
 
+  it('tells the repositories of this computer for a machine whose projects are not read yet', async () => {
+    const { host } = standIn({ lists: {}, known: [node(A, 'island')] });
+    const sessions = createNodeSessions({ host: { ...host, liveOf: (id) => ({ ...host.liveOf(id), projects: null }) }, hubHolds: async () => false, readHubProjects: async () => [
+      { directory: '/Users/me/repo', identity: 'github.com/me/repo' },
+    ], logger: { warn: () => undefined } });
+    const merged = await sessions.mergeSessionList({ data: [] });
+    expect(merged.nodes[0]).toMatchObject({ projectsKnown: false, projects: [], hubProjects: { 'github.com/me/repo': ['/Users/me/repo'] } });
+  });
+
+  it('tells which repositories could not be read, on this computer and on the machine', async () => {
+    const { host } = standIn({ lists: {}, known: [node(A, 'island')] });
+    const marksWith = async (readHubProjects, project = {}) => {
+      const liveOf = (id) => ({ ...host.liveOf(id), projects: host.liveOf(id).projects.map((entry) => ({ ...entry, ...project })) });
+      const sessions = createNodeSessions({ host: { ...host, liveOf }, hubHolds: async () => false, readHubProjects, logger: { warn: () => undefined } });
+      return (await sessions.mergeSessionList({ data: [] })).nodes[0];
+    };
+    const unread = { directory: '/Users/me/repo', identity: null, identityUnread: true };
+    const copy = { directory: '/Users/me/repo-copy', identity: 'github.com/me/repo' };
+
+    const read = await marksWith(async () => [copy]);
+    expect(read).not.toHaveProperty('hubProjectsUnread');
+    expect(read).not.toHaveProperty('hubProjects');
+    expect(await marksWith(async () => [unread, copy])).toMatchObject({ hubProjectsUnread: ['/Users/me/repo'], projects: [{ hubProjectDirectories: ['/Users/me/repo-copy'] }] });
+    expect(await marksWith(async () => { throw new Error('settings unreadable'); })).toMatchObject({ hubProjectsUnread: true });
+    for (const unreadOnMachine of [{ identity: null, identityUnread: true }, { identity: null }]) {
+      expect(await marksWith(async () => [copy], unreadOnMachine)).toMatchObject({
+        hubProjects: { 'github.com/me/repo': ['/Users/me/repo-copy'] },
+        projects: [{ identity: null, identityUnread: true, hubProjectDirectory: null }],
+      });
+    }
+    expect((await marksWith(async () => [copy], { identity: null, identityUnread: false })).projects[0]).not.toHaveProperty('identityUnread');
+  });
+
   it('marks only the checkout the machine keeps ready as starting sessions in a new worktree', async () => {
     const { host } = standIn({ lists: {}, satellites: { [A]: [{ directory: '/home/me/repo' }], [B]: [{ directory: '/home/me/other' }] } });
     const sessions = createNodeSessions({ host, hubHolds: async () => false, readHubProjects: async () => [], logger: { warn: () => undefined } });

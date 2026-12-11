@@ -27,7 +27,7 @@ It also owns this server's side of delegation: the agent slots a hub reserves (`
   is still running and interrupts the session its receipt names. It is a
   single best-effort call from a hub whose run stopped; nothing is kept for
   a start that arrives later.
-- `projects` lists the projects registered in this server's settings with their repository identity (`../projects/repository-identity.ts`), the default branch from `origin/HEAD`, and their other worktrees. Paths use forward slashes. A project whose git cannot be read still appears, with no identity.
+- `projects` lists the projects registered in this server's settings with their repository identity (`../projects/repository-identity.ts`), the default branch from `origin/HEAD`, and their other worktrees. Paths use forward slashes. A project whose git cannot be read still appears, with no identity and `identityUnread: true`, which tells it from one with no remote.
 
 ## No transit and the push mark
 

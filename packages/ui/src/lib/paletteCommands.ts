@@ -21,6 +21,7 @@ import { useSessionGoalArmStore } from '@/stores/useSessionGoalArmStore';
 import { selectSmallModelAvailability, useSmallModelStore } from '@/stores/useSmallModelStore';
 import { selectSafetyNetAvailable, useRoutingStore } from '@/stores/useRoutingStore';
 import { selectGoalCheckAvailable } from '@/hooks/useSessionGoal';
+import { machineProjectInView } from '@/lib/worktrees/machineProjectInView';
 import { useUIStore } from '@/stores/useUIStore';
 
 type Translate = (key: I18nKey, params?: I18nParams) => string;
@@ -32,7 +33,7 @@ export const addProject: PaletteCommand = () => {
 };
 
 export const openNewWorktreeDialog: PaletteCommand = () => {
-  useUIStore.getState().setNewWorktreeDialogOpen(true);
+  useUIStore.getState().setNewWorktreeDialogOpen(true, machineProjectInView());
 };
 
 export const showContextUsage: PaletteCommand = () => {

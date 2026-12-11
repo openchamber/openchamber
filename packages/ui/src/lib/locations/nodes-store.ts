@@ -14,6 +14,7 @@ const nodeProjectSchema = z.object({
   path: z.string(),
   name: z.string().default(''),
   identity: z.string().nullable().default(null),
+  identityUnread: z.literal(true).optional(),
   hubProjectDirectory: z.string().nullable().default(null),
   hubProjectDirectories: z.array(z.string()).default([]),
   startsInWorktree: z.literal(true).optional(),
@@ -33,6 +34,8 @@ const nodeMarkSchema = z.object({
   slots: z.object({ total: z.number(), busy: z.number(), free: z.number() }).nullable().default(null),
   projects: z.array(z.unknown()).default([]),
   projectsKnown: z.boolean().optional(),
+  hubProjects: z.record(z.string(), z.array(z.string())).optional(),
+  hubProjectsUnread: z.union([z.literal(true), z.array(z.string())]).optional(),
   clipped: z.boolean().optional(),
 });
 
@@ -111,8 +114,30 @@ const withNotedWorktrees = (mark: NodeMark): NodeMark => {
   return changed ? { ...mark, projects } : mark;
 };
 
-const acceptedMark = (mark: NodeMark, previous?: NodeMark) => withNotedWorktrees(mark.projectsKnown === false && previous
-  ? { ...mark, projects: previous.projects } : mark);
+const matchedAgain = (project: NodeProject, before: NodeProject, mark: NodeMark): NodeProject => {
+  const remembered = project === before;
+  if (remembered ? !mark.hubProjects : !project.identityUnread && !mark.hubProjectsUnread) return project;
+  const identity = project.identityUnread ? before.identity : project.identity;
+  const read = remembered || project.identityUnread ? (identity ? mark.hubProjects?.[identity] : undefined) ?? [] : project.hubProjectDirectories;
+  const unread = mark.hubProjectsUnread ?? [];
+  const isUnread = (directory: string) => unread === true || unread.includes(directory);
+  const kept = identity === before.identity && before.hubProjectDirectories.some(isUnread)
+    ? before.hubProjectDirectories.filter((directory) => isUnread(directory) || read.includes(directory)) : [];
+  const directories = [...new Set([...kept, ...read])];
+  const directory = directories[0] ?? null;
+  if (project.identity === identity && project.hubProjectDirectory === directory && JSON.stringify(project.hubProjectDirectories) === JSON.stringify(directories)) return project;
+  return { ...project, identityUnread: undefined, identity, hubProjectDirectory: directory, hubProjectDirectories: directories };
+};
+
+const acceptedMark = (mark: NodeMark, previous?: NodeMark): NodeMark => {
+  if (!previous) return withNotedWorktrees(mark);
+  const listed = mark.projectsKnown === false ? previous.projects : mark.projects;
+  const projects = listed.map((project) => {
+    const before = previous.projects.find(({ directory }) => directory === project.directory);
+    return before ? matchedAgain(project, before, mark) : project;
+  });
+  return withNotedWorktrees({ ...mark, projects: projects.every((project, index) => project === listed[index]) ? listed : projects });
+};
 
 export const useNodesStore = create<NodesState>((set) => ({
   nodes: restoredMarks(getRuntimeKey()),

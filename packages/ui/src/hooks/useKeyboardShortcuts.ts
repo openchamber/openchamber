@@ -15,6 +15,7 @@ import { useCurrentSessionActivity } from '@/hooks/useSessionActivity';
 import { useKeybinds } from '@/hooks/useKeybind';
 import { handleSettingsShortcut } from './useSettingsKeyboardShortcuts';
 import { createWorktreeSession } from '@/lib/worktreeSessionCreator';
+import { machineProjectInView } from '@/lib/worktrees/machineProjectInView';
 import { activeSpaceTarget, providersOfSpaceOffer, spaceModelOffer } from '@/lib/spaces/space-model-offer';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { cycleThinkingVariant } from '@/lib/cycleThinkingVariant';
@@ -215,7 +216,7 @@ export const useKeyboardShortcuts = () => {
     new_chat_worktree: () => {
       useUIStore.getState().setSessionSwitcherOpen(false);
       if (!isVSCodeRuntime()) {
-        createWorktreeSession();
+        createWorktreeSession(machineProjectInView());
         return;
       }
       openNewSessionDraft();

@@ -174,6 +174,7 @@ export interface UIStore {
   spacesPageProjectId: string | null;
   isSettingsDialogOpen: boolean;
   isNewWorktreeDialogOpen: boolean;
+  newWorktreeDialogProject: { id: string; path: string } | null;
   isModelSelectorOpen: boolean;
   sidebarSection: SidebarSection;
 
@@ -457,7 +458,7 @@ export interface UIStore {
   setSpacesPageProjectId: (projectId: string | null) => void;
   closeMainSurfaces: () => void;
   setSettingsDialogOpen: (open: boolean) => void;
-  setNewWorktreeDialogOpen: (open: boolean) => void;
+  setNewWorktreeDialogOpen: (open: boolean, project?: UIStore['newWorktreeDialogProject']) => void;
   setModelSelectorOpen: (open: boolean) => void;
   applyTheme: () => void;
   setSidebarSection: (section: SidebarSection) => void;

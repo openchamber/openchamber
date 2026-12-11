@@ -6,10 +6,11 @@ import type { SidebarNodeWork } from '../sessions/sessionOwnership';
 import type { SidebarMachineWork } from '../types';
 import type { WorktreeMetadata } from '@/types/worktree';
 
-type MachineProjectEntry = {
+export type MachineProjectEntry = {
   id: string;
   path: string;
   label: string;
+  online: boolean;
 };
 
 export const matchSidebarHubProject = (project: NodeMark['projects'][number], hubRoots: ReadonlySet<string>): string | null => {
@@ -32,6 +33,7 @@ export const unmatchedMachineProjects = (nodes: ReadonlyMap<string, NodeMark>, h
       id: createProjectIdFromPath(key),
       path: key,
       label: project.name || formatDirectoryName(project.path, null) || project.path,
+      online: node.reach === 'online',
     }];
   }))
 );

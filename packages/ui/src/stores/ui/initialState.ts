@@ -73,6 +73,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'spacesPageProjectId'
   | 'isSettingsDialogOpen'
   | 'isNewWorktreeDialogOpen'
+  | 'newWorktreeDialogProject'
   | 'isModelSelectorOpen'
   | 'sidebarSection'
   | 'settingsPage'
@@ -315,6 +316,7 @@ export const createInitialUIState = (): Pick<UIStore,
   spacesPageProjectId: null,
   isSettingsDialogOpen: false,
   isNewWorktreeDialogOpen: false,
+  newWorktreeDialogProject: null,
   isModelSelectorOpen: false,
   sidebarSection: 'sessions',
   settingsPage: 'home',

@@ -10,6 +10,7 @@ import { ACTIVITY_TITLE_KEY, isBuiltinActivityKey } from '@/components/session/s
 import type { SessionSidebarRow } from '@/components/session/sidebar/sessionSidebarRowModel';
 import { CollapsedSessionActivityIndicator } from '@/components/session/sidebar/sessions/collapsedActivityIndicator';
 import { FileTreeChevron } from '@/components/views/files/FileTreeRowParts';
+import { ProjectMachineMark } from '@/components/session/sidebar/works/MachineStatus';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { formatProjectLabel } from '@/components/session/sidebar/utils';
@@ -154,7 +155,10 @@ export const MobileProjectHeader: React.FC<{
           style={{ touchAction: 'manipulation' }}
         >
           <MobileProjectIcon project={project} size="xs" />
-          <span className="block min-w-0 flex-1 truncate ps-1 typography-ui-label font-medium text-foreground">{label}</span>
+          <span className="flex min-w-0 flex-1 items-center gap-1.5 ps-1">
+            <span className="min-w-0 truncate typography-ui-label font-medium text-foreground">{label}</span>
+            <ProjectMachineMark directory={project.normalizedPath} />
+          </span>
           {row.collapsed && row.collapsedNodes && row.collapsedNodes.length > 0 ? (
             <CollapsedSessionActivityIndicator nodes={row.collapsedNodes} />
           ) : null}

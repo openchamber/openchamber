@@ -1,10 +1,12 @@
 import React from 'react';
 import { DraftProjectName } from '@/components/chat/DraftProjectName';
+import { keptMachineProject, machineDraftProjects } from '@/components/chat/composer/state/machineTargetOptions';
 import { requestDraftProjectPicker, useDraftProjectPickerOpen } from '@/components/chat/composer/state/draftProjectPickerRequest';
 import { DraftPresetChips } from '../DraftPresetChips';
 import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useNodesStore } from '@/lib/locations/nodes-store';
 import { hasRightToLeftText, isolateInsertedText } from '@/lib/i18n/textDirection';
 import { useUIStore } from '@/stores/useUIStore';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -42,14 +44,18 @@ const renderDraftTitle = (
 export const DraftWelcome: React.FC<{ exiting?: boolean }> = ({ exiting = false }) => {
     const draftTarget = useSessionUIStore((state) => state.newSessionDraft.target);
     const selectedProjectId = useSessionUIStore((state) => state.newSessionDraft.selectedProjectId ?? null);
+    const directoryOverride = useSessionUIStore((state) => state.newSessionDraft.directoryOverride ?? null);
+    const machineProjectLabel = useNodesStore((state) => (selectedProjectId
+        ? (machineDraftProjects(state.nodes, []).get(selectedProjectId) ?? keptMachineProject(selectedProjectId, directoryOverride))?.label ?? null
+        : null));
     const projectLabel = useProjectsStore(React.useCallback((state) => {
         if (draftTarget === 'chat') return null;
         const projectId = selectedProjectId ?? state.activeProjectId;
-        const project = (projectId
-            ? state.projects.find((candidate) => candidate.id === projectId)
-            : null) ?? state.projects[0] ?? null;
+        const registered = state.projects.find((candidate) => candidate.id === projectId);
+        if (!registered && machineProjectLabel) return machineProjectLabel;
+        const project = registered ?? state.projects[0] ?? null;
         return project ? getProjectDisplayLabel(project) : null;
-    }, [draftTarget, selectedProjectId]));
+    }, [draftTarget, machineProjectLabel, selectedProjectId]));
     const draftHeading = useDraftHeading(projectLabel);
     const pickerOpen = useDraftProjectPickerOpen();
     const isMobile = useUIStore((state) => state.isMobile);
