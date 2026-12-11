@@ -20,7 +20,7 @@ const match: DiffPosition = {
 function InlineDiff() {
   const height = signal(400);
   const found = signal("not asked");
-  const offset = signal<number | null>(null);
+  const inline = signal(host.params.jumpOnMount !== true);
   let view: DiffViewRef | null = null;
   const find = () => {
     void view?.scrollToPosition(match, { align: "center" }).then((top) => {
@@ -32,11 +32,11 @@ function InlineDiff() {
     if (!diff) return;
     void diff.hunkBounds().then((hunks) => {
       const last = hunks.at(-1);
-      if (last) diff.setScrollOffset({ x: 0, y: last.bounds.y });
+      if (last) diff.goToHunk(last.index);
     });
   };
-  const readOffset = () => {
-    void view?.scrollOffset().then((point) => offset.set(point.y));
+  const readCurrent = () => {
+    void view?.currentHunk().then((hunk) => found.set(`current ${hunk ?? "none"}`));
   };
   return (
     <View class="w-full flex-1 flex-col bg-background">
@@ -46,20 +46,21 @@ function InlineDiff() {
         <View testID="next" class="flex-1" onPress={() => { void view?.nextHunk(); }} />
         <View testID="previous" class="flex-1" onPress={() => { void view?.previousHunk(); }} />
         <View testID="ruler" class="flex-1" onPress={pressRuler} />
-        <View testID="offset" class="flex-1" onPress={readOffset} />
+        <View testID="current" class="flex-1" onPress={readCurrent} />
+        <View testID="inline" class="flex-1" onPress={() => inline.set(true)} />
       </View>
       <Text>{found()}</Text>
-      {() => offset() === null ? null : <Text>{`offset ${offset()}`}</Text>}
       <ScrollableOverlay testID="page" outerClass="flex-1">
         <View class="w-full">
           <View class="h-[300px] w-full" />
           <DiffView
             testID="diff"
             ref={(ref: DiffViewRef) => {
+              if (!view && host.params.jumpOnMount === true) ref.goToHunk(1);
               view = ref;
             }}
             class="w-full shrink-0"
-            style={{ height: height() }}
+            style={{ height: inline() ? height() : 400 }}
             oldValue={text("old")}
             newValue={text("new")}
             language="text"
@@ -67,7 +68,10 @@ function InlineDiff() {
             lineHeight={20}
             expandAll={host.params.collapsed !== true}
             marks={[{ side: match.side, line: match.line, start: match.column ?? 0, end: FAR_LINE.length, color: "#ff000080" }]}
-            onScroll={(event) => height.set(event.contentSize.height)}
+            onScroll={(event) => {
+              height.set(event.contentSize.height);
+              if (!inline() && event.offset.y > 0) found.set("early hunk scrolled");
+            }}
           />
           <View class="h-[600px] w-full" />
         </View>

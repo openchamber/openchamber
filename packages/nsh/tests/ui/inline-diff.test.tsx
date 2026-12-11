@@ -3,7 +3,7 @@ import type { App } from "nsh/test";
 
 const FAR = "text:/^line 2400 /";
 
-const openDiff = (params: { collapsed?: boolean } = {}) =>
+const openDiff = (params: { collapsed?: boolean; jumpOnMount?: boolean } = {}) =>
   open("./inline-diff-app.tsx", { platform: "macos", width: 800, height: 600, host: { params } });
 
 const rows = (app: App) => app.texts().filter((line) => line.startsWith("line "));
@@ -90,18 +90,22 @@ describe("an inline DiffView in the page's scroll", () => {
     expect(app.spanStyle("id:page >> text:/needle/").backgroundColor).toBe("#ff000080");
   });
 
-  test("navigates changes and ruler offsets in the surrounding scroll", async () => {
-    const app = await openDiff();
+  test("navigates changes and ruler presses in the surrounding scroll", async () => {
+    const app = await openDiff({ jumpOnMount: true });
+    expect(app.layout("id:diff")?.height).toBe(400);
+    await app.waitFor("text:early hunk scrolled");
+    await app.press("id:inline");
+    await app.waitUntil(() => atPageTop(app, "text:/^old last$/"));
     await app.press("id:first");
     await app.waitUntil(() => atPageTop(app, "text:/^old first$/"));
     await app.press("id:next");
     await app.waitUntil(() => atPageTop(app, "text:/^old last$/"));
     await app.press("id:previous");
     await app.waitUntil(() => atPageTop(app, "text:/^old first$/"));
+    await app.scroll("id:page", 3000);
+    await app.press("id:current");
+    await app.waitFor("text:current none");
     await app.press("id:ruler");
     await app.waitUntil(() => atPageTop(app, "text:/^old last$/"));
-    await app.press("id:offset");
-    await app.waitUntil(() => says(app, "offset "));
-    expect(app.texts()).toContain("offset 60000");
   });
 });

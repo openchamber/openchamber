@@ -1,5 +1,5 @@
 diff --git a/crates/nsh-base/src/diff/controller.rs b/crates/nsh-base/src/diff/controller.rs
-index c26cec2e..1abc1104 100644
+index c26cec2e..76169627 100644
 --- a/crates/nsh-base/src/diff/controller.rs
 +++ b/crates/nsh-base/src/diff/controller.rs
 @@ -32,6 +32,40 @@ use crate::{
@@ -54,13 +54,21 @@ index c26cec2e..1abc1104 100644
 +    pub(crate) root: ElementRef,
 +    pub(crate) rows_view: ElementRef,
 +    /// The part of the view that the scroll views around it show.
-+    pub(crate) in_view: Signal<Option<(Points, Points)>>,
++    pub(crate) in_view: Signal<Option<(Points, Points, bool)>>,
 +    /// The part of the rows a text selection reaches.
 +    pub(crate) selected_part: Signal<Option<(Points, Points)>>,
      /// The rows made last.
      rows_window: crate::window::RowWindow,
      /// A jump the ref asked for before the first layout, made once the
-@@ -835,6 +879,12 @@ impl Dv {
+@@ -799,6 +843,7 @@ pub(crate) struct Dv {
+ pub(crate) enum Jump {
+     File(String),
+     Hunk(usize),
++    InlineHunk(usize, Points),
+     Position(super::DiffPosition, ScrollAlignment),
+ }
+ 
+@@ -835,6 +880,12 @@ impl Dv {
              marks: computed(move || props.marks.with(|list| marks::by_line(list))),
              position: signal(None),
              position_view: [element_ref(), element_ref()],
@@ -73,7 +81,7 @@ index c26cec2e..1abc1104 100644
              rows_window: Default::default(),
              pending_jump: Rc::default(),
          };
-@@ -956,16 +1006,42 @@ impl Dv {
+@@ -956,16 +1007,43 @@ impl Dv {
      }
  
      /// The rows in view, and a few around them.
@@ -96,7 +104,8 @@ index c26cec2e..1abc1104 100644
 +            // Not laid out yet: as tall as its rows, at most.
 +            false => st.geometry.height() + inset.top + inset.bottom,
 +        };
-+        let Some((top, height)) = shown_part(self.in_view.get(), own, screen) else {
++        let part = self.in_view.get().map(|(top, bottom, _)| (top, bottom));
++        let Some((top, height)) = shown_part(part, own, screen) else {
 +            return 0..0;
 +        };
 +        let visible = st
@@ -120,7 +129,69 @@ index c26cec2e..1abc1104 100644
      // The ref.
  
      pub(crate) fn hunks(&self) -> Vec<DiffHunk> {
-@@ -1394,6 +1470,64 @@ mod tests {
+@@ -1040,6 +1118,13 @@ impl Dv {
+             };
+             st.geometry.top(row)
+         };
++        let enclosed = self.in_view.get_untracked().map(|(_, _, has_scroll)| has_scroll);
++        if self.outer_viewport().is_none() && enclosed != Some(false) {
++            // The app may grow the diff to its content size after it receives its
++            // first scroll report. Remember the hunk while using the inner scroller.
++            let height = enclosed.map_or(Points::ZERO, |_| self.viewport.get_untracked().height);
++            *self.pending_jump.borrow_mut() = Some(Jump::InlineHunk(index, height));
++        }
+         self.scroll_to_y(y, Some(index), animated);
+     }
+ 
+@@ -1220,17 +1305,34 @@ impl Dv {
+         *self.pending_jump.borrow_mut() = None;
+     }
+ 
++    pub(crate) fn drop_inline_hunk(&self) {
++        let mut pending = self.pending_jump.borrow_mut();
++        if matches!(*pending, Some(Jump::InlineHunk(..))) {
++            *pending = None;
++        }
++    }
++
++    fn pending_jump_ready(&self) -> bool {
++        self.laid_out()
++            && match self.pending_jump.borrow().as_ref() {
++                Some(Jump::InlineHunk(_, height)) => {
++                    self.viewport.get_untracked().height > *height && self.outer_viewport().is_some()
++                }
++                other => other.is_some(),
++            }
++    }
++
+     /// Makes the jump asked for before the first layout, now that the view
+     /// is laid out: at once, after this layout's handlers, which wrap the
+     /// rows to the text's width.
+     pub(crate) fn jump_pending(&self) {
+-        if self.pending_jump.borrow().is_none() || !self.laid_out() {
++        if !self.pending_jump_ready() {
+             return;
+         }
+         let dv = self.clone();
+         nsh_core::element::after_render(move || {
+             // The view can be taken down in the same update.
+-            if dv.viewport.try_get().is_none() {
++            if dv.viewport.try_get().is_none() || !dv.pending_jump_ready() {
+                 return;
+             }
+             let Some(jump) = dv.pending_jump.borrow_mut().take() else {
+@@ -1241,7 +1343,9 @@ impl Dv {
+                 Jump::File(path) if dv.st.borrow().files.index(&path).is_some() => {
+                     dv.scroll_to_file_top(&path, false)
+                 }
+-                Jump::Hunk(index) if index < dv.st.borrow().model.hunks.len() => {
++                Jump::Hunk(index) | Jump::InlineHunk(index, _)
++                    if index < dv.st.borrow().model.hunks.len() =>
++                {
+                     dv.scroll_to_hunk(index, false)
+                 }
+                 Jump::Position(position, align) => {
+@@ -1394,6 +1498,64 @@ mod tests {
          assert_eq!(texts, vec![("a", false), ("b", true), ("  c", false)]);
      }
  
@@ -186,7 +257,7 @@ index c26cec2e..1abc1104 100644
      fn wide_characters_take_two_columns() {
          assert_eq!(display_columns("a中文"), 5);
 diff --git a/crates/nsh-base/src/diff/review.rs b/crates/nsh-base/src/diff/review.rs
-index ba2196f9..5426595c 100644
+index ba2196f9..23550ea1 100644
 --- a/crates/nsh-base/src/diff/review.rs
 +++ b/crates/nsh-base/src/diff/review.rs
 @@ -4,7 +4,7 @@
@@ -207,24 +278,20 @@ index ba2196f9..5426595c 100644
  }
  
  /// Where the rows are scrolled to, their size and the viewport's, as
-@@ -495,8 +497,28 @@ impl Dv {
+@@ -495,8 +497,24 @@ impl Dv {
  
      // Scrolling.
  
-+    fn content_height(&self) -> Points {
-+        let inset = self.content_inset();
-+        self.rows_height() + inset.top + inset.bottom
-+    }
-+
 +    /// Once the full diff fits, the visible interval is in its root's
 +    /// coordinates and may start or end outside it.
-+    fn outer_viewport(&self) -> Option<(Points, Points)> {
-+        let height = self.viewport.get().height;
-+        if height > Points::ZERO && self.content_height() <= height + px(0.5) {
-+            self.in_view.get()
-+        } else {
-+            None
-+        }
++    pub(crate) fn outer_viewport(&self) -> Option<(Points, Points)> {
++        let (top, bottom, true) = self.in_view.get_untracked()? else {
++            return None;
++        };
++        let height = self.viewport.get_untracked().height;
++        let inset = self.content_inset_untracked();
++        let content = self.st.borrow().geometry.height() + inset.top + inset.bottom;
++        (height > Points::ZERO && content <= height).then_some((top, bottom))
 +    }
 +
      fn row_scroll_y(&self) -> Points {
@@ -237,7 +304,7 @@ index ba2196f9..5426595c 100644
      }
  
      fn scroll_range_end(&self) -> Points {
-@@ -511,12 +533,25 @@ impl Dv {
+@@ -511,12 +529,25 @@ impl Dv {
      /// goes on from.
      pub(crate) fn scroll_to_y(&self, y: Points, hunk: Option<usize>, animated: bool) {
          let top = self.content_inset_untracked().top;
@@ -263,7 +330,7 @@ index ba2196f9..5426595c 100644
          }));
          self.vscroll.scroll_to(point(px(0.0), offset), animated);
      }
-@@ -524,7 +559,19 @@ impl Dv {
+@@ -524,22 +555,49 @@ impl Dv {
      /// The view scrolled to `y`: a navigation got there, or the user
      /// scrolled away from it (once it got there, or far on the way).
      pub(crate) fn scrolled_to(&self, y: Points) {
@@ -271,9 +338,9 @@ index ba2196f9..5426595c 100644
 +        self.navigation_scrolled(y, self.viewport.get_untracked().height, false);
 +    }
 +
-+    pub(crate) fn outer_scrolled_to(&self, previous: Option<(Points, Points)>) {
++    pub(crate) fn outer_scrolled_to(&self, previous: Option<(Points, Points, bool)>) {
 +        if let Some((top, bottom)) = self.outer_viewport()
-+            && previous.is_some_and(|(was, _)| was != top)
++            && previous.is_some_and(|(was, _, _)| was != top)
 +        {
 +            self.navigation_scrolled(top, bottom - top, true);
 +        }
@@ -284,7 +351,8 @@ index ba2196f9..5426595c 100644
              return;
          };
          if nav.inset_top != self.content_inset_untracked().top {
-@@ -532,14 +579,25 @@ impl Dv {
+             self.nav.set(None);
++            self.drop_inline_hunk();
              return;
          }
          let off = (nav.y - y).abs();
@@ -300,6 +368,9 @@ index ba2196f9..5426595c 100644
 -        } else if nav.reached || off > self.viewport.get_untracked().height.max(px(1.0)) {
 +        } else if nav.reached || off > height.max(px(1.0)) {
              self.nav.set(None);
++            if !outer && self.outer_viewport().is_none() {
++                self.drop_inline_hunk();
++            }
          }
      }
  
@@ -312,48 +383,7 @@ index ba2196f9..5426595c 100644
      /// Reports where the rows are scrolled, their size and the
      /// viewport's (`onScroll`) once the view is laid out, and again
      /// whenever one of them changes.
-@@ -547,10 +605,9 @@ impl Dv {
-         let dv = self.clone();
-         let reported = std::cell::Cell::<Option<Scrolled>>::new(None);
-         effect(move || {
--            let inset = dv.content_inset();
--            let offset = point(px(0.0), dv.content_scroll_y.get());
-+            let offset = point(px(0.0), dv.scroll_y());
-             let viewport = dv.viewport.get();
--            let content = size(viewport.width, dv.rows_height() + inset.top + inset.bottom);
-+            let content = size(viewport.width, dv.content_height());
-             if viewport == Size::default() {
-                 return;
-             }
-@@ -594,6 +651,11 @@ impl Dv {
-     pub(crate) fn set_scroll_offset(&self, y: Points) {
-         // The last scroll asked for wins over a jump still waiting.
-         self.drop_pending_jump();
-+        if self.outer_viewport().is_some() {
-+            self.nav.set(None);
-+            self.reveal_y(y.clamp(Points::ZERO, self.content_height()));
-+            return;
-+        }
-         let y = y.clamp(Points::ZERO, self.scroll_range_end());
-         // The rows in view follow now; the scroll view reports `y` back.
-         self.content_scroll_y.set(y);
-@@ -602,7 +664,14 @@ impl Dv {
- 
-     /// How far the content is scrolled.
-     pub(crate) fn scroll_offset(&self) -> Point<Points> {
--        point(px(0.0), self.content_scroll_y.get_untracked())
-+        untracked(|| point(px(0.0), self.scroll_y()))
-+    }
-+
-+    fn scroll_y(&self) -> Points {
-+        match self.outer_viewport() {
-+            Some((top, _)) => top.clamp(Points::ZERO, self.content_height()),
-+            None => self.content_scroll_y.get(),
-+        }
-     }
- 
-     pub(crate) fn hunk_bounds(&self) -> Vec<DiffHunkBounds> {
-@@ -625,7 +694,9 @@ impl Dv {
+@@ -625,7 +683,9 @@ impl Dv {
      /// navigated to, while the view is still there.
      fn nav_from(&self, spans: &[(usize, Points, Points)], by: isize) -> Option<usize> {
          let nav = self.nav.get()?;
@@ -364,23 +394,25 @@ index ba2196f9..5426595c 100644
              self.nav.set(None);
              return None;
          }
-@@ -655,7 +726,10 @@ impl Dv {
+@@ -654,6 +714,13 @@ impl Dv {
+ 
      pub(crate) fn current_hunk(&self) -> Option<usize> {
          let spans = self.spans();
++        if let Some((top, bottom)) = self.outer_viewport() {
++            let inset = self.content_inset_untracked().top;
++            if top >= bottom {
++                return None;
++            }
++            return current_of(&spans, top - inset, bottom - top);
++        }
          self.nav_from(&spans, 0).or_else(|| {
--            let height = self.viewport.get_untracked().height;
-+            let height = self.outer_viewport().map_or_else(
-+                || self.viewport.get_untracked().height,
-+                |(top, bottom)| (bottom - top).max(Points::ZERO),
-+            );
+             let height = self.viewport.get_untracked().height;
              current_of(&spans, self.row_scroll_y(), height)
-         })
-     }
 diff --git a/crates/nsh-base/src/diff/view.rs b/crates/nsh-base/src/diff/view.rs
-index a3301eb8..11f26747 100644
+index a3301eb8..23898d56 100644
 --- a/crates/nsh-base/src/diff/view.rs
 +++ b/crates/nsh-base/src/diff/view.rs
-@@ -84,9 +84,26 @@ pub(crate) fn render(dv: Dv) -> impl IntoElement {
+@@ -84,9 +84,30 @@ pub(crate) fn render(dv: Dv) -> impl IntoElement {
          move || dv.rows_height()
      };
      let rows = visible_rows(dv.clone());
@@ -390,7 +422,11 @@ index a3301eb8..11f26747 100644
 +            let before = rows.get_untracked();
 +            let previous = dv.in_view.get_untracked();
 +            dv.in_view.set(part);
++            if part.is_some_and(|(_, _, has_scroll)| !has_scroll) {
++                dv.drop_inline_hunk();
++            }
 +            dv.outer_scrolled_to(previous);
++            dv.jump_pending();
 +            // Rows scrolled into view by a scroll view around it are
 +            // highlighted as by its own.
 +            if rows.get_untracked() != before {
@@ -407,7 +443,7 @@ index a3301eb8..11f26747 100644
          .relative()
          .overflow_hidden()
          .text_color(move || theme().foreground)
-@@ -122,6 +139,7 @@ pub(crate) fn render(dv: Dv) -> impl IntoElement {
+@@ -122,6 +143,7 @@ pub(crate) fn render(dv: Dv) -> impl IntoElement {
                  )
                  .child(
                      view()
@@ -415,7 +451,7 @@ index a3301eb8..11f26747 100644
                          .relative()
                          .flex_shrink_0()
                          .ml(move || super::controller::clamp_inset(props.content_inset.get()).left)
-@@ -163,6 +181,15 @@ pub(crate) fn render(dv: Dv) -> impl IntoElement {
+@@ -163,6 +185,15 @@ pub(crate) fn render(dv: Dv) -> impl IntoElement {
                      }),
                  ),
          )
@@ -431,7 +467,7 @@ index a3301eb8..11f26747 100644
  }
  
  fn line_height(dv: &Dv) -> impl Fn() -> Points + Clone + 'static {
-@@ -177,7 +204,7 @@ fn line_height(dv: &Dv) -> impl Fn() -> Points + Clone + 'static {
+@@ -177,7 +208,7 @@ fn line_height(dv: &Dv) -> impl Fn() -> Points + Clone + 'static {
  fn visible_rows(dv: Dv) -> Memo<Vec<usize>> {
      computed(move || {
          dv.rev.get();
@@ -454,10 +490,10 @@ index 6fa0653e..9a72dca3 100644
          while key != view {
              let node = self.nodes.get(key as usize)?;
 diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
-index 70cca913..a88b666d 100644
+index 70cca913..a43242c7 100644
 --- a/crates/nsh-core/src/core/tests.rs
 +++ b/crates/nsh-core/src/core/tests.rs
-@@ -28354,6 +28354,90 @@ fn reveals_a_view() {
+@@ -28354,6 +28354,94 @@ fn reveals_a_view() {
      assert_eq!(scroll(&mut c, Nearest), Some(250.0));
  }
  
@@ -466,9 +502,11 @@ index 70cca913..a88b666d 100644
 +    // 30 tall, 520 down the content of a scroll view 300 tall.
 +    let mut c = scroll_around_view(500.0, 30.0);
 +    let part = |c: &Core<FakeEngine>| {
-+        let (top, bottom) = c.viewport_in(c.key(6).unwrap()).unwrap();
++        let (top, bottom, has_scroll) = c.viewport_in(c.key(6).unwrap()).unwrap();
++        assert!(has_scroll);
 +        (top.0, bottom.0)
 +    };
++    assert!(!c.viewport_in(c.key(2).unwrap()).unwrap().2);
 +    assert_eq!(part(&c), (-520.0, -220.0));
 +    c.set_scroll_offset(2, point(px(0.0), px(510.0)), u32::MAX);
 +    assert_eq!(part(&c), (-10.0, 290.0));
@@ -511,7 +549,9 @@ index 70cca913..a88b666d 100644
 +    fn WatchesItsPart() -> impl IntoElement {
 +        let part = element_ref();
 +        watch_viewport(part, |at| {
-+            PARTS.with_borrow_mut(|heard| heard.push(at.map(|(top, bottom)| (top.0, bottom.0))));
++            PARTS.with_borrow_mut(|heard| {
++                heard.push(at.map(|(top, bottom, _)| (top.0, bottom.0)));
++            });
 +        });
 +        scroll()
 +            .h(px(100.0))
@@ -549,23 +589,30 @@ index 70cca913..a88b666d 100644
  fn revealing_an_inline_attachment_first_lays_out_its_culled_text() {
      for nested in [false, true] {
 diff --git a/crates/nsh-core/src/core/watch.rs b/crates/nsh-core/src/core/watch.rs
-index 58f886f6..bd002146 100644
+index 58f886f6..c0e2d7c9 100644
 --- a/crates/nsh-core/src/core/watch.rs
 +++ b/crates/nsh-core/src/core/watch.rs
-@@ -13,8 +13,11 @@ use crate::{
+@@ -8,13 +8,17 @@ use std::{cell::Cell, rc::Rc};
+ 
+ use rustc_hash::FxHashSet;
+ 
+-use super::{Core, Key, NO_KEY};
++use super::{Core, Key, Kind, NO_KEY};
+ use crate::{
      NodeId, TextEngine,
      element::{
          ElementRef, ScrollEvent, caught, untracked,
 -        watch::{FocusHandler, Order, OrderElements, OrderHandler, ScrollHandler},
 +        watch::{
-+            FocusHandler, Order, OrderElements, OrderHandler, Place, PlaceHandler, ScrollHandler,
++            FocusHandler, Order, OrderElements, OrderHandler, Place, PlaceHandler, PlaceValue,
++            ScrollHandler,
 +        },
      },
 +    geometry::Points,
  };
  
  /// An order watch due to be looked at, taken out of the executor's list so
-@@ -42,6 +45,15 @@ struct SeenFocus {
+@@ -42,6 +46,15 @@ struct SeenFocus {
      last: Option<bool>,
  }
  
@@ -575,13 +622,13 @@ index 58f886f6..bd002146 100644
 +    place: Place,
 +    target: Rc<dyn Fn() -> Option<NodeId>>,
 +    handler: PlaceHandler,
-+    last: Option<(Points, Points)>,
++    last: PlaceValue,
 +}
 +
  impl<M: TextEngine> Core<M> {
      /// Resolves the watches' targets and runs those whose target moved, was
      /// laid out again or was found; whether a handler ran (another round
-@@ -49,7 +61,113 @@ impl<M: TextEngine> Core<M> {
+@@ -49,7 +62,118 @@ impl<M: TextEngine> Core<M> {
      pub(super) fn sync_watches(&mut self) -> bool {
          let ordered = self.sync_orders();
          let focused = self.sync_focus_watches();
@@ -618,7 +665,9 @@ index 58f886f6..bd002146 100644
 +                    // Under `display: none` it is as it was when it showed.
 +                    Place::Viewport if self.displays_none(key) => w.last,
 +                    Place::Viewport => self.viewport_in(key),
-+                    Place::Selection => self.selection_in(key),
++                    Place::Selection => {
++                        self.selection_in(key).map(|(top, bottom)| (top, bottom, false))
++                    }
 +                });
 +            if now == w.last {
 +                continue;
@@ -641,12 +690,13 @@ index 58f886f6..bd002146 100644
 +    }
 +
 +    /// The part of view `key` that the vertical scroll views around it and
-+    /// its root view show, as its top and bottom in the view; `None` while
-+    /// something between is not laid out.
-+    pub(super) fn viewport_in(&self, key: Key) -> Option<(Points, Points)> {
++    /// its root view show, as its top and bottom in the view, and whether
++    /// a vertical `Scroll` can reveal it. `None` before layout.
++    pub(super) fn viewport_in(&self, key: Key) -> PlaceValue {
 +        let (mut from, mut to) = (f32::NEG_INFINITY, f32::INFINITY);
 +        // Where the view starts in what `k` holds.
 +        let (mut start, mut scale) = (0.0, 1.0);
++        let mut has_scroll = false;
 +        let mut k = key;
 +        loop {
 +            let node = &self.nodes[k as usize];
@@ -660,6 +710,7 @@ index 58f886f6..bd002146 100644
 +                    let zoom = if scroll.zoom > 0.0 { scroll.zoom } else { 1.0 };
 +                    start = start * zoom - self.content_offset(node, scroll).1;
 +                    scale *= zoom;
++                    has_scroll |= node.kind == Kind::Scroll && !scroll.horizontal;
 +                    (!scroll.horizontal).then_some(node.frame.size.height.0)
 +                }
 +                _ => None,
@@ -678,7 +729,8 @@ index 58f886f6..bd002146 100644
 +            k = node.parent;
 +        }
 +        // Frames are NaN until they are laid out.
-+        (!start.is_nan() && !from.is_nan() && !to.is_nan()).then_some((Points(from), Points(to)))
++        (!start.is_nan() && !from.is_nan() && !to.is_nan())
++            .then_some((Points(from), Points(to), has_scroll))
 +    }
 +
 +    /// Where the texts at the ends of the text selection are in view `key`:
@@ -697,19 +749,18 @@ index 58f886f6..bd002146 100644
  
      /// Tells the focus watches whose element the focus came into or left
 diff --git a/crates/nsh-core/src/element/ambient.rs b/crates/nsh-core/src/element/ambient.rs
-index f27865e4..aded3787 100644
+index f27865e4..735786f2 100644
 --- a/crates/nsh-core/src/element/ambient.rs
 +++ b/crates/nsh-core/src/element/ambient.rs
-@@ -2112,6 +2112,60 @@ impl super::NodeRef {
+@@ -2112,6 +2112,61 @@ impl super::NodeRef {
      }
  }
  
 +/// Watches the part of `element` in view while the current owner lives:
 +/// what the viewports of the scroll views and lists around it leave of it,
-+/// down to the root view's, as its top and bottom in the element, which may
-+/// lie outside it (it is scrolled out of view). `None` while the element is
-+/// not laid out. The scroll views are whatever holds the element, the
-+/// app's own included, each where it shows now.
++/// down to the root view's. Reports the top and bottom in the element,
++/// which may lie outside it, and whether a vertical `Scroll` encloses it.
++/// `None` while the element is not laid out.
 +///
 +/// `handler` hears it at the end of the commit round that changed it, so
 +/// with each step of a scroll around the element; what it changes goes out
@@ -719,7 +770,7 @@ index f27865e4..aded3787 100644
 +#[doc(hidden)]
 +pub fn watch_viewport(
 +    element: super::ElementRef,
-+    handler: impl Fn(Option<(Points, Points)>) + 'static,
++    handler: impl Fn(Option<(Points, Points, bool)>) + 'static,
 +) {
 +    watch_place(super::watch::Place::Viewport, element, handler);
 +}
@@ -735,16 +786,18 @@ index f27865e4..aded3787 100644
 +    element: super::ElementRef,
 +    handler: impl Fn(Option<(Points, Points)>) + 'static,
 +) {
-+    watch_place(super::watch::Place::Selection, element, handler);
++    watch_place(super::watch::Place::Selection, element, move |at| {
++        handler(at.map(|(top, bottom, _)| (top, bottom)));
++    });
 +}
 +
 +fn watch_place(
 +    place: super::watch::Place,
 +    element: super::ElementRef,
-+    handler: impl Fn(Option<(Points, Points)>) + 'static,
++    handler: impl Fn(super::watch::PlaceValue) + 'static,
 +) {
 +    let owner = Owner::current();
-+    let handler = Rc::new(move |at: Option<(Points, Points)>| owner.run(|| handler(at)));
++    let handler = Rc::new(move |at: super::watch::PlaceValue| owner.run(|| handler(at)));
 +    let watches = executor().watches.clone();
 +    let id = watches
 +        .borrow_mut()
@@ -762,7 +815,7 @@ index f27865e4..aded3787 100644
  /// the current owner lives: `handler` hears it as indices into that list
  /// (`[2, 0, 1]`: the third element comes first; elements carried by no
 diff --git a/crates/nsh-core/src/element/watch.rs b/crates/nsh-core/src/element/watch.rs
-index b1551814..753e0c87 100644
+index b1551814..aa3ea646 100644
 --- a/crates/nsh-core/src/element/watch.rs
 +++ b/crates/nsh-core/src/element/watch.rs
 @@ -29,11 +29,19 @@
@@ -785,7 +838,7 @@ index b1551814..753e0c87 100644
  };
  
  /// A scroll watch's handler.
-@@ -89,6 +97,30 @@ pub(crate) struct FocusWatch {
+@@ -89,6 +97,29 @@ pub(crate) struct FocusWatch {
      pub(crate) last: Option<bool>,
  }
  
@@ -798,9 +851,8 @@ index b1551814..753e0c87 100644
 +    Selection,
 +}
 +
-+/// A place watch's handler: the part's top and bottom in the element,
-+/// `None` while there is none.
-+pub(crate) type PlaceHandler = Rc<dyn Fn(Option<(Points, Points)>)>;
++pub(crate) type PlaceValue = Option<(Points, Points, bool)>;
++pub(crate) type PlaceHandler = Rc<dyn Fn(PlaceValue)>;
 +
 +/// One view's watch of a part of an element.
 +pub(crate) struct PlaceWatch {
@@ -810,13 +862,13 @@ index b1551814..753e0c87 100644
 +    pub(crate) target: Rc<dyn Fn() -> Option<NodeId>>,
 +    pub(crate) handler: PlaceHandler,
 +    /// What it last reported.
-+    pub(crate) last: Option<(Points, Points)>,
++    pub(crate) last: PlaceValue,
 +}
 +
  /// The views' watches, oldest first.
  #[derive(Default)]
  pub(crate) struct Watches {
-@@ -96,6 +128,7 @@ pub(crate) struct Watches {
+@@ -96,6 +127,7 @@ pub(crate) struct Watches {
      pub(crate) list: Vec<Watch>,
      pub(crate) orders: Vec<Order>,
      pub(crate) focus: Vec<FocusWatch>,
@@ -824,7 +876,7 @@ index b1551814..753e0c87 100644
  }
  
  impl Watches {
-@@ -178,6 +211,32 @@ impl Watches {
+@@ -178,6 +210,32 @@ impl Watches {
          Some(self.focus.remove(i))
      }
  
