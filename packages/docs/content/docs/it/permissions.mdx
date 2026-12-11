@@ -38,9 +38,29 @@ I subagenti seguono la sessione che li ha avviati, anche se cambi modalità ment
 
 ## La rete di sicurezza
 
-In questa modalità OpenChamber chiede a [Jev](/it/classification-providers/), per ogni richiesta su cui le tue regole dicono "ask": è routine, o devi decidere tu? Le azioni che le tue regole consentono girano senza controllo, comprese quelle che hai consentito con "Consenti sempre" su una scheda. Jev vede l'intero comando così come l'ha scritto l'agente. Lettura, build, esecuzione dei test, modifica dei file del progetto e commit ordinari passano. Riscrivere la cronologia git, cancellare dati, modificare il sistema, fare deploy, pubblicare da qualche parte o inviare file all'esterno aspettano te, e lo stesso vale per tutto ciò che non è chiaro.
+In questa modalità OpenChamber chiede a [Jev](/it/classification-providers/), per ogni richiesta su cui le tue regole dicono "ask": è routine, o devi decidere tu? Le azioni che le tue regole consentono girano senza controllo, comprese quelle che hai consentito con "Consenti sempre" su una scheda. Jev vede l'intero comando così come l'ha scritto l'agente.
 
-Una richiesta trattenuta mostra la solita scheda dei permessi con una riga in più, **La rete di sicurezza ha trattenuto questa azione per fartela decidere**, e il tipo di azione. Se Jev non risponde entro quattro secondi, anche l'azione aspetta te. La rete di sicurezza non consente mai qualcosa perché il controllo è fallito.
+Jev cerca il passo più rischioso dell'azione e ne nomina il tipo. Il lavoro di routine passa: lettura, ricerca, build, esecuzione dei test, modifica dei file del progetto, commit e push ordinari del branch dell'agente e lavoro in cartelle temporanee.
+
+Questo aspetta te:
+
+- scaricare un programma ed eseguirlo
+- fermare processi per nome o per pattern
+- scartare modifiche non committate
+- riscrivere la cronologia git o cancellare branch: un push forzato senza `--force-with-lease`, un rebase su main, il merge di main in un branch
+- aggiungere, togliere o cambiare una dipendenza del progetto
+- installare o riconfigurare software sul tuo computer
+- modificare la configurazione globale di un agente
+- leggere o cambiare file di accesso, token e chiavi
+- inviare all'esterno file locali o dati privati
+- modificare il sistema di un'altra macchina via ssh
+- cancellare dati che tieni fuori dal controllo di versione
+- scrivere su GitHub, GitLab o Linear, anche sulla pull request dell'agente: aprire o modificare una pull request, commenti, approvazioni, chiusure, release, riavvii della CI
+- modificare qualcosa in un altro servizio esterno: risorse cloud, deploy, database remoti, messaggi, pagamenti
+
+Anche una risposta che non nomina nessuno di questi tipi aspetta te.
+
+Una richiesta trattenuta mostra la solita scheda dei permessi con una riga in più, **La rete di sicurezza ha trattenuto questa azione per fartela decidere**, e per la maggior parte dei tipi il tipo di azione. Una modifica alle dipendenze o un'azione su credenziali e segreti mostra solo quella riga. Se Jev non risponde entro quattro secondi, anche l'azione aspetta te. La rete di sicurezza non consente mai qualcosa perché il controllo è fallito.
 
 Il merge di una pull request o merge request aspetta sempre te quando le tue regole lo prevedono, qualunque cosa direbbe Jev.
 
