@@ -1,5 +1,7 @@
 import React from 'react';
+import { useOwnServerActionDiscovery } from '@/hooks/useOwnServerActionDiscovery';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
+import { traitsOf } from '@/lib/locations/traits';
 import { groupTerminalSessionsByDirectory } from '@/lib/projectActionTerminal';
 import { observeTerminalSessions } from '@/lib/terminalSessionObserver';
 import { isActiveProjectActionTab, useTerminalStore } from '@/stores/useTerminalStore';
@@ -20,6 +22,7 @@ export const SidebarTerminalActivity = () => {
       const byDirectory = groupTerminalSessionsByDirectory(result.sessions);
       const directories = new Set([...store.sessions.keys(), ...byDirectory.keys()]);
       for (const directory of directories) {
+        if (traitsOf(directory).ownServer) continue;
         store.reconcileServerSessions(directory, byDirectory.get(directory) ?? [], {
           startedActionMutationRevisions: result.startedActionMutationRevisions,
         });
@@ -34,5 +37,6 @@ export const SidebarTerminalActivity = () => {
     });
     return () => stop();
   }, [terminal, hasActiveProjectAction]);
+  useOwnServerActionDiscovery();
   return null;
 };

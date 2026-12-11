@@ -511,6 +511,51 @@ describe('HeaderProjectAction lifecycle', () => {
     expect(subscriptions.map((entry) => entry.closed)).toEqual([1, 1, 0]);
   });
 
+  test('Stop on a run in an isolated space reaches the space\'s server', async () => {
+    const space = '/spaces/a1b2c3d4e5f6/repo';
+    effectiveDirectory = space;
+    const original = { connect: terminal.connect, sendInput: terminal.sendInput, forceKill: terminal.forceKill };
+    // The run lives on the space's server and keeps running after Ctrl-C. This computer's server does not know it and answers as the real one does.
+    const onSpace = (directory?: string | null) => directory?.startsWith('/spaces/a1b2c3d4e5f6') === true;
+    Object.assign(terminal, {
+      connect: (sessionId: string, handlers: TerminalHandlers, directory?: string | null) => {
+        if (onSpace(directory)) return original.connect(sessionId, handlers);
+        queueMicrotask(() => handlers.onError?.(new Error('Terminal session not found'), true));
+        return { close: () => undefined };
+      },
+      sendInput: async (sessionId: string, input: string, directory?: string | null) => {
+        if (onSpace(directory)) sendCalls.push(`${sessionId}:${input}`);
+      },
+      forceKill: async ({ sessionId, cwd }: { sessionId?: string; cwd?: string }) => {
+        if (onSpace(cwd)) forceKillCalls.push(sessionId ?? '');
+      },
+    });
+    const actionLifecycle = () => useTerminalStore.getState().getDirectoryState(space)?.tabs.find((entry) => entry.purpose.type === 'project-action')?.lifecycle;
+    try {
+      await renderButton({ projectPath: '/repo', directory: space });
+      const button = runButton();
+      if (!button) throw new Error('missing action button');
+      await act(async () => { button.click(); });
+      const exited = new Promise<void>((resolve) => {
+        const stop = useTerminalStore.subscribe(() => {
+          if (actionLifecycle() !== 'exited') return;
+          stop();
+          resolve();
+        });
+      });
+      await act(async () => {
+        button.click();
+        await exited;
+      });
+
+      expect(sendCalls).toEqual([`${firstSessionId()}:\x03`]);
+      expect(forceKillCalls).toEqual([firstSessionId()]);
+      expect(actionLifecycle()).toBe('exited');
+    } finally {
+      Object.assign(terminal, original);
+    }
+  });
+
   test('default action runs in the current worktree and stores its tab there', async () => {
     effectiveDirectory = '/repo-worktree';
     await renderButton({ projectPath: '/repo', directory: '/repo-worktree' });

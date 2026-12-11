@@ -33,6 +33,10 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 
 - Terminals are touched once per directory. A terminal inside an isolated space is touched in that space, so its own runtime sees the activity and does not idle-reap a session whose tab is still open.
 
+### Project actions on another server
+
+- `useOwnServerActionDiscovery` lists each directory in an isolated space or on another machine that still has a running project action, on that directory's own server, for the sidebar. This computer's listing never includes such a run, so the sidebar learns that it ended only from that server. It lists only while such an action runs, and stops once the listing marks it exited. It reads the directories from the terminal `sessions` map only when that map changes: terminal output leaves the map as it is, so a burst of output walks no directories and keeps the observers it has.
+
 ### Catalog reads
 
 - A failed catalog or model-list request keeps the previous answer. An empty successful answer and a failed request are different states and never look the same.

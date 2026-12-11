@@ -1008,9 +1008,12 @@ Invariants to preserve when editing:
   over retained exited records independently of listing order. An in-progress stop remains
   stopping until the same execution exits or explicit termination failure restores running.
 - `terminalSessionObserver` shares one event-driven observation per terminal adapter across
-  the visible sidebar, headers and panels. The existing empty-cwd listing returns all server
-  sessions in one request; directory subscribers receive only their own records. A sidebar
-  subscriber reconciles the complete list, including omitted known action directories.
+  the visible sidebar, headers and panels for this computer's server. The existing empty-cwd
+  listing returns all its sessions in one request; directory subscribers receive only their own
+  records. A directory in an isolated space or on another machine has an observation of its own,
+  which lists that directory on its server, since the empty-cwd listing never reaches it and a
+  slow machine must not hold up this computer's refresh. A sidebar subscriber reconciles the
+  complete list, including omitted known action directories on this computer's server.
   Initial observation, control-stream connection, terminal lifecycle invalidation, runtime
   switch, focus, visibility and online recovery request a coalesced refresh. Hidden/offline
   clients pause, failed reads preserve state, and the last consumer unsubscribes.
