@@ -35,6 +35,13 @@ describe('recordComposerSlotHeight', () => {
         expect(recordComposerSlotHeight(column, 180).grown).toBe(true);
     });
 
+    test('a read-only banner taller than the default composer, with no composer measured yet, still clears the transcript end', () => {
+        // SAFETY: the column is only a WeakMap key here, so any object stands in for it.
+        const column = {} as HTMLElement;
+        expect(recordComposerSlotHeight(column, 74, false)).toEqual({ tailInset: 208, grown: false });
+        expect(recordComposerSlotHeight(column, 300, false)).toEqual({ tailInset: 292, grown: false });
+    });
+
     test('a pinned slot taller than the resting composer is grown, without moving the floor', () => {
         // SAFETY: the column is only a WeakMap key here, so any object stands in for it.
         const column = {} as HTMLElement;
