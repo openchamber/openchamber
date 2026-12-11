@@ -26,3 +26,4 @@ terminal-palette.patch
 terminal-paste-replay.patch
 terminal-selection.patch
 terminal-links.patch
+mouse-down-event.patch

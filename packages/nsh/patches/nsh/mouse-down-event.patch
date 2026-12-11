@@ -1,0 +1,554 @@
+diff --git a/crates/nsh-core/src/element/builder.rs b/crates/nsh-core/src/element/builder.rs
+index 081dde160eb8e61306e54d0468b74d83b831242a..28c7491ddf586e4317fe3eaebf5f3e421ba6beba 100644
+--- a/crates/nsh-core/src/element/builder.rs
++++ b/crates/nsh-core/src/element/builder.rs
+@@ -2058,6 +2058,18 @@ pub trait Interactive: Element {
+         )
+     }
+ 
++    /// A mouse button went down over it (or an element inside it): which
++    /// button (`button`), where, and with the modifier keys. The primary
++    /// button's press also reports [`Self::on_press_down`]; the secondary
++    /// button's comes before [`Self::on_context_menu`] (the DOM's
++    /// `mousedown`).
++    fn on_mouse_down<M>(self, listener: impl IntoListener<MouseEvent, M>) -> Self {
++        self.on(
++            EventKind::MouseDown,
++            events::typed(listener.into_listener(), events::mouse),
++        )
++    }
++
+     /// A mouse button was released over it (or an element inside it): which
+     /// button (`button`), where, and with the modifier keys. The primary
+     /// button's release also reports [`Self::on_press_up`] (the DOM's
+diff --git a/crates/nsh-core/src/js/host.rs b/crates/nsh-core/src/js/host.rs
+index d96dd8a7e1b0175d2fbf33f6f5ca7ca321553728..ec10b3e53781bb4c3d9cbe3e52a76507a8199962 100644
+--- a/crates/nsh-core/src/js/host.rs
++++ b/crates/nsh-core/src/js/host.rs
+@@ -1209,6 +1209,8 @@ pub const EVENTS: &[(EventKind, u32, &str, &str)] = &[
+ /// (`List`'s viewable items, with the app's items).
+ pub const INTERNAL_EVENTS: &[EventKind] = &[
+     EventKind::Touch,
++    // Rust components' (`Terminal` gives the mouse to its program).
++    EventKind::MouseDown,
+     EventKind::Insets,
+     EventKind::NativeEvent,
+     EventKind::Dialog,
+diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
+index a0eeea2a8bff5d18df6da450947a5b23813a6192..96ff6f0f273699a8969cfb010b9448f8cf992abd 100644
+--- a/crates/nsh-core/src/ops.rs
++++ b/crates/nsh-core/src/ops.rs
+@@ -284,6 +284,7 @@ events! {
+     BackProgress = "onBackProgress" as "": "A step of the system's back gesture that no modal takes, while the app listens (root only; Android 14 and later; payload: [`BackProgressEvent::payload`], `phase`, `progress` and `edge`).",
+     FloatingCursor = "onFloatingCursor" as "": "The keyboard's trackpad (UIKit's floating cursor: the space bar held, two fingers on an iPad's keyboard) started, moved or ended on an input that listens, and leaves the input's own caret where it is: a Rust component that draws the caret itself, such as `RichEditor`, moves it (iOS 17 and later; payload: `phase`, `\"start\"`, `\"move\"` or `\"end\"`; `position`, but at the end, the trackpad's point in the input, which moves as the finger does).",
+     Ready = "onReady": "A shader fill or effect drew its first frame for the current source (no payload; reported by the backend, once per source).",
++    MouseDown = "onMouseDown" as "": "A mouse button went down over the view or a view inside it (payload: [`EventPayload::Mouse`], its `button` naming it, with where and the modifiers). A secondary button's comes before the context menu it asks for.",
+ }
+ 
+ /// What an input holds, for the system's autofill and suggestions
+@@ -522,7 +523,8 @@ pub struct MouseEvent {
+     /// The button held down, if any (a drag).
+     pub pressed_button: Option<MouseButton>,
+     /// The button that changed at this event: the released one on
+-    /// [`EventKind::MouseUp`], none on a move.
++    /// [`EventKind::MouseUp`], the pressed one on
++    /// [`EventKind::MouseDown`], none on a move.
+     pub button: Option<MouseButton>,
+     /// What the pointer is: the mouse, or a pen over a tablet (on Android
+     /// also a finger, for a hover the system reports with one).
+@@ -589,6 +591,21 @@ impl MouseEvent {
+         }
+     }
+ 
++    /// A mouse button that went down at `position` in the view and
++    /// `page_position` in its root view, with `modifiers` held
++    /// ([`EventKind::MouseDown`]).
++    pub fn pressed(
++        position: Point<Points>,
++        page_position: Point<Points>,
++        modifiers: crate::keymap::Modifiers,
++        button: MouseButton,
++    ) -> Self {
++        Self {
++            button: Some(button),
++            ..Self::new(position, page_position, modifiers, Some(button))
++        }
++    }
++
+     /// A mouse button released at `position` in the view and
+     /// `page_position` in its root view, with `modifiers` held
+     /// ([`EventKind::MouseUp`]).
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/Native.java b/crates/nsh-platform-android/java/com/longbridge/nsh/Native.java
+index 4e306a1cd5f4477f1529e9430a4fa9446b611814..363b905410e011b6eea000344070ebc8f69704cc 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/Native.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Native.java
+@@ -107,6 +107,7 @@ final class Native {
+     static final int BACK_PROGRESS = 95;
+     static final int FLOATING_CURSOR = 96;
+     static final int READY = 97;
++    static final int MOUSE_DOWN = 98;
+ 
+     /**
+      * Draws the SVG {@code bytes} for a view {@code maxPx} pixels on its longer side, with its shorter side that long
+diff --git a/crates/nsh-platform-linux/src/input.rs b/crates/nsh-platform-linux/src/input.rs
+index 4762f04bef6d6abb3bf3d29f9120184cabbf72c4..bf989d2e7918170618cb34d5066cc787a9de48c5 100644
+--- a/crates/nsh-platform-linux/src/input.rs
++++ b/crates/nsh-platform-linux/src/input.rs
+@@ -767,6 +767,13 @@ fn dispatch(surface: &Rc<Surface>, event: &gdk::Event, hit: Option<Hit>) -> glib
+     };
+     let time = event_time(surface, Some(event));
+     let button = || event.downcast_ref::<gdk::ButtonEvent>().map(|b| b.button());
++    // Before what the press does (a context menu).
++    if ty == T::ButtonPress
++        && !event.is_pointer_emulated()
++        && let Some(button) = button().and_then(mouse_button)
++    {
++        mouse_down(surface, x, y, event.modifier_state(), button);
++    }
+     match ty {
+         // Touchscreens report touches; pointer events emulated from them
+         // would press twice.
+@@ -1548,6 +1555,7 @@ pub(crate) fn simulate(surface: &Rc<Surface>, action: Simulated) {
+         Simulated::Down(x, y) => {
+             // Simulated drags carry no state: the button held is recorded.
+             surface.input.button.set(Some(MouseButton::Left));
++            mouse_down(surface, x, y, held, MouseButton::Left);
+             down(surface, Key::Mouse, x, y, time, held);
+         }
+         Simulated::Up(x, y) => {
+@@ -1589,6 +1597,7 @@ pub(crate) fn simulate(surface: &Rc<Surface>, action: Simulated) {
+         // A right click: the press opens the menu, the release follows,
+         // as a real one's does.
+         Simulated::ContextMenu(x, y) => {
++            mouse_down(surface, x, y, held, MouseButton::Right);
+             context_menu(surface, x, y, held);
+             mouse_up(surface, x, y, held, MouseButton::Right);
+         }
+@@ -3210,20 +3219,9 @@ fn mouse_moved(surface: &Surface, x: f32, y: f32, state: gdk::ModifierType) {
+ /// and the views they are inside, inside out, each with the mouse in it and
+ /// the button that was released.
+ fn mouse_up(surface: &Surface, x: f32, y: f32, state: gdk::ModifierType, button: MouseButton) {
+-    let Some(hit) = pick(&event_root(surface), x, y) else {
+-        return;
+-    };
+-    for view in chain(&hit.view) {
+-        let id = {
+-            let s = view.state();
+-            if !s.events.contains(EventKind::MouseUp) {
+-                continue;
+-            }
+-            s.id
+-        };
+-        let (location_x, location_y) = local(surface, &view, x, y);
++    for (id, at) in listeners(surface, EventKind::MouseUp, x, y) {
+         let event = nsh_core::MouseEvent::released(
+-            point(Points(location_x), Points(location_y)),
++            at,
+             point(Points(x), Points(y)),
+             modifiers(state),
+             button,
+@@ -3232,6 +3230,45 @@ fn mouse_up(surface: &Surface, x: f32, y: f32, state: gdk::ModifierType, button:
+     }
+ }
+ 
++/// `onMouseDown`, as [`mouse_up`], of the button that went down.
++fn mouse_down(surface: &Surface, x: f32, y: f32, state: gdk::ModifierType, button: MouseButton) {
++    for (id, at) in listeners(surface, EventKind::MouseDown, x, y) {
++        let event = nsh_core::MouseEvent::pressed(
++            at,
++            point(Points(x), Points(y)),
++            modifiers(state),
++            button,
++        );
++        surface.event(
++            id,
++            EventKind::MouseDown,
++            EventPayload::Mouse(with_pen(event)),
++        );
++    }
++}
++
++/// The views listening to `kind` under the mouse at `(x, y)` (root
++/// coordinates) and around it, inside out, each with where it is in them.
++fn listeners(
++    surface: &Surface,
++    kind: EventKind,
++    x: f32,
++    y: f32,
++) -> Vec<(NodeId, nsh_core::geometry::Point<Points>)> {
++    let Some(hit) = pick(&event_root(surface), x, y) else {
++        return Vec::new();
++    };
++    chain(&hit.view)
++        .iter()
++        .filter(|view| view.state().events.contains(kind))
++        .map(|view| {
++            let (x, y) = local(surface, view, x, y);
++            let id = view.state().id;
++            (id, point(Points(x), Points(y)))
++        })
++        .collect()
++}
++
+ /// A modifier key pressed or released while the mouse rests with no
+ /// button down: the views under it that listen hear `onMouseMove` again
+ /// where it is, with the modifiers as they are now (an editor underlines
+@@ -4097,6 +4134,68 @@ mod tests {
+         });
+     }
+ 
++    /// A press of any button is heard by the views under it that listen,
++    /// inside out, each where it is in them; a release by those that
++    /// listen to it.
++    #[test]
++    fn a_button_press_is_heard_by_the_views_that_listen() {
++        use nsh_core::{EventMask, MountItem};
++
++        use crate::gtk_test::{apply, frame, run, show, surface, view, wait_until};
++
++        run(|| {
++            let surface = surface();
++            let mut items = Vec::new();
++            for (id, parent, (x, y, w, h), kinds) in [
++                (2, ROOT_ID, (0.0, 0.0, 200.0, 200.0), &[EventKind::MouseDown][..]),
++                (4, 2, (10.0, 20.0, 100.0, 100.0), &[EventKind::MouseUp][..]),
++                (
++                    6,
++                    4,
++                    (5.0, 5.0, 50.0, 50.0),
++                    &[EventKind::MouseDown, EventKind::MouseUp][..],
++                ),
++            ] {
++                let mut events = EventMask::default();
++                for kind in kinds {
++                    events.set(*kind, true);
++                }
++                items.push(MountItem::Create {
++                    id,
++                    kind: ViewKind::View,
++                });
++                items.push(MountItem::Events { id, events });
++                items.push(MountItem::Insert {
++                    parent,
++                    child: id,
++                    before: None,
++                });
++                items.push(MountItem::Frame {
++                    id,
++                    frame: frame(x, y, w, h),
++                });
++            }
++            apply(&surface, &items);
++            let window = show(&surface);
++            let inner = view(&surface, 6);
++            assert!(wait_until(|| inner.is_mapped() && inner.width() > 0));
++            let heard = |kind, x, y| -> Vec<(NodeId, f32, f32)> {
++                listeners(&surface, kind, x, y)
++                    .into_iter()
++                    .map(|(id, at)| (id, at.x.0, at.y.0))
++                    .collect()
++            };
++            let down = heard(EventKind::MouseDown, 20.0, 30.0);
++            let up = heard(EventKind::MouseUp, 20.0, 30.0);
++            let beside = heard(EventKind::MouseDown, 150.0, 150.0);
++            window.destroy();
++            assert_eq!(down, [(6, 5.0, 5.0), (2, 20.0, 30.0)]);
++            assert_eq!(up, [(6, 5.0, 5.0), (4, 10.0, 10.0)]);
++            assert_eq!(beside, [(2, 150.0, 150.0)]);
++            assert_eq!(mouse_button(gdk::BUTTON_MIDDLE), Some(MouseButton::Middle));
++        });
++    }
++
+     /// A view GTK keeps but does not draw (`child-visible` off, as the
+     /// navigation leaves a stack's screens under its top and the header
+     /// items a page does not show) takes no press: the view shown under it
+diff --git a/crates/nsh-platform-macos/src/input.rs b/crates/nsh-platform-macos/src/input.rs
+index 192784df97985a8562603b87892baa25f2189aba..8ec875272ba76bfa8d5a2ba14a18d6d435d8386b 100644
+--- a/crates/nsh-platform-macos/src/input.rs
++++ b/crates/nsh-platform-macos/src/input.rs
+@@ -1229,9 +1229,13 @@ pub(crate) fn event(surface: &Rc<Surface>, event: &NSEvent) {
+         {
+             remember_pointer(surface, position, event);
+             input.control_click.set(true);
++            mouse_down(surface, x, y, Mouse::of(event), MouseButton::Right);
++            context_menu(surface, x, y, event.modifierFlags());
++        }
++        NSEventType::RightMouseDown => {
++            mouse_down(surface, x, y, Mouse::of(event), MouseButton::Right);
+             context_menu(surface, x, y, event.modifierFlags());
+         }
+-        NSEventType::RightMouseDown => context_menu(surface, x, y, event.modifierFlags()),
+         NSEventType::LeftMouseDown => {
+             // Every plain press clears the latch: a text context menu tracks
+             // the mouse synchronously and consumes its release, so a
+@@ -1251,6 +1255,7 @@ pub(crate) fn event(surface: &Rc<Surface>, event: &NSEvent) {
+                 return;
+             }
+             remember_pointer(surface, position, event);
++            mouse_down(surface, x, y, Mouse::of(event), MouseButton::Left);
+             down(
+                 surface,
+                 x,
+@@ -1322,6 +1327,11 @@ pub(crate) fn event(surface: &Rc<Surface>, event: &NSEvent) {
+         NSEventType::OtherMouseDown if event.buttonNumber() == BACK_BUTTON => {
+             crate::navigation::go_back(surface);
+         }
++        NSEventType::OtherMouseDown => {
++            if let Some(button) = other_button(event.buttonNumber()) {
++                mouse_down(surface, x, y, Mouse::of(event), button);
++            }
++        }
+         NSEventType::ScrollWheel => scroll_event(surface, event, x, y, time),
+         NSEventType::Magnify => magnify(surface, event, x, y),
+         NSEventType::Rotate => rotate(surface, event, x, y),
+@@ -3705,25 +3715,45 @@ fn mouse_moved(surface: &Surface, x: f32, y: f32, mouse: Mouse) {
+ /// and the views they are inside, inside out, each with the mouse in it and
+ /// the button that was released.
+ fn mouse_up(surface: &Surface, x: f32, y: f32, mouse: Mouse, button: MouseButton) {
++    mouse_button(surface, EventKind::MouseUp, x, y, mouse, button);
++}
++
++/// `onMouseDown`, as [`mouse_up`], of the button that went down.
++fn mouse_down(surface: &Surface, x: f32, y: f32, mouse: Mouse, button: MouseButton) {
++    mouse_button(surface, EventKind::MouseDown, x, y, mouse, button);
++}
++
++fn mouse_button(
++    surface: &Surface,
++    kind: EventKind,
++    x: f32,
++    y: f32,
++    mouse: Mouse,
++    button: MouseButton,
++) {
+     let Some(hit) = pick(&event_root(surface), x, y) else {
+         return;
+     };
++    let make = match kind {
++        EventKind::MouseDown => nsh_core::MouseEvent::pressed,
++        _ => nsh_core::MouseEvent::released,
++    };
+     for view in chain(&hit.view) {
+         let id = {
+             let state = view.state();
+-            if !state.events.contains(EventKind::MouseUp) {
++            if !state.events.contains(kind) {
+                 continue;
+             }
+             state.id
+         };
+         let (location_x, location_y) = local(surface, &view, x, y);
+-        let event = nsh_core::MouseEvent::released(
++        let event = make(
+             point(Points(location_x), Points(location_y)),
+             point(Points(x), Points(y)),
+             mouse.modifiers,
+             button,
+         );
+-        surface.event(id, EventKind::MouseUp, EventPayload::Mouse(with_pen(event)));
++        surface.event(id, kind, EventPayload::Mouse(with_pen(event)));
+     }
+ }
+ 
+diff --git a/crates/nsh-platform-web/src/event.rs b/crates/nsh-platform-web/src/event.rs
+index c88477590502d4f577f63550a239405f1aea20b4..bdebd3d9afdf4e142da2b81d8466686f2dbc794c 100644
+--- a/crates/nsh-platform-web/src/event.rs
++++ b/crates/nsh-platform-web/src/event.rs
+@@ -91,10 +91,14 @@ pub(crate) fn payload(kind: EventKind, value: serde_json::Value) -> Option<Event
+         }
+         // `{ position, pagePosition, modifiers, button }`, as handlers get
+         // it.
+-        EventKind::MouseUp => {
++        EventKind::MouseUp | EventKind::MouseDown => {
+             let (position, page_position, modifiers) = pointer_at(&value);
++            let make = match kind {
++                EventKind::MouseDown => nsh_core::MouseEvent::pressed,
++                _ => nsh_core::MouseEvent::released,
++            };
+             EventPayload::Mouse(with_pointer(
+-                nsh_core::MouseEvent::released(
++                make(
+                     position,
+                     page_position,
+                     modifiers,
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index dbc61c07117c937383f796818d4b362d99e52b43..672e7e3c120769c378c93120deba306cb658273e 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -10812,6 +10812,11 @@ class Player {
+    * nothing.
+    */
+   mouseUp(e) {
++    this.mouseButton(e, "onMouseUp");
++  }
++
++  /** `onMouseUp` or `onMouseDown` (`kind`), with the button of `e`. */
++  mouseButton(e, kind) {
+     // A `button` this build cannot name is no release to report: the engine
+     // drops such a payload too, and a real mouse only reports 0-4.
+     const button = MOUSE_BUTTON_NAMES[e.button];
+@@ -10819,11 +10824,11 @@ class Player {
+     const target = document.elementFromPoint(e.clientX, e.clientY);
+     if (!target || !this.root.contains(target)) return;
+     for (const el of this.ancestors(this.viewOf(target))) {
+-      if (!el._events?.has("onMouseUp")) continue;
++      if (!el._events?.has(kind)) continue;
+       const payload = this.mouseEvent(el, e);
+       if (!payload) continue;
+       payload.button = button;
+-      this.event(el._id, "onMouseUp", payload);
++      this.event(el._id, kind, payload);
+     }
+   }
+ 
+@@ -10898,7 +10903,10 @@ class Player {
+       if (e.pointerType !== "mouse") return;
+       // A button released while another is still held comes as a move
+       // that names it (`pointerup` is only the last button's release).
+-      if (e.button >= 0 && !(e.buttons & MOUSE_BUTTON_BITS[e.button])) this.mouseUp(e);
++      // One pressed while another is comes as a move too.
++      if (e.button >= 0) {
++        this.mouseButton(e, e.buttons & MOUSE_BUTTON_BITS[e.button] ? "onMouseDown" : "onMouseUp");
++      }
+       this.hover = [e.clientX, e.clientY];
+       this.hoverButtons = e.buttons;
+       // Reveal only a draggable thumb under the pointer.
+@@ -12500,7 +12508,11 @@ class Player {
+     this.dropFieldPress();
+     // A press without a move still holds a button: a modifier key then
+     // fires no hover move (`modifiersChanged`).
+-    if (e.pointerType === "mouse") this.hoverButtons = e.buttons;
++    if (e.pointerType === "mouse") {
++      this.hoverButtons = e.buttons;
++      // Before the press, as the desktops report it, and for every button.
++      this.mouseButton(e, "onMouseDown");
++    }
+     Player.active = this;
+     if (e.button > 0) return;
+     // A click with a modifier key on a link is the browser's, as a middle
+diff --git a/crates/nsh-platform-windows/src/input.rs b/crates/nsh-platform-windows/src/input.rs
+index e57039c67e9a3cf039f2a7de8d67a96931d87be5..31936929040ce79f172999fcfa936ff704a1a11a 100644
+--- a/crates/nsh-platform-windows/src/input.rs
++++ b/crates/nsh-platform-windows/src/input.rs
+@@ -1422,6 +1422,9 @@ pub(crate) fn pointer(surface: &Rc<Surface>, event: PointerEvent) {
+     let mouse = key == Key::Mouse;
+     match event.kind {
+         PointerKind::Down => {
++            if mouse && let Some(button) = released_button(event.button) {
++                mouse_down(surface, x, y, event.modifiers, button);
++            }
+             if mouse && event.button == 1 {
+                 context_menu(surface, x, y, event.modifiers);
+                 return;
+@@ -3123,25 +3126,45 @@ fn mouse_moved(
+ /// the button that was released. A real release only: a cancelled press is
+ /// not one.
+ fn mouse_up(surface: &Surface, x: f32, y: f32, modifiers: Modifiers, button: MouseButton) {
++    mouse_button(surface, EventKind::MouseUp, x, y, modifiers, button);
++}
++
++/// `onMouseDown`, as [`mouse_up`], of the button that went down.
++fn mouse_down(surface: &Surface, x: f32, y: f32, modifiers: Modifiers, button: MouseButton) {
++    mouse_button(surface, EventKind::MouseDown, x, y, modifiers, button);
++}
++
++fn mouse_button(
++    surface: &Surface,
++    kind: EventKind,
++    x: f32,
++    y: f32,
++    modifiers: Modifiers,
++    button: MouseButton,
++) {
++    let make = match kind {
++        EventKind::MouseDown => nsh_core::MouseEvent::pressed,
++        _ => nsh_core::MouseEvent::released,
++    };
+     let Some(hit) = pick(&surface.input_root(), x, y, true) else {
+         return;
+     };
+     for view in chain(&hit.view) {
+         let id = {
+             let state = view.state();
+-            if !state.events.contains(EventKind::MouseUp) {
++            if !state.events.contains(kind) {
+                 continue;
+             }
+             state.id
+         };
+         let (location_x, location_y) = local(&view, x, y);
+-        let payload = EventPayload::Mouse(nsh_core::MouseEvent::released(
++        let payload = EventPayload::Mouse(make(
+             point(Points(location_x), Points(location_y)),
+             point(Points(x), Points(y)),
+             modifiers.core(),
+             button,
+         ));
+-        surface.event(id, EventKind::MouseUp, payload);
++        surface.event(id, kind, payload);
+     }
+ }
+ 
+diff --git a/crates/nsh-testing/src/headless/menus.rs b/crates/nsh-testing/src/headless/menus.rs
+index 3549791ff964ed3d07c011af4c0329fb4310f418..8947641689f54bfe5f45eb0ca6fc43b2b8c542b7 100644
+--- a/crates/nsh-testing/src/headless/menus.rs
++++ b/crates/nsh-testing/src/headless/menus.rs
+@@ -36,6 +36,23 @@ impl Headless {
+             .ok_or_else(|| format!("`{selector}` is not on screen"))?
+             .center();
+         self.activate_window_of(target);
++        // A click presses its button, then asks for the menu.
++        for id in self
++            .screen
++            .mouse_button_targets(target, EventKind::MouseDown)
++        {
++            let origin = self
++                .screen
++                .bounds_in_root(id)
++                .map_or(Default::default(), |b| b.origin);
++            let event = MouseEvent::pressed(
++                point(at.x - origin.x, at.y - origin.y),
++                at,
++                Default::default(),
++                MouseButton::Right,
++            );
++            self.send(id, EventKind::MouseDown, EventPayload::Mouse(event));
++        }
+         if let Some(id) = self.screen.context_menu_target(target) {
+             let origin = self
+                 .screen
+@@ -50,7 +67,10 @@ impl Headless {
+             self.send(id, EventKind::ContextMenu, EventPayload::ContextMenu(event));
+         }
+         // A click releases its button, as the desktop hosts report it.
+-        for id in self.screen.mouse_up_targets(target) {
++        for id in self
++            .screen
++            .mouse_button_targets(target, EventKind::MouseUp)
++        {
+             let origin = self
+                 .screen
+                 .bounds_in_root(id)
+diff --git a/crates/nsh-testing/src/screen.rs b/crates/nsh-testing/src/screen.rs
+index c6c5f97d3c2a6bdba008f3109a4cf5518a86267d..56fb210874087af29f7eb183a40304b3afe19f6b 100644
+--- a/crates/nsh-testing/src/screen.rs
++++ b/crates/nsh-testing/src/screen.rs
+@@ -3314,13 +3314,13 @@ impl Screen {
+         self.up_to(id, |v| v.events.contains(EventKind::ContextMenu))
+     }
+ 
+-    /// The views that hear a mouse button released on `id`: it and every
+-    /// view around it listening to `onMouseUp`, inside out, as the
+-    /// platforms walk them.
+-    pub(crate) fn mouse_up_targets(&self, mut id: NodeId) -> Vec<NodeId> {
++    /// The views that hear a mouse button released on `id` (or pressed:
++    /// `kind`): it and every view around it listening to `onMouseUp`, inside
++    /// out, as the platforms walk them.
++    pub(crate) fn mouse_button_targets(&self, mut id: NodeId, kind: EventKind) -> Vec<NodeId> {
+         let mut targets = Vec::new();
+         while let Some(view) = self.nodes.get(&id) {
+-            if view.events.contains(EventKind::MouseUp) {
++            if view.events.contains(kind) {
+                 targets.push(id);
+             }
+             let Some(parent) = view.parent else {
