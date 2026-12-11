@@ -343,6 +343,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     project: projectSession,
     nodes: {
       isKnown: host.isKnown,
+      isSaved: async (nodeId) => (await registry.machines()).some((node) => node.id === nodeId),
       reachOf: host.reachOf,
       capabilitiesOf: async (nodeId) => host.liveOf(nodeId).status?.capabilities ?? (await host.known()).find((node) => node.id === nodeId)?.last?.capabilities ?? [],
       tokenOf: host.tokenOf,

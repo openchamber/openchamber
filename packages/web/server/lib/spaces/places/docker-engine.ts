@@ -58,10 +58,11 @@ const NOT_FOUND_PATTERNS = [
   /\b(?:container|volume|network)\b.*\bnot found\b/i,
 ];
 
-const isNotFound = (result: CommandResult) => result.code !== 0 && NOT_FOUND_PATTERNS.some((pattern) => pattern.test(result.stderr));
+const isMissing = (result: CommandResult) => NOT_FOUND_PATTERNS.some((pattern) => pattern.test(result.stderr));
+const isNotFound = (result: CommandResult) => result.code !== 0 && isMissing(result);
 
 const REMOVAL_IN_PROGRESS = /removal of container .* is already in progress/i;
-const isAlreadyGone = (result: CommandResult) => isNotFound(result) || (result.code !== 0 && REMOVAL_IN_PROGRESS.test(result.stderr));
+const isRemovalInProgress = (result: CommandResult) => result.code !== 0 && REMOVAL_IN_PROGRESS.test(result.stderr);
 
 const inspectArgs = (kind: string, names: string[]) => (kind === 'container' ? ['inspect', '--type', 'container', ...names] : [kind, 'inspect', ...names]);
 const listArgs = (kind: string, filters: string[]) => (kind === 'container'
@@ -128,16 +129,21 @@ export function createDockerEngine({ runCommand, dockerPath, dockerHost = null, 
     return parseInspectOutput<Kind>(result.stdout);
   };
 
-  const removeWith = async (args: string[], kind: string, name: string): Promise<DockerRemovalFailure | null> => {
+  const removalWith = async (args: string[], kind: string, name: string): Promise<{ failure: DockerRemovalFailure | null; confirmed: boolean }> => {
     try {
       const result = await run(args, CHANGE_TIMEOUT_MS);
-      return result.code === 0 || isAlreadyGone(result) ? null : { kind, name, message: result.stderr.trim() };
+      if (isMissing(result) || isRemovalInProgress(result)) return { failure: null, confirmed: false };
+      return result.code === 0 ? { failure: null, confirmed: true } : { failure: { kind, name, message: result.stderr.trim() }, confirmed: false };
     } catch (error) {
-      return { kind, name, message: entryFields(error, 'message').message };
+      return { failure: { kind, name, message: entryFields(error, 'message').message }, confirmed: false };
     }
   };
 
+  const removeWith = async (args: string[], kind: string, name: string) => (await removalWith(args, kind, name)).failure;
+
   const removeOne = (kind: string, name: string) => removeWith(removeArgs(kind, name), kind, name);
+
+  const removalOf = (kind: string, name: string) => removalWith(removeArgs(kind, name), kind, name);
 
   const removeStoppedContainer = (nameOrId: string) => removeWith(['rm', nameOrId], 'container', nameOrId);
 
@@ -156,7 +162,7 @@ export function createDockerEngine({ runCommand, dockerPath, dockerHost = null, 
     return failed;
   };
 
-  return { run, docker, failure, inspect, findByLabel, removeOne, removeStoppedContainer, removeByName, argsFor };
+  return { run, docker, failure, inspect, findByLabel, removeOne, removalOf, removeStoppedContainer, removeByName, argsFor };
 }
 
 export type DockerEngine = ReturnType<typeof createDockerEngine>;

@@ -781,20 +781,28 @@ describe('docker place: remove', () => {
     ]);
   });
 
-  it('treats a resource that vanished meanwhile as removed', async () => {
+  it('neither fails on a resource that vanished meanwhile nor counts it as removed, also when the forced container removal exits 0', async () => {
     const fake = createFakeDocker({ resources: spaceResources() });
     const runCommand = async (file, args, options) => {
       if (args[0] === 'volume' && args[1] === 'rm') {
         return { code: 1, stdout: '', stderr: `Error response from daemon: get ${args[2]}: no such volume` };
       }
+      // Docker 28 answers a forced removal of a container it does not hold this way.
+      if (args[0] === 'rm' && args.at(-1) === CONTAINER) {
+        return { code: 0, stdout: '', stderr: `Error response from daemon: No such container: ${CONTAINER}` };
+      }
       return fake.runCommand(file, args, options);
     };
     const result = await placeOn(runCommand).remove(ID);
     expect(result.failed).toEqual([]);
-    expect(result.removed).toHaveLength(6);
+    expect(result.removed).toEqual([
+      { kind: 'container', name: GATEKEEPER },
+      { kind: 'network', name: NETWORK },
+      { kind: 'network', name: OUTER_NETWORK },
+    ]);
   });
 
-  it('treats a container that is already being removed as removed', async () => {
+  it('neither fails on a container that is already being removed nor counts it as removed', async () => {
     const fake = createFakeDocker({ resources: spaceResources() });
     const runCommand = async (file, args, options) => (
       args[0] === 'rm'
@@ -804,7 +812,7 @@ describe('docker place: remove', () => {
 
     const result = await placeOn(runCommand).remove(ID);
     expect(result.failed.filter((item) => item.kind === 'container')).toEqual([]);
-    expect(result.removed).toContainEqual({ kind: 'container', name: CONTAINER });
+    expect(result.removed.filter((item) => item.kind === 'container')).toEqual([]);
   });
 
   it('removes the rest when one resource vanished between the listing and the inspect', async () => {

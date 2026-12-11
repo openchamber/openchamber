@@ -124,7 +124,7 @@ export function createDockerPlace({ runCommand, openCommandStream = openCommandS
 
   const engine = createDockerEngine({ runCommand, dockerPath, dockerHost, connections });
   const machine = dockerHost === null ? null : machineOf(dockerHost);
-  const { run, docker, inspect, removeOne, removeStoppedContainer } = engine;
+  const { run, docker, inspect, removeOne, removalOf, removeStoppedContainer } = engine;
   const tools = createDockerTools({ engine, owner, toolsSource, image: SPACE_BASE_IMAGE, now, wait });
   let imagePull: Promise<void> | null = null;
   let imagePullFailure: ImagePullState['failure'] = null;
@@ -309,10 +309,10 @@ export function createDockerPlace({ runCommand, openCommandStream = openCommandS
     const removed: { kind: DockerResourceKind; name: string }[] = [];
     const failed: DockerRemovalFailure[] = [];
     for (const { kind, name } of resources) {
-      const problem = await removeOne(kind, name);
-      if (problem) {
-        failed.push(problem);
-      } else {
+      const { failure, confirmed } = await removalOf(kind, name);
+      if (failure) {
+        failed.push(failure);
+      } else if (confirmed) {
         removed.push({ kind, name });
       }
     }

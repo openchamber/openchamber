@@ -458,7 +458,7 @@ export function createUpstreamForwarder({ connections = null, requester = null, 
 
   const forward = async (req: Request, res: Response, id: string, innerPath: string, search: string, options: ForwardOptions = {}) => {
     if (!await policy.isKnown(id)) {
-      fail(res, policy.notFound);
+      fail(res, await policy.unknownFailure?.(id) ?? policy.notFound);
       return;
     }
     let credential;

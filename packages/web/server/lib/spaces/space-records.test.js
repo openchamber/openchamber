@@ -119,6 +119,18 @@ describe('space records', () => {
     expect(records.read(ID)).toEqual({ status: 'ok', record: expect.objectContaining({ network: { mode: 'allowlist', domains: ['a.example.com'] }, setup: null }) });
   });
 
+  it('keeps each removed space as an empty file readable by the user only, and knows no removal of a space it never noted', () => {
+    const dataDir = temporary();
+    const records = createSpaceRecords({ dataDir, logger: quiet });
+    expect(records.wasRemoved(ID)).toBe(false);
+    records.noteRemoved(ID);
+    expect(records.wasRemoved(ID)).toBe(true);
+    expect(records.wasRemoved('0f0f0f0f0f0f')).toBe(false);
+    const marker = fs.statSync(path.join(dataDir, 'spaces', 'removed', ID));
+    expect(marker.size).toBe(0);
+    if (process.platform !== 'win32') expect(marker.mode & 0o777).toBe(0o600);
+  });
+
   it('refuses a record that is not one, and an id that is not a space id', () => {
     const records = createSpaceRecords({ dataDir: temporary(), logger: quiet });
     expect(() => records.write(ID, { network: { mode: 'open', domains: ['not a name'] } })).toThrow();

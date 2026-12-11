@@ -140,7 +140,7 @@ export const isTerminalCwdMissingError = (error: unknown): boolean =>
 
 const terminalErrorBodySchema = z.object({ error: z.string().optional(), code: z.string().optional() });
 
-const responseError = async (response: Response, fallback: string): Promise<Error> => {
+const responseError = async (response: Response, fallback: string): Promise<TerminalRequestError> => {
   const body = terminalErrorBodySchema.safeParse(await response.json().catch(() => null)).data;
   return new TerminalRequestError(body?.error ?? fallback, body?.code ?? null);
 };
@@ -623,7 +623,11 @@ export async function createTerminalSession(options: CreateTerminalOptions): Pro
 }
 export async function listTerminalSessions(cwd: string): Promise<TerminalServerSession[]> {
   const response = await runtimeFetch(`/api/terminal/sessions?cwd=${encodeURIComponent(cwd)}`, { directory: cwd });
-  if (!response.ok) throw await responseError(response, 'Failed to list terminal sessions');
+  if (!response.ok) {
+    const error = await responseError(response, 'Failed to list terminal sessions');
+    if (error.code === 'node_not_found' || error.code === 'space_removed') return [];
+    throw error;
+  }
   const payload: unknown = await response.json().catch(() => null);
   const rawSessions = terminalSessionListSchema.safeParse(payload).data?.sessions;
   if (!Array.isArray(rawSessions)) throw new Error('Failed to list terminal sessions');

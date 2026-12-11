@@ -19,7 +19,7 @@ import { createHostCatalog } from './host-catalog.js';
 import { createHostProviders } from './host-providers.js';
 import { createSpaceJourney } from './journey.js';
 import { KEEP_INTERVAL_MS, createLoginExchange, createLoginKeeper } from './login-keeper.js';
-import { hashProjectDirectory } from './labels.js';
+import { ROLE_SPACE, hashProjectDirectory, spaceResourceName } from './labels.js';
 import { listedSpaceDirectory } from './layout.js';
 import { createSpaceManager } from './manager.js';
 import { createSpaceRecords } from './space-records.js';
@@ -211,11 +211,17 @@ export function createSpacesHost({
   const registry = createPlaceRegistry(sshPlace ? [dockerPlace, sshPlace] : [dockerPlace]);
   registry.seal();
   const records = createSpaceRecords({ dataDir, logger });
+  const removedSpaces = new Set<string>();
   const manager = createSpaceManager({
     registry,
     locate: async (spaceId) => records.read(spaceId).record?.placeId ?? null,
     recall: async () => records.list()
       .map(({ id, record }) => ({ placeId: record.placeId, id, name: record.name ?? id, project: record.repository === null ? '' : hashProjectDirectory(record.repository), created: record.created ?? '' })),
+    onRemoval: (spaceId, { removed }) => {
+      if (!removed.some(({ kind, name }) => kind === 'container' && name === spaceResourceName(spaceId, ROLE_SPACE))) return;
+      removedSpaces.add(spaceId);
+      records.noteRemoved(spaceId);
+    },
   });
   const serverInside = createSpaceServerChannel({ exec: manager.exec });
   const gatekeeper = createGatekeeperChannel({ exec: manager.exec });
@@ -232,6 +238,8 @@ export function createSpacesHost({
     await requireReachable(spaceId);
     return manager.connect(spaceId);
   };
+  const isNoted = (spaceId: string) => removedSpaces.has(spaceId) || records.wasRemoved(spaceId);
+  const idsWithoutRemoved = (spaces: { id: string; state: string }[]) => spaces.filter((space) => !['unreachable', 'missing'].includes(space.state) || !isNoted(space.id)).map((space) => space.id);
   const dispatcher = createSpaceDispatcher({
     logger,
     now,
@@ -240,8 +248,9 @@ export function createSpacesHost({
         const { spaces, unavailable } = await manager.listAllSpaces();
         await remember(spaces);
         const failure = unavailable.find(({ placeId }) => registry.get(placeId))?.failure ?? null;
-        return { ids: spaces.map((space) => space.id), failure };
+        return { ids: idsWithoutRemoved(spaces), failure };
       },
+      isRemoved: isNoted,
       connect: connectReachable,
       readToken: async (spaceId: string) => {
         await requireReachable(spaceId);
@@ -301,13 +310,15 @@ export function createSpacesHost({
     await listing;
     return known.spaces;
   };
-  const spaceIds = async () => (await knownSpaces()).map((space) => space.id);
+  const spaceIds = async () => idsWithoutRemoved(await knownSpaces());
 
   const follow = async () => {
     const ids = await spaceIds();
-    events?.sync(ids, { paused: await unreachableIds() });
+    const paused = await unreachableIds();
+    events?.sync(ids, { paused });
   };
-  const refresh = () => {
+  const refresh = async () => {
+    await listing;
     known = { spaces: known.spaces, readAt: -Infinity };
     return follow();
   };
@@ -473,6 +484,13 @@ export function createSpacesHost({
     refuseDirectory: (candidate: Parameters<typeof dispatcher.isSpaceDirectory>[0]) => (dispatcher.isSpaceDirectory(candidate)
       ? 'A directory under /spaces/ belongs to an isolated space and is named in the query or the directory header of a request to it'
       : null),
+    adoptRemovals: (spaceIds: Iterable<string>) => {
+      for (const spaceId of spaceIds) removedSpaces.add(spaceId);
+    },
+    handOff: (next: { adoptRemovals: (spaceIds: Iterable<string>) => void }) => {
+      next.adoptRemovals(removedSpaces);
+      events?.announceRemoved(removedSpaces);
+    },
     close: () => {
       if (followTimer !== null) clearTimer(followTimer);
       followTimer = null;
@@ -483,6 +501,7 @@ export function createSpacesHost({
       stopPolicyWatch?.();
       stopPolicyWatch = null;
       events?.close();
+      events = null;
       sockets?.close();
       dispatcher.close();
       sshPlace?.close();

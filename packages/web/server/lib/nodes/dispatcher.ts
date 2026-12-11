@@ -34,6 +34,7 @@ export type NodeReachState = 'checking' | 'online' | 'unreachable' | 'needs_upda
 
 export interface NodeDispatcherNodes {
   isKnown(nodeId: string): Promise<boolean>;
+  isSaved(nodeId: string): Promise<boolean>;
   reachOf(nodeId: string): NodeReachState | null;
   capabilitiesOf(nodeId: string): Promise<readonly string[]>;
   tokenOf(nodeId: string): Promise<string | null>;
@@ -175,12 +176,17 @@ export function createNodeDispatcher({ nodes, sessions, project = (_, record) =>
   maxBodyBytes?: number;
   logger?: { warn?: (message: string) => void };
 }) {
+  const notFound: UpstreamFailure = { status: 404, code: 'node_not_found', message: 'There is no such machine.' };
+  const unknownFailure = async (nodeId: string): Promise<UpstreamFailure> => (await nodes.isSaved(nodeId)
+    ? { status: 503, code: 'node_unreachable', message: 'The machine cannot be reached right now.' }
+    : notFound);
   const policy: UpstreamPolicy = {
     logTag: '[nodes]',
     name: (nodeId) => `machine ${nodeId}`,
     isKnown: (nodeId) => nodes.isKnown(nodeId),
     eventStreamGuard: (path) => /\/tool-events\/?(?:\?|$)/i.test(path) ? () => !areRemoteMachinesBlocked() : undefined,
-    notFound: { status: 404, code: 'node_not_found', message: 'There is no such machine.' },
+    notFound,
+    unknownFailure,
     describeFailure: describeNodeFailure,
     isStaleStream: () => false,
     errors: {
@@ -262,7 +268,8 @@ export function createNodeDispatcher({ nodes, sessions, project = (_, record) =>
         return;
       }
       if (!await nodes.isKnown(nodeId)) {
-        answerFailure(res, 404, 'node_not_found', 'There is no such machine.');
+        const failure = await unknownFailure(nodeId);
+        answerFailure(res, failure.status, failure.code, failure.message);
         return;
       }
       nodes.want(nodeId);

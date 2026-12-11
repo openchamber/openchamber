@@ -731,3 +731,15 @@ describe('one terminal socket per target', () => {
     }
   });
 });
+
+test('a listing of a machine the host no longer holds is empty, and a machine that is down still fails', async () => {
+  const answer = (status: number, code: string) => () => new Response(JSON.stringify({ error: 'refused', code }), { status, headers: { 'content-type': 'application/json' } });
+  try {
+    nextFetchResponse = answer(404, 'node_not_found');
+    expect(await listTerminalSessions('/nodes/f0f00f5875a1/home/me/app')).toEqual([]);
+    nextFetchResponse = answer(503, 'node_unreachable');
+    await expect(listTerminalSessions('/nodes/f0f00f5875a1/home/me/app')).rejects.toThrow(TerminalRequestError);
+  } finally {
+    nextFetchResponse = () => new Response(null, { status: 500 });
+  }
+});

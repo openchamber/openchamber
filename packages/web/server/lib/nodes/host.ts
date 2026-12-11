@@ -501,7 +501,11 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     if (isBlocked()) throw new NodeError('refused_by_policy', 'The administrator turned off other machines');
     const pending = (await registry.machines()).filter((node) => (nodeId === null || node.id === nodeId) && needsLink(node));
     for (const node of pending) await linkOne(node);
-    for (const node of await registry.list()) if (states.get(node.id)?.errorCode === 'ssh_not_connected') void probe(node.id, true);
+    for (const node of await registry.list()) {
+      const state = states.get(node.id);
+      const sshDown = state?.errorCode === 'ssh_not_connected';
+      if (sshDown || !state?.checkedAt) void probe(node.id, sshDown || node.routes.every(isRelay));
+    }
     const hostId = pending[0]?.windows?.[0]?.hostId;
     const found = nodeId === null ? undefined : (await registry.machines()).find((node) => node.id === nodeId || (hostId !== undefined && node.windows?.some((window) => window.hostId === hostId)));
     return found ? (isHubLinked(found) ? view(found) : pendingView(found)) : null;
@@ -598,7 +602,12 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     if (pendingOnly && !revoked) return { removed: false, revoked: false };
     forget(nodeId, node.routes);
     linkFailures.delete(nodeId);
-    await registry.remove(nodeId);
+    await registry.remove(nodeId).catch((error) => {
+      void retry(nodeId).catch(() => undefined);
+      throw error;
+    });
+    invalidateKnown();
+    changed(nodeId);
     return { removed: true, revoked };
   });
 

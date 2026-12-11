@@ -191,13 +191,18 @@ describe('createSpaceEventSources: the queue connection', () => {
   let index;
   let sources;
   let broadcast;
+  let notices;
 
   const start = () => {
     index = createSpaceSessionIndex({ logger });
     broadcast = [];
-    sources = createSpaceEventSources({ requestInside, index, hub: makeHub(), broadcastUiEvent: (event) => broadcast.push(event), logger, stallTimeoutMs: 0 });
+    notices = [];
+    sources = createSpaceEventSources({ requestInside, index, hub: makeHub(), broadcastUiEvent: (event) => {
+      broadcast.push(event);
+      if (event.type === 'openchamber:terminal-sessions-changed') notices.push({ at: Date.now(), event });
+    }, logger, stallTimeoutMs: 0 });
   };
-  const controlStream = () => streams.find((entry) => entry.spaceId === ID && entry.path === '/api/openchamber/events')?.stream;
+  const controlStream = () => streams.filter((entry) => entry.spaceId === ID && entry.path === '/api/openchamber/events').at(-1)?.stream;
   const queueUpdate = (sessionId, directory, extra = {}) => ({
     type: 'openchamber:message-queue.updated',
     properties: { revision: 3, session: { sessionId, directory, items: [{ id: 'q1', content: 'next' }], sendingId: null, ...extra } },
@@ -213,15 +218,51 @@ describe('createSpaceEventSources: the queue connection', () => {
     start();
     sources.sync([ID]);
     expect(await until(() => Boolean(controlStream()))).toBe(true);
-    expect(await until(() => broadcast.length === 1)).toBe(true);
-    expect(broadcast[0]).toEqual({ type: 'openchamber:space-queue-stream', properties: { spaceId: ID, status: 'connected' } });
+    expect(await until(() => broadcast.length === 2)).toBe(true);
+    expect(broadcast).toEqual([
+      { type: 'openchamber:space-queue-stream', properties: { spaceId: ID, status: 'connected' } },
+      { type: 'openchamber:terminal-sessions-changed', properties: { spaceId: ID } },
+    ]);
 
     controlStream().write(`data: ${JSON.stringify(queueUpdate('s1', `/spaces/${ID}/repo`, { injected: 'x' }))}\n\n`);
-    expect(await until(() => broadcast.length === 2)).toBe(true);
-    expect(broadcast[1]).toEqual({
+    expect(await until(() => broadcast.length === 3)).toBe(true);
+    expect(broadcast[2]).toEqual({
       type: 'openchamber:message-queue.updated',
       properties: { revision: 3, session: { sessionId: 's1', directory: `/spaces/${ID}/repo`, items: [{ id: 'q1', content: 'next' }], sendingId: null }, spaceId: ID },
     });
+  });
+
+  it('passes terminal changes on as the space\'s id alone, at most once a second across a reconnect, with one after the last change', async () => {
+    start();
+    const burst = () => {
+      const spoofed = { type: 'openchamber:terminal-sessions-changed', properties: { spaceId: OTHER, nodeId: 'f0f00f5875a1', directory: '/home/me/project' } };
+      for (let change = 0; change < 20; change += 1) controlStream().write(`data: ${JSON.stringify(spoofed)}\n\n`);
+      return Date.now();
+    };
+    sources.sync([ID]);
+    expect(await until(() => notices.length === 1)).toBe(true);
+    burst();
+    expect(await until(() => notices.length === 2)).toBe(true);
+    const first = controlStream();
+    first.end();
+    expect(await until(() => controlStream() !== first, 4_000)).toBe(true);
+    const lastChange = burst();
+    expect(await until(() => notices.length === 4, 3_000)).toBe(true);
+    await sleep(1_200);
+    expect(notices).toHaveLength(4);
+    expect(notices.every(({ event }) => event.properties.spaceId === ID && Object.keys(event.properties).length === 1)).toBe(true);
+    expect(notices.slice(1).every((notice, index) => notice.at - notices[index].at >= 950)).toBe(true);
+    expect(notices.at(-1).at).toBeGreaterThan(lastChange);
+  });
+
+  it('tells the browsers to read a space again once it is removed, so they end its terminals, also when its place was unreachable before', async () => {
+    start();
+    sources.sync([ID, OTHER]);
+    expect(await until(() => notices.length === 2)).toBe(true);
+    sources.sync([ID, OTHER], { paused: new Set([OTHER]) });
+    sources.sync([]);
+    expect(await until(() => notices.length === 4, 2_000)).toBe(true);
+    expect(notices.slice(2).map(({ event }) => event.properties.spaceId).sort()).toEqual([ID, OTHER].sort());
   });
 
   it('drops a change for a directory outside the space, a session of the host or of another space, and every other event', async () => {
@@ -239,7 +280,7 @@ describe('createSpaceEventSources: the queue connection', () => {
     write(queueUpdate('good', `/spaces/${ID}/repo`));
     expect(await until(() => broadcast.some((event) => event.properties.session?.sessionId === 'good'))).toBe(true);
     expect(broadcast.map((event) => event.type === 'openchamber:message-queue.updated' ? event.properties.session.sessionId : event.type))
-      .toEqual(['openchamber:space-queue-stream', 'good']);
+      .toEqual(['openchamber:space-queue-stream', 'openchamber:terminal-sessions-changed', 'good']);
     expect(logs.filter((line) => line.includes('dropped a queue update'))).toHaveLength(4);
     expect(logs.join('\n')).not.toContain('/home/me/project');
   });

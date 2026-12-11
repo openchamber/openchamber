@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import type { TerminalAPI, TerminalServerSession } from './api/types';
 import { controlStreamSilenceLimitMs } from './controlStreamHeartbeat';
+import { listTerminalSessions } from './terminalApi';
 import { observeTerminalSessions } from './terminalSessionObserver';
 import { useTerminalStore } from '@/stores/useTerminalStore';
 
@@ -9,6 +10,7 @@ let browser: Window;
 const descriptors = new Map<string, PropertyDescriptor | undefined>();
 const cleanups: Array<() => void> = [];
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+type EventProperties = { spaceId?: string; nodeId?: string };
 class MockEventSource {
   static CLOSED = 2;
   static instances: MockEventSource[] = [];
@@ -16,7 +18,7 @@ class MockEventSource {
   onmessage: ((event: { data: string }) => void) | null = null;
   close() { this.readyState = MockEventSource.CLOSED; }
   constructor(_url: string) { MockEventSource.instances.push(this); }
-  emit(type: string) { this.onmessage?.({ data: JSON.stringify({ type, properties: {} }) }); }
+  emit(type: string, properties: EventProperties = {}) { this.onmessage?.({ data: JSON.stringify({ type, properties }) }); }
 }
 
 beforeEach(() => {
@@ -263,4 +265,57 @@ test('rejects a replaced runtime response and refreshes the new runtime', async 
   await tick();
   expect(seen).toEqual([[]]);
   expect(calls).toBe(2);
+});
+
+test('a terminal change in a space or on another machine lists only that server again, and one on this computer lists them all', async () => {
+  const source = createTerminal();
+  const space = '/spaces/a1b2c3d4e5f6/repo';
+  const machine = '/nodes/0f0f0f0f0f0f/home/me/repo';
+  for (const directory of ['/repo', space, machine]) cleanups.push(observeTerminalSessions(source.terminal, directory, () => new Map(), () => {}));
+  await tick();
+  const stream = MockEventSource.instances[0];
+  const readsAfter = async (properties?: EventProperties) => {
+    source.reads.length = 0;
+    stream.emit('openchamber:terminal-sessions-changed', properties);
+    await tick();
+    return [...source.reads].sort();
+  };
+  expect(await readsAfter({ spaceId: 'a1b2c3d4e5f6' })).toEqual([space]);
+  expect(await readsAfter({ nodeId: '0f0f0f0f0f0f' })).toEqual([machine]);
+  expect(await readsAfter()).toEqual(['', machine, space]);
+});
+
+test('an action in a space keeps running while the hub has no such space, as when Docker switches daemons, is listed again once it switches back, and ends once the hub says the space was removed', async () => {
+  const space = '/spaces/a1b2c3d4e5f6/repo';
+  const listed = () => Response.json({ sessions: [{ ...running, cwd: space }] });
+  const refused = (code: string) => () => Response.json({ error: 'There is no such space.', code }, { status: 404 });
+  let answer = listed;
+  const request = spyOn(globalThis, 'fetch').mockImplementation(async () => answer());
+  cleanups.push(() => request.mockRestore());
+  const terminal: TerminalAPI = { ...createTerminal().terminal, listSessions: listTerminalSessions };
+  const store = useTerminalStore.getState();
+  const listings: TerminalServerSession[][] = [];
+  cleanups.push(observeTerminalSessions(terminal, space, store.captureStartedActionMutationRevisions, result => {
+    listings.push(result.sessions);
+    store.reconcileServerSessions(space, result.sessions, { startedActionMutationRevisions: result.startedActionMutationRevisions });
+  }));
+  const listAgain = async () => {
+    browser.dispatchEvent(new browser.Event('focus'));
+    await tick();
+    await tick();
+  };
+  await listAgain();
+  expect(store.getActiveTab(space)?.lifecycle).toBe('running');
+  answer = refused('space_not_found');
+  await listAgain();
+  expect(store.getActiveTab(space)?.lifecycle).toBe('running');
+  expect(listings).toHaveLength(1);
+  answer = listed;
+  await listAgain();
+  expect(listings).toHaveLength(2);
+  expect(listings[1].map((session) => session.sessionId)).toEqual([running.sessionId]);
+  expect(store.getActiveTab(space)?.lifecycle).toBe('running');
+  answer = refused('space_removed');
+  await listAgain();
+  expect(store.getActiveTab(space)?.lifecycle).toBe('exited');
 });

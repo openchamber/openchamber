@@ -23,6 +23,7 @@ export { requestedDirectories };
 
 export interface SpaceDispatcherTransport {
   listSpaceIds(): Promise<{ ids: unknown[]; failure: unknown }>;
+  isRemoved?(spaceId: string): boolean;
   connect(spaceId: string): Promise<Duplex>;
   readToken(spaceId: string): Promise<string>;
 }
@@ -152,6 +153,8 @@ export const describeFailure = <Failure,>(error: Failure): SpaceFailure => {
     case 'space_not_ours':
     case 'invalid_space_id':
       return { status: 404, code: 'space_not_found', message: 'There is no such space.' };
+    case 'space_removed':
+      return { status: 404, code: 'space_removed', message: 'This space was removed.' };
     case 'space_not_running':
     case 'space_move_unfinished':
     case 'place_unreachable':
@@ -288,6 +291,7 @@ export function createSpaceDispatcher({ transport, now = Date.now, logger = cons
       await readSpaceIds();
     }
     if (known.ids.has(spaceId)) return true;
+    if (transport.isRemoved?.(spaceId)) throw new SpaceError('space_removed', `Space ${spaceId} was removed`);
     if (known.failure) throw known.failure;
     return false;
   };

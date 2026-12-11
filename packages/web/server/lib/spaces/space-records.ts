@@ -10,6 +10,7 @@ import { sanitizeSpaceTaskTitle, spaceTaskTitleSchema } from './task-title.js';
 import { SpaceError, spaceErrorProperty } from './errors.js';
 
 const RECORDS_DIRECTORY = path.join('spaces', 'records');
+const REMOVED_DIRECTORY = path.join('spaces', 'removed');
 
 const NETWORK_MODES = Object.freeze(['allowlist', 'open'] as const);
 const DOMAIN_PATTERN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
@@ -111,6 +112,7 @@ const hasRecordFields = (value: unknown): value is { grants?: unknown; setup?: u
 export function createSpaceRecords({ dataDir, logger = console }: { dataDir: string; logger?: Pick<Console, 'warn'> }) {
   const directory = path.join(dataDir, RECORDS_DIRECTORY);
   const fileOf = (spaceId: string) => path.join(directory, `${requireSpaceId(spaceId)}.json`);
+  const removedDirectory = path.join(dataDir, REMOVED_DIRECTORY);
 
   const withReadableGrants = <Raw>(spaceId: string, raw: Raw) => {
     if (!hasRecordFields(raw) || !Array.isArray(raw.grants)) return raw;
@@ -209,5 +211,16 @@ export function createSpaceRecords({ dataDir, logger = console }: { dataDir: str
     return { applied: true, taskTitle };
   };
 
-  return { read, write, update, remove, list, setTaskTitle };
+  const noteRemoved = (spaceId: string) => {
+    try {
+      fs.mkdirSync(removedDirectory, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(path.join(removedDirectory, requireSpaceId(spaceId)), '', { mode: 0o600 });
+    } catch (error) {
+      logger.warn?.(`[spaces] could not keep the removal of space ${spaceId}: ${spaceErrorProperty(error, 'code') ?? spaceErrorProperty(error, 'message') ?? error}`);
+    }
+  };
+
+  const wasRemoved = (spaceId: string) => fs.existsSync(path.join(removedDirectory, requireSpaceId(spaceId)));
+
+  return { read, write, update, remove, list, setTaskTitle, noteRemoved, wasRemoved };
 }

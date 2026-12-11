@@ -41,6 +41,7 @@ export interface SpaceManagerOptions {
   registry: { get: (placeId: string | undefined) => SpacePlace | null; list: () => SpacePlace[] };
   locate?: (spaceId: string) => Promise<string | null>;
   recall?: () => Promise<RememberedSpace[]>;
+  onRemoval?: (spaceId: string, removal: Awaited<ReturnType<SpacePlace['remove']>>) => void;
   now?: () => Date;
 }
 interface PlaceSearchFailure {
@@ -52,7 +53,7 @@ export const PLACE_RETRY_BASE_MS = 15_000;
 export const PLACE_RETRY_CAP_MS = 5 * 60_000;
 const retryDelayAfter = (failures: number) => Math.min(PLACE_RETRY_CAP_MS, PLACE_RETRY_BASE_MS * 2 ** Math.max(0, failures - 1));
 
-export function createSpaceManager({ registry, locate = async () => null, recall = async () => [], now = () => new Date() }: SpaceManagerOptions) {
+export function createSpaceManager({ registry, locate = async () => null, recall = async () => [], onRemoval = () => {}, now = () => new Date() }: SpaceManagerOptions) {
   const away = new Map<string, { failure: unknown; failures: number; until: number }>();
   const resting = (placeId: string) => {
     const rest = away.get(placeId);
@@ -104,6 +105,7 @@ export function createSpaceManager({ registry, locate = async () => null, recall
 
   const removeSpace = async ({ placeId, spaceId }: SpaceTarget) => {
     const result = await (await resolve({ placeId, spaceId })).remove(spaceId);
+    onRemoval(spaceId, result);
     if (result.failed.length > 0) {
       throw new SpaceError(
         'space_remove_incomplete',

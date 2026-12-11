@@ -22,6 +22,9 @@ import { projectDelegatedParent } from './projection.js';
 
 const NODE = 'a1b2c3d4e5f6';
 const OTHER = '0f0f0f0f0f0f';
+const PENDING = 'c0ffee0c0ffe';
+// Machines the next isKnown check still finds and every later one misses.
+const fading = new Set();
 const TOKEN = `oc_client_${'b'.repeat(40)}`;
 
 const listen = (handler) => new Promise((resolve) => {
@@ -78,7 +81,8 @@ beforeAll(async () => {
   const dispatcher = createNodeDispatcher({
     project: (_nodeId, record) => projectDelegatedParent(record, (id) => id === 'ses_delegated' ? 'ses_parent' : null),
     nodes: {
-      isKnown: async (nodeId) => nodeId === NODE,
+      isKnown: async (nodeId) => nodeId === NODE || fading.delete(nodeId),
+      isSaved: async (nodeId) => nodeId === PENDING,
       reachOf: () => reach,
       capabilitiesOf: async () => capabilities,
       tokenOf: async () => TOKEN,
@@ -235,8 +239,16 @@ describe('routing', () => {
     expect(answer.json().code).toBe('session_id_conflict');
   });
 
-  it('answers 404 for an unknown machine and forwards a read after an unreachable mark', async () => {
+  it('answers 404 for an unknown machine, 503 for one waiting to be removed, and forwards a read after an unreachable mark', async () => {
     expect((await send(`/api/config?directory=${encodeURIComponent(key('/a', OTHER))}`)).json().code).toBe('node_not_found');
+    const pending = await send(`/api/terminal/sessions?directory=${encodeURIComponent(key('/a', PENDING))}`);
+    expect([pending.status, pending.json().code]).toEqual([503, 'node_unreachable']);
+    // The dispatcher's check finds the machine and the forwarder's check after it does not.
+    for (const [nodeId, status, code] of [[PENDING, 503, 'node_unreachable'], [OTHER, 404, 'node_not_found']]) {
+      fading.add(nodeId);
+      const answer = await send(`/api/terminal/sessions?directory=${encodeURIComponent(key('/a', nodeId))}`);
+      expect([answer.status, answer.json().code]).toEqual([status, code]);
+    }
     reach = 'unreachable';
     try {
       const answer = await send(`/api/openchamber/node/version?directory=${encodeURIComponent(key('/'))}`);

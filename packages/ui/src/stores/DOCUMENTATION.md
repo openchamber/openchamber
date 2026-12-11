@@ -1025,8 +1025,16 @@ Invariants to preserve when editing:
   slow machine must not hold up this computer's refresh. A sidebar subscriber reconciles the
   complete list, including omitted known action directories on this computer's server.
   Initial observation, control-stream connection, terminal lifecycle invalidation, runtime
-  switch, focus, visibility and online recovery request a coalesced refresh. Hidden/offline
-  clients pause, failed reads preserve state, and the last consumer unsubscribes.
+  switch, focus, visibility and online recovery request a coalesced refresh. A terminal change
+  of a space or another machine refreshes only that server's observation, by the id the host
+  puts in the event; the host sends one at most once a second per server and one when its
+  control stream connects. A change on this computer refreshes every observation, which a space
+  cannot send, so a relay-only machine whose streams closed is still read again then. Hidden/offline
+  clients pause, failed reads preserve state, and the last consumer unsubscribes. A machine the
+  host's registry no longer holds (`node_not_found`) and a space the host confirmed removed
+  (`space_removed`) list as empty, so their actions end and nothing retries a server that is gone.
+  A space the host merely does not find (`space_not_found`), as after Docker switches to another
+  daemon, fails like a server that is down, so its actions keep running and the read retries.
   A failed invalidation remains pending and retries after 2 seconds, doubling up
   to 60 seconds while a visible online observer remains. Success resets the backoff;
   disposing the observation cancels it. There is no periodic listing timer. Replaced runtimes cannot publish old

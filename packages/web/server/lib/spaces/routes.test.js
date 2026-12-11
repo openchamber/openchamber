@@ -233,6 +233,7 @@ describe('the switch controller', () => {
       name,
       closed: 0,
       reopened: 0,
+      handedOffTo: null,
       journey: {
         listSpaces: async () => { if (listFails) throw new SpaceError('docker_command_failed', 'docker ps exited 1'); return spaces; },
         stopAllSpaces: async () => { await sleep(30); return { stopped: spaces.map(({ id, name: spaceName }) => ({ id, name: spaceName })), stillRunning: [] }; },
@@ -243,6 +244,7 @@ describe('the switch controller', () => {
         { id: 'docker', machine: null, check: async () => ({ available: true }) },
         ...(machine === null ? [] : [{ id: 'docker-ssh', machine, check: async () => ({ available: true, version: '29.2.1', hostIsolation: true }) }]),
       ],
+      handOff: (next) => { host.handedOffTo = next.name; },
       close: () => { host.closed += 1; },
     };
     return host;
@@ -281,6 +283,7 @@ describe('the switch controller', () => {
     expect(offFirst).toEqual({ enabled: false, stopped: [], stillRunning: [] });
     expect(offSecond).toEqual(offFirst);
     expect(on.closed).toBe(1);
+    expect(on.handedOffTo).toBeNull();
     expect(state.host).toBeNull();
     expect(state.persisted).toEqual([true, false]);
   });
@@ -317,6 +320,7 @@ describe('the switch controller', () => {
     expect(state.built).toBe(1);
     expect(state.started).toEqual(['built-1']);
     expect(host.closed).toBe(1);
+    expect(host.handedOffTo).toBe('built-1');
     expect(host.reopened).toBe(0);
     expect(state.host.name).toBe('built-1');
     // Nothing was stopped: the old host's spaces stay as they are.

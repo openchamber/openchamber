@@ -12,6 +12,7 @@ import { buildControlStreamQuery, controlStreamSilenceLimitMs } from './controlS
 import { canDriveBrowserPage } from './browser/hostCapability';
 import { parseBrowserControlEvent, type BrowserControlEvent } from './browser/controlEvents';
 import { messageQueueUpdatedEventSchema, type MessageQueueUpdatedEvent } from '@/stores/messageQueueStore';
+import { broadcastOwner } from '@/stores/messageQueueServer';
 import { autoReviewUpdatedEventSchema, type AutoReviewUpdatedEvent } from '@/stores/useAutoReviewStore';
 import { prWatchUpdatedEventSchema, type PrWatchUpdatedEvent } from '@/sync/pr-watch';
 import { extensionWaitsUpdatedEventSchema, type ExtensionWaitsUpdatedEvent } from '@/sync/extension-waits';
@@ -22,6 +23,7 @@ import { isJsonValue, type JsonValue } from '@openchamber/sdk';
 import { z } from 'zod';
 import { trackedItemRecordsSchema } from './trackedItems/model';
 import type { SyncEvent } from './opencode/events';
+import type { UpstreamKey } from './locations/location';
 import { classifyStreamPayload } from '@/sync/event-pipeline';
 import { dispatchAppearanceChangedEvent, type AppearanceChangedEvent } from './appearanceEvents';
 import { signalEventFor, type SignalEvent } from './openchamberSignalEvents';
@@ -179,10 +181,11 @@ const sessionChangedSchema = z.object({ sessionId: z.string().min(1) });
 const sourceControlActivitySchema = z.object({ directory: z.string().min(1) });
 const spaceStreamConnectedSchema = z.object({ spaceId: z.string().regex(/^[0-9a-f]{12}$/), status: z.literal('connected') });
 const nodeQueueStreamConnectedSchema = z.object({ nodeId: z.string().regex(/^[0-9a-f]{12}$/), status: z.literal('connected') });
+const terminalSessionsChangedSchema = z.object({ spaceId: z.string().regex(/^[0-9a-f]{12}$/).optional(), nodeId: z.string().regex(/^[0-9a-f]{12}$/).optional() });
 
 type OpenChamberEvent =
   | AppearanceChangedEvent
-  | { type: 'terminal-sessions-changed' }
+  | { type: 'terminal-sessions-changed'; upstream: UpstreamKey }
   | { type: 'notification'; payload: z.infer<typeof notificationPropertiesSchema> }
   | { type: 'event-stream-ready'; connectionId: string | null }
   | { type: 'watch-changed' | 'lead-overview-changed'; sessionId: string }
@@ -365,7 +368,11 @@ export const dispatchToolViewEvent = (envelope: { type: string; properties: unkn
 
 const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) => {
   if (envelope.type === 'openchamber:terminal-sessions-changed') {
-    for (const listener of listeners) listener({ type: 'terminal-sessions-changed' });
+    const parsed = terminalSessionsChangedSchema.safeParse(envelope.properties ?? {});
+    if (!parsed.success) return;
+    const { spaceId, nodeId } = parsed.data;
+    const upstream = broadcastOwner(spaceId, nodeId);
+    for (const listener of listeners) listener({ type: 'terminal-sessions-changed', upstream });
     return;
   }
   if (envelope.type === 'openchamber:notification') {

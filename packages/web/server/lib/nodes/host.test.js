@@ -8,9 +8,12 @@ import express from 'express';
 import request from 'supertest';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { createGlobalMessageStreamHub } from '../event-stream/global-hub.js';
+import { createNodeEventSources } from './events.js';
 import { createNodesHost } from './host.js';
 import { registerNodesRoutes } from './http.js';
 import { createNodeRegistry } from './registry.js';
+import { createNodeSessions } from './sessions.js';
 import { createDesktopWindows } from './windows.js';
 
 const opened = [];
@@ -23,6 +26,12 @@ const startMachine = (serverId) => new Promise((resolve) => {
   const machine = { refuses: false };
   const server = http.createServer(async (req, res) => {
     req.resume();
+    if (machine.serveEvents && /^\/api\/(?:event|openchamber\/events)\?/.test(req.url)) {
+      res.writeHead(200, { 'content-type': 'text/event-stream' }).write(': open\n\n');
+      if (req.url.startsWith('/api/openchamber/events')) machine.control = res;
+      return;
+    }
+    if (machine.revokeFails && req.method === 'DELETE' && req.url.startsWith('/api/client-auth/clients/')) return res.writeHead(500).end('{}');
     if (req.url === '/api/config/machine-classification/token') machine.classifierHosts.push(req.headers.host);
     if (req.url !== '/health') authorizations.push(req.headers.authorization ?? null);
     if (req.url === '/api/client-auth/clients/hub-exchange') {
@@ -34,6 +43,7 @@ const startMachine = (serverId) => new Promise((resolve) => {
     if (machine.refuses && req.url !== '/health' && (!machine.exchangeToken || req.headers.authorization !== `Bearer ${machine.exchangeToken}`)) {
       return res.writeHead(401).end('{}');
     }
+    if (req.method === 'DELETE' && req.url.startsWith('/api/client-auth/clients/')) machine.refuses = true;
     const body = req.url === '/health' ? { serverId }
       : req.url === '/api/openchamber/node/status' ? { v: 1, serverId, name: 'studio', version: '9.9.9', platform: 'linux', capabilities: [], slots: { total: 1, busy: 0, free: 1 } }
         : req.url === '/api/openchamber/node/projects' ? { projects: machine.projects ?? [], sidebar: machine.sidebar } : { ok: true };
@@ -315,4 +325,93 @@ it('invalidates cached known machines immediately when setAgents, setAuto, or re
     host.close();
     fs.rmSync(directory, { recursive: true, force: true });
   }
+});
+
+// A hub-linked machine on a direct route that refuses to revoke the hub's token, followed by the real event sources.
+const followMachine = async () => {
+  const machine = await startMachine('srv');
+  machine.serveEvents = true;
+  machine.revokeFails = true;
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-removal-notices-'));
+  const registry = createNodeRegistry({ directory });
+  const { node } = await registry.add({ name: 'studio', serverId: 'srv', source: 'pairing', routes: [{ kind: 'direct', url: machine.url }], clientId: 'hub', token: 'oc_client_fixture', last: null });
+  const clock = { skew: 0 };
+  const host = createNodesHost({ registry, hubIdentity: async () => ({ serverId: 'hub', label: 'hub', version: '1' }), controlDirectory: null, installSpec: () => '', relayClient: { appVersion: '1', platform: 'test' }, relay: fakeRelay, isBlocked: () => false, now: () => Date.now() + clock.skew });
+  const quiet = { warn: () => undefined };
+  const hub = createGlobalMessageStreamHub({ buildOpenCodeUrl: (route) => `http://127.0.0.1:1${route}`, getOpenCodeAuthHeaders: () => ({}), deltaCoalesceWindowMs: 0, fetchImpl: async () => { throw new Error('no host upstream here'); } });
+  const notices = [];
+  const events = createNodeEventSources({ host, hub, sessions: createNodeSessions({ host, readHubProjects: async () => [], logger: quiet }), logger: quiet, stallTimeoutMs: 0, stateStallTimeoutMs: 0, broadcastUiEvent: (event) => {
+    if (event.type === 'openchamber:terminal-sessions-changed') notices.push(event.properties.nodeId);
+  } });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  opened.unshift(() => {
+    vi.useRealTimers();
+    events.close();
+    host.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  await host.retry(node.id);
+  await events.follow();
+  await vi.waitFor(() => expect(notices).toEqual([node.id]), { timeout: 3_000 });
+  return { machine, registry, node, host, events, notices, clock };
+};
+
+it('tells the browsers to read a machine again once its removal is written, so they end its terminals', async () => {
+  const { registry, node, host, events, notices } = await followMachine();
+  const write = Promise.withResolvers();
+  const removeRecord = registry.remove;
+  vi.spyOn(registry, 'remove').mockImplementationOnce(async (nodeId) => {
+    await write.promise;
+    return removeRecord(nodeId);
+  });
+  const removal = host.remove(node.id);
+  // The follow pass the removal starts still finds the machine registered.
+  await vi.waitFor(() => expect(registry.remove).toHaveBeenCalled());
+  await events.follow();
+  write.resolve();
+  await expect(removal).resolves.toMatchObject({ removed: true });
+  await vi.advanceTimersByTimeAsync(1_100);
+  expect(notices).toEqual([node.id, node.id]);
+});
+
+it('finishes a removal whose revoke went through before its registry write failed, once the registry takes writes again', async () => {
+  const { machine, registry, node, host } = await followMachine();
+  machine.revokeFails = false;
+  vi.spyOn(registry, 'remove').mockImplementationOnce(() => Promise.reject(new Error('disk full')));
+  await expect(host.remove(node.id)).rejects.toThrow('disk full');
+  // The machine revoked the hub's token, so the retry finds it refusing the hub rather than online.
+  expect(machine.refuses).toBe(true);
+  await vi.waitFor(() => expect(host.reachOf(node.id)).toBe('refused'), { timeout: 3_000 });
+  await expect(host.remove(node.id)).resolves.toMatchObject({ removed: true });
+  expect((await registry.machines()).map((entry) => entry.id)).not.toContain(node.id);
+});
+
+it('retries a machine whose removal could not be written, and tells the browsers to read it once it answers again', async () => {
+  const { machine, registry, node, host, notices } = await followMachine();
+  const controlBefore = machine.control;
+  vi.spyOn(registry, 'remove').mockImplementationOnce(() => Promise.reject(new Error('disk full')));
+  await expect(host.remove(node.id)).rejects.toThrow('disk full');
+  await vi.waitFor(() => expect(machine.control).not.toBe(controlBefore), { timeout: 3_000 });
+  expect(host.liveOf(node.id).reach).toBe('online');
+  await vi.waitFor(() => expect(notices).toEqual([node.id, node.id]), { timeout: 3_000 });
+});
+
+it('probes a machine whose final removal failed once the desktop links it back, and tells the browsers to read it', async () => {
+  const { registry, node, host, events, notices, clock } = await followMachine();
+  const markPending = (pending) => registry.mutate((state) => ({ state: { ...state, nodes: state.nodes.map((entry) => (entry.id === node.id ? { ...entry, removal: pending ? 'pending' : undefined } : entry)) }, result: null }));
+  // The desktop dropped the machine's last window and asks the hub to finish; the machine refuses the revoke.
+  await markPending(true);
+  await expect(host.remove(node.id, { pendingOnly: true })).resolves.toEqual({ removed: false, revoked: false });
+  // The next follow pass stops following a machine waiting to be removed, and the probe that follows forgets it.
+  clock.skew += 3_000;
+  await events.follow();
+  await vi.waitFor(() => expect(host.liveOf(node.id).reach).toBe('checking'));
+  // A preview reloaded meanwhile asks for the machine, which leaves it a state that was never probed.
+  host.want(node.id);
+
+  // The desktop adds a window back and asks the hub to link its machines, as it does after any window change.
+  await markPending(false);
+  clock.skew += 3_000;
+  await host.link(node.id);
+  await vi.waitFor(() => expect(notices).toEqual([node.id, node.id]), { timeout: 3_000 });
 });

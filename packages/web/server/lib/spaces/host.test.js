@@ -11,7 +11,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Readable } from 'node:stream';
 
 import { createSpacesHost, readOrCreateOwner, restartOpenCodeInside } from './host.js';
-import { hashProjectDirectory } from './labels.js';
+import { createSwitchController } from './routes.js';
+import { hashProjectDirectory, ROLE_SPACE, spaceResourceName } from './labels.js';
 import { createMemoryPlace } from './places/memory-place.js';
 
 const folders = [];
@@ -204,6 +205,28 @@ const until = async (check, timeoutMs = 3_000) => {
   return check();
 };
 
+/** Serves the host and returns how a browser's terminal listing of a space is answered: its status and error code. */
+const serveTerminalLists = async (host) => {
+  const app = express();
+  app.use(host.middleware);
+  const server = http.createServer(app);
+  servers.push(server);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return async (spaceId) => {
+    const directory = encodeURIComponent(`/spaces/${spaceId}/repo`);
+    const answer = await fetch(`http://127.0.0.1:${server.address().port}/api/terminal/sessions?cwd=${directory}&directory=${directory}`);
+    return [answer.status, (await answer.json().catch(() => ({}))).code];
+  };
+};
+
+/** Follows the host's spaces into a hub, and collects the space ids of the terminal notices the browsers get. */
+const followSpaces = async (host) => {
+  const hub = createGlobalMessageStreamHub({ buildOpenCodeUrl: (p) => `http://127.0.0.1:1${p}`, getOpenCodeAuthHeaders: () => ({}), deltaCoalesceWindowMs: 0, fetchImpl: async () => { throw new Error('no host upstream here'); } });
+  const notices = [];
+  await host.startEvents(hub, { broadcastUiEvent: (event) => { if (event.type === 'openchamber:terminal-sessions-changed') notices.push(event.properties.spaceId); } });
+  return notices;
+};
+
 /** One space's server: the sessions it lists, in pages of two, an event stream, and an echo socket. */
 const startSpaceServer = async ({ sessions, status = {} }) => {
   const { createUiAuth } = await import('../ui-auth/ui-auth.js');
@@ -225,6 +248,7 @@ const startSpaceServer = async ({ sessions, status = {} }) => {
   });
   app.get('/api/sessions/status', (_req, res) => res.json({ sessions: status }));
   app.get('/api/openchamber/space-task-title', (_req, res) => res.json({ title: state.taskTitle, by: 'user' }));
+  app.get('/api/terminal/sessions', (_req, res) => res.json([]));
   app.get('/api/openchamber/events', (req, res) => {
     res.setHeader('content-type', 'text/event-stream');
     res.flushHeaders();
@@ -257,7 +281,7 @@ const fakePlace = (spaces) => ({
   id: 'fake',
   check: async () => ({ available: true }),
   create: async () => {},
-  list: async () => Array.from(spaces.entries(), ([id, space]) => ({ id, name: id, project: space.project ?? 'p', created: '', state: space.running ? 'running' : 'exited', orphans: [], damaged: false, missing: [] })),
+  list: async () => Array.from(spaces.entries(), ([id, space]) => ({ id, name: id, project: space.project ?? 'p', created: '', state: space.state ?? (space.running ? 'running' : 'exited'), orphans: [], damaged: false, missing: [] })),
   exec: async (_spaceId, argv) => (argv[0] === IMAGE_CAT ? { code: 0, stdout: `${TOKEN}\n`, stderr: '' } : { code: 127, stdout: '', stderr: 'not found' }),
   execArgv: async () => [],
   connect: async (spaceId) => {
@@ -268,9 +292,24 @@ const fakePlace = (spaces) => ({
   },
   stop: async (spaceId) => { spaces.get(spaceId).running = false; },
   start: async (spaceId) => { spaces.get(spaceId).running = true; },
-  remove: async (spaceId) => { spaces.delete(spaceId); return { removed: [], failed: [] }; },
+  remove: async (spaceId) => ({ removed: spaces.delete(spaceId) ? [{ kind: 'container', name: spaceResourceName(spaceId, ROLE_SPACE) }] : [], failed: [] }),
   verify: async () => [],
 });
+
+/** Wraps the place's list: after `hold(call)`, the `call`-th list from then on waits, once the place answered, until the test calls the release it adds to `held`. */
+const holdLists = (place) => {
+  const list = place.list;
+  const held = [];
+  let callsUntilHeld = 0;
+  place.list = async () => {
+    callsUntilHeld -= 1;
+    const hold = callsUntilHeld === 0;
+    const listed = await list();
+    if (hold) await new Promise((resolve) => { held.push(resolve); });
+    return listed;
+  };
+  return { held, hold: (call = 1) => { callsUntilHeld = call; } };
+};
 
 describe('createSpacesHost: sessions and events', () => {
   const logs = [];
@@ -503,4 +542,303 @@ describe('createSpacesHost: a place that cannot be asked', () => {
     expect(asked.exec).toBe(execsBefore);
     expect(asked.connect).toBe(connectsWhileUp);
   }, 10_000);
+
+  it('answers a space whose container a delete removed as gone while another place cannot be asked, also over two deletes, and keeps retryable one its place no longer lists, with or without its record, and one whose delete removed nothing', async () => {
+    const space = await startSpaceServer({ sessions: [] });
+    const UNRECORDED = '5d1b7c2e9a40';
+    const SWITCHED = 'c0ffee0c0ffe';
+    const PARTIAL = 'feedfacefeed';
+    const spaces = new Map([ID, OTHER, UNRECORDED, SWITCHED, PARTIAL].map((spaceId) => [spaceId, { port: space.port, running: true }]));
+    const place = fakePlace(spaces);
+    let time = 1_000_000;
+    const dataDir = temporary();
+    const host = createSpacesHost({ dataDir, place, sshDockerHost: 'ssh://me@box', runCommand: async () => { throw new SpaceError('place_unreachable', 'box did not answer'); }, openCommandStream: () => { throw new SpaceError('place_unreachable', 'box did not answer'); }, now: () => time, logger: { warn: () => {}, info: () => {} } });
+    hosts.push(host);
+    // The host wrote these records when it made the spaces.
+    for (const spaceId of [ID, OTHER, SWITCHED, PARTIAL]) createSpaceRecords({ dataDir }).write(spaceId, { placeId: 'fake', network: { mode: 'open', domains: [] } });
+    const listTerminals = await serveTerminalLists(host);
+    const reached = await listTerminals(ID);
+    expect(reached).toEqual([200, undefined]);
+    // The journey removes the first space; then the Docker CLI switches to a daemon that never held the others.
+    expect(await host.journey.removeSpace(ID, { allowUnsaved: true })).toMatchObject({ removed: true });
+    spaces.delete(OTHER);
+    spaces.delete(UNRECORDED);
+    time += 3_000;
+    expect(await listTerminals(ID)).toEqual([404, 'space_removed']);
+    expect(await listTerminals(OTHER)).toEqual([503, 'place_unreachable']);
+    expect(await listTerminals(UNRECORDED)).toEqual([503, 'place_unreachable']);
+    // A delete removes the space's container but not its busy volume, and the next delete removes the volume alone.
+    place.remove = async (spaceId) => ({ removed: [{ kind: 'container', name: spaceResourceName(spaceId, ROLE_SPACE) }], failed: [{ kind: 'volume', name: 'home', message: 'volume is in use' }] });
+    expect(await host.journey.removeSpace(PARTIAL, { allowUnsaved: true })).toMatchObject({ removed: false });
+    place.remove = async (spaceId) => {
+      spaces.delete(spaceId);
+      return { removed: [{ kind: 'volume', name: 'home' }], failed: [] };
+    };
+    expect(await host.journey.removeSpace(PARTIAL, { allowUnsaved: true })).toMatchObject({ removed: true });
+    time += 3_000;
+    expect(await listTerminals(PARTIAL)).toEqual([404, 'space_removed']);
+    // The Docker CLI switches to another daemon in the middle of a delete: the delete finds nothing there and removes nothing.
+    place.remove = async (spaceId) => {
+      spaces.delete(spaceId);
+      return { removed: [], failed: [] };
+    };
+    expect(await host.journey.removeSpace(SWITCHED, { allowUnsaved: true })).toMatchObject({ removed: true });
+    time += 3_000;
+    expect(await listTerminals(SWITCHED)).toEqual([503, 'place_unreachable']);
+    // A place that lists the removed space again outweighs the removal.
+    spaces.set(ID, { port: space.port, running: true });
+    time += 3_000;
+    expect(await listTerminals(ID)).toEqual(reached);
+  });
+
+  // Deleting the record fails through a directory the host may not write to, which Windows and root do not refuse.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('tells the browsers to read a removed space again when its place goes away before the next follow pass and its record survived', async () => {
+    const space = await startSpaceServer({ sessions: [] });
+    const spaces = new Map([[ID, { port: space.port, running: true }]]);
+    const place = fakePlace(spaces);
+    let time = 1_000_000;
+    const dataDir = temporary();
+    const host = createSpacesHost({ dataDir, place, now: () => time, logger: { warn: () => {}, info: () => {} }, setTimer: () => null, clearTimer: () => {} });
+    hosts.push(host);
+    createSpaceRecords({ dataDir }).write(ID, { placeId: 'fake', network: { mode: 'open', domains: [] } });
+    const listTerminals = await serveTerminalLists(host);
+    const notices = await followSpaces(host);
+    expect(await until(() => notices.includes(ID))).toBe(true);
+    const before = notices.length;
+    // The place removes the space and then stops answering, and the host cannot write its data directory: the record stays, so the space is remembered as unreachable, and the removal note is not kept on disk.
+    const remove = place.remove;
+    place.remove = async (spaceId) => {
+      const result = await remove(spaceId);
+      place.list = async () => { throw new SpaceError('place_unreachable', 'docker did not answer'); };
+      for (const folder of ['spaces', path.join('spaces', 'records')]) fs.chmodSync(path.join(dataDir, folder), 0o500);
+      return result;
+    };
+    try {
+      expect(await host.journey.removeSpace(ID, { allowUnsaved: true })).toMatchObject({ removed: true });
+      expect(await until(() => notices.length > before)).toBe(true);
+      expect(notices.slice(before)).toEqual([ID]);
+      expect(await host.journey.listSpaces()).toMatchObject([{ id: ID, state: 'unreachable' }]);
+      time += 3_000;
+      expect(await listTerminals(ID)).toEqual([404, 'space_removed']);
+    } finally {
+      for (const folder of ['spaces', path.join('spaces', 'records')]) fs.chmodSync(path.join(dataDir, folder), 0o700);
+    }
+  });
+
+  it('tells the browsers to read a space again when its delete removed the container and left a busy volume, and answers it 404 until a place finds its container again', async () => {
+    const space = await startSpaceServer({ sessions: [] });
+    const spaces = new Map([[ID, { port: space.port, running: true }]]);
+    const place = fakePlace(spaces);
+    let time = 1_000_000;
+    const host = createSpacesHost({ dataDir: temporary(), place, now: () => time, logger: { warn: () => {}, info: () => {} }, setTimer: () => null, clearTimer: () => {} });
+    hosts.push(host);
+    const listTerminals = await serveTerminalLists(host);
+    const notices = await followSpaces(host);
+    expect(await until(() => notices.includes(ID))).toBe(true);
+    const reached = await listTerminals(ID);
+    expect(reached).toEqual([200, undefined]);
+    const before = notices.length;
+    // Docker then holds only the busy volume and lists the space as missing.
+    place.remove = async (spaceId) => {
+      spaces.set(spaceId, { state: 'missing' });
+      return { removed: [{ kind: 'container', name: spaceResourceName(spaceId, ROLE_SPACE) }], failed: [{ kind: 'volume', name: 'home', message: 'volume is in use' }] };
+    };
+    expect(await host.journey.removeSpace(ID, { allowUnsaved: true })).toMatchObject({ removed: false });
+    expect(await until(() => notices.length > before)).toBe(true);
+    expect(notices.slice(before)).toEqual([ID]);
+    // The leftover stays on the Spaces page for a delete once the volume is free.
+    expect(await host.journey.listSpaces()).toMatchObject([{ id: ID, state: 'missing' }]);
+    time += 3_000;
+    expect(await listTerminals(ID)).toEqual([404, 'space_removed']);
+    // A place that lists the space's container again outweighs the note.
+    spaces.set(ID, { port: space.port, running: true });
+    time += 3_000;
+    expect(await listTerminals(ID)).toEqual(reached);
+  });
+
+  it('answers a space it removed 404 even when its record survived and its place went away, and keeps one whose record was only forgotten retryable', async () => {
+    const space = await startSpaceServer({ sessions: [] });
+    const spaces = new Map([[ID, { port: space.port, running: true }]]);
+    const place = fakePlace(spaces);
+    let time = 1_000_000;
+    const dataDir = temporary();
+    const host = createSpacesHost({ dataDir, place, now: () => time, logger: { warn: () => {}, info: () => {} } });
+    hosts.push(host);
+    const records = createSpaceRecords({ dataDir });
+    records.write(ID, { placeId: 'fake', network: { mode: 'open', domains: [] } });
+    // A space made on an SSH machine the settings no longer name: deleting it forgets the record and nothing else.
+    records.write(OTHER, { placeId: 'docker-ssh', network: { mode: 'open', domains: [] } });
+    const listTerminals = await serveTerminalLists(host);
+    expect(await host.journey.removeSpace(ID, { allowUnsaved: true })).toMatchObject({ removed: true });
+    // Deleting its record failed, so the record is still there.
+    records.write(ID, { placeId: 'fake', network: { mode: 'open', domains: [] } });
+    expect(await host.journey.removeSpace(OTHER, { allowUnsaved: true })).toMatchObject({ removed: false });
+    // This computer's Docker stops answering.
+    place.list = async () => { throw new SpaceError('place_unreachable', 'docker did not answer'); };
+    time += 3_000;
+    expect(await listTerminals(ID)).toEqual([404, 'space_removed']);
+    expect(await listTerminals(OTHER)).toEqual([503, 'place_unreachable']);
+  });
+
+  it('answers a space removed before the host was replaced as removed, also on a host built while the delete finished, and one a healthy place only stops listing as not found, which is no removal, before and after the replacement', async () => {
+    const space = await startSpaceServer({ sessions: [] });
+    const spaces = new Map([ID, OTHER].map((spaceId) => [spaceId, { port: space.port, running: true }]));
+    const place = fakePlace(spaces);
+    let time = 1_000_000;
+    const dataDir = temporary();
+    const hostOn = () => {
+      const host = createSpacesHost({ dataDir, place, now: () => time, logger: { warn: () => {}, info: () => {} } });
+      hosts.push(host);
+      return host;
+    };
+    const first = hostOn();
+    // Turning Isolated Spaces off and on builds the next host while a delete on the first may still finish.
+    const next = hostOn();
+    let listTerminals = await serveTerminalLists(first);
+    expect(await listTerminals(OTHER)).toEqual([200, undefined]);
+    expect(await first.journey.removeSpace(ID, { allowUnsaved: true })).toMatchObject({ removed: true });
+    // The Docker CLI switches to another daemon that never held the other space; every place answers.
+    spaces.delete(OTHER);
+    time += 3_000;
+    expect(await listTerminals(OTHER)).toEqual([404, 'space_not_found']);
+    // The hub restarts, or the Machine field changes, before a browser that missed the removal reads again.
+    first.close();
+    for (const host of [next, hostOn()]) {
+      listTerminals = await serveTerminalLists(host);
+      expect(await listTerminals(ID)).toEqual([404, 'space_removed']);
+      expect(await listTerminals(OTHER)).toEqual([404, 'space_not_found']);
+    }
+    spaces.set(OTHER, { port: space.port, running: true });
+    time += 3_000;
+    expect(await listTerminals(OTHER)).toEqual([200, undefined]);
+  });
+
+  it('answers the oldest of 201 removed spaces as removed on a host that replaced the one that removed them', async () => {
+    const space = await startSpaceServer({ sessions: [] });
+    const ids = Array.from({ length: 201 }, (_, index) => index.toString(16).padStart(12, '0'));
+    const spaces = new Map(ids.map((spaceId) => [spaceId, { port: space.port, running: true }]));
+    const place = fakePlace(spaces);
+    const dataDir = temporary();
+    const first = createSpacesHost({ dataDir, place, logger: { warn: () => {}, info: () => {} } });
+    hosts.push(first);
+    for (const spaceId of ids) await first.journey.removeSpace(spaceId, { allowUnsaved: true });
+    first.close();
+    const next = createSpacesHost({ dataDir, place, logger: { warn: () => {}, info: () => {} } });
+    hosts.push(next);
+    const listTerminals = await serveTerminalLists(next);
+    expect(await listTerminals(ids[0])).toEqual([404, 'space_removed']);
+  }, 30_000);
+
+  // Writing the third space's marker fails through a directory the host may not write to, which Windows and root do not refuse.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('tells the browsers, when a Machine change replaces the host, of every space the old host removed, also one whose removal its follower had not seen yet or whose marker it could not write, and not of a space a list only missed', async () => {
+    const THIRD = 'c0ffee0c0ffe';
+    const space = await startSpaceServer({ sessions: [] });
+    const spaces = new Map([ID, OTHER, THIRD].map((spaceId) => [spaceId, { port: space.port, running: true }]));
+    const place = fakePlace(spaces);
+    const lists = holdLists(place);
+    let time = 1_000_000;
+    const dataDir = temporary();
+    const passes = [];
+    const build = () => {
+      const host = createSpacesHost({ dataDir, place, now: () => time, logger: { warn: () => {}, info: () => {} }, setTimer: (pass) => { passes.push(pass); return null; }, clearTimer: () => {} });
+      hosts.push(host);
+      return host;
+    };
+    let current = build();
+    const notices = await followSpaces(current);
+    const firstPasses = passes.splice(0);
+    const controller = createSwitchController({ getHost: () => current, setHost: (next) => { current = next; }, buildHost: async () => build(), startHost: (made) => { void followSpaces(made); }, persist: async () => {} });
+    const listTerminals = await serveTerminalLists({ middleware: (req, res, next) => current.middleware(req, res, next) });
+    expect(await until(() => notices.length === 3)).toBe(true);
+    // One space is removed, and the Docker CLI switches to a daemon that never held another; the follower tells the browsers of both.
+    spaces.delete(OTHER);
+    expect(await current.journey.removeSpace(ID, { allowUnsaved: true })).toMatchObject({ removed: true });
+    expect(await until(() => notices.length === 5)).toBe(true);
+    // The host's periodic passes read a list that still holds the third space and are still waiting for it when that space is removed and the Machine changes.
+    time += 3_000;
+    lists.hold();
+    for (const pass of firstPasses) pass();
+    expect(await until(() => lists.held.length === 1)).toBe(true);
+    const markers = path.join(dataDir, 'spaces', 'removed');
+    fs.chmodSync(markers, 0o500);
+    try {
+      expect(await current.journey.removeSpace(THIRD, { allowUnsaved: true })).toMatchObject({ removed: true });
+      const before = notices.length;
+      await controller.setMachine('nobody@box');
+      expect(notices.slice(before).sort()).toEqual([ID, THIRD].sort());
+    } finally {
+      fs.chmodSync(markers, 0o700);
+    }
+    expect(fs.existsSync(path.join(markers, THIRD))).toBe(false);
+    for (const release of lists.held) release();
+    expect(await listTerminals(THIRD)).toEqual([404, 'space_removed']);
+    expect(await listTerminals(ID)).toEqual([404, 'space_removed']);
+    expect(await listTerminals(OTHER)).toEqual([404, 'space_not_found']);
+  });
+
+  it('follows no space once closed, also when a list it was reading for either lookup of a follow pass arrives after', async () => {
+    for (const heldCall of [1, 2]) {
+      const space = await startSpaceServer({ sessions: [] });
+      const place = fakePlace(new Map([[ID, { port: space.port, running: true }]]));
+      const lists = holdLists(place);
+      let time = 1_000_000;
+      let clock = () => time;
+      const passes = [];
+      const host = createSpacesHost({ dataDir: temporary(), place, now: () => clock(), logger: { warn: () => {}, info: () => {} }, setTimer: (pass) => { passes.push(pass); return null; }, clearTimer: () => {} });
+      hosts.push(host);
+      const notices = await followSpaces(host);
+      expect(await until(() => space.state.eventStreams.length === 1 && notices.length === 1)).toBe(true);
+      // Every clock read is past the list cache, so the pass lists for the space ids and again for the places that cannot be asked; one of the two lists is held.
+      clock = () => (time += 3_000);
+      lists.hold(heldCall);
+      for (const pass of passes) pass();
+      expect(await until(() => lists.held.length === 1)).toBe(true);
+      clock = () => time;
+      host.close();
+      expect(await until(() => space.state.eventStreams.length === 0)).toBe(true);
+      for (const release of lists.held) release();
+      await sleep(500);
+      expect(space.state.eventStreams).toHaveLength(0);
+      expect(notices).toHaveLength(1);
+    }
+  });
+
+  it('tells the browsers of a removal that lands while a list read before it is still on its way', async () => {
+    const space = await startSpaceServer({ sessions: [] });
+    const place = fakePlace(new Map([[ID, { port: space.port, running: true }]]));
+    const lists = holdLists(place);
+    let time = 1_000_000;
+    const passes = [];
+    const host = createSpacesHost({ dataDir: temporary(), place, now: () => time, logger: { warn: () => {}, info: () => {} }, setTimer: (pass) => { passes.push(pass); return null; }, clearTimer: () => {} });
+    hosts.push(host);
+    const notices = await followSpaces(host);
+    expect(await until(() => notices.length === 1)).toBe(true);
+    time += 3_000;
+    lists.hold();
+    for (const pass of passes) pass();
+    expect(await until(() => lists.held.length === 1)).toBe(true);
+    expect(await host.journey.removeSpace(ID, { allowUnsaved: true })).toMatchObject({ removed: true });
+    for (const release of lists.held) release();
+    expect(await until(() => notices.length === 2)).toBe(true);
+    expect(notices).toEqual([ID, ID]);
+  });
+
+  it('drops a waiting notice when the host closes or the switch turns off', async () => {
+    const space = await startSpaceServer({ sessions: [] });
+    for (const end of ['stay open', 'close', 'switch off']) {
+      const spaces = new Map([[ID, { port: space.port, running: true }]]);
+      let current = createSpacesHost({ dataDir: temporary(), place: fakePlace(spaces), logger: { warn: () => {}, info: () => {} }, setTimer: () => null, clearTimer: () => {} });
+      hosts.push(current);
+      const notices = await followSpaces(current);
+      expect(await until(() => notices.length === 1)).toBe(true);
+      // Within a second of that notice, the notice of the removal waits for the end of the second.
+      expect(await current.journey.removeSpace(ID, { allowUnsaved: true })).toMatchObject({ removed: true });
+      await sleep(100);
+      expect(notices).toHaveLength(1);
+      if (end === 'close') current.close();
+      if (end === 'switch off') await createSwitchController({ getHost: () => current, setHost: (next) => { current = next; }, buildHost: async () => null, startHost: () => {}, persist: async () => {} }).setSwitch(false);
+      await sleep(1_200);
+      expect(notices).toHaveLength(end === 'stay open' ? 2 : 1);
+    }
+  });
 });

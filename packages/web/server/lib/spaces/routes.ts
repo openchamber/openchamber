@@ -192,6 +192,7 @@ export function createSwitchController({ getHost, setHost, buildHost, startHost,
       throw busy();
     }
     setHost(made);
+    host.handOff(made);
     host.close();
     startHost(made);
     return describeSshPlace(made);
