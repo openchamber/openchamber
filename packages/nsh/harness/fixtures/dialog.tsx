@@ -1,4 +1,4 @@
-import { signal, View } from "nsh";
+import { host, signal, Text, View } from "nsh";
 
 import { Button } from "../../src/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "../../src/ui/dialog/dialog";
@@ -10,6 +10,8 @@ import { probe } from "../probe";
 function DialogFrame(props: { state: DialogState; sheet?: boolean; rtl?: boolean }) {
   const open = signal(true);
   const name = signal("");
+  const suggestionsOpen = signal(host.params.suggestions === "true");
+  const dismissSuggestions = () => suggestionsOpen.set(false);
   const opened = probe(`open:${props.state.unit}`);
   const closed = probe(`close:${props.state.unit}`);
   const confirmed = probe(`confirm:${props.state.unit}`);
@@ -31,6 +33,8 @@ function DialogFrame(props: { state: DialogState; sheet?: boolean; rtl?: boolean
           fullWindow={props.state.fullWindow}
           showCloseButton={props.state.showCloseButton}
           sheet={props.sheet}
+          closeOnEscape={host.params.closeOnEscape === "false" ? false : undefined}
+          onCancel={probe(`cancel:${props.state.unit}`)}
         >
           <DialogHeader testID={ids.header}>
             <DialogTitle testID={ids.title}>{props.state.title}</DialogTitle>
@@ -43,7 +47,9 @@ function DialogFrame(props: { state: DialogState; sheet?: boolean; rtl?: boolean
             placeholder={props.state.field.placeholder}
             value={name()}
             onChange={(next) => name.set(next)}
+            onEscape={suggestionsOpen() ? dismissSuggestions : undefined}
           />
+          {suggestionsOpen() ? <Text>Suggested session name</Text> : null}
           <DialogFooter testID={ids.footer}>
             <Button testID={ids.cancel} variant="outline" label={props.state.cancel} onPress={() => open.set(false)} />
             <Button

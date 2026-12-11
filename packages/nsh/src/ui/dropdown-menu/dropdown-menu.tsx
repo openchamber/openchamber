@@ -345,6 +345,7 @@ export function DropdownMenuSub(props: DropdownMenuSubProps) {
           <View
             ref={tracked.ref}
             testID={props.testID}
+            disabled={disabled()}
             onFocus={tracked.onFocusIn}
             onBlur={tracked.onFocusOut}
             class={DROPDOWN_MENU_SUB_TRIGGER_CLASS}

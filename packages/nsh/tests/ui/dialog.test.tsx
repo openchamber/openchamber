@@ -52,6 +52,45 @@ describe("Dialog", () => {
     expect(probeCount(app, "close:dialog-full")).toBe(1);
   });
 
+  test("one Escape closes the dialog while its text field has focus", async () => {
+    const app = await openUnit("dialog");
+    await app.type("label:Session name", "draft");
+    expect(app.value("label:Session name")).toBe("draft");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:dialog-popup", { state: "gone" });
+    expect(probeCount(app, "cancel:dialog")).toBe(1);
+    expect(probeCount(app, "close:dialog")).toBe(1);
+  });
+
+  test("a focused field dismisses its own suggestions before the dialog", async () => {
+    const app = await openUnit("dialog", {}, { suggestions: "true" });
+    await app.type("label:Session name", "draft");
+    expect(app.shows("text:Suggested session name")).toBe(true);
+    await app.keyboard.press("escape");
+    expect(app.shows("text:Suggested session name")).toBe(false);
+    expect(shows(app, "dialog-popup")).toBe(true);
+    await app.keyboard.press("escape");
+    await app.waitFor("id:dialog-popup", { state: "gone" });
+  });
+
+  test("Escape during IME composition leaves the dialog open", async () => {
+    const app = await openUnit("dialog");
+    await app.compose("label:Session name", "あ");
+    await app.keyboard.press("escape");
+    expect(shows(app, "dialog-popup")).toBe(true);
+    expect(probeCount(app, "cancel:dialog")).toBe(0);
+    await app.compose("label:Session name", "");
+  });
+
+  test("a focused field respects closeOnEscape=false", async () => {
+    const app = await openUnit("dialog", {}, { closeOnEscape: "false" });
+    await app.type("label:Session name", "draft");
+    await app.keyboard.press("escape");
+    expect(shows(app, "dialog-popup")).toBe(true);
+    expect(probeCount(app, "cancel:dialog")).toBe(1);
+    expect(probeCount(app, "close:dialog")).toBe(0);
+  });
+
   test("a press on the backdrop closes it", async () => {
     const app = await openUnit("dialog");
     await app.press("id:dialog-backdrop", { position: { x: 8, y: 8 } });

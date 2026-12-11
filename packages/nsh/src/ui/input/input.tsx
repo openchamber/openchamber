@@ -1,5 +1,6 @@
-import { context, effect, keymap, signal, View } from "nsh";
+import { context, effect, keymap, signal, split, View } from "nsh";
 import { Input as BaseInput } from "nsh/base";
+import type { InputProps as BaseInputProps } from "nsh/base";
 
 import { reportFocus } from "../../host/focus";
 import { Edge, TopLight } from "../edge";
@@ -20,6 +21,7 @@ export type InputProps = {
   onSubmit?: (value: string) => void;
   onFocus?: () => void;
   onBlur?: () => void;
+  onEscape?: () => void;
   testID?: string;
   class?: string;
   inputClass?: string;
@@ -48,16 +50,38 @@ export function FieldEdges(props: { radius: number; invalid?: boolean }) {
   );
 }
 
-export function Input(props: InputProps) {
+export function NativeInput(props: BaseInputProps & { onEscape?: () => void }) {
+  const [keys, native] = split(props, ["onEscape", "onFocus", "onBlur", "onCompositionChange"]);
   const escapeAction = InputEscapeAction();
   const focused = signal(false);
   const composing = signal(false);
+  effect(() => {
+    if (!focused() || composing()) return;
+    const action = keys.onEscape ?? escapeAction;
+    if (action) return keymap.bind("escape", action, { when: "always", forFocus: true });
+  });
+  return (
+    <BaseInput
+      {...native}
+      onFocus={() => {
+        focused.set(true);
+        keys.onFocus?.();
+      }}
+      onBlur={() => {
+        focused.set(false);
+        composing.set(false);
+        keys.onBlur?.();
+      }}
+      onCompositionChange={(event) => {
+        composing.set(event.composing);
+        keys.onCompositionChange?.(event);
+      }}
+    />
+  );
+}
+
+export function Input(props: InputProps) {
   const report = reportFocus("input", { value: () => props.value ?? "" });
-  if (escapeAction) {
-    effect(() => {
-      if (focused() && !composing()) return keymap.bind("escape", escapeAction, { when: "always" });
-    });
-  }
   const classes = () =>
     [props.bare ? "" : FIELD_SURFACE, "w-full min-w-0 flex-row items-center px-2.5", SIZE[props.size ?? "default"], props.disabled ? "opacity-50" : "", props.class]
       .filter(Boolean)
@@ -65,7 +89,7 @@ export function Input(props: InputProps) {
   return (
     <View testID={props.testID} class={classes()}>
       {props.bare ? null : <FieldEdges radius={7} invalid={props.invalid} />}
-      <BaseInput
+      <NativeInput
         ref={report.ref}
         value={props.value ?? ""}
         placeholder={props.placeholder}
@@ -80,17 +104,14 @@ export function Input(props: InputProps) {
         onChange={({ value }) => props.onChange?.(value)}
         onSubmit={({ text }) => props.onSubmit?.(text)}
         onFocus={() => {
-          focused.set(true);
           report.onFocus();
           props.onFocus?.();
         }}
         onBlur={() => {
-          focused.set(false);
-          composing.set(false);
           report.onBlur();
           props.onBlur?.();
         }}
-        onCompositionChange={({ composing: active }) => composing.set(active)}
+        onEscape={props.onEscape}
         class={`h-[21px] flex-1 bg-transparent text-[14px] text-foreground placeholder:text-muted-foreground selection:bg-interactive-selection ${props.inputClass ?? ""}`}
       />
     </View>

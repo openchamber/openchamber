@@ -70,8 +70,12 @@ describe("DropdownMenu", () => {
     expect(app.accessibility("id:menu-reason-item")?.disabled).toBe(true);
     await expect(app.press("id:menu-reason-item")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
     expect(probeCount(app, "select:menu-reason-item")).toBe(0);
+    expect(app.accessibility("id:menu-reason-sub")?.disabled).toBe(true);
+    await expect(app.press("id:menu-reason-sub")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
     await app.hover("id:menu-reason-sub");
+    await app.wait(300);
     expect(app.count("text:JSON")).toBe(0);
+    expect(app.accessibility("id:menu-sub-trigger")?.disabled ?? false).toBe(false);
   });
 
   test("Ctrl+N and Ctrl+P move the highlight down and up past disabled items, and wrap", async () => {

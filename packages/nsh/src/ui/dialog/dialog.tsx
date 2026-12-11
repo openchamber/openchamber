@@ -7,6 +7,7 @@ import type { ButtonProps } from "../button";
 import { Edge } from "../edge";
 import { Icon } from "../icon";
 import type { IconName } from "../icon";
+import { InputEscapeAction } from "../input/input";
 
 type DialogRoot = {
   open: () => boolean;
@@ -105,6 +106,11 @@ export function DialogContent(props: DialogContentProps) {
     [LAYER, props.heldToTop ? LAYER_TOP : "", sheet() ? LAYER_SHEET : "", props.layerClass].filter(Boolean).join(" ");
   const popupClass = () =>
     [POPUP, sheet() ? POPUP_SHEET : props.fullWindow ? "" : POPUP_CORNERS, props.class].filter(Boolean).join(" ");
+  const escape = () => {
+    if (!root?.open()) return;
+    props.onCancel?.();
+    if (props.closeOnEscape !== false && root.open()) root.setOpen(false);
+  };
   return (
     <BaseDialog
       open={root?.open() ?? true}
@@ -124,7 +130,9 @@ export function DialogContent(props: DialogContentProps) {
       style={props.layerStyle}
     >
       <View testID={props.testID} class={popupClass()}>
-        <SurfaceContext.Provider value={surface}>{props.children}</SurfaceContext.Provider>
+        <InputEscapeAction.Provider value={root ? escape : null}>
+          <SurfaceContext.Provider value={surface}>{props.children}</SurfaceContext.Provider>
+        </InputEscapeAction.Provider>
         {props.showCloseButton === false ? null : (
           <View role="button" accessibilityLabel={DIALOG_CLOSE_LABEL} onPress={() => root?.setOpen(false)} class={CLOSE}>
             <Icon name="close" />
