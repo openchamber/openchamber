@@ -92,6 +92,10 @@ The series also applies [`nsh-linux-dialog-before-window-opens.patch`](patches/n
 
 [`diff-marks.patch`](patches/nsh/diff-marks.md) gives nsh-base's `DiffView` `marks`, ranges of characters with a background of their own (a find's matches). It also makes a nested `Text`'s translucent background show the one around it, in every text of the app. [`diff-scroll-to-position.patch`](patches/nsh/diff-scroll-to-position.md) gives its ref `scrollToPosition`, which brings a match into view. [`diff-rows-in-outer-scroll.patch`](patches/nsh/diff-rows-in-outer-scroll.md) makes an inline `DiffView` make only the rows its outer scroll view shows.
 
+Patches `0005` to `0009` prepare nsh-base's `Tree` for our file trees: [kept rows](patches/nsh/0005-list-kept-rows.md), [a list as wide as its widest row](patches/nsh/0006-list-fit-width.md), [presses](patches/nsh/0007-tree-press.md), [the scroll position](patches/nsh/0008-tree-scroll.md) and [sideways scrolling](patches/nsh/0009-tree-horizontal.md). `0008` needs `0005`, and `0009` needs `0006` and `0008`.
+
+**File trees answer the keyboard, on purpose.** A file tree built on `Tree` moves its selection with the arrows, Home and End, opens and closes folders with Right and Left, and jumps to a file as you type its name. React's file trees do none of it. This is how a tree is expected to work, and screen readers rely on it, so it stays: don't report it as a parity difference. Moving the selection opens nothing; a press or Return opens the file.
+
 ## A writer's worktree
 
 ```sh
