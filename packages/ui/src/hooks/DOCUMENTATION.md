@@ -171,7 +171,16 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 - iOS grants `navigator.wakeLock` only inside a tap, so the native app uses its own idle-timer plugin. Android drops the wake lock when the app leaves the screen, so it is requested again on visibility.
 - In-flight archive retries stay quiet and never open a trust prompt from a background pass.
 
+### Image object URLs
+
+- `useBlobImageUrl` owns the object URL of the Blob it shows. One layout effect keyed on that Blob creates and revokes it, so a StrictMode double run or an unmount leaves no URL behind.
+- A new Blob with the same bytes keeps the URL already painted, so the `<img>` keeps its element, its `src` and its decoded picture. A Blob of the same size and type keeps that URL while its bytes are compared; any other Blob gets a URL of its own.
+
 ## Decisions
+
+### Why an image Blob with the same bytes keeps its object URL
+
+Every echo of a sent message decodes its inline image into a new Blob: the optimistic part, the inbox echo and the history page each project the base64 again. A new object URL per Blob changed the `src` and the `StatusImage` key, so the bubble's image was remounted hidden behind the loading placeholder for a few frames after every echo. Carrying the previous Blob over in each sync write path was rejected, because a message's parts are written from many paths (event reducer, inbox merge, history page, send confirmation), and any path that missed it would bring the blink back. Comparing bytes in the one hook that turns a Blob into a URL covers them all. While the component stays mounted, the first Blob stays alive behind the kept URL as well as the store's copy.
 
 ### Why the chat timeline uses gesture generations and not timer windows
 
