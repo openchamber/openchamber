@@ -37,10 +37,17 @@ export function spawnManagedOpenCodeProcess(
     pid: owned.child.pid, ownerPid: process.pid, port: options.port, binary: options.sourceBinary, runtime: 'vscode',
   });
   let closing: Promise<void> | null = null;
+  const exited = () => owned.child.exitCode !== null || owned.child.signalCode !== null;
   const close = () => {
     if (!closing) closing = (async () => {
       await registration;
-      await owned.terminate();
+      try {
+        await owned.terminate();
+      } catch (error) {
+        if (!exited()) throw error;
+        console.warn('[opencode] OpenCode exited, but its cleanup did not finish; keeping its registry record:', error instanceof Error ? error.message : error);
+        return;
+      }
       await options.registry.unregisterManagedProcess(owned.child.pid);
     })();
     return closing;
@@ -89,5 +96,20 @@ export function spawnManagedOpenCodeProcess(
     await close();
     throw error;
   });
-  return { get url() { return url; }, ready, close };
+  const unexpectedExit = new Promise<{ code: number | null; signal: NodeJS.Signals | null } | null>((resolve) => {
+    owned.child.once('exit', (code, signal) => resolve(closing ? null : { code, signal }));
+  });
+  return { get url() { return url; }, get exited() { return exited(); }, ready, close, unexpectedExit };
+}
+
+type ManagedOpenCodeProcess = ReturnType<typeof spawnManagedOpenCodeProcess>;
+
+export function onUnexpectedExit(
+  running: ManagedOpenCodeProcess,
+  current: () => ManagedOpenCodeProcess | null,
+  report: (exit: { code: number | null }) => void,
+) {
+  void running.unexpectedExit.then((exit) => {
+    if (exit && current() === running) report(exit);
+  });
 }

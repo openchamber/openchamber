@@ -126,7 +126,14 @@ bun x esbuild src/opencode-restart.integration.ts --bundle --platform=node \
 Use the VS Code launch arguments above with `OPENCHAMBER_RESTART_TEST_DIR` set
 to `<scratch>` and `--extensionTestsPath` pointing to `restart.cjs`. The fixture
 requires `node` on `PATH`. The test checks that a failed startup reports failure
-and that a retry reports success once the server is ready.
+and that a retry reports success once the server is ready. It then makes the
+server exit on its own three times, each time leaving a child that ignores
+SIGTERM in its process group. The status must turn to `error` at once, and the
+child must get no signal until a start, a Restart or a stop ends it. The second
+time a detached descendant also keeps stderr open, so cleanup cannot finish:
+the registry entry must stay and Restart must still bring a new server back.
+The third time the exit comes while a CLI upgrade holds the manager and a stop
+waits behind it.
 
 </details>
 
