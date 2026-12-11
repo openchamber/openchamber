@@ -2467,7 +2467,7 @@ export const settingsDict = {
   'settings.openchamber.visual.goal.maxTurnsInfo': '自動進行這麼多輪後，無論是否完成，目標都會停下並交還給你。預設為 20。',
   'settings.openchamber.visual.goal.maxTurnsResetAria': '將輪次上限重設為 20',
   'settings.openchamber.visual.goal.auditTimeoutLabel': '進度檢查等待時間',
-  'settings.openchamber.visual.goal.auditTimeoutInfo': '目標在未經檢查就繼續之前等待進度檢查的時間。預設保留內建上限；自訂可設定你自己的上限；不限制會一直等到模型回答，適合會將請求排隊的慢速本機模型。暫停或停止目標仍會取消等待。',
+  'settings.openchamber.visual.goal.auditTimeoutInfo': '目標在未經檢查就繼續之前等待進度檢查的時間。預設保留內建上限；自訂可設定你自己的上限；不限制會取消 OpenChamber 自身的期限，適合會將請求排隊的慢速本機模型；連線、OpenCode 或供應商仍可能中斷過長的等待。暫停或停止目標仍會取消等待。',
   'settings.openchamber.visual.goal.auditTimeoutSecondsAria': '進度檢查等待時間（秒）',
   'settings.openchamber.visual.goal.auditTimeout.default': '預設',
   'settings.openchamber.visual.goal.auditTimeout.custom': '自訂',

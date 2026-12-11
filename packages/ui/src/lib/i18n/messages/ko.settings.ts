@@ -2598,7 +2598,7 @@ export const settingsDict = {
   'settings.openchamber.visual.goal.maxTurnsInfo': '이 횟수만큼 자동 턴을 진행하면 목표는 완료 여부와 상관없이 멈추고 사용자에게 돌아옵니다. 기본값은 20입니다.',
   'settings.openchamber.visual.goal.maxTurnsResetAria': '턴 한도를 20으로 재설정',
   'settings.openchamber.visual.goal.auditTimeoutLabel': '진행 확인 대기 시간',
-  'settings.openchamber.visual.goal.auditTimeoutInfo': '목표가 확인 없이 계속 진행하기 전에 진행 확인을 기다리는 시간입니다. 기본값은 내장 한도를 유지하고, 사용자 지정은 직접 한도를 정하며, 제한 없음은 모델이 응답할 때까지 기다립니다. 요청을 대기열에 쌓는 느린 로컬 모델에 적합합니다. 목표를 일시중지하거나 중지하면 대기는 계속 취소됩니다.',
+  'settings.openchamber.visual.goal.auditTimeoutInfo': '목표가 확인 없이 계속 진행하기 전에 진행 확인을 기다리는 시간입니다. 기본값은 내장 한도를 유지하고, 사용자 지정은 직접 한도를 정하며, 제한 없음은 OpenChamber 자체의 기한을 없앱니다. 요청을 대기열에 쌓는 느린 로컬 모델에 적합합니다. 목표를 일시중지하거나 중지하면 대기는 계속 취소됩니다.',
   'settings.openchamber.visual.goal.auditTimeoutSecondsAria': '진행 확인 대기 시간(초)',
   'settings.openchamber.visual.goal.auditTimeout.default': '기본값',
   'settings.openchamber.visual.goal.auditTimeout.custom': '사용자 지정',

@@ -2648,7 +2648,7 @@ export const settingsDict = {
   'settings.openchamber.visual.goal.maxTurnsInfo': 'After this many automatic turns a goal stops and hands back to you, done or not. 20 by default.',
   'settings.openchamber.visual.goal.maxTurnsResetAria': 'Reset the turn limit to 20',
   'settings.openchamber.visual.goal.auditTimeoutLabel': 'Progress check wait',
-  'settings.openchamber.visual.goal.auditTimeoutInfo': 'How long a goal waits for its progress check before moving on unchecked. Default keeps the built-in limit. Custom sets your own. No limit waits until the model answers, which suits a slow local model that queues requests. Pausing or stopping the goal still cancels the wait.',
+  'settings.openchamber.visual.goal.auditTimeoutInfo': 'How long a goal waits for its progress check before moving on unchecked. Default keeps the built-in limit. Custom sets your own. No limit removes OpenChamber\'s own deadline, which suits a slow local model that queues requests; the connection, OpenCode or the provider can still end a very long wait. Pausing or stopping the goal still cancels the wait.',
   'settings.openchamber.visual.goal.auditTimeoutSecondsAria': 'Progress check wait, in seconds',
   'settings.openchamber.visual.goal.auditTimeout.default': 'Default',
   'settings.openchamber.visual.goal.auditTimeout.custom': 'Custom',

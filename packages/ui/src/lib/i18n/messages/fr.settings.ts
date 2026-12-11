@@ -2495,7 +2495,7 @@ export const settingsDict = {
   'settings.openchamber.visual.goal.maxTurnsInfo': 'Après ce nombre de tours automatiques, l’objectif s’arrête et vous rend la main, terminé ou non. 20 par défaut.',
   'settings.openchamber.visual.goal.maxTurnsResetAria': 'Réinitialiser la limite de tours à 20',
   'settings.openchamber.visual.goal.auditTimeoutLabel': 'Attente du contrôle de progression',
-  'settings.openchamber.visual.goal.auditTimeoutInfo': 'Durée pendant laquelle un objectif attend son contrôle de progression avant de continuer sans contrôle. Par défaut conserve la limite intégrée. Personnalisé fixe la vôtre. Sans limite attend que le modèle réponde, utile pour un modèle local lent dont les requêtes sont mises en file. Mettre en pause ou arrêter l\'objectif annule toujours l\'attente.',
+  'settings.openchamber.visual.goal.auditTimeoutInfo': 'Durée pendant laquelle un objectif attend son contrôle de progression avant de continuer sans contrôle. Par défaut conserve la limite intégrée. Personnalisé fixe la vôtre. Sans limite supprime le délai propre à OpenChamber, utile pour un modèle local lent dont les requêtes sont mises en file ; la connexion, OpenCode ou le fournisseur peuvent encore interrompre une très longue attente. Mettre en pause ou arrêter l\'objectif annule toujours l\'attente.',
   'settings.openchamber.visual.goal.auditTimeoutSecondsAria': 'Attente du contrôle de progression, en secondes',
   'settings.openchamber.visual.goal.auditTimeout.default': 'Par défaut',
   'settings.openchamber.visual.goal.auditTimeout.custom': 'Personnalisé',

@@ -1491,7 +1491,7 @@ export const settingsDict = {
   'settings.openchamber.visual.goal.maxTurnsInfo': 'Po tylu automatycznych turach cel zatrzymuje się i wraca do Ciebie, ukończony czy nie. Domyślnie 20.',
   'settings.openchamber.visual.goal.maxTurnsResetAria': 'Przywróć limit tur do 20',
   'settings.openchamber.visual.goal.auditTimeoutLabel': 'Czas oczekiwania na kontrolę postępu',
-  'settings.openchamber.visual.goal.auditTimeoutInfo': 'Jak długo cel czeka na kontrolę postępu, zanim przejdzie dalej bez sprawdzenia. Domyślny zachowuje wbudowany limit. Własny ustawia twój. Bez limitu czeka, aż model odpowie, co pasuje do wolnego modelu lokalnego z kolejką żądań. Wstrzymanie lub zatrzymanie celu nadal przerywa oczekiwanie.',
+  'settings.openchamber.visual.goal.auditTimeoutInfo': 'Jak długo cel czeka na kontrolę postępu, zanim przejdzie dalej bez sprawdzenia. Domyślny zachowuje wbudowany limit. Własny ustawia twój. Bez limitu usuwa własny termin OpenChamber, co pasuje do wolnego modelu lokalnego z kolejką żądań; połączenie, OpenCode lub dostawca nadal mogą przerwać bardzo długie oczekiwanie. Wstrzymanie lub zatrzymanie celu nadal przerywa oczekiwanie.',
   'settings.openchamber.visual.goal.auditTimeoutSecondsAria': 'Czas oczekiwania na kontrolę postępu, w sekundach',
   'settings.openchamber.visual.goal.auditTimeout.default': 'Domyślny',
   'settings.openchamber.visual.goal.auditTimeout.custom': 'Własny',

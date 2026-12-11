@@ -2622,7 +2622,7 @@ export const settingsDict = {
   'settings.openchamber.visual.goal.maxTurnsInfo': 'אחרי מספר זה של תורות אוטומטיים היעד נעצר והשליטה חוזרת אליך, בין אם הושלם ובין אם לא. ברירת המחדל: 20.',
   'settings.openchamber.visual.goal.maxTurnsResetAria': 'איפוס מגבלת התורות ל-20',
   'settings.openchamber.visual.goal.auditTimeoutLabel': 'זמן המתנה לבדיקת התקדמות',
-  'settings.openchamber.visual.goal.auditTimeoutInfo': 'כמה זמן יעד ממתין לבדיקת ההתקדמות שלו לפני שהוא ממשיך ללא בדיקה. ברירת מחדל שומרת על המגבלה המובנית, מותאם אישית קובע מגבלה משלך, ובלי הגבלה ממתין עד שהמודל עונה – מתאים למודל מקומי איטי שמתור בקשות. השהיה או עצירה של היעד עדיין מבטלות את ההמתנה.',
+  'settings.openchamber.visual.goal.auditTimeoutInfo': 'כמה זמן יעד ממתין לבדיקת ההתקדמות שלו לפני שהוא ממשיך ללא בדיקה. ברירת מחדל שומרת על המגבלה המובנית, מותאם אישית קובע מגבלה משלך, ובלי הגבלה מסיר את המועד האחרון של OpenChamber עצמו – מתאים למודל מקומי איטי שמתור בקשות; החיבור, OpenCode או הספק עדיין יכולים לסיים המתנה ארוכה מאוד. השהיה או עצירה של היעד עדיין מבטלות את ההמתנה.',
   'settings.openchamber.visual.goal.auditTimeoutSecondsAria': 'זמן המתנה לבדיקת התקדמות, בשניות',
   'settings.openchamber.visual.goal.auditTimeout.default': 'ברירת מחדל',
   'settings.openchamber.visual.goal.auditTimeout.custom': 'מותאם אישית',

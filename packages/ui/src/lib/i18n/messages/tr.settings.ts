@@ -2487,7 +2487,7 @@ export const settingsDict = {
   'settings.openchamber.visual.goal.maxTurnsInfo': 'Bu kadar otomatik turdan sonra hedef, bitmiş olsun ya da olmasın durur ve size döner. Varsayılan 20.',
   'settings.openchamber.visual.goal.maxTurnsResetAria': 'Tur sınırını 20\'ye sıfırla',
   'settings.openchamber.visual.goal.auditTimeoutLabel': 'İlerleme kontrolü bekleme süresi',
-  'settings.openchamber.visual.goal.auditTimeoutInfo': 'Bir hedefin, kontrolsüz devam etmeden önce ilerleme kontrolünü ne kadar bekleyeceği. Varsayılan yerleşik sınırı korur. Özel kendi sınırınızı belirler. Sınırsız model yanıt verene kadar bekler; istekleri sıraya alan yavaş bir yerel model için uygundur. Hedefi duraklatmak veya durdurmak beklemeyi yine iptal eder.',
+  'settings.openchamber.visual.goal.auditTimeoutInfo': 'Bir hedefin, kontrolsüz devam etmeden önce ilerleme kontrolünü ne kadar bekleyeceği. Varsayılan yerleşik sınırı korur. Özel kendi sınırınızı belirler. Sınırsız, OpenChamber\'ın kendi süre sınırını kaldırır; istekleri sıraya alan yavaş bir yerel model için uygundur. Bağlantı, OpenCode veya sağlayıcı çok uzun bir beklemeyi yine de sonlandırabilir. Hedefi duraklatmak veya durdurmak beklemeyi yine iptal eder.',
   'settings.openchamber.visual.goal.auditTimeoutSecondsAria': 'İlerleme kontrolü bekleme süresi, saniye cinsinden',
   'settings.openchamber.visual.goal.auditTimeout.default': 'Varsayılan',
   'settings.openchamber.visual.goal.auditTimeout.custom': 'Özel',

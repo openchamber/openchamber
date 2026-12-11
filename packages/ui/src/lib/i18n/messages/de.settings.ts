@@ -2556,7 +2556,7 @@ export const settingsDict = {
   'settings.openchamber.visual.goal.maxTurnsInfo': 'Nach so vielen automatischen Zügen stoppt ein Ziel und gibt an dich zurück, ob fertig oder nicht. Standard: 20.',
   'settings.openchamber.visual.goal.maxTurnsResetAria': 'Zuglimit auf 20 zurücksetzen',
   'settings.openchamber.visual.goal.auditTimeoutLabel': 'Wartezeit der Fortschrittsprüfung',
-  'settings.openchamber.visual.goal.auditTimeoutInfo': 'Wie lange ein Ziel auf seine Fortschrittsprüfung wartet, bevor es ungeprüft weitermacht. Standard behält das eingebaute Limit. Benutzerdefiniert legt ein eigenes fest. Kein Limit wartet, bis das Modell antwortet – passend für ein langsames lokales Modell mit Warteschlange. Pausieren oder Stoppen des Ziels bricht das Warten weiterhin ab.',
+  'settings.openchamber.visual.goal.auditTimeoutInfo': 'Wie lange ein Ziel auf seine Fortschrittsprüfung wartet, bevor es ungeprüft weitermacht. Standard behält das eingebaute Limit. Benutzerdefiniert legt ein eigenes fest. Kein Limit entfernt die eigene Frist von OpenChamber – passend für ein langsames lokales Modell mit Warteschlange; Verbindung, OpenCode oder Anbieter können ein sehr langes Warten dennoch beenden. Pausieren oder Stoppen des Ziels bricht das Warten weiterhin ab.',
   'settings.openchamber.visual.goal.auditTimeoutSecondsAria': 'Wartezeit der Fortschrittsprüfung in Sekunden',
   'settings.openchamber.visual.goal.auditTimeout.default': 'Standard',
   'settings.openchamber.visual.goal.auditTimeout.custom': 'Benutzerdefiniert',

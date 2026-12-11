@@ -2598,7 +2598,7 @@ export const settingsDict = {
   "settings.openchamber.visual.goal.maxTurnsInfo": "Tras este número de turnos automáticos, el objetivo se detiene y te devuelve el control, esté terminado o no. 20 por defecto.",
   "settings.openchamber.visual.goal.maxTurnsResetAria": "Restablecer el límite de turnos a 20",
   "settings.openchamber.visual.goal.auditTimeoutLabel": "Espera de la comprobación de progreso",
-  "settings.openchamber.visual.goal.auditTimeoutInfo": "Cuánto espera un objetivo a su comprobación de progreso antes de seguir sin comprobar. Predeterminado mantiene el límite integrado. Personalizado fija el tuyo. Sin límite espera hasta que el modelo responda, lo que sirve para un modelo local lento con cola de peticiones. Pausar o detener el objetivo sigue cancelando la espera.",
+  "settings.openchamber.visual.goal.auditTimeoutInfo": "Cuánto espera un objetivo a su comprobación de progreso antes de seguir sin comprobar. Predeterminado mantiene el límite integrado. Personalizado fija el tuyo. Sin límite quita el plazo propio de OpenChamber, lo que sirve para un modelo local lento con cola de peticiones; la conexión, OpenCode o el proveedor aún pueden cortar una espera muy larga. Pausar o detener el objetivo sigue cancelando la espera.",
   "settings.openchamber.visual.goal.auditTimeoutSecondsAria": "Espera de la comprobación de progreso, en segundos",
   "settings.openchamber.visual.goal.auditTimeout.default": "Predeterminado",
   "settings.openchamber.visual.goal.auditTimeout.custom": "Personalizado",

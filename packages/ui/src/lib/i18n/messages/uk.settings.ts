@@ -2598,7 +2598,7 @@ export const settingsDict = {
   "settings.openchamber.visual.goal.maxTurnsInfo": "Після стількох автоматичних ходів ціль зупиняється й повертає керування вам, хай навіть не завершена. За замовчуванням 20.",
   "settings.openchamber.visual.goal.maxTurnsResetAria": "Скинути ліміт ходів до 20",
   "settings.openchamber.visual.goal.auditTimeoutLabel": "Очікування перевірки прогресу",
-  "settings.openchamber.visual.goal.auditTimeoutInfo": "Скільки мета чекає на перевірку прогресу, перш ніж продовжити без перевірки. За замовчуванням зберігає вбудований ліміт. Власне задає ваш. Без ліміту чекає, доки модель відповість, що підходить для повільної локальної моделі з чергою запитів. Призупинення чи зупинка цілі, як і раніше, скасовує очікування.",
+  "settings.openchamber.visual.goal.auditTimeoutInfo": "Скільки мета чекає на перевірку прогресу, перш ніж продовжити без перевірки. За замовчуванням зберігає вбудований ліміт. Власне задає ваш. Без ліміту прибирає власний термін OpenChamber, що підходить для повільної локальної моделі з чергою запитів; з'єднання, OpenCode або провайдер усе ще можуть перервати дуже довге очікування. Призупинення чи зупинка цілі, як і раніше, скасовує очікування.",
   "settings.openchamber.visual.goal.auditTimeoutSecondsAria": "Очікування перевірки прогресу, у секундах",
   "settings.openchamber.visual.goal.auditTimeout.default": "За замовчуванням",
   "settings.openchamber.visual.goal.auditTimeout.custom": "Власне",

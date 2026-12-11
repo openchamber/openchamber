@@ -2631,7 +2631,7 @@ export const settingsDict = {
   'settings.openchamber.visual.goal.maxTurnsInfo': 'この回数の自動ターンが終わると、完了したかどうかに関係なくゴールは止まり、あなたに戻ります。既定は 20 です。',
   'settings.openchamber.visual.goal.maxTurnsResetAria': 'ターン上限を 20 に戻す',
   'settings.openchamber.visual.goal.auditTimeoutLabel': '進捗チェックの待機時間',
-  'settings.openchamber.visual.goal.auditTimeoutInfo': 'ゴールがチェックなしで先に進む前に、進捗チェックを待つ時間です。デフォルトは組み込みの上限を維持し、カスタムは独自の上限を設定し、制限なしはモデルが応答するまで待ちます。リクエストをキューに入れる低速なローカルモデルに向いています。ゴールの一時停止や停止では、引き続き待機が取り消されます。',
+  'settings.openchamber.visual.goal.auditTimeoutInfo': 'ゴールがチェックなしで先に進む前に、進捗チェックを待つ時間です。デフォルトは組み込みの上限を維持し、カスタムは独自の上限を設定し、制限なしは OpenChamber 自身の期限をなくします。リクエストをキューに入れる低速なローカルモデルに向いています。ゴールの一時停止や停止では、引き続き待機が取り消されます。',
   'settings.openchamber.visual.goal.auditTimeoutSecondsAria': '進捗チェックの待機時間（秒）',
   'settings.openchamber.visual.goal.auditTimeout.default': 'デフォルト',
   'settings.openchamber.visual.goal.auditTimeout.custom': 'カスタム',

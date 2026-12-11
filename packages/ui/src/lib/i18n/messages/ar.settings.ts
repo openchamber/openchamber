@@ -2622,7 +2622,7 @@ export const settingsDict = {
   'settings.openchamber.visual.goal.maxTurnsInfo': 'بعد هذا العدد من الأدوار التلقائية يتوقف الهدف ويعيد التحكم إليك، سواء اكتمل أم لا. القيمة الافتراضية 20.',
   'settings.openchamber.visual.goal.maxTurnsResetAria': 'إعادة تعيين حد الأدوار إلى 20',
   'settings.openchamber.visual.goal.auditTimeoutLabel': 'مدة انتظار فحص التقدم',
-  'settings.openchamber.visual.goal.auditTimeoutInfo': 'المدة التي ينتظرها الهدف لفحص التقدم قبل المتابعة دون فحص. الافتراضي يحتفظ بالحد المدمج، والمخصص يضبط حدك الخاص، وبلا حد ينتظر حتى يجيب النموذج، وهو مناسب لنموذج محلي بطيء يصفّ الطلبات. إيقاف الهدف مؤقتًا أو إيقافه يلغي الانتظار دائمًا.',
+  'settings.openchamber.visual.goal.auditTimeoutInfo': 'المدة التي ينتظرها الهدف لفحص التقدم قبل المتابعة دون فحص. الافتراضي يحتفظ بالحد المدمج، والمخصص يضبط حدك الخاص، وبلا حد يزيل مهلة OpenChamber نفسها، وهو مناسب لنموذج محلي بطيء يصفّ الطلبات؛ وقد يُنهي الاتصال أو OpenCode أو المزوّد انتظارًا طويلًا جدًا. إيقاف الهدف مؤقتًا أو إيقافه يلغي الانتظار دائمًا.',
   'settings.openchamber.visual.goal.auditTimeoutSecondsAria': 'مدة انتظار فحص التقدم بالثواني',
   'settings.openchamber.visual.goal.auditTimeout.default': 'افتراضي',
   'settings.openchamber.visual.goal.auditTimeout.custom': 'مخصص',

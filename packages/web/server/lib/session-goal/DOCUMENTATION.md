@@ -606,4 +606,6 @@ runtime stop aborts the in-flight audit, and its result is dropped as stale
 without counting as a failed audit. Audits for one goal never overlap, because
 the next tick waits for the in-flight one. It is not unlimited waiting: the
 OpenCode SDK and Node `fetch` keep their own transport limits (about five
-minutes without response headers) and a provider may close the request.
+minutes without response headers; a Jev request held for 330 s was closed at 300 s and the audit fell back to the
+small model) and a provider may close the request. Replacing that transport limit would bypass the outbound-proxy
+dispatcher, so the setting stays "no OpenChamber deadline", not unlimited waiting.

@@ -63,7 +63,7 @@ In **Settings → Chat → Goal** you can set a default token budget for new goa
 
 ## Progress check deadline
 
-In **Settings → Chat → Goal**, **Progress check wait** controls how long OpenChamber waits for the model that checks a goal's progress after each turn. **Default** keeps the built-in limits. **Custom** sets your own limit in seconds (1–3600). **No limit** removes OpenChamber's own limit, which suits a local model that handles one request at a time and keeps the check waiting in a queue. Stopping, pausing or archiving the goal still cancels a waiting check, and only one check runs per goal at a time. The OpenCode connection and your provider can still end a very long request, and a check that fails still follows the usual fallback.
+In **Settings → Chat → Goal**, **Progress check wait** controls how long OpenChamber waits for the model that checks a goal's progress after each turn. **Default** keeps the built-in limits. **Custom** sets your own limit in seconds (1–3600). **No limit** removes OpenChamber's own limit, which suits a local model that handles one request at a time and keeps the check waiting in a queue. Stopping, pausing or archiving the goal still cancels a waiting check, and only one check runs per goal at a time. The connection, OpenCode and your provider can still end a very long request (one that gets no response for about five minutes is closed), and a check that fails still follows the usual fallback.
 
 ## Keep in mind
 

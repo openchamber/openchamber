@@ -2621,7 +2621,7 @@ export const settingsDict = {
   'settings.openchamber.visual.goal.maxTurnsInfo': 'Na dit aantal automatische beurten stopt een doel en geeft het terug aan jou, klaar of niet. Standaard 20.',
   'settings.openchamber.visual.goal.maxTurnsResetAria': 'Beurtenlimiet terugzetten naar 20',
   'settings.openchamber.visual.goal.auditTimeoutLabel': 'Wachttijd voor voortgangscontrole',
-  'settings.openchamber.visual.goal.auditTimeoutInfo': 'Hoe lang een doel op zijn voortgangscontrole wacht voordat het ongecontroleerd doorgaat. Standaard behoudt de ingebouwde limiet. Aangepast stelt je eigen limiet in. Geen limiet wacht tot het model antwoordt, handig voor een traag lokaal model met een wachtrij. Pauzeren of stoppen van het doel breekt het wachten nog steeds af.',
+  'settings.openchamber.visual.goal.auditTimeoutInfo': 'Hoe lang een doel op zijn voortgangscontrole wacht voordat het ongecontroleerd doorgaat. Standaard behoudt de ingebouwde limiet. Aangepast stelt je eigen limiet in. Geen limiet verwijdert de eigen deadline van OpenChamber, handig voor een traag lokaal model met een wachtrij; de verbinding, OpenCode of de provider kan een erg lange wachttijd nog steeds beëindigen. Pauzeren of stoppen van het doel breekt het wachten nog steeds af.',
   'settings.openchamber.visual.goal.auditTimeoutSecondsAria': 'Wachttijd voor voortgangscontrole, in seconden',
   'settings.openchamber.visual.goal.auditTimeout.default': 'Standaard',
   'settings.openchamber.visual.goal.auditTimeout.custom': 'Aangepast',
