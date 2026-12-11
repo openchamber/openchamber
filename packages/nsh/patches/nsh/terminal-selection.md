@@ -31,3 +31,14 @@ The rows are a virtual list, so where the pointer is among them comes from the l
 - `pointer::tests::a_drag_keeps_what_it_began_with_as_lines_drop`
 
 Not compiled or run yet. The drag itself, the double and triple clicks and the copy keys need a run in an app on macOS and on Linux.
+
+## TypeScript declarations
+
+- `TerminalCellPosition`: A cell of a `Terminal`: `line` counts from the oldest scrollback line, both from 0.
+- `TerminalSelection`: What is selected in a `Terminal` with `cellSelection`, from the first cell to the last.
+- `text`: Its text, as a copy gives it.
+- `selectWordAt`: Selects the word at a point of the terminal's box: whether there is one.
+- `extendSelectionTo`: Selects from the word `selectWordAt` selected to the one at a point of the terminal's box.
+- `scrollLines`: Scrolls `lines` lines: back when negative.
+- `cellSelection`: Select by cell, as terminals do, in place of the platform's text selection (default false; read when the terminal is made).
+- `onSelectionChange`: The user selected cells, or they are selected no longer: `null` for none.

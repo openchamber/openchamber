@@ -145,10 +145,18 @@ program-supplied glyphs are disabled. SIMD is enabled on Apple and Linux GNU
 targets. The output has one manifest and archive per target, a status file,
 build logs, a `SHA256SUMS` file and the rows for `archives.lock`.
 
+The locked binary set comes from archive build 4. Keep that run's sealed
+recipe and output, including its target manifests and `objects.json`, for an
+exact rebuild. The sealed recipe records the SDK minima and the static patch
+hash; the repo scripts are the local recipe for producing candidate archives.
+The output `SHA256SUMS` hashes to
+`f1b99acb3d6d74a93abf6fab7d1c79b203403f41617da4092306000ac37562fb`.
+
 Keep the source inputs and verified output together outside the repository.
 Copy the tested target's SHA-256 and byte count from the build output into
-`ext/ghostty-term/archives.lock`. The initial placeholder entries authorize
-no archives. Store `<target>/libghostty-vt.a`, or
+`ext/ghostty-term/archives.lock`. Ten targets have locked archives. Both Windows entries are placeholders;
+any supplied Windows archive fails verification until its real hash and size
+are known. Store `<target>/libghostty-vt.a`, or
 `<target>/ghostty-vt-static.lib` for Windows, under
 `$OPENCHAMBER_NSH_HOME/ghostty/83fb95624b04/`. The default home is
 `~/.openchamber-nsh`. `OPENCHAMBER_GHOSTTY_DIR` points directly at an
@@ -166,8 +174,10 @@ for builds and tests that require Ghostty.
 After materializing the NSH patches as described above, run
 `OPENCHAMBER_GHOSTTY_REQUIRED=1 cargo test -p ghostty-term` from
 `packages/nsh/ext/openchamber-native` with the host's checked archive.
-The adapter is a default member of that workspace. Regenerate both Rust
-lockfiles on the first build that introduces it.
+The adapter is a default member of that workspace. The Linux proof packet
+carries the `x86_64-unknown-linux-gnu` archive as a sealed input, checks its
+hash and byte count against `archives.lock`, and stages it under the job's
+private `OPENCHAMBER_NSH_HOME`. The first build verifies both Rust lockfiles.
 
 ## A writer's worktree
 

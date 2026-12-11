@@ -19,3 +19,9 @@ How well lines fit afterwards is the emulator's: `VtEmulator` cuts them, one tha
 - `a_paste_is_bracketed_when_the_program_asked`
 
 Not compiled or run yet.
+
+## TypeScript declarations
+
+- `TerminalGrid`: A size in cells.
+- `paste`: Pastes `text` as the user's own paste does: between bracketed paste's markers when the program asked for them.
+- `resetAndWrite`: Starts over from `data`, a session's history, without answering the questions in it again. `size` is the one it was written at.

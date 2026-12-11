@@ -5,7 +5,7 @@ index 081dde160eb8e61306e54d0468b74d83b831242a..28c7491ddf586e4317fe3eaebf5f3e42
 @@ -2058,6 +2058,18 @@ pub trait Interactive: Element {
          )
      }
- 
+
 +    /// A mouse button went down over it (or an element inside it): which
 +    /// button (`button`), where, and with the modifier keys. The primary
 +    /// button's press also reports [`Self::on_press_down`]; the secondary
@@ -35,18 +35,17 @@ index d96dd8a7e1b0175d2fbf33f6f5ca7ca321553728..ec10b3e53781bb4c3d9cbe3e52a76507
      EventKind::NativeEvent,
      EventKind::Dialog,
 diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
-index a0eeea2a8bff5d18df6da450947a5b23813a6192..96ff6f0f273699a8969cfb010b9448f8cf992abd 100644
 --- a/crates/nsh-core/src/ops.rs
 +++ b/crates/nsh-core/src/ops.rs
-@@ -284,6 +284,7 @@ events! {
-     BackProgress = "onBackProgress" as "": "A step of the system's back gesture that no modal takes, while the app listens (root only; Android 14 and later; payload: [`BackProgressEvent::payload`], `phase`, `progress` and `edge`).",
-     FloatingCursor = "onFloatingCursor" as "": "The keyboard's trackpad (UIKit's floating cursor: the space bar held, two fingers on an iPad's keyboard) started, moved or ended on an input that listens, and leaves the input's own caret where it is: a Rust component that draws the caret itself, such as `RichEditor`, moves it (iOS 17 and later; payload: `phase`, `\"start\"`, `\"move\"` or `\"end\"`; `position`, but at the end, the trackpad's point in the input, which moves as the finger does).",
+@@ -286,6 +286,7 @@
      Ready = "onReady": "A shader fill or effect drew its first frame for the current source (no payload; reported by the backend, once per source).",
+     DecorationPress = "onDecorationPress": "A decoration of an input's text that has a key was pressed (payload: [`crate::input_decorations::press_payload`]; the core adds `pageBounds`).",
+     DecorationHover = "onDecorationHover": "The mouse came over a decoration of an input's text that has a key, or left it (payload: [`crate::input_decorations::hover_payload`]; the core adds `pageBounds`).",
 +    MouseDown = "onMouseDown" as "": "A mouse button went down over the view or a view inside it (payload: [`EventPayload::Mouse`], its `button` naming it, with where and the modifiers). A secondary button's comes before the context menu it asks for.",
  }
- 
+
  /// What an input holds, for the system's autofill and suggestions
-@@ -522,7 +523,8 @@ pub struct MouseEvent {
+@@ -524,7 +525,8 @@
      /// The button held down, if any (a drag).
      pub pressed_button: Option<MouseButton>,
      /// The button that changed at this event: the released one on
@@ -56,10 +55,13 @@ index a0eeea2a8bff5d18df6da450947a5b23813a6192..96ff6f0f273699a8969cfb010b9448f8
      pub button: Option<MouseButton>,
      /// What the pointer is: the mouse, or a pen over a tablet (on Android
      /// also a finger, for a hover the system reports with one).
-@@ -589,6 +591,21 @@ impl MouseEvent {
-         }
-     }
- 
+@@ -588,6 +590,21 @@
+             button: None,
+             pressure: if pressed_button.is_some() { 0.5 } else { 0.0 },
+             ..Self::default()
++        }
++    }
++
 +    /// A mouse button that went down at `position` in the view and
 +    /// `page_position` in its root view, with `modifiers` held
 +    /// ([`EventKind::MouseDown`]).
@@ -72,22 +74,18 @@ index a0eeea2a8bff5d18df6da450947a5b23813a6192..96ff6f0f273699a8969cfb010b9448f8
 +        Self {
 +            button: Some(button),
 +            ..Self::new(position, page_position, modifiers, Some(button))
-+        }
-+    }
-+
-     /// A mouse button released at `position` in the view and
-     /// `page_position` in its root view, with `modifiers` held
-     /// ([`EventKind::MouseUp`]).
+         }
+     }
+
 diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/Native.java b/crates/nsh-platform-android/java/com/longbridge/nsh/Native.java
-index 4e306a1cd5f4477f1529e9430a4fa9446b611814..363b905410e011b6eea000344070ebc8f69704cc 100644
 --- a/crates/nsh-platform-android/java/com/longbridge/nsh/Native.java
 +++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Native.java
-@@ -107,6 +107,7 @@ final class Native {
-     static final int BACK_PROGRESS = 95;
-     static final int FLOATING_CURSOR = 96;
+@@ -109,6 +109,7 @@
      static final int READY = 97;
-+    static final int MOUSE_DOWN = 98;
- 
+     static final int DECORATION_PRESS = 98;
+     static final int DECORATION_HOVER = 99;
++    static final int MOUSE_DOWN = 100;
+
      /**
       * Draws the SVG {@code bytes} for a view {@code maxPx} pixels on its longer side, with its shorter side that long
 diff --git a/crates/nsh-platform-linux/src/input.rs b/crates/nsh-platform-linux/src/input.rs
@@ -161,7 +159,7 @@ index 4762f04bef6d6abb3bf3d29f9120184cabbf72c4..a602902d3631a1ee6b644900998d13b8
 @@ -3232,6 +3228,45 @@ fn mouse_up(surface: &Surface, x: f32, y: f32, state: gdk::ModifierType, button:
      }
  }
- 
+
 +/// `onMouseDown`, as [`mouse_up`], of the button that went down.
 +fn mouse_down(surface: &Surface, x: f32, y: f32, state: gdk::ModifierType, button: MouseButton) {
 +    for (id, at) in listeners(surface, EventKind::MouseDown, x, y) {
@@ -207,7 +205,7 @@ index 4762f04bef6d6abb3bf3d29f9120184cabbf72c4..a602902d3631a1ee6b644900998d13b8
 @@ -4097,6 +4132,68 @@ mod tests {
          });
      }
- 
+
 +    /// A press of any button is heard by the views under it that listen,
 +    /// inside out, each where it is in them; a release by those that
 +    /// listen to it.
@@ -360,7 +358,7 @@ index 192784df97985a8562603b87892baa25f2189aba..8ec875272ba76bfa8d5a2ba14a18d6d4
 +        surface.event(id, kind, EventPayload::Mouse(with_pen(event)));
      }
  }
- 
+
 diff --git a/crates/nsh-platform-web/src/event.rs b/crates/nsh-platform-web/src/event.rs
 index c88477590502d4f577f63550a239405f1aea20b4..bdebd3d9afdf4e142da2b81d8466686f2dbc794c 100644
 --- a/crates/nsh-platform-web/src/event.rs
@@ -411,7 +409,7 @@ index dbc61c07117c937383f796818d4b362d99e52b43..672e7e3c120769c378c93120deba306c
 +      this.event(el._id, kind, payload);
      }
    }
- 
+
 @@ -10898,7 +10903,10 @@ class Player {
        if (e.pointerType !== "mouse") return;
        // A button released while another is still held comes as a move
@@ -499,7 +497,7 @@ index e57039c67e9a3cf039f2a7de8d67a96931d87be5..31936929040ce79f172999fcfa936ff7
 +        surface.event(id, kind, payload);
      }
  }
- 
+
 diff --git a/crates/nsh-testing/src/headless/menus.rs b/crates/nsh-testing/src/headless/menus.rs
 index 3549791ff964ed3d07c011af4c0329fb4310f418..8947641689f54bfe5f45eb0ca6fc43b2b8c542b7 100644
 --- a/crates/nsh-testing/src/headless/menus.rs
@@ -547,7 +545,7 @@ index c6c5f97d3c2a6bdba008f3109a4cf5518a86267d..56fb210874087af29f7eb183a40304b3
 @@ -3314,13 +3314,13 @@ impl Screen {
          self.up_to(id, |v| v.events.contains(EventKind::ContextMenu))
      }
- 
+
 -    /// The views that hear a mouse button released on `id`: it and every
 -    /// view around it listening to `onMouseUp`, inside out, as the
 -    /// platforms walk them.

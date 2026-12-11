@@ -4,7 +4,7 @@ A view hears any mouse button come up (`onMouseUp`), but only the primary one go
 
 This adds `EventKind::MouseDown` and `Interactive::on_mouse_down`, the counterpart of `on_mouse_up`, on macOS, Linux, Windows and the web. It has no TSX handler. A secondary button's press is reported before the context menu it asks for. On macOS a Control-click is the right button, as its release is.
 
-`Native.java` gets the event's code; Android reports no mouse buttons.
+The event is internal and uses opcode 100, after `DecorationPress` (98) and `DecorationHover` (99). `Native.java` mirrors the number; Android reports no mouse buttons.
 
 ## Tests
 

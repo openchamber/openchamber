@@ -81,5 +81,5 @@ diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
 -    set_default_terminal_emulator, terminal,
 +    replay_terminal_output, set_default_terminal_emulator, terminal,
  };
- pub use crate::{
-     accordion::{
+ #[cfg(feature = "highlight")]
+ pub use crate::syntax::CodeScopes;

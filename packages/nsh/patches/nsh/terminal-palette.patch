@@ -1,5 +1,4 @@
 diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
-index 998c15fecdf76d53be492e002731755f91ea2819..6f07740d96c2f0e86c435739e96aab4c8cb25549 100644
 --- a/crates/nsh-base/src/lib.rs
 +++ b/crates/nsh-base/src/lib.rs
 @@ -122,10 +122,11 @@ pub use crate::emoji_picker::{
@@ -17,7 +16,7 @@ index 998c15fecdf76d53be492e002731755f91ea2819..6f07740d96c2f0e86c435739e96aab4c
 +    TerminalRun, TerminalSelect, TerminalSize, TerminalStyle, VtEmulator,
      set_default_terminal_emulator, terminal,
  };
- pub use crate::{
+ #[cfg(feature = "highlight")]
 diff --git a/crates/nsh-base/src/term/emulator.rs b/crates/nsh-base/src/term/emulator.rs
 index ba37f8fdc9f225ff85bfe2260c3444295234158f..b06be5ce7db72e80dc08cf8fc938ff0fe8b26126 100644
 --- a/crates/nsh-base/src/term/emulator.rs

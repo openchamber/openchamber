@@ -20,3 +20,12 @@ Without the props only the cursor's shape changes, and only for programs that as
 - `vt::tests::answers_what_colors_it_draws_with`
 
 Not compiled or run yet. The blink and the hollow cursor have no test: look at them in an app.
+
+## TypeScript declarations
+
+- `TerminalPalette`: The colors of a `Terminal` (its `palette`), as CSS colors.
+- `foreground`: The default text color.
+- `background`: The default background, as the program is told and where colors are swapped.
+- `ansi`: The 16 ANSI colors: black, red, green, yellow, blue, magenta, cyan and white, then their bright ones. Any left out stay NSH's.
+- `palette`: The colors it draws with. The view's background stays its `class` and `style`.
+- `liveCursor`: Blink the cursor while the terminal has the focus and draw it hollow while it has not (default false).

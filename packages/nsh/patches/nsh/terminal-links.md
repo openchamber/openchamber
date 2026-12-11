@@ -19,3 +19,8 @@ An address may run over wrapped lines. The punctuation after it is left out: a s
 - `pointer::tests::the_keys_that_open_a_link`
 
 Not compiled or run yet. The underline and the press need a look in an app.
+
+## TypeScript declarations
+
+- `links`: Links are pressed with Command (Apple platforms) or Control held: `http` and `https` addresses in the text and the program's own links (default false).
+- `onLinkActivate`: A link was pressed: its address, an `http` or `https` one. The app opens it.

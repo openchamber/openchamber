@@ -1343,6 +1343,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ghostty-term"
+version = "0.1.0"
+dependencies = [
+ "nsh-base",
+ "sha2",
+]
+
+[[package]]
 name = "gif"
 version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2773,6 +2781,7 @@ version = "0.1.0"
 dependencies = [
  "core-foundation-sys",
  "flate2",
+ "ghostty-term",
  "libloading",
  "net-trust 0.0.1 (git+https://github.com/anomalyco/opencode-rune?rev=e3c954cece700cbe72b341675aa8db4b9071e4f1)",
  "nsh-base",

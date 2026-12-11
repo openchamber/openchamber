@@ -26,3 +26,10 @@ Needs `mouse-down-event`.
 - `the_wheel_counts_whole_rows_and_keeps_the_rest`
 
 Not compiled or run yet. Who gets the press, the drag outside and the wheel need a run in an app with `vim` (`:set mouse=a`) and `less`.
+
+## TypeScript declarations
+
+- `mouseReporting`: Whether the program asks for the mouse.
+- `reportMouse`: The program gets the mouse while it asks for it, and Shift gives it back to the user (default false; read when the terminal is made).
+- `onMouseReportingChange`: The program asked for the mouse, or no longer does.
+- `onMiddleClick`: The middle button was pressed, and not for the program, with Shift or without.
