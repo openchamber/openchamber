@@ -306,7 +306,7 @@ test('the chats of a deleted space are grouped under its name and cannot be rest
   expect(document.querySelector('[aria-label="Delete Agent chat"]')).not.toBeNull();
 });
 
-test('right-clicking an archived row offers to copy its session ID', async () => {
+test('right-clicking an archived row offers to copy its session ID or link', async () => {
   useGlobalSessionsStore.setState({
     archivedSessions: [session('ses_copy1', 'Copy me')],
     activeSessions: [],
@@ -318,9 +318,16 @@ test('right-clicking an archived row offers to copy its session ID', async () =>
     row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
   });
   const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-  expect(items.map((item) => item.textContent)).toEqual(['Copy session ID', 'Restore', 'Delete']);
+  expect(items.map((item) => item.textContent)).toEqual(['Copy session ID', 'Copy session link', 'Restore', 'Delete']);
   await act(async () => { items[0]?.click(); });
   expect(await browser.navigator.clipboard.readText()).toBe('ses_copy1');
+  await act(async () => {
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+  });
+  await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')][1]?.click(); });
+  const copied = new URL(await browser.navigator.clipboard.readText());
+  expect(copied.origin + copied.pathname).toBe(window.location.origin + window.location.pathname);
+  expect(copied.searchParams.get('session')).toBe('ses_copy1');
   // Copying keeps the archive open; only a plain click opens the session.
   expect(useUIStore.getState().isArchivePageOpen).toBe(true);
 });

@@ -2,7 +2,7 @@ import { toast } from '@/components/ui';
 import type { I18nKey, I18nParams } from '@/lib/i18n';
 import { isChatDirectoryPath } from '@/lib/chatDirectories';
 import { openParallelComposer } from '@/lib/multirun/openParallelComposer';
-import { copyTextToClipboard } from '@/lib/clipboard';
+import { copySessionId, copySessionLink } from '@/lib/sessionClipboard';
 import { showOpenCodeStatus } from '@/lib/openCodeStatus';
 import { restartOpenCodeWithFeedback } from '@/lib/restartOpenCode';
 import { sessionEvents } from '@/lib/sessionEvents';
@@ -124,15 +124,13 @@ export const toggleSessionGoal: PaletteCommand = () => {
 export const copyCurrentSessionId = (t: Translate): PaletteCommand => () => {
   const sessionId = useSessionUIStore.getState().currentSessionId;
   if (!sessionId) return false;
-  void copyTextToClipboard(sessionId)
-    .then((result) => {
-      if (result.ok) {
-        toast.success(t('sessions.sidebar.session.copyId.success'));
-        return;
-      }
-      toast.error(t('sessions.sidebar.session.copyId.error'));
-    })
-    .catch(() => toast.error(t('sessions.sidebar.session.copyId.error')));
+  void copySessionId(sessionId, t);
+};
+
+export const copyCurrentSessionLink = (t: Translate): PaletteCommand => () => {
+  const sessionId = useSessionUIStore.getState().currentSessionId;
+  if (!sessionId) return false;
+  void copySessionLink(sessionId, t);
 };
 
 export const toggleWorkCurrentSession = (t: Translate): PaletteCommand => () => {

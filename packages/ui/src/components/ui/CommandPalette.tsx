@@ -34,7 +34,6 @@ import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import {
   addProject,
-  copyCurrentSessionId,
   openArchive,
   openMultiRun,
   openNotes,
@@ -51,7 +50,7 @@ import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { toastContextFileOpenFailure, validateContextFileOpen } from '@/lib/contextFileOpenGuard';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import type { Session } from '@/lib/opencode/model';
-import { createCommands, type CommandEntry } from './commandPaletteCreateCommands';
+import { createCommands, sessionCopyCommands, type CommandEntry } from './commandPaletteCreateCommands';
 import { formatShortcutForDisplay, getEffectiveShortcutCombo, shortcutRegistry, type ShortcutActionId } from '@/lib/shortcuts';
 import { canUseElectronDesktopIPC, getMiniChatRuntimeArgs, invokeDesktop, isDesktopShell, isVSCodeRuntime } from '@/lib/desktop';
 import { SETTINGS_PAGE_METADATA } from '@/lib/settings/metadata';
@@ -364,15 +363,7 @@ export const CommandPalette: React.FC = () => {
         searchText: t('commandPalette.item.pinSession'),
         onSelect: run(pinCurrentSession(t)),
       },
-      {
-        id: 'copy-session-id',
-        secondary: true,
-        title: t('commandPalette.item.copySessionId'),
-        icon: <Icon name="file-copy" className="me-2 h-4 w-4" />,
-        shortcutId: 'copy_current_session_id',
-        searchText: t('commandPalette.item.copySessionId'),
-        onSelect: run(copyCurrentSessionId(t)),
-      },
+      ...sessionCopyCommands({ t, run }),
       {
         id: 'open-multi-run',
         secondary: true,

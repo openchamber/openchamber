@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import type { Part } from '@/lib/opencode/model';
 import { sessionMentionChip } from '@/lib/messages/sessionMentionChip';
-import { messageText, sessionMessageReference, sessionReference, sessionReferenceKey, sessionReferencesInText } from './sessionReferences';
+import { messageText, sessionMessageReference, sessionReference, sessionReferenceKey, sessionReferencesInText, sessionTargetsToRead } from './sessionReferences';
 
 // SAFETY: message parts as the client projects them; these helpers read type, text and metadata.
 const text = (value: string): Part => ({ id: 'prt', sessionID: 'ses_a', messageID: 'msg_a', type: 'text', text: value } as Part);
@@ -39,6 +39,28 @@ describe('session references', () => {
     );
     expect(found.references.map((reference) => reference.sessionId)).toEqual(['ses_a']);
     expect(found.unresolved).toEqual([{ sessionId: 'ses_b', messageId: 'msg_1' }]);
+  });
+
+  test('a bare session id goes as the mention it was unlinked from; an id never mentioned stays text', () => {
+    const a = 'ses_0123456789abcdefABCDEF01';
+    const b = 'ses_0123456789abcdefABCDEF02';
+    const resolved = new Map([[`${a}:`, sessionReference({ id: a, title: 'A' })]]);
+    const found = sessionReferencesInText(`see ${b} and ${a}, then openchamber://session/${a}`, [], resolved);
+    expect(found.references.map((reference) => reference.sessionId)).toEqual([a]);
+    expect(found.unresolved).toEqual([]);
+  });
+
+  test('before send, a standalone bare id not read yet is looked up like a link, once', () => {
+    const a = 'ses_0123456789abcdefABCDEF01';
+    const b = 'ses_0123456789abcdefABCDEF02';
+    const c = 'ses_0123456789abcdefABCDEF03';
+    const resolved = new Map([[`${a}:`, sessionReference({ id: a, title: 'A' })]]);
+    const text = `${a} ${b}, ${b} openchamber://session/${c} ${c} x${b} \`ses_short\``;
+    expect(sessionTargetsToRead(text, [], resolved)).toEqual({
+      links: [{ sessionId: c, messageId: null }],
+      bareIds: [{ sessionId: b, messageId: null }],
+    });
+    expect(sessionTargetsToRead(`see ${a}`, [], resolved)).toEqual({ links: [], bareIds: [] });
   });
 
   test('a message link whose message had no text keeps its own key, so it still finds its chip', () => {

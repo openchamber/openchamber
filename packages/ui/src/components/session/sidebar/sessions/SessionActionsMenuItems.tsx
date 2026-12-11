@@ -8,7 +8,7 @@ import { SessionReadMenuItem } from '@/components/session/SessionReadMenuItem';
 import { openSessionInSidePanel } from '@/components/session/sessionSidePanel';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { useGuestActions } from '@/hooks/useGuestSurfaces';
-import { copyTextToClipboard } from '@/lib/clipboard';
+import { copySessionId, copySessionLink } from '@/lib/sessionClipboard';
 import { canUseElectronDesktopIPC, getMiniChatRuntimeArgs, invokeDesktop, isVSCodeRuntime } from '@/lib/desktop';
 import { guestSessionActions, type GuestActionEntry } from '@/lib/guests/actions';
 import { runGuestSessionAction } from '@/lib/guests/session-action';
@@ -162,16 +162,6 @@ export function SessionActionsMenuItems({
   const canLead = !isVSCode && !archived && !isSubtaskSession && !isOperatorChildSession(session);
   const toggleLead = () => {
     void setSessionLead(session.id, directory, !isLead).catch(() => toast.error(t('sessions.sidebar.session.lead.failed')));
-  };
-
-  const copySessionId = () => {
-    void copyTextToClipboard(session.id)
-      .then((result) => {
-        toast[result.ok ? 'success' : 'error'](t(result.ok
-          ? 'sessions.sidebar.session.copyId.success'
-          : 'sessions.sidebar.session.copyId.error'));
-      })
-      .catch(() => toast.error(t('sessions.sidebar.session.copyId.error')));
   };
 
   const loadExportRecords = useSessionMessageRecordsForExport();
@@ -613,11 +603,19 @@ export function SessionActionsMenuItems({
         </Sub>
       ) : exportMarkdownItem(false)}
       <SessionMenuItemHint hint={t('sessions.sidebar.session.menuHint.copyId')}>
-        <Item onClick={copySessionId} className="[&>svg]:me-1">
+        <Item onClick={() => { void copySessionId(session.id, t); }} className="[&>svg]:me-1">
           <Icon name="file-copy" className="me-1 h-4 w-4" />
           {t('sessions.sidebar.session.menu.copyId')}
         </Item>
       </SessionMenuItemHint>
+      {!isVSCode ? (
+        <SessionMenuItemHint hint={t('sessions.sidebar.session.menuHint.copySessionLink')}>
+          <Item onClick={() => { void copySessionLink(session.id, t); }} className="[&>svg]:me-1">
+            <Icon name="link" className="me-1 h-4 w-4" />
+            {t('sessions.sidebar.session.menu.copySessionLink')}
+          </Item>
+        </SessionMenuItemHint>
+      ) : null}
       <Separator />
 
       {!archived ? (

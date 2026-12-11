@@ -6,7 +6,7 @@ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { toast } from '@/components/ui';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu';
-import { copyTextToClipboard } from '@/lib/clipboard';
+import { copySessionId, copySessionLink } from '@/lib/sessionClipboard';
 import { cn, formatDirectoryName } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
 import { useFolderPresenceStore } from '@/lib/locations/folderPresence';
@@ -458,18 +458,6 @@ export function ArchiveSessionsView({ layout, onLeave }: {
     });
   }, [t, unarchiveSession]);
 
-  const copySessionId = React.useCallback((sessionId: string) => {
-    void copyTextToClipboard(sessionId)
-      .then((result) => {
-        if (result.ok) {
-          toast.success(t('sessions.sidebar.session.copyId.success'));
-          return;
-        }
-        toast.error(t('sessions.sidebar.session.copyId.error'));
-      })
-      .catch(() => toast.error(t('sessions.sidebar.session.copyId.error')));
-  }, [t]);
-
   const countText = (count: number) => (count === 1
     ? t('sessions.archivePage.countSingle', { count })
     : t('sessions.archivePage.countPlural', { count }));
@@ -760,9 +748,13 @@ export function ArchiveSessionsView({ layout, onLeave }: {
                       </button>
                     </ContextMenuTrigger>
                     <ContextMenuContent className="min-w-[180px]">
-                      <ContextMenuItem className="[&>svg]:me-1" onClick={() => copySessionId(session.id)}>
+                      <ContextMenuItem className="[&>svg]:me-1" onClick={() => { void copySessionId(session.id, t); }}>
                         <Icon name="file-copy" className="me-1 h-4 w-4" />
                         {t('sessions.sidebar.session.menu.copyId')}
+                      </ContextMenuItem>
+                      <ContextMenuItem className="[&>svg]:me-1" onClick={() => { void copySessionLink(session.id, t); }}>
+                        <Icon name="link" className="me-1 h-4 w-4" />
+                        {t('sessions.sidebar.session.menu.copySessionLink')}
                       </ContextMenuItem>
                       {restorable ? (
                         <ContextMenuItem className="[&>svg]:me-1" onClick={() => restoreSession(session)}>

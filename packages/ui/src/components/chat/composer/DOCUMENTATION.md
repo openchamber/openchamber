@@ -2022,9 +2022,19 @@ goes as its own context part (`sessionReferences.ts`, kinds `session` and
   read, so later edits survive. An id that was edited, now runs into the text
   around it, or names a session this server cannot read stays text, with no
   toast. Any other bare id, typed or inside longer text, is text.
+- Backspace right after a whole-session chip turns it into its bare id, caret
+  at the end (`unlinkSessionChipBeforeCaret` in `composerLanguage.ts`), so the
+  user sees the id and can edit it; the next Backspace deletes a character.
+  Delete, a selection and a message chip still remove the chip whole, and
+  Undo brings the chip back.
 - The text decides what is sent: each linked session or message once, in the
   order it appears; one deleted from the text is not sent. A link not read yet
   (typed by hand, or still loading) is read at send, so it never goes bare.
+  A bare `ses_…` id standing alone in prose (`findBareSessionIds` in
+  `lib/sessionLinks.ts`) is read at send the same way
+  (`sessionTargetsToRead`), without a toast: a session this server has goes as
+  its context part, any other id stays text. A failed read leaves the id as
+  text and the message still sends.
 - The model reads a session by name and id, with the note that the openchamber
   tool reads its messages: a whole session is too long to send. A message goes
   whole, with no cut, since the tool lists a session's latest messages but
@@ -2034,6 +2044,17 @@ goes as its own context part (`sessionReferences.ts`, kinds `session` and
   in Markdown mode through `MarkdownLink`), and open the session, or the
   session at that message, in the app. Mentions are not linked issues: sending
   one records nothing on the session.
+### Why Backspace unlinks a session chip instead of deleting it
+
+A chip hides its link, so one Backspace that took the whole reference left the
+user no way to see or fix the id short of retyping it. Unlinking first shows
+the id where the chip was. The bare id still reaches the model as the same
+context part: Backspace changes what the user sees, not what is sent. Since a
+draft is saved without the composer's read sessions, a bare id is read again at
+send, as a link is; otherwise a reload between Backspace and send would drop
+the reference. Message chips are left out because their bare form would drop
+the message.
+
 - VS Code keeps session links inert (its sessions live on its own OpenCode),
   so it offers neither the `@` sessions nor the chips.
 

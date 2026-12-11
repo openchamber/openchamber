@@ -4,7 +4,7 @@ import { Direction, EditorView } from '@codemirror/view';
 
 import { confirmMention, dismissMention } from '../../language/mentions';
 import type { ComposerLanguageContext } from '../../language/tokenize';
-import { composerLanguage, setLanguageContext } from '../composerLanguage';
+import { composerLanguage, setLanguageContext, unlinkSessionChipBeforeCaret } from '../composerLanguage';
 
 const context = (overrides: Partial<ComposerLanguageContext> = {}): ComposerLanguageContext => ({
     inputMode: 'normal',
@@ -246,6 +246,29 @@ describe('composerLanguage — attachment citations', () => {
             ['openchamber://session/ses_a', 'Tweet writing'],
             ['https://chamber.example/?session=ses_a&message=msg_1', 'Draft three'],
         ]);
+    });
+
+    test('Backspace after a session chip turns it into its id; the next Backspace deletes a character', () => {
+        const chips = new Map([
+            ['ses_a:', { label: 'Tweet writing', title: 'Tweet writing', iconHref: '#oc-chat-3' }],
+            ['ses_a:msg_1', { label: 'Draft three', title: 'Draft three', iconHref: '#oc-double-quotes-l' }],
+        ]);
+        const doc = 'see openchamber://session/ses_a now openchamber://session/ses_a?message=msg_1';
+        const ctx = context({ sessionLinkChips: chips });
+        let state = stateWith(doc, ctx);
+        const backspaceAt = (anchor: number, head = anchor) => {
+            state = state.update({ selection: { anchor, head } }).state;
+            return unlinkSessionChipBeforeCaret({ state, dispatch: (transaction) => { state = transaction.state; } });
+        };
+
+        expect(backspaceAt('see openchamber://session/ses_a'.length)).toBe(true);
+        expect(state.doc.toString()).toBe('see ses_a now openchamber://session/ses_a?message=msg_1');
+        expect(state.selection.main.head).toBe('see ses_a'.length);
+        expect(citationChips(state).map(([, label]) => label)).toEqual(['Draft three']);
+        expect(backspaceAt('see ses_a'.length)).toBe(false);
+
+        expect(backspaceAt(state.doc.length)).toBe(false);
+        expect(backspaceAt(4, 'see ses_a'.length)).toBe(false);
     });
 
     test('keeps a chip and the punctuation typed after it on one line, outside the chip', () => {

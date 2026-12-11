@@ -11,6 +11,7 @@ import { remarkMathCompatibility } from './remarkMathCompatibility';
 import { rehypeMarkdownPolicy, rehypeRestoreMarkdownLinks } from './rehypeMarkdownPolicy';
 import { rehypeTextDirection } from './rehypeTextDirection';
 import { isInvisibleText } from '@/lib/invisibleText';
+import { buildSessionLink, findBareSessionIds } from '@/lib/sessionLinks';
 import { remarkPluginsWithoutSingleTilde, strictTildes } from './streamdownGfm';
 
 // external: https://github.com/micromark/micromark#syntax-extensions GFM and CJK registrations merge, so both must disable single tildes.
@@ -67,14 +68,18 @@ function remarkSessionLinks() {
       for (let i = 0; i < children.length; i++) {
         const child = children[i];
         if (child.type !== 'text') { walk(child); continue; }
-        const matches = Array.from(child.value.matchAll(/\bopenchamber:\/\/session\/[A-Za-z0-9_-]{1,128}(?:\?message=[A-Za-z0-9_-]{1,128})?/g));
+        const matches = [
+          ...Array.from(child.value.matchAll(/\bopenchamber:\/\/session\/[A-Za-z0-9_-]{1,128}(?:\?message=[A-Za-z0-9_-]{1,128})?/g), (match) => ({ start: match.index, text: match[0], url: match[0] })),
+          ...findBareSessionIds(child.value).map(({ start, sessionId }) => ({ start, text: sessionId, url: buildSessionLink(sessionId) })),
+        ].sort((a, b) => a.start - b.start);
         if (matches.length === 0) continue;
         const replacement: RootContent[] = [];
         let offset = 0;
         for (const match of matches) {
-          if (match.index > offset) replacement.push({ type: 'text', value: child.value.slice(offset, match.index) });
-          replacement.push({ type: 'link', url: match[0], children: [{ type: 'text', value: match[0] }] });
-          offset = match.index + match[0].length;
+          if (match.start < offset) continue;
+          if (match.start > offset) replacement.push({ type: 'text', value: child.value.slice(offset, match.start) });
+          replacement.push({ type: 'link', url: match.url, children: [{ type: 'text', value: match.text }] });
+          offset = match.start + match.text.length;
         }
         if (offset < child.value.length) replacement.push({ type: 'text', value: child.value.slice(offset) });
         children.splice(i, 1, ...replacement);

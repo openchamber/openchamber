@@ -1,6 +1,6 @@
 
-import { RangeSetBuilder, StateEffect, StateField, type Transaction } from '@codemirror/state';
-import { Decoration, Direction, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
+import { Prec, RangeSetBuilder, StateEffect, StateField, type StateCommand, type Transaction } from '@codemirror/state';
+import { Decoration, Direction, EditorView, keymap, WidgetType, type DecorationSet } from '@codemirror/view';
 
 import { CHIP_TRAILING_PUNCTUATION, INLINE_REFERENCE_CHIP_CLASS, REFERENCE_CHIP_LABEL_CLASS, SKILL_CHIP_ICON_HREF } from '@/lib/messages/inlineMessageLinks';
 import { getFileTypeIconHref } from '@/lib/fileTypeIcons';
@@ -74,6 +74,7 @@ class ReferenceChipWidget extends WidgetType {
             dismissName?: string;
             unavailable?: boolean;
             openTarget?: string;
+            unlinkText?: string;
         } = {},
     ) {
         super();
@@ -82,11 +83,12 @@ class ReferenceChipWidget extends WidgetType {
     get dismissName() { return this.options.dismissName; }
     get unavailable() { return this.options.unavailable === true; }
     get openTarget() { return this.options.openTarget; }
+    get unlinkText() { return this.options.unlinkText; }
 
     eq(other: ReferenceChipWidget): boolean {
         return other.label === this.label && other.title === this.title && other.iconHref === this.iconHref
             && other.dismissName === this.dismissName && other.unavailable === this.unavailable
-            && other.openTarget === this.openTarget;
+            && other.openTarget === this.openTarget && other.unlinkText === this.unlinkText;
     }
 
     toDOM(view: EditorView): HTMLElement {
@@ -200,7 +202,9 @@ function referenceChips(text: string, context: ComposerLanguageContext, typingEn
     if (context.sessionLinkChips?.size) {
         for (const range of findSessionLinks(text, context.sessionLinkOrigins ?? [])) {
             const chip = context.sessionLinkChips.get(sessionLinkKey(range.target));
-            if (chip) chips.push({ start: range.start, end: range.end, widget: new ReferenceChipWidget(chip.label, chip.title, chip.iconHref) });
+            if (!chip) continue;
+            const unlinkText = range.target.messageId === null ? range.target.sessionId : undefined;
+            chips.push({ start: range.start, end: range.end, widget: new ReferenceChipWidget(chip.label, chip.title, chip.iconHref, { unlinkText }) });
         }
     }
 
@@ -322,11 +326,32 @@ const chipOpening = EditorView.domEventHandlers({
     },
 });
 
+export const unlinkSessionChipBeforeCaret: StateCommand = ({ state, dispatch }) => {
+    const { main } = state.selection;
+    if (state.selection.ranges.length > 1 || !main.empty) return false;
+    const found: Array<{ from: number; to: number; text: string }> = [];
+    state.field(decorationField).chips.between(main.head, main.head, (from, to, value) => {
+        const widget: unknown = value.spec.widget;
+        if (to === main.head && widget instanceof ReferenceChipWidget && widget.unlinkText) found.push({ from, to, text: widget.unlinkText });
+    });
+    const [unlink] = found;
+    if (!unlink) return false;
+    const { from, to, text } = unlink;
+    dispatch(state.update({
+        changes: { from, to, insert: text },
+        selection: { anchor: from + text.length },
+        userEvent: 'delete.backward',
+        scrollIntoView: true,
+    }));
+    return true;
+};
+
 export function composerLanguage(initial: ComposerLanguageContext = EMPTY_CONTEXT) {
     return [
         languageContextField.init(() => initial),
         decorationField,
         mentionChipDismissal,
         chipOpening,
+        Prec.high(keymap.of([{ key: 'Backspace', run: unlinkSessionChipBeforeCaret }])),
     ];
 }

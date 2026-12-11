@@ -1,7 +1,7 @@
 
 import { opencodeClient } from '@/lib/opencode/client';
 import type { Message, Part, Session } from '@/lib/opencode/model';
-import { findSessionLinks, sessionLinkKey, type SessionLinkTarget } from '@/lib/sessionLinks';
+import { findBareSessionIds, findSessionLinks, sessionLinkKey, type SessionLinkTarget } from '@/lib/sessionLinks';
 import { ensureGlobalSessionsLoaded, resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 
 import type { ComposerContextReference } from './submit/buildOutgoingMessage';
@@ -52,8 +52,6 @@ export const sessionReferenceKey = (reference: { sessionId: string; messageId?: 
     messageId: reference.messageId ?? null,
 });
 
-export const sessionLinkText = (sessionId: string): string => `openchamber://session/${sessionId}`;
-
 export const loadSessionLinkReference = async (target: SessionLinkTarget): Promise<SessionReference | null> => {
     const snapshot = await ensureGlobalSessionsLoaded();
     const session = [...snapshot.activeSessions, ...snapshot.archivedSessions].find((entry) => entry.id === target.sessionId);
@@ -61,6 +59,26 @@ export const loadSessionLinkReference = async (target: SessionLinkTarget): Promi
     if (!target.messageId) return sessionReference(session);
     const message = await opencodeClient.getSessionMessage(session.id, target.messageId, resolveGlobalSessionDirectory(session));
     return sessionMessageReference(session, message) ?? { ...sessionReference(session), messageId: target.messageId };
+};
+
+export const sessionTargetsToRead = (
+    text: string,
+    ownOrigins: readonly string[],
+    resolved: ReadonlyMap<string, SessionReference>,
+) => {
+    const links = findSessionLinks(text, ownOrigins)
+        .map((range) => range.target)
+        .filter((target) => !resolved.has(sessionLinkKey(target)));
+    const queued = new Set(links.map(sessionLinkKey));
+    const bareIds: SessionLinkTarget[] = [];
+    for (const { sessionId } of findBareSessionIds(text)) {
+        const target = { sessionId, messageId: null };
+        const key = sessionLinkKey(target);
+        if (resolved.has(key) || queued.has(key)) continue;
+        queued.add(key);
+        bareIds.push(target);
+    }
+    return { links, bareIds };
 };
 
 type MentionsInText = { references: SessionReference[]; unresolved: SessionLinkTarget[] };
@@ -73,11 +91,15 @@ export const sessionReferencesInText = (
     const references: SessionReference[] = [];
     const unresolved: SessionLinkTarget[] = [];
     const seen = new Set<string>();
-    for (const { target } of findSessionLinks(text, ownOrigins)) {
+    const mentions = [
+        ...findSessionLinks(text, ownOrigins).map(({ start, target }) => ({ start, target, bare: false })),
+        ...findBareSessionIds(text).map(({ start, sessionId }) => ({ start, target: { sessionId, messageId: null }, bare: true })),
+    ].sort((a, b) => a.start - b.start);
+    for (const { target, bare } of mentions) {
         const key = sessionLinkKey(target);
-        if (seen.has(key)) continue;
-        seen.add(key);
         const reference = resolved.get(key);
+        if (seen.has(key) || (bare && !reference)) continue;
+        seen.add(key);
         if (reference) references.push(reference);
         else unresolved.push(target);
     }

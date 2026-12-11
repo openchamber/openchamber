@@ -18,7 +18,7 @@ import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatch
 import { useTrackerUrlMatcher } from '@/lib/trackers/matchTrackerUrl';
 import { type ComposerReference } from '../../composer/composerReferences';
 import { findReferenceLinks, findWebLinks, referenceLinkChip, referenceLinksInText, referenceTextLinks, withoutReferenceSourceLinks } from '../../composer/referenceLinks';
-import { loadSessionLinkReference, sessionReferenceKey, sessionReferencesInText, type SessionReference } from '../../composer/sessionReferences';
+import { loadSessionLinkReference, sessionReferenceKey, sessionReferencesInText, sessionTargetsToRead, type SessionReference } from '../../composer/sessionReferences';
 import { PastedSessionIds, sessionLinkOverPastedId, type PastedSessionIdRange } from '../../composer/pastedSessionIds';
 import { findSessionLinks, sessionLinkKey, type SessionLinkTarget } from '@/lib/sessionLinks';
 import { sessionMentionChip } from '@/lib/messages/sessionMentionChip';
@@ -191,15 +191,17 @@ export function useComposerLanguage({
 
     const readSessionMentionsBeforeSend = React.useCallback(async (text: string): Promise<boolean> => {
         if (isVSCodeRuntime()) return true;
-        const pending = findSessionLinks(text, sessionLinkOrigins)
-            .map((range) => range.target)
-            .filter((target) => !sessionMentionsRef.current.has(sessionLinkKey(target)));
+        const { links: pending, bareIds } = sessionTargetsToRead(text, sessionLinkOrigins, sessionMentionsRef.current);
         const linkReads = findWebLinks(text).flatMap(({ link }) => referenceLinkReadsRef.current.get(link) ?? []);
-        if (pending.length === 0 && linkReads.length === 0) return true;
+        if (pending.length === 0 && bareIds.length === 0 && linkReads.length === 0) return true;
         if (sessionMentionReadRef.current) return false;
         sessionMentionReadRef.current = true;
         try {
-            await Promise.all([pending.length > 0 ? resolveSessionLinks(pending, true) : null, ...linkReads]);
+            await Promise.all([
+                pending.length > 0 ? resolveSessionLinks(pending, true) : null,
+                bareIds.length > 0 ? resolveSessionLinks(bareIds, false) : null,
+                ...linkReads,
+            ]);
         } finally {
             sessionMentionReadRef.current = false;
         }

@@ -4,7 +4,7 @@ import { Icon } from '@/components/icon/Icon';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import type { useI18n } from '@/lib/i18n';
 import type { ShortcutActionId } from '@/lib/shortcuts';
-import { openNewWorktreeDialog, toggleSessionGoal } from '@/lib/paletteCommands';
+import { copyCurrentSessionId, copyCurrentSessionLink, openNewWorktreeDialog, toggleSessionGoal } from '@/lib/paletteCommands';
 import { createWorktreeSession } from '@/lib/worktreeSessionCreator';
 import { machineProjectInView } from '@/lib/worktrees/machineProjectInView';
 import { openOrToggleLeadDraft } from '@/sync/session-lead';
@@ -67,4 +67,24 @@ export const createCommands = ({ t, run, startSession }: { t: ReturnType<typeof 
     searchText: t('settings.openchamber.keyboardShortcuts.action.toggle_session_goal.label'),
     onSelect: run(toggleSessionGoal),
   },
+];
+
+export const sessionCopyCommands = ({ t, run }: { t: ReturnType<typeof useI18n>['t']; run: Run }): CommandEntry[] => [
+  {
+    id: 'copy-session-id',
+    secondary: true,
+    title: t('commandPalette.item.copySessionId'),
+    icon: <Icon name="file-copy" className="me-2 h-4 w-4" />,
+    shortcutId: 'copy_current_session_id',
+    searchText: t('commandPalette.item.copySessionId'),
+    onSelect: run(copyCurrentSessionId(t)),
+  },
+  ...(!isVSCodeRuntime() ? [{
+    id: 'copy-session-link',
+    secondary: true,
+    title: t('commandPalette.item.copySessionLink'),
+    icon: <Icon name="link" className="me-2 h-4 w-4" />,
+    searchText: t('commandPalette.item.copySessionLink'),
+    onSelect: run(copyCurrentSessionLink(t)),
+  }] : []),
 ];

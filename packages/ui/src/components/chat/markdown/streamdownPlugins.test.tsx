@@ -209,6 +209,14 @@ describe('Streamdown processing policy', () => {
     expect(render('![bad](data:image/png;base64,bad)').querySelector('img')?.getAttribute('data-oc-media-source')).toBeNull();
   });
 
+  test('links a bare session id in prose, never in code, a longer word or a path', () => {
+    const id = 'ses_0123456789abcdefABCDEF01';
+    const links = (source: string) => Array.from(render(source).querySelectorAll('a')).map(a => [a.textContent, a.getAttribute('href')]);
+    expect(links(`See ${id}, and (${id}).`)).toEqual([[id, `openchamber://session/${id}`], [id, `openchamber://session/${id}`]]);
+    expect(links(`\`${id}\` and\n\n\`\`\`\n${id}\n\`\`\`\n`)).toEqual([]);
+    expect(links(`x${id} ${id}_x ${id}-1 logs/${id} ${id}.json ses_short openchamber://session/${id}`)).toEqual([[`openchamber://session/${id}`, `openchamber://session/${id}`]]);
+  });
+
   test('links an address written without a protocol, and leaves names, files and code as text', () => {
     const links = (source: string, raw = false, streaming = false) => Array.from(render(source, raw, false, false, streaming).querySelectorAll('a')).map(a => [a.textContent, a.getAttribute('href')]);
     expect(links('See github.com/openchamber/openchamber, models.dev. Try (z.ai), prozorro.gov.ua and api.example.com:8443/v1?x=1#top.')).toEqual([

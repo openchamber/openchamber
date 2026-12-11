@@ -1,10 +1,9 @@
 
 import type { ChangeDesc } from '@codemirror/state';
 
-import { findSessionLinks } from '@/lib/sessionLinks';
+import { buildSessionLink, findSessionLinks } from '@/lib/sessionLinks';
 
 import type { ComposerChange, ComposerSelection } from './editor/ComposerEditor';
-import { sessionLinkText } from './sessionReferences';
 
 export interface PastedSessionIdRange {
     readonly sessionId: string;
@@ -56,7 +55,7 @@ export const sessionLinkOverPastedId = (
     ownOrigins: readonly string[],
 ): { link: string; selection: ComposerSelection } | null => {
     if (value.slice(range.from, range.to) !== range.sessionId) return null;
-    const link = sessionLinkText(range.sessionId);
+    const link = buildSessionLink(range.sessionId);
     const next = `${value.slice(0, range.from)}${link}${value.slice(range.to)}`;
     if (!findSessionLinks(next, ownOrigins).some((found) => found.start === range.from && found.link === link)) return null;
     const shifted = (position: number): number => {

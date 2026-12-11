@@ -257,6 +257,8 @@ unchanged renders avoid the forced layout.
 Desktop and Capacitor window addresses do not open their sessions elsewhere, so
 they copy native deep links. Web copies its own address. VS Code supplies no
 message link because its private OpenCode sessions may be absent from desktop.
+The sidebar's Copy session link follows the same rule through the same builder
+(`lib/sessionLinkForm.ts`, `buildSessionTargetLink`), and VS Code hides it.
 
 ### Why dynamic diff previews use unified and not split layout
 
