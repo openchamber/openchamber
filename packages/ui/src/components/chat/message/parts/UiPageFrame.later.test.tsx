@@ -22,7 +22,7 @@ Object.assign(globalThis, {
 type SentAnswer = { sessionId: string; callId: string; notDrawn?: string[] };
 const answers: SentAnswer[] = [];
 const revealed: (string | undefined)[] = [];
-mock.module('@/lib/i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
+mock.module('@/lib/i18n', () => ({ useI18n: () => ({ t: (key: string) => key }), isRightToLeft: () => false }));
 mock.module('@/components/ui', () => ({ toast: { error: () => undefined } }));
 mock.module('@/lib/renderPageAnswer', () => ({
   answerRenderedPage: async (answer: SentAnswer) => {

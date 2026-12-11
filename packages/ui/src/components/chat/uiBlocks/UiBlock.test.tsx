@@ -63,13 +63,13 @@ afterAll(async () => {
 const themeSystem = { currentTheme: getDefaultTheme(false) } as React.ContextType<typeof ThemeSystemContext>;
 // A key per draw: a reused instance would keep the previous block's sent state.
 let drawn = 0;
-const render = (source: string, blockHost: React.ComponentProps<typeof UiBlock>['host']) => {
+const render = (source: string, blockHost: React.ComponentProps<typeof UiBlock>['host'], outlineNoteAnswer = false) => {
   const key = ++drawn;
   return act(() => root.render(
     <I18nProvider>
       <ThemeSystemContext.Provider value={themeSystem}>
         <SyncRuntimeContext.Provider value={runtime}>
-          <UiBlock key={key} source={source} complete host={blockHost} />
+          <UiBlock key={key} source={source} complete host={blockHost} outlineNoteAnswer={outlineNoteAnswer} />
         </SyncRuntimeContext.Provider>
       </ThemeSystemContext.Provider>
     </I18nProvider>,
@@ -321,7 +321,7 @@ test('the host\'s controls stay under the block on every tab', async () => {
   await act(() => root.render(
     <I18nProvider>
       <ThemeSystemContext.Provider value={themeSystem}>
-        <UiBlock key={++drawn} source={tabbedForm} complete host={{ kind: 'page', submit: async () => {}, answered: null }} actions={<button type="button">Decline</button>} />
+        <UiBlock key={++drawn} source={tabbedForm} complete host={{ kind: 'page', submit: async () => {}, answered: null }} actions={() => <button type="button">Decline</button>} />
       </ThemeSystemContext.Provider>
     </I18nProvider>,
   ));
@@ -491,10 +491,12 @@ describe('a note on one question', () => {
 
 test('a page whose question is its buttons can be answered with the note alone', async () => {
   const answers: Answer[] = [];
-  await draw('root = Stack([q, Row([a, b])])\nq = Text("Which fix?")\na = Button("Minimal", "primary", "minimal")\nb = Button("Full", "secondary", "full")', async (answer) => { answers.push(answer); });
+  await render('root = Stack([q, Row([a, b])])\nq = Text("Which fix?")\na = Button("Minimal", "primary", "minimal")\nb = Button("Full", "secondary", "full")', { kind: 'page', submit: async (answer) => { answers.push(answer); }, answered: null }, true);
   await press('Add a note');
   const only = () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Answer with the note only');
   expect(only()?.disabled).toBe(true);
+  expect(only()?.className).toContain('oc-raised');
+  expect(only()?.className).not.toContain('text-muted-foreground');
   const field = host.querySelector('textarea');
   if (!field) throw new Error('Expected the note field');
   // SAFETY: React keeps a textarea's props under this key, onChange among them.
@@ -503,6 +505,62 @@ test('a page whose question is its buttons can be answered with the note alone',
   await act(async () => only()?.click());
   expect(answers[0].data).toEqual({ values: {}, note: 'neither, ask the author' });
   expect(answers[0].summary).toBe('Note: neither, ask the author');
+});
+
+test('a shared page keeps the quiet note-only button', async () => {
+  await draw('root = Stack([q, Row([a, b])])\nq = Text("Which fix?")\na = Button("Minimal", "primary", "minimal")\nb = Button("Full", "secondary", "full")', async () => {});
+  await press('Add a note');
+  const only = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Answer with the note only');
+  expect(only?.className).toContain('text-muted-foreground');
+  expect(only?.className).not.toContain('oc-raised');
+});
+
+test('passes note presence to page actions for both form notes and Choice notes', async () => {
+  const form = 'root = Stack([scope])\nscope = Choice("scope", ["API", "Links"], "Scope")';
+  const key = ++drawn;
+  await act(() => root.render(
+    <I18nProvider>
+      <ThemeSystemContext.Provider value={themeSystem}>
+        <SyncRuntimeContext.Provider value={runtime}>
+          <UiBlock
+            key={key}
+            source={form}
+            complete
+            host={{ kind: 'page', submit: async () => {}, answered: null }}
+            actions={(hasNote) => <button type="button" data-has-note={String(hasNote)}>Decline</button>}
+          />
+        </SyncRuntimeContext.Provider>
+      </ThemeSystemContext.Provider>
+    </I18nProvider>,
+  ));
+  const hasNoteAttr = () => host.querySelector<HTMLButtonElement>('button[data-has-note]')?.dataset.hasNote;
+  expect(hasNoteAttr()).toBe('false');
+
+  const setTextarea = async (textarea: HTMLTextAreaElement, value: string) => {
+    // SAFETY: React keeps a textarea's props under this key, onChange among them.
+    const handlers = Object.entries(textarea).find(([name]) => name.startsWith('__reactProps'))?.[1] as { onChange: (event: { target: { value: string } }) => void };
+    await act(async () => handlers.onChange({ target: { value } }));
+  };
+
+  await press('Add a note');
+  const formNote = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Note"]');
+  if (!formNote) throw new Error('Expected form note field');
+  await setTextarea(formNote, '   ');
+  expect(hasNoteAttr()).toBe('false');
+  await setTextarea(formNote, 'Wait for review');
+  expect(hasNoteAttr()).toBe('true');
+  await setTextarea(formNote, '');
+  expect(hasNoteAttr()).toBe('false');
+
+  const addChoiceNote = host.querySelector<HTMLButtonElement>('button[aria-label="Add a note to Scope"]');
+  if (!addChoiceNote) throw new Error('Expected Choice note button');
+  await act(async () => addChoiceNote.click());
+  const choiceNote = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Note on Scope"]');
+  if (!choiceNote) throw new Error('Expected Choice note field');
+  await setTextarea(choiceNote, 'Public routes only');
+  expect(hasNoteAttr()).toBe('true');
+  await setTextarea(choiceNote, '   ');
+  expect(hasNoteAttr()).toBe('false');
 });
 
 describe('a Steps block', () => {

@@ -54,13 +54,13 @@ export function NoteToggle({ onOpen }: { onOpen: () => void }) {
   );
 }
 
-export function NoteOnlyButton({ note, disabled, onAnswer, className }: { note: string; disabled?: boolean; onAnswer: () => void; className?: string }) {
+export function NoteOnlyButton({ note, disabled, onAnswer, className, outline = false }: { note: string; disabled?: boolean; onAnswer: () => void; className?: string; outline?: boolean }) {
   const { t } = useI18n();
   return (
     <UiButton
       type="button"
-      variant="ghost"
-      className={cn('text-muted-foreground hover:bg-transparent hover:text-foreground', className)}
+      variant={outline ? 'outline' : 'ghost'}
+      className={cn(outline ? 'w-fit' : 'text-muted-foreground hover:bg-transparent hover:text-foreground', className)}
       disabled={disabled || !note.trim()}
       onClick={onAnswer}
     >
