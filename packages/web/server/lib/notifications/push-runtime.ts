@@ -20,6 +20,7 @@ interface PushSubscription {
 
 interface UiVisibility {
   visible: boolean;
+  desktopActive: boolean;
   updatedAt: number;
   platform: string | undefined;
 }
@@ -345,7 +346,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
   const MOBILE_PLATFORMS = new Set(['ios', 'android']);
   const isMobilePlatform = (platform: string | undefined) => platform !== undefined && MOBILE_PLATFORMS.has(platform);
 
-  const updateUiVisibility = (token: string, visible: boolean, platform?: string, clientId?: string) => {
+  const updateUiVisibility = (token: string, visible: boolean, platform?: string, clientId?: string, desktopActive?: boolean) => {
     if (!token) return;
     const now = Date.now();
     const clientKey = clientId ?? '';
@@ -357,7 +358,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
     const existing = clients.get(clientKey);
     const nextPlatform = platform ? platform : existing?.platform;
     clients.delete(clientKey);
-    clients.set(clientKey, { visible: Boolean(visible), updatedAt: now, platform: nextPlatform });
+    clients.set(clientKey, { visible: Boolean(visible), desktopActive: desktopActive === true, updatedAt: now, platform: nextPlatform });
     if (clients.size > MAX_VISIBILITY_CLIENTS_PER_TOKEN) {
       const oldest = clients.keys().next().value;
       if (oldest !== undefined) clients.delete(oldest);
@@ -380,7 +381,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
     pruneUiVisibility();
     for (const clients of uiVisibilityByToken.values()) {
       for (const state of clients.values()) {
-        if (state.visible === true && !isMobilePlatform(state.platform)) {
+        if ((state.visible === true || state.desktopActive === true) && !isMobilePlatform(state.platform)) {
           return true;
         }
       }

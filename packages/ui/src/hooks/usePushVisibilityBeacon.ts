@@ -1,5 +1,6 @@
 import React from 'react';
-import { isWebRuntime } from '@/lib/desktop';
+import { isDesktopShell, isWebRuntime } from '@/lib/desktop';
+import { getDesktopSystemIdleState } from '@/lib/desktopSystemIdle';
 import { getClientPlatform, isCapacitorApp } from '@/lib/platform';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 
@@ -26,7 +27,7 @@ const resolveVisibilityState = (): 'visible' | 'hidden' => {
   return document.visibilityState === 'visible' && document.hasFocus() ? 'visible' : 'hidden';
 };
 
-const sendVisibility = (visible: boolean) => {
+const sendVisibility = (visible: boolean, desktopActive?: boolean) => {
   if (!isWebRuntime() && !isCapacitorApp()) {
     return;
   }
@@ -36,7 +37,8 @@ const sendVisibility = (visible: boolean) => {
     return;
   }
 
-  void apis.push.setVisibility({ visible, platform: getClientPlatform(), clientId: getClientId() });
+  const payload = { visible, platform: getClientPlatform(), clientId: getClientId() };
+  void apis.push.setVisibility(desktopActive === undefined ? payload : { ...payload, desktopActive });
 };
 
 export const usePushVisibilityBeacon = (options?: { enabled?: boolean }) => {
@@ -50,8 +52,8 @@ export const usePushVisibilityBeacon = (options?: { enabled?: boolean }) => {
     const renewVisible = isCapacitorApp()
       ? () => sendVisibility(true)
       : () => { if (resolveVisibilityState() === 'visible') sendVisibility(true); };
-    const setBeating = (beating: boolean) => {
-      if (beating && interval === null) interval = window.setInterval(renewVisible, HEARTBEAT_MS);
+    const setBeating = (beating: boolean, beat: () => void = renewVisible) => {
+      if (beating && interval === null) interval = window.setInterval(beat, HEARTBEAT_MS);
       if (!beating && interval !== null) {
         window.clearInterval(interval);
         interval = null;
@@ -93,6 +95,81 @@ export const usePushVisibilityBeacon = (options?: { enabled?: boolean }) => {
 
     if (typeof document === 'undefined') {
       return;
+    }
+
+    if (isDesktopShell()) {
+      let reportSeq = 0;
+      let lastDesktopActive: boolean | null = null;
+      let pausedBySystem = false;
+
+      const post = (visible: boolean, desktopActive: boolean) => {
+        lastDesktopActive = desktopActive;
+        sendVisibility(visible, desktopActive);
+      };
+
+      const report = () => {
+        const visible = resolveVisibilityState() === 'visible';
+        if (visible) pausedBySystem = false;
+        if (pausedBySystem) return;
+        const seq = ++reportSeq;
+        if (visible) {
+          setBeating(true, report);
+          post(true, true);
+          return;
+        }
+
+        setBeating(true, report);
+        void getDesktopSystemIdleState().then((state) => {
+          if (seq !== reportSeq || pausedBySystem) return;
+          if (state?.active === true) {
+            post(false, true);
+          } else if (lastDesktopActive !== false) {
+            post(false, false);
+          }
+        });
+      };
+
+      const handleSystemIdleState = (event: Event) => {
+        // SAFETY: preload dispatches this DOM event with a CustomEvent detail.
+        const detail = (event as CustomEvent<{ active?: boolean; reason?: string }>).detail;
+        if (detail?.reason === 'resume' || detail?.active === true) {
+          pausedBySystem = false;
+          report();
+          return;
+        }
+        if (detail?.active === false && detail?.reason !== 'resume') {
+          pausedBySystem = true;
+          reportSeq += 1;
+          setBeating(false);
+          if (lastDesktopActive !== false) post(false, false);
+        }
+      };
+
+      const reportPageHidden = () => {
+        reportSeq += 1;
+        setBeating(false);
+        post(false, false);
+      };
+
+      report();
+
+      document.addEventListener('visibilitychange', report);
+      window.addEventListener('pagehide', reportPageHidden);
+      window.addEventListener('pageshow', report);
+      window.addEventListener('focus', report);
+      window.addEventListener('blur', report);
+      window.addEventListener('openchamber:system-idle-state', handleSystemIdleState);
+
+      return () => {
+        reportSeq += 1;
+        setBeating(false);
+        document.removeEventListener('visibilitychange', report);
+        window.removeEventListener('pagehide', reportPageHidden);
+        window.removeEventListener('pageshow', report);
+        window.removeEventListener('focus', report);
+        window.removeEventListener('blur', report);
+        window.removeEventListener('openchamber:system-idle-state', handleSystemIdleState);
+      };
     }
 
     const report = () => {

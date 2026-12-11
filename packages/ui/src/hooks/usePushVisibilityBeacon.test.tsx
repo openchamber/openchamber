@@ -4,20 +4,21 @@ import { createRoot, type Root } from 'react-dom/client';
 import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
 import { usePushVisibilityBeacon } from './usePushVisibilityBeacon';
 
-type VisibilityPayload = { visible: boolean; platform?: string; clientId?: string };
+type VisibilityPayload = { visible: boolean; platform?: string; clientId?: string; desktopActive?: boolean };
+type DesktopIdleState = { state: 'active' | 'idle' | 'locked' | 'unknown'; active: boolean };
 
 let dom: ReturnType<typeof installHookTestDom>;
 let root: Root;
 let location: PropertyDescriptor | undefined;
 let visibilityCalls: VisibilityPayload[];
 
-const Beacon = () => {
-  usePushVisibilityBeacon();
+const Beacon = ({ enabled = true }: { enabled?: boolean }) => {
+  usePushVisibilityBeacon({ enabled });
   return null;
 };
 
-const mount = async () => {
-  await act(async () => root.render(<Beacon />));
+const mount = async (enabled = true) => {
+  await act(async () => root.render(<Beacon enabled={enabled} />));
 };
 const setFocus = (value: boolean) =>
   Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => value });
@@ -25,6 +26,39 @@ const fire = async (type: string) => {
   await act(async () => {
     window.dispatchEvent(new Event(type));
   });
+};
+const fireSystemIdle = async (active: boolean) => {
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent('openchamber:system-idle-state', { detail: { active } }));
+  });
+};
+const fireSystemIdleState = async (detail: { state: DesktopIdleState['state']; active: boolean; reason: string }) => {
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent('openchamber:system-idle-state', { detail }));
+  });
+};
+const flush = async () => {
+  await act(async () => {
+    for (let tick = 0; tick < 5; tick += 1) await Promise.resolve();
+  });
+};
+const useElectronDesktop = (read: () => Promise<DesktopIdleState>) => {
+  Reflect.set(window, '__OPENCHAMBER_ELECTRON__', { runtime: 'electron' });
+  Reflect.set(window, '__OPENCHAMBER_DESKTOP__', { invoke: () => read() });
+};
+const captureHeartbeat = () => {
+  const interval = spyOn(window, 'setInterval');
+  return {
+    restore: () => interval.mockRestore(),
+    beat: async () => {
+      const callback = interval.mock.calls[0]?.[0];
+      if (!(callback instanceof Function)) throw new Error('Expected heartbeat interval callback');
+      await act(async () => {
+        callback();
+        await Promise.resolve();
+      });
+    },
+  };
 };
 
 beforeEach(() => {
@@ -45,6 +79,8 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   Reflect.deleteProperty(window, '__OPENCHAMBER_RUNTIME_APIS__');
+  Reflect.deleteProperty(window, '__OPENCHAMBER_ELECTRON__');
+  Reflect.deleteProperty(window, '__OPENCHAMBER_DESKTOP__');
   Reflect.deleteProperty(document, 'visibilityState');
   Reflect.deleteProperty(document, 'hasFocus');
   if (location) Object.defineProperty(window, 'location', location);
@@ -60,6 +96,7 @@ test('sends one stable client id across focus, blur, and heartbeat', async () =>
     const [initial] = visibilityCalls;
     expect(initial.visible).toBe(true);
     expect(initial.platform).toBe('web');
+    expect(initial.desktopActive).toBeUndefined();
     expect(typeof initial.clientId).toBe('string');
     expect((initial.clientId ?? '').length).toBeGreaterThan(0);
 
@@ -80,5 +117,163 @@ test('sends one stable client id across focus, blur, and heartbeat', async () =>
     expect(new Set(visibilityCalls.map((payload) => payload.clientId)).size).toBe(1);
   } finally {
     interval.mockRestore();
+  }
+});
+
+test('reports an active unfocused desktop and renews it on the heartbeat', async () => {
+  useElectronDesktop(async () => ({ state: 'active', active: true }));
+  const heartbeat = captureHeartbeat();
+  try {
+    await mount();
+    expect(visibilityCalls[0]).toMatchObject({ visible: true, platform: 'desktop', desktopActive: true });
+
+    setFocus(false);
+    await fire('blur');
+    await flush();
+    expect(visibilityCalls.at(-1)).toMatchObject({ visible: false, desktopActive: true });
+
+    await heartbeat.beat();
+    await flush();
+    expect(visibilityCalls.at(-1)).toMatchObject({ visible: false, desktopActive: true });
+    expect(visibilityCalls.filter((payload) => payload.visible === false)).toHaveLength(2);
+  } finally {
+    heartbeat.restore();
+  }
+});
+
+test('sends idle once and does not repeat it every heartbeat', async () => {
+  useElectronDesktop(async () => ({ state: 'idle', active: false }));
+  const heartbeat = captureHeartbeat();
+  try {
+    await mount();
+    setFocus(false);
+    await fire('blur');
+    await flush();
+    expect(visibilityCalls.at(-1)).toMatchObject({ visible: false, desktopActive: false });
+
+    const count = visibilityCalls.length;
+    await heartbeat.beat();
+    await flush();
+    expect(visibilityCalls).toHaveLength(count);
+  } finally {
+    heartbeat.restore();
+  }
+});
+
+test('pauses polling on lock and resumes when the system becomes active again', async () => {
+  useElectronDesktop(async () => ({ state: 'active', active: true }));
+  const heartbeat = captureHeartbeat();
+  try {
+    await mount();
+
+    await fireSystemIdle(false);
+    expect(visibilityCalls.at(-1)).toMatchObject({ visible: false, desktopActive: false });
+
+    await fireSystemIdle(true);
+    await flush();
+    expect(visibilityCalls.at(-1)).toMatchObject({ visible: true, desktopActive: true });
+  } finally {
+    heartbeat.restore();
+  }
+});
+
+test('reports an inactive desktop when the page unloads', async () => {
+  useElectronDesktop(async () => ({ state: 'active', active: true }));
+  const heartbeat = captureHeartbeat();
+  try {
+    await mount();
+    await fire('pagehide');
+    expect(visibilityCalls.at(-1)).toMatchObject({ visible: false, desktopActive: false });
+  } finally {
+    heartbeat.restore();
+  }
+});
+
+test('ignores an idle result that arrives after the beacon is disabled', async () => {
+  let resolveIdle!: (state: DesktopIdleState) => void;
+  useElectronDesktop(() => new Promise((resolve) => { resolveIdle = resolve; }));
+  const heartbeat = captureHeartbeat();
+  try {
+    await mount();
+    setFocus(false);
+    await fire('blur');
+    const count = visibilityCalls.length;
+
+    await act(async () => root.render(<Beacon enabled={false} />));
+    await act(async () => {
+      resolveIdle({ state: 'idle', active: false });
+      await Promise.resolve();
+    });
+    await flush();
+    expect(visibilityCalls).toHaveLength(count);
+  } finally {
+    heartbeat.restore();
+  }
+});
+
+test('ignores an idle result that arrives after the window refocused', async () => {
+  let resolveIdle!: (state: DesktopIdleState) => void;
+  useElectronDesktop(() => new Promise((resolve) => { resolveIdle = resolve; }));
+  const heartbeat = captureHeartbeat();
+  try {
+    await mount();
+
+    setFocus(false);
+    await fire('blur');
+    setFocus(true);
+    await fire('focus');
+    expect(visibilityCalls.at(-1)).toMatchObject({ visible: true, desktopActive: true });
+
+    await act(async () => {
+      resolveIdle({ state: 'idle', active: false });
+      await Promise.resolve();
+    });
+    await flush();
+    expect(visibilityCalls.at(-1)).toMatchObject({ visible: true, desktopActive: true });
+  } finally {
+    heartbeat.restore();
+  }
+});
+
+test('clears a suspend pause on resume and recovers on the next heartbeat', async () => {
+  let idleActive = false;
+  useElectronDesktop(async () => ({ state: idleActive ? 'active' : 'idle', active: idleActive }));
+  const heartbeat = captureHeartbeat();
+  try {
+    await mount();
+    setFocus(false);
+    await fire('blur');
+    await flush();
+    expect(visibilityCalls.at(-1)).toMatchObject({ visible: false, desktopActive: false });
+
+    await fireSystemIdleState({ state: 'locked', active: false, reason: 'suspend' });
+    const count = visibilityCalls.length;
+    await fireSystemIdleState({ state: 'idle', active: false, reason: 'resume' });
+    await flush();
+    expect(visibilityCalls).toHaveLength(count);
+
+    idleActive = true;
+    await heartbeat.beat();
+    await flush();
+    expect(visibilityCalls.at(-1)).toMatchObject({ visible: false, desktopActive: true });
+  } finally {
+    heartbeat.restore();
+  }
+});
+
+test('clears a screen-lock pause when the window regains focus', async () => {
+  useElectronDesktop(async () => ({ state: 'active', active: true }));
+  const heartbeat = captureHeartbeat();
+  try {
+    await mount();
+
+    await fireSystemIdleState({ state: 'locked', active: false, reason: 'lock-screen' });
+    expect(visibilityCalls.at(-1)).toMatchObject({ visible: false, desktopActive: false });
+
+    setFocus(true);
+    await fire('focus');
+    expect(visibilityCalls.at(-1)).toMatchObject({ visible: true, desktopActive: true });
+  } finally {
+    heartbeat.restore();
   }
 });

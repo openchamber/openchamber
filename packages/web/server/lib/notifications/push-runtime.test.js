@@ -163,6 +163,45 @@ describe('push runtime visibility tracking', () => {
     runtime.updateUiVisibility('shared', false, 'desktop', 'window-a');
     expect(runtime.isAnyUiVisible()).toBe(false);
   });
+
+  it('treats an unfocused but active desktop as interactive without marking the UI visible', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+
+    const runtime = createRuntime();
+    runtime.updateUiVisibility('desktop', false, 'desktop', 'window-a', true);
+
+    expect(runtime.isAnyUiVisible()).toBe(false);
+    expect(runtime.isUiVisible('desktop')).toBe(false);
+    expect(runtime.isAnyInteractiveClientVisible()).toBe(true);
+
+    runtime.updateUiVisibility('desktop', false, 'desktop', 'window-a', false);
+    expect(runtime.isAnyInteractiveClientVisible()).toBe(false);
+  });
+
+  it('expires an unfocused active desktop like any other visibility heartbeat', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+
+    const runtime = createRuntime();
+    runtime.updateUiVisibility('desktop', false, 'desktop', 'window-a', true);
+    expect(runtime.isAnyInteractiveClientVisible()).toBe(true);
+
+    vi.advanceTimersByTime(30_001);
+
+    expect(runtime.isAnyUiVisible()).toBe(false);
+    expect(runtime.isAnyInteractiveClientVisible()).toBe(false);
+  });
+
+  it('never counts a phone as interactive, even when it reports an active desktop', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+
+    const runtime = createRuntime();
+    runtime.updateUiVisibility('phone', false, 'ios', 'phone', true);
+
+    expect(runtime.isAnyInteractiveClientVisible()).toBe(false);
+  });
 });
 
 describe('push subscription persistence', () => {
