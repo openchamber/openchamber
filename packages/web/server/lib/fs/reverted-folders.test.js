@@ -39,7 +39,7 @@ const write = (relative) => {
 const revertDeletes = (...files) => {
   for (const relative of files) fs.rmSync(path.join(repo, relative));
 };
-const remove = (files, directory = repo, turns = [{ since: TURN_START, until: TURN_END }]) => removeRevertedFolders({ directory, files, turns }, depsFor(directory));
+const remove = async (files, directory = repo, turns = [{ since: TURN_START, until: TURN_END }]) => (await removeRevertedFolders({ directory, files, turns, removeIgnored: true }, depsFor(directory))).removed;
 const before = (relative) => stamps.set(relative, { birthtimeMs: TURN_START - 1_000, ctimeMs: TURN_START + 500 });
 
 beforeEach(() => {
@@ -83,14 +83,43 @@ describe('removeRevertedFolders', () => {
     expect(exists('empty-dir')).toBe(false);
   });
 
-  it('removes an ignored folder the turn made, with everything in it', async () => {
+  it('keeps an ignored folder holding files until the person confirms, and lists it', async () => {
+    fs.appendFileSync(path.join(repo, '.gitignore'), 'exports/\n');
+    write('exports/report.csv');
+
+    const result = await removeRevertedFolders({ directory: repo, files: [], turns: [{ since: TURN_START, until: TURN_END }] }, depsFor(repo));
+
+    expect(result).toEqual({ removed: [], needsConfirmation: [path.join(repo, 'exports')], checkedAt: expect.any(Number) });
+    expect(exists('exports/report.csv')).toBe(true);
+  });
+
+  it('keeps a file that appeared in an ignored folder after the check the person confirmed', async () => {
+    fs.appendFileSync(path.join(repo, '.gitignore'), 'exports/\n');
+    write('exports/report.csv');
+    const asked = await removeRevertedFolders({ directory: repo, files: [], turns: [{ since: TURN_START, until: null }] }, depsFor(repo));
+    stamps.set('exports/late.csv', { birthtimeMs: asked.checkedAt + 1_000, ctimeMs: asked.checkedAt + 1_000 });
+    write('exports/late.csv');
+
+    await removeRevertedFolders({ directory: repo, files: [], removeIgnored: true, turns: [{ since: TURN_START, until: asked.checkedAt }] }, depsFor(repo));
+
+    expect(exists('exports/late.csv')).toBe(true);
+  });
+
+  it('removes an ignored folder the turn made, with everything in it, once confirmed', async () => {
     write('build/out/o.bin');
     write('node_modules/pkg/index.js');
 
-    await remove([]);
+    const result = await removeRevertedFolders({ directory: repo, files: [], removeIgnored: true, turns: [{ since: TURN_START, until: TURN_END }] }, depsFor(repo));
 
+    expect(result.needsConfirmation).toEqual([]);
     expect(exists('build')).toBe(false);
     expect(exists('node_modules')).toBe(false);
+  });
+
+  it('removes an ignored folder the turn made without a file in it, without asking', async () => {
+    fs.mkdirSync(path.join(repo, 'build/out'), { recursive: true });
+
+    expect(await remove([])).toEqual([path.join(repo, 'build')]);
   });
 
   it('removes a folder left holding only ignored files the turn made', async () => {

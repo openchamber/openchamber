@@ -1,0 +1,105 @@
+/** Confirmation before a revert deletes ignored folders that hold files. */
+export const revertIgnoredFoldersI18n = {
+  en: {
+    'chat.revertIgnoredFolders.title': 'Delete ignored folders?',
+    'chat.revertIgnoredFolders.description': 'These folders were created while the reverted turns ran, but they may also hold files you added. Git ignores them, so a deleted file cannot be restored.',
+    'chat.revertIgnoredFolders.delete': 'Delete folders',
+    'chat.revertIgnoredFolders.keep': 'Keep folders',
+  },
+  de: {
+    'chat.revertIgnoredFolders.title': 'Ignorierte Ordner löschen?',
+    'chat.revertIgnoredFolders.description': 'Diese Ordner wurden erstellt, während die zurückgesetzten Schritte liefen, können aber auch Dateien enthalten, die du hinzugefügt hast. Git ignoriert sie, deshalb lässt sich eine gelöschte Datei nicht wiederherstellen.',
+    'chat.revertIgnoredFolders.delete': 'Ordner löschen',
+    'chat.revertIgnoredFolders.keep': 'Ordner behalten',
+  },
+  fr: {
+    'chat.revertIgnoredFolders.title': 'Supprimer les dossiers ignorés ?',
+    'chat.revertIgnoredFolders.description': 'Ces dossiers ont été créés pendant les tours annulés, mais ils peuvent aussi contenir des fichiers que vous avez ajoutés. Git les ignore, donc un fichier supprimé ne peut pas être restauré.',
+    'chat.revertIgnoredFolders.delete': 'Supprimer les dossiers',
+    'chat.revertIgnoredFolders.keep': 'Conserver les dossiers',
+  },
+  nl: {
+    'chat.revertIgnoredFolders.title': 'Genegeerde mappen verwijderen?',
+    'chat.revertIgnoredFolders.description': 'Deze mappen zijn gemaakt terwijl de teruggedraaide beurten liepen, maar kunnen ook bestanden bevatten die jij hebt toegevoegd. Git negeert ze, dus een verwijderd bestand kan niet worden hersteld.',
+    'chat.revertIgnoredFolders.delete': 'Mappen verwijderen',
+    'chat.revertIgnoredFolders.keep': 'Mappen behouden',
+  },
+  'zh-CN': {
+    'chat.revertIgnoredFolders.title': '删除被忽略的文件夹？',
+    'chat.revertIgnoredFolders.description': '这些文件夹是在被撤销的轮次运行期间创建的，但其中也可能有你添加的文件。Git 会忽略它们，因此删除的文件无法恢复。',
+    'chat.revertIgnoredFolders.delete': '删除文件夹',
+    'chat.revertIgnoredFolders.keep': '保留文件夹',
+  },
+  'zh-TW': {
+    'chat.revertIgnoredFolders.title': '刪除被忽略的資料夾？',
+    'chat.revertIgnoredFolders.description': '這些資料夾是在被還原的回合執行期間建立的，但其中也可能有你新增的檔案。Git 會忽略它們，因此刪除的檔案無法復原。',
+    'chat.revertIgnoredFolders.delete': '刪除資料夾',
+    'chat.revertIgnoredFolders.keep': '保留資料夾',
+  },
+  uk: {
+    'chat.revertIgnoredFolders.title': 'Видалити ігноровані теки?',
+    'chat.revertIgnoredFolders.description': 'Ці теки створено, поки виконувалися скасовані ходи, але в них можуть бути й файли, які додали ви. Git їх ігнорує, тому видалений файл не можна відновити.',
+    'chat.revertIgnoredFolders.delete': 'Видалити теки',
+    'chat.revertIgnoredFolders.keep': 'Залишити теки',
+  },
+  es: {
+    'chat.revertIgnoredFolders.title': '¿Eliminar las carpetas ignoradas?',
+    'chat.revertIgnoredFolders.description': 'Estas carpetas se crearon mientras se ejecutaban los turnos revertidos, pero también pueden contener archivos que añadiste tú. Git las ignora, así que un archivo eliminado no se puede restaurar.',
+    'chat.revertIgnoredFolders.delete': 'Eliminar carpetas',
+    'chat.revertIgnoredFolders.keep': 'Conservar carpetas',
+  },
+  'pt-BR': {
+    'chat.revertIgnoredFolders.title': 'Excluir as pastas ignoradas?',
+    'chat.revertIgnoredFolders.description': 'Essas pastas foram criadas enquanto os turnos revertidos eram executados, mas também podem conter arquivos que você adicionou. O Git as ignora, então um arquivo excluído não pode ser restaurado.',
+    'chat.revertIgnoredFolders.delete': 'Excluir pastas',
+    'chat.revertIgnoredFolders.keep': 'Manter pastas',
+  },
+  ko: {
+    'chat.revertIgnoredFolders.title': '무시된 폴더를 삭제할까요?',
+    'chat.revertIgnoredFolders.description': '이 폴더들은 되돌린 턴이 실행되는 동안 만들어졌지만, 직접 추가한 파일이 들어 있을 수도 있습니다. Git이 무시하는 폴더라서 삭제한 파일은 복원할 수 없습니다.',
+    'chat.revertIgnoredFolders.delete': '폴더 삭제',
+    'chat.revertIgnoredFolders.keep': '폴더 유지',
+  },
+  pl: {
+    'chat.revertIgnoredFolders.title': 'Usunąć ignorowane foldery?',
+    'chat.revertIgnoredFolders.description': 'Te foldery powstały podczas cofniętych tur, ale mogą też zawierać pliki dodane przez Ciebie. Git je ignoruje, więc usuniętego pliku nie da się przywrócić.',
+    'chat.revertIgnoredFolders.delete': 'Usuń foldery',
+    'chat.revertIgnoredFolders.keep': 'Zachowaj foldery',
+  },
+  ja: {
+    'chat.revertIgnoredFolders.title': '無視されているフォルダーを削除しますか？',
+    'chat.revertIgnoredFolders.description': 'これらのフォルダーは取り消したターンの実行中に作成されましたが、あなたが追加したファイルが入っている可能性もあります。Git は無視しているため、削除したファイルは復元できません。',
+    'chat.revertIgnoredFolders.delete': 'フォルダーを削除',
+    'chat.revertIgnoredFolders.keep': 'フォルダーを残す',
+  },
+  tr: {
+    'chat.revertIgnoredFolders.title': 'Yok sayılan klasörler silinsin mi?',
+    'chat.revertIgnoredFolders.description': 'Bu klasörler geri alınan turlar çalışırken oluşturuldu, ancak senin eklediğin dosyalar da içerebilir. Git bunları yok saydığı için silinen bir dosya geri getirilemez.',
+    'chat.revertIgnoredFolders.delete': 'Klasörleri sil',
+    'chat.revertIgnoredFolders.keep': 'Klasörleri koru',
+  },
+  ar: {
+    'chat.revertIgnoredFolders.title': 'هل تريد حذف المجلدات المتجاهَلة؟',
+    'chat.revertIgnoredFolders.description': 'أُنشئت هذه المجلدات أثناء تشغيل الجولات التي جرى التراجع عنها، لكنها قد تحتوي أيضًا على ملفات أضفتها أنت. يتجاهلها Git، لذلك لا يمكن استعادة أي ملف محذوف.',
+    'chat.revertIgnoredFolders.delete': 'حذف المجلدات',
+    'chat.revertIgnoredFolders.keep': 'إبقاء المجلدات',
+  },
+  he: {
+    'chat.revertIgnoredFolders.title': 'למחוק את התיקיות שמתעלמים מהן?',
+    'chat.revertIgnoredFolders.description': 'התיקיות האלה נוצרו בזמן שהסבבים שבוטלו רצו, אבל ייתכן שיש בהן גם קבצים שהוספת. Git מתעלם מהן, ולכן אי אפשר לשחזר קובץ שנמחק.',
+    'chat.revertIgnoredFolders.delete': 'מחיקת התיקיות',
+    'chat.revertIgnoredFolders.keep': 'השארת התיקיות',
+  },
+  it: {
+    'chat.revertIgnoredFolders.title': 'Eliminare le cartelle ignorate?',
+    'chat.revertIgnoredFolders.description': 'Queste cartelle sono state create mentre giravano i turni annullati, ma possono contenere anche file che hai aggiunto tu. Git le ignora, quindi un file eliminato non può essere ripristinato.',
+    'chat.revertIgnoredFolders.delete': 'Elimina cartelle',
+    'chat.revertIgnoredFolders.keep': 'Mantieni cartelle',
+  },
+  gl: {
+    'chat.revertIgnoredFolders.title': 'Eliminar os cartafoles ignorados?',
+    'chat.revertIgnoredFolders.description': 'Estes cartafoles creáronse mentres se executaban os turnos revertidos, pero tamén poden conter ficheiros que engadiches ti. Git ignóraos, así que un ficheiro eliminado non se pode restaurar.',
+    'chat.revertIgnoredFolders.delete': 'Eliminar cartafoles',
+    'chat.revertIgnoredFolders.keep': 'Manter cartafoles',
+  },
+};

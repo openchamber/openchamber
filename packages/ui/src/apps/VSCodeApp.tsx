@@ -8,7 +8,7 @@ import { Toaster } from '@/components/ui/sonner';
 import { ConfigUpdateOverlay } from '@/components/ui/ConfigUpdateOverlay';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { OpenCodeUpdateToast } from '@/components/update/OpenCodeUpdateToast';
-import { AppLinkConfirmDialog } from '@/components/chat/AppLinkConfirmDialog';
+import { ChatConfirmDialogs } from '@/components/chat/ChatConfirmDialogs';
 import { SnippetQuickCreateDialog } from '@/components/snippets/SnippetQuickCreateDialog';
 import { GlobalQuestionDialogs } from '@/components/layout/GlobalQuestionDialogs';
 import { OpenCodeTrustDialog } from '@/components/projects/OpenCodeTrustDialog';
@@ -148,7 +148,7 @@ export function VSCodeApp({ apis }: VSCodeAppProps) {
                     <VSCodeTrustReviewListener />
                   </>
                 )}
-                <AppLinkConfirmDialog />
+                <ChatConfirmDialogs />
                 <SnippetQuickCreateDialog />
                 <GlobalQuestionDialogs />
                 <OpenCodeTrustDialog />

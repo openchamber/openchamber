@@ -2,6 +2,8 @@ import type { Message, Session } from "@/lib/opencode/model"
 import { opencodeClient } from "@/lib/opencode/client"
 import { readSubagentRun } from "@/lib/opencode/subagent-run"
 import { runtimeFetch } from "@/lib/runtime-fetch"
+import { z } from "zod"
+import { requestRevertIgnoredConfirmation } from "./revert-ignored-confirmation"
 
 type StagedRevert = NonNullable<Session["revert"]>
 export type RevertTurn = { since: number; until: number | null }
@@ -29,19 +31,38 @@ export function revertTurns(messages: readonly Message[], since: number): Revert
   return turns
 }
 
-async function removeRevertedFolders(staged: StagedRevert, directory: string, turns: RevertTurn[]): Promise<void> {
-  const files = (staged.files ?? []).filter((file) => file.status === "deleted").map((file) => file.file)
+const folderRemovalSchema = z.object({ needsConfirmation: z.array(z.string()).default([]), checkedAt: z.number().optional() })
+type FolderRemoval = z.infer<typeof folderRemovalSchema>
+type FolderRemovalBody = { files: string[]; turns?: RevertTurn[]; removeIgnored?: boolean }
+
+async function postRevertedFolders(directory: string, body: FolderRemovalBody): Promise<FolderRemoval | null> {
   try {
     const response = await runtimeFetch("/api/fs/reverted-folders/remove", {
       method: "POST",
       query: { directory },
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ files, turns }),
+      body: JSON.stringify(body),
     })
-    if (!response.ok) console.warn("[revert] could not remove the folders the revert emptied:", response.status)
+    if (!response.ok) {
+      console.warn("[revert] could not remove the folders the revert emptied:", response.status)
+      return null
+    }
+    return folderRemovalSchema.parse(await response.json())
   } catch (error) {
     console.warn("[revert] could not remove the folders the revert emptied:", error)
+    return null
   }
+}
+
+async function removeRevertedFolders(staged: StagedRevert, directory: string, turns: RevertTurn[], assertRuntime: () => void): Promise<void> {
+  const files = (staged.files ?? []).filter((file) => file.status === "deleted").map((file) => file.file)
+  const result = await postRevertedFolders(directory, { files, turns })
+  if (!result?.needsConfirmation.length) return
+  const prefix = directory.replace(/[\\/]+$/, "")
+  const confirmed = await requestRevertIgnoredConfirmation(result.needsConfirmation.map((folder) => (folder.startsWith(prefix) ? folder.slice(prefix.length).replace(/^[\\/]+/, "") : folder)))
+  assertRuntime()
+  const checkedTurns = turns.map(({ since, until }) => ({ since, until: until ?? result.checkedAt ?? null }))
+  if (confirmed) await postRevertedFolders(directory, { files: [], turns: checkedTurns, removeIgnored: true })
 }
 
 export async function stageRevertRemovingFolders(
@@ -53,6 +74,6 @@ export async function stageRevertRemovingFolders(
 ): Promise<StagedRevert> {
   const staged = await opencodeClient.stageRevert(sessionId, messageId, { directory })
   assertRuntime()
-  if (directory) await removeRevertedFolders(staged, directory, turns)
+  if (directory) await removeRevertedFolders(staged, directory, turns, assertRuntime)
   return staged
 }

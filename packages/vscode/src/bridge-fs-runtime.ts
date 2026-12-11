@@ -423,8 +423,8 @@ export async function handleFsBridgeMessage(
         return result?.exitCode === 0 ? result.stdout : null;
       };
       const listUntrackedFolders = () => readUntrackedFolders(readGit);
-      const removed = await removeRevertedFolders({ directory: canonical, ...folders }, { fsPromises: fs.promises, path, listUntrackedFolders });
-      return { id, type, success: true, data: { removed } };
+      const result = await removeRevertedFolders({ directory: canonical, ...folders }, { fsPromises: fs.promises, path, listUntrackedFolders });
+      return { id, type, success: true, data: result };
     }
 
     case 'api:fs:reveal': {

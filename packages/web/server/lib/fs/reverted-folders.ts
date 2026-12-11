@@ -16,11 +16,15 @@ type Turn = { since: number; until: number };
 export type RevertedFoldersInput = {
   directory: string;
   files: readonly string[];
+  removeIgnored?: boolean | undefined;
   turns: readonly { since: number; until: number | null }[];
 };
 
+export type RevertedFoldersResult = { removed: string[]; needsConfirmation: string[]; checkedAt: number };
+
 export const revertedFoldersBodySchema = z.object({
   files: z.array(z.string()),
+  removeIgnored: z.boolean().optional(),
   turns: z.array(z.object({ since: z.number().finite(), until: z.number().finite().nullable() })).min(1),
 });
 
@@ -76,12 +80,19 @@ const removeEmptyTree = async (folder: string, deps: FolderDeps): Promise<void> 
   await deps.fsPromises.rmdir(folder);
 };
 
-const removeIfMadeWithin = async (folder: string, turns: readonly Turn[], withFiles: boolean, deps: FolderDeps) => {
+const madeDuring = async (folder: string, turns: readonly Turn[], withFiles: boolean, deps: FolderDeps) => {
   try {
     if (await deps.fsPromises.realpath(folder) !== folder) return false;
     const stats = await deps.fsPromises.lstat(folder);
-    if (!stats.isDirectory() || !createdWithin(stats, turns)) return false;
-    if (!(await madeWithin(folder, turns, withFiles, deps, { left: ENTRY_BUDGET }))) return false;
+    return stats.isDirectory() && createdWithin(stats, turns) && await madeWithin(folder, turns, withFiles, deps, { left: ENTRY_BUDGET });
+  } catch {
+    return false;
+  }
+};
+
+const removeIfMadeWithin = async (folder: string, turns: readonly Turn[], withFiles: boolean, deps: FolderDeps) => {
+  if (!(await madeDuring(folder, turns, withFiles, deps))) return false;
+  try {
     if (withFiles) await deps.fsPromises.rm(folder, { recursive: true });
     else await removeEmptyTree(folder, deps);
     return true;
@@ -90,14 +101,15 @@ const removeIfMadeWithin = async (folder: string, turns: readonly Turn[], withFi
   }
 };
 
-export async function removeRevertedFolders({ directory, files, turns: reverted }: RevertedFoldersInput, deps: FolderDeps): Promise<string[]> {
+export async function removeRevertedFolders({ directory, files, removeIgnored = false, turns: reverted }: RevertedFoldersInput, deps: FolderDeps): Promise<RevertedFoldersResult> {
   const { path, fsPromises } = deps;
   const root = await findRepositoryRoot(directory, deps);
-  if (!root || !reportsCreationTimes(await fsPromises.lstat(directory))) return [];
+  if (!root || !reportsCreationTimes(await fsPromises.lstat(directory))) return { removed: [], needsConfirmation: [], checkedAt: Date.now() };
   const now = Date.now();
   const turns = reverted.map(({ since, until }) => ({ since, until: until ?? now }));
   const since = Math.min(...turns.map((turn) => turn.since));
   const removed: string[] = [];
+  const needsConfirmation: string[] = [];
   const removeEmptyFolders = async (start: string, within: readonly Turn[]) => {
     let folder = start;
     while (isStrictlyInside(folder, directory, path)) {
@@ -110,14 +122,21 @@ export async function removeRevertedFolders({ directory, files, turns: reverted 
   for (const file of files) await removeEmptyFolders(path.dirname(path.resolve(root, file)), sinceFirstTurn);
 
   const { untracked, ignored } = await deps.listUntrackedFolders(directory);
-  for (const [folders, withFiles] of [[ignored, true], [untracked, false]] as const) {
+  for (const [folders, ignoredFolders] of [[ignored, true], [untracked, false]] as const) {
     for (const relative of folders) {
       const folder = path.resolve(directory, relative);
       if (!isStrictlyInside(folder, directory, path)) continue;
-      if (!(await removeIfMadeWithin(folder, turns, withFiles, deps))) continue;
+      if (!(await removeIfMadeWithin(folder, turns, false, deps))) {
+        if (!ignoredFolders || !(await madeDuring(folder, turns, true, deps))) continue;
+        if (!removeIgnored) {
+          needsConfirmation.push(folder);
+          continue;
+        }
+        if (!(await removeIfMadeWithin(folder, turns, true, deps))) continue;
+      }
       removed.push(folder);
       await removeEmptyFolders(path.dirname(folder), turns);
     }
   }
-  return removed;
+  return { removed, needsConfirmation, checkedAt: now };
 }
