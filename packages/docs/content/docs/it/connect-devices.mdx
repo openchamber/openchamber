@@ -1,0 +1,63 @@
+---
+title: Collegare un dispositivo
+description: Abbina l'app OpenChamber per telefono al tuo computer con un codice QR monouso.
+---
+
+# Collegare un dispositivo
+
+Scansiona un codice QR monouso per dare all'[app OpenChamber per telefono](/it/mobile/) l'accesso al tuo computer. Per collegare un altro computer con OpenChamber, [usa un link di abbinamento](/it/remote-instances/#aggiungi-con-un-link-di-abbinamento).
+
+## Abbinare un dispositivo
+
+1. Sul computer su cui gira OpenChamber, apri **Impostazioni › Macchine › Chi può usare questo computer**, premi **Usa questo computer da un telefono o da un altro computer** e scegli **Telefono (codice QR)** per avere un codice QR.
+2. Dai un nome al dispositivo (per esempio *Il mio iPhone*), così lo riconosci in seguito.
+3. Scegli dove userai il dispositivo:
+   - **Solo questo computer**: per app che girano su questa stessa macchina
+   - **Solo rete di casa**: si collega direttamente tramite il tuo Wi-Fi. Con **Consenti anche il relay cifrato quando sei fuori casa** deselezionato, il dispositivo non funziona fuori da questa rete e non riceve notifiche, perché le notifiche arrivano a un telefono tramite internet
+   - **Ovunque**: funziona a casa e fuori; il traffico da fuori passa per il [Private Relay](/it/private-relay/), un tunnel cifrato end-to-end che non richiede configurazione
+4. Premi **Crea codice QR**.
+5. Nell'app per telefono, tocca **Scansiona il codice QR** nella schermata di connessione o nell'elenco delle connessioni, poi scansiona il codice.
+
+La finestra si chiude quando il telefono si collega, e il telefono compare in **Chi può usare questo computer**. Se non si collega, vedi [Risoluzione dei problemi di accesso remoto](/it/troubleshooting/remote-access/).
+
+## Perché l'abbinamento è sicuro
+
+- **Il codice QR è monouso.** Smette di funzionare appena un dispositivo lo usa, e scade da solo se nessuno lo usa.
+- **Ogni dispositivo ha il proprio token.** Scansionare un codice non espone mai la tua password dell'interfaccia, e il token di un dispositivo non può essere usato per spacciarsi per un altro.
+- **Il controllo resta a te.** Ogni voce mostra come e quando il dispositivo ha ottenuto l'accesso. Puoi revocarlo in qualsiasi momento.
+- **Il traffico fuori casa è cifrato end-to-end.** Con **Ovunque**, il traffico fuori dalla tua rete passa per il [Private Relay](/it/private-relay/), che non può leggere ciò che vi transita.
+
+## Gestire i dispositivi abbinati
+
+Apri **Impostazioni → Macchine → Chi può usare questo computer**. Seleziona **Revoca** sulla voce del telefono per togliergli l'accesso.
+
+Il telefono tiene il proprio elenco di connessioni. Mentre è collegato, apri quell'elenco per vedere **Le tue macchine**. Tocca una macchina per collegarvi il telefono. Se il telefono non riesce a raggiungerne l'indirizzo, scansiona o incolla un link di abbinamento creato su quella macchina.
+
+## Collegarsi dalla riga di comando
+
+Se il server gira senza interfaccia (nessuna UI aperta), crea un link di connessione da un terminale su quella macchina.
+
+Per un dispositivo sulla stessa rete:
+
+```bash
+openchamber connect-url --port 3000 --qr
+```
+
+Per un dispositivo che deve collegarsi da **ovunque**, l'equivalente di scegliere **Ovunque** nella finestra:
+
+```bash
+openchamber connect-url --relay --qr
+```
+
+Un link `--relay` contiene entrambi i percorsi, proprio come quello della finestra: il dispositivo si collega direttamente sulla rete locale quando riesce a raggiungere il server, e ripiega sul [Private Relay](/it/private-relay/) quando sei fuori. Il relay si avvia da solo: un'istanza in esecuzione rileva il link entro un minuto, una ferma al prossimo avvio.
+
+> Il percorso diretto funziona solo se il server è davvero in ascolto sulla tua rete. Di default OpenChamber ascolta solo sulla macchina stessa: avvialo con `--lan` per renderlo raggiungibile via Wi-Fi. Il comando ti avvisa (`[LAN_UNREACHABLE]`) quando il percorso diretto del link non sarà utilizzabile da altri dispositivi; un link `--relay` funziona comunque, solo che passa sempre dal relay.
+
+Il link e il codice QR stampati funzionano esattamente come quelli della finestra delle impostazioni: monouso, a scadenza, revocabili.
+
+## Correlati
+
+- [Private Relay](/it/private-relay/) — come funzionano le connessioni "Ovunque" e cosa il relay può e non può vedere
+- [App mobili](/it/mobile/) — installa l'app per iOS o Android
+- [Macchine](/it/remote-instances/): collega un altro computer con un link di abbinamento, il suo indirizzo o SSH
+- [Accesso remoto](/it/troubleshooting/remote-access/) — quando un dispositivo non si collega

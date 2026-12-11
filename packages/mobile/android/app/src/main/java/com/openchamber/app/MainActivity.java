@@ -74,6 +74,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(MobileDevTunnelPlugin.class);
         registerPlugin(SharedFilesPlugin.class);
         registerPlugin(ShortcutRequestsPlugin.class);
+        registerPlugin(CameraCapturesPlugin.class);
+        CameraCaptures.sweepOnce(CameraCaptureChromeClient.capturesDir(this));
         if (savedInstanceState != null) {
             SharedPayloadStore.restoreSettled(savedInstanceState.getStringArrayList(STATE_SETTLED_SHARES));
         }
@@ -200,6 +202,8 @@ public class MainActivity extends BridgeActivity {
         // content. Swap in ours before the bridge resolves the WebView by id.
         setContentView(R.layout.activity_main);
         super.load();
+        // Capacitor's camera chooser leaves its photo files behind; this client owns them.
+        getBridge().getWebView().setWebChromeClient(new CameraCaptureChromeClient(getBridge()));
         keepKeyboardFromPaddingTheWebView();
     }
 

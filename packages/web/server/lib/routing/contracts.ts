@@ -108,6 +108,7 @@ export interface RoutingRuntimeOptions {
   readSessionAgent?: ((scope: SessionScope) => Promise<string | null>) | null;
   isSessionWarm?: (sessionId: string, cacheLifetimeMs: number) => boolean;
   readToolCall?: ((source: { sessionID: string; messageID: string; id: string }) => Promise<ToolCallInput | null>) | null;
+  afterAgentSwitch?: ((sessionId: string, directory: string) => Promise<boolean>) | null;
   now?: () => number;
 }
 

@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { speechAddonPaths, speechPlatformPackage, SPEECH_NATIVE_PACKAGES } = require('./speech-native-packages.cjs');
 
 const WEB_PACKAGE = 'node_modules/@openchamber/web';
 
@@ -40,11 +41,18 @@ const REQUIRED_UNPACKED_FILES = [
   'node_modules/piper-phonemize-node/espeak-ng-data/phontab',
 ];
 
-const requiredUnpackedFiles = ({ platform = process.platform, arch = process.arch } = {}) => (
-  platform === 'win32'
-    ? [...REQUIRED_UNPACKED_FILES, `node_modules/7zip-bin/win/${arch}/7za.exe`]
-    : REQUIRED_UNPACKED_FILES
-);
+const SPEECH_PLATFORM_PACKAGE = /(?:^|\/)node_modules\/((?:sherpa-onnx|piper-phonemize)-(?:darwin|linux|win)-[^/]+)\//;
+
+const packageTarget = ({ platform = process.platform, arch = process.arch } = {}) => ({ platform, arch });
+
+const requiredUnpackedFiles = (target) => {
+  const { platform, arch } = packageTarget(target);
+  return [
+    ...REQUIRED_UNPACKED_FILES,
+    ...speechAddonPaths({ platform, arch }),
+    ...(platform === 'win32' ? [`node_modules/7zip-bin/win/${arch}/7za.exe`] : []),
+  ];
+};
 
 const readAsarFiles = (asarPath) => {
   const descriptor = fs.openSync(asarPath, 'r');
@@ -88,6 +96,13 @@ const findPackagedAppContentProblems = (files, target) => {
   if (platformPackageFiles > 0) {
     problems.push(`@vscode/ripgrep platform packages must not be packaged (${platformPackageFiles} files found); the binary ships in Resources/ripgrep`);
   }
+  const targetSpeechPackages = new Set(SPEECH_NATIVE_PACKAGES.map(({ prefix }) => speechPlatformPackage(prefix, packageTarget(target))));
+  const foreignSpeechPackages = new Set(files
+    .map((file) => SPEECH_PLATFORM_PACKAGE.exec(file.path)?.[1])
+    .filter((name) => name && !targetSpeechPackages.has(name)));
+  for (const name of foreignSpeechPackages) {
+    problems.push(`${name} must not be packaged; the speech worker loads only the target's addons`);
+  }
   for (const required of REQUIRED_FILES) {
     if (!byPath.has(required)) problems.push(`${required} is missing`);
   }
@@ -104,13 +119,20 @@ const notifierPath = (resourcesPath, { platform = process.platform } = {}) => {
   return path.join(resourcesPath, 'notifier', platform === 'win32' ? 'openchamber-notifier.exe' : 'openchamber-notifier');
 };
 
-const verifyPackagedAppContents = (resourcesPath, target) => {
+const verifyPackagedAppContents = (resourcesPath, target, readBinaryArchitecture) => {
   const asarPath = path.join(resourcesPath, 'app.asar');
   const problems = findPackagedAppContentProblems(readAsarFiles(asarPath), target);
   for (const required of requiredUnpackedFiles(target)) {
     if (!fs.existsSync(path.join(`${asarPath}.unpacked`, required))) {
       problems.push(`${required} is missing from app.asar.unpacked`);
     }
+  }
+  const { platform, arch } = packageTarget(target);
+  for (const addon of speechAddonPaths({ platform, arch })) {
+    const addonPath = path.join(`${asarPath}.unpacked`, addon);
+    if (!fs.existsSync(addonPath)) continue;
+    const actual = readBinaryArchitecture(addonPath, platform);
+    if (actual !== arch) problems.push(`${addon} is ${actual}, expected ${arch}`);
   }
   const ripgrep = path.join(resourcesPath, 'ripgrep', RIPGREP_BINARY);
   if (!fs.existsSync(ripgrep)) {

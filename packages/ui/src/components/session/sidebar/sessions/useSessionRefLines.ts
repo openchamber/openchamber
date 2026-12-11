@@ -4,7 +4,7 @@ import { getLinkedSidebarChanges, getLinkedSidebarIssues, type LinkedSidebarChan
 import type { Session } from '@/lib/opencode/model';
 import { formatChangeRequestReference } from '@/lib/source-control/providers/terminology';
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
-import { repositoryThread, workItem } from '@/lib/trackedItems/fromLinks';
+import { linkedWorkItem, repositoryThread } from '@/lib/trackedItems/fromLinks';
 import { useFreshestSourceControlVisualSummaryForBranch, type PrVisualSummary } from '@/stores/useGitHubPrStatusStore';
 import { useTrackedIssueStates, useTrackedPullVisualSummaries, useTrackedWorkItemStates } from '@/stores/useTrackedItemsStore';
 import type { WorktreeMetadata } from '@/types/worktree';
@@ -58,7 +58,9 @@ export function useSessionRefLines(session: Session, worktree: WorktreeMetadata 
   );
   const repositoryIssueStates = useTrackedIssueStates(repositoryIssueItems);
   const linkedWorkItems = React.useMemo(
-    () => linkedIssues.flatMap((issue) => (issue.source === 'tracker' ? [workItem(issue.provider, issue.identifier)] : [])),
+    () => linkedIssues.flatMap((issue) => (issue.source === 'tracker'
+      ? [linkedWorkItem(issue)]
+      : [])),
     [linkedIssues],
   );
   const linkedWorkItemStates = useTrackedWorkItemStates(linkedWorkItems);

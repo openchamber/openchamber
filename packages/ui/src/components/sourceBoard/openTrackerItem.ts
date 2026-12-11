@@ -2,6 +2,7 @@ import * as React from 'react';
 import { resolveAttachMode } from '@openchamber/sdk';
 
 import { useMobileAppActions } from '@/apps/mobileAppContext';
+import { openAppLinkWithConfirmation } from '@/components/chat/appLinkConfirmation';
 import { isBuiltInLink, runGuestLink } from '@/components/chat/markdown/guestLinkClick';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { guestsInScope, useGuestScopeStore } from '@/lib/guests/folders';
@@ -14,7 +15,7 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { normalizeProjectPath, resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { formatChangeRequestReference } from '@/lib/source-control/providers/terminology';
 import { useRepositoryUrlMatcher, type RepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
-import { openExternalUrl } from '@/lib/url';
+import { isAppLinkUrl, openExternalUrl } from '@/lib/url';
 import { useTrackerUrlMatcher, type TrackerUrlMatcher } from '@/lib/trackers/matchTrackerUrl';
 import { isTrackerConnected, useTrackerAuthStore } from '@/stores/useTrackerAuthStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -25,7 +26,7 @@ import { joinProjectPath } from '@/lib/source-control/projectPath';
 
 type TrackerTarget =
     | { source: 'repository'; kind: RepositoryReferenceKind }
-    | { source: 'tracker'; provider: string; identifier: string };
+    | { source: 'tracker'; provider: string; identifier: string; instance: string };
 
 const openBoard = (mobile: ReturnType<typeof useMobileAppActions>) => {
     if (mobile) mobile.openSourceBoard();
@@ -34,7 +35,7 @@ const openBoard = (mobile: ReturnType<typeof useMobileAppActions>) => {
 
 export const trackerTargetOfUrl = (url: string, urls: RepositoryUrlMatcher, trackerUrls: TrackerUrlMatcher): TrackerTarget | null => {
     const item = trackerUrls(url);
-    if (item) return { source: 'tracker', provider: item.provider, identifier: item.identifier };
+    if (item) return { source: 'tracker', provider: item.provider, identifier: item.identifier, instance: item.instance };
     const thread = urls.match(url);
     return thread ? { source: 'repository', kind: thread.kind } : null;
 };
@@ -100,7 +101,9 @@ export function useShowTrackerItem() {
             const panelProject = resolveProjectForSessionDirectory(projects, worktreesByProject, panelDirectory);
             const tabId = useUIStore.getState().openTrackerItem(panelDirectory, {
                 url,
-                key: target.source === 'tracker' ? `${target.provider}:${target.identifier}` : repositoryItemOfUrl(url, urls) ?? url,
+                key: target.source === 'tracker'
+                    ? `${target.provider}:${target.instance.toLowerCase()}:${target.identifier}`
+                    : repositoryItemOfUrl(url, urls) ?? url,
                 label: trackerItemLabel(url, urls, trackerUrls) ?? url,
                 targetDirectory: project && project.id !== panelProject?.id ? normalizeProjectPath(project.path) : null,
             });
@@ -109,7 +112,7 @@ export function useShowTrackerItem() {
         }
 
         const board = useSourceBoardStore.getState();
-        if (target.source === 'tracker') board.focusTrackerItem(target.provider, target.identifier);
+        if (target.source === 'tracker') board.focusTrackerItem(target.provider, target.identifier, target.instance, url);
         else if (project) board.focusRepositoryItem(project.id, target.kind, url);
         openBoard(mobile);
         return true;
@@ -147,7 +150,8 @@ export function useOpenTrackerItem() {
                 return guest && resolveAttachMode(guest.attach) !== 'dialog' ? 'guest-panel' : 'app';
             }
         }
-        void openExternalUrl(url);
+        if (isAppLinkUrl(url)) void openAppLinkWithConfirmation(url);
+        else void openExternalUrl(url);
         return 'browser';
     }, [showTrackerItem]);
 }

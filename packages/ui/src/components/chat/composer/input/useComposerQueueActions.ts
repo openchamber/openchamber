@@ -1,4 +1,5 @@
 import type { useI18n } from '@/lib/i18n';
+import { isChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import type { useComposerSessionScope } from './useComposerSessionScope';
 import type { useComposerSendAvailability } from './useComposerSendAvailability';
 import type { useComposerSelection } from './useComposerSelection';
@@ -104,7 +105,7 @@ export function useComposerQueueActions({
     const { isMobile } = preferences;
 
     const handleQueueMessage = React.useCallback(async (startedInDraft?: string | null) => {
-        if (isMobileCommentOpen()) return;
+        if (isChatActionUnavailable() || isMobileCommentOpen()) return;
         const draftKey = chatDraftIdentity ? getChatDraftIdentityKey(chatDraftIdentity) : null;
         if (startedInDraft !== undefined && startedInDraft !== draftKey) return;
         if (largeTextPasteOffer) return;
@@ -112,6 +113,7 @@ export function useComposerQueueActions({
             void handleQueueMessageRef.current(draftKey);
             return;
         }
+        if (isChatActionUnavailable()) return;
         const sent = attachmentsToSend(getCurrentInputSnapshot().message);
         const held = await saveAttachmentsHeldForSend(chatDraftIdentity, messageQueueTarget?.directory ?? undefined, sent, t);
         if (held === 'stopped') return;
@@ -148,7 +150,7 @@ export function useComposerQueueActions({
             queueRuntimeKey,
             composerAttachments,
         );
-        if (readOnSendMentions.status === 'runtime-changed') return;
+        if (isChatActionUnavailable() || readOnSendMentions.status === 'runtime-changed') return;
         if (readOnSendMentions.status === 'failed') {
             toast.error(t('chat.chatInput.toast.attachNamedFailed', { name: readOnSendMentions.filename }));
             return;
@@ -160,7 +162,7 @@ export function useComposerQueueActions({
             extractedMentionAttachments,
             opencodeClient,
         );
-        if (!isQueueRuntime()) return;
+        if (!isQueueRuntime() || isChatActionUnavailable()) return;
         let attachmentsToQueue = [...composerAttachments, ...mentionAttachments];
         try {
             if (currentProviderId && currentModelId) {
@@ -340,7 +342,16 @@ export function useComposerQueueActions({
                 if (payload.sourceLinks) reference.sourceLinks = payload.sourceLinks;
                 restored.push(reference);
             } else if (payload.kind === 'tracker-item') {
-                restored.push({ kind: 'tracker-item', provider: payload.provider, identifier: payload.identifier, title: payload.title, url: payload.url, contextText: part.text });
+                const reference: Extract<ComposerReference, { kind: 'tracker-item' }> = {
+                    kind: 'tracker-item',
+                    provider: payload.provider,
+                    identifier: payload.identifier,
+                    title: payload.title,
+                    url: payload.url,
+                    contextText: part.text,
+                };
+                if (payload.instance) reference.instance = payload.instance;
+                restored.push(reference);
             } else if (payload.kind === 'session') {
                 mentions.push({ kind: 'session', sessionId: payload.sessionId, title: payload.title, contextText: part.text });
             } else if (payload.kind === 'session-message') {
@@ -387,7 +398,9 @@ export function useComposerQueueActions({
                 const currentAttachments = useInputStore.getState().attachedFiles;
                 useInputStore.getState().setAttachedFiles([...currentAttachments, ...queued.attachments.map(withOriginalAttachment)]);
             }
-            setMessage(withMissingCitations(queued.content, queued.attachments ?? []));
+            const queuedText = withMissingCitations(queued.content, queued.attachments ?? []);
+            const draft = getCurrentInputSnapshot().message.replace(/\s+$/, '');
+            setMessage(draft.trim() ? `${draft}\n\n${queuedText}` : queuedText);
             if (queued.goal) useSessionGoalArmStore.getState().setArmed(true, queued.goal.objective ?? null);
             restoreQueuedContext(queued.context ?? []);
             setTimeout(() => {
@@ -397,10 +410,10 @@ export function useComposerQueueActions({
             console.warn('[queue] failed to take queued message for editing:', error);
             toast.error(t('chat.queuedMessage.toast.takeFailed'));
         });
-    }, [messageQueueTarget, queueActionScope, popQueuedToInput, restoreQueuedContext, t, setMessage, composerRef]);
+    }, [messageQueueTarget, queueActionScope, popQueuedToInput, restoreQueuedContext, t, getCurrentInputSnapshot, setMessage, composerRef]);
 
     const handleQueuedMessageSend = React.useCallback((messageId: string) => {
-        if (!messageQueueTarget) return;
+        if (!messageQueueTarget || isChatActionUnavailable()) return;
         const queue = useMessageQueueStore.getState();
         const pending = queue.capturePendingQueueItem(messageQueueTarget, messageId, queueActionScope.current ?? undefined);
         void handleSubmitRef.current({

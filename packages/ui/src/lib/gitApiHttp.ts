@@ -75,6 +75,7 @@ import { notifyGitStatusInvalidated, subscribeGitStatusInvalidations } from './g
 import { notifyGitPush } from './gitPushEvents';
 import { GitPathUnavailableError, gitPathUnavailableBodySchema, gitSubmoduleStateSchema } from './api/git-path-diff';
 import { GIT_REPOSITORY_UNREADABLE, GitRepositoryUnreadableError } from './gitRepositoryUnreadable';
+import { isSafeDisplayEndpoint } from './gitNetworkEndpoint';
 
 const API_BASE = '/api/git';
 const gitFileVersionsSchema = z.object({ original: z.string(), modified: z.string() });
@@ -209,25 +210,6 @@ type NetworkOperationTracking = {
 };
 
 const networkOperationTracking = new Map<string, NetworkOperationTracking>();
-
-const isSafeDisplayEndpoint = (value: string): boolean => {
-  if (!value.includes('://')) {
-    const match = value.match(/^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?:([^\s:\\]+)$/);
-    return Boolean(match && !/[?#]/.test(value) && !match[1].startsWith('-')
-      && match[1].split('/').every((part) => part && part !== '.' && part !== '..'));
-  }
-  try {
-    const url = new URL(value);
-    const pathname = decodeURIComponent(url.pathname);
-    return (url.protocol === 'https:' || url.protocol === 'ssh:')
-      && !url.username && !url.password && !url.search && !url.hash
-      && Boolean(url.hostname && url.pathname && url.pathname !== '/')
-      && /^[\x20-\x5b\x5d-\x7e\u0080-\uffff]*$/.test(pathname)
-      && pathname.split('/').slice(1).every((part) => part && part !== '.' && part !== '..');
-  } catch {
-    return false;
-  }
-};
 
 const redactedEndpointSchema = z.object({
   displayUrl: endpointSchema.refine(isSafeDisplayEndpoint),

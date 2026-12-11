@@ -1,3 +1,4 @@
+import type { LocaleDictionary } from './en';
 import { settingsDict } from './nl.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
 import { machineWorkI18n } from './machine-work.i18n';
@@ -13,17 +14,19 @@ import { fileArtifactsI18n } from './file-artifacts.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
+import { mcpAppsI18n } from './mcp-apps.i18n';
 import { browserAuthI18n } from './browser-auth.i18n';
 import { accountLoginI18n } from './account-login.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
-import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n'; import { machineUpdateI18n } from './machine-update.i18n';
+import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n'; import { connectLinkHeadersI18n } from './connect-link-headers.i18n'; import { machineUpdateI18n } from './machine-update.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
 import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
 import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
+import { folderGoneI18n } from './folder-gone.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
 import { sessionNoticesI18n } from './session-notices.i18n';
 import { settingsHintsI18n } from './settings-hints.i18n';
@@ -34,7 +37,9 @@ import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
+import { workStatusAccountsI18n } from './work-status-accounts.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
+import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
@@ -103,7 +108,7 @@ import { tooltipsWorkspaceI18n } from './tooltips-workspace.i18n';
 import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
-export const dict = {
+export const dict: LocaleDictionary = {
   'agents.builtin.build': 'Ontwikkeling',
   'agents.builtin.plan': 'Planning',
   'agents.builtin.general': 'Algemeen',
@@ -244,17 +249,19 @@ export const dict = {
   ...fileContentSearchI18n.nl,
   ...fileEditorAidsI18n.nl,
   ...htmlRenderI18n.nl,
+  ...mcpAppsI18n.nl,
   ...browserAuthI18n.nl,
   ...accountLoginI18n.nl,
   ...documentToolbarI18n.nl,
   ...uiBlocksI18n.nl,
-  ...updateDialogCanaryI18n.nl, ...updateIdleI18n.nl, ...machineUpdateI18n.nl,
+  ...updateDialogCanaryI18n.nl, ...updateIdleI18n.nl, ...connectLinkHeadersI18n.nl, ...machineUpdateI18n.nl,
   ...aboutReleaseNotesI18n.nl,
   ...themePackageI18n.nl,
   ...connectionUnavailableI18n.nl,
   ...partLoadFailedI18n.nl,
   ...updateCheckErrorsI18n.nl,
   ...secretRequestI18n.nl,
+  ...folderGoneI18n.nl,
   ...questionsInChatI18n.nl,
   ...sessionNoticesI18n.nl,
   ...settingsHintsI18n.nl,
@@ -265,7 +272,9 @@ export const dict = {
   ...connectionHeartbeatI18n.nl,
   ...machineUsageI18n.nl,
   ...openCodeProxyI18n.nl,
+  ...workStatusAccountsI18n.nl,
   ...compactionSettingsI18n.nl,
+  ...usageAccountSourceI18n.nl,
   ...heapSnapshotI18n.nl,
   ...consoleBudgetsI18n.nl,
   ...imageToolI18n.nl,
@@ -387,7 +396,9 @@ export const dict = {
   'common.language.turkish': 'Turks',
   'common.language.arabic': 'Arabisch',
   'common.language.hebrew': 'Hebreeuws',
+  'common.language.italian': 'Italiaans',
   'common.language.dutch': 'Nederlands',
+  'common.language.galician': 'Galicisch',
   'common.revealPath.finder': 'Tonen in Finder',
   'common.revealPath.fileExplorer': 'Openen in bestandsverkenner',
   'common.revealPath.fileManager': 'Openen in bestandsbeheer',
@@ -2596,6 +2607,8 @@ export const dict = {
   'chat.promptNavigator.aria': 'Promptnavigatie',
   'chat.promptNavigator.currentPrompt': 'Huidige prompt',
   'chat.promptNavigator.loadMore': 'Meer prompts laden',
+  'chat.promptNavigator.searchPlaceholder': 'Prompts zoeken...',
+  'chat.promptNavigator.emptySearch': 'Geen overeenkomende prompts',
   'chat.timeline.relative.justNow': 'zojuist',
   'chat.timeline.relative.minutesAgo': '{count} min geleden',
   'chat.timeline.relative.hoursAgo': '{count} u geleden',
@@ -2836,6 +2849,7 @@ export const dict = {
   'chat.messageBody.toast.generateImageFailed': 'Kan de afbeelding niet genereren',
   'chat.chatInput.actions.commands': 'Opdrachten',
   'chat.chatInput.actions.attachFiles': 'Bestanden toevoegen',
+  'chat.chatInput.actions.takePhoto': 'Foto maken',
   'chat.chatInput.actions.addAttachment': 'Bijlage toevoegen',
   'chat.chatInput.actions.modelAgentSettings': 'Model- en agentinstellingen',
   'chat.chatInput.actions.sendMessageAria': 'Bericht verzenden',
@@ -2882,6 +2896,7 @@ export const dict = {
   'chat.chatInput.toast.skillLoadFailed': 'Skill "{skill}" kon niet worden geladen van zijn MCP-server. Controleer in Instellingen of de server verbonden is en verstuur opnieuw.',
   'chat.chatInput.toast.noModelSelected': 'Kies een provider en model voor het verzenden.',
   'chat.chatInput.toast.clipboardAttachFailed': 'Kan de afbeelding uit het klembord niet toevoegen',
+  'chat.chatInput.toast.photoAttachFailed': 'De foto kon niet worden gelezen',
   'chat.chatInput.toast.clipboardTextAttachFailed': 'Kan de geplakte tekst niet als bestand toevoegen',
   'chat.chatInput.largeTextPaste.title': 'Grote hoeveelheid tekst herkent',
   'chat.chatInput.largeTextPaste.attach': 'Als bestand toevoegen',
@@ -2918,6 +2933,7 @@ export const dict = {
   'chat.chatInput.draftPicker.searchBranches': 'Branches zoeken...',
   'chat.chatInput.draftPicker.noProjectsFound': 'Geen projecten gevonden.',
   'chat.chatInput.draftPicker.addProject': 'Project toevoegen…',
+  'chat.chatInput.draftPicker.noBranchesFound': 'Geen branches of worktrees gevonden.',
   'chat.chatInput.worktrees': 'Worktrees',
   'chat.chatInput.worktreeQuick': 'Snelle worktree',
   'chat.chatInput.worktreeCustom': 'Nieuwe worktree…',
@@ -3743,13 +3759,15 @@ export const dict = {
   'common.duration.secondsCompact': '{seconds}s',
   'common.duration.minutesSecondsCompact': '{minutes}m {seconds}s',
   'common.duration.hoursMinutesCompact': '{hours}u {minutes}m',
+  'common.duration.daysHoursCompact': '{days}d {hours}u',
   'contextFileOpen.failure.tooLarge': '{name} is te groot om te openen',
   'contextFileOpen.failure.tooLargeDetail': 'Meer dan {count} regels · {size}',
   'contextFileOpen.failure.tooLargeSize': 'Groter dan {limit} · {size}',
   'contextFileOpen.failure.missing': '{name} is niet gevonden',
   'contextFileOpen.failure.unreadable': '{name} kan niet worden geopend',
   'quota.window.5h': '5-uurslimiet',
-  'quota.window.7d': '7-dagenlimiet',
+  'quota.reset.inDuration': 'over {duration}',
+  'quota.reset.lessThanMinute': 'minder dan een minuut',
   'quota.window.extraUsage': 'Extra gebruik',
   'quota.window.weekly': 'Wekelijks',
   'quota.window.daily': 'Dagelijks',
@@ -4192,4 +4210,4 @@ export const dict = {
   'chat.promptHistorySearch.hint': "↑ ↓ om te bladeren · Enter om te laden · Esc om te sluiten",
   'helpDialog.item.searchPromptHistory': "Promptgeschiedenis doorzoeken (chatinvoer)",
 
-} as const;
+};

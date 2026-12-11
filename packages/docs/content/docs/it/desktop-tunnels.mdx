@@ -1,0 +1,43 @@
+---
+title: Tunnel desktop
+description: Crea tunnel Cloudflare, Ngrok o Tailscale dall'app desktop.
+---
+
+# Tunnel desktop
+
+Crea un tunnel esterno da **Impostazioni → Tunnel esterno** per raggiungere la tua app desktop da un altro dispositivo. Per aggiungere un altro computer per le sessioni e il lavoro degli agenti, vedi [Macchine](/it/remote-instances/).
+
+## Installa un provider
+
+OpenChamber avvia la CLI del provider sulla tua macchina. Prima installa il provider che vuoi usare:
+
+```bash
+brew install cloudflared
+brew install ngrok
+```
+
+Cloudflare usa `cloudflared`. Ngrok richiede un account ngrok e un authtoken dalla dashboard di ngrok:
+
+```bash
+ngrok config add-authtoken <your-ngrok-token>
+```
+
+Per Tailscale, installa l'[app Tailscale](https://tailscale.com/download) ed effettua l'accesso.
+
+## Avvia dall'app
+
+1. Apri **Impostazioni → Tunnel esterno**.
+2. Scegli **Cloudflare**, **Ngrok** o **Tailscale**.
+3. Scegli il tipo di tunnel e seleziona **Avvia tunnel**.
+4. Scansiona con il telefono il codice QR generato.
+
+Ngrok al momento supporta i tunnel rapidi. Cloudflare supporta i tunnel rapidi e le modalità Cloudflare gestite. Tailscale offre **Serve**, che possono aprire solo i dispositivi della tua tailnet, e **Funnel**, che chiunque su internet può aprire. Se Tailscale richiede prima di attivare HTTPS o Funnel per la tua tailnet, accanto all'errore compare il pulsante **Apri la pagina di approvazione**; approva lì e avvia di nuovo.
+
+## Protezione dell'accesso
+
+Anche quando l'URL del provider è pubblico, OpenChamber protegge comunque l'accesso con il proprio token di connessione. Il link di connessione generato contiene un token monouso, ha una durata (TTL), e i vecchi link non usati vengono revocati quando ne generi uno nuovo o fermi/riavvii il tunnel.
+
+## Correlati
+
+- [Tunnel](/it/tunnels/) — uso dei tunnel dalla CLI e modalità Cloudflare gestite
+- [PWA e mobile](/it/mobile/) — raggiungi OpenChamber dal telefono

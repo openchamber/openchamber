@@ -9,7 +9,7 @@ A diff is sorted by file path, which is almost never the order in which the chan
 
 It explains and orders. It does not judge your code or hand out verdicts — that is what [Review](/git/) is for.
 
-Open it from the **Walkthrough** icon on the panel rail, or from the **AI walkthrough** button in the Changes and Pull Request panels. Both just open the panel; nothing is generated until you press **Generate walkthrough**.
+Open it from the **Walkthrough** icon on the panel rail, or from the **Walkthrough** button in the Changes and Pull Request panels. Both just open the panel; nothing is generated until you press **Generate walkthrough**.
 
 ## How a stop is marked
 
@@ -23,7 +23,7 @@ Each stop names what it is about, explains it in a sentence or two, and then sho
 
 The tag is about **where to spend your attention**, not about the quality of the code. A stop is never marked because something was found wrong in it — the walkthrough reports no findings, no severities, and no verdicts. If you want code judged, that is the **Review** action in [Git Workflows](/git/).
 
-The only marks that do report a problem are **Outdated** and **Not covered**, and both are about the walkthrough itself going out of date rather than about your code — see below.
+The only marks that do report a problem are **Outdated** and **Changes the review left out**, and both are about the walkthrough itself going out of date rather than about your code — see below.
 
 ## Observations
 
@@ -82,7 +82,7 @@ Generation runs on the OpenChamber server, not in your browser tab. Reload the p
 Every stop is anchored to the exact content of the code it describes, so the panel can tell you when that code has moved on:
 
 - **Outdated steps** — the code a stop described has changed or is gone. The walkthrough still shows, marked, so you can decide whether to regenerate.
-- **Not covered** — changes in the current diff that no stop describes. That includes edits made after generating, changes the walkthrough judged routine, and lockfiles and other generated files, which are deliberately kept out of the model's input. They are all listed at the end of the stream so nothing disappears silently. A file the walkthrough left out carries a one-line note on what changed there, such as "Translations for the new strings".
+- **Changes the review left out** — changes in the current diff that no stop describes. That includes edits made after generating, changes the walkthrough judged routine, and lockfiles and other generated files, which are deliberately kept out of the model's input. They are all listed at the end of the stream so nothing disappears silently. A file the walkthrough left out carries a one-line note on what changed there, such as "Translations for the new strings".
 
 Regenerating re-authors rather than patches: the previous walkthrough goes to the model as context so accurate parts survive, and everything is re-anchored to the current code. Regenerating with another model or in another language starts from scratch, so you get that model's own reading.
 

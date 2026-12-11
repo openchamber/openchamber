@@ -1,17 +1,63 @@
 ---
 title: Conectar um dispositivo
-description: Conecte o app OpenChamber no celular com um código QR de uso único.
+description: Pareie o app OpenChamber para celular com o seu computador usando um código QR de uso único.
 ---
 
 # Conectar um dispositivo
 
-1. No computador que roda o OpenChamber, abra **Configurações → Máquinas → Quem pode usar este computador**.
-2. Escolha **Usar este computador de um celular ou de outro computador → Celular (código QR)** e dê um nome ao celular.
-3. Escolha **Em qualquer lugar** para usar o Wi-Fi em casa e o [Private Relay](/pt-br/private-relay/) fora de casa, **Somente na rede doméstica** para usar o Wi-Fi ou **Somente este computador** para apps que rodam nele.
-4. Crie o código. No app do celular, toque em **Ler código QR** e escaneie o código.
+Escaneie um código QR de uso único para dar ao [app OpenChamber para celular](/pt-br/mobile/) acesso ao seu computador. Para conectar outro computador com OpenChamber, [use um link de pareamento](/pt-br/remote-instances/#adicionar-por-link-de-pareamento).
 
-O celular aparece em **Quem pode usar este computador**, onde você pode revogar seu acesso. O código funciona uma vez e expira se não for usado. O celular recebe um token próprio.
+## Parear um dispositivo
 
-Para conectar outro computador, use um [link de pareamento](/pt-br/remote-instances/). Na lista de conexões do app móvel, toque numa das máquinas do computador conectado. Se o endereço dela não estiver acessível, escaneie ou cole um link criado naquela máquina.
+1. No computador que roda o OpenChamber, abra **Configurações › Máquinas › Quem pode usar este computador**, pressione **Usar este computador de um celular ou de outro computador** e escolha **Celular (código QR)** para gerar um código QR.
+2. Dê um nome ao dispositivo (por exemplo, *Meu iPhone*) para reconhecê-lo depois.
+3. Escolha onde você vai usar o dispositivo:
+   - **Somente este computador** — para apps que rodam nesta mesma máquina
+   - **Somente rede doméstica** — conecta direto pelo seu Wi-Fi. Com **Também permitir o relay criptografado fora de casa** desmarcado, o dispositivo não funciona fora dessa rede e não recebe notificações, porque as notificações chegam ao celular pela internet
+   - **Em qualquer lugar** — funciona em casa e fora; fora de casa, o tráfego passa pelo [Private Relay](/pt-br/private-relay/), um túnel com criptografia de ponta a ponta que não precisa de configuração
+4. Pressione **Criar código QR**.
+5. No app do celular, toque em **Ler código QR** na tela de conexão ou na lista de conexões e escaneie o código.
 
-Num servidor sem interface, execute `openchamber connect-url --port 3000 --qr`. Use `--relay` para acesso fora de casa ou inicie o servidor com `--lan` para acesso pela rede doméstica. Se houver problemas, consulte [Acesso remoto](/pt-br/troubleshooting/remote-access/).
+A caixa de diálogo fecha quando o celular conecta, e o celular aparece em **Quem pode usar este computador**. Se ele não conectar, consulte [Solução de problemas de acesso remoto](/pt-br/troubleshooting/remote-access/).
+
+## Como o pareamento continua seguro
+
+- **O código QR é de uso único.** Ele para de funcionar assim que um dispositivo o usa e expira sozinho se nunca for usado.
+- **Cada dispositivo recebe o próprio token.** Escanear um código nunca expõe a senha da sua interface, e o token de um dispositivo não pode ser usado para se passar por outro.
+- **Você continua no controle.** Cada entrada mostra como o dispositivo recebeu acesso e quando. Revogue o acesso a qualquer momento.
+- **O tráfego fora de casa tem criptografia de ponta a ponta.** Com **Em qualquer lugar**, o tráfego fora da sua rede passa pelo [Private Relay](/pt-br/private-relay/), que não consegue ler o que passa por ele.
+
+## Gerenciar dispositivos pareados
+
+Abra **Configurações → Máquinas → Quem pode usar este computador**. Selecione **Revogar** na entrada do celular para encerrar o acesso dele.
+
+O celular mantém a própria lista de conexões. Enquanto estiver conectado, abra essa lista para ver **Suas máquinas**. Toque numa máquina para conectar o celular a ela. Se o celular não conseguir acessar o endereço dela, escaneie ou cole um link de pareamento criado naquela máquina.
+
+## Conectar pela linha de comando
+
+Se o servidor roda sem interface (nenhuma UI aberta), crie um link de conexão num terminal dessa máquina.
+
+Para um dispositivo na mesma rede:
+
+```bash
+openchamber connect-url --port 3000 --qr
+```
+
+Para um dispositivo que deve conectar de **qualquer lugar** — o equivalente a escolher **Em qualquer lugar** na caixa de diálogo:
+
+```bash
+openchamber connect-url --relay --qr
+```
+
+Um link `--relay` leva as duas rotas, igual à caixa de diálogo: o dispositivo conecta direto pela sua rede local quando consegue acessar o servidor e recorre ao [Private Relay](/pt-br/private-relay/) quando está fora. O relay inicia sozinho: uma instância em execução pega o link em até um minuto, e uma parada, na próxima vez que iniciar.
+
+> A rota direta só funciona se o servidor de fato escuta na sua rede. Por padrão, o OpenChamber escuta apenas na própria máquina — inicie-o com `--lan` para torná-lo acessível pelo Wi-Fi. O comando avisa (`[LAN_UNREACHABLE]`) quando a rota direta do link não vai funcionar a partir de outros dispositivos; um link `--relay` continua funcionando nesse caso, só que sempre pelo relay.
+
+O link e o código QR impressos funcionam exatamente como os da caixa de diálogo das configurações — uso único, com validade e revogáveis.
+
+## Relacionado
+
+- [Private Relay](/pt-br/private-relay/) — como funcionam as conexões "Em qualquer lugar" e o que o relay pode e não pode ver
+- [Apps Móveis e PWA](/pt-br/mobile/) — instale o app para iOS ou Android
+- [Máquinas](/pt-br/remote-instances/): conecte outro computador por link de pareamento, endereço ou SSH
+- [Acesso remoto](/pt-br/troubleshooting/remote-access/) — quando um dispositivo não conecta

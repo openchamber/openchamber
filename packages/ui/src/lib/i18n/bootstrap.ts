@@ -336,6 +336,48 @@ const HE_MESSAGES: BootstrapMessages = {
   reload: "טען מחדש",
 };
 
+const IT_MESSAGES: BootstrapMessages = {
+  startingApi: 'Avvio dell’API di OpenCode…',
+  initializing: 'Inizializzazione…',
+  connecting: 'Connessione…',
+  connected: 'Connesso!',
+  connectionError: 'Errore di connessione',
+  disconnected: 'Disconnesso',
+  reconnecting: 'Riconnessione…',
+  initialDataLoadFailed: 'OpenCode è connesso, ma il caricamento iniziale dei dati non è riuscito.',
+  cliNotFound: 'OpenCode CLI non trovato. Installalo prima.',
+  providersReady: '✓ Provider',
+  providersLoading: '… Provider',
+  agentsReady: '✓ Agenti',
+  agentsLoading: '… Agenti',
+  startingDevServer: (hostLabel) => `Avvio del server di sviluppo della webview (${hostLabel})...`,
+  waitingDevServer: (hostLabel, attempt) => `In attesa del server di sviluppo della webview (${hostLabel})... tentativo ${attempt}`,
+  loadingData: (providersText, agentsText) => `Caricamento dei dati (${providersText}, ${agentsText})…`,
+  startupLoadFailed: "Impossibile caricare OpenChamber",
+  reload: "Ricarica",
+};
+
+const GL_MESSAGES: BootstrapMessages = {
+  startingApi: 'Iniciando a API de OpenCode…',
+  initializing: 'Inicializando…',
+  connecting: 'Conectando…',
+  connected: 'Conectado!',
+  connectionError: 'Erro de conexión',
+  disconnected: 'Desconectado',
+  reconnecting: 'Reconectando…',
+  initialDataLoadFailed: 'OpenCode conectouse, pero fallou a carga inicial de datos.',
+  cliNotFound: 'Non se atopou a CLI de OpenCode. Instálaa primeiro.',
+  providersReady: '✓ Provedores',
+  providersLoading: '… Provedores',
+  agentsReady: '✓ Axentes',
+  agentsLoading: '… Axentes',
+  startingDevServer: (hostLabel) => `Iniciando o servidor de desenvolvemento da webview (${hostLabel})...`,
+  waitingDevServer: (hostLabel, attempt) => `Agardando polo servidor de desenvolvemento da webview (${hostLabel})... intento ${attempt}`,
+  loadingData: (providersText, agentsText) => `Cargando datos (${providersText}, ${agentsText})…`,
+  startupLoadFailed: 'OpenChamber non se cargou',
+  reload: 'Recargar',
+};
+
 export const getBootstrapMessages = (locale: Locale): BootstrapMessages => {
   return BOOTSTRAP_MESSAGES[locale];
 };
@@ -356,6 +398,8 @@ const BOOTSTRAP_MESSAGES: Record<Locale, BootstrapMessages> = {
   tr: TR_MESSAGES,
   ar: AR_MESSAGES,
   he: HE_MESSAGES,
+  it: IT_MESSAGES,
+  gl: GL_MESSAGES,
 };
 
 export const readStoredLocaleForBootstrap = (): Locale => {

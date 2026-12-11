@@ -1,0 +1,61 @@
+---
+title: Enrutamento automático de modelos
+description: Deixa que OpenChamber escolla o modelo, o nivel de razoamento e o axente para cada prompt.
+---
+
+# Enrutamento automático de modelos
+
+Escolle **Auto** no selector de modelos e OpenChamber decide o modelo para cada prompt que envíes. A corrección dunha gralla vai a un modelo barato e rápido; un erro complicado vai ao teu modelo máis potente. Ti decides que modelo se encarga de cada tipo de tarefa, unha soa vez, en Axustes.
+
+## Actívao
+
+1. Asegúrate de ter configurado un [provedor de clasificación](/gl/classification-providers/). Auto necesita Jev para clasificar os prompts.
+2. Abre **Axustes → Enrutamento** e marca **Activar o modo Auto**.
+3. Escolle un **Modelo de reserva** (e o seu nivel de razoamento). Mentres non o fagas, Auto segue oculto.
+4. Revisa as categorías de embaixo e dálles un modelo propio ás que che importen.
+
+Cando todo estea listo, a páxina amosa **Listo**. Escolle **Auto** na parte superior do selector de modelos en calquera sesión.
+
+## Categorías
+
+Cada prompt cae nunha categoría. Catro veñen incluídas:
+
+| Categoría | Para |
+| --- | --- |
+| Trivial | traballo mecánico: cambios de nome, gralla, formato, comentarios, comandos sinxelos |
+| Research | ler e explicar código sen cambialo |
+| Implement | un cambio claro: unha funcionalidade de forma coñecida, probas, unha corrección cunha causa coñecida |
+| Hard | erros de causa descoñecida, deseño e planificación, seguridade, autenticación, concorrencia, migracións, cartos |
+
+Para cada categoría podes definir:
+
+- **Modelo:** baleiro significa o modelo de reserva
+- **Razoamento:** o nivel de razoamento para ese modelo
+- **Axente:** o axente que executa estas tarefas; baleiro mantén o axente que usaría o compositor
+
+Jev clasifica os prompts lendo os nomes e as descricións das categorías, así que as descricións funcionan como instrucións. Di que pertence á categoría e que non. Podes editar, desactivar, quitar ou engadir categorías, e restaurar unha das incluídas se cambias de idea. Auto precisa polo menos dúas categorías activadas.
+
+## Que pasa cando envías
+
+1. OpenChamber envía a Jev a túa mensaxe e un pequeno extracto das últimas quendas.
+2. Jev escolle unha categoría e indica canta seguridade ten.
+3. A sesión cambia ao modelo, ao nivel de razoamento e ao axente desa categoría, e envíase a túa mensaxe.
+
+Cada mensaxe clasifícase de novo, así que unha sesión pode pasar dun modelo barato para unha pregunta rápida ao teu modelo máis potente para a seguinte petición. O compositor segue amosando **Auto**, e os controis de axente e de razoamento quedan ocultos, porque os decide a categoría.
+
+O modelo de reserva responde cando:
+
+- Jev non está seguro abondo (menos do 60 % de confianza)
+- Jev falla ou tarda máis de catro segundos
+- a categoría non ten un modelo propio
+
+Escoller calquera modelo concreto no selector saca a sesión de Auto. Escolle **Auto** de novo para volver. Tamén podes facer de Auto o predeterminado para as sesións novas en **Axustes → Sesións**.
+
+## Onde funciona
+
+Auto execútase no servidor de OpenChamber: a app de escritorio, a app web e o teu teléfono conectado a calquera delas. VS Code non ofrece Auto, porque a extensión fala directamente con OpenCode.
+
+## Relacionado
+
+- [Provedores de clasificación (Jev)](/gl/classification-providers/): configura o modelo que clasifica os prompts
+- [Provedores, modelos e axentes](/gl/providers/): conecta os modelos entre os que pode escoller Auto

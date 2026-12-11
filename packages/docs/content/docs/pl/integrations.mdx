@@ -43,6 +43,7 @@ GitLab, Gitea, Forgejo i Gerrit mają każdy własną kartę obok GitHub. Po po�
 - **Gitea**: dodaj adres swojej instancji, na przykład `https://gitea.example.com`, i wklej personal access token z zakresami `write:repository`, `write:issue` i `read:user`. Karta prowadzi do strony w Twojej instancji, na której się go tworzy. Jeśli na serwerze jesteś zalogowany przez CLI `gt` Gitea (`gt auth login`), instancja sama pojawia się na karcie: wybierz **Użyj gt CLI**, aby pracować jako ten login. Login `gt` obsługuje issues i pull requesty; do push i pull połącz token albo skonfiguruj Git samodzielnie, na przykład przez `gt auth setup-git`. Wymaga Gitea 1.21 lub nowszej, serwowanej z katalogu głównego swojego adresu.
 - **Forgejo**: Codeberg jest już na karcie, więc do połączenia wystarczy personal access token z zakresami `write:repository`, `write:issue` i `read:user`; karta prowadzi do strony w Codeberg, na której się go tworzy. Dla innego serwera Forgejo dodaj jego adres, na przykład `https://forgejo.example.com`, i wklej token z tymi samymi zakresami. Wymaga Forgejo 7.0 lub nowszego, serwowanego z katalogu głównego swojego adresu. Serwer Forgejo łączy się na tej karcie, a serwer Gitea na karcie Gitea.
 - **Gerrit**: dodaj adres swojej instancji, na przykład `https://gerrit.example.com`, a potem swoją nazwę użytkownika Gerrit i hasło HTTP. Wygeneruj hasło w Gerrit w **Settings → HTTP Credentials**; karta prowadzi tam. Twoje hasło logowania nie zadziała, a konto bez nazwy użytkownika nie może się połączyć. Wymaga Gerrit 3.8 lub nowszego, serwowanego z katalogu głównego swojego adresu. Witryny, w których adres recenzji różni się od adresu Git, takie jak googlesource.com z `.gitcookies`, nie są obsługiwane.
+- **Nieszyfrowany HTTP we własnej sieci**: samodzielnie hostowany GitLab, Gitea, Forgejo lub Gerrit bez HTTPS można dodać pod adresem takim jak `http://192.168.1.20:3000`. Przy dodawaniu OpenChamber prosi o zgodę na nieszyfrowany HTTP, bo twój token i wszystko, co jest tam odczytywane lub zapisywane, przechodzi przez twoją sieć bez szyfrowania. Kwalifikuje się tylko adres prywatny: `10.x`, `172.16.x`–`172.31.x`, `192.168.x`, link-local `169.254.x`, IPv6 `fc00::/7` i `fe80::/10`, nazwa bez kropek albo nazwa kończąca się na `.local`, `.lan` lub `.internal`. Nazwy są oceniane tak, jak zostały zapisane, bez zapytania DNS, a adres publiczny nigdy nie jest dozwolony przez HTTP. Zgoda obejmuje dokładnie ten adres i port: adres HTTPS tego samego serwera to osobna instancja, a żądania, które serwer przekierowuje na inny adres albo między HTTP i HTTPS, są odrzucane. Klonowanie, fetch, pull, push i otwieranie pull requesta w worktree też używają tam połączonego tokena: OpenChamber przekazuje go Gitowi tylko dla dokładnie tego adresu i portu, nigdy po przekierowaniu i nigdy dla prywatnego adresu, na który nie wyraziłeś zgody. Git uruchamiany samodzielnie w terminalu nie dostaje tokena przez nieszyfrowany HTTP. Zanim wrócisz do wersji starszej niż obsługa nieszyfrowanego HTTP, usuń instancję GitLab na HTTP: dopóki jest zapisana, taka wersja nie odczyta żadnego zapisanego konta hosta Git. Instancja Gitea, Forgejo lub Gerrit na HTTP blokuje tam tylko własną kartę.
 
 Na Gerrit recenzujesz zmiany. Każde przesłanie zmiany to zestaw poprawek, a w podglądzie zmiany możesz wybrać wcześniejszy, żeby go przeczytać. Recenzujesz, głosując na etykietach projektu, takich jak Code-Review i Verified, a zmianę wprowadzasz przyciskiem **Wprowadź**, gdy spełnia swoje wymagania (submit requirements). Gerrit nie ma issues, więc widać tylko zmiany. Aby utworzyć zmianę albo przesłać do niej nowy zestaw poprawek, użyj **Wypchnij do recenzji** w panelu Git; zobacz [Git](/pl/git/#wypychanie-do-recenzji-w-gerrit).
 
@@ -53,7 +54,7 @@ Remote projektu decyduje, z konta której karty korzysta OpenChamber, a konto na
 ### Połącz przestrzeń roboczą
 
 1. Rozwiń kartę **Linear** i wybierz **Connect**.
-2. Zatwierdź dostęp w karcie przeglądarki, która się otworzy. Do tego czasu karta pokazuje **Waiting for Linear**.
+2. Zatwierdź dostęp w karcie przeglądarki, która się otworzy. Do tego czasu karta pokazuje **Oczekiwanie na autoryzację**.
 
 Kolejną organizację Linear połączysz przez **Add workspace**. Bieżąca jest zawsze jedna przestrzeń: przełączaj przez **Switch to**, a **Disconnect** usuwa tylko bieżącą. Mapowanie projektów zostaje.
 
@@ -69,7 +70,7 @@ Issues z Linear znajdziesz na tablicy **Issues and PRs**. Otwórz ją ikoną pul
 
 ### Rozpocznij sesję z issue
 
-- Na tablicy wybierz issue, a potem **Start in worktree…**, jeśli chcesz świeżej gałęzi, albo **New session**, aby pracować w projekcie w obecnym stanie.
+- Na tablicy wybierz issue, a potem **Nowa sesja w worktree…**, jeśli chcesz świeżej gałęzi, albo **New session**, aby pracować w projekcie w obecnym stanie.
 - W oknie **New Worktree** wybierz issue z Linear.
 
 W obu przypadkach sesja otwiera się z issue dołączonym do pola wiadomości, a pierwszą wiadomość piszesz sam. Tablica uruchamia ją w projekcie zmapowanym do zespołu issue, widocznym obok **Start in**; w razie potrzeby wybierz tam inny projekt. Zespoły mapujesz na karcie Linear: **Default project** obejmuje wszystkie zespoły, a **Team projects** nadpisuje go dla poszczególnych. Bez mapowania tablica używa projektu, który pokazywała ostatnio.
@@ -134,7 +135,7 @@ Resource Monitor pokazuje, ile procesora i pamięci zużywa komputer i ile z teg
 
 1. Otwórz **Settings → Integrations** i wybierz **Install** na karcie Resource Monitor.
 2. Zatwierdź jego lokalną usługę w **Settings → Extensions**. Liczby pochodzą z małego procesu, który OpenChamber uruchamia obok panelu. Proces mierzy tylko wtedy, gdy na ekranie jest panel albo sekcja **Resources**.
-3. Otwórz **Resource Monitor** z prawego paska. Krótkie podsumowanie pojawia się też w sekcji **Resources** panelu Work Status.
+3. Otwórz **Resource Monitor** z prawego paska. Krótkie podsumowanie pojawia się też w sekcji **Resources** panelu Stan pracy.
 
 Stop przy serwerze deweloperskim lub zadaniu kończy to polecenie razem ze wszystkim, co uruchomiło, więc watcher nie postawi serwera ponownie. **Stop all** w grupie Terminal kończy wszystko, co działa w terminalu i w project actions, a karty terminala zostają otwarte. Sam OpenChamber i serwer OpenCode nie mają przycisku Stop.
 

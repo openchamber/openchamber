@@ -1,0 +1,262 @@
+---
+title: Sicurezza
+description: Proteggi l'interfaccia con una password e le passkey prima di esporla.
+---
+
+# Sicurezza
+
+OpenChamber dà accesso al tuo computer e al tuo codice, quindi mettilo in sicurezza prima che qualcun altro possa raggiungerlo. Questa pagina parla della password dell'interfaccia, delle passkey e di cosa sapere prima di esporre OpenChamber in rete.
+
+## Imposta una password per l'interfaccia
+
+Avvia OpenChamber con una password e l'interfaccia nel browser te la chiederà:
+
+```bash
+openchamber --ui-password be-creative-here
+```
+
+Puoi anche impostarla con la variabile d'ambiente `OPENCHAMBER_UI_PASSWORD`, invece di scriverla sulla riga di comando. Dopo l'accesso, OpenChamber ricorda il dispositivo per un po', così non te la chiede ogni volta.
+
+Imposta sempre una password se l'istanza è raggiungibile da altri, soprattutto tramite un [tunnel](/it/tunnels/) o da internet.
+
+## Passkey
+
+Una volta impostata la password, puoi aggiungere delle passkey (Face ID, Touch ID, una chiave di sicurezza) per accedere più in fretta. Aggiungile in **Impostazioni → OpenChamber → Passkey**.
+
+Le passkey sono legate alla password attuale. Se cambi o rimuovi la password, le passkey salvate vengono cancellate e dovrai aggiungerle di nuovo.
+
+## Token dei dispositivi
+
+I dispositivi abbinati tramite [Connetti un dispositivo](/it/connect-devices/) si autenticano con un token proprio per ciascun dispositivo. I link di abbinamento si usano una sola volta e scadono se restano inutilizzati. Puoi revocare un dispositivo abbinato in **Impostazioni › Macchine › Chi può usare questo computer**. Le connessioni da fuori casa passano dal [Private Relay](/it/private-relay/), che è cifrato end-to-end e non può leggere il tuo traffico.
+
+## Prima di esporlo
+
+- Per impostazione predefinita OpenChamber resta in ascolto solo sul tuo computer (`127.0.0.1`). Per metterlo in ascolto anche altrove serve una modifica voluta, e prima conviene impostare una password.
+- Per i tuoi dispositivi, preferisci l'[abbinamento](/it/connect-devices/) con il [Private Relay](/it/private-relay/): così non esponi pubblicamente nulla.
+- Se ti serve un URL pubblico, preferisci un [tunnel](/it/tunnels/) o una rete privata (come una VPN) all'apertura di una porta verso internet.
+- Se metti OpenChamber dietro un tuo server HTTPS, consulta [Reverse proxy](/it/reverse-proxy/).
+
+## Modalità enterprise
+
+Se il tuo team può inviare il contenuto delle conversazioni solo ai provider di modelli configurati in OpenCode, attiva la modalità enterprise. Ci sono due modi, e ne basta uno.
+
+### Un file di policy sul computer
+
+È il modo da usare sui portatili che gestisci. Metti un file chiamato `policy.json` in una cartella in cui solo un amministratore può scrivere:
+
+| Sistema | Percorso |
+|---|---|
+| macOS | `/Library/Application Support/OpenChamber/policy.json` |
+| Windows | `C:\ProgramData\OpenChamber\policy.json` |
+| Linux | `/etc/openchamber/policy.json` |
+
+Il percorso non dipende da come è installato OpenChamber. L'app desktop, il server web avviato da npm, la CLI e l'estensione per VS Code leggono tutti lo stesso file. Puoi distribuirlo con il tuo sistema di gestione dei dispositivi (Jamf, Intune e simili). Per un server in Docker, monta il file nel percorso di Linux.
+
+```json
+{
+  "enterpriseMode": true,
+  "organization": "Acme",
+  "relayUrl": "wss://relay.acme.com/ws",
+  "allowNetworkAccess": false,
+  "allowedExtensions": ["https://github.com/acme/"],
+  "jev": {
+    "url": "https://llm.acme.com/v1/systemone",
+    "model": "acme-classifier",
+    "apiKey": "..."
+  }
+}
+```
+
+Serve solo `enterpriseMode`. `organization` compare nelle Impostazioni come "Gestita da Acme", così le persone sanno chi ha preso la decisione. `relayUrl` e `jev` fissano il tuo relay e il tuo endpoint Jev, `allowNetworkAccess` permette ad altri dispositivi di raggiungere OpenChamber in rete e `allowedExtensions` elenca i repository di estensioni di cui ti fidi. Trovi la descrizione di ciascuno più sotto.
+
+- Nulla di ciò che un utente imposta, nelle Impostazioni o nell'ambiente, disattiva ciò che il file attiva.
+- Quando il file attiva la modalità enterprise, decide solo il file. Le variabili d'ambiente descritte più sotto per il relay, Jev e l'accesso di rete vengono ignorate, perché un utente può impostarle da solo.
+- Se il file esiste ma non si può leggere o non è JSON valido, la modalità enterprise resta attiva e nulla viene fissato. Le Impostazioni segnalano che la policy non è leggibile. Un file rotto non toglie mai la protezione di nascosto.
+- Le modifiche si applicano senza riavvio.
+- OpenChamber gira come l'utente, quindi l'utente può leggere il file. Tienilo presente prima di metterci una chiave API.
+
+### Una variabile d'ambiente
+
+Su un server o in un container, dove controlli tu l'ambiente, basta questo:
+
+```bash
+OPENCHAMBER_ENTERPRISE_MODE=1
+```
+
+Su un portatile è un blocco più debole: l'app desktop la legge dal profilo della shell di login (per esempio `~/.zshrc`), e l'utente può modificarlo. Lì usa il file di policy.
+
+Con la variabile, anche il relay, Jev, l'accesso di rete e le estensioni consentite arrivano da variabili proprie: `OPENCHAMBER_RELAY_URL`, `OPENCHAMBER_JEV_URL`, `OPENCHAMBER_ALLOW_NETWORK_ACCESS=1`, `OPENCHAMBER_ALLOWED_EXTENSIONS` (URL di repository separati da virgole) e `OPENCHAMBER_ALLOW_LOCAL_EXTENSIONS=1`. In Docker ti servirà quella per la rete, perché il server deve essere in ascolto anche fuori dal container.
+
+### Fissa la CLI di OpenCode
+
+Se sui tuoi computer OpenCode è già installato e OpenChamber deve usare quell'installazione, metti il suo percorso nel file di policy. Funziona con o senza modalità enterprise.
+
+```json
+{
+  "opencodeBinary": "/usr/local/bin/opencode"
+}
+```
+
+- OpenChamber avvia OpenCode solo da quel percorso. Ignora il percorso nelle Impostazioni, `OPENCODE_BINARY` e la copia inclusa nell'app desktop, che resta sul disco inutilizzata.
+- Se in quel percorso non c'è nulla di eseguibile, OpenChamber non ripiega su un'altra copia. Si ferma con un errore che indica il percorso.
+- Le Impostazioni mostrano il percorso in sola lettura, con una nota che dice che l'ha impostato l'amministratore.
+- OpenChamber non installa né aggiorna un OpenCode fissato e non segnala le nuove versioni. Gli aggiornamenti arrivano con la tua distribuzione.
+- La CLI deve essere OpenCode 2.x, almeno alla versione richiesta da OpenChamber. Con una più vecchia, OpenChamber si ferma alla schermata "aggiorna OpenCode".
+- Va bene anche una cartella, se contiene `opencode` (`opencode.exe` su Windows). Non esiste una variabile d'ambiente per questo, perché un utente può impostarle da solo.
+
+
+### Nascondi i cataloghi di skill integrati
+
+OpenChamber include alcuni cataloghi pubblici di skill (Anthropic, OpenAI, Cursor, Matt Pocock). Se la tua organizzazione ne ha uno proprio, aggiungilo come catalogo personalizzato e nascondi quelli integrati nel file di policy. Funziona con o senza modalità enterprise.
+
+```json
+{
+  "hideBuiltinSkillCatalogs": true
+}
+```
+
+Le Impostazioni offrono allora solo i cataloghi aggiunti dalle persone, e OpenChamber non carica un catalogo integrato nemmeno se glielo si chiede direttamente. Non esiste una variabile d'ambiente per questo, perché un utente può impostarle da solo.
+
+### Non lasciare il server desktop in esecuzione in background
+
+L'app desktop lascia il suo server in esecuzione dopo che la chiudi, così agenti, pianificazioni e accesso remoto continuano a funzionare. Per fermare il server ogni volta che l'app si chiude, disattiva questa opzione nel file di policy. Funziona con o senza modalità enterprise.
+
+```json
+{
+  "desktopBackgroundServer": false
+}
+```
+
+Le Impostazioni mostrano allora l'opzione come disattivata dall'amministratore, e chiudere l'app ferma il server. Non esiste una variabile d'ambiente per questo, perché un utente può impostarle da solo.
+
+### Limita ciò che gli agenti fanno senza chiedere
+
+La modalità dei permessi di una sessione decide quali regole `ask` di OpenCode continuano a chiedere: Chiedi ogni volta le mantiene tutte, Rete di sicurezza lascia che Jev risponda ad alcune, e Accetta tutto consente tutto tranne un `deny`. Anche i workflow possono partire senza approvazione. Per mantenere in vigore le tue regole `ask` di OpenCode, imposta queste chiavi nel file di policy. Funziona con o senza modalità enterprise.
+
+```json
+{
+  "permissionModes": ["ask", "safety"],
+  "permissionDefaultMode": "ask",
+  "workflows": {
+    "enabled": true,
+    "autoApprove": "never",
+    "webhooksReadOnly": true
+  }
+}
+```
+
+- `permissionModes` elenca le modalità che una sessione può usare: `ask`, `safety`, `auto`. Chiedi ogni volta è sempre consentita. Una sessione già impostata su un'altra modalità gira come Chiedi ogni volta, e il selettore della modalità offre solo quelle elencate.
+- `permissionDefaultMode` è la modalità con cui parte ogni nuova sessione, qualunque cosa dicano le Impostazioni. Deve essere una di `permissionModes`.
+- `workflows.enabled: false` disattiva lo strumento dei workflow. Con `true` o senza la chiave, decidono le persone nelle Impostazioni.
+- `workflows.autoApprove` decide quando il workflow di un agente parte senza approvazione: `never`, `leads` (solo da una sessione lead) o `always`. Senza la chiave, decidono le persone nelle Impostazioni.
+- `workflows.webhooksReadOnly: true` esegue in sola lettura ogni workflow avviato da un webhook, qualunque cosa dica il `readOnly` del workflow stesso.
+
+OpenChamber applica queste chiavi nel punto in cui legge ciascuna impostazione, quindi una modifica a `settings.json`, fatta da una persona o da un agente, non ha effetto. Le Impostazioni le mostrano come gestite dalla tua organizzazione. L'hook dei permessi dentro OpenCode legge `permissionModes` direttamente dal file di policy, a ogni azione. Se il file è rotto, le sessioni girano come Chiedi, le nuove sessioni partono in Chiedi e i workflow sono disattivati. Non esiste una variabile d'ambiente per queste chiavi, perché un utente può impostarle da solo.
+
+### Esempi
+
+Metti il file di policy su un Mac. Esegui nel Terminale come amministratore:
+
+```bash
+sudo mkdir -p "/Library/Application Support/OpenChamber"
+sudo tee "/Library/Application Support/OpenChamber/policy.json" > /dev/null <<'JSON'
+{
+  "enterpriseMode": true,
+  "organization": "Acme"
+}
+JSON
+```
+
+Su Linux è lo stesso, con `/etc/openchamber` come cartella.
+
+Su Windows, esegui PowerShell come amministratore. L'ultima riga lascia la cartella scrivibile solo dagli amministratori e dal sistema:
+
+```powershell
+New-Item -ItemType Directory -Force "C:\ProgramData\OpenChamber" | Out-Null
+@'
+{
+  "enterpriseMode": true,
+  "organization": "Acme"
+}
+'@ | Set-Content -Encoding UTF8 "C:\ProgramData\OpenChamber\policy.json"
+icacls "C:\ProgramData\OpenChamber" /inheritance:r /grant:r "Administrators:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "Users:(OI)(CI)RX"
+```
+
+Un server in Docker, aggiunto all'`environment` di `docker-compose.yml`. Il container è in ascolto anche fuori da sé, quindi gli serve l'accesso di rete consentito:
+
+```yaml
+environment:
+  OPENCHAMBER_UI_PASSWORD: ${OPENCHAMBER_UI_PASSWORD}
+  OPENCHAMBER_ENTERPRISE_MODE: "1"
+  OPENCHAMBER_ALLOW_NETWORK_ACCESS: "1"
+  # Optional:
+  OPENCHAMBER_RELAY_URL: wss://relay.acme.com/ws
+  OPENCHAMBER_JEV_URL: https://llm.acme.com/v1/systemone
+  OPENCHAMBER_JEV_MODEL: acme-classifier
+  OPENCHAMBER_JEV_API_KEY: ${ACME_JEV_KEY}
+  # OPENCHAMBER_JEV_FORMAT: decisions
+  OPENCHAMBER_ALLOWED_EXTENSIONS: https://github.com/acme/
+```
+
+Per verificare che funzioni, apri Impostazioni → Provider: in alto compare un avviso Modalità enterprise con il nome della tua organizzazione.
+
+### Cosa cambia
+
+- Le notifiche "Il lavoro sembra finito" e "L’agente ti sta aspettando" richiedono un provider di classificazione fissato dall'amministratore.
+
+- L'impostazione del proxy in uscita non è disponibile. Il server usa il proxy del suo ambiente di avvio.
+- I provider di modelli arrivano solo dalla tua configurazione di OpenCode. In OpenChamber sono disattivati il collegamento di un provider, l'accesso a un provider, il rinnovo di un accesso, l'aggiunta di una chiave e la creazione di un provider personalizzato; rimuovere o cambiare gli account già esistenti funziona ancora. Questo chiude solo la via d'accesso dall'app; il vero blocco è la policy di OpenCode descritta più sotto. L'accesso a un server MCP della tua configurazione di OpenCode funziona ancora, perché raggiunge quel server e non un provider di modelli.
+- I [provider di classificazione (Jev)](/it/classification-providers/) restano disattivati, compreso un endpoint personalizzato che qualcuno scrive nelle Impostazioni. La rete di sicurezza e Auto non vengono offerti, e le sessioni in lavorazione non ricevono il suggerimento "sembra finito". Per usare Jev tramite la tua infrastruttura, fissa un endpoint con `jev` nel file di policy, oppure con `OPENCHAMBER_JEV_URL` (più `OPENCHAMBER_JEV_MODEL`, `OPENCHAMBER_JEV_API_KEY` se ne serve una, e `format: "decisions"` / `OPENCHAMBER_JEV_FORMAT=decisions` per un gateway `/v1/decisions`). Diventa l'impostazione predefinita, le persone possono ancora disattivarlo e non si può scegliere nient'altro.
+- La lettura ad alta voce tramite OpenAI è disattivata. Un server personalizzato di sintesi vocale o di trascrizione deve girare sullo stesso computer. Le voci locali e i modelli di dettatura locali continuano a funzionare.
+- Le notifiche push a telefoni e browser riportano solo un titolo generico come "La risposta dell'agente è pronta", senza testo del messaggio né nome della sessione. Le notifiche desktop restano sul tuo computer e mantengono il testo completo.
+- I controlli degli aggiornamenti continuano, così le correzioni di sicurezza ti arrivano comunque, ma non riportano mai dati di utilizzo, nemmeno l'ID anonimo dell'installazione.
+- I [tunnel esterni](/it/tunnels/) (Cloudflare, ngrok, Tailscale) sono disattivati. Cloudflare e ngrok decifrano il traffico sui loro server edge e vedono ogni richiesta in chiaro; Tailscale Serve e Funnel aprono questo computer ad altri dispositivi.
+- I diagrammi `.drawio` si aprono come testo XML. L'editor di diagrammi è la pagina di diagrams.net, e aprire lì un diagramma le consegna il file.
+- Il catalogo delle integrazioni nella barra laterale è nascosto. Installa servizi esterni da un elenco incluso in OpenChamber. Aggiungere server MCP, plugin e skill nelle Impostazioni funziona come prima.
+- I font dell'interfaccia e del codice caricati da una CDN pubblica ripiegano sui font di sistema. La tua scelta resta salvata per quando la modalità è disattivata.
+- Il [Private Relay](/it/private-relay/) funziona solo tramite il tuo relay. Avvia un [relay self-hosted](https://github.com/openchamber/openchamber-relay) e indirizza OpenChamber verso di esso con `relayUrl` nel file di policy o con `OPENCHAMBER_RELAY_URL=wss://relay.example.com/ws`. Neanche il relay condiviso può leggere il tuo traffico, perché è cifrato end-to-end, ma il tuo relay tiene dentro la tua rete i metadati delle connessioni e la via d'accesso a questo computer. Senza un relay tuo non si può abbinare nessun dispositivo.
+- Le pagine che l'agente condivide con altre persone tramite link e PIN passano solo dal tuo relay, quello impostato con `relayUrl` o `OPENCHAMBER_RELAY_URL`. Il relay conserva solo la pagina e la risposta cifrate, ma il link porta lì. Senza un relay tuo la condivisione non esiste: all'agente non viene offerta e il server la rifiuta. Lo stesso vale per aprire una pagina condivisa da altri: OpenChamber apre solo i link del tuo relay, e senza di esso un link incollato resta testo semplice.
+- I webhook dei workflow sono disattivati: nessun servizio esterno (GitHub, Linear o qualsiasi altro) può avviare un workflow salvato, né tramite il relay né direttamente su questo server. Consentili con `"allowWebhooks": true` nel file di policy, oppure con `OPENCHAMBER_ALLOW_WEBHOOKS=1` dove è l'ambiente ad attivare la modalità enterprise. Anche allora gli eventi attendono solo sul tuo relay, e un servizio raggiunge direttamente questo server solo se l'accesso di rete è consentito. Un file di policy rotto li lascia disattivati.
+- Le altre macchine sono disattivate: questo computer non aggiunge nessun altro OpenChamber come una delle sue macchine, nessun altro OpenChamber può aggiungerlo come macchina, e un token hub che ha rilasciato in precedenza smette di funzionare. Nemmeno un'app desktop su un altro computer può aprire questo computer come finestra, e una che l'aveva già fatto perde l'accesso; i telefoni non sono interessati. Consentile con `"remoteMachines": true` nel file di policy, oppure con `OPENCHAMBER_ALLOW_REMOTE_MACHINES=1` dove è l'ambiente ad attivare la modalità enterprise. Fuori dalla modalità enterprise, `"remoteMachines": false` nel file di policy le disattiva comunque. Un file di policy rotto le lascia disattivate. Nemmeno l'app desktop passa una finestra a una macchina salvata o la apre in una finestra propria, né via SSH, né tramite indirizzo, né tramite relay: le macchine salvate restano nelle Impostazioni e tornano a funzionare non appena le altre macchine sono consentite, e una finestra che ne mostra una quando la policy le disattiva torna su questo computer. Se le tue persone usano oggi queste finestre, imposta `"remoteMachines": true` prima di distribuire questa versione, oppure avvisale che le loro finestre tornano sul loro computer. Lo stesso vale per `OPENCHAMBER_SERVER_URL`: se punta a un'altra macchina, l'app desktop si apre su questo computer e spiega perché; senza un server locale mostra la policy e non si connette. Quando sono consentite, questo computer raggiunge un'altra macchina tramite relay solo sul tuo relay, quello impostato con `relayUrl` o `OPENCHAMBER_RELAY_URL`; una macchina che offre un altro relay viene aggiunta e verificata solo tramite il suo indirizzo di rete. Anche con le altre macchine consentite, un hub non aggiorna OpenChamber su una macchina finché uno dei due computer è in modalità enterprise; aggiornalo sulla macchina stessa. Lo stesso vale per il reset dell'utilizzo di una macchina tramite un regalo di Z.ai: usalo sulla macchina stessa.
+- I file del progetto restano su questo computer: i file che git ignora, come `.env`, non vengono inviati a una macchina che tiene pronto un progetto, e questo computer non li accetta da un hub. Consentili con `"remoteMachineFiles": true` nel file di policy, oppure con `OPENCHAMBER_ALLOW_REMOTE_MACHINE_FILES=1` dove è l'ambiente ad attivare la modalità enterprise. Fuori dalla modalità enterprise, `"remoteMachineFiles": false` nel file di policy li disattiva comunque; con le altre macchine disattivate sono disattivati anche loro.
+- OpenChamber è in ascolto solo sul computer su cui gira. L'impostazione desktop che permette ad altri dispositivi della rete locale di aprire l'app è disattivata, e il server si rifiuta di partire su un indirizzo di rete, sia tramite la CLI (`--host`, `--lan`) sia tramite l'ambiente. Se il file di policy compare mentre l'app è in esecuzione, le connessioni da altri computer vengono chiuse fino al prossimo avvio. Consenti l'accesso di rete con `"allowNetworkAccess": true` nel file di policy, oppure con `OPENCHAMBER_ALLOW_NETWORK_ACCESS=1` dove è l'ambiente ad attivare la modalità enterprise. Tieni presente che la connessione è in HTTP semplice, quindi su una rete condivisa chiunque può leggerla; metti un server raggiunto da altri dietro [il tuo HTTPS](/it/reverse-proxy/). Telefoni e altri dispositivi si connettono solo tramite quell'accesso di rete o tramite il tuo relay (`relayUrl`); se nessuno dei due è consentito, questo computer non abbina alcun dispositivo, la sezione dei dispositivi nelle Impostazioni è nascosta, e un dispositivo abbinato in precedenza smette di funzionare finché una via non viene di nuovo consentita.
+- Le [estensioni](/it/extensions/) che possono inviare dati fuori dal computer (quelle che parlano con un'API esterna, caricano da indirizzi esterni, aprono link in altre app, eseguono un servizio in background, si fanno inviare ciò che l'agente dice nelle sessioni, leggono le sessioni da OpenCode, oppure avviano sessioni, rispondono alle richieste di permesso dell'agente, aggiungono istruzioni o forniscono skill per gli agenti, o includono un plugin di OpenCode, cioè codice che gira dentro OpenCode stesso) si installano solo da un repository Git elencato in `allowedExtensions`. Un'estensione consentita che consegna notifiche riceve solo il titolo generico, senza testo del messaggio, nome della sessione o progetto, come il telefono. Un'estensione consentita che fa da tracker riceve le tue ricerche e gli identificatori degli elementi che apri, e i commenti di sessione che pubblica riportano un'etichetta fissa e un link alla sessione, mai ciò che vi è stato detto. Un'estensione consentita che segnala l'utilizzo riceve le credenziali che OpenCode detiene per i provider elencati nel suo manifest, che hai approvato nel suo dialogo, e nulla delle tue sessioni. Le estensioni che non fanno nulla di tutto questo si installano come sempre. Un'estensione installata da qualsiasi altra fonte resta disattivata, e le Impostazioni spiegano perché. L'elenco contiene URL di repository, perché un'estensione sceglie da sé il proprio nome; una voce che termina con `/`, come `https://github.com/acme/`, consente ogni repository sotto di essa. Sui computer di chi sviluppa estensioni, `"allowLocalExtensions": true` consente anche l'installazione da una cartella locale. Uno ZIP resta comunque bloccato. La stessa policy vale per `providerAccounts`. Una volta che l'utente approva quel permesso, un'estensione consentita può elencare gli account salvati dei provider di modelli e cambiare l'account attivo senza ricevere chiavi o token.
+- Le variabili d'ambiente di **Impostazioni → Generali** e di `opencode service set env` non arrivano a OpenCode, perché una di esse potrebbe contenere la chiave di un provider. Git, il terminale e le azioni di progetto le ricevono ancora.
+- Nell'estensione per VS Code, il collegamento dei provider è disattivato e i controlli degli aggiornamenti non riportano dati di utilizzo. Lì Jev, relay, tunnel, notifiche push e sintesi vocale nel cloud non ci sono fin dall'inizio.
+
+Le attività del modello piccolo (titoli delle sessioni, riepiloghi, messaggi di commit, la guida alle differenze) non richiedono una modalità speciale. Girano sempre sul modello piccolo che hai scelto nelle Impostazioni, oppure su un modello piccolo del provider con cui stai lavorando, oppure sul modello predefinito della tua configurazione di OpenCode. Non ripiegano mai su un altro provider che ti capita di avere collegato.
+
+Quali provider di modelli si possano usare lo decide OpenCode, non OpenChamber. Bloccali con le [policy di OpenCode](https://opencode.ai/v2/docs/policies/): nega tutti i provider, poi consenti quelli che hai approvato.
+
+```jsonc
+{
+  "experimental": {
+    "policies": [
+      { "action": "provider.use", "resource": "*", "effect": "deny" },
+      { "action": "provider.use", "resource": "anthropic", "effect": "allow" }
+    ]
+  }
+}
+```
+
+Un provider negato sparisce anche se qualcuno aggiunge una chiave per esso. Metti le policy nella configurazione di sistema di OpenCode (`/etc/opencode/opencode.jsonc` su Linux, `%ProgramData%\opencode\opencode.jsonc` su Windows, `/Library/Application Support/opencode/opencode.jsonc` su macOS) e lascia scrivere nella sua cartella solo gli amministratori, come nell'esempio per Windows qui sopra, oppure distribuiscile da un workspace di OpenCode Console. Il percorso della configurazione di sistema è sul computer che esegue OpenCode; nella configurazione Docker qui sopra OpenCode gira dentro il container, quindi monta lì il file in sola lettura, sotto `volumes` in `docker-compose.yml`: `- ./opencode-policy.jsonc:/etc/opencode/opencode.jsonc:ro`. Entrambe hanno la precedenza sul file globale dell'utente `~/.config/opencode/opencode.jsonc` e sui file del progetto, e la configurazione di sistema ha la precedenza anche sulla Console. Le policy della Console valgono solo finché il workspace è collegato e vengono rimosse quando si scollega, quindi le restrizioni che devono reggere anche dopo uno scollegamento vanno nella configurazione di sistema. Il file globale impedisce a un progetto di revocarle, ma l'utente può modificarlo. La modalità enterprise copre in più ciò che OpenChamber stesso invia.
+
+Anche le ricerche web e il recupero di pagine da parte dell'agente passano da OpenCode, verso il servizio di ricerca e verso le pagine stesse. Se non devono uscire dalla tua rete, negali con lo stesso tipo di policy. Se la configurazione ha già delle policy, aggiungi le due voci `tool.use` alla fine del suo elenco e lascia lì le voci dei provider e qualsiasi altra policy. Se il file ha sia un array `policies` di primo livello sia `experimental.policies`, aggiungile a quello di primo livello: OpenCode legge prima `experimental.policies`, e vince l'ultima voce che corrisponde. Per una nuova configurazione, l'esempio funziona da solo:
+
+```jsonc
+{
+  "experimental": {
+    "policies": [
+      { "action": "tool.use", "resource": "websearch:*", "effect": "deny" },
+      { "action": "tool.use", "resource": "webfetch:*", "effect": "deny" }
+    ]
+  }
+}
+```
+
+## Pagine correlate
+
+- [Connetti un dispositivo](/it/connect-devices/): abbinamento una tantum e token per dispositivo
+- [Private Relay](/it/private-relay/): accesso cifrato end-to-end da qualsiasi luogo
+- [Tunnel](/it/tunnels/): esponi un URL pubblico quando ti serve
+- [Reverse proxy](/it/reverse-proxy/): esegui OpenChamber dietro un tuo server

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { gitRepositoriesI18n } from './git-repositories.i18n';
 
-const locales = ['en', 'de', 'fr', 'nl', 'es', 'ja', 'pt-BR', 'uk', 'ko', 'pl', 'zh-CN', 'zh-TW', 'tr', 'ar', 'he'] as const;
+const locales = ['en', 'de', 'fr', 'nl', 'es', 'ja', 'pt-BR', 'uk', 'ko', 'pl', 'zh-CN', 'zh-TW', 'tr', 'ar', 'he', 'it', 'gl'] as const;
 
 describe('Git panel repository list translations', () => {
   test('provides every key in every supported locale, translated', () => {

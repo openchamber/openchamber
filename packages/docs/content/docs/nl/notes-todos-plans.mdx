@@ -1,45 +1,72 @@
 ---
 title: Projectnotities, taken en plannen
-description: Bewaar notities, een takenlijst en plannen voor elk project.
+description: Bewaar notities, een takenlijst en opgeslagen plannen voor elk project.
 ---
 
 # Projectnotities, taken en plannen
 
-Elk project heeft een eigen plek voor notities, een takenlijst en opgeslagen plannen. Ze horen bij het project, niet bij één sessie, en blijven dus beschikbaar wanneer u van sessie wisselt. U vindt ze in het tabblad **Context** in de rechterzijbalk, of in een apart tabblad op uw telefoon.
+Elk project heeft een eigen kladruimte voor notities, een takenlijst en opgeslagen plannen. Ze horen bij het project, niet bij één sessie, en blijven dus beschikbaar wanneer u van sessie wisselt. U vindt ze in het paneel **Projectkennis** aan de rechterkant (op mobiel in de werkruimtelade), met tabbladen voor Notities, Taken, Plannen en, als het agentgeheugen aanstaat, Geheugen.
+
+Elk onderdeel heeft bovenaan hetzelfde veld om een item toe te voegen. Typ en druk op **Enter** of op **Toevoegen** aan het eind van het veld; in notities begint **Shift+Enter** een nieuwe regel. Tekst die u nog niet hebt toegevoegd, blijft in het veld staan als u van tabblad of paneel wisselt of de app herlaadt, apart voor elk project. De zoekknop naast de tabbladen opent een zoekbalk die alle onderdelen tegelijk doorzoekt; elk tabblad toont hoeveel treffers het heeft. **Esc** sluit de zoekbalk en wist de zoekopdracht.
+
+Als het paneel breed is, bijvoorbeeld nadat u het hebt uitgevouwen, tonen notities, plannen en geheugen de lijst links en het geopende item rechts, zodat de lijst in beeld blijft terwijl u leest en bewerkt.
 
 ## Notities
 
-Een vrij tekstveld voor alles wat u over het project wilt onthouden. Uw tekst wordt automatisch opgeslagen terwijl u typt.
+Elke notitie is een kaart. De eerste regel is de titel, en de regels eronder verschijnen als korte voorvertoning met Markdown-opmaak. Klik op een kaart om de notitie in het paneel te openen; de lijst blijft waar hij was, en de terugpijl aan het begin van de werkbalk van de notitie of **Esc** brengt u ernaar terug. Een geopende notitie is opgemaakte tekst die u direct bewerkt: Markdown-tekens zoals `#` en `**` verschijnen alleen op de regel die u bewerkt, en de notitie wordt opgeslagen terwijl u typt. Een notitie die u uit een chat hebt bewaard, toont **Uit chat**; als u daarop klikt, opent het bericht waar ze vandaan komt.
+
+De punaise op een notitie voegt die toe aan de context van de huidige sessie, zodat de agent haar bij uw volgende bericht krijgt. Een vastgezette notitie toont **In sessiecontext**. Vastzetten geldt voor één sessie; andere sessies in het project krijgen de notitie niet.
 
 ## Taken
 
-Een eenvoudige afvinklijst. Voeg taken toe, vink ze af, versleep ze om de volgorde te wijzigen en wis afgeronde taken.
+Een eenvoudige afvinklijst. Voeg taken toe, vink ze af en versleep ze om de volgorde te wijzigen. Klik op de tekst van een taak om die te bewerken: **Enter** slaat op, **Esc** houdt de oude tekst. Het menu van de rij (rechtsklik, of **⋯** op een telefoon) heeft ook **Bewerken**, en op een afgeronde taak verwijdert **Voltooide wissen** alle afgeronde taken.
 
-Elke taak heeft een menu om haar naar de agent te **versturen**:
+Een taak die een agent onder een plan heeft gezet, toont de naam van het plan aan het eind van de rij; klik erop om het plan te openen. Een slotje betekent dat de taak wacht tot andere taken eerst zijn afgerond.
+
+Elke taak heeft een menu **Sturen** om haar aan de agent te geven:
 
 - naar de huidige sessie
 - als begin van een nieuwe sessie
-- als begin van een nieuwe [worktree-sessie](/nl/worktrees/), alleen als het project een Git-repository is
+- als begin van een nieuwe [worktree-sessie](/nl/worktrees/) (alleen als het project een Git-repository is)
 
 ## Plannen
 
-Hier bewaart u uitgebreidere plannen als bestanden. U kunt:
+Een plek om langere plannen als opgeslagen bestanden te bewaren. Typ een titel in het veld en druk op **Enter** om een plan te maken; het opent meteen, zodat u het kunt schrijven. U kunt ook een plan importeren uit een Markdown- of tekstbestand met de uploadknop in hetzelfde veld.
 
-- een plan importeren uit een Markdown- of tekstbestand
-- een plan openen om het in het zijpaneel te lezen
-- plannen verwijderen die u niet meer nodig hebt
+Klik op een plan om het in het paneel te openen. Het opent klaar om te lezen; de oogknop wisselt tussen lezen en de Markdown bewerken. **Implementeren** stuurt het plan naar een nieuwe sessie of een [worktree-sessie](/nl/worktrees/) om het te bouwen, en het menu **⋯** bevat **Verbeteren**, kopiëren, de punaise, de sessie die aan het plan werkt en verwijderen. Taken die een agent onder het plan heeft gezet, staan onder de tekst, waar u ze kunt afvinken.
 
-In het tabblad Context ziet u daarna de opgeslagen notitie, de afgevinkte taak of het toegevoegde plan. Zo kunt u controleren of de wijziging is verwerkt.
+Net als een notitie kan een plan aan de huidige sessie worden vastgezet. Met het menu van de rij verplaatst u een plan naar de plannenmap van de repository, zodat iedereen die de repository ophaalt het ziet, of terug naar uw eigen plannen, en verwijdert u het.
 
-Een agent kan een notitie of taak aan een plan koppelen en een taak afhankelijk maken van andere taken in hetzelfde plan; een taak zonder plan heeft geen afhankelijkheden. De agent kan de taken opvragen die klaar zijn: onafgeronde taken waarvan alle afhankelijkheden zijn afgerond. Als u een taak verwijdert, verdwijnt die uit de afhankelijkheden van andere taken, en als u een plan verwijdert, worden de notities en taken ervan losgekoppeld. Een agent kan ook de sessie die aan een plan gekoppeld is instellen of wissen.
+## Geheugen
 
-## Notities en taken in de repository
+Het geheugen is wat agents tussen sessies voor zichzelf bewaren: uw correcties en voorkeuren, beslissingen en hun redenen, feiten over het project die moeite kostten om te vinden. Agents slaan items op terwijl ze werken, en elke nieuwe sessie krijgt de lijst met titels en opent een item als het relevant is. Het tabblad Geheugen toont wat er is opgeslagen, met een schakelaar tussen **Over u**, dat elk project ziet, en **Project**, dat alleen dit project ziet. Items die zijn toegevoegd of gewijzigd sinds u voor het laatst keek, zijn gemarkeerd als **nieuw** of **gewijzigd**.
 
-Notities en taken worden opgeslagen in de eigen gegevens van OpenChamber op deze machine. Om ze via Git te synchroniseren, opent u **Instellingen → Projecten**, kiest u het project en zet u op het tabblad General **Notities en taken in de repository bewaren** aan. Daarna worden ze bewaard in `.openchamber/notes-todos.json`; commit dat bestand zoals elk ander. De optie geldt alleen voor deze machine, dus zet hem aan op elke machine die het bestand moet gebruiken.
+U kunt een item bewerken waar u het leest, of het vergeten via het menu. **Opruimen** start een sessie waarin een agent elk item met het project vergelijkt, dubbele samenvoegt, verouderde herschrijft en meldt wat er is veranderd. Een item dat leest als een instructie aan de agent, wordt wel opgeslagen maar niet meegegeven aan sessies, en het tabblad toont het met een waarschuwing.
+
+Het geheugen staat standaard uit. Zet het aan in **Instellingen → Algemeen → OpenChamber-tools** met **Geheugentool voor agents**; zet u het weer uit, dan verdwijnt het tabblad en krijgen sessies de lijst niet meer. Net als de projectkennistool heeft het de eigen OpenCode-server van OpenChamber nodig.
+
+## Verwijderen en ongedaan maken
+
+Als u een notitie, een plan of een opgeslagen geheugenitem verwijdert, verschijnt een paar seconden een melding met **Ongedaan maken**. Het item wordt pas definitief verwijderd als die tijd voorbij is.
+
+## Agents
+
+Agents lezen en wijzigen dezelfde notities, taken en plannen via de projectkennistool. Vraag een agent om een beslissing te noteren, een taak toe te voegen, er een af te vinken of een plan bij te werken, en de wijziging verschijnt meteen in het paneel. Notities die een agent maakt, zijn gemarkeerd als afkomstig van een agent. Als een agent een plan voor u schrijft, kan hij het plan voor u openen; daar leest u het, plaatst u opmerkingen bij regels en stuurt u het naar een sessie. Plannen zijn gewone Markdown-bestanden, dus agents lezen en bewerken ze als elk ander bestand. Ze beginnen een plan met een korte checklist van de stappen en vinken elke stap af terwijl ze die uitvoeren. Een geopend plan neemt de wijzigingen binnen een paar seconden over, zodat de voorvertoning laat zien hoe ver het werk is. Die voortgang komt uit een kop `## Steps` en de items `- [ ]` daaronder. Alleen dat gedeelte telt: checklists onder andere koppen zijn details, en een plan zonder die kop toont geen voortgang.
+
+Een agent kan een notitie of taak aan een plan koppelen en een taak afhankelijk maken van andere taken in hetzelfde plan; een taak zonder plan heeft geen afhankelijkheden. De agent kan de taken opvragen die klaar zijn: onafgeronde taken waarvan alle afhankelijkheden zijn afgerond. Als een taak wordt verwijderd, verdwijnt die uit de afhankelijkheden van andere taken, en als een plan wordt verwijderd, worden de notities en taken ervan losgekoppeld. Een agent kan ook de sessie die aan een plan gekoppeld is instellen of wissen.
+
+Een agent werkt aan het project waartoe zijn sessie behoort, worktrees inbegrepen. Wijzigt een agent een notitie of plan terwijl u erin typt, dan wordt wat u typt over de wijziging van de agent heen opgeslagen. Agents wordt gevraagd de tekst die ze hebben gelezen mee te sturen wanneer ze een notitie of plan in zijn geheel vervangen; is die sindsdien veranderd, dan wordt het schrijven geweigerd en leest de agent haar opnieuw.
+
+De tool staat standaard aan. Zet hem uit in **Instellingen → Algemeen → OpenChamber-tools** met **Projectkennis-tool**. Net als de andere OpenChamber-tools is hij er alleen als OpenChamber zijn eigen OpenCode-server draait, dus niet met een externe server of in de VS Code-extensie.
+
+## Notities en taken in de repository bewaren
+
+Notities en taken worden opgeslagen in de eigen gegevens van OpenChamber op deze machine. Om ze via Git te synchroniseren, opent u **Instellingen → Projecten**, kiest u het project en zet u op het tabblad **Algemeen** **Notities en taken in de repository bewaren** aan. Daarna worden ze bewaard in `.openchamber/notes-todos.json`; commit dat bestand zoals elk ander. De optie geldt alleen voor deze machine, dus zet hem aan op elke machine die het bestand moet gebruiken.
 
 Zet u de optie aan, dan worden uw notities en taken naar het bestand verplaatst, na de items die er al in staan. Zet u haar uit, dan worden de items uit het bestand teruggekopieerd naar deze machine, en het bestand blijft in de repository. Plannen horen niet in het bestand; om een plan te delen, verplaatst u het naar de plannenmap van de repository. Heeft het bestand een Git-conflict, dan kan het paneel notities en taken pas weer laden of opslaan als u het bestand herstelt.
 
 ## Zie ook
 
-- [Worktree-sessies](/nl/worktrees/) om een taak in een eigen branch uit te voeren
-- [Projecten](/nl/projects/), waartoe deze gegevens behoren
+- [Worktree-sessies](/nl/worktrees/): voer een taak uit in een eigen branch
+- [Projecten](/nl/projects/): deze gegevens horen bij het actieve project
+- [Besturingstool voor agents](/nl/agent-control-tool/): de andere OpenChamber-tools die agents krijgen

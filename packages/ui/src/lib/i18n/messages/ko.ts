@@ -14,17 +14,19 @@ import { fileArtifactsI18n } from './file-artifacts.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
+import { mcpAppsI18n } from './mcp-apps.i18n';
 import { browserAuthI18n } from './browser-auth.i18n';
 import { accountLoginI18n } from './account-login.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
-import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n'; import { machineUpdateI18n } from './machine-update.i18n';
+import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n'; import { connectLinkHeadersI18n } from './connect-link-headers.i18n'; import { machineUpdateI18n } from './machine-update.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
 import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
 import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
+import { folderGoneI18n } from './folder-gone.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
 import { sessionNoticesI18n } from './session-notices.i18n';
 import { settingsHintsI18n } from './settings-hints.i18n';
@@ -35,7 +37,9 @@ import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
+import { workStatusAccountsI18n } from './work-status-accounts.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
+import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
@@ -245,17 +249,19 @@ export const dict: Record<I18nKey, string> = {
   ...fileContentSearchI18n.ko,
   ...fileEditorAidsI18n.ko,
   ...htmlRenderI18n.ko,
+  ...mcpAppsI18n.ko,
   ...browserAuthI18n.ko,
   ...accountLoginI18n.ko,
   ...documentToolbarI18n.ko,
   ...uiBlocksI18n.ko,
-  ...updateDialogCanaryI18n.ko, ...updateIdleI18n.ko, ...machineUpdateI18n.ko,
+  ...updateDialogCanaryI18n.ko, ...updateIdleI18n.ko, ...connectLinkHeadersI18n.ko, ...machineUpdateI18n.ko,
   ...aboutReleaseNotesI18n.ko,
   ...themePackageI18n.ko,
   ...connectionUnavailableI18n.ko,
   ...partLoadFailedI18n.ko,
   ...updateCheckErrorsI18n.ko,
   ...secretRequestI18n.ko,
+  ...folderGoneI18n.ko,
   ...questionsInChatI18n.ko,
   ...sessionNoticesI18n.ko,
   ...settingsHintsI18n.ko,
@@ -266,7 +272,9 @@ export const dict: Record<I18nKey, string> = {
   ...connectionHeartbeatI18n.ko,
   ...machineUsageI18n.ko,
   ...openCodeProxyI18n.ko,
+  ...workStatusAccountsI18n.ko,
   ...compactionSettingsI18n.ko,
+  ...usageAccountSourceI18n.ko,
   ...heapSnapshotI18n.ko,
   ...consoleBudgetsI18n.ko,
   ...imageToolI18n.ko,
@@ -388,7 +396,9 @@ export const dict: Record<I18nKey, string> = {
   'common.language.turkish': '터키어',
   'common.language.arabic': '아랍어',
   'common.language.hebrew': '히브리어',
+  'common.language.italian': '이탈리아어',
   'common.language.dutch': '네덜란드어',
+  'common.language.galician': '갈리시아어',
   'common.revealPath.finder': 'Finder에서 보기',
   'common.revealPath.fileExplorer': 'File Explorer에서 열기',
   'common.revealPath.fileManager': '파일 관리자에서 열기',
@@ -2596,6 +2606,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.promptNavigator.aria': '프롬프트 탐색',
   'chat.promptNavigator.currentPrompt': '현재 프롬프트',
   'chat.promptNavigator.loadMore': '더 많은 프롬프트 불러오기',
+  'chat.promptNavigator.searchPlaceholder': '프롬프트 검색...',
+  'chat.promptNavigator.emptySearch': '일치하는 프롬프트 없음',
   'chat.timeline.relative.justNow': '방금 전',
   'chat.timeline.relative.minutesAgo': '{count}분 전',
   'chat.timeline.relative.hoursAgo': '{count}시간 전',
@@ -2836,6 +2848,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.messageBody.toast.generateImageFailed': '이미지 생성 실패',
   'chat.chatInput.actions.commands': '명령',
   'chat.chatInput.actions.attachFiles': '파일 첨부',
+  'chat.chatInput.actions.takePhoto': '사진 찍기',
   'chat.chatInput.actions.addAttachment': '첨부 파일 추가',
   'chat.chatInput.actions.modelAgentSettings': '모델 및 에이전트 설정',
   'chat.chatInput.actions.sendMessageAria': '메시지 보내기',
@@ -2882,6 +2895,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.toast.skillLoadFailed': '스킬 "{skill}"을(를) MCP 서버에서 불러오지 못했습니다. 설정에서 서버가 연결되어 있는지 확인한 뒤 다시 보내세요.',
   'chat.chatInput.toast.noModelSelected': '전송하기 전에 제공업체와 모델을 선택하세요.',
   'chat.chatInput.toast.clipboardAttachFailed': '클립보드 이미지 첨부 실패',
+  'chat.chatInput.toast.photoAttachFailed': '사진을 읽을 수 없습니다',
   'chat.chatInput.toast.clipboardTextAttachFailed': '붙여넣은 텍스트를 파일로 첨부하지 못했습니다',
   'chat.chatInput.largeTextPaste.title': '긴 텍스트 감지됨',
   'chat.chatInput.largeTextPaste.attach': '파일로 첨부',
@@ -2918,6 +2932,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.draftPicker.searchBranches': '브랜치 검색...',
   'chat.chatInput.draftPicker.noProjectsFound': '프로젝트를 찾을 수 없습니다.',
   'chat.chatInput.draftPicker.addProject': '프로젝트 추가…',
+  'chat.chatInput.draftPicker.noBranchesFound': '브랜치 또는 워크트리를 찾을 수 없습니다.',
   'chat.chatInput.worktrees': '워크트리',
   'chat.chatInput.worktreeQuick': '빠른 worktree',
   'chat.chatInput.worktreeCustom': '새 worktree…',
@@ -3743,13 +3758,15 @@ export const dict: Record<I18nKey, string> = {
   'common.duration.secondsCompact': '{seconds}초',
   'common.duration.minutesSecondsCompact': '{minutes}분 {seconds}초',
   'common.duration.hoursMinutesCompact': '{hours}시간 {minutes}분',
+  'common.duration.daysHoursCompact': '{days}일 {hours}시간',
   'contextFileOpen.failure.tooLarge': '{name}은(는) 너무 커서 열 수 없습니다',
   'contextFileOpen.failure.tooLargeDetail': '{count}줄 초과 · {size}',
   'contextFileOpen.failure.tooLargeSize': '{limit} 초과 · {size}',
   'contextFileOpen.failure.missing': '{name}을(를) 찾을 수 없습니다',
   'contextFileOpen.failure.unreadable': '{name}을(를) 열 수 없습니다',
   'quota.window.5h': '5시간',
-  'quota.window.7d': '7일 한도',
+  'quota.reset.inDuration': '{duration} 후',
+  'quota.reset.lessThanMinute': '1분 이내',
   'quota.window.extraUsage': '추가 사용량',
   'quota.window.weekly': '매주',
   'quota.window.daily': '매일',

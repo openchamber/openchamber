@@ -7,9 +7,23 @@ description: Czytaj różnice w kolejności, która ma sens, a nie alfabetycznie
 
 Różnice są posortowane po ścieżkach plików, a to prawie nigdy nie jest kolejność, w której zmiana staje się zrozumiała. Przewodnik układa je na nowo: powiązane edycje trafiają do wspólnych **kroków**, każdy krok tłumaczy, co kod robi teraz inaczej, a kolejność kroków jest taka, by każdy opierał się na poprzednim.
 
-Tłumaczy i porządkuje. Nie ocenia kodu i nie wydaje werdyktów — od tego jest [Review](/git/).
+Tłumaczy i porządkuje. Nie ocenia kodu i nie wydaje werdyktów — od tego jest [Review](/pl/git/).
 
-Otwórz go ikoną **Przewodnik** na prawym pasku albo przyciskiem **Przewodnik AI** w panelach zmian i pull requestu. Oba tylko otwierają panel; nic nie powstaje, dopóki nie naciśniesz **Wygeneruj przewodnik**.
+Otwórz go ikoną **Przewodnik** na pasku paneli albo przyciskiem **Przewodnik** w panelach zmian i pull requestu. Oba tylko otwierają panel; nic nie powstaje, dopóki nie naciśniesz **Wygeneruj przewodnik**.
+
+## Jak oznaczane są kroki
+
+Każdy krok mówi, czego dotyczy, wyjaśnia to w jednym lub dwóch zdaniach, a potem pokazuje dokładnie ten kod, który opisuje. Niektóre kroki mają obok tytułu małą etykietę:
+
+| Etykieta | Co oznacza |
+| --- | --- |
+| **Kluczowa zmiana** | Ten krok napędza resztę zmiany albo niesie większość jej ryzyka. Przeczytaj go uważnie i jako pierwszy. |
+| **Kontekst** | Zmiana pomocnicza, dołączona, żeby reszta miała sens. Można ją przejrzeć pobieżnie. |
+| *(bez etykiety)* | Zwykły krok w kolejności czytania. |
+
+Etykieta mówi o tym, **gdzie skupić uwagę**, a nie o jakości kodu. Krok nigdy nie jest oznaczany dlatego, że znaleziono w nim coś złego — przewodnik nie zgłasza znalezisk, poziomów ważności ani werdyktów. Jeśli chcesz, żeby kod został oceniony, służy do tego akcja **Review** w [Przepływach Git](/pl/git/).
+
+Jedyne oznaczenia, które rzeczywiście zgłaszają problem, to **Nieaktualne** i **Zmiany pominięte w przeglądzie**, a oba dotyczą tego, że sam przewodnik się zdezaktualizował, a nie twojego kodu — zobacz niżej.
 
 ## Obserwacje
 
@@ -51,7 +65,7 @@ Po ponownym otwarciu panelu zobaczysz model, który stworzył to, co masz przed 
 
 Przewodniki są domyślnie pisane w języku Twojego interfejsu. Selektor języka w nagłówku panelu zaczyna właśnie od niego, a dla pojedynczego przeglądu możesz wybrać dowolny inny język, na który przetłumaczono OpenChamber — prowadzone wyjaśnienie ma sens tylko w języku, który czytasz swobodnie.
 
-Tłumaczona jest wyłącznie proza. Identyfikatory, ścieżki plików i nazwy API pozostają dokładnie takie, jakie są w Twoim kodzie, więc to, co nazywa dany przystanek, nadal da się wyszukać.
+Tłumaczona jest wyłącznie proza. Identyfikatory, ścieżki plików i nazwy API pozostają dokładnie takie, jakie są w Twoim kodzie, więc to, co nazywa dany krok, nadal da się wyszukać.
 
 Jeśli w wybranym języku nic jeszcze nie powstało, panel się nie opróżnia: nadal pokazuje przewodnik, który ma, i informuje o tym. Naciśnij **Wygeneruj przewodnik**, aby otrzymać go w nowym języku.
 
@@ -68,7 +82,7 @@ Generowanie działa na serwerze OpenChamber, nie w karcie przeglądarki. Odświe
 Każdy krok jest przypięty do dokładnej treści kodu, który opisuje, więc panel potrafi powiedzieć, kiedy ten kod się zmienił:
 
 - **Nieaktualne kroki** — kod opisywany przez krok zmienił się albo zniknął. Przewodnik nadal się wyświetla, z oznaczeniem, żebyś sam zdecydował o ponownym wygenerowaniu.
-- **Nieuwzględnione** — zmiany w bieżących różnicach, których nie opisuje żaden krok. Trafiają tu edycje zrobione po wygenerowaniu, zmiany uznane przez przewodnik za rutynowe oraz pliki blokad i inne wyniki narzędzi, celowo trzymane poza modelem. Wszystko jest wypisane na końcu, żeby nic nie zniknęło po cichu. Plik, który przewodnik pominął, ma jednoliniową notatkę o tym, co się w nim zmieniło, na przykład „Tłumaczenia nowych tekstów”.
+- **Zmiany pominięte w przeglądzie** — zmiany w bieżących różnicach, których nie opisuje żaden krok. Trafiają tu edycje zrobione po wygenerowaniu, zmiany uznane przez przewodnik za rutynowe oraz pliki blokad i inne wyniki narzędzi, celowo trzymane poza modelem. Wszystko jest wypisane na końcu, żeby nic nie zniknęło po cichu. Plik, który przewodnik pominął, ma jednoliniową notatkę o tym, co się w nim zmieniło, na przykład „Tłumaczenia nowych tekstów”.
 
 Ponowne wygenerowanie nie łata, lecz pisze od nowa: poprzedni przewodnik trafia do modelu jako kontekst, więc to, co nadal jest prawdą, zostaje, a całość zostaje przypięta do bieżącego kodu. Ponowne generowanie innym modelem lub w innym języku zaczyna od zera, więc dostajesz własne odczytanie tego modelu.
 
@@ -77,11 +91,11 @@ Ponowne wygenerowanie nie łata, lecz pisze od nowa: poprzedni przewodnik trafia
 - Możesz komentować dowolną linię tak samo jak w widoku różnic; komentarze dołączają się do pola czatu. Aby skomentować cały plik, użyj ikony komentarza w jego nagłówku; komentarz podaje pull request, commit lub gałąź, z której pochodzi.
 - Dostępne na komputerze, tablecie i telefonie. Na telefonie stuknij ikonę **Przewodnik** u góry panelu zmian; omawia to, co pokazuje lista. Nie ma tego w rozszerzeniu VS Code.
 - Zapisz widoczny przewodnik jako plik, aby czytać go offline albo komuś przekazać: ikona pobierania w nagłówku panelu (w menu **Więcej**, gdy panel jest wąski, albo w arkuszu opcji na telefonie) oferuje **Eksportuj jako Markdown** i **Eksportuj jako HTML**. Plik zawiera każdy krok z wyjaśnieniem, obserwacjami, ostrzeżeniami i kodem oraz zmiany, które przewodnik pominął. Eksport nie wywołuje żadnego modelu. Plik HTML to jedna strona bez skryptów i zasobów zewnętrznych.
-- Przewodnik po pull requeście wymaga połączonego konta na hoście repozytorium. Zobacz [Hosty Git](/github/).
-- Własne preferencje co do tonu i akcentów dodasz w **Ustawienia → Magic Prompts → Przewodnik po zmianach**.
+- Przewodnik po pull requeście wymaga połączonego konta na hoście repozytorium. Zobacz [Hosty Git](/pl/github/).
+- Własne preferencje co do tonu i akcentów dodasz w **Ustawienia → Magiczne Prompty → Przewodnik po zmianach**.
 
 ## Powiązane
 
-- [Przepływy Git](/git/) — panel zmian, z którego to czyta, oraz akcja Review, która faktycznie ocenia kod
-- [Hosty Git](/github/) — połącz host, aby przeglądać pull requesty
-- [Dostawcy, modele i agenci](/providers/) — skąd bierze się mały model
+- [Przepływy Git](/pl/git/) — panel zmian, z którego to czyta, oraz akcja Review, która faktycznie ocenia kod
+- [Hosty Git](/pl/github/) — połącz host, aby przeglądać pull requesty
+- [Dostawcy, modele i agenci](/pl/providers/) — skąd bierze się mały model

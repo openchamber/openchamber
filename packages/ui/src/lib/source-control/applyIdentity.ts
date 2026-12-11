@@ -10,6 +10,7 @@ import { identityTransport } from '@/lib/api/git-identity';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { instanceHost, sshInstanceTraits, type RemoteTraits } from './identity';
 import { repositoryBindingOwner } from './repository-binding';
+import { isConfirmedHttpInstanceOrigin } from './privateNetworkHost';
 
 export type IdentityApplicability =
   | { applicable: true }
@@ -30,7 +31,9 @@ export const identityApplicability = (
     return { applicable: false, reason: 'host', host: accountHost };
   }
   const transport = identityTransport(identity);
-  if ((transport === 'account' || transport === 'anonymous') && !remote.https) {
+  const confirmedHttp = transport === 'account' && Boolean(identity.account
+    && isConfirmedHttpInstanceOrigin(identity.account.instance, remote.httpOrigin));
+  if ((transport === 'account' || transport === 'anonymous') && !remote.https && !confirmedHttp) {
     return { applicable: false, reason: 'scheme', scheme: 'https' };
   }
   if (transport === 'ssh' && !remote.ssh) return { applicable: false, reason: 'scheme', scheme: 'ssh' };

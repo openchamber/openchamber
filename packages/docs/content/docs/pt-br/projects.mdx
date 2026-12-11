@@ -11,7 +11,7 @@ Um projeto é uma pasta no seu computador que o OpenChamber acompanha — geralm
 
 Você pode adicionar um projeto a partir de alguns lugares:
 
-- a entrada **Add project** na paleta de comandos
+- a entrada **Adicionar projeto** na paleta de comandos
 - o botão **+** no topo da barra lateral de sessões
 - o navegador de pastas quando você escolhe um diretório
 
@@ -23,9 +23,21 @@ Escolha um projeto na barra lateral para torná-lo ativo. Tudo — sessões, git
 
 ## Tornar um projeto reconhecível
 
-Abra **Settings → Projects** para dar a um projeto um nome, cor ou ícone personalizado. O OpenChamber tenta encontrar um ícone automaticamente — veja [Ícones de projeto](/pt-br/project-icons/).
+Abra **Configurações → Projetos** para dar a um projeto um nome, cor ou ícone personalizado. O OpenChamber tenta encontrar um ícone automaticamente — veja [Ícones de projeto](/pt-br/project-icons/).
 
-> No VS Code, o OpenChamber sempre usa a pasta que você tem aberta como o único projeto, então não há nada para adicionar ou trocar. A página de configurações de Projects fica oculta lá.
+> No VS Code, o OpenChamber sempre usa a pasta que você tem aberta como o único projeto, então não há nada para adicionar ou trocar. A página de configurações Projetos fica oculta lá.
+
+## Agrupar sessões em pastas
+
+Na barra lateral, clique com o botão direito numa sessão e escolha **Mover para pasta** para colocá-la numa pasta, ou **Nova pasta...** para criar uma. Uma pasta pertence à raiz do projeto ou a um worktree, e a linha da pasta tem botões para renomeá-la ou excluí-la. Uma pasta da raiz do projeto também pode conter worktrees inteiros: abra o menu de um worktree e escolha **Mover para pasta**. Excluir uma pasta mantém o que havia nela; o conteúdo volta para o projeto.
+
+As pastas ficam guardadas no servidor do OpenChamber, então tudo o que está conectado ao mesmo servidor mostra as mesmas: outro computador com login nele, o app web e o celular. Uma mudança feita num deles aparece nos outros em até um segundo, sem recarregar. Cada servidor tem as próprias pastas. Quais pastas estão recolhidas fica guardado em cada dispositivo.
+
+O celular mostra as pastas, inclusive os worktrees dentro delas, mas não consegue alterá-las. Mova sessões no desktop ou no app web.
+
+Quando um dispositivo se conecta pela primeira vez depois de atualizar de uma versão que guardava as pastas em cada dispositivo, as pastas dele são somadas às do servidor. Uma pasta com o mesmo nome e no mesmo lugar que uma que o servidor já tem se junta a ela, e as sessões vão junto; nada é descartado. Uma sessão que o servidor já arquivou numa pasta continua na pasta do servidor.
+
+Excluir uma sessão a tira da pasta, e fechar um projeto remove as pastas dele. No VS Code, as pastas ficam na extensão e não são compartilhadas.
 
 ## Ambiente do projeto
 

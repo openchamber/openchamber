@@ -75,4 +75,14 @@ export const selectionApprovalI18n = {
     'settings.openchamber.visual.field.selectionApprovalText': '選取文字贊同文案',
     'settings.openchamber.visual.field.selectionApprovalTextInfo': '選取助手文字後，贊同快捷操作使用的自訂回饋。留空使用預設文案。',
   },
+  it: {
+    'chat.textSelection.title.approveSelection': 'Approva selezione',
+    'settings.openchamber.visual.field.selectionApprovalText': 'Testo di approvazione della selezione',
+    'settings.openchamber.visual.field.selectionApprovalTextInfo': "Feedback personalizzato per la scorciatoia di approvazione sul testo selezionato dell'assistente. Lascia vuoto per usare il predefinito.",
+  },
+  gl: {
+    "chat.textSelection.title.approveSelection": "Aprobar a selección",
+    "settings.openchamber.visual.field.selectionApprovalText": "Texto de aprobación da selección",
+    "settings.openchamber.visual.field.selectionApprovalTextInfo": "Resposta personalizada para o atallo de aprobación ao seleccionar texto do asistente. Déixao baleiro para usar o texto predeterminado.",
+  },
 };

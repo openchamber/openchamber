@@ -2,6 +2,7 @@ import { linkedWorktreeOf } from '../openchamber-sessions/work-naming.js';
 import { fileURLToPath } from 'node:url';
 import { helperShellCommand } from '../git/helper-launch.js';
 import { isBridgePluginLoaded } from '../opencode/external-plugin-bridge.js';
+import { waitForLocationPlugins } from '../opencode/location-plugins.js';
 import { createSessionKnowledgeRuntime } from './runtime.js';
 import { remoteDirectoryKind } from '../upstreams/remote-directory.js';
 import type { createOpenCodeClient } from '../openchamber-sessions/opencode-client.js';
@@ -60,6 +61,14 @@ export const createManagedSessionKnowledgeRuntime = ({
     },
     isAgentMemoryEnabled,
     isToolHost,
+    readAgentRules: async (sessionID, directory, nextAgent) => {
+      const client = openCodeSessionClient(directory);
+      const session = await client.session.get({ sessionID });
+      const agentID = nextAgent ?? session.agent;
+      if (!(await waitForLocationPlugins(client))) return null;
+      const agent = agentID ? (await client.agent.get({ agentID })).data : (await client.agent.list()).data[0];
+      return agent ? [...agent.permissions, ...(session.permissions ?? [])] : null;
+    },
     isMemoryToolAvailable: isAgentMemoryEnabled,
     isSessionLinkingAvailable: toolSettingOn('agentControlToolEnabled'),
     isWorkNamingAvailable: async (directory) => {

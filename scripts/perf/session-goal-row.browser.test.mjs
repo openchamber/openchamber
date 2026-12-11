@@ -10,7 +10,7 @@ import { CdpClient, createPageTarget, launchChrome, reservePort, resolveChrome, 
 import { createFixtureDir, serveFixture } from './fixture-page.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const LOCALES = ['en', 'ar', 'de', 'es', 'fr', 'he', 'ja', 'ko', 'nl', 'pl', 'pt-BR', 'tr', 'uk', 'zh-CN', 'zh-TW'];
+const LOCALES = ['en', 'ar', 'de', 'es', 'fr', 'gl', 'he', 'it', 'ja', 'ko', 'nl', 'pl', 'pt-BR', 'tr', 'uk', 'zh-CN', 'zh-TW'];
 // The app draws in the system font, so the same row measures differently on
 // every host: CI's Ubuntu falls back to DejaVu Sans, a much wider face than the
 // Noto Sans of a developer's Linux. The fixture draws in fonts pdfjs-dist already

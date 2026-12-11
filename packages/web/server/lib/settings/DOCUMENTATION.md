@@ -106,15 +106,6 @@ callback dispatch shared by file changes and user saves.
 the save response to the field as the user types. Dictation trims it when
 starting a transcription.
 
-### Why the enum-valued chat settings share a module
-
-`settings-enums.ts` owns the four chat settings whose value is one of a fixed
-set (`largeTextPasteBehavior`, `documentAttachBehavior`, `imageExportTarget`,
-`fileEditorKeymap`). A key listed only in `settings-registry.json` still gets
-dropped by `sanitizeSettingsUpdate`, so the value never reaches the profile
-settings file; the module is what accepts one, and the registry gate test fails
-when a new enum key has no branch here.
-
 ### Why request values and sanitized settings have separate types
 
 `settings-helpers.ts` keeps unchecked settings fields schema-derived and unknown;

@@ -1,3 +1,4 @@
+import { isChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import React from 'react';
 import type { PermissionReply, PermissionRequest } from '@/types/permission';
 import { useChatColumnActions } from './chatColumnSession';
@@ -38,6 +39,7 @@ export const usePermissionResponse = (
   const canSave = canSavePermission(permission.save);
 
   const respond = React.useCallback(async (response: PermissionReply) => {
+    if (isChatActionUnavailable()) return;
     setIsResponding(true);
     try {
       await respondToPermission(permission.sessionID, permission.id, response);
@@ -64,6 +66,7 @@ export const usePermissionResponse = (
         if (entry.column === target) owner = entry;
       }
       if (owner !== card) return;
+      if (isChatActionUnavailable()) return;
       const response = permissionShortcutReply(event, canSave, useUIStore.getState().shortcutOverrides);
       if (!response) return;
       event.preventDefault();

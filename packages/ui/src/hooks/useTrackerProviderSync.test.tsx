@@ -2,7 +2,7 @@ import React, { act } from 'react';
 import { expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
-import type { TrackerAPI, TrackerDescriptor } from '@/lib/api/types';
+import type { TrackerAPI, TrackerAuthStatus, TrackerDescriptor } from '@/lib/api/types';
 import { acmeTrackerDescriptor, linearLikeTrackerDescriptor } from '@/lib/trackers/descriptor.fixture';
 
 class EventSourceFixture {
@@ -36,13 +36,14 @@ test('re-reads the tracker list and every status when the server announces a cha
   EventSourceFixture.instances = [];
   let served: TrackerDescriptor[] = [linearLikeTrackerDescriptor()];
   let reads = 0;
+  let linearStatus: TrackerAuthStatus = { connected: false };
   const statusReads: string[] = [];
   const trackers: TrackerAPI = {
     providers: async () => { reads += 1; return served; },
-    authStatus: async (provider) => { statusReads.push(provider); return { connected: false }; },
-    authStart: unexpected, authConnectToken: unexpected, authSaveOAuthClient: unexpected, authDisconnect: unexpected, authActivate: unexpected,
-    list: unexpected, refreshListReads: unexpected, refreshItemReads: unexpected, get: unexpected, states: unexpected, updateState: unexpected,
-    mappingGet: unexpected, mappingSet: unexpected, sessionStatusPost: unexpected, preferencesGet: unexpected, preferencesSet: unexpected,
+    authStatus: async (provider) => { statusReads.push(provider); return provider === 'linear' ? linearStatus : { connected: false }; },
+    authStart: unexpected, authCancel: unexpected, authConnectToken: unexpected, authSaveOAuthClient: unexpected, authDisconnect: unexpected, authActivate: unexpected,
+    list: unexpected, refreshListReads: unexpected, refreshItemReads: unexpected, get: unexpected, states: unexpected, savedFilters: unexpected, updateState: unexpected,
+    commentCreate: unexpected, mappingGet: unexpected, mappingSet: unexpected, sessionStatusPost: unexpected, preferencesGet: unexpected, preferencesSet: unexpected,
   };
   const { createRoot } = await import('react-dom/client');
   const { useTrackerRegistry } = await import('@/lib/trackers/registry');
@@ -74,6 +75,24 @@ test('re-reads the tracker list and every status when the server announces a cha
     expect(reads).toBe(2);
     await act(async () => source.emit('openchamber:event-stream-ready'));
     expect(reads).toBe(3);
+
+    // A committed health report and its clear reach an open card in the same session.
+    const health = { state: 'needs-attention' as const, reason: 'The token was revoked', checkedAt: 5 };
+    linearStatus = {
+      connected: true,
+      account: { id: 'u-1', name: 'Mona', current: true, health },
+      accounts: [{ id: 'u-1', name: 'Mona', current: true, health }],
+    };
+    await act(async () => source.emit('openchamber:tracker-providers-changed'));
+    expect(useTrackerAuthStore.getState().entries.linear?.status).toMatchObject({ accounts: [{ health }] });
+    linearStatus = {
+      connected: true,
+      account: { id: 'u-1', name: 'Mona', current: true },
+      accounts: [{ id: 'u-1', name: 'Mona', current: true }],
+    };
+    await act(async () => source.emit('openchamber:tracker-providers-changed'));
+    expect(useTrackerAuthStore.getState().entries.linear?.status).toMatchObject({ accounts: [{ id: 'u-1' }] });
+    expect(useTrackerAuthStore.getState().entries.linear?.status?.accounts?.[0]?.health).toBeUndefined();
   } finally {
     await act(async () => root.unmount());
     useTrackerAuthStore.getState().resetForRuntimeSwitch();

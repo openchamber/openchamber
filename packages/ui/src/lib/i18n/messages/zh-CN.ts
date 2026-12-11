@@ -14,17 +14,19 @@ import { fileArtifactsI18n } from './file-artifacts.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
+import { mcpAppsI18n } from './mcp-apps.i18n';
 import { browserAuthI18n } from './browser-auth.i18n';
 import { accountLoginI18n } from './account-login.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
-import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n'; import { machineUpdateI18n } from './machine-update.i18n';
+import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n'; import { connectLinkHeadersI18n } from './connect-link-headers.i18n'; import { machineUpdateI18n } from './machine-update.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
 import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
 import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
+import { folderGoneI18n } from './folder-gone.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
 import { sessionNoticesI18n } from './session-notices.i18n';
 import { settingsHintsI18n } from './settings-hints.i18n';
@@ -35,7 +37,9 @@ import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
+import { workStatusAccountsI18n } from './work-status-accounts.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
+import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
@@ -245,17 +249,19 @@ export const dict: Record<I18nKey, string> = {
   ...fileContentSearchI18n['zh-CN'],
   ...fileEditorAidsI18n['zh-CN'],
   ...htmlRenderI18n['zh-CN'],
+  ...mcpAppsI18n['zh-CN'],
   ...browserAuthI18n['zh-CN'],
   ...accountLoginI18n['zh-CN'],
   ...documentToolbarI18n['zh-CN'],
   ...uiBlocksI18n['zh-CN'],
-  ...updateDialogCanaryI18n['zh-CN'], ...updateIdleI18n['zh-CN'], ...machineUpdateI18n['zh-CN'],
+  ...updateDialogCanaryI18n['zh-CN'], ...updateIdleI18n['zh-CN'], ...connectLinkHeadersI18n['zh-CN'], ...machineUpdateI18n['zh-CN'],
   ...aboutReleaseNotesI18n['zh-CN'],
   ...themePackageI18n['zh-CN'],
   ...connectionUnavailableI18n['zh-CN'],
   ...partLoadFailedI18n['zh-CN'],
   ...updateCheckErrorsI18n['zh-CN'],
   ...secretRequestI18n['zh-CN'],
+  ...folderGoneI18n['zh-CN'],
   ...questionsInChatI18n['zh-CN'],
   ...sessionNoticesI18n['zh-CN'],
   ...settingsHintsI18n['zh-CN'],
@@ -266,7 +272,9 @@ export const dict: Record<I18nKey, string> = {
   ...connectionHeartbeatI18n['zh-CN'],
   ...machineUsageI18n['zh-CN'],
   ...openCodeProxyI18n['zh-CN'],
+  ...workStatusAccountsI18n['zh-CN'],
   ...compactionSettingsI18n['zh-CN'],
+  ...usageAccountSourceI18n['zh-CN'],
   ...heapSnapshotI18n['zh-CN'],
   ...consoleBudgetsI18n['zh-CN'],
   ...imageToolI18n['zh-CN'],
@@ -388,7 +396,9 @@ export const dict: Record<I18nKey, string> = {
   'common.language.turkish': '土耳其语',
   'common.language.arabic': '阿拉伯语',
   'common.language.hebrew': '希伯来语',
+  'common.language.italian': '意大利语',
   'common.language.dutch': '荷兰语',
+  'common.language.galician': '加利西亚语',
   'common.revealPath.finder': '在 Finder 中显示',
   'common.revealPath.fileExplorer': '在文件资源管理器中打开',
   'common.revealPath.fileManager': '在文件管理器中打开',
@@ -2562,6 +2572,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.promptNavigator.aria': '提示词导航',
   'chat.promptNavigator.currentPrompt': '当前提示',
   'chat.promptNavigator.loadMore': '加载更多提示',
+  'chat.promptNavigator.searchPlaceholder': '搜索提示词...',
+  'chat.promptNavigator.emptySearch': '没有匹配的提示词',
   'chat.timeline.relative.justNow': '刚刚',
   'chat.timeline.relative.minutesAgo': '{count} 分钟前',
   'chat.timeline.relative.hoursAgo': '{count} 小时前',
@@ -2802,6 +2814,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.messageBody.toast.generateImageFailed': '生成图片失败',
   'chat.chatInput.actions.commands': '命令',
   'chat.chatInput.actions.attachFiles': '附加文件',
+  'chat.chatInput.actions.takePhoto': '拍照',
   'chat.chatInput.actions.addAttachment': '添加附件',
   'chat.chatInput.actions.modelAgentSettings': '模型与智能体设置',
   'chat.chatInput.actions.sendMessageAria': '发送消息',
@@ -2848,6 +2861,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.toast.skillLoadFailed': '无法从 MCP 服务器加载技能 "{skill}"。请在设置中确认服务器已连接，然后重新发送。',
   'chat.chatInput.toast.noModelSelected': '发送前请先选择提供商和模型。',
   'chat.chatInput.toast.clipboardAttachFailed': '从剪贴板附加图片失败',
+  'chat.chatInput.toast.photoAttachFailed': '无法读取照片',
   'chat.chatInput.toast.clipboardTextAttachFailed': '无法将粘贴的文本附加为文件',
   'chat.chatInput.largeTextPaste.title': '检测到大段文本',
   'chat.chatInput.largeTextPaste.attach': '附加为文件',
@@ -2884,6 +2898,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.draftPicker.searchBranches': '搜索分支...',
   'chat.chatInput.draftPicker.noProjectsFound': '未找到项目。',
   'chat.chatInput.draftPicker.addProject': '添加项目…',
+  'chat.chatInput.draftPicker.noBranchesFound': '未找到分支或工作树。',
   'chat.chatInput.worktrees': '工作树',
   'chat.chatInput.worktreeQuick': '快速工作树',
   'chat.chatInput.worktreeCustom': '新建工作树…',
@@ -3744,13 +3759,15 @@ export const dict: Record<I18nKey, string> = {
   'common.duration.secondsCompact': '{seconds}秒',
   'common.duration.minutesSecondsCompact': '{minutes}分{seconds}秒',
   'common.duration.hoursMinutesCompact': '{hours}小时{minutes}分',
+  'common.duration.daysHoursCompact': '{days}天{hours}小时',
   'contextFileOpen.failure.tooLarge': '{name} 过大，无法打开',
   'contextFileOpen.failure.tooLargeDetail': '超过 {count} 行 · {size}',
   'contextFileOpen.failure.tooLargeSize': '超过 {limit} · {size}',
   'contextFileOpen.failure.missing': '未找到 {name}',
   'contextFileOpen.failure.unreadable': '无法打开 {name}',
   'quota.window.5h': '5 小时',
-  'quota.window.7d': '7 天上限',
+  'quota.reset.inDuration': '{duration}后',
+  'quota.reset.lessThanMinute': '不到一分钟',
   'quota.window.extraUsage': '额外用量',
   'quota.window.weekly': '每周',
   'quota.window.daily': '每日',

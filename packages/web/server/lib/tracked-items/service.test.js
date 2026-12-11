@@ -87,6 +87,24 @@ describe('tracked items service', () => {
     expect(calls.github[1]).toEqual({ instance: 'github.acme.com', accountId: null, pulls: [{ owner: 'acme', repo: 'app', number: 2 }], issues: [], discussions: [] });
   });
 
+  it('batches the same work item key on two sites separately, so one site never fills the other row', async () => {
+    const { service, sent, calls } = setup();
+    const onA = { provider: 'linear', kind: 'work-item', identifier: 'OPE-7', instance: 'https://a.example.com' };
+    const onB = { provider: 'linear', kind: 'work-item', identifier: 'OPE-7', instance: 'https://b.example.com' };
+    const items = itemsOf(onA, onB);
+    expect([...items.keys()]).toEqual(['linear|https://a.example.com|OPE-7', 'linear|https://b.example.com|OPE-7']);
+    service.setInterest('c1', items);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(calls.linear).toHaveLength(2);
+    expect(calls.linear).toEqual(expect.arrayContaining([
+      { instance: 'https://a.example.com', identifiers: ['OPE-7'] },
+      { instance: 'https://b.example.com', identifiers: ['OPE-7'] },
+    ]));
+    const keys = sent.flatMap((entry) => entry.event.properties.states.map((state) => state.key));
+    expect(keys).toEqual([trackedItemKey(onA), trackedItemKey(onB)]);
+  });
+
   it('stays quiet while nothing changed and while the client is hidden, and catches up when it returns', async () => {
     const { service, sent, calls } = setup();
     service.setInterest('c1', itemsOf(githubPull(1)));

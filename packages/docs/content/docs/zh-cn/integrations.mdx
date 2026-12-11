@@ -43,6 +43,7 @@ GitLab、Gitea、Forgejo 和 Gerrit 各自在 GitHub 旁边有一张卡片。连
 - **Gitea**：添加你的实例地址，例如 `https://gitea.example.com`，并粘贴一个带 `write:repository`、`write:issue` 和 `read:user` 权限范围的个人访问令牌。卡片会链接到你实例上创建令牌的页面。如果服务器上已用 Gitea 的 `gt` CLI 登录（`gt auth login`），该实例会自动出现在卡片上：选择 **使用 gt CLI** 即可以该登录身份工作。`gt` 登录用于 issue 和 pull request；push 和 pull 需要连接一个令牌，或自行配置 Git，例如使用 `gt auth setup-git`。需要 Gitea 1.21 或更新版本，并且部署在地址的根路径上。
 - **Forgejo**：Codeberg 已经在卡片上，所以连接它只需要一个带 `write:repository`、`write:issue` 和 `read:user` 权限范围的个人访问令牌；卡片会链接到 Codeberg 上创建令牌的页面。对于其他 Forgejo 服务器，添加它的地址，例如 `https://forgejo.example.com`，并粘贴一个带相同权限范围的令牌。需要 Forgejo 7.0 或更新版本，并且部署在地址的根路径上。Forgejo 服务器在这张卡片上连接，Gitea 服务器在 Gitea 卡片上连接。
 - **Gerrit**：添加你的实例地址，例如 `https://gerrit.example.com`，然后填写你的 Gerrit 用户名和 HTTP 密码。在 Gerrit 的 **Settings → HTTP Credentials** 中生成这个密码，卡片会链接到那里。你的登录密码不能用，没有用户名的账号也无法连接。需要 Gerrit 3.8 或更新版本，并且部署在地址的根路径上。评审地址与 Git 地址不同的站点，例如使用 `.gitcookies` 的 googlesource.com，不受支持。
+- **自己网络中的未加密 HTTP**：没有 HTTPS 的自托管 GitLab、Gitea、Forgejo 或 Gerrit，可以用 `http://192.168.1.20:3000` 这样的地址添加。添加时，OpenChamber 会请你允许未加密的 HTTP，因为你的令牌以及在那里读写的所有内容都会以明文在你的网络中传输。只有私有地址才符合条件：`10.x`、`172.16.x`–`172.31.x`、`192.168.x`、链路本地 `169.254.x`、IPv6 `fc00::/7` 和 `fe80::/10`、不含点的名称，或以 `.local`、`.lan`、`.internal` 结尾的名称。名称按书写方式判断，不做 DNS 查询；公共地址永远不允许使用 HTTP。这项允许只覆盖那个确切的地址和端口：同一服务器的 HTTPS 地址是另一个实例，服务器重定向到其他地址或在 HTTP 与 HTTPS 之间重定向的请求都会被拒绝。克隆、fetch、pull、push 以及在 worktree 中打开拉取请求，在那里同样使用已连接的令牌：OpenChamber 只为那个确切的地址和端口把令牌交给 Git，重定向之后不会交，也不会交给你没有允许的私有地址。你自己在终端里运行的 Git 不会通过未加密的 HTTP 拿到令牌。回退到支持未加密 HTTP 之前的版本前，请先移除 HTTP 的 GitLab 实例：只要它还保存着，那样的版本就读不了任何已保存的 Git 托管账号。HTTP 的 Gitea、Forgejo 或 Gerrit 实例在那里只会让它自己的卡片无法使用。
 
 在 Gerrit 上你评审的是变更。变更的每次上传都是一个补丁集，在变更的预览中可以选择较早的补丁集来阅读。评审方式是在项目的标签上投票，例如 Code-Review 和 Verified；变更满足合入要求后，用 **合入** 让它落地。Gerrit 没有 issue，所以只显示变更。要创建变更，或为变更上传新的补丁集，请使用 Git 面板中的 **推送评审**；参阅 [Git](/zh-cn/git/#在-gerrit-上推送评审)。
 
@@ -53,7 +54,7 @@ OpenChamber 使用哪张卡片上的账号，由项目的远程仓库决定；�
 ### 连接工作区
 
 1. 展开 **Linear** 卡片并选择 **Connect**。
-2. 在打开的浏览器标签页中批准访问。在此之前，卡片显示 **Waiting for Linear**。
+2. 在打开的浏览器标签页中批准访问。在此之前，卡片显示 **正在等待授权**。
 
 用 **Add workspace** 连接另一个 Linear 组织。同一时间只有一个当前工作区：用 **Switch to** 切换，**Disconnect** 只移除当前工作区。项目映射会保留。
 
@@ -69,7 +70,7 @@ Linear issue 位于 **Issues and PRs** 看板。点击侧边栏顶部的拉取�
 
 ### 从 issue 开始会话
 
-- 在看板上选中一个 issue，选择 **Start in worktree…** 在新分支中工作，或选择 **New session** 直接在项目当前状态下工作。
+- 在看板上选中一个 issue，选择 **在工作树中新建会话…** 在新分支中工作，或选择 **New session** 直接在项目当前状态下工作。
 - 在 **New Worktree** 对话框中选择一个 Linear issue。
 
 无论哪种方式，会话打开时该 issue 都已附加在消息框中，第一条消息由你自己来写。看板会在映射到该 issue 所属团队的项目中启动会话，该项目显示在 **Start in** 旁边；如有需要，可在那里改选其他项目。在 Linear 卡片中映射团队：**Default project** 适用于所有团队，**Team projects** 可按团队覆盖。没有映射时，看板使用它上次显示的项目。

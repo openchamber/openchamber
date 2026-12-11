@@ -5,41 +5,68 @@ description: Her proje için notları, yapılacaklar listesini ve kaydedilmiş p
 
 # Proje Notları, Yapılacaklar ve Planlar
 
-Her projenin notlar, yapılacaklar listesi ve kaydedilmiş planlar için kendi çalışma alanı vardır. Bunlar bir oturuma değil projeye aittir, bu yüzden oturumlar arasında geçerken yerinde kalırlar. Sağ kenar çubuğundaki **Context** sekmesinde bulabilirsiniz. Mobilde bunun için ayrı bir sekme vardır.
+Her projenin notlar, yapılacaklar listesi ve kaydedilmiş planlar için kendi çalışma alanı vardır. Bunlar tek bir oturuma değil projeye aittir, bu yüzden oturumlar arasında geçerken yerinde kalırlar. Onları sağdaki **Proje bilgisi** panelinde (mobilde çalışma alanı çekmecesinde) bulursunuz; Notlar, Yapılacaklar, Planlar ve ajan hafızası açıksa Hafıza sekmeleri vardır.
+
+Her bölümün üstünde yeni girdi eklemek için aynı alan bulunur. Yazın ve **Enter**'a ya da alanın sonundaki **Ekle**'ye basın; notlarda **Shift+Enter** yeni bir satır başlatır. Henüz eklemediğiniz metin, sekme veya panel değiştirdiğinizde ya da uygulamayı yeniden yüklediğinizde alanda kalır; bu her proje için ayrı tutulur. Sekmelerin yanındaki arama düğmesi, tüm bölümlerde aynı anda arama yapan bir arama çubuğu açar; her sekme kaç eşleşme olduğunu gösterir. **Esc** aramayı kapatır ve temizler.
+
+Panel genişken, örneğin onu genişlettikten sonra, notlar, planlar ve hafıza listeyi solda, açık girdiyi sağda gösterir; böylece okurken ve düzenlerken liste görünür kalır.
 
 ## Notlar
 
-Proje hakkında hatırlamak istediğiniz her şey için serbest biçimli bir not alanı. Yazdıkça kendi kendine kaydeder.
+Her not bir karttır. İlk satırı başlıktır, altındaki satırlar Markdown biçimlendirmesiyle kısa bir önizleme olarak görünür. Notu panelde açmak için karta tıklayın; liste olduğu yerde kalır, notun araç çubuğunun başındaki geri oku veya **Esc** sizi listeye döndürür. Açık bir not doğrudan düzenlediğiniz biçimli metindir: `#` ve `**` gibi Markdown işaretleri yalnızca düzenlediğiniz satırda görünür ve not siz yazdıkça kaydedilir. Sohbetten kaydettiğiniz bir notta **Sohbetten** yazar; buna tıklamak notun geldiği mesajı açar.
+
+Bir nottaki raptiye onu mevcut oturumun bağlamına ekler, böylece ajan onu bir sonraki mesajınızla birlikte alır. Raptiyelenmiş bir notta **Oturum bağlamında** yazar. Raptiyeler tek bir oturuma aittir; projedeki diğer oturumlar onları almaz.
 
 ## Yapılacaklar
 
-Basit bir kontrol listesi. Maddeler ekleyin, işaretleyin, sürükleyerek sıralayın ve bitenleri temizleyin.
+Basit bir kontrol listesi. Maddeler ekleyin, işaretleyin ve sürükleyerek yeniden sıralayın. Düzenlemek için bir yapılacak öğesinin metnine tıklayın: **Enter** kaydeder, **Esc** eski metni korur. Satır menüsünde (sağ tıklama veya telefonda **⋯**) **Düzenle** de bulunur; tamamlanmış bir öğede **Tamamlananları temizle** tüm tamamlanmış öğeleri kaldırır.
 
-Her yapılacak öğesinde bir **send** menüsü vardır. Böylece onu aracıya verebilirsiniz:
+Bir ajanın bir plan altına kaydettiği yapılacak öğesi, satırın sonunda planın adını gösterir; planı açmak için ona tıklayın. Kilit simgesi, öğenin önce başka öğelerin bitmesini beklediği anlamına gelir.
+
+Her yapılacak öğesinde bir **gönder** menüsü vardır, böylece onu ajana verebilirsiniz:
 
 - mevcut oturuma gönderin
 - onunla yeni bir oturum başlatın
-- onunla yeni bir [worktree session](/worktrees/) başlatın. Bu yalnızca proje bir git deposuysa mümkündür
+- onunla yeni bir [worktree oturumu](/tr/worktrees/) başlatın (yalnızca proje bir git deposuysa)
 
 ## Planlar
 
-Daha uzun planları kayıtlı dosyalar olarak tutmak için bir alan. Şunları yapabilirsiniz:
+Daha uzun planları kayıtlı dosyalar olarak tutmak için bir alan. Plan oluşturmak için alana bir başlık yazın ve **Enter**'a basın; plan hemen açılır, böylece yazmaya başlayabilirsiniz. Aynı alandaki yükleme düğmesiyle bir planı Markdown veya metin dosyasından içe de aktarabilirsiniz.
 
-- bir planı Markdown veya metin dosyasından içe aktarmak
-- bir planı açıp yan panelde okumak
-- artık gerek olmayan planları silmek
+Planı panelde açmak için ona tıklayın. Plan okumaya hazır açılır; göz düğmesi Markdown'ı okuma ve düzenleme arasında değiştirir. **Uygula**, planı hayata geçirmesi için yeni bir oturuma veya bir [worktree oturumuna](/tr/worktrees/) gönderir; **⋯** menüsünde **Geliştir**, kopyalama, raptiye, plan üzerinde çalışan oturum ve silme bulunur. Bir ajanın plan altına kaydettiği yapılacaklar planın metninin altında görünür ve orada işaretlenebilir.
 
-Kaydedilmiş notunuz, işaretlediğiniz yapılacak öğeniz veya listelenen planınızla Context sekmesine geri dönmüş olmanız gerekir. İşlemin gerçekleştiğini böyle anlarsınız.
+Notlar gibi bir plan da mevcut oturuma raptiyelenebilir. Satır menüsü bir planı deponun planlar klasörüne taşır, böylece depoyu çeken herkes onu görür; ya da onu kendi planlarınıza geri taşır ve siler.
 
-Bir aracı bir notu veya yapılacak öğeyi bir plana bağlayabilir ve bir yapılacak öğeyi aynı plandaki başka yapılacak öğelere bağımlı yapabilir; planı olmayan bir yapılacak öğenin bağımlılığı olamaz. Hazır yapılacak öğeleri, yani tamamlanmamış ve tüm bağımlılıkları tamamlanmış öğeleri isteyebilir. Bir yapılacak öğe silindiğinde ona bağımlı öğelerin bağımlılıklarından çıkar; bir plan silindiğinde notları ve yapılacak öğeleriyle bağlantısı kaldırılır. Aracı ayrıca bir plana bağlı oturumu ayarlayabilir veya temizleyebilir.
+## Hafıza
+
+Hafıza, ajanların oturumlar arasında kendileri için tuttuklarıdır: düzeltmeleriniz ve tercihleriniz, kararlar ve gerekçeleri, bulunması emek isteyen proje bilgileri. Ajanlar çalışırken girdi kaydeder; her yeni oturum başlıkların listesini alır ve ilgili olduğunda bir girdiyi açar. Hafıza sekmesi saklananları gösterir; her projenin gördüğü **Senin hakkında** ile yalnızca bu projenin gördüğü **Proje** arasında bir geçiş vardır. Son bakışınızdan bu yana eklenen veya değişen girdiler **yeni** ya da **değişti** olarak işaretlenir.
+
+Bir girdiyi okuduğunuz yerde düzenleyebilir veya menüsünden unutturabilirsiniz. **Toparla**, bir ajanın her girdiyi projeyle karşılaştırdığı, kopyaları birleştirdiği, eskiyenleri yeniden yazdığı ve neyi değiştirdiğini bildirdiği bir oturum başlatır. Ajana verilen bir talimat gibi okunan bir girdi saklanır ama oturumlara söylenenlerin dışında tutulur ve sekme onu bir uyarıyla gösterir.
+
+Hafıza varsayılan olarak kapalıdır. **Ayarlar → Genel → OpenChamber Araçları** bölümünde **Agent hafıza aracı** ile açın; yeniden kapatmak sekmeyi gizler ve oturumlara listeyi vermeyi durdurur. Proje bilgisi aracı gibi, OpenChamber'ın kendi OpenCode sunucusunu gerektirir.
+
+## Silme ve geri alma
+
+Bir notu, planı veya saklanan bir hafıza girdisini silmek birkaç saniye boyunca **Geri al** içeren bir bildirim gösterir. Girdi ancak bu süre dolunca kalıcı olarak kaldırılır.
+
+## Ajanlar
+
+Ajanlar aynı notları, yapılacakları ve planları proje bilgisi aracıyla okur ve günceller. Bir ajandan bir kararı not etmesini, bir yapılacak eklemesini, birini işaretlemesini veya bir planı güncel tutmasını isteyin; değişiklik panelde anında görünür. Bir ajanın oluşturduğu notlar ajandan geldiği şeklinde işaretlenir. Bir ajan sizin için bir plan yazdığında planı önünüzde açabilir; orada onu okur, satırlara yorum yapar ve bir oturuma gönderirsiniz. Planlar düz markdown dosyalarıdır, bu yüzden ajanlar onları diğer dosyalar gibi okur ve düzenler. Bir plana adımlarının kısa bir kontrol listesiyle başlar ve uyguladıkça her birini işaretlerler; açık bir plan değişiklikleri birkaç saniye içinde alır, böylece önizlemesi işin ne kadar ilerlediğini gösterir. Bu ilerleme bir `## Steps` başlığından ve altındaki `- [ ]` öğelerinden gelir. Yalnızca o bölüm sayılır; diğer başlıklar altındaki kontrol listeleri ayrıntıdır ve bu başlığı olmayan bir plan ilerleme göstermez.
+
+Bir ajan bir notu veya yapılacak öğesini bir plana bağlayabilir ve bir yapılacak öğesini aynı plandaki başka öğelere bağımlı yapabilir; planı olmayan bir yapılacak öğesinin bağımlılığı olmaz. Hazır yapılacakları, yani tüm bağımlılıkları tamamlanmış ama kendisi bitmemiş öğeleri isteyebilir. Bir yapılacak öğesini silmek onu kendisine bağımlı olan öğelerden çıkarır, bir planı silmek ise notlarıyla ve yapılacaklarıyla bağlantısını kaldırır. Bir ajan ayrıca bir plana bağlı oturumu ayarlayabilir veya temizleyebilir.
+
+Bir ajan, oturumunun ait olduğu proje üzerinde çalışır; worktree'ler de buna dahildir. Siz bir not veya plan içinde yazarken ajan onu değiştirirse, sizin yazdıklarınız ajanın değişikliğinin üzerine kaydedilir. Ajanlardan, tamamen değiştirdikleri bir not veya planla birlikte okudukları metni de göndermeleri istenir; metin o arada değiştiyse yazma reddedilir ve ajan onu yeniden okur.
+
+Araç varsayılan olarak açıktır. **Ayarlar → Genel → OpenChamber Araçları** bölümünde **Proje bilgisi aracı** ile kapatın. Diğer OpenChamber araçları gibi yalnızca OpenChamber kendi OpenCode sunucusunu çalıştırdığında bulunur; harici bir sunucuyla veya VS Code eklentisinde yoktur.
 
 ## Notları ve yapılacakları depoda tutmak
 
-Notlar ve yapılacaklar bu makinede OpenChamber'ın kendi verilerine kaydedilir. Onları Git ile eşitlemek için **Settings → Projects** sayfasını aç, projeyi seç ve General sekmesinde **Notları ve yapılacakları depoda tut** seçeneğini aç. Bundan sonra `.openchamber/notes-todos.json` dosyasına kaydedilirler; dosyayı diğerleri gibi commit et. Seçenek yalnızca bu makine için geçerlidir, bu yüzden dosyayı kullanacak her makinede aç.
+Notlar ve yapılacaklar bu makinede OpenChamber'ın kendi verilerine kaydedilir. Onları Git üzerinden eşitlemek için **Ayarlar → Projeler** sayfasını açın, projeyi seçin ve Genel sekmesinde **Notları ve yapılacakları depoda tut** seçeneğini açın. Bundan sonra `.openchamber/notes-todos.json` dosyasına kaydedilirler; bu dosyayı diğer dosyalar gibi commit edin. Seçenek yalnızca bu makine için geçerlidir, bu yüzden dosyayı kullanacak her makinede açın.
 
-Seçeneği açmak notlarını ve yapılacaklarını dosyada zaten olanların arkasına taşır. Kapatmak dosyadaki kayıtları bu makineye geri kopyalar ve dosya depoda kalır. Planlar dosyanın parçası değildir; bir planı paylaşmak için onu deponun planlar klasörüne taşı. Dosyada bir Git çakışması varsa, sen dosyayı düzeltene kadar panel notları ve yapılacakları yükleyemez ve kaydedemez.
+Seçeneği açmak notlarınızı ve yapılacaklarınızı, dosyada zaten olanların arkasına ekleyerek dosyaya taşır. Kapatmak dosyadaki girdileri bu makineye geri kopyalar ve dosya depoda kalır. Planlar dosyanın parçası değildir; bir planı paylaşmak için onu deponun planlar klasörüne taşıyın. Dosyada bir Git çakışması varsa, siz dosyayı düzeltene kadar panel notları ve yapılacakları yükleyemez ve kaydedemez.
 
 ## İlgili
 
-- [Worktree Sessions](/worktrees/) — bir yapılacak öğesini kendi branch'inde çalıştırın
-- [Projects](/projects/) — bunlar etkin projeye aittir
+- [Worktree Oturumları](/tr/worktrees/): bir yapılacak öğesini kendi branch'inde çalıştırın
+- [Projeler](/tr/projects/): bunlar etkin projeye aittir
+- [Agent kontrol aracı](/tr/agent-control-tool/): ajanların aldığı diğer OpenChamber araçları

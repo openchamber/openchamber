@@ -65,6 +65,7 @@ type FactsContext = {
   live: SidebarLiveFacts;
   planSessionIds: SidebarPlanFacts;
   folderByMember: ReadonlyMap<string, SidebarFolderMembership>;
+  doneHintEnabled: boolean;
 };
 
 const collectWorkSessions = (ref: SidebarWorkRef, context: FactsContext) => {
@@ -117,7 +118,7 @@ export const buildSidebarWorkFacts = (ref: SidebarWorkRef, context: FactsContext
     needsAnswer: all.some((session) => context.live.blockingIds.has(session.id)),
     unread: top.some((session) => context.live.unreadIds.has(session.id)),
     failed: top.some((session) => context.live.failedIds.has(session.id)),
-    looksDone: topFacts.some((facts) => facts.looksDone),
+    looksDone: context.doneHintEnabled && topFacts.some((facts) => facts.looksDone),
     hasPr: worktree?.kind === 'pr' || topFacts.some((facts) => facts.hasChange),
     hasIssue: topFacts.some((facts) => facts.hasIssue),
     hasTrackerItem: topFacts.some((facts) => facts.hasTrackerItem),

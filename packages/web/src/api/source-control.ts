@@ -86,6 +86,7 @@ import { boundReadQuery, machineScopeQuery } from './source-control-queries';
 import { branchWriteFlags, createItemWrites, writeFlags } from './source-control-item-writes';
 import type { RuntimeFetchOptions } from '@openchamber/ui/lib/runtime-fetch';
 import { parseBindingResponse, resolveBindingReadiness } from '../../server/lib/source-control/binding-contract.js';
+import { normalizeOriginIdentity } from './source-control-origin';
 import { isExtensionProviderId, isProviderUserId } from '../../server/lib/source-control/provider-id.js';
 import type { SourceControlProviderDescriptor } from '@openchamber/ui/lib/source-control/providers/descriptor';
 import { fetchChangeRequestListStatuses, fetchChangeRequestReviewState, fetchRepositoryReferenceDetail, fetchRepositoryReferences, fetchRepositoryReferencesAcross, parseReviewSummaries } from './repository-references';
@@ -260,22 +261,6 @@ rememberProviderInstances(BUILT_IN_SOURCE_CONTROL_PROVIDERS);
 
 const providerLabel = (identity: SourceControlIdentity): string => providerInstances.get(identity.provider)?.label ?? identity.provider;
 
-const normalizeOriginInstance = (identity: SourceControlIdentity): SourceControlIdentity => {
-  const raw = identity.instance.trim();
-  let url: URL;
-  try {
-    url = new URL(raw.includes('://') ? raw : `https://${raw}`);
-  } catch {
-    throw new Error(`Invalid source control instance: ${identity.instance}`);
-  }
-  const loopback = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(url.hostname.toLowerCase());
-  if (url.username || url.password || url.search || url.hash || (url.pathname && url.pathname !== '/')
-    || (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback))) {
-    throw new Error(`Invalid ${providerLabel(identity)} instance: ${identity.instance}`);
-  }
-  return { provider: identity.provider, instance: url.origin };
-};
-
 const normalizeHostInstance = (identity: SourceControlIdentity): SourceControlIdentity => {
   const value = identity.instance.trim().toLowerCase().replace(/\.$/, '');
   let host = value;
@@ -297,7 +282,7 @@ const normalizeHostInstance = (identity: SourceControlIdentity): SourceControlId
 export const normalizeIdentity = (identity: SourceControlIdentity): SourceControlIdentity => {
   const normalized = (providerInstances.get(identity.provider)?.format ?? 'origin') === 'host'
     ? normalizeHostInstance(identity)
-    : normalizeOriginInstance(identity);
+    : normalizeOriginIdentity(identity, providerLabel(identity));
   const result: SourceControlIdentity = identity.instanceSshUrl?.trim()
     ? { ...normalized, instanceSshUrl: identity.instanceSshUrl.trim() }
     : normalized;
@@ -397,6 +382,7 @@ const request = async <TResult extends ErrorResponse | null>(
     ...init,
     query: new URLSearchParams([
       ['instance', normalized.instance],
+      ...(identity.insecureHttpConfirmed ? [['allowInsecureHttp', '1']] : []),
       ...(query ? Array.from(query.entries()) : []),
     ]),
     headers: { Accept: 'application/json', ...init.headers },
@@ -1231,7 +1217,7 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
     },
     authStatus: async (identity, directory) => {
       const normalized = normalizeIdentity(identity);
-      return parseProviderAuthStatus(await request<ProviderAuthStatusDTO & ErrorResponse>(fetch, normalized, '/auth/status', {}, machineScopeQuery(directory)), normalized);
+      return parseProviderAuthStatus(await request<ProviderAuthStatusDTO & ErrorResponse>(fetch, identity, '/auth/status', {}, machineScopeQuery(directory)), normalized);
     },
     authStart: async (identity): Promise<SourceControlDeviceFlowStart> => {
       const payload = await request<DeviceFlowStartDTO & ErrorResponse>(fetch, identity, '/auth/start', {
@@ -1278,12 +1264,11 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
     },
     authSetToken: async (identity, token, tokenOptions) => {
       const normalized = normalizeIdentity(identity);
-      await post<ErrorResponse>(fetch, normalized, '/auth/token', tokenOptions?.username ? { token, username: tokenOptions.username } : { token });
-      return parseProviderAuthStatus(await request<ProviderAuthStatusDTO & ErrorResponse>(fetch, normalized, '/auth/status'), normalized);
+      await post<ErrorResponse>(fetch, identity, '/auth/token', tokenOptions?.username ? { token, username: tokenOptions.username } : { token });
+      return parseProviderAuthStatus(await request<ProviderAuthStatusDTO & ErrorResponse>(fetch, identity, '/auth/status'), normalized);
     },
     authSetSshUrl: async (identity, sshUrl) => {
-      const normalized = normalizeIdentity(identity);
-      const payload = await post<{ sshUrl?: string | null; error?: string }>(fetch, normalized, '/auth/ssh-url', { sshUrl });
+      const payload = await post<{ sshUrl?: string | null; error?: string }>(fetch, identity, '/auth/ssh-url', { sshUrl });
       if (payload.sshUrl !== null && !isNonEmptyString(payload.sshUrl)) {
         throw new Error('Source control response contained an invalid SSH URL');
       }

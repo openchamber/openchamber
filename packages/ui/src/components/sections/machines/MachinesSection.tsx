@@ -82,7 +82,7 @@ function AutoIncludesLocalField() {
 
 export function MachineAccessField({ onChange }: { onChange: () => void }) {
   const { t } = useI18n();
-  const remoteMachines = useEnterprisePolicyStore((state) => state.remoteMachines);
+  const remoteMachines = useEnterprisePolicyStore((state) => state.status === 'known' && state.remoteMachines);
   const accountsOn = useOpenChamberAccountStore((state) => state.status?.available === true) && remoteMachines;
   const { allowed, saving, save } = useMachineAccess(accountsOn);
   if (!accountsOn || allowed === undefined) return null;
@@ -101,7 +101,7 @@ export function MachineAccessField({ onChange }: { onChange: () => void }) {
 
 export function ThisComputerSection() {
   const { t } = useI18n();
-  const remoteMachines = useEnterprisePolicyStore((state) => state.remoteMachines);
+  const remoteMachines = useEnterprisePolicyStore((state) => state.status === 'known' && state.remoteMachines);
   if (!remoteMachines) return null;
   return (
     <SettingsSection title={t('settings.machines.thisComputer')} contentClassName="space-y-4">
@@ -133,6 +133,8 @@ export function MachinesSection({ windows, onAdd, canAdd, onConnectPhone, webAdd
   const accountWindowFor = useAccountWindows(lists, reload, windows?.connectAccountMachine ?? null);
   const { keys } = useAccountStorage(hasAccount);
   const { machines, error, applyChange } = useMachineList();
+  const policyKnown = useEnterprisePolicyStore((state) => state.status === 'known');
+  const remoteMachines = useEnterprisePolicyStore((state) => state.remoteMachines);
   const hubOff = error instanceof MachineRequestError && error.code === 'enterprise_mode';
   const accountMachines = useAccountMachineSource(hasAccount && !hubOff);
   const accountDevices = new Map<string, { siteUrl: string; hasKeys: boolean }>();
@@ -161,6 +163,14 @@ export function MachinesSection({ windows, onAdd, canAdd, onConnectPhone, webAdd
   const failureText = error && !hubOff ? machineRequestErrorText(t, error, 'settings.machines.loadFailed') : null;
   const loading = (machines === null && !error) || windows?.loading === true;
   useRefreshStaleWindows(hubOff ? null : machines, windows?.hosts ?? [], windows?.refresh);
+  if (!policyKnown) return null;
+  if (!remoteMachines) {
+    return (
+      <SettingsSection title={t('settings.machines.others.title')} info={t('settings.machines.description')} settingsItem="machines.list">
+        <p className="typography-meta text-muted-foreground">{t('settings.machines.policyOff')}</p>
+      </SettingsSection>
+    );
+  }
   if (!windows && hubOff) return null;
 
   return (

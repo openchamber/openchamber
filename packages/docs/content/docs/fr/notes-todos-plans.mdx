@@ -5,41 +5,68 @@ description: Gardez des notes, une todo list et des plans enregistrés pour chaq
 
 # Notes, todos et plans de projet
 
-Chaque projet a son propre espace de brouillon pour les notes, une todo list et les plans enregistrés. Ils appartiennent au projet, pas à une session particulière, donc ils restent disponibles lorsque vous passez d’une session à l’autre. Retrouvez-les dans l’onglet **Contexte** de la barre latérale droite (un onglet dédié sur mobile).
+Chaque projet a son propre espace de brouillon pour les notes, une todo list et les plans enregistrés. Ils appartiennent au projet, pas à une session particulière, donc ils restent disponibles lorsque vous passez d’une session à l’autre. Retrouvez-les dans le panneau **Connaissances du projet** à droite (dans le tiroir de l’espace de travail sur mobile), avec les onglets Notes, Tâches, Plans et, lorsque la mémoire des agents est activée, Mémoire.
+
+Chaque section a en haut le même champ pour ajouter une entrée. Tapez puis appuyez sur **Entrée** ou sur **Ajouter** au bout du champ ; dans les notes, **Maj+Entrée** passe à la ligne. Le texte que vous n’avez pas encore ajouté reste dans le champ quand vous changez d’onglet ou de panneau ou rechargez l’application, séparément pour chaque projet. Le bouton de recherche à côté des onglets ouvre une barre de recherche qui parcourt toutes les sections à la fois ; chaque onglet indique son nombre de résultats. **Échap** ferme la recherche et l’efface.
+
+Quand le panneau est large, par exemple après l’avoir agrandi, les notes, les plans et la mémoire affichent la liste à gauche et l’entrée ouverte à droite : la liste reste visible pendant que vous lisez et modifiez.
 
 ## Notes
 
-Une zone de notes libre pour tout ce que vous voulez retenir sur le projet. Elle s’enregistre toute seule pendant que vous tapez.
+Chaque note est une carte. Sa première ligne est le titre, et les lignes suivantes s’affichent en court aperçu avec la mise en forme Markdown. Cliquez sur une carte pour ouvrir la note dans le panneau ; la liste reste où elle était, et la flèche de retour au début de la barre d’outils de la note ou **Échap** vous y ramène. Une note ouverte est du texte mis en forme que vous modifiez directement : les symboles Markdown comme `#` et `**` n’apparaissent que sur la ligne en cours d’édition, et la note s’enregistre pendant que vous tapez. Une note enregistrée depuis un chat porte la mention **Depuis le chat**, et un clic dessus ouvre le message d’origine.
+
+L’épingle d’une note l’ajoute au contexte de la session actuelle : l’agent la reçoit avec votre prochain message. Une note épinglée porte la mention **Dans le contexte de la session**. Les épingles appartiennent à une seule session ; les autres sessions du projet ne les reçoivent pas.
 
 ## Todos
 
-Une checklist simple. Ajoutez des éléments, cochez-les, réordonnez-les par glisser-déposer et supprimez ceux qui sont terminés.
+Une checklist simple. Ajoutez des éléments, cochez-les et réordonnez-les par glisser-déposer. Cliquez sur le texte d’une todo pour le modifier : **Entrée** enregistre, **Échap** garde l’ancien texte. Le menu de la ligne (clic droit, ou **⋯** sur un téléphone) propose aussi **Modifier**, et sur une todo terminée, **Effacer les tâches terminées** retire toutes celles qui sont terminées.
+
+Une todo qu’un agent a classée sous un plan affiche le nom du plan en fin de ligne ; cliquez dessus pour ouvrir le plan. Un cadenas indique que la todo attend que d’autres soient terminées d’abord.
 
 Chaque todo possède un menu **envoyer** pour la confier à l’agent :
 
 - l’envoyer à la session actuelle
 - démarrer une nouvelle session avec elle
-- démarrer une nouvelle [session worktree](/worktrees/) avec elle (uniquement si le projet est un dépôt git)
+- démarrer une nouvelle [session worktree](/fr/worktrees/) avec elle (uniquement si le projet est un dépôt git)
 
 ## Plans
 
-Un endroit pour conserver des plans plus longs sous forme de fichiers enregistrés. Vous pouvez :
+Un endroit pour conserver des plans plus longs sous forme de fichiers enregistrés. Tapez un titre dans le champ et appuyez sur **Entrée** pour créer un plan ; il s’ouvre aussitôt pour que vous puissiez le rédiger. Vous pouvez aussi importer un plan depuis un fichier Markdown ou texte avec le bouton d’import du même champ.
 
-- importer un plan depuis un fichier Markdown ou texte
-- ouvrir un plan pour le lire dans le panneau latéral
-- supprimer les plans dont vous n’avez plus besoin
+Cliquez sur un plan pour l’ouvrir dans le panneau. Il s’ouvre prêt à être lu ; le bouton en forme d’œil bascule entre la lecture et l’édition du Markdown. **Mettre en œuvre** envoie le plan à une nouvelle session ou à une [session worktree](/fr/worktrees/) pour le réaliser, et le menu **⋯** propose **Améliorer**, la copie, l’épingle, la session qui travaille sur le plan et la suppression. Les todos qu’un agent a classées sous le plan s’affichent sous son texte, où vous pouvez les cocher.
 
-Vous devriez revenir dans l’onglet Contexte avec votre note enregistrée, votre todo cochée ou votre plan listé — c’est le signe que l’action a réussi.
+Comme une note, un plan peut être épinglé à la session actuelle. Le menu de la ligne déplace un plan dans le dossier des plans du dépôt, pour que tous ceux qui récupèrent le dépôt le voient, ou le ramène dans vos propres plans, et permet de le supprimer.
+
+## Mémoire
+
+La mémoire est ce que les agents gardent pour eux d’une session à l’autre : vos corrections et préférences, les décisions et leurs raisons, les faits sur le projet qui ont demandé des efforts à trouver. Les agents enregistrent des entrées en travaillant, et chaque nouvelle session reçoit la liste des titres et ouvre une entrée quand elle est utile. L’onglet Mémoire montre ce qui est stocké, avec un sélecteur entre **À votre sujet**, que tous les projets voient, et **Projet**, que seul ce projet voit. Les entrées ajoutées ou modifiées depuis votre dernière visite sont marquées **nouveau** ou **modifié**.
+
+Vous pouvez modifier une entrée là où vous la lisez, ou l’oublier depuis son menu. **Ranger** démarre une session dans laquelle un agent vérifie chaque entrée par rapport au projet, fusionne les doublons, réécrit ce qui est devenu obsolète et indique ce qu’il a changé. Une entrée qui ressemble à une instruction donnée à l’agent est stockée mais tenue à l’écart de ce qu’on transmet aux sessions, et l’onglet l’affiche avec un avertissement.
+
+La mémoire est désactivée par défaut. Activez-la dans **Paramètres → Général → Outils OpenChamber** avec **Outil de mémoire de l’agent** ; la désactiver masque de nouveau l’onglet et cesse de donner la liste aux sessions. Comme l’outil de connaissances du projet, elle nécessite le serveur OpenCode propre à OpenChamber.
+
+## Suppression et annulation
+
+Supprimer une note, un plan ou une entrée de mémoire affiche pendant quelques secondes une notification avec **Annuler**. L’entrée n’est supprimée définitivement qu’une fois ce délai écoulé.
+
+## Agents
+
+Les agents lisent et mettent à jour les mêmes notes, todos et plans grâce à l’outil de connaissances du projet. Demandez à un agent de noter une décision, d’ajouter une todo, d’en cocher une ou de tenir un plan à jour : le changement apparaît dans le panneau au moment où il se produit. Les notes créées par un agent sont marquées comme venant d’un agent. Quand un agent rédige un plan pour vous, il peut l’ouvrir sous vos yeux : vous le lisez, commentez des lignes et l’envoyez à une session. Les plans sont de simples fichiers Markdown, que les agents lisent et modifient comme n’importe quel autre fichier. Ils commencent un plan par une courte checklist de ses étapes et cochent chacune au fil de la mise en œuvre, et un plan ouvert prend en compte les changements en une ou deux secondes : son aperçu montre où en est le travail. Cette progression vient d’un titre `## Steps` et des éléments `- [ ]` qui le suivent. Seule cette section compte : les checklists sous d’autres titres sont du détail, et un plan sans ce titre n’affiche aucune progression.
 
 Un agent peut lier une note ou une todo à un plan et faire dépendre une todo d’autres todos du même plan ; une todo sans plan n’a pas de dépendances. Il peut demander les todos prêtes, c’est-à-dire les todos non terminées dont toutes les dépendances sont terminées. Supprimer une todo la retire des dépendances des autres todos, et supprimer un plan détache ses notes et ses todos. Un agent peut aussi définir ou retirer la session liée à un plan.
 
-## Notes et tâches dans le dépôt
+Un agent travaille sur le projet auquel appartient sa session, worktrees compris. Si un agent modifie une note ou un plan pendant que vous y tapez, ce que vous tapez est enregistré par-dessus la modification de l’agent. Les agents sont invités à renvoyer le texte qu’ils ont lu avec une note ou un plan qu’ils remplacent entièrement ; s’il a changé entre-temps, l’écriture est refusée et l’agent le relit.
 
-Les notes et les tâches sont enregistrées dans les données d'OpenChamber sur cette machine. Pour les synchroniser avec Git, ouvrez **Settings → Projects**, choisissez le projet et activez **Garder les notes et tâches dans le dépôt** dans l'onglet General. Elles sont alors enregistrées dans `.openchamber/notes-todos.json` ; committez ce fichier comme n'importe quel autre. L'option ne vaut que pour cette machine : activez-la sur chaque machine qui doit utiliser le fichier.
+L’outil est activé par défaut. Désactivez-le dans **Paramètres → Général → Outils OpenChamber** avec **Outil de connaissances du projet**. Comme les autres outils OpenChamber, il n’est présent que lorsque OpenChamber fait tourner son propre serveur OpenCode, donc pas avec un serveur externe ni dans l’extension VS Code.
 
-Activer l'option déplace vos notes et tâches dans le fichier, après celles qui s'y trouvent déjà. La désactiver recopie les entrées du fichier sur cette machine, et le fichier reste dans le dépôt. Les plans ne font pas partie du fichier ; pour partager un plan, déplacez-le dans le dossier des plans du dépôt. Si le fichier a un conflit Git, le panneau ne peut ni charger ni enregistrer les notes et tâches tant que vous ne l'avez pas corrigé.
+## Notes et todos dans le dépôt
+
+Les notes et les todos sont enregistrées dans les données d’OpenChamber sur cette machine. Pour les synchroniser avec Git, ouvrez **Paramètres → Projets**, choisissez le projet et activez **Garder les notes et tâches dans le dépôt** dans l’onglet Général. Elles sont alors enregistrées dans `.openchamber/notes-todos.json` ; committez ce fichier comme n’importe quel autre. L’option ne vaut que pour cette machine : activez-la sur chaque machine qui doit utiliser le fichier.
+
+Activer l’option déplace vos notes et todos dans le fichier, après celles qui s’y trouvent déjà. La désactiver recopie les entrées du fichier sur cette machine, et le fichier reste dans le dépôt. Les plans ne font pas partie du fichier ; pour partager un plan, déplacez-le dans le dossier des plans du dépôt. Si le fichier a un conflit Git, le panneau ne peut ni charger ni enregistrer les notes et todos tant que vous ne l’avez pas corrigé.
 
 ## Pages liées
 
-- [Sessions worktree](/worktrees/) — exécuter une todo dans sa propre branche
-- [Projets](/projects/) — ces éléments appartiennent au projet actif
+- [Sessions worktree](/fr/worktrees/) — exécuter une todo dans sa propre branche
+- [Projets](/fr/projects/) — ces éléments appartiennent au projet actif
+- [Outil de contrôle pour les agents](/fr/agent-control-tool/) — les autres outils OpenChamber que reçoivent les agents

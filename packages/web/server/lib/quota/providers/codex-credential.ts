@@ -7,6 +7,7 @@ export interface CodexCredentialEntry {
   access?: unknown;
   token?: unknown;
   accountId?: unknown;
+  label?: unknown;
 }
 
 export const codexCredentialEntry = <Entry>(auth: Readonly<Record<string, Entry>>): CodexCredentialEntry | null => {

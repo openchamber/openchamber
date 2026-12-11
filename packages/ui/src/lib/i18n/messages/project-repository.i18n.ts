@@ -59,4 +59,12 @@ export const projectRepositoryI18n = {
     'settings.projects.repository.sharedTitle': "משותף עם עותקים אחרים",
     'settings.projects.repository.shared': "ההערות, המשימות, התוכניות, הזיכרון, הגדרות הפרויקט ומשתני הסביבה כאן משותפים עם {projects}: אלה עותקי עבודה של אותו מאגר.",
   },
+  it: {
+    'settings.projects.repository.sharedTitle': "Condiviso con altri checkout",
+    'settings.projects.repository.shared': "Note, cose da fare, piani, memoria, configurazione del progetto e variabili d'ambiente qui sono condivisi con {projects}: sono checkout dello stesso repository.",
+  },
+  gl: {
+    "settings.projects.repository.sharedTitle": "Compartido con outras copias",
+    "settings.projects.repository.shared": "As notas, tarefas, plans, a memoria, a configuración do proxecto e as variables de contorno compártense con {projects}: son copias do mesmo repositorio.",
+  },
 };

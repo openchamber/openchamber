@@ -90,6 +90,7 @@ export const createSessionOwnershipIndex = (
   nestedSessionOwners?: ReadonlyMap<string, ReadOnlySessionAssociation>,
   nodeWorks: readonly SidebarNodeWork[] = [],
   machineEvidence: readonly SessionOwnershipRecord[] = [...sessions, ...archivedSessions],
+  goneDirectories: ReadonlySet<string> = new Set(),
 ): SessionOwnershipIndex => {
   const ownerByDirectory = new Map<string, DirectoryOwner>();
   const projectByRoot = new Map<string, Project>();
@@ -257,8 +258,9 @@ export const createSessionOwnershipIndex = (
 
   const resolveFallbackOwner = (session: SessionOwnershipRecord, sessionDirectory: string | null): DirectoryOwner | null => {
     if (isVSCode) return null;
-    if (nodeIdOfLocation(sessionDirectory)) return resolveNodeWorktreeOwner(session, sessionDirectory);
-    return canonicalOwnerByOpenCodeProjectId.get(getOpenCodeProjectId(session) ?? '') ?? null;
+    const canonicalOwner = canonicalOwnerByOpenCodeProjectId.get(getOpenCodeProjectId(session) ?? '') ?? null;
+    if (nodeIdOfLocation(sessionDirectory)) return resolveNodeWorktreeOwner(session, sessionDirectory) ?? (sessionDirectory && goneDirectories.has(sessionDirectory) ? canonicalOwner : null);
+    return canonicalOwner;
   };
 
   const bucket = (

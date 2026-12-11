@@ -321,3 +321,13 @@ Pairing and connection checks address a server before selecting it. Routing them
 ### Why a pairing link is cleaned around its edges and inside `p` only, and not across the whole text
 
 A link moved between machines picks up characters it never holds: line breaks from a wrapped mail or terminal line (a text field turns them into spaces), zero-width spaces and word joiners from chat apps, direction marks, a byte order mark. `parsePairingConnectionPayload` and `parsePairingConnectionPayloadString` drop whitespace, control and format characters around the text and from the decoded `p` value, which also covers the percent-encoded forms macOS hands over (`%0A`, `%E2%80%8B`). Removing them from the whole text was rejected: `& p=A&p=B` would become `&p=A&p=B`, and this parser would read A while the desktop shell, which confirms the server from the text as it came, showed B. The browser's `atob` refuses these characters where Node's `Buffer` skips them, so without the cleaning the shell's confirmation dialog accepts a link the window then rejects.
+
+### Why a connect link's request headers refuse the whole link and go to one origin only
+
+A connect link may carry request headers for an instance behind an auth proxy (`pairingHeaders.ts`). Their values are credentials anyone holding the link can read, so the rules sit in the parser rather than in the screens: a forbidden name (`Host`, `Cookie`, `Origin`, `Referer`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Upgrade`, `Authorization`, `Content-Type`, `Accept`, any `Sec-*` or `Proxy-*`, matched case-insensitively, or the same name twice in different case), a malformed name or value, a second address or a relay leg, and plain `http://` to a public address each refuse the link. Dropping the bad headers and connecting anyway was rejected: half a proxy setup fails at the same place, and a silent drop hides why. The single direct origin is what the confirmation names, the redeem refuses redirects, and the stored host has no relay leg, so the headers reach no other route. Electron main imports the same module for the `openchamber://connect` prompt, so the prompt never names headers the renderer would refuse. Mobile does not carry link headers through its transports and says so instead of connecting without them.
+
+# Electron runtime capabilities
+
+`desktopRuntime.ts` reads Electron shell identity and the native alpha-channel
+capability from the preload globals. Shared theme rendering uses that capability
+without importing desktop settings or transport code.

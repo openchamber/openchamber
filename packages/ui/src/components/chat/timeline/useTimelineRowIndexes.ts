@@ -2,7 +2,7 @@ import React from 'react';
 
 import type { Part } from '@/lib/opencode/model';
 import { readSessionReportPart } from '@/lib/opencode/session-notices';
-import { AFTER_LAST_PART, lineKey, type MessageSlice } from '../lib/turns/timelineRows';
+import { AFTER_LAST_PART, groupAllKey, lineKey, type MessageSlice } from '../lib/turns/timelineRows';
 import type { RenderEntry, RenderRow } from './types';
 
 const sliceHolds = (parts: readonly Part[], slice: MessageSlice | null, partIndex: number): boolean => {
@@ -51,9 +51,10 @@ export const useTimelineRowIndexes = (rows: RenderRow[], allEntries: RenderEntry
                 return;
             }
             if (row.kind === 'turn-group') {
-                if (row.open) return;
+                if (row.open && !row.preview) return;
                 for (const messageId of row.messageIds) {
-                    addFoldKey(messageId, row.key);
+                    if (!row.open) addFoldKey(messageId, row.key);
+                    addFoldKey(messageId, groupAllKey(row.key));
                     if (!messageIndexes.has(messageId)) messageIndexes.set(messageId, index);
                 }
                 return;

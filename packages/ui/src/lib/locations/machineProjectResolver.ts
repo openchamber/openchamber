@@ -64,7 +64,7 @@ export const createMachineProjectResolver = (
   const candidates = new Map<string, Set<string>>();
   for (const session of sessions) {
     const directory = normalizePath(session.directory);
-    const root = directory && session.projectID ? enclosingRoot(rootsOf(directory), directory) : null;
+    const root = directory && session.projectID ? enclosingRoot(rootsOf(directory), directory) ?? checkoutOfWorktree(directory) : null;
     if (!directory || !root || !session.projectID) continue;
     const key = `${nodeIdOfLocation(directory)}\n${session.projectID}`;
     const roots = candidates.get(key) ?? new Set<string>();

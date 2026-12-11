@@ -5,31 +5,43 @@ description: Organisiere deine Arbeit in Projekten und wechsle zwischen ihnen.
 
 # Projekte
 
-Ein Projekt ist ein Ordner auf deinem Computer, den OpenChamber im Blick behält — normalerweise eine Codebasis. Wenn du das Projekt wechselst, wechselt der Ordner, in dem der Agent arbeitet, zusammen mit den Sessions und Einstellungen dieses Projekts.
+Ein Projekt ist ein Ordner auf deinem Computer, den OpenChamber im Blick behält — normalerweise eine Codebasis. Wenn du das Projekt wechselst, wechselt der Ordner, in dem der Agent arbeitet, zusammen mit den Sitzungen und Einstellungen dieses Projekts.
 
 ## Ein Projekt hinzufügen
 
 Du kannst ein Projekt an ein paar Stellen hinzufügen:
 
 - der Eintrag **Projekt hinzufügen** in der Befehlspalette
-- die Schaltfläche **+** oben in der Session-Seitenleiste
+- die Schaltfläche **+** oben in der Sitzungs-Seitenleiste
 - der Ordnerbrowser, wenn du ein Verzeichnis auswählst
 
 Zeige auf einen Ordner, und OpenChamber merkt ihn sich. Der Name kommt vom Ordner; du kannst ihn später ändern.
 
 ## Projekte wechseln
 
-Wähle ein Projekt in der Seitenleiste aus, um es aktiv zu machen. Alles — Sessions, Git, Notizen — folgt dem Projekt, das du geöffnet hast.
+Wähle ein Projekt in der Seitenleiste aus, um es aktiv zu machen. Alles — Sitzungen, Git, Notizen — folgt dem Projekt, das du geöffnet hast.
 
 ## Ein Projekt wiedererkennbar machen
 
-Öffne **Einstellungen → Projekte**, um einem Projekt einen eigenen Namen, eine Farbe oder ein Symbol zu geben. OpenChamber versucht, automatisch ein Symbol zu finden — siehe [Projekt-Symbole](/project-icons/).
+Öffne **Einstellungen → Projekte**, um einem Projekt einen eigenen Namen, eine Farbe oder ein Symbol zu geben. OpenChamber versucht, automatisch ein Symbol zu finden — siehe [Projektsymbole](/de/project-icons/).
 
 > In VS Code verwendet OpenChamber immer den Ordner, den du geöffnet hast, als einziges Projekt. Es gibt dort also nichts hinzuzufügen oder umzuschalten. Die Seite mit den Projekteinstellungen ist dort ausgeblendet.
 
+## Sitzungen in Ordnern gruppieren
+
+Klicke in der Seitenleiste mit der rechten Maustaste auf eine Sitzung und wähle **In Ordner verschieben**, um sie in einen Ordner zu legen, oder **Neuer Ordner...**, um einen anzulegen. Ein Ordner gehört zum Projektstamm oder zu einem einzelnen Worktree, und die Ordnerzeile hat Schaltflächen zum Umbenennen und Löschen. Ein Ordner des Projektstamms kann auch ganze Worktrees aufnehmen: Öffne das Menü eines Worktrees und wähle **In Ordner verschieben**. Wenn du einen Ordner löschst, bleibt sein Inhalt erhalten und kehrt ins Projekt zurück.
+
+Ordner werden auf dem OpenChamber-Server gespeichert, daher zeigt alles, was mit demselben Server verbunden ist, dieselben Ordner: ein anderer dort angemeldeter Computer, die Web-App und das Handy. Eine Änderung auf einem Gerät erscheint auf den anderen innerhalb einer Sekunde, ohne neu zu laden. Jeder Server hat seine eigenen Ordner. Welche Ordner eingeklappt sind, bleibt auf jedem Gerät für sich.
+
+Das Handy zeigt die Ordner, samt der Worktrees darin, kann sie aber nicht ändern. Verschiebe Sitzungen auf dem Desktop oder in der Web-App.
+
+Verbindet sich ein Gerät zum ersten Mal nach einem Update von einer Version, die Ordner pro Gerät gespeichert hat, werden seine Ordner zu denen des Servers hinzugefügt. Ein Ordner mit demselben Namen an derselben Stelle wie einer, den der Server schon hat, wird mit diesem zusammengeführt, und seine Sitzungen kommen mit; nichts geht verloren. Eine Sitzung, die der Server schon einsortiert hat, bleibt im Ordner des Servers.
+
+Wenn du eine Sitzung löschst, verschwindet sie aus ihrem Ordner, und wenn du ein Projekt schließt, werden seine Ordner entfernt. In VS Code bleiben Ordner in der Erweiterung und werden nicht geteilt.
+
 ## Projektumgebung
 
-Wenn die Werkzeuge eines Projekts aus direnv, devenv oder einer Nix-Shell kommen, finden Git-Hooks, das Terminal und [Projektaktionen](/de/project-actions/) sie nicht von selbst. Öffne **Einstellungen → Projekte** und wähle das Projekt aus. Unter **Umgebung** kannst du:
+Wenn die Werkzeuge eines Projekts aus direnv, devenv oder einer Nix-Shell kommen, finden Git-Hooks, das Terminal und [Projektaktionen](/de/project-actions/) sie nicht von selbst. Öffne **Einstellungen → Projekte**, wähle das Projekt aus und unter **Umgebung** kannst du:
 
 - Variablen hinzufügen, die nur dieses Projekt braucht
 - oder einen **Umgebungsbefehl** festlegen, der sie ausgibt, zum Beispiel `direnv export json` oder `devenv print-dev-env --json`
@@ -40,9 +52,9 @@ Diese Variablen gehen an Git, das Terminal und Projektaktionen, zusätzlich zu d
 
 Den Befehl legst nur du fest. Er wird nicht aus dem Repository gelesen, ein geklontes Repository kann OpenChamber also nichts ausführen lassen.
 
-## Verwandtes
+## Verwandt
 
 - [Chats](/de/chats/) — Sitzungen ohne Projekt, für schnelle Fragen
-- [Projektnotizen, Todos & Pläne](/notes-todos-plans/) — Arbeitsnotizen pro Projekt behalten
-- [Projektaktionen](/project-actions/) — Befehle speichern, die du oft ausführst
-- [Kontext](/context/) — sehen, wie viel des Modellgedächtnisses eine Session verbraucht
+- [Projektnotizen, Todos & Pläne](/de/notes-todos-plans/) — Arbeitsnotizen pro Projekt behalten
+- [Projektaktionen](/de/project-actions/) — Befehle speichern, die du oft ausführst
+- [Kontext](/de/context/) — sehen, wie viel des Modellgedächtnisses eine Sitzung verbraucht

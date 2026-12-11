@@ -3,6 +3,7 @@ import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { OpenCode } from '@opencode/client';
+import { useConnectionRecoveryStore } from '@/components/connection/connectionRecovery';
 
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (request) => {
@@ -19,6 +20,7 @@ Object.assign(globalThis, { window: browser, document: browser.document, navigat
   Element: browser.Element, Node: browser.Node, Text: browser.Text, SVGElement: browser.SVGElement, Event: browser.Event,
   customElements: browser.customElements, MutationObserver: browser.MutationObserver, DOMParser: browser.DOMParser, CustomEvent: browser.CustomEvent,
   ResizeObserver: browser.ResizeObserver, IntersectionObserver: browser.IntersectionObserver,
+  KeyboardEvent: browser.KeyboardEvent,
   requestAnimationFrame: browser.requestAnimationFrame, cancelAnimationFrame: browser.cancelAnimationFrame });
 Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
 const { UiBlock } = await import('./UiBlock');
@@ -85,6 +87,26 @@ const press = async (label: string) => {
   if (!button) throw new Error(`Expected a ${label} button, got ${buttons().join(', ')}`);
   await act(async () => button.click());
 };
+const noteField = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Note"]');
+const openNote = async () => {
+  const toggle = [...host.querySelectorAll('button')].find((button) => (
+    button.textContent === 'Add a note' || button.getAttribute('aria-label') === 'Add a note'
+  ));
+  if (!toggle) throw new Error(`Expected an Add a note control, got ${buttons().join(', ')}`);
+  await act(async () => toggle.click());
+};
+const typeNote = async (text: string) => {
+  const field = noteField();
+  if (!field) throw new Error('Expected a note field');
+  // SAFETY: React keeps a textarea's props under this key, onChange among them.
+  const handlers = Object.entries(field).find(([key]) => key.startsWith('__reactProps'))?.[1] as { onChange: (event: { target: { value: string } }) => void };
+  await act(async () => handlers.onChange({ target: { value: text } }));
+};
+const noteKey = async (init: KeyboardEventInit) => {
+  const field = noteField();
+  if (!field) throw new Error('Expected a note field');
+  await act(async () => field.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })));
+};
 
 test('keeps paths literal and double tildes as strikethrough in chat blocks and image exports', async () => {
   const source = [
@@ -130,6 +152,42 @@ test('a form with its own button gets no second one', async () => {
   expect(buttons()).not.toContain('Send');
 });
 
+test('Ctrl+Enter sends a waiting form from its note, while Enter alone does not', async () => {
+  const answers: Answer[] = [];
+  await draw('root = Stack([scope])\nscope = Choice("scope", ["API"])', async (answer) => { answers.push(answer); });
+  await openNote();
+  await typeNote('keep it small');
+  await noteKey({ key: 'Enter' });
+  expect(answers).toHaveLength(0);
+  // A key that confirms IME composition is not a send.
+  await noteKey({ key: 'Enter', ctrlKey: true, isComposing: true });
+  expect(answers).toHaveLength(0);
+  await noteKey({ key: 'Enter', ctrlKey: true });
+  expect(answers).toHaveLength(1);
+  expect(answers[0].data).toEqual({ button: 'Send', values: {}, note: 'keep it small' });
+});
+
+test('Ctrl+Enter in a note does nothing when the form has its own button', async () => {
+  const answers: Answer[] = [];
+  await draw('root = Stack([scope, go])\nscope = Choice("scope", ["API"])\ngo = Button("Go")', async (answer) => { answers.push(answer); });
+  await openNote();
+  await typeNote('only if it stays small');
+  await noteKey({ key: 'Enter', metaKey: true });
+  expect(answers).toHaveLength(0);
+});
+
+test('Ctrl+Enter in a card note does not answer a card with its own buttons', async () => {
+  const answers: { answer: ReplyAnswer; text: string }[] = [];
+  await drawReply('root = Stack([c])\nc = Card("#12 Login", [Button("Fix now", "primary", "#12")])', async (answer, text) => { answers.push({ answer, text }); });
+  await openNote();
+  await typeNote('ask the author first');
+  await noteKey({ key: 'Enter', ctrlKey: true });
+  expect(answers).toHaveLength(0);
+  await press('Answer with the note only');
+  expect(answers).toHaveLength(1);
+  expect(answers[0].answer.picks).toEqual([{ value: '#12 Login', note: 'ask the author first' }]);
+});
+
 describe('a form in a reply without buttons', () => {
   const buttonNamed = (name: string) => [...host.querySelectorAll('button')].find((button) => button.textContent === name);
   const form = 'root = Stack([deploy])\ndeploy = Choice("deploy", ["Yes", "No"], "What should Deploy do?")';
@@ -139,6 +197,16 @@ describe('a form in a reply without buttons', () => {
     await drawReply(form, async (answer, text) => { answers.push({ answer, text }); });
     expect(buttonNamed('Send')?.disabled).toBe(true);
     await act(async () => host.querySelector<HTMLElement>('[role="radio"], [role="checkbox"]')?.click());
+    expect(buttonNamed('Send')?.disabled).toBe(false);
+    await act(async () => useConnectionRecoveryStore.setState({ actionsUnavailable: true }));
+    try {
+      expect(buttonNamed('Send')?.disabled).toBe(true);
+      await act(async () => buttonNamed('Send')?.click());
+      expect(answers).toEqual([]);
+    } finally {
+      await act(async () => useConnectionRecoveryStore.setState({ actionsUnavailable: false }));
+    }
+    expect(answers).toEqual([]);
     expect(buttonNamed('Send')?.disabled).toBe(false);
     await act(async () => buttonNamed('Send')?.click());
     expect(answers).toEqual([{

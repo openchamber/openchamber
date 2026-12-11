@@ -1,0 +1,102 @@
+---
+title: Attività pianificate
+description: Esegui un prompt in automatico secondo una pianificazione.
+---
+
+# Attività pianificate
+
+Un'attività pianificata esegue un prompt per te secondo una pianificazione: per esempio un "riassumi le modifiche di ieri" ogni giorno o una pulizia settimanale. Quando parte, OpenChamber avvia una nuova sessione e invia il prompt da solo. Apri il pianificatore dal pulsante in cima alla barra laterale delle sessioni.
+
+## Creare un'attività
+
+1. Apri la finestra delle attività pianificate dalla barra laterale delle sessioni.
+2. Aggiungi un'attività e dalle un nome.
+3. Scegli quando viene eseguita:
+   - **Ogni giorno**: a uno o più orari ogni giorno
+   - **Ogni settimana**: nei giorni della settimana e agli orari scelti
+   - **Una volta sola**: una singola data e ora
+   - **Cron**: un'espressione cron qualsiasi
+4. Imposta cosa fa: il prompt da inviare e il provider, il modello e l'agente da usare. Il prompt può essere un comando slash, come `/review`.
+5. Salva e assicurati che l'attività sia abilitata.
+
+Puoi eseguire subito qualsiasi attività con **Esegui ora** per verificare che faccia ciò che ti aspetti.
+
+Spunta **Esegui come obiettivo** perché l'esecuzione porti a termine il prompt invece di fermarsi dopo una risposta: vedi [Obiettivi di sessione](/it/session-goals/).
+
+## Eseguire solo quando c'è qualcosa da fare
+
+Metti un comando shell in **Esegui solo se** e l'attività lo esegue prima di ogni esecuzione. Così un'attività che ha lavoro solo in certi giorni non avvia nessuna sessione in quelli tranquilli.
+
+```bash
+gh issue list --label bug --state open --json number,title --jq '.[] | "#\(.number) \(.title)"'
+```
+
+Questo comando stampa una riga per ogni issue aperta con l'etichetta `bug`, e niente quando non ce ne sono. Con questo comando l'attività viene eseguita solo finché esistono issue del genere, e il suo prompt riceve l'elenco.
+
+| Risultato del comando | Cosa succede |
+|---|---|
+| Codice di uscita 0 con output | L'attività viene eseguita. L'output viene aggiunto in fondo al prompt. |
+| Nessun output, oppure codice di uscita 1 | L'esecuzione viene saltata. Non parte nessuna sessione e l'attività mostra **Saltata** con il motivo. |
+| Qualsiasi altro codice di uscita, più di 60 secondi, o un comando che non riesce a partire | L'esecuzione fallisce e l'attività mostra l'errore. |
+
+`grep` e `jq -e` escono con codice 1 quando non trovano nulla, quindi funzionano come condizioni così come sono. Un comando che non stampa nulla in caso di successo ha bisogno di un `echo`, per esempio `test -f release-notes.md && echo ready`. Un comando scritto male o un login scaduto escono con un altro codice, quindi compaiono come esecuzione fallita.
+
+- Il comando viene eseguito nella cartella del progetto. Per un'attività che invia il prompt a una sessione esistente, viene eseguito nella cartella di quella sessione.
+- Vede lo stesso ambiente degli altri comandi dell'app: il `PATH` della tua shell di login, le variabili di **Impostazioni → Generali → Variabili d'ambiente** (vedi [Variabili d'ambiente](/it/environment/)) e l'[ambiente del progetto](/it/projects/#ambiente-del-progetto).
+- Anche **Esegui ora** esegue il controllo, quindi mostra cosa farebbe la prossima esecuzione pianificata.
+- Quando il prompt è un comando slash, il comando decide solo se l'attività viene eseguita. Il suo output non viene aggiunto.
+
+## Loop: attività pianificate come file markdown
+
+Un **loop** è un'attività pianificata definita come file markdown portabile, di cui puoi fare il commit nel repository. Metti un file in `.agents/loops/` e apri l'elenco delle attività pianificate per sincronizzarlo, senza bisogno di riavviare il server:
+
+```markdown
+---
+name: daily-digest
+schedule: "0 9 * * *"
+enabled: true
+model: anthropic/claude-sonnet-4-5
+agent: plan
+timezone: Europe/Kyiv
+---
+Summarize repository changes since yesterday and post the digest.
+```
+
+### Dove stanno i file
+
+- **Ambito del progetto**: `.agents/loops/*.md` nella cartella del progetto o in qualsiasi cartella superiore fino alla radice del worktree git.
+- **Ambito dell'utente**: `~/.agents/loops/*.md` vale per ogni progetto che apri.
+
+Se un loop del progetto e uno dell'utente hanno lo stesso nome, vince quello del progetto.
+
+### Campi
+
+| Campo | Significato |
+|---|---|
+| `name` | Nome dell'attività (obbligatorio, massimo 80 caratteri). |
+| `schedule` | Espressione cron (obbligatoria): i file dei loop supportano solo cron. |
+| `enabled` | Imposta `true` per eseguirlo. I loop sono **disattivati per impostazione predefinita**, quindi fare il commit di un file non avvia mai da solo un'attività. Un loop arrivato con un repository aspetta anche che tu lo attivi nelle attività pianificate sulla tua macchina, e di nuovo dopo ogni modifica alla pianificazione, al modello o al prompt. I loop in `~/.agents/loops` partono con il solo `true`. |
+| `model` | `provider/model` (obbligatorio), ad es. `anthropic/claude-sonnet-4-5`. |
+| `agent` | Agente da usare (facoltativo). |
+| `timezone` | Fuso orario IANA (facoltativo, per impostazione predefinita quello del server). |
+| `check` | Comando shell per **Esegui solo se** (facoltativo). Un loop arrivato con un repository lo esegue solo dopo che hai attivato il loop sulla tua macchina, e una modifica al comando richiede di nuovo la tua approvazione. |
+| corpo | Il prompt da eseguire (obbligatorio). Può essere un comando slash, come `/review src/`. |
+
+### Come si comportano i loop
+
+- Finché esiste, il **file fa fede**. **Modifica** lo apre nell'editor di file integrato, l'interruttore di abilitazione aggiorna il suo frontmatter ed eliminare l'attività elimina il file markdown, dopo una conferma. **Esegui ora** resta disponibile.
+- Lo stato di esecuzione (ultima esecuzione, prossima esecuzione, stato) vive nella configurazione del progetto e non viene mai riscritto nel file markdown.
+- Rinominare il campo `name` rinomina l'attività sul posto. Se un file di loop non si riesce temporaneamente a leggere (modifica a metà, conflitto di merge), la sua attività viene mantenuta con l'ultima definizione valida finché il file non viene corretto.
+- Le pianificazioni `daily`/`weekly`/`once` e le impostazioni degli obiettivi restano solo nell'interfaccia; i file dei loop sono sempre cron.
+
+## Com'è un'esecuzione riuscita
+
+Dopo un'esecuzione, l'attività mostra quando è stata eseguita l'ultima volta, se è riuscita e un link alla sessione che ha creato. Se un'esecuzione fallisce, lì viene mostrato anche l'errore. Un'esecuzione saltata da **Esegui solo se** mostra **Saltata** e il motivo.
+
+## Da tenere a mente
+
+Le attività partono solo mentre il server di OpenChamber è in esecuzione. Se lo chiudi, le esecuzioni pianificate restano in pausa finché non torna attivo.
+
+## Correlati
+
+- [Input della chat](/it/chat-input/): riusa un comando slash come prompt

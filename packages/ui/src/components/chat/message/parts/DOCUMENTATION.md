@@ -1191,6 +1191,7 @@ Why: only navigation tools use the compact static path; all other tools need obs
   quote keeps expanding on click, and a whole-file comment with no quote still
   has it.
 - Tools: `ToolPart.tsx`, `toolRow/`, `ToolPartDiffPreview.tsx`, `PlainDiffFallback.tsx`, `ProgressiveGroup.tsx`, `toolPresentation.tsx`, `toolRenderUtils.ts`, `GuestToolTable.tsx`, `GuestToolCard.tsx`
+- MCP Apps: `McpAppViews.tsx` draws the views an MCP server attached to a call (or to the calls of a Code Mode script) under the call's row, in both renderers, while OpenCode reports `mcp_apps` on for the session's folder. A call with a view stands alone instead of joining an activity group, and its row stays out of a settled turn's fold like a shown page, so the view is on screen whatever the fold does. The protocol, sandbox and CSP are `lib/mcpApps` (its `DOCUMENTATION.md`).
 - Reasoning: `ReasoningPart.tsx`
 - Status/placeholders: `WorkingPlaceholder.tsx`, `SessionActiveSpinner.tsx`, `MigratingPart.tsx`; the dots after a busy label are `components/ui/busy-dots.tsx`
 - Utility renderers: `VirtualizedCodeBlock.tsx`, `MinDurationShineText.tsx`

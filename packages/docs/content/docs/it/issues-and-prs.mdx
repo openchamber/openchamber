@@ -1,0 +1,94 @@
+---
+title: Issue e PR
+description: Sfoglia le issue e le pull request di un progetto, o le tue issue di Linear, e inizia a lavorare da una di esse.
+---
+
+# Issue e PR
+
+La bacheca **Issue e PR** è una pagina intera che elenca le issue e le pull request di un progetto su GitHub, GitLab, Gitea, Forgejo o Gerrit (merge request su GitLab, change su Gerrit, che non ha issue), oppure le tue issue di Linear. Scegli un elemento e la sua anteprima si apre accanto all'elenco. Guardare qui un altro progetto non cambia il progetto su cui si trova il resto dell'app.
+
+## Aprire la bacheca
+
+- Fai clic sull'icona della pull request nell'intestazione della barra laterale, accanto alle attività pianificate e all'archivio.
+- Scegli **Issue e PR** nella palette dei comandi.
+- Premi <kbd>⌘K</kbd> e poi <kbd>B</kbd> (<kbd>Ctrl+K</kbd> e poi <kbd>B</kbd> su Windows e Linux). Gli stessi tasti la chiudono.
+
+Sul telefono, tocca il pulsante della pull request in fondo al menu delle sessioni. La bacheca non è disponibile nell'estensione per VS Code.
+
+La bacheca si riapre sul progetto, sulla scheda e sul team in cui l'hai lasciata.
+
+## Trovare gli elementi
+
+Tutto sta in un'unica riga della barra degli strumenti. A sinistra c'è il selettore del progetto, con le icone dei progetti e una ricerca. Accanto passi tra **Issue**, **Pull request** e **Linear**. Issue e pull request arrivano dall'host del progetto: GitHub, GitLab, Gitea, Forgejo, Gerrit o un host aggiunto da un'[estensione](/it/extensions/#unestensione-come-host-git). La scheda **Linear** compare solo dopo che hai collegato Linear. Un progetto che non sta su nessuno di questi host mostra solo quella scheda, oppure dice che non c'è nulla da elencare. Un remote su un alias di host definito in `~/.ssh/config`, come `github.com-work`, non conta come nessuno di essi.
+
+Un secondo selettore accanto a quello del progetto sceglie cosa elenca la bacheca e compare quando la cartella contiene più di un repository. In una cartella che non è essa stessa un repository Git ma contiene dei repository, **Tutti i repository** è la prima voce ed è quella predefinita: la bacheca elenca insieme le issue e le pull request di tutti i repository GitHub nella cartella, e ogni riga indica il proprio repository. La ricerca funziona su tutti, anche con un link incollato o un numero. Una nota sopra l'elenco dice quanti repository non sono inclusi, per esempio uno su GitLab, Gitea, Forgejo o Gerrit o uno che nessun account collegato può leggere, e il suo menu mostra quali e perché. Scegli un singolo repository per elencare solo quello.
+
+Una cartella che è un repository Git viene elencata essa stessa e resta la scelta predefinita, con accanto i suoi submodule e i checkout annidati, che puoi scegliere al suo posto. **Tutti i repository** lì non viene offerto, perché gli elementi della radice comparirebbero accanto a se stessi. La bacheca ricorda la scelta per ogni progetto, ed è separata dal repository selezionato nella vista Git.
+
+Commenti, etichette, revisori e merge funzionano sul repository a cui appartiene un elemento. **Nuova sessione** parte comunque nella cartella del progetto. **Modifiche** e **Percorso guidato** aprono la pull request nel suo repository e lasciano com'è il repository selezionato nella vista Git. Avviare il lavoro in un worktree per questi elementi non è ancora possibile. Un link a una issue o a una pull request di uno di questi repository si apre nel Tracker, letto tramite quel repository. Sul telefono si apre nella bacheca, che lo legge anch'essa tramite il suo repository, lasciando l'elenco com'era. L'estensione per VS Code non ha la bacheca, quindi lì nulla di tutto questo cambia qualcosa.
+
+Su **Linear** il selettore del progetto diventa un selettore del team: scegli **Tutti i team** o un singolo team. Per un progetto che ha solo **Linear**, il selettore del progetto resta accanto a quello del team, così puoi passare a un altro progetto. Se hai collegato più di un'area di lavoro di Linear, cambiala dallo stesso menu. Il collegamento di Linear è descritto in [Integrazioni](/it/integrations/).
+
+La ricerca accetta un titolo, un numero o un link incollato. Il menu dei filtri resta aperto mentre scegli, così puoi combinare più filtri. Su GitHub il campo accetta anche i suoi qualificatori (`is:closed`, `label:bug`, `author:@me`), che prevalgono sul menu.
+
+Per GitHub, GitLab, Gitea, Forgejo e Gerrit:
+
+- Stato: **Aperta**, **Chiusi**, **Tutti** e, per le pull request, **Uniti**
+- Persone: **Chiunque**, **Assegnate a me**, **Create da me** e, per le pull request, **Revisione richiesta**
+
+Il menu **Filtra** elenca anche le etichette del repository, con una ricerca e un segno di spunta per ogni etichetta; ogni spunta restringe subito l'elenco. Il filtro viene ricordato per ogni repository e scheda.
+
+Per Linear:
+
+- Stato: **Aperta**, **Tutte**, **Backlog**, **Da fare**, **In corso**, **In revisione**, **Completata**, **Annullata**, **Duplicata**
+- Persone: **Chiunque**, **Assegnate a me**, **Create da me**
+- Priorità: **Tutte le priorità**, **Urgente**, **Alta**, **Media**, **Bassa**, **Nessuna priorità**
+
+## Leggere un elemento
+
+L'anteprima mostra la descrizione, le etichette e i commenti. Su una issue di Linear, fai clic sulla pillola dello stato per spostarla in un altro degli stati del team.
+
+La riga **Etichette** ha un pulsante a forma di matita che apre un elenco ricercabile delle etichette del repository. Selezionale o deselezionale. La modifica viene salvata quando chiudi l'elenco, quindi più clic contano come una sola modifica. Una pull request aperta (merge request su GitLab) ha anche una riga **Revisori** che funziona allo stesso modo, con le persone che possono fare revisioni nel repository. Su GitHub l'autore della pull request non viene proposto. Le issue di Linear non hanno nessuna delle due righe.
+
+Una issue ha anche una riga **Assegnatari**. La sua matita elenca le persone a cui si può assegnare la issue nel repository; scegli a chi assegnarla, oppure togli tutti, e l'intero insieme viene salvato quando chiudi l'elenco. Un host che non lo supporta, o un utente che secondo l'host non ha permessi di scrittura, vede i nomi senza la matita.
+
+Una matita accanto al titolo modifica insieme il titolo e la descrizione. <kbd>⌘</kbd>+<kbd>Enter</kbd> salva (<kbd>Ctrl</kbd>+<kbd>Enter</kbd> su Windows e Linux), <kbd>Esc</kbd> annulla, e l'anteprima rilegge poi quello che l'host ha memorizzato. Un elemento aperto tramite un link non ha la matita, e nemmeno un host che non può modificare il testo.
+
+Issue e pull request elencano gli elementi che le menzionano nella cronologia, ciascuno con chi l'ha menzionato, quando e un chip (`owner/repo#42` tra repository diversi) che lo apre. Una discussione non ha questo elenco: GitHub non espone una cronologia per le discussioni. GitHub, GitLab, Gitea e Forgejo mostrano queste righe, e così fa un host aggiunto da un'estensione che le invia; Gerrit non ne mostra.
+
+## Commentare e revisionare
+
+Sotto l'attività di una issue o di una pull request c'è una casella per i commenti. **Commenta** pubblica il tuo testo sull'host del repository, e lo stesso fa <kbd>⌘</kbd>+<kbd>Enter</kbd> (<kbd>Ctrl</kbd>+<kbd>Enter</kbd> su Windows e Linux). Il testo resta nella casella finché non viene pubblicato, quindi una pubblicazione non riuscita non perde nulla. Passando a un altro elemento la casella si svuota. Le issue di Linear non ce l'hanno.
+
+Una pull request aperta (merge request su GitLab) ha anche **Approva** e **Richiedi modifiche**, e il testo nella casella accompagna la revisione. **Richiedi modifiche** richiede un testo che dica cosa cambiare. La revisione riguarda i commit mostrati nell'anteprima: se nel frattempo qualcuno ha fatto push, viene rifiutata e l'anteprima si aggiorna perché tu possa guardare di nuovo. Su GitLab **Richiedi modifiche** funziona quando sei tra i revisori della merge request, e il testo della revisione viene pubblicato come commento separato. Se fallisce solo quel commento, la revisione conta comunque e il tuo testo resta nella casella.
+
+Un change di Gerrit ha una riga per ciascuna etichetta del progetto, come Code-Review e Verified, con i punteggi che puoi assegnare; sceglili e seleziona **Vota**. Il tuo testo accompagna i voti come messaggio. I voti vanno sull'ultimo patchset, quindi non vengono offerti mentre ne stai leggendo uno precedente.
+
+Un commento che hai scritto ha un menu accanto al suo pulsante di invio: **Modifica** lo riscrive sul posto ed **Elimina** lo rimuove dopo averti chiesto conferma. Una risposta si modifica e si rimuove allo stesso modo. Entrambe le azioni agiscono sull'host, quindi il commento cambia per tutti.
+
+## Iniziare a lavorare
+
+Le azioni si trovano in fondo all'anteprima.
+
+- **Nuova sessione** apre una nuova sessione nel progetto con l'elemento allegato alla casella del messaggio. Il primo messaggio lo scrivi tu.
+- **Nuova sessione nel worktree…** su una issue, o **Estrai nel worktree…** su una pull request, apre la finestra Nuovo worktree con l'elemento già scelto. Una pull request estrae il proprio branch. Vedi [Sessioni nei worktree](/it/worktrees/).
+
+Per una issue di Linear, **Avvia in** mostra il progetto in cui partirà la sessione. È il progetto associato al team della issue nella scheda Linear in [Integrazioni](/it/integrations/). Senza un'associazione del team è il progetto predefinito, e senza nemmeno quello è l'ultimo progetto mostrato dalla bacheca. Lì puoi scegliere un altro progetto per questa issue.
+
+## Pull request
+
+L'anteprima di una pull request mostra anche il suo branch, le sue dimensioni (righe aggiunte e rimosse e file modificati), i suoi controlli e la sua revisione. Dove l'host lo consente, una matita accanto al branch di base elenca i branch del repository, escluso quello a cui punta già la pull request; sceglierne uno sposta la pull request su di esso, e l'anteprima mostra la nuova base quando l'host l'ha registrata. Il flusso **Attività** mette commenti, verdetti delle revisioni e i commit più recenti nell'ordine in cui sono avvenuti. I commit arrivati uno dopo l'altro sono raggruppati, così vedi a quali commit ha risposto una revisione.
+
+Accanto alle dimensioni ci sono due pulsanti. **Modifiche** apre il diff della pull request nel pannello laterale e **Percorso guidato** apre il suo [percorso guidato](/it/walkthrough/). Se l'app è su un altro progetto, prima passa al progetto della PR. Sul telefono, **Modifiche** apre la PR nella scheda **Git** del pannello dello spazio di lavoro; **Percorso guidato** è disponibile solo su desktop e web.
+
+In fondo, **Unisci** chiede conferma prima del merge e usa il tuo metodo di merge abituale. La pillola dello stato accanto al titolo apre un menu che porta la richiesta di modifica tra **Converti in bozza** e **Pronta per la revisione**, dove l'host lo supporta, e la chiude o la riapre. Una pull request aperta che non è una bozza offre anche **Aggiorna branch** o **Rebase sulla base**, dove l'host lo supporta; l'host può completare l'operazione in background, quindi l'elemento dice solo che il lavoro è iniziato.
+
+Su Gerrit l'anteprima mostra anche il topic del change e se è privato o work in progress. Quando un change ha più di un patchset, un selettore accanto a **Modifiche** sceglie da quale arrivano i file e il diff; parte dall'ultimo. **Unisci** diventa **Invia**, e resta disattivato finché i requisiti di invio del change non sono soddisfatti, con quelli mancanti indicati accanto. **Chiudi** e **Riapri** diventano **Abbandona modifica** e **Ripristina modifica**.
+
+Lo stesso menu chiude una issue o una pull request aperta (**Chiudi issue**, **Chiudi pull request**, **Chiudi merge request** su GitLab) e riapre una chiusa (**Riapri issue**, **Riapri pull request**, **Riapri merge request**). Nessuna delle due azioni chiede conferma, perché si possono annullare. Una pull request unita non ha questa voce. Su GitHub, chiudere una issue offre **Chiudi come completata**, **Chiudi come non pianificata** e **Chiudi come duplicata**, motivo che l'host conserva e mostra a tutti; gli altri host chiudono senza motivo.
+
+## Pagine correlate
+
+- [Host Git](/it/github/): collega GitHub, GitLab, Gitea, Forgejo o Gerrit e allega elementi ai messaggi
+- [Sessioni nei worktree](/it/worktrees/): dove partono le sessioni nei worktree
+- [Integrazioni](/it/integrations/): collega Linear e associa i team ai progetti

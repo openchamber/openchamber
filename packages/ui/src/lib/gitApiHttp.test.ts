@@ -124,6 +124,18 @@ describe('remote Fetch operation contract', () => {
     }
   });
 
+  test('takes a plain-HTTP remote the server plans, on loopback or a private network only', () => {
+    const withRemote = (displayUrl: string) => ({
+      ...plan, target: { ...plan.target, remote: { ...plan.target.remote, endpoint: { ...plan.target.remote.endpoint, displayUrl } } },
+    });
+    for (const displayUrl of ['http://127.0.0.1:3000/team/repo.git', 'http://localhost/team/repo.git', 'http://192.168.1.20:3000/team/repo.git', 'http://nas.lan/team/repo.git']) {
+      expect(gitNetworkOperationSchema.safeParse(withRemote(displayUrl)).success).toBe(true);
+    }
+    for (const displayUrl of ['http://git.example.com/team/repo.git', 'http://93.184.216.34/team/repo.git']) {
+      expect(gitNetworkOperationSchema.safeParse(withRemote(displayUrl)).success).toBe(false);
+    }
+  });
+
   test('accepts revision 0 for a repository that was never bound (implicit System path)', () => {
     const remote = request.remote;
     const ref = 'refs/heads/main';

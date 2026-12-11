@@ -4,7 +4,6 @@ import type { FileEditorChange, FileEditorDocument, FileSnapshotRequest, FileSna
 import type { GuestMicrophoneEndReason, MicrophoneOpenRequest, MicrophoneOpenResult } from './microphone.ts';
 import type { GuestModelPickerFeatures, GuestPickModelMessage, PickModelResult } from './model-picker.ts';
 import type { OpenCommitRequest, OpenSurfaceOptions, OpenWalkthroughRequest } from './navigation.ts';
-import type { GuestLinkItem, GuestToolItem } from './open-items.ts';
 import type { GuestSessionLinkFeatures, GuestSessionLinkMessages } from './session-links.ts';
 import type { GuestServiceRequest, GuestServiceResult } from './service-bytes.ts';
 import type { GuestRunningShellsSnapshot, GuestShellOutputRequest, GuestShellOutputResult, GuestShellStopResult, GuestShellsSubscription } from './shells.ts';
@@ -15,6 +14,8 @@ export type { GuestCall } from './wire.ts';
 export type { SessionSnapshot } from './workspace.ts';
 import type { GuestStatusControl, GuestStatusControlEvent } from './status-controls.ts';
 import type { GuestPopoverClosedEvent, GuestPopoverContext, GuestPopoverRequest } from './popover.ts';
+import type { ActionResultPayload, GuestActionItem, GuestItem } from './items.ts';
+import type { GuestTrackerMessage, GuestTrackerResult } from './tracker-reads.ts';
 
 export type HostThemeMode = 'light' | 'dark';
 
@@ -177,7 +178,9 @@ export type HostResultPayload =
   | FileListResult
   | FileStatResult
   | GenerateResult
-  | MicrophoneOpenResult | PickModelResult;
+  | MicrophoneOpenResult
+  | PickModelResult
+  | GuestTrackerResult;
 
 export const isStartSessionResult = (
   value: HostResultPayload | undefined,
@@ -219,80 +222,8 @@ export type HostDevice = {
   keyboard: number;
 };
 
-export type GuestItemRole = 'user' | 'assistant';
+export * from './items.ts';
 
-export type GuestMessageItem = {
-  kind: 'message';
-  action: string;
-  sessionId: string;
-  sessionTitle: string;
-  directory: string | null;
-  messageId: string;
-  role: GuestItemRole;
-  text: string;
-};
-
-export type GuestSessionItemMessage = {
-  id: string;
-  role: GuestItemRole;
-  text: string;
-  createdAt: number;
-};
-
-export type GuestSessionItem = {
-  kind: 'session';
-  action: string;
-  sessionId: string;
-  sessionTitle: string;
-  directory: string | null;
-  messages?: GuestSessionItemMessage[];
-  truncated?: boolean;
-};
-
-export type GuestSelectionItem = {
-  kind: 'selection';
-  action: string;
-  sessionId: string;
-  directory: string | null;
-  messageId: string;
-  text: string;
-};
-
-export type GuestFileItem = {
-  kind: 'file';
-  action: string;
-  directory: string | null;
-  path: string;
-  isDirectory: boolean;
-};
-
-export type GuestDiffItem = {
-  kind: 'diff';
-  action: string;
-  directory: string | null;
-  path: string;
-  startLine: number;
-  endLine: number;
-  side?: 'additions' | 'deletions';
-};
-
-export type GuestItem = AttachIssueRequest | GuestMessageItem | GuestSessionItem | GuestSelectionItem | GuestFileItem | GuestDiffItem | GuestLinkItem | GuestToolItem;
-
-export type GuestActionItem = GuestMessageItem | GuestSessionItem | GuestSelectionItem | GuestFileItem | GuestDiffItem;
-
-export type ActionResultPayload = { ok: true } | { ok: false; error: string };
-
-export const isGuestMessageItem = (item: GuestItem | null): item is GuestMessageItem => (
-  item !== null && item.kind === 'message'
-);
-
-export const isGuestSessionItem = (item: GuestItem | null): item is GuestSessionItem => (
-  item !== null && item.kind === 'session'
-);
-
-export const isGuestAttachItem = (item: GuestItem | null): item is AttachIssueRequest => (
-  item !== null && (item.kind === undefined || item.kind === 'issue' || item.kind === 'pull')
-);
 
 export type ResolveRequest = {
   command: string;
@@ -386,6 +317,11 @@ export const GUEST_ITEM_SESSION_MAX = 2_000_000;
 export const GUEST_BADGE_MAX = 999;
 export const GUEST_FRAME_HEIGHT_MAX = 10_000;
 export const GUEST_RESOLVE_ERROR_MAX = 500;
+export const GUEST_TRACKER_ID_MAX = 1_024;
+export const GUEST_TRACKER_QUERY_MAX = 512;
+export const GUEST_TRACKER_CURSOR_MAX = 2_048;
+export const GUEST_TRACKER_STATE_MAX = 32;
+export const GUEST_TRACKER_TIMEOUT_MS = 120_000;
 
 export const HOST_REQUEST_ERROR_CODES = [
   'HOST_UNAVAILABLE',
@@ -682,7 +618,8 @@ export type GuestMessage =
   | GuestFileChangeMessage
   | GuestFileSaveMessage
   | GuestFileUnsupportedMessage
-  | GuestGenerateLateListenMessage;
+  | GuestGenerateLateListenMessage
+  | GuestTrackerMessage;
 
 const serviceStatusSet: ReadonlySet<string> = new Set(SERVICE_STATUS_VALUES);
 

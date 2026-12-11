@@ -250,7 +250,7 @@ mock.module('@/components/icon/Icon', () => ({
   Icon: () => null,
 }));
 
-mock.module('@/components/desktop/DesktopHostSwitcher', () => ({
+mock.module('@/components/desktop/DesktopHostSwitcherInline', () => ({
   DesktopHostSwitcherInline: () => 'host-switcher',
 }));
 

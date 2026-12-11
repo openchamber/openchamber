@@ -7,13 +7,27 @@ description: Lee un diff en el orden que tiene sentido, no en orden alfabético.
 
 Un diff está ordenado por ruta de archivo, que casi nunca es el orden en el que el cambio cobra sentido. El recorrido lo reordena: las ediciones relacionadas se agrupan en **paradas**, cada parada explica qué hace ahora el código de forma distinta, y las paradas se ordenan para que cada una se apoye en la anterior.
 
-Explica y ordena. No juzga tu código ni emite veredictos — para eso está [Review](/git/).
+Explica y ordena. No juzga tu código ni emite veredictos — para eso está [Revisar](/es/git/).
 
-Ábrelo con el icono **Recorrido** en la barra derecha, o con el botón **Recorrido con IA** en los paneles de cambios y de pull request. Ambos solo abren el panel; no se genera nada hasta que pulsas **Generar recorrido**.
+Ábrelo con el icono **Recorrido** en la barra de paneles, o con el botón **Recorrido con IA** en los paneles de cambios y de pull request. Ambos solo abren el panel; no se genera nada hasta que pulsas **Generar recorrido**.
+
+## Cómo se marca una parada
+
+Cada parada dice de qué trata, lo explica en una o dos frases y después muestra exactamente el código que describe. Algunas paradas llevan una pequeña etiqueta junto al título:
+
+| Etiqueta | Qué significa |
+| --- | --- |
+| **Cambio clave** | Esta parada impulsa el resto del cambio o concentra la mayor parte de su riesgo. Léela con atención y léela primero. |
+| **Contexto** | Un cambio de apoyo, incluido para que el resto tenga sentido. Puedes leerlo por encima. |
+| *(sin etiqueta)* | Un paso normal en el orden de lectura. |
+
+La etiqueta indica **dónde poner tu atención**, no la calidad del código. Una parada nunca se marca porque se haya encontrado algo mal en ella: el recorrido no informa de hallazgos, gravedades ni veredictos. Si quieres que se juzgue el código, esa es la acción **Revisar** de [Flujos de trabajo de Git](/es/git/).
+
+Las únicas marcas que sí señalan un problema son **Desactualizado** y **Sin cubrir**, y ambas tratan de que el propio recorrido se haya quedado desfasado, no de tu código; consulta más abajo.
 
 ## Observaciones
 
-Algunos pasos llevan una **observación**: algo que aceptas al aceptar el cambio y que la explicación por sí sola te dejaría pasar. La mayoría de los pasos no tiene ninguna.
+Algunas paradas llevan una **observación**: algo que aceptas al aceptar el cambio y que la explicación por sí sola te dejaría pasar. La mayoría de las paradas no tiene ninguna.
 
 | Tipo | Qué señala |
 | --- | --- |
@@ -23,7 +37,7 @@ Algunos pasos llevan una **observación**: algo que aceptas al aceptar el cambio
 | **Diferencia** | Dos versiones de lo mismo se comportan distinto, por ejemplo en dos plataformas |
 | **Sin prueba** | Ninguna prueba comprueba la promesa principal del cambio |
 
-Las observaciones enuncian hechos sobre el cambio y no dicen nada de si el código es correcto. Buscar errores es cosa de **Review**. El motivo del cambio se deduce del propio código, sus textos, su documentación y sus pruebas, así que una descripción de pull request desactualizada no lo confunde.
+Las observaciones enuncian hechos sobre el cambio y no dicen nada de si el código es correcto. Buscar errores es cosa de **Revisar**. El motivo del cambio se deduce del propio código, sus textos, su documentación y sus pruebas, así que una descripción de pull request desactualizada no lo confunde.
 
 ## Qué puede recorrer
 
@@ -78,10 +92,10 @@ Regenerar no parchea, reescribe: el recorrido anterior va al modelo como context
 - Disponible en escritorio, tableta y teléfono. En el teléfono, toca el icono **Recorrido** arriba en el panel de cambios; recorre lo que muestra la lista. No se ofrece en la extensión de VS Code.
 - Guarda el recorrido que estás viendo como archivo para leerlo sin conexión o compartirlo: el icono de descarga en la cabecera del panel (en **Más** cuando el panel es estrecho, o en la hoja de opciones en el teléfono) ofrece **Exportar como Markdown** y **Exportar como HTML**. El archivo incluye cada paso con su explicación, observaciones, avisos y código, además de los cambios que el recorrido dejó fuera. Exportar no llama a ningún modelo. El archivo HTML es una sola página sin scripts ni recursos externos.
 - Recorrer un pull request requiere una cuenta conectada en el host del repositorio. Consulta [Hosts Git](/es/github/).
-- Añade tus preferencias de tono y énfasis en **Ajustes → Magic Prompts → Recorrido por los cambios**.
+- Añade tus preferencias de tono y énfasis en **Ajustes → Prompts mágicos → Recorrido por los cambios**.
 
 ## Relacionado
 
-- [Flujos de trabajo de Git](/es/git/) — el panel de cambios del que lee, y la acción Review que sí juzga el código
+- [Flujos de trabajo de Git](/es/git/) — el panel de cambios del que lee, y la acción Revisar que sí juzga el código
 - [Hosts Git](/es/github/) — conecta un host para recorrer pull requests
-- [Proveedores, modelos y agentes](/providers/) — de dónde sale el modelo pequeño
+- [Proveedores, modelos y agentes](/es/providers/) — de dónde sale el modelo pequeño

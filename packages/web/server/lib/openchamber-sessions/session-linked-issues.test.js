@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { buildLinkedIssuesPatch, parseLinkOperation } from './session-linked-issues.js';
+import { buildExtensionLinksPatch, buildLinkedIssuesPatch, parseExtensionLinkOperation, parseLinkOperation } from './session-linked-issues.js';
 
 const issue = (overrides = {}) => ({
   id: 'owner/repo#12',
@@ -119,5 +119,33 @@ describe('buildLinkedIssuesPatch', () => {
     const second = issue({ id: 'owner/repo#13', number: 13, url: 'https://github.com/owner/repo/issues/13' });
     const patch = buildLinkedIssuesPatch(stored, [issue(), second, issue({ title: 'Again' })], true);
     expect(patch.openchamber.linked_issues).toEqual([second, issue({ title: 'Again' })]);
+  });
+});
+
+describe('extension links', () => {
+  const extension = { id: 'tasknotes', storageId: 'store-1' };
+  const owner = { sessionId: 's1', storageId: 'store-1' };
+  const note = (identifier, url) => ({ id: identifier, identifier, title: identifier, url, kind: 'guest', linkedAt: 1 });
+  const link = (entry) => parseExtensionLinkOperation({ operation: 'link', extension, entry });
+  const unlink = (url) => parseExtensionLinkOperation({ operation: 'unlink', extension, url });
+
+  test('an extension links and unlinks a durable app link, never a script or file address', () => {
+    expect(link(note('a', 'obsidian://open?vault=V&file=A')).success).toBe(true);
+    expect(link(note('a', 'https://tasks.example.com/a')).success).toBe(true);
+    for (const url of ['javascript:alert(1)', 'file:///etc/passwd', 'data:text/html,x', 'openchamber://session/1', 'not a url']) {
+      expect(link(note('a', url)).success).toBe(false);
+      expect(unlink(url).success).toBe(false);
+    }
+  });
+
+  test('unlinking one app link removes only that link', () => {
+    let metadata = {};
+    for (const [identifier, url] of [['a', 'obsidian://open?vault=V&file=A'], ['b', 'obsidian://open?vault=V&file=B']]) {
+      const parsed = link(note(identifier, url));
+      metadata = buildExtensionLinksPatch(metadata, parsed.data, owner);
+    }
+    expect(metadata.openchamber.linked_issues).toHaveLength(2);
+    const patch = buildExtensionLinksPatch(metadata, unlink('obsidian://open?vault=V&file=A').data, owner);
+    expect(patch.openchamber.linked_issues.map((entry) => entry.url)).toEqual(['obsidian://open?vault=V&file=B']);
   });
 });

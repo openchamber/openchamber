@@ -3,6 +3,7 @@ import { Icon } from '@/components/icon/Icon';
 import { SessionActivityDuration } from '@/components/session/SessionActivityDuration';
 import { SessionActivityIndicator } from '@/components/session/SessionActivityIndicator';
 import { SessionReadMenuItem } from '@/components/session/SessionReadMenuItem';
+import { useFolderGoneLabel } from '@/components/session/sidebar/sessions/useFolderGoneLabel';
 import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu';
 import { toast } from '@/components/ui';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
@@ -115,6 +116,7 @@ export const MobileSessionRow: React.FC<{
   const highlighted = active || showsOpenHiddenSession;
   const topLevel = !session.parentID;
   const sessionWorkEnabled = useUIStore((state) => state.sessionWorkEnabled);
+  const sessionDoneHintEnabled = useUIStore((state) => state.sessionDoneHintEnabled);
   const pinned = useSessionPinnedStore((state) => isSessionPinned(state.ids, directory || null, session.id));
   const pinnedInWork = useSessionDisplayStore((state) => state.pinnedInWork);
   const ownsTrackableWork = sessionWorkEnabled && row.ownsWork && topLevel && !isChatDirectoryPath(directory);
@@ -126,7 +128,7 @@ export const MobileSessionRow: React.FC<{
     : undefined;
   const pin = topLevel && directory ? { pinned, onToggle: () => toggleMobileSessionPin(session, pinned, t) } : undefined;
   const inPinnedZone = isPinnedZoneRowKey(row.key);
-  const showDoneHint = Boolean(work?.inWork) && !isStreaming && isDoneSuggested(session);
+  const showDoneHint = sessionDoneHintEnabled && Boolean(work?.inWork) && !isStreaming && isDoneSuggested(session);
   const detailed = row.detailed === true || isMultiLineTimelineContext(row.renderContext);
   const project = useProjectsStore(React.useCallback(
     (state) => (detailed && row.renderContext === 'timeline-mixed' && row.projectId ? state.projects.find((entry) => entry.id === row.projectId) ?? null : null),
@@ -220,9 +222,11 @@ export const MobileSessionRow: React.FC<{
   const timeSlot = showActivityDuration && !waitingOnUser
     ? <SessionActivityDuration sessionId={session.id} running={isStreaming} className="shrink-0 typography-micro" />
     : null;
-  const pinMarker = pinned && !inPinnedZone
-    ? <Icon name="pushpin" className="size-3 shrink-0 text-muted-foreground" aria-label={t('sessions.sidebar.session.status.pinned')} />
-    : null;
+  const folderGoneLabel = useFolderGoneLabel(row.archived ? null : session.directory);
+  const pinMarker = <>
+    {pinned && !inPinnedZone ? <Icon name="pushpin" className="size-3 shrink-0 text-muted-foreground" aria-label={t('sessions.sidebar.session.status.pinned')} /> : null}
+    {folderGoneLabel ? <Icon name="alert" className="size-3 shrink-0 text-status-warning" role="img" aria-hidden={false} aria-label={folderGoneLabel} /> : null}
+  </>;
   const leadAvatar = getLeadAvatar(session);
   const leadMarker = leadAvatar
     ? <LeadAvatarIcon sessionId={session.id} avatar={leadAvatar} className="-me-1 size-3 shrink-0" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} />

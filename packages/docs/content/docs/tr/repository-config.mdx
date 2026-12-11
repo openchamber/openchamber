@@ -18,7 +18,7 @@ OpenChamber bunları deponun kökündeki `.openchamber/project.json` dosyasında
 | Kendin için gizlediğin depo eylemleri | Taslak başlatıcıları (sabitlenmiş komutlar ve skill'ler) |
 | Depo komutları için güven yanıtın | Planlar |
 
-Zamanlanmış görevler senindir ve asla depoya girmez. Notlar ve yapılacaklar da proje için **Notları ve yapılacakları depoda tut** seçeneğini açmadığın sürece ayarlarında kalır (bkz. [Proje notları, yapılacaklar ve planlar](/notes-todos-plans/)).
+Zamanlanmış görevler senindir ve asla depoya girmez. Notlar ve yapılacaklar da proje için **Notları ve yapılacakları depoda tut** seçeneğini açmadığın sürece ayarlarında kalır (bkz. [Proje notları, yapılacaklar ve planlar](/tr/notes-todos-plans/)).
 
 ## Bir öğeyi taşıma
 
@@ -68,7 +68,7 @@ Yalnızca `version` zorunludur. Diğer tüm anahtarlar isteğe bağlıdır ve Op
 
 `teardownWorktree`, OpenChamber'ın bir worktree'yi silmeden veya arşivlemeden hemen önce içinde sırayla çalıştırdığı kabuk komutlarının listesidir. Örneğin worktree'nin başlattığı bir yığın için `docker compose down`. Biri başarısız olursa worktree kalır ve OpenChamber komutun hatasını gösterir. Önce depodakiler, sonra seninkiler çalışır; yalnızca kendi kurulum komutlarını kullandığında da böyledir. Kurulum komutlarıyla aynı güven sorusundan geçerler.
 
-`projectActions`, projenin eylem listesidir: Work Status'tan, proje eylemleri penceresinden ve komut paletinden çalıştırdığınız eylemler. `id`, `name` ve `command` zorunludur. `icon` isteğe bağlıdır ve verilmezse play simgesi kullanılır; OpenChamber'ın bildiği adlar `play`, `build`, `lint`, `terminal`, `tools`, `bug`, `flask`, `rocket`, `code`, `server`, `branch`, `search`, `settings`, `brain`, `stack`, `robot`, `command` ve `file`. `autoOpenUrl: true`, komutun yazdırdığı adresi açar; bkz. [Önizleme ve geliştirme sunucuları](/preview/). `platforms`, eylemi `macos`, `linux` veya `windows` ile sınırlar. `runIn: "parent"`, eylemi geçerli worktree yerine ana checkout'ta çalıştırır.
+`projectActions`, projenin eylem listesidir: Work Status'tan, proje eylemleri penceresinden ve komut paletinden çalıştırdığınız eylemler. `id`, `name` ve `command` zorunludur. `icon` isteğe bağlıdır ve verilmezse play simgesi kullanılır; OpenChamber'ın bildiği adlar `play`, `build`, `lint`, `terminal`, `tools`, `bug`, `flask`, `rocket`, `code`, `server`, `branch`, `search`, `settings`, `brain`, `stack`, `robot`, `command` ve `file`. `autoOpenUrl: true`, komutun yazdırdığı adresi açar; bkz. [Önizleme ve geliştirme sunucuları](/tr/preview/). `platforms`, eylemi `macos`, `linux` veya `windows` ile sınırlar. `runIn: "parent"`, eylemi geçerli worktree yerine ana checkout'ta çalıştırır.
 
 `draftStarters`, komutları ve skill'leri yeni oturum ekranına sabitler. Her giriş `{ "type": "command" | "skill", "name": "..." }` biçimindedir ve komutun ya da skill'in kendisi deponun OpenCode yapılandırmasında bulunmalıdır.
 
@@ -88,7 +88,7 @@ Bekleme bayrağı, ayarladıysan senin ayarlarından, yoksa depodan gelir.
 
 Depodaki kurulum komutları ve eylemler senin makinende çalışır ve bir `git pull` bunları değiştirebilir. Bu yüzden biri ilk kez çalışmak üzereyken OpenChamber komutları olduğu gibi gösterir ve sorar. **Trust and run**, yanıtını bu örnekte hatırlar. **Not this time** yalnızca senin komutlarını çalıştırır.
 
-Yanıt komutların kendisine bağlıdır. Bir pull depodaki bir komutu değiştirdiğinde soru yeni metin için geri gelir. Proje ayarlarının Worktree bölümündeki **reset trust** ile yanıtı unutturabilirsin.
+Yanıt komutların kendisine bağlıdır. Bir pull depodaki bir komutu değiştirdiğinde soru yeni metin için geri gelir. Proje ayarlarının Worktree bölümündeki **İzni geri al** ile yanıtı unutturabilirsin.
 
 Kendi komutunu depoya taşımak ona güvenmek sayılır; onu az önce gördün.
 
@@ -100,6 +100,6 @@ O klasördeki her `.md` dosyası Planlar sekmesinde görünür; başka araçlarl
 
 ## İlgili
 
-- [Proje işlemleri](/project-actions/)
-- [Worktree'ler](/worktrees/)
-- [Proje notları, yapılacaklar ve planlar](/notes-todos-plans/)
+- [Proje işlemleri](/tr/project-actions/)
+- [Worktree'ler](/tr/worktrees/)
+- [Proje notları, yapılacaklar ve planlar](/tr/notes-todos-plans/)

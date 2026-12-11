@@ -5,41 +5,68 @@ description: Halte Notizen, eine Todo-Liste und gespeicherte Pläne für jedes P
 
 # Projektnotizen, Todos & Pläne
 
-Jedes Projekt hat seinen eigenen Arbeitsbereich für Notizen, eine Todo-Liste und gespeicherte Pläne. Sie gehören zum Projekt und nicht zu einer einzelnen Session, also bleiben sie erhalten, wenn du zwischen Sessions wechselst. Du findest sie im Tab **Kontext** der rechten Seitenleiste (auf Mobilgeräten ein eigener Tab).
+Jedes Projekt hat seinen eigenen Arbeitsbereich für Notizen, eine Todo-Liste und gespeicherte Pläne. Sie gehören zum Projekt und nicht zu einer einzelnen Sitzung, also bleiben sie erhalten, wenn du zwischen Sitzungen wechselst. Du findest sie im Panel **Projektwissen** rechts (auf dem Handy in der Arbeitsbereich-Schublade), mit Tabs für Notizen, Todo, Pläne und, wenn das Agentengedächtnis an ist, Gedächtnis.
+
+Jeder Bereich hat oben dasselbe Feld zum Hinzufügen eines Eintrags. Tippe und drücke **Enter** oder **Hinzufügen** am Ende des Felds; in Notizen beginnt **Shift+Enter** eine neue Zeile. Text, den du noch nicht hinzugefügt hast, bleibt im Feld, wenn du Tabs oder Panels wechselst oder die App neu lädst, und zwar getrennt für jedes Projekt. Die Suchschaltfläche neben den Tabs öffnet eine Suchleiste, die alle Bereiche auf einmal durchsucht; jeder Tab zeigt, wie viele Treffer er hat. **Esc** schließt die Suche und leert sie.
+
+Ist das Panel breit, zum Beispiel nachdem du es erweitert hast, zeigen Notizen, Pläne und Gedächtnis die Liste links und den geöffneten Eintrag rechts, sodass die Liste beim Lesen und Bearbeiten sichtbar bleibt.
 
 ## Notizen
 
-Ein freies Notizfeld für alles, woran du dich zum Projekt erinnern möchtest. Es speichert automatisch, während du tippst.
+Jede Notiz ist eine Karte. Ihre erste Zeile ist der Titel, die Zeilen darunter erscheinen als kurze Vorschau mit Markdown-Formatierung. Klicke auf eine Karte, um die Notiz im Panel zu öffnen; die Liste bleibt, wo sie war, und der Zurück-Pfeil am Anfang der Werkzeugleiste der Notiz oder **Esc** bringt dich zu ihr zurück. Eine geöffnete Notiz ist formatierter Text, den du direkt bearbeitest: Markdown-Zeichen wie `#` und `**` erscheinen nur in der Zeile, die du gerade bearbeitest, und gespeichert wird während des Tippens. Eine Notiz, die du aus einem Chat gespeichert hast, zeigt **Aus dem Chat**; ein Klick darauf öffnet die Nachricht, aus der sie stammt.
+
+Die Stecknadel an einer Notiz fügt sie dem Kontext der aktuellen Sitzung hinzu, sodass der Agent sie mit deiner nächsten Nachricht bekommt. Eine angeheftete Notiz zeigt **Im Sitzungskontext**. Angeheftetes gehört zu einer Sitzung; andere Sitzungen im Projekt bekommen es nicht.
 
 ## Todos
 
-Eine einfache Checkliste. Füge Einträge hinzu, hake sie ab, ordne sie per Drag-and-drop um und lösche die erledigten.
+Eine einfache Checkliste. Füge Einträge hinzu, hake sie ab und ordne sie per Drag-and-drop um. Klicke auf den Text eines Todos, um ihn zu bearbeiten: **Enter** speichert, **Esc** behält den alten Text. Das Zeilenmenü (Rechtsklick oder **⋯** auf dem Handy) hat außerdem **Bearbeiten**, und bei einem erledigten Todo entfernt **Abgeschlossene löschen** alle erledigten.
 
-Jedes Todo hat ein Menü **Senden**, damit du es an den Agenten übergeben kannst:
+Ein Todo, das ein Agent einem Plan zugeordnet hat, zeigt den Namen des Plans am Ende der Zeile; ein Klick darauf öffnet den Plan. Ein Schloss bedeutet, dass das Todo darauf wartet, dass andere zuerst erledigt werden.
 
-- an die aktuelle Session senden
-- mit ihm eine neue Session starten
-- mit ihm eine neue [Worktree-Session](/worktrees/) starten (nur wenn das Projekt ein Git-Repo ist)
+Jedes Todo hat ein **Senden**-Menü, damit du es an den Agenten übergeben kannst:
+
+- an die aktuelle Sitzung senden
+- mit ihm eine neue Sitzung starten
+- mit ihm eine neue [Worktree-Sitzung](/de/worktrees/) starten (nur wenn das Projekt ein Git-Repo ist)
 
 ## Pläne
 
-Ein Ort, um längere Pläne als gespeicherte Dateien aufzubewahren. Du kannst:
+Ein Ort, um längere Pläne als gespeicherte Dateien aufzubewahren. Tippe einen Titel ins Feld und drücke **Enter**, um einen Plan anzulegen; er öffnet sich sofort, damit du ihn schreiben kannst. Mit der Upload-Schaltfläche im selben Feld kannst du auch einen Plan aus einer Markdown- oder Textdatei importieren.
 
-- einen Plan aus einer Markdown- oder Textdatei importieren
-- einen Plan öffnen, um ihn im Seitenpanel zu lesen
-- Pläne löschen, die du nicht mehr brauchst
+Klicke auf einen Plan, um ihn im Panel zu öffnen. Er öffnet sich zum Lesen; die Augen-Schaltfläche wechselt zwischen Lesen und Bearbeiten des Markdowns. **Implementieren** schickt den Plan an eine neue Sitzung oder eine [Worktree-Sitzung](/de/worktrees/), die ihn umsetzt, und das Menü **⋯** enthält **Verbessern**, Kopieren, die Stecknadel, die Sitzung, die am Plan arbeitet, und Löschen. Todos, die ein Agent dem Plan zugeordnet hat, stehen unter seinem Text, wo du sie abhaken kannst.
 
-Du solltest danach wieder im Kontext-Tab landen — mit gespeicherter Notiz, abgehakter Todo oder gelistetem Plan; so erkennst du, dass es geklappt hat.
+Wie Notizen lässt sich auch ein Plan an die aktuelle Sitzung anheften. Über das Zeilenmenü verschiebst du einen Plan in den Plan-Ordner des Repositorys, sodass ihn alle sehen, die das Repository ziehen, oder zurück in deine eigenen Pläne, und dort löschst du ihn auch.
 
-Ein Agent kann eine Notiz oder ein Todo mit einem Plan verknüpfen und ein Todo von anderen Todos desselben Plans abhängig machen; ein Todo ohne Plan hat keine Abhängigkeiten. Er kann die bereiten Todos abfragen, also die unerledigten, deren Abhängigkeiten alle erledigt sind. Wird ein Todo gelöscht, verschwindet es aus den Abhängigkeiten der anderen Todos; wird ein Plan gelöscht, werden seine Notizen und Todos von ihm gelöst. Ein Agent kann außerdem die mit einem Plan verknüpfte Session setzen oder entfernen.
+## Gedächtnis
+
+Das Gedächtnis ist das, was Agenten zwischen Sitzungen für sich behalten: deine Korrekturen und Vorlieben, Entscheidungen und ihre Gründe, Fakten über das Projekt, die mühsam herauszufinden waren. Agenten speichern Einträge während der Arbeit, und jede neue Sitzung bekommt die Liste der Titel und öffnet einen Eintrag, wenn er relevant ist. Der Tab Gedächtnis zeigt, was gespeichert ist, mit einem Umschalter zwischen **Über Sie**, das jedes Projekt sieht, und **Projekt**, das nur dieses Projekt sieht. Einträge, die seit deinem letzten Blick hinzugekommen sind oder sich geändert haben, sind mit **neu** oder **geändert** markiert.
+
+Du kannst einen Eintrag dort bearbeiten, wo du ihn liest, oder ihn über sein Menü vergessen lassen. **Aufräumen** startet eine Sitzung, in der ein Agent jeden Eintrag mit dem Projekt abgleicht, Duplikate zusammenführt, Veraltetes neu schreibt und berichtet, was er geändert hat. Ein Eintrag, der wie eine Anweisung an den Agenten klingt, wird gespeichert, aber aus dem herausgehalten, was Sitzungen mitgeteilt wird; der Tab zeigt ihn mit einer Warnung.
+
+Das Gedächtnis ist standardmäßig aus. Schalte es unter **Einstellungen → Allgemein → OpenChamber-Werkzeuge** mit **Agenten-Gedächtniswerkzeug** ein; schaltest du es wieder aus, verschwindet der Tab und Sitzungen bekommen die Liste nicht mehr. Wie das Projektwissen-Werkzeug braucht es OpenChambers eigenen OpenCode-Server.
+
+## Löschen und Rückgängig
+
+Wenn du eine Notiz, einen Plan oder einen gespeicherten Gedächtniseintrag löschst, erscheint für ein paar Sekunden ein Hinweis mit **Rückgängig**. Der Eintrag wird erst endgültig entfernt, wenn diese Zeit abgelaufen ist.
+
+## Agenten
+
+Agenten lesen und aktualisieren dieselben Notizen, Todos und Pläne über das Projektwissen-Werkzeug. Bitte einen Agenten, eine Entscheidung zu notieren, ein Todo hinzuzufügen, eines abzuhaken oder einen Plan aktuell zu halten, und die Änderung erscheint sofort im Panel. Notizen, die ein Agent anlegt, sind als von einem Agenten stammend markiert. Schreibt ein Agent einen Plan für dich, kann er ihn vor dir öffnen, wo du ihn liest, Zeilen kommentierst und ihn an eine Sitzung schickst. Pläne sind einfache Markdown-Dateien, daher lesen und bearbeiten Agenten sie wie jede andere Datei. Sie beginnen einen Plan mit einer kurzen Checkliste seiner Schritte und haken jeden ab, während sie ihn umsetzen, und ein geöffneter Plan übernimmt die Änderungen innerhalb von ein, zwei Sekunden, sodass seine Vorschau zeigt, wie weit die Arbeit ist. Dieser Fortschritt kommt aus einer Überschrift `## Steps` und den `- [ ]`-Einträgen darunter. Nur dieser Abschnitt zählt; Checklisten unter anderen Überschriften sind Details, und ein Plan ohne diese Überschrift zeigt keinen Fortschritt.
+
+Ein Agent kann eine Notiz oder ein Todo mit einem Plan verknüpfen und ein Todo von anderen Todos desselben Plans abhängig machen; ein Todo ohne Plan hat keine Abhängigkeiten. Er kann die bereiten Todos abfragen, also die unerledigten, deren Abhängigkeiten alle erledigt sind. Wird ein Todo gelöscht, verschwindet es aus den Todos, die von ihm abhingen; wird ein Plan gelöscht, werden seine Notizen und Todos von ihm gelöst. Ein Agent kann außerdem die mit einem Plan verknüpfte Sitzung setzen oder entfernen.
+
+Ein Agent arbeitet an dem Projekt, zu dem seine Sitzung gehört, Worktrees eingeschlossen. Ändert ein Agent eine Notiz oder einen Plan, während du darin tippst, wird das, was du tippst, über die Änderung des Agenten gespeichert. Agenten sind angewiesen, beim vollständigen Ersetzen einer Notiz oder eines Plans den Text mitzuschicken, den sie gelesen haben; hat er sich seitdem geändert, wird das Schreiben abgelehnt und der Agent liest erneut.
+
+Das Werkzeug ist standardmäßig an. Schalte es unter **Einstellungen → Allgemein → OpenChamber-Werkzeuge** mit **Projektwissen-Werkzeug** aus. Wie die anderen OpenChamber-Werkzeuge gibt es dieses nur, wenn OpenChamber seinen eigenen OpenCode-Server betreibt, also nicht mit einem externen Server und nicht in der VS-Code-Erweiterung.
 
 ## Notizen und Todos im Repository
 
-Notizen und Todos werden in den eigenen Daten von OpenChamber auf diesem Gerät gespeichert. Um sie über Git zu synchronisieren, öffne **Settings → Projects**, wähle das Projekt und schalte im Tab „General“ **Notizen und Aufgaben im Repository speichern** ein. Danach landen sie in `.openchamber/notes-todos.json`; committe die Datei wie jede andere. Die Option gilt nur für dieses Gerät, schalte sie also auf jedem Gerät ein, das die Datei nutzen soll.
+Notizen und Todos werden in den eigenen Daten von OpenChamber auf diesem Rechner gespeichert. Um sie über Git zu synchronisieren, öffne **Einstellungen → Projekte**, wähle das Projekt und schalte im Tab **Allgemein** **Notizen und Aufgaben im Repository speichern** ein. Danach landen sie in `.openchamber/notes-todos.json`; committe die Datei wie jede andere. Die Option gilt nur für diesen Rechner, schalte sie also auf jedem Rechner ein, der die Datei nutzen soll.
 
-Beim Einschalten werden deine Notizen und Todos in die Datei verschoben, hinter die Einträge, die schon darin stehen. Beim Ausschalten werden die Einträge der Datei zurück auf dieses Gerät kopiert, und die Datei bleibt im Repository. Pläne gehören nicht in die Datei; um einen Plan zu teilen, verschiebe ihn in den Ordner für Pläne im Repository. Hat die Datei einen Git-Konflikt, kann das Panel Notizen und Todos erst wieder laden oder speichern, wenn du die Datei reparierst.
+Beim Einschalten werden deine Notizen und Todos in die Datei verschoben, hinter die Einträge, die schon darin stehen. Beim Ausschalten werden die Einträge der Datei zurück auf diesen Rechner kopiert, und die Datei bleibt im Repository. Pläne gehören nicht in die Datei; um einen Plan zu teilen, verschiebe ihn in den Plan-Ordner des Repositorys. Hat die Datei einen Git-Konflikt, kann das Panel Notizen und Todos erst wieder laden oder speichern, wenn du die Datei reparierst.
 
-## Verwandtes
+## Verwandt
 
-- [Worktree-Sessions](/worktrees/) — eine Todo in einem eigenen Branch ausführen
-- [Projekte](/projects/) — diese gehören zum aktiven Projekt
+- [Worktree-Sitzungen](/de/worktrees/) — ein Todo in einem eigenen Branch ausführen
+- [Projekte](/de/projects/) — diese gehören zum aktiven Projekt
+- [Agenten-Steuerungswerkzeug](/de/agent-control-tool/) — die anderen OpenChamber-Werkzeuge, die Agenten bekommen

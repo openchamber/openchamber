@@ -3,7 +3,7 @@ import { OpenChamberLogo } from '@/components/ui/OpenChamberLogo';
 import { Icon } from '@/components/icon/Icon';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
-import { DesktopHostSwitcherInline } from '@/components/desktop/DesktopHostSwitcher';
+import { DesktopHostSwitcherInline } from '@/components/desktop/DesktopHostSwitcherInline';
 import { useI18n } from '@/lib/i18n';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { recoverOpenCode, type OpenCodeCompatibility } from '@/lib/opencode/compatibility';

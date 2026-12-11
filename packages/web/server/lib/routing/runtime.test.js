@@ -27,6 +27,7 @@ const makeRuntime = ({
   sessionAgents = {},
   // Tool calls by id, as the message the hook event names holds them; an Error makes the read fail.
   toolCalls = {},
+  afterAgentSwitch = null,
 } = {}) => {
   const events = [];
   const clock = { now: nowMs };
@@ -72,6 +73,7 @@ const makeRuntime = ({
       return sessionAgents[sessionId] ?? null;
     },
     isSessionWarm: (sessionId) => warmSessions.includes(sessionId),
+    afterAgentSwitch,
     readToolCall: async ({ id }) => {
       if (toolCalls instanceof Error) throw toolCalls;
       return toolCalls[id] ?? null;
@@ -614,7 +616,8 @@ describe('routeSend', () => {
       calls.push({ path: url.pathname, body: JSON.parse(body) });
       return new Response(null, { status: 204 });
     }));
-    const { runtime, jev } = makeRuntime({ answers: { category: { choice: 'hard', confidence: 0.97 } } });
+    const afterAgentSwitch = vi.fn(async () => { calls.push({ path: 'after the agent switch' }); });
+    const { runtime, jev } = makeRuntime({ answers: { category: { choice: 'hard', confidence: 0.97 } }, afterAgentSwitch });
 
     await runtime.routeSend({ sessionId: 's1', directory: '/repo', body: { answer: { plan: 'rewrite the scheduler' } } });
 
@@ -622,7 +625,9 @@ describe('routeSend', () => {
     expect(calls).toEqual([
       { path: '/api/session/s1/model', body: { model: { providerID: 'openai', id: 'gpt-6-astra', variant: 'high' } } },
       { path: '/api/session/s1/agent', body: { agent: 'plan' } },
+      { path: 'after the agent switch' },
     ]);
+    expect(afterAgentSwitch).toHaveBeenCalledWith('s1', '/repo');
   });
 });
 

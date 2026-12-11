@@ -1,5 +1,7 @@
 import type { PairingClientKind, PairingDependencies, PairingInput, PairingSession, PairingStore, RedemptionInput, StoreDependencies, StoredPairingSession } from './contracts.js';
 import { hasChmod, isInputArray, isMissingFile, isStoreInput, isStoredInput, isString } from './inputs.js';
+import { CLIENT_POLICY_REFUSAL, refusesClientKindByPolicy } from './client-policy.js';
+import type { RequestHandler } from '../shared/http-contracts.js';
 import { resolveClientDedupeKey } from './hub-clients.js';
 
 const STORE_VERSION = 1;
@@ -40,6 +42,14 @@ const normalizeAllowedClientKinds = (value: readonly string[] | null): PairingCl
   if (!value) return ['mobile', 'desktop'];
   const kinds = value.map(normalizePairingClientKind).filter((kind) => kind !== null);
   return kinds.length > 0 ? Array.from(new Set(kinds)) : ['mobile', 'desktop'];
+};
+
+const permittedClientKinds = (allowedClientKinds: PairingInput['allowedClientKinds'], refusesClientKind: (kind: string) => boolean) =>
+  normalizeAllowedClientKinds(isInputArray(allowedClientKinds) ? allowedClientKinds.filter(isString) : null).filter((kind) => !refusesClientKind(kind));
+
+export const refusePairingByPolicy: RequestHandler<Pick<PairingInput, 'allowedClientKinds'> | undefined> = (req, res, next) => {
+  if (permittedClientKinds(req.body?.allowedClientKinds, refusesClientKindByPolicy).length > 0) return next();
+  res.status(403).json({ ...CLIENT_POLICY_REFUSAL });
 };
 
 const safeJsonParse = (raw: string) => {
@@ -174,6 +184,8 @@ export const createClientPairingRuntime = ({
   };
 
   const createPairingSession = async ({ label, clientName, allowedClientKinds, createdByClientId, usesRelay, localOnly }: PairingInput = {}) => {
+    const kinds = permittedClientKinds(allowedClientKinds, refusesClientKind);
+    if (kinds.length === 0) throw Object.assign(new Error(CLIENT_POLICY_REFUSAL.error), { statusCode: 403, code: CLIENT_POLICY_REFUSAL.code });
     return withStoreMutation(async () => {
       const store = await readStore();
       sweepExpiredSessionsFromStore(store);
@@ -189,7 +201,7 @@ export const createClientPairingRuntime = ({
         label: normalizeStoredLabel(isString(label) ? label : null),
         clientName: normalizeStoredLabel(isString(clientName) ? clientName : null),
         fingerprint: generateFingerprint(),
-        allowedClientKinds: normalizeAllowedClientKinds(isInputArray(allowedClientKinds) ? allowedClientKinds.filter(isString) : null),
+        allowedClientKinds: kinds,
         createdByClientId: normalizeOptionalString(isString(createdByClientId) ? createdByClientId : null),
         usesRelay: usesRelay === true,
         localOnly: localOnly === true,

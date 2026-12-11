@@ -6,9 +6,9 @@ import path from 'path';
 import { createDictationService } from './service.js';
 import { getLocalSttModelSpec } from './local/model-catalog.js';
 
-async function installModel(modelsDir, modelId) {
+async function installModel(modelsDir, modelId, dirName = getLocalSttModelSpec(modelId).extractedDir) {
   const spec = getLocalSttModelSpec(modelId);
-  const dir = path.join(modelsDir, spec.extractedDir);
+  const dir = path.join(modelsDir, dirName);
   await mkdir(dir, { recursive: true });
   for (const file of spec.requiredFiles) {
     await writeFile(path.join(dir, file), 'x');
@@ -58,4 +58,13 @@ describe('dictation model choice', () => {
     await installModel(modelsDir, 'parakeet-tdt-0.6b-v2-int8');
     expect(await activeModel('qwen3-asr-0.6b-int8')).toBe('qwen3-asr-0.6b-int8');
   });
+
+  it('keeps dictating on the earlier Ultra build until the current one is installed', async () => {
+    const [earlierBuild] = getLocalSttModelSpec('parakeet-ultra-int8').replacesDirs;
+    await installModel(modelsDir, 'parakeet-ultra-int8', earlierBuild);
+    const status = await service.getStatus({ provider: 'local', localModel: '' });
+    expect(status.activeModel).toBe('parakeet-ultra-int8');
+    expect(status.available).toBe(true);
+  });
 });
+

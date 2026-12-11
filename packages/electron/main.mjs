@@ -83,8 +83,7 @@ import {
   startupStartedAt,
   takeDeferredAppEvents,
   takeEarlyWindow,
-  usesFramelessChrome,
-  usesLinuxNativeFrame,
+  buildWindowChromeOptions,
   wasEarlyWindowClosed,
 } from './early-startup.mjs';
 import { sanitizeRuntimeRequestHeaders } from './runtime-request-headers.mjs';
@@ -160,7 +159,7 @@ import { reconcileAppImageDesktopEntry } from './linux-desktop-entry.mjs';
 import { unsupportedAppSpecificOpenError, validateLocalPath } from './path-open-utils.mjs';
 import { keepSessionCookies } from './browser-panel-cookies.mjs';
 import {
-  applyBrowserPanelUserAgent, keepCameraFromAppWindows,
+  applyBrowserPanelUserAgent, browserPanelUserAgentOptions, keepCameraFromAppWindows,
   browserPanelPermissionAuditDetails,
   shouldAllowBrowserPanelPermission,
 } from './browser-panel-security.mjs';
@@ -168,7 +167,7 @@ import { browserPanelKeyAction, browserPanelMouseAction, runBrowserPanelAction }
 import { isSpaceId, spaceIdOfPreviewPartition, spacePreviewPartition, spacePreviewProxyConfig } from './space-preview.mjs';
 import { attachWindowNavigationGuards, findSavedHostForUrl, opensHostWindow } from './window-navigation-guards.mjs';
 import { createRelayDevTunnelBridge, tunnelTargetOf } from './relay-dev-tunnel.mjs';
-import { parsePairingDeepLink } from './pairing-deep-link.mjs';
+import { connectDeepLinkPrompt, parsePairingDeepLink } from './pairing-deep-link.mjs';
 import { INSTALL_LINK_TYPES, installLinkEvent, installLinkUrl, takePendingInstalls } from './install-links.mjs';
 import { attachRendererRecovery, takeSafeStart } from './renderer-recovery.mjs';
 import { initializeMainProcessLog } from './main-process-log.mjs';
@@ -177,6 +176,7 @@ import { fetchUpdateNotes } from '@openchamber/web/server/lib/changelog/update-n
 import { compareVersions } from '@openchamber/web/server/lib/version-order.js';
 import { applyConnectAttemptTimeout } from '@openchamber/web/server/lib/network-defaults.js';
 import { isNetworkAccessBlocked } from '@openchamber/web/server/lib/enterprise-mode.js';
+import { createRemoteHostsPolicy } from './remote-hosts-policy.mjs';
 import { createDesktopLocalClientToken } from '@openchamber/web/server/lib/client-auth/desktop-local-token.js';
 import { createLocalRuntimePreflight, desktopManagedProcessRegistryId } from './local-runtime-preflight.mjs';
 
@@ -594,7 +594,19 @@ const askLocalMachines = (method, pathname) => {
   void fetch(new URL(pathname, localUrl), { method, headers: { authorization: `Bearer ${readDesktopLocalClientToken()}`, 'content-type': 'application/json' }, body: method === 'POST' ? '{}' : undefined }).catch(() => undefined);
 };
 const desktopMachines = createDesktopMachines({ settingsFilePath: settingsFilePath(), sanitizeSshInstance: (instance) => sshManager.sanitizeInstance(instance), onWindowsChanged: () => askLocalMachines('POST', '/api/openchamber/nodes/link'), onMachinesRemoved: (ids) => ids.forEach((id) => askLocalMachines('DELETE', `/api/openchamber/nodes/${id}?pending=1`)), log });
-const sshManager = new ElectronSshManager({ settingsFilePath: settingsFilePath(), appVersion: APP_VERSION, emit: (event, detail) => emitToAllWindows(event, detail), store: desktopMachines.sshStore, onForwardReady: () => askLocalMachines('POST', '/api/openchamber/nodes/link') });
+const remoteHosts = createRemoteHostsPolicy({
+  localHostId: LOCAL_HOST_ID, BrowserWindow, dialog, log, showWindow: (window) => showWindow(window),
+  hasLocalServer: () => Boolean(state.sidecarUrl), exitApp: () => app.quit(),
+  isLocalUrl: (url) => isLocalRuntimeUrl(url), isPackagedUiUrl: (url) => url.startsWith(`${packagedUiOrigin()}/`),
+  localUiUrl: () => (shouldUsePackagedUi() ? buildPackagedUiUrl('/index.html') : state.localUiUrl || state.sidecarUrl || ''),
+  localRuntimeConfig: () => ({ apiBaseUrl: state.sidecarUrl || '', clientToken: readDesktopLocalClientToken(), requestHeaders: {}, relayHostId: '' }),
+  mainWindow: () => state.mainWindow, allWindows: () => BrowserWindow.getAllWindows(), switchMainWindowToLocal: () => switchToHostById(LOCAL_HOST_ID),
+  openLocalWindow: () => createAdditionalWindow(shouldUsePackagedUi() ? buildPackagedUiUrl('/index.html') : state.localUiUrl || state.sidecarUrl, {}), stopSshTunnels: () => sshManager.shutdownAll(),
+  drainHostActions: () => pendingHostActions.splice(0, pendingHostActions.length), readStoredDefaultHostId: () => readDesktopHostsConfig().defaultHostId,
+  isConfiguredHostUrl: (url) => Boolean(findConfiguredHostForUrl(url)), openExternal: (url) => shell.openExternal(url),
+  connectPrompt: (pairing) => connectDeepLinkPrompt(appMenuLocale, pairing),
+});
+const sshManager = remoteHosts.guardSshManager(new ElectronSshManager({ settingsFilePath: settingsFilePath(), appVersion: APP_VERSION, emit: (event, detail) => emitToAllWindows(event, detail), store: desktopMachines.sshStore, onForwardReady: () => askLocalMachines('POST', '/api/openchamber/nodes/link') }));
 const openSshForwardForHub = (hostId) => sshManager.readyForwardPort(hostId);
 
 let settingsMutationChain = Promise.resolve();
@@ -930,7 +942,7 @@ const browserPanelChallenges = createBrowserPanelChallenges({ app, isPanelSessio
 const hardenPanelSession = (panelSession) => {
   if (panelSessions.has(panelSession)) return;
   panelSessions.add(panelSession);
-  applyBrowserPanelUserAgent(panelSession, process.versions.electron);
+  applyBrowserPanelUserAgent(panelSession, process.versions.electron, browserPanelUserAgentOptions(app));
 
   panelSession.setPermissionRequestHandler((contents, permission, callback, details) => {
     const allowed = shouldAllowBrowserPanelPermission({
@@ -964,7 +976,8 @@ const hardenBrowserPanelSession = () => {
   for (const partition of BROWSING_PARTITIONS) {
     const panelSession = session.fromPartition(partition);
     hardenPanelSession(panelSession);
-    panelSession.registerPreloadScript({ type: 'frame', filePath: resolveBrowserPanelPreloadPath() });
+    // external: https://www.electronjs.org/docs/latest/api/session#sesregisterpreloadscriptscripts Pages create about:blank and srcdoc frames with no origin of their own; matchOriginAsFallback makes the preload run there too, so an iframe has window.chrome like the top page.
+    panelSession.registerPreloadScript({ type: 'frame', filePath: resolveBrowserPanelPreloadPath(), matchOriginAsFallback: true });
   }
 };
 
@@ -1713,7 +1726,7 @@ const queueHostAction = (action) => {
 
 const switchToHostById = async (rawId) => {
   const id = typeof rawId === 'string' ? rawId.trim() : '';
-  if (!id) return;
+  if (!id || remoteHosts.refusesHost(id)) return;
   const config = readDesktopHostsConfig();
   let targetUrl = null;
   let apiBaseUrl = null;
@@ -1751,44 +1764,13 @@ const switchToHostById = async (rawId) => {
   await activateMainWindow(targetUrl, state.localOrigin, bootOutcome, { apiBaseUrl, clientToken, requestHeaders });
 };
 
-const confirmConnectDeepLink = async (payload) => {
-  const visible = BrowserWindow.getAllWindows().find((window) => !window.isDestroyed() && window.isVisible());
-  if (visible) {
-    showWindow(visible);
-    visible.focus();
-  }
-  const options = {
-    type: 'warning',
-    title: 'Connect to OpenChamber server?',
-    message: `Connect to "${payload.label}"?`,
-    detail:
-      `This will add ${payload.serverUrl} as a remote instance and route this app's activity ` +
-      'through it. Only continue if you trust this server and started the connection yourself.',
-    buttons: ['Connect', 'Cancel'],
-    defaultId: 1,
-    cancelId: 1,
-  };
-  try {
-    const result = visible
-      ? await dialog.showMessageBox(visible, options)
-      : await dialog.showMessageBox(options);
-    return result.response === 0;
-  } catch (error) {
-    log.warn('[electron] connect deep-link confirmation failed:', error);
-    return false;
-  }
-};
-
 const dispatchDeepLink = (link) => {
   if (!link) return;
   log.info('[electron] dispatching deep-link', { type: link.type, valueLen: link.value?.length || 0 });
   if (link.type === 'connect') {
     const pairing = parsePairingDeepLink(link.raw, { protocol: DEEP_LINK_PROTOCOL });
     if (pairing) {
-      void confirmConnectDeepLink({
-        serverUrl: pairing.target,
-        label: pairing.fingerprint ? `${pairing.label} (${pairing.fingerprint})` : pairing.label,
-      }).then((confirmed) => {
+      void remoteHosts.confirmConnect(pairing).then((confirmed) => {
         if (!confirmed) {
           log.info('[electron] connect pairing deep-link declined by user');
           return;
@@ -2222,7 +2204,8 @@ const isAppUiNavigationTarget = (raw) => {
   return false;
 };
 
-const createBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig = {}, adopt = null }) => {
+const createBrowserWindow = (options) => createAllowedBrowserWindow(remoteHosts.localWindowOptions(options));
+const createAllowedBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig = {}, adopt = null }) => {
   const { bounds, maximized } = adopt
     ? { bounds: null, maximized: adopt.maximized }
     : restoreGeometry ? resolveMainWindowBounds() : { bounds: null, maximized: false };
@@ -2420,7 +2403,7 @@ const startEarlyMainNavigation = (url) => {
   state.warmServiceProbe = serviceRuns;
   void serviceRuns.then((storedPortServedByUs) => localPreflight.predictOrigin(readSettingsRoot().desktopLocalPort, LOOPBACK_BIND_HOST, buildLocalUrl, { storedPortServedByUs })).then((origin) => {
     if (state.earlyNavigation !== early || mainWindow.isDestroyed()) return;
-    const bootOutcome = computeBootOutcome({ envTargetUrl: null, probe: null, config: readDesktopHostsConfig(), localAvailable: true });
+    const bootOutcome = computeBootOutcome({ envTargetUrl: null, probe: null, config: remoteHosts.effectiveHostsConfig(readDesktopHostsConfig()), localAvailable: true });
     applyMainRuntimeConfig(url, origin, bootOutcome, { apiBaseUrl: origin, clientToken: localPreflight.ownToken(), requestHeaders: {} });
     early.initScript = state.initScript;
   }, (error) => log.warn('[electron] could not predict the local server address:', error));
@@ -2468,7 +2451,8 @@ const applyMainRuntimeConfig = (url, localOrigin, bootOutcome, runtimeConfig) =>
   return mainWindow;
 };
 
-const activateMainWindow = async (url, localOrigin, bootOutcome, runtimeConfig = {}) => {
+const activateMainWindow = async (...requested) => {
+  const [url, localOrigin, bootOutcome, runtimeConfig] = remoteHosts.localMainWindowArgs(...requested);
   state.startupResolved = true;
   const earlyNavigation = state.earlyNavigation;
   state.earlyNavigation = null;
@@ -2514,7 +2498,7 @@ const openMainWindow = async () => {
     const { url, runtime } = targetForWindowReopen(previous, hostRoutingContext());
     return activateMainWindow(url, state.localOrigin, state.bootOutcome, runtime);
   }
-  const config = readDesktopHostsConfig();
+  const config = remoteHosts.effectiveHostsConfig(readDesktopHostsConfig());
   const localUiUrl = shouldUsePackagedUi() ? buildPackagedUiUrl('/index.html') : (state.localOrigin || state.sidecarUrl);
   const host = config.defaultHostId && config.defaultHostId !== LOCAL_HOST_ID
     ? config.hosts.find((entry) => entry.id === config.defaultHostId)
@@ -2715,9 +2699,7 @@ const createMiniChatWindow = async ({ mode, sessionId = '', directory = '', proj
     icon: getWindowIconPath(),
     show: false,
     backgroundColor: resolveSplashBackgroundColor(),
-    frame: usesLinuxNativeFrame(),
-    autoHideMenuBar: process.platform !== 'darwin',
-    titleBarStyle: process.platform === 'darwin' || usesFramelessChrome() ? 'hidden' : 'default',
+    ...buildWindowChromeOptions(),
     trafficLightPosition: process.platform === 'darwin' ? macTrafficLightPosition() : undefined,
     acceptFirstMouse: true,
     webPreferences: {
@@ -2821,7 +2803,8 @@ const setMiniChatPinned = (browserWindow, pinned) => {
   return { pinned: nextPinned };
 };
 
-const resolveMiniChatRuntimeConfig = (browserWindow, args = {}) => {
+const resolveMiniChatRuntimeConfig = (browserWindow, args = {}) => remoteHosts.localWindowOptions({ runtimeConfig: resolveRequestedMiniChatRuntimeConfig(browserWindow, args) }).runtimeConfig;
+const resolveRequestedMiniChatRuntimeConfig = (browserWindow, args = {}) => {
   const windowConfig = getWindowRuntimeConfig(browserWindow);
   const argApiBaseUrl = typeof args.apiBaseUrl === 'string' ? args.apiBaseUrl : '';
   const targetUrl = normalizeHostUrl(argApiBaseUrl || windowConfig.apiBaseUrl || state.apiBaseUrl || state.localOrigin || state.sidecarUrl || '');
@@ -2881,7 +2864,7 @@ const showSplashConnecting = (hostLabel) => {
 
 const isPlainLocalBoot = () => {
   if (normalizeHostUrl(process.env.OPENCHAMBER_SERVER_URL || '')) return false;
-  const { defaultHostId } = readDesktopHostsConfig();
+  const { defaultHostId } = remoteHosts.effectiveHostsConfig(readDesktopHostsConfig());
   return !defaultHostId || defaultHostId === LOCAL_HOST_ID;
 };
 
@@ -2934,8 +2917,8 @@ const resolveInitialUrl = async ({ onPlainLocalBoot = null } = {}) => {
   let requestHeaders = {};
   let remoteProbe = null;
 
-  const envTarget = normalizeHostUrl(process.env.OPENCHAMBER_SERVER_URL || '');
-  let config = readDesktopHostsConfig();
+  const envTarget = await remoteHosts.serverUrlOverride(normalizeHostUrl(process.env.OPENCHAMBER_SERVER_URL || ''));
+  let config = remoteHosts.effectiveHostsConfig(readDesktopHostsConfig());
   let sshStartupFallbackHostId = null;
   const defaultSshInstanceId = envTarget
     ? null
@@ -3466,6 +3449,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
   if (command.startsWith('desktop_server_')) return serverServiceCommands(command, args);
   if (contextWindows.handles(command)) return contextWindows.invoke(browserWindow, command, args);
   if (browserPanelChallenges.handles(command)) return browserPanelChallenges.invoke(browserWindow, command, args);
+  if (remoteHosts.intercepts(browserWindow, command, args)) return remoteHosts.answer(command, args);
   switch (command) {
     case 'desktop_collect_local_diagnostics':
       {
@@ -4182,19 +4166,19 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
     }
 
     case 'desktop_hosts_get': {
-      const config = readDesktopHostsConfig();
+      const config = remoteHosts.effectiveHostsConfig(readDesktopHostsConfig());
       return {
         ...config,
         hosts: config.hosts.map((host) => sshManager.isForwardedApiUrl(host.apiUrl || host.url, host.id)
           ? { ...host, sshForwarded: true }
           : host),
-        localOrigin: state.localOrigin || state.sidecarUrl || null,
+        localOrigin: state.localOrigin || state.sidecarUrl || null, remoteMachinesBlocked: remoteHosts.isBlocked(),
       };
     }
 
     case 'desktop_hosts_set': {
       const { input: nextConfigInput, config: updatedConfig } = await clientTokenSharing.writeHostsConfig(args, browserWindow);
-      const envTarget = normalizeHostUrl(process.env.OPENCHAMBER_SERVER_URL || '');
+      const envTarget = await remoteHosts.serverUrlOverride(normalizeHostUrl(process.env.OPENCHAMBER_SERVER_URL || ''));
       if (Object.prototype.hasOwnProperty.call(nextConfigInput, 'localClientToken') && isLocalRuntimeUrl(state.apiBaseUrl || state.sidecarUrl || state.localOrigin || '')) {
         state.clientToken = readDesktopLocalClientToken();
       }
@@ -4394,7 +4378,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       return await detectLanIPv4Address();
 
     case 'desktop_new_window': {
-      const config = readDesktopHostsConfig();
+      const config = remoteHosts.effectiveHostsConfig(readDesktopHostsConfig());
       const localUiUrl = shouldUsePackagedUi() ? buildPackagedUiUrl('/index.html') : (state.sidecarUrl || state.localOrigin);
       let targetUrl = localUiUrl;
       let runtimeConfig = {
@@ -4863,13 +4847,12 @@ cancelInterruptedDownloads(app, session);
 app.on('web-contents-created', (_event, contents) => {
   if (contents.getType() === 'window') {
     guardAttachedWebviews(contents);
+    if (isPanelSession(contents.session)) browserPanelDriver.run(contents, 'emulate', { pageBackground: true }).catch(() => {});
     return;
   }
   if (contents.getType() !== 'webview') return;
 
-  browserPanelDriver.run(contents, 'emulate', { pageBackground: true }).catch((error) => {
-    log.warn(`[electron] could not give a panel page its default background: ${error?.message || error}`);
-  });
+  browserPanelDriver.run(contents, 'emulate', { pageBackground: true }).catch((error) => log.warn(`[electron] could not give a panel page its default background: ${error?.message || error}`));
 
   contents.on('before-input-event', (event, input) => {
     const action = browserPanelKeyAction(input, process.platform);

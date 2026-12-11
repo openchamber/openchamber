@@ -4,12 +4,13 @@ Decisions the maintainer has made about what OpenChamber takes and what it leave
 
 Add a line when the maintainer decides something that will come up again: the stance, the reason in one clause, and the issue or pull request where it was decided.
 
-Sections: Runtimes and backends, Platform scope, Localization, Composer, Sessions and sidebar, Source control and board, Agent tools, Extensions, Providers and quotas, Classification features, Releases.
+Sections: Runtimes and backends, Platform scope, Localization, Composer, Sessions and sidebar, Source control and board, Agent tools, Extensions, Providers and quotas, Classification features, Releases, Contributions.
 
 ## Runtimes and backends
 
 - OpenCode is the only agent runtime. No ACP, Pi or other backend: there is no gain now that OpenCode 2.x exists (#3654, #2010). Say that reason; OpenChamber is more than a UI for OpenCode.
 - A feature idea is taken on its merits even where OpenCode owns the area. OpenCode is building blocks OpenChamber can rework or route around.
+- OpenChamber features never change how OpenCode behaves for people using it outside OpenChamber: no account failover or other OpenChamber logic running inside plain OpenCode CLI or TUI use. A PR or idea that does is declined (decided in session, 2026-12-09).
 - The supported remote setup runs OpenChamber and OpenCode on the same server. A local OpenChamber working on a remote OpenCode's filesystem is unsupported (#3113); small real bugs found in such reports still get fixed.
 - Git is the only version control system. No jj, Lore or other backend (#5605).
 - Sending a project to another machine is git-only: the machine clones the project's remote and takes the ignored files the person ticks. A folder that is not a git repository is not copied; Send explains that a project needs a git remote (decided in session).
@@ -26,6 +27,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - Scheduled git sync of agents or dotfiles is a cron or launchd job on the user's side (#4323).
 - A catalog of agents pulled from git repositories is declined as one company's need (#4501); it fits an extension. A bundle of agent, plugin and ready MCP server would be considered. Private skills catalogs exist (#4494).
 - Several instances under one hub: later.
+- The host Node.js floor does not follow Node security releases: patching Node is the host's job, and a hard gate in `install.sh` breaks installs on distros that ship the patch later. The desktop picks up patched Node through Electron updates (#8425).
 - Isolated spaces are unfinished. Nothing else builds on them yet.
 
 ## Localization
@@ -134,3 +136,7 @@ Features that send a question to a classification model.
 
 - 1.x is not maintained. Users of a plugin that only supports 1.x ask its author to port it to OpenCode 2.x.
 - Update notes live in Settings > About.
+
+## Contributions
+
+- A pull request needs no accepted feature request to stay open. One with no issue, or linking a request that is not `accepted`, goes through the normal triage round, which judges the feature on its merits and brings the maintainer only a real product question. The only automatic close is an outside PR that links an `in-house` issue (decided in session, 2026-12-09).

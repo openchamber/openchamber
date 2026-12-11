@@ -4,6 +4,7 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { resolveSyntaxTokens } from './syntax';
 import { withOpacity } from './color';
 import { getReadableThemeColors } from './readableColors';
+import { translucentWindowCSS } from './transparency';
 
 const hexToRgb = (value: string | undefined | null): string | null => {
   if (!value) {
@@ -145,7 +146,7 @@ const sidebarBaseRgb = hexToRgb(theme.colors.surface.muted);
     return vars;
   }
 
-  apply(theme: Theme): void {
+  apply(theme: Theme, translucentWindow = false): void {
     const cssVars = this.generate(theme);
     const style = document.createElement('style');
     style.id = 'opencode-theme-variables';
@@ -161,6 +162,10 @@ const sidebarBaseRgb = hexToRgb(theme.colors.surface.muted);
       styleContent = `:root {\n${cssVars}\n}\n\n:root:not(.dark) {\n${cssVars}\n}`;
       document.documentElement.classList.remove('dark');
       document.documentElement.classList.add('light');
+    }
+
+    if (translucentWindow) {
+      styleContent += translucentWindowCSS(theme);
     }
 
     style.textContent = styleContent;

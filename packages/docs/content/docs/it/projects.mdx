@@ -1,0 +1,60 @@
+---
+title: Progetti
+description: Organizza il lavoro in progetti e passa dall'uno all'altro.
+---
+
+# Progetti
+
+Un progetto è una cartella sul tuo computer che OpenChamber tiene d'occhio, di solito un codebase. Cambiare progetto cambia la cartella in cui lavora l'agente, insieme alle sessioni e alle impostazioni di quel progetto.
+
+## Aggiungere un progetto
+
+Puoi aggiungere un progetto da diversi punti:
+
+- la voce **Aggiungi progetto** nella palette dei comandi
+- il pulsante **+** in cima alla sidebar delle sessioni
+- il browser delle cartelle, quando scegli una directory
+
+Indica una cartella e OpenChamber se la ricorda. Il nome viene dalla cartella; puoi cambiarlo in seguito.
+
+## Cambiare progetto
+
+Scegli un progetto dalla sidebar per renderlo attivo. Tutto, dalle sessioni a git alle note, segue il progetto che hai aperto.
+
+## Rendere un progetto riconoscibile
+
+Apri **Impostazioni → Progetti** per dare a un progetto un nome, un colore o un'icona personalizzati. OpenChamber prova a trovare un'icona da solo: vedi [Icone dei progetti](/it/project-icons/).
+
+> In VS Code, OpenChamber usa sempre la cartella che hai aperto come unico progetto, quindi non c'è niente da aggiungere o cambiare. Lì la pagina delle impostazioni Progetti è nascosta.
+
+## Raggruppare le sessioni in cartelle
+
+Nella sidebar, fai clic destro su una sessione e scegli **Sposta nella cartella** per metterla in una cartella, oppure **Nuova cartella...** per crearne una. Una cartella appartiene alla radice del progetto o a un singolo worktree, e la riga della cartella ha i pulsanti per rinominarla o eliminarla. Una cartella della radice del progetto può contenere anche interi worktree: apri il menu di un worktree e scegli **Sposta nella cartella**. Eliminare una cartella ne conserva il contenuto, che torna nel progetto.
+
+Le cartelle sono salvate sul server di OpenChamber, quindi tutto ciò che è collegato allo stesso server mostra le stesse: un altro computer che vi ha effettuato l'accesso, l'app web e il telefono. Una modifica su uno compare sugli altri entro un secondo, senza ricaricare. Ogni server ha le proprie cartelle. Quali cartelle sono compresse resta una scelta di ciascun dispositivo.
+
+Il telefono mostra le cartelle, compresi i worktree che contengono, ma non può modificarle. Sposta le sessioni dal desktop o dall'app web.
+
+Quando un dispositivo si collega per la prima volta dopo l'aggiornamento da una versione che teneva le cartelle su ogni dispositivo, le sue cartelle vengono aggiunte a quelle del server. Una cartella con lo stesso nome e nella stessa posizione di una che il server ha già si unisce a quella, e le sue sessioni la seguono; non si perde nulla. Una sessione che il server ha già archiviato in una cartella resta nella cartella del server.
+
+Eliminare una sessione la toglie dalla sua cartella, e chiudere un progetto ne rimuove le cartelle. In VS Code le cartelle restano nell'estensione e non vengono condivise.
+
+## Ambiente del progetto
+
+Quando gli strumenti di un progetto arrivano da direnv, devenv o una shell Nix, gli hook di Git, il terminale e le [azioni del progetto](/it/project-actions/) non li trovano da soli. Apri **Impostazioni → Progetti**, scegli il progetto e, sotto **Ambiente**:
+
+- aggiungi le variabili che servono solo a questo progetto
+- oppure imposta un **Comando ambiente** che le stampa, per esempio `direnv export json` o `devenv print-dev-env --json`
+
+Il comando gira nella cartella del progetto e, per un worktree, nella cartella di quel worktree. Viene rieseguito quando fai un commit, apri un terminale o esegui un'azione, se l'ultima esecuzione risale a qualche minuto prima, e **Esegui di nuovo** lo esegue subito. Il solo fatto di avere il progetto aperto non lo esegue. Sotto il campo vedi quante variabili ha aggiunto l'ultima esecuzione, oppure perché è fallita. Un'esecuzione fallita non aggiunge nulla, e Git e il terminale continuano a funzionare anche senza.
+
+Queste variabili vanno a Git, al terminale e alle azioni del progetto, in aggiunta a quelle in **Impostazioni → Generali → Variabili d'ambiente** (vedi [Variabili d'ambiente](/it/environment/#variabili-per-opencode-git-e-il-terminale)). OpenCode serve tutti i progetti da un unico processo, quindi non riceve le variabili di progetto: metti ciò che serve all'agente nell'elenco generale.
+
+Il comando è solo tuo. Non viene letto dal repository, quindi un repository clonato non può far eseguire nulla a OpenChamber.
+
+## Correlati
+
+- [Chat](/it/chats/) — sessioni senza progetto, per domande veloci
+- [Note, todo e piani del progetto](/it/notes-todos-plans/) — tieni note di lavoro per ogni progetto
+- [Azioni del progetto](/it/project-actions/) — salva i comandi che esegui spesso
+- [Contesto](/it/context/) — guarda quanta memoria del modello sta usando una sessione

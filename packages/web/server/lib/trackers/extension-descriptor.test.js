@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildExtensionTrackerDescriptor, compileTrackerUrlTemplate, createDescriptorUrlMatcher, identifierPatternOf } from './extension-descriptor.js';
+import { buildExtensionTrackerDescriptor, compileTrackerUrlTemplate, createDescriptorUrlMatcher, identifierPatternOf, TRACKER_URL_PATTERNS_MAX } from './extension-descriptor.js';
+import { TRACKER_URL_PATTERNS_MAX as UI_TRACKER_URL_PATTERNS_MAX, trackerDescriptorListSchema } from '../../../../ui/src/lib/trackers/descriptor.ts';
 import { EXTENSION_IDENTIFIER_PATTERNS, EXTENSION_LINK_CASES, EXTENSION_LINK_HOST } from '../../../../ui/src/lib/trackers/extensionLinkCases.fixture.ts';
 
 const contribution = {
@@ -41,19 +42,57 @@ describe('buildExtensionTrackerDescriptor', () => {
       id: 'ext-youtrack',
       name: 'YouTrack',
       authMethods: ['oauth', 'token'],
-      capabilities: { stateUpdate: true, labels: true, fields: false, projectMapping: true, sessionComments: true, hostAccess: false, multipleAccounts: false, filters: { people: true, priority: false } },
+      capabilities: { stateUpdate: true, labels: true, fields: false, projectMapping: true, sessionComments: true, hostAccess: false, multipleAccounts: false, filters: { people: true, priority: false, saved: false } },
       stateFilters: contribution.stateFilters,
       identifierPattern: identifierPatternOf('key-number'),
     });
     const withFields = buildExtensionTrackerDescriptor({ guestId: 'youtrack', contribution: { ...contribution, capabilities: { ...contribution.capabilities, fields: true } }, instance: null });
     expect(withFields.capabilities).toMatchObject({ fields: true });
     expect(descriptor.urlPatterns).toEqual([
-      { host: 'yt.example.com', path: '^/issue/([A-Za-z][A-Za-z0-9_]{0,31}-\\d{1,16})(?:/|$)' },
-      { host: 'yt.example.com', path: '^/[^/]{1,256}(?:/[^/]{1,256}){0,19}/issue/([A-Za-z][A-Za-z0-9_]{0,31}-\\d{1,16})(?:/|$)' },
-      { host: 'yt.example.com', path: '^/agiles/[^/]{1,256}/current(?:/|$)', query: { name: 'issue' } },
+      { host: 'yt.example.com', path: '^/issue/([A-Za-z][A-Za-z0-9_]{0,31}-\\d{1,16})(?:/|$)', origin: 'https://www.yt.example.com' },
+      { host: 'yt.example.com', path: '^/[^/]{1,256}(?:/[^/]{1,256}){0,19}/issue/([A-Za-z][A-Za-z0-9_]{0,31}-\\d{1,16})(?:/|$)', origin: 'https://www.yt.example.com' },
+      { host: 'yt.example.com', path: '^/agiles/[^/]{1,256}/current(?:/|$)', query: { name: 'issue' }, origin: 'https://www.yt.example.com' },
     ]);
     expect(Object.isFrozen(descriptor) && Object.isFrozen(descriptor.urlPatterns)).toBe(true);
     expect(JSON.parse(JSON.stringify(descriptor))).toEqual(descriptor);
+  });
+
+  it('carries the item-comment capability, off unless the contribution declares it', () => {
+    const withComments = buildExtensionTrackerDescriptor({ guestId: 'youtrack', contribution: { ...contribution, capabilities: { ...contribution.capabilities, comments: true } }, instance: null });
+    expect(withComments.capabilities.comments).toBe(true);
+    const without = buildExtensionTrackerDescriptor({ guestId: 'youtrack', contribution, instance: null });
+    expect(without.capabilities.comments).toBe(false);
+  });
+
+  it('turns the saved-filter capability on only when the contribution declares it', () => {
+    const saved = buildExtensionTrackerDescriptor({ guestId: 'jira', contribution: { ...contribution, capabilities: { ...contribution.capabilities, filters: { people: false, priority: false, saved: true } } }, instance: null });
+    expect(saved.capabilities.filters).toEqual({ people: false, priority: false, saved: true });
+  });
+
+  it('compiles the links for every connected server, keeping each origin apart', () => {
+    const descriptor = buildExtensionTrackerDescriptor({
+      guestId: 'youtrack', contribution,
+      instances: ['https://a.example.com', 'https://b.example.com', 'https://www.a.example.com', null],
+    });
+    expect(descriptor.urlPatterns.map((pattern) => `${pattern.host}@${pattern.origin}`)).toEqual([
+      'a.example.com@https://a.example.com', 'a.example.com@https://a.example.com', 'a.example.com@https://a.example.com',
+      'b.example.com@https://b.example.com', 'b.example.com@https://b.example.com', 'b.example.com@https://b.example.com',
+      'a.example.com@https://www.a.example.com', 'a.example.com@https://www.a.example.com', 'a.example.com@https://www.a.example.com',
+    ]);
+    expect(createDescriptorUrlMatcher(descriptor)('https://b.example.com/issue/PROJ-9')).toBe('PROJ-9');
+    expect(buildExtensionTrackerDescriptor({ guestId: 'youtrack', contribution, instances: [] }).urlPatterns).toEqual([]);
+  });
+
+  it('keeps every pattern of a tracker connected to many servers when the clients read /providers', () => {
+    const templates = { ...contribution, urls: { item: Array.from({ length: 8 }, (_, index) => `/project${index}/{id}`) } };
+    const instances = Array.from({ length: 10 }, (_, index) => `https://s${index}.example.com`);
+    const descriptor = buildExtensionTrackerDescriptor({ guestId: 'youtrack', contribution: templates, instances });
+    expect(descriptor.urlPatterns).toHaveLength(80);
+    expect(UI_TRACKER_URL_PATTERNS_MAX).toBe(TRACKER_URL_PATTERNS_MAX);
+    // The client schema the web app parses /providers with keeps the whole list, not only its first eight.
+    const parsed = trackerDescriptorListSchema.parse([JSON.parse(JSON.stringify(descriptor))]);
+    expect(parsed[0]?.urlPatterns).toHaveLength(80);
+    expect(parsed[0]?.urlPatterns.at(-1)?.host).toBe('s9.example.com');
   });
 
   it('carries no link pattern while a user-typed server is not connected, and uses a fixed origin as is', () => {
@@ -67,8 +106,7 @@ describe('buildExtensionTrackerDescriptor', () => {
   });
 
   it('refuses a contribution the host cannot serve', () => {
-    expect(() => buildExtensionTrackerDescriptor({ guestId: 'a'.repeat(29), contribution, instance: null })).toThrow(/cannot name a provider/);
-    expect(() => buildExtensionTrackerDescriptor({ guestId: 'youtrack', contribution: { ...contribution, wire: 2 }, instance: null })).toThrow(/wire/);
+    expect(() => buildExtensionTrackerDescriptor({ guestId: 'a'.repeat(29), contribution, instance: null })).toThrow(/cannot name a provider/);    expect(() => buildExtensionTrackerDescriptor({ guestId: 'youtrack', contribution: { ...contribution, wire: 2 }, instance: null })).toThrow(/wire/);
     expect(() => buildExtensionTrackerDescriptor({ guestId: 'youtrack', contribution: { ...contribution, auth: {} }, instance: null })).toThrow(/sign in/);
     expect(() => buildExtensionTrackerDescriptor({ guestId: 'youtrack', contribution: { ...contribution, urls: { item: [] } }, instance: null })).toThrow(/link templates/);
     expect(() => buildExtensionTrackerDescriptor({ guestId: 'youtrack', contribution: { ...contribution, urls: { item: ['/browse/(.*)'] } }, instance: null })).toThrow(/Tracker contribution of youtrack is invalid: link template/);

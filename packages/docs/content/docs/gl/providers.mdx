@@ -1,0 +1,63 @@
+---
+title: Provedores, modelos e axentes
+description: Conecta provedores de IA, escolle modelos e configura axentes.
+---
+
+# Provedores, modelos e axentes
+
+Antes de que OpenChamber poida facer nada, necesita polo menos un provedor de IA conectado. Esta páxina explica como conectar un provedor, escoller un modelo e axustar os axentes.
+
+## Conecta un provedor
+
+1. Abre **Axustes → Provedores**.
+2. Abre **Conectar provedor** e escolle un provedor que aínda non estea conectado, ou escolle **Provedor personalizado** para un endpoint compatible con OpenAI.
+3. Inicia sesión dunha destas dúas maneiras, segundo o provedor:
+   - **Chave de API** — pega a túa chave e garda.
+   - **Inicio de sesión (fluxo de dispositivo)** — OpenChamber amosa unha ligazón e un código curto. Abre a ligazón, introduce o código e aproba. OpenChamber remata a conexión por si só.
+
+### Provedores personalizados ou outros
+
+Para pasarelas, LLM de campus, Ollama, LiteLLM e API similares compatibles con OpenAI:
+
+1. Escolle **Provedor personalizado** na lista de provedores.
+2. Introduce un ID de provedor, un nome visible, un URL base (`http://` ou `https://`), unha chave de API (ou `{env:VAR_NAME}`) e polo menos un id ou nome de modelo.
+3. Se queres, indica os niveis de razoamento dun modelo (por exemplo `low, medium, high`). Cada nivel aparece no selector de variantes do modelo no chat, igual que nos provedores incluídos.
+4. Se queres, engade cabeceiras á petición. Para unha pasarela que require TLS mutuo, engade as rutas do seu certificado de cliente e da súa chave privada en **Certificado de cliente** (OpenCode 2.3.0 ou posterior); unha chave cifrada tamén necesita a súa frase de contrasinal, mellor como `{env:VAR_NAME}`.
+5. Garda — OpenChamber escribe o bloque do provedor na configuración de OpenCode e garda a chave na autenticación de OpenCode (chaves literais) ou rexistra unha referencia `{env:VAR}`.
+6. Para cambiar un provedor personalizado existente, ábreo e escolle **Editar**.
+
+Os provedores personalizados necesitan unha chave de API ou `{env:VAR_NAME}` antes de aparecer como totalmente conectados. Sen credenciais, os modelos poden aparecer, pero as chamadas de chat fallarán.
+
+Cando un provedor aparece como conectado, os seus modelos quedan dispoñibles no chat.
+
+Para desconectalo, abre o provedor e escolle quitar o seu inicio de sesión.
+
+## Escolle un modelo
+
+Escolles o modelo alí onde estás a traballar:
+
+- no chat, usa o selector de modelos da barra de mensaxes para definir o provedor e o modelo desa sesión
+- por axente, define un modelo predeterminado (máis abaixo)
+
+## Configura os axentes
+
+Un axente é unha configuración con nome: un modelo, unha personalidade e o que ten permitido facer.
+
+1. Abre **Axustes → Axentes**.
+2. Escolle un axente ou crea un novo.
+3. Edita calquera destes campos:
+   - **descrición** — para que serve o axente
+   - **modelo** — o seu modelo predeterminado
+   - **temperatura** — canto de creativas son as súas respostas
+   - **prompt** — instrucións permanentes que sempre segue
+   - **regras de ferramentas** — que ferramentas pode usar
+
+## Onde se gardan os teus inicios de sesión
+
+Os inicios de sesión dos provedores gárdaos OpenCode, non OpenChamber, así que se comparten coa CLI de OpenCode. Se configuras o mesmo provedor en máis dun sitio, gaña o axuste máis específico: un axuste por proxecto ten prioridade sobre o persoal.
+
+## Relacionado
+
+- [Integracións](/gl/integrations/) — conecta GitHub e Linear
+- [Servidores MCP](/gl/mcp/) — engade ferramentas extra para os axentes
+- [Uso e cotas](/gl/usage/) — controla canto levas usado

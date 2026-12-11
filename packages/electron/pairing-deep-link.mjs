@@ -1,4 +1,5 @@
-
+import { connectLinkHeadersI18n } from '../ui/src/lib/i18n/messages/connect-link-headers.i18n.ts';
+import { maskedPairingHeaderLines, pairingHeaderOrigin, pairingHeadersSchema } from '../ui/src/lib/pairingHeaders.ts';
 const decodePayload = (value) => {
   if (!value) return null;
   try {
@@ -48,7 +49,7 @@ const candidatePreview = (candidate) => {
 };
 
 /**
- * @returns {{ label: string, fingerprint: string, target: string } | null}
+ * @returns {{ label: string, fingerprint: string, target: string, headerNames: string[] } | null}
  * `target` is the first direct address by priority, else the relay display
  * address (`relay://<serverId>`, the form stored for relay-only hosts).
  */
@@ -68,15 +69,42 @@ export const parsePairingDeepLink = (raw, { protocol = 'openchamber', now = Date
     const expiresTime = Date.parse(expiresAt);
     if (!Number.isFinite(expiresTime) || expiresTime <= now) return null;
   }
-  const candidates = (Array.isArray(payload.candidates) ? payload.candidates : [])
+  const routes = (Array.isArray(payload.candidates) ? payload.candidates : []).filter((candidate) => candidatePreview(candidate));
+  const candidates = routes
     .map(candidatePreview)
-    .filter(Boolean)
     .sort((left, right) => left.priority - right.priority);
   if (candidates.length === 0) return null;
+  const headers = pairingHeadersSchema.safeParse(payload.headers);
+  const origin = headers.data ? pairingHeaderOrigin(routes) : null;
+  if (!headers.success || origin?.ok === false) return null;
   const preferred = candidates.find((candidate) => candidate.direct) || candidates[0];
   return {
     label: readText(payload.label) || 'OpenChamber',
     fingerprint: readText(payload.fingerprint),
-    target: preferred.target,
+    target: origin ? origin.origin : preferred.target,
+    headerNames: Object.keys(headers.data ?? {}),
+  };
+};
+
+export const connectDeepLinkPrompt = (locale, pairing) => {
+  const label = pairing.fingerprint ? `${pairing.label} (${pairing.fingerprint})` : pairing.label;
+  if (pairing.headerNames.length === 0) {
+    return {
+      title: 'Connect to OpenChamber server?',
+      message: `Connect to "${label}"?`,
+      detail:
+        `This will add ${pairing.target} as a remote instance and route this app's activity ` +
+        'through it. Only continue if you trust this server and started the connection yourself.',
+      buttons: ['Connect', 'Cancel'],
+    };
+  }
+  const messages = Object.hasOwn(connectLinkHeadersI18n, locale) ? connectLinkHeadersI18n[locale] : connectLinkHeadersI18n.en;
+  return {
+    title: messages['connectLink.headers.confirmTitle'],
+    message: messages['connectLink.headers.confirmTitle'],
+    detail: messages['connectLink.headers.confirmMessage']
+      .replace('{origin}', () => pairing.target)
+      .replace('{headers}', () => maskedPairingHeaderLines(pairing.headerNames)),
+    buttons: [messages['connectLink.headers.confirmAction'], messages['connectLink.headers.cancel']],
   };
 };

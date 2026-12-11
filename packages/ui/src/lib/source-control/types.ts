@@ -14,6 +14,7 @@ export interface SourceControlIdentity {
   instance: string;
   instanceSshUrl?: string;
   instanceAliases?: string[];
+  insecureHttpConfirmed?: boolean;
 }
 
 export interface SourceControlRepositoryEndpoint {

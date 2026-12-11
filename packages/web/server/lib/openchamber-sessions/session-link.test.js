@@ -12,7 +12,7 @@ const trackers = {
   list: () => ['linear', 'broken'],
   implementation: async (id) => {
     if (id === 'broken') throw new Error('load failed');
-    return { matchUrl: matchLinearUrl };
+    return { matchUrl: (url) => { const identifier = matchLinearUrl(url); return identifier ? { identifier } : null; } };
   },
 };
 
@@ -59,6 +59,15 @@ describe('buildLinkEntry', () => {
       .toMatchObject({ id: 'jira:PROJ-4', kind: 'tracker', provider: 'jira', identifier: 'PROJ-4' });
     // Without a tracker that claims it, the address is an external link.
     expect(buildLinkEntry({ url: 'https://linear.app/acme/issue/eng-12/search', title: 'Search', kind: 'issue' }, 1).entry.kind).toBe('external');
+  });
+
+  test('the same tracker key on two sites keeps the site and its own id', () => {
+    const matchOn = (instance) => (url) => (url.includes(new URL(instance).host) ? { provider: 'jira', identifier: 'PROJ-7', instance } : null);
+    const onA = buildLinkEntry({ url: 'https://a.example.com/browse/PROJ-7', title: 'On A', kind: 'issue' }, 1, { matchTrackerUrl: matchOn('https://a.example.com') }).entry;
+    const onB = buildLinkEntry({ url: 'https://b.example.com/browse/PROJ-7', title: 'On B', kind: 'issue' }, 1, { matchTrackerUrl: matchOn('https://b.example.com') }).entry;
+    expect(onA).toMatchObject({ id: 'jira:PROJ-7@https://a.example.com', instance: 'https://a.example.com', provider: 'jira', identifier: 'PROJ-7' });
+    expect(onB).toMatchObject({ id: 'jira:PROJ-7@https://b.example.com', instance: 'https://b.example.com', provider: 'jira', identifier: 'PROJ-7' });
+    expect(onA.id).not.toBe(onB.id);
   });
 
   test('any other service is stored as it was described', () => {
@@ -121,6 +130,16 @@ describe('session.link', () => {
     const renamed = buildLinkEntry({ url: 'https://linear.app/x/issue/ENG-1', title: 'Spec v2', kind: 'issue' }, 9, { matchTrackerUrl }).entry;
     expect(buildLinkPatch({ openchamber: { linked_issues: [legacy] } }, renamed).openchamber.linked_issues).toEqual([
       { ...legacy, title: 'Spec v2', kind: 'linear', provider: 'linear' },
+    ]);
+  });
+
+  test('re-linking a tracker entry stored before links kept their site adds the site in place', () => {
+    const legacy = { id: 'jira:PROJ-7', identifier: 'PROJ-7', title: 'Spec', url: 'https://a.example.com/browse/PROJ-7', kind: 'tracker', provider: 'jira', linkedAt: 1 };
+    const linked = buildLinkEntry({ url: legacy.url, title: 'Spec', kind: 'issue' }, 9, {
+      matchTrackerUrl: () => ({ provider: 'jira', identifier: 'PROJ-7', instance: 'https://a.example.com' }),
+    }).entry;
+    expect(buildLinkPatch({ openchamber: { linked_issues: [legacy] } }, linked).openchamber.linked_issues).toEqual([
+      { ...legacy, id: 'jira:PROJ-7@https://a.example.com', instance: 'https://a.example.com' },
     ]);
   });
 

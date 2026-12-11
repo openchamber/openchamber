@@ -1,14 +1,11 @@
 <!--
-Every PR links an issue in "What and why" below:
-- `Fixes #N` for a bug report, or for a whole feature request the maintainer
-  marked `accepted`;
-- `Part of #N` for one piece of an accepted feature request.
+Link the issue this PR works on in "What and why" below:
+- `Fixes #N` for a bug report or a whole feature request;
+- `Part of #N` for one piece of a larger feature.
 
-A new feature or behavior change starts as a feature request, and building
-starts after it is `accepted`. A PR with no linked bug report or accepted
-feature request is closed automatically with `needs-accepted-issue`, and
-reopens once its description links one. Documentation-only and test-only
-PRs need no issue. See CONTRIBUTING.md, "Before you start".
+Whether a new feature or behavior change goes in is the maintainer's call. The
+surest way is a feature request first; a PR without one is still reviewed, and
+judged on its merits. See CONTRIBUTING.md, "Before you start".
 
 Keep one change per PR. Unrelated fixes in the same diff wait for the biggest one.
 Size labels count changed lines without tests, lockfiles and translation

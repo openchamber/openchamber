@@ -1,4 +1,4 @@
-import { describe, test } from 'node:test';
+import { describe, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { ConnectionStatus, OpenCodeManager } from './opencode';
@@ -104,6 +104,16 @@ test('external readiness follows the authenticated OpenCode response and recover
     assert.equal(await probe({ Authorization: 'Basic wrong' }), null);
     assert.equal(await probeExternalOpenCode(url, {}, new AbortController().signal,
       async () => ({ Authorization: authorization })), '2.4.5');
+    // A cold OpenCode CLI can take longer than the probe timer to print the service password.
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      assert.equal(await probeExternalOpenCode(url, {}, new AbortController().signal, async () => {
+        mock.timers.tick(8000);
+        return { Authorization: authorization };
+      }), '2.4.5');
+    } finally {
+      mock.timers.reset();
+    }
     version = null;
     assert.equal(await probe(), null);
     version = 'not OpenCode';

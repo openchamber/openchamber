@@ -67,9 +67,14 @@ export function useDraftStarters(): UseDraftStartersResult {
     const { t } = useI18n();
     const isVSCode = React.useMemo(() => isVSCodeRuntime(), []);
     const globalRaw = useUIStore((s) => s.globalDraftStarters);
+    const goalModeEnabled = useUIStore((s) => s.sessionGoalEnabled);
     const target = useComposerConfigDirectory(useEffectiveDirectory());
     const directory = target.status === 'resolved' ? target.directory : null;
-    const commands = useCommandsStore((s) => selectCommandsForComposer(s, target));
+    const allCommands = useCommandsStore((s) => selectCommandsForComposer(s, target));
+    const commands = React.useMemo(
+        () => allCommands.filter((c) => isCommandOfferedInComposer(c, goalModeEnabled)),
+        [allCommands, goalModeEnabled],
+    );
     const skills = useSkillsStore((s) => target.status === 'pending'
         ? EMPTY_SKILLS
         : selectAvailableSkillsForDirectory(s, target.directory));
@@ -162,7 +167,7 @@ export function useDraftStarters(): UseDraftStartersResult {
             items.push({ type: 'command', name: b.name, label: t(b.labelKey), icon: b.icon, section: 'built-in', scope: 'user' });
         }
         for (const c of commands) {
-            if (c.isBuiltIn || c.source === 'skill' || getBuiltInStarter(c.name) || !isCommandOfferedInComposer(c)) continue;
+            if (c.isBuiltIn || c.source === 'skill' || getBuiltInStarter(c.name)) continue;
             items.push({ type: 'command', name: c.name, label: normalizeStarterLabel(c.name), icon: COMMAND_FALLBACK_ICON, section: 'command', scope: c.scope === 'project' ? 'project' : 'user' });
         }
         for (const sk of skills) {

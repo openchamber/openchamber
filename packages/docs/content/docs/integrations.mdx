@@ -43,6 +43,7 @@ GitLab, Gitea, Forgejo and Gerrit each have their own card next to GitHub. Once 
 - **Gitea**: add your instance's address, such as `https://gitea.example.com`, and paste a personal access token with the `write:repository`, `write:issue` and `read:user` scopes. The card links to the page on your instance that creates one. If you're logged in with Gitea's `gt` CLI on the server (`gt auth login`), the instance shows on the card by itself: choose **Use gt CLI** to work as that login. The `gt` login covers issues and pull requests; for push and pull, connect a token or set up Git yourself, for example with `gt auth setup-git`. It needs Gitea 1.21 or newer, served from the root of its address.
 - **Forgejo**: Codeberg is already on the card, so connecting it takes only a personal access token with the `write:repository`, `write:issue` and `read:user` scopes; the card links to the page on Codeberg that creates one. For another Forgejo server, add its address, such as `https://forgejo.example.com`, and paste a token with the same scopes. It needs Forgejo 7.0 or newer, served from the root of its address. A Forgejo server connects on this card and a Gitea server on the Gitea card.
 - **Gerrit**: add your instance's address, such as `https://gerrit.example.com`, then your Gerrit username and an HTTP password. Generate the password in Gerrit under **Settings → HTTP Credentials**; the card links there. Your sign-in password won't work, and an account without a username can't connect. It needs Gerrit 3.8 or newer, served from the root of its address. Sites whose review address differs from the Git address, such as googlesource.com with `.gitcookies`, aren't supported.
+- **Plain HTTP on your own network**: a self-hosted GitLab, Gitea, Forgejo or Gerrit without HTTPS can be added by an address like `http://192.168.1.20:3000`. When you add it, OpenChamber asks you to allow plain HTTP, because your token and everything read or written there travel unencrypted on your network. Only a private address qualifies: `10.x`, `172.16.x`–`172.31.x`, `192.168.x`, link-local `169.254.x`, IPv6 `fc00::/7` and `fe80::/10`, a name without dots, or a name ending in `.local`, `.lan` or `.internal`. Names are judged as written, without a DNS lookup, and a public address over HTTP is never allowed. The allowance covers that exact address and port: the HTTPS address of the same server is a separate instance, and requests that the server redirects to another address or between HTTP and HTTPS are refused. Clone, fetch, pull, push and opening a pull request in a worktree use the connected token there too: OpenChamber gives it to Git only for that exact address and port, never after a redirect, and never to a private address you didn't allow. Git you run yourself in a terminal doesn't get the token over plain HTTP. Before going back to a release older than plain-HTTP support, remove a plain-HTTP GitLab instance: while it's saved, such a release can't read any saved Git host account. A plain-HTTP Gitea, Forgejo or Gerrit instance only stops its own card there.
 
 On Gerrit you review changes. Each upload of a change is a patchset, and the change's preview lets you pick an earlier one to read. You review by voting on the project's labels, such as Code-Review and Verified, and land a change with **Submit** once its submit requirements are met. Gerrit has no issues, so only changes show. To create a change, or upload a new patchset to one, use **Push for review** in the Git panel; see [Git](/git/#push-for-review-on-gerrit).
 
@@ -53,7 +54,7 @@ The project's remote decides which card's account OpenChamber uses, and an accou
 ### Connect a workspace
 
 1. Expand the **Linear** card and choose **Connect**.
-2. Approve access in the browser tab that opens. The card shows **Waiting for Linear** until you do.
+2. Approve access in the browser tab that opens. The card shows **Waiting for authorization** until you do.
 
 Connect another Linear organization with **Add workspace**. One workspace is current at a time: switch with **Switch to**, and **Disconnect** removes only the current one. Your project mapping stays.
 
@@ -69,7 +70,7 @@ Linear issues live on the **Issues and PRs** board. Open it with the pull-reques
 
 ### Start a session from an issue
 
-- On the board, pick an issue and choose **Start in worktree…** for a fresh branch, or **New session** to work in the project as it is.
+- On the board, pick an issue and choose **New session in worktree…** for a fresh branch, or **New session** to work in the project as it is.
 - In the **New Worktree** dialog, pick a Linear issue.
 
 Either way the session opens with the issue attached to the message box, and you write the first message yourself. The board starts it in the project mapped to the issue's team, shown next to **Start in**; pick another project there if you need to. Map teams in the Linear card: **Default project** covers every team, and **Team projects** override it per team. Without a mapping, the board uses the project it showed last.

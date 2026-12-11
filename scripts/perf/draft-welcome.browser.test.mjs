@@ -26,14 +26,18 @@ async function createDraftFixture() {
     import '@/index.css';
 
     const params = new URLSearchParams(location.search);
+    // VS Code shows no project picker, so its heading is the plain one.
+    if (params.get('runtime') === 'vscode') window.__VSCODE_CONFIG__ = { workspaceFolder: '/project-0' };
     const labels = [params.get('project'), 'Notes'];
     const projects = labels.map((label, i) => ({ id: String(i), label, path: '/project-' + i, addedAt: 1, lastOpenedAt: 1 }));
     useUIStore.getState().setDraftStartersVisible(false);
+    useUIStore.setState({ isMobile: params.get('mobile') === '1' });
     useProjectsStore.setState({ projects, activeProjectId: projects[0].id });
     useSessionUIStore.getState().openNewSessionDraft({ selectedProjectId: projects[0].id, lead: params.get('lead') === '1' });
     window.chooseProject = (i) => useSessionUIStore.getState().setNewSessionDraftTarget({ projectId: projects[i].id, directoryOverride: projects[i].path });
     // The desktop heading above the composer renders the same name through renderDraftTitle.
-    const desktopHeading = <h1 className="text-3xl">{renderDraftTitle('Where do we start in ' + labels[0] + '?', labels[0])}</h1>;
+    const openPicker = params.get('picker') === '1' ? () => {} : undefined;
+    const desktopHeading = <h1 className="text-3xl">{renderDraftTitle('Where do we start in {project}?', labels[0], openPicker)}</h1>;
     createRoot(document.getElementById('root')).render(<I18nProvider>{params.get('view') === 'desktop' ? desktopHeading : <DraftWelcome />}</I18nProvider>);
   `);
   // The plain draft heading picks a random line; pin it to one that ends in words.
@@ -236,6 +240,38 @@ async function assertNameTailsVisible(client, url, { view, switchProjects = fals
   if (switchProjects) assert.ok(result.morphFrames > 0, 'the name width animates on a project switch');
 }
 
+// Where the heading opens the project picker, the name sits in a button. The button's padding must not
+// take width from the name: a long name clips or wraps at the same place as in the plain heading.
+async function assertPickerTargetKeepsNameWidth(client, url, { view, variants }) {
+  const project = 'project-'.repeat(32);
+  const measure = async (query) => {
+    const loaded = client.once('Page.loadEventFired');
+    await client.send('Page.navigate', { url: `${url}?project=${encodeURIComponent(project)}&lead=0&view=${view}&template=${encodeURIComponent(PLAIN_TEMPLATE)}&${query}` });
+    await loaded;
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      const result = await client.send('Runtime.evaluate', { returnByValue: true, awaitPromise: true, expression: `document.fonts.ready.then(() => {
+        const heading = document.querySelector('h1');
+        const name = heading && [...heading.querySelectorAll('span')].find((span) => span.textContent.startsWith('project-'));
+        if (!name) return null;
+        const box = name.getBoundingClientRect();
+        return { left: Math.round(box.left), width: Math.round(box.width), headingHeight: Math.round(heading.getBoundingClientRect().height), buttons: heading.querySelectorAll('button').length };
+      })` });
+      if (result.result.value) return result.result.value;
+      assert.ok(Date.now() < deadline, `the ${view} heading never rendered for ${query}`);
+      await wait(50);
+    }
+  };
+  const results = [];
+  for (const variant of variants) results.push(await measure(variant));
+  const [plain, ...targets] = results;
+  assert.equal(plain.buttons, 0, `the ${view} heading without a picker has no button`);
+  for (const [index, target] of targets.entries()) {
+    assert.equal(target.buttons, 1, `the ${view} heading with a picker (${variants[index + 1]}) has one button`);
+    assert.deepEqual({ ...target, buttons: 0 }, plain, `the ${view} heading with a picker (${variants[index + 1]}) keeps the name where the plain heading has it`);
+  }
+}
+
 let chrome;
 try {
   chrome = resolveChrome(process.env.OPENCHAMBER_TEST_CHROME);
@@ -267,8 +303,11 @@ test('a new-session heading shows a long project name and the text after it insi
     await client.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 300, deviceScaleFactor: 1, mobile: true });
     await assertHeadingFits(client, fixture.url, 'project-'.repeat(32), { lead: false });
     await assertNameTailsVisible(client, fixture.url, { view: 'compact', switchProjects: true });
+    await client.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await assertPickerTargetKeepsNameWidth(client, fixture.url, { view: 'compact', variants: ['runtime=vscode', 'mobile=0', 'mobile=1'] });
     await client.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     await assertNameTailsVisible(client, fixture.url, { view: 'desktop' });
+    await assertPickerTargetKeepsNameWidth(client, fixture.url, { view: 'desktop', variants: ['picker=0', 'picker=1'] });
   } finally {
     client?.close();
     if (browser && browser.exitCode === null) {

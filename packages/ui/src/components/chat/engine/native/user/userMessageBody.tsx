@@ -10,11 +10,12 @@ import { cn } from '@/lib/utils';
 import { MessageFilesDisplay } from '../../../FileAttachment';
 import { dispatchRowExpand } from '../../../lib/scroll/timelineScrollIntent';
 import { USER_BUBBLE_TEXT_LINK_CLASS } from '../../../message/body/userBubbleLinkStyle';
-import { contextPartsPastCollapse, extractTextContent, isEmptyTextPart } from '../../../message/partUtils';
+import { contextPartClipsWhenCollapsed, contextPartsPastCollapse, extractTextContent, isEmptyTextPart } from '../../../message/partUtils';
 import { referenceLinkChipsOf, type ReferenceLinkChips } from '../../../message/parts/referenceLinkChips';
 import { sessionMentionChipsOf } from '../../../message/parts/sessionMentionChips';
 import type { AgentMentionInfo, ToolPopupContent } from '../../../message/types';
-import { el, islandHost, syncAttribute, syncChildren, syncClass, syncText } from '../dom';
+import { findLeadReturn, isLeadReturnPart, leadReturnLabel } from '@/lib/messages/leadReturnLabel';
+import { el, iconElement, islandHost, syncAttribute, syncChildren, syncClass, syncText } from '../dom';
 import type { IslandHandle } from '../islandHub';
 import type { NativeContext } from '../types';
 import { buildUserContextPart } from './userContextPart';
@@ -25,6 +26,14 @@ const NO_REFERENCES: ReferenceLinkChips = new Map();
 const TITLE_SLOT = '\u0000';
 const MAX_EXPANDED_PROMPTS = 1_000;
 const expandedPrompts = new Set<string>();
+
+function leadReturnCaption(text: string): HTMLElement {
+    const caption = el('span', 'flex min-w-0 items-center gap-1', { title: text });
+    const label = el('span', 'truncate');
+    label.textContent = text;
+    caption.append(iconElement('history', 'size-3 shrink-0'), label);
+    return caption;
+}
 
 function promptOriginLabel(text: string): HTMLElement {
     const label = el('span', 'shrink-0');
@@ -62,6 +71,8 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
     const footer = el('div', 'mt-1 flex min-w-0 items-center justify-end gap-1.5 typography-micro text-muted-foreground');
     const separator = el('span', undefined, { 'aria-hidden': 'true' });
     separator.textContent = '·';
+    const leadReturnSeparator = el('span', undefined, { 'aria-hidden': 'true' });
+    leadReturnSeparator.textContent = '·';
     const toggle = el('button', cn('shrink-0', USER_BUBBLE_TEXT_LINK_CLASS), { type: 'button' });
     inlineButtonStyle(toggle);
     element.append(texts);
@@ -78,6 +89,7 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
     let stopTitle: (() => void) | undefined;
     let liveTitle: string | undefined;
     let originLink: HTMLElement | undefined;
+    let leadReturnNote: HTMLElement | undefined;
     let previousInput: BodyInput | undefined;
     let previousContext: NativeContext | undefined;
 
@@ -89,11 +101,13 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
                 : t(expanded ? 'chat.message.userText.showLess' : 'chat.message.userText.showMore'));
             syncAttribute(toggle, 'aria-expanded', String(expanded));
         }
-        if (!originLink && !show) {
+        if (!originLink && !leadReturnNote && !show) {
             footer.remove();
             return;
         }
         syncChildren(footer, [
+            ...(leadReturnNote ? [leadReturnNote] : []),
+            ...(leadReturnNote && (originLink || show) ? [leadReturnSeparator] : []),
             ...(originLink ? [originLink] : []),
             ...(originLink && show ? [separator] : []),
             ...(show ? [toggle] : []),
@@ -126,6 +140,7 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
                 islandsChanged = true;
             }
             entry.card?.setCollapsed(collapsed);
+            truncated ||= collapsed && Boolean(entry.card) && contextPartClipsWhenCollapsed(entry.part);
             const child = entry.card?.element ?? entry.text?.element;
             if (child) children.push(child);
         }
@@ -191,7 +206,10 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
             if (entry.text && entry.part.type === 'text') measuredByText.set(entry.part.text, { truncated: entry.text.truncated, lines: entry.text.lines });
         }
         disposeParts();
-        const textParts = input.parts.filter((part): part is TextPart => part.type === 'text' && !isEmptyTextPart(part));
+        const leadReturn = findLeadReturn(input.parts);
+        leadReturnNote = leadReturn ? leadReturnCaption(leadReturnLabel(leadReturn, context.i18n.t)) : undefined;
+        const textParts = input.parts.filter((part): part is TextPart => part.type === 'text' && !isEmptyTextPart(part)
+            && !isLeadReturnPart(part));
         parts = textParts;
         const filenames = input.parts.flatMap((part) => part.type === 'file' && part.filename ? [attachmentBasename(part.filename)] : []);
         const files = input.parts.filter((part): part is FilePart => part.type === 'file' && Boolean(part.url));
@@ -329,6 +347,7 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
             stopTitle = undefined;
             origin = undefined;
             originLink = undefined;
+            leadReturnNote = undefined;
             expanded = false;
             disclosureKey = null;
             previousInput = undefined;

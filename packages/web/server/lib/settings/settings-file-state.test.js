@@ -93,6 +93,25 @@ describe('settings file state', () => {
     expect((await state.read('settings')).status).toBe('failed');
   });
 
+  it('reads settings authoritatively: a missing file is empty, an unreadable one rejects instead of reusing a document', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-settings-authoritative-'));
+    cleanups.push(() => fs.rm(root, { recursive: true, force: true }));
+    const settingsFilePath = path.join(root, 'settings.json');
+    const state = createSettingsFileState({
+      fsPromises: fs, path, settingsFilePath, preferencesFilePath: path.join(root, 'preferences.json'),
+      sanitizeSettingsUpdate: (document) => document, logger: { warn: () => {} },
+    });
+    expect(await state.readAuthoritativeSettings()).toEqual({});
+    await fs.writeFile(settingsFilePath, '{');
+    await expect(state.readAuthoritativeSettings()).rejects.toThrow('Cannot read settings.json');
+    await fs.writeFile(settingsFilePath, '{"leadsAutoCompact":false}');
+    expect(await state.readAuthoritativeSettings()).toEqual({ leadsAutoCompact: false });
+    await fs.writeFile(settingsFilePath, '{');
+    await expect(state.readAuthoritativeSettings()).rejects.toThrow('Cannot read settings.json');
+    await fs.writeFile(settingsFilePath, '{"themeId":"dark"}');
+    expect(await state.readAuthoritativeSettings()).toEqual({ themeId: 'dark' });
+  });
+
   it('does not let a late publication acknowledgment replace a newer externally read snapshot', async () => {
     const { state, settingsFilePath, settle, changes } = await fixture();
     const revision = state.getRevision('settings');

@@ -1,5 +1,8 @@
 import { answeredQuestionKey, type LeadQuestion } from '@/lib/sessionLead';
-import type { QuestionDraft } from './LeadQuestionCard';
+
+export type QuestionDraft = { pick?: string; note: string; noteOpen?: boolean; noteOnly?: boolean };
+
+export const isDecided = (draft: QuestionDraft | undefined): boolean => draft?.pick !== undefined || draft?.noteOnly === true;
 
 export type DigestDraft = {
   answers: ReadonlyMap<string, QuestionDraft>;
@@ -30,7 +33,5 @@ export const sendsOnLastChoice = (
   draft: Pick<DigestDraft, 'answers' | 'suggestions'>,
   openCards: readonly string[],
   openSuggestions: readonly string[],
-): boolean => openCards.every((key) => {
-  const answer = draft.answers.get(key);
-  return answer?.pick !== undefined && !answer.noteOpen && answer.note.trim() === '';
-}) && openSuggestions.every((item) => draft.suggestions.has(item));
+): boolean => openCards.every((key) => isDecided(draft.answers.get(key)))
+  && openSuggestions.every((item) => draft.suggestions.has(item));

@@ -13,17 +13,19 @@ import { fileArtifactsI18n } from './file-artifacts.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
+import { mcpAppsI18n } from './mcp-apps.i18n';
 import { browserAuthI18n } from './browser-auth.i18n';
 import { accountLoginI18n } from './account-login.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
-import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n'; import { machineUpdateI18n } from './machine-update.i18n';
+import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n'; import { connectLinkHeadersI18n } from './connect-link-headers.i18n'; import { machineUpdateI18n } from './machine-update.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
 import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
 import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
+import { folderGoneI18n } from './folder-gone.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
 import { sessionNoticesI18n } from './session-notices.i18n';
 import { settingsHintsI18n } from './settings-hints.i18n';
@@ -34,7 +36,9 @@ import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
+import { workStatusAccountsI18n } from './work-status-accounts.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
+import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
@@ -183,17 +187,19 @@ export const dict = {
   ...fileContentSearchI18n.tr,
   ...fileEditorAidsI18n.tr,
   ...htmlRenderI18n.tr,
+  ...mcpAppsI18n.tr,
   ...browserAuthI18n.tr,
   ...accountLoginI18n.tr,
   ...documentToolbarI18n.tr,
   ...uiBlocksI18n.tr,
-  ...updateDialogCanaryI18n.tr, ...updateIdleI18n.tr, ...machineUpdateI18n.tr,
+  ...updateDialogCanaryI18n.tr, ...updateIdleI18n.tr, ...connectLinkHeadersI18n.tr, ...machineUpdateI18n.tr,
   ...aboutReleaseNotesI18n.tr,
   ...themePackageI18n.tr,
   ...connectionUnavailableI18n.tr,
   ...partLoadFailedI18n.tr,
   ...updateCheckErrorsI18n.tr,
   ...secretRequestI18n.tr,
+  ...folderGoneI18n.tr,
   ...questionsInChatI18n.tr,
   ...sessionNoticesI18n.tr,
   ...settingsHintsI18n.tr,
@@ -204,7 +210,9 @@ export const dict = {
   ...connectionHeartbeatI18n.tr,
   ...machineUsageI18n.tr,
   ...openCodeProxyI18n.tr,
+  ...workStatusAccountsI18n.tr,
   ...compactionSettingsI18n.tr,
+  ...usageAccountSourceI18n.tr,
   ...heapSnapshotI18n.tr,
   ...consoleBudgetsI18n.tr,
   ...imageToolI18n.tr,
@@ -311,7 +319,9 @@ export const dict = {
   'common.language.turkish': 'Türkçe',
   'common.language.arabic': 'Arapça',
   'common.language.hebrew': 'İbranice',
+  'common.language.italian': 'İtalyanca',
   'common.language.dutch': 'Felemenkçe',
+  'common.language.galician': 'Galiçyaca',
   'common.revealPath.finder': 'Finder\'da göster',
   'common.revealPath.fileExplorer': 'Dosya Gezgini\'nde aç',
   'common.revealPath.fileManager': 'Dosya Yöneticisi\'nde aç',
@@ -2192,7 +2202,7 @@ export const dict = {
   'chat.suggestion.applyAria': 'Önerilen mesajı kullan',
   'chat.suggestion.dismissAria': 'Öneriyi kapat',
   'header.actions.toggleTerminalPanelAria': 'Terminal panelini aç/kapat',
-  'terminalView.stream.processExitedMessage': '\\r\\n[İşlem sonlandı{exitCodeSegment}{signalSegment}]\\r\\n',
+  'terminalView.stream.processExitedMessage': '\r\n[İşlem sonlandı{exitCodeSegment}{signalSegment}]\r\n',
   'terminalView.stream.processExitedWithCode': ', kod: {exitCode}',
   'terminalView.stream.processExitedWithSignal': ' (sinyal: {signal})',
   'terminalView.error.sessionEnded': 'Terminal session\'ı sonlandı',
@@ -2453,6 +2463,8 @@ export const dict = {
   'chat.promptNavigator.aria': 'Prompt gezinmesi',
   'chat.promptNavigator.currentPrompt': 'Mevcut prompt',
   'chat.promptNavigator.loadMore': 'Daha fazla prompt yükle',
+  'chat.promptNavigator.searchPlaceholder': 'Prompt ara...',
+  'chat.promptNavigator.emptySearch': 'Eşleşen prompt yok',
   'chat.timeline.relative.justNow': 'az önce',
   'chat.timeline.relative.minutesAgo': '{count} dk önce',
   'chat.timeline.relative.hoursAgo': '{count} sa önce',
@@ -2666,6 +2678,7 @@ export const dict = {
   'chat.messageBody.toast.generateImageFailed': 'Görsel oluşturulamadı',
   'chat.chatInput.actions.commands': 'Komutlar',
   'chat.chatInput.actions.attachFiles': 'Dosya ekle',
+  'chat.chatInput.actions.takePhoto': 'Fotoğraf çek',
   'chat.chatInput.actions.addAttachment': 'Ek ekle',
   'chat.chatInput.actions.modelAgentSettings': 'Model ve agent ayarları',
   'chat.chatInput.actions.sendMessageAria': 'Mesaj gönder',
@@ -2711,6 +2724,7 @@ export const dict = {
   'chat.chatInput.toast.agentUnavailable': '"{agent}" agent\'ı bu session\'ın klasöründe yok. Başka bir agent seçip yeniden gönder.',
   'chat.chatInput.toast.skillLoadFailed': '"{skill}" skill\'i MCP sunucusundan yüklenemedi. Ayarlar\'da sunucunun bağlı olduğunu kontrol edip yeniden gönder.',
   'chat.chatInput.toast.clipboardAttachFailed': 'Panodan görsel eklenemedi',
+  'chat.chatInput.toast.photoAttachFailed': 'Fotoğraf okunamadı',
   'chat.chatInput.toast.clipboardTextAttachFailed': 'Yapıştırılan metin dosya olarak eklenemedi',
   'chat.chatInput.largeTextPaste.title': 'Büyük metin algılandı',
   'chat.chatInput.largeTextPaste.attach': 'Dosya olarak ekle',
@@ -2726,7 +2740,7 @@ export const dict = {
   'chat.chatInput.toast.imagesSentAsPathsForTextModel': '{model} görsel okuyamıyor. Mesaj, {files} için ona bir dosya yolu verecek.',
   'chat.chatInput.toast.textModelImageSaveFailed': "{files}, aracının açabilmesi için kaydedilemedi. Mesaj gönderilmedi. Yeniden deneyin veya bu dosyaları okuyabilen bir model seçin.",
   'chat.chatInput.toast.imageCopySaveFailed': '{files} kaydedilemedi.',
-  'chat.chatInput.toast.someFilesSkipped': 'Bazı dosyalar atlandı:\\n{summary}',
+  'chat.chatInput.toast.someFilesSkipped': 'Bazı dosyalar atlandı:\n{summary}',
   'chat.chatInput.toast.sharedFileTooLarge': 'çok büyük',
   'chat.chatInput.toast.sharedFileBatchLimit': 'paylaşım boyutu sınırı',
   'chat.chatInput.toast.sharedFileTooMany': 'çok fazla dosya',
@@ -2747,6 +2761,7 @@ export const dict = {
   'chat.chatInput.draftPicker.searchBranches': 'Branch\'lerde ara...',
   'chat.chatInput.draftPicker.noProjectsFound': 'Proje bulunamadı.',
   'chat.chatInput.draftPicker.addProject': 'Proje ekle…',
+  'chat.chatInput.draftPicker.noBranchesFound': 'Dal veya çalışma ağacı bulunamadı.',
   'chat.chatInput.worktrees': 'Worktree\'ler',
   'chat.chatInput.worktreeQuick': 'Hızlı worktree',
   'chat.chatInput.worktreeCustom': 'Yeni worktree…',
@@ -3545,13 +3560,15 @@ export const dict = {
   'common.duration.secondsCompact': '{seconds} sn',
   'common.duration.minutesSecondsCompact': '{minutes}dk {seconds}sn',
   'common.duration.hoursMinutesCompact': '{hours}sa {minutes}dk',
+  'common.duration.daysHoursCompact': '{days} gün {hours} sa',
   'contextFileOpen.failure.tooLarge': '{name} açılamayacak kadar büyük',
   'contextFileOpen.failure.tooLargeDetail': '{count} satırdan fazla · {size}',
   'contextFileOpen.failure.tooLargeSize': '{limit} üzeri · {size}',
   'contextFileOpen.failure.missing': '{name} bulunamadı',
   'contextFileOpen.failure.unreadable': '{name} açılamadı',
   'quota.window.5h': '5 Saatlik',
-  'quota.window.7d': '7 Günlük Limit',
+  'quota.reset.inDuration': '{duration} içinde',
+  'quota.reset.lessThanMinute': 'bir dakikadan az',
   'quota.window.extraUsage': 'Ek Kullanım',
   'quota.window.weekly': 'Haftalık',
   'quota.window.daily': 'Günlük',

@@ -18,6 +18,7 @@ import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { MobileSheetRow, MobileSheetSearch, MobileSheetSection } from '@/components/ui/MobileSheetList';
 import { useRevealOnExpand } from '@/hooks/useRevealOnExpand';
+import { useVirtualRows } from '@/hooks/useVirtualRows';
 import type { Label } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
 import { isIMECompositionEvent } from '@/lib/ime';
@@ -35,6 +36,7 @@ export type ReferenceFilterGroup = {
     options: { value: string; label: string }[];
     onSelect: (value: string) => void;
     taken: boolean;
+    searchable?: boolean;
 };
 
 export type ReferenceFilterLabelSection =
@@ -324,6 +326,233 @@ const LabelSection: React.FC<{ section: ReferenceFilterLabelSection; mobile: boo
         : <LocalLabelSection section={section} mobile={mobile} />
 );
 
+const SAVED_FILTER_ROW_HEIGHT = 32;
+
+const useShownSavedFilters = (group: ReferenceFilterGroup) => {
+    const [query, setQuery] = React.useState('');
+    const named = React.useMemo(() => group.options.filter((option) => option.value !== ''), [group.options]);
+    const all = React.useMemo(() => group.options.filter((option) => option.value === ''), [group.options]);
+    const shown = React.useMemo(
+        () => (query.trim() ? rankByQuery(named, query, (option) => [option.label]) : named),
+        [named, query],
+    );
+    return { query, setQuery, all, shown };
+};
+
+const SavedFilterList: React.FC<{
+    options: ReferenceFilterGroup['options'];
+    value: string;
+    label: string;
+    renderRow: (option: ReferenceFilterGroup['options'][number], selected: boolean) => React.ReactNode;
+}> = ({ options, value, label, renderRow }) => {
+    const { listRef, virtualItems, totalSize, measureElement } = useVirtualRows({
+        count: options.length,
+        rowHeight: SAVED_FILTER_ROW_HEIGHT,
+        itemKey: (index) => options[index]?.value ?? index,
+    });
+    return (
+        <div ref={listRef} data-saved-filter-list role="group" aria-label={label} className="max-h-48 overflow-y-auto py-1">
+            <div className="relative w-full" style={{ height: totalSize }}>
+                {virtualItems.map((row) => {
+                    const option = options[row.index];
+                    if (!option) return null;
+                    return (
+                        <div
+                            key={row.key}
+                            data-index={row.index}
+                            ref={measureElement}
+                            className="absolute inset-s-0 top-0 w-full"
+                            style={{ transform: `translateY(${row.start}px)` }}
+                        >
+                            {renderRow(option, option.value === value)}
+                        </div>
+                    );
+                })}
+            </div>
+        </div>
+    );
+};
+
+const SavedFilterCheck: React.FC<{ selected: boolean }> = ({ selected }) => (
+    <span className="flex size-4 shrink-0 items-center justify-center">
+        {selected ? <Icon name="check" className="size-3.5" /> : null}
+    </span>
+);
+
+const SavedFilterOption: React.FC<{
+    id: string;
+    option: ReferenceFilterGroup['options'][number];
+    selected: boolean;
+    active: boolean;
+    onClick: () => void;
+}> = ({ id, option, selected, active, onClick }) => (
+    <button
+        type="button"
+        role="option"
+        id={id}
+        aria-selected={selected}
+        data-active={active ? 'true' : undefined}
+        onClick={onClick}
+        className={cn(
+            'relative flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start typography-meta outline-hidden select-none hover:bg-interactive-hover',
+            active && 'bg-interactive-hover text-interactive-hover-foreground',
+        )}
+    >
+        <SavedFilterCheck selected={selected} />
+        <span className="min-w-0 flex-1 truncate">{option.label}</span>
+    </button>
+);
+
+const DesktopSavedFilterGroup: React.FC<{
+    group: ReferenceFilterGroup;
+    onDone?: () => void;
+}> = ({ group, onDone }) => {
+    const { query, setQuery, all, shown } = useShownSavedFilters(group);
+    const options = React.useMemo(() => [...all, ...shown], [all, shown]);
+    const { listRef, virtualItems, totalSize, measureElement, scrollToIndex } = useVirtualRows({
+        count: options.length,
+        rowHeight: SAVED_FILTER_ROW_HEIGHT,
+        itemKey: (index) => index,
+    });
+    const [active, setActiveState] = React.useState(0);
+    const activeRef = React.useRef(0);
+    const setActive = (index: number) => {
+        activeRef.current = index;
+        setActiveState(index);
+        scrollToIndex(index);
+    };
+    const choose = (option: ReferenceFilterGroup['options'][number] | undefined) => {
+        if (!option) return;
+        group.onSelect(option.value);
+        onDone?.();
+    };
+    const move = (delta: number) => setActive(
+        Math.max(0, Math.min(options.length - 1, Math.min(activeRef.current, options.length - 1) + delta)),
+    );
+    const changeQuery = (value: string) => {
+        setQuery(value);
+        setActive(0);
+    };
+    const activeIndex = Math.min(active, Math.max(options.length - 1, 0));
+    const listId = React.useId();
+    const optionId = (index: number) => `${listId}-option-${index}`;
+    return (
+        <div className="min-h-0" onKeyDown={(event) => { if (!shouldDismissDropdown(event)) event.stopPropagation(); }}>
+            <div data-slot="command-input-wrapper" className="flex h-8 items-center gap-2 border-b px-3">
+                <Icon name="search" className="size-4 shrink-0 opacity-50" />
+                <input
+                    type="text"
+                    role="combobox"
+                    aria-label={group.label}
+                    aria-expanded
+                    aria-controls={listId}
+                    aria-activedescendant={options.length > 0 ? optionId(activeIndex) : undefined}
+                    aria-autocomplete="list"
+                    placeholder={group.label}
+                    value={query}
+                    onChange={(event) => changeQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                        if (isIMECompositionEvent(event)) {
+                            event.stopPropagation();
+                            return;
+                        }
+                        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            move(event.key === 'ArrowDown' ? 1 : -1);
+                            return;
+                        }
+                        if (event.key === 'Home' || event.key === 'End') {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            setActive(event.key === 'Home' ? 0 : Math.max(options.length - 1, 0));
+                            return;
+                        }
+                        if (event.key === 'Enter') {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            choose(options[activeIndex]);
+                            return;
+                        }
+                        handleDropdownNavigationKey(event, (key) => move(key === 'ArrowDown' ? 1 : -1));
+                    }}
+                    className="flex h-8 min-w-0 flex-1 rounded-lg bg-transparent py-2 text-foreground outline-none placeholder:text-muted-foreground typography-meta"
+                />
+            </div>
+            <div
+                ref={listRef}
+                id={listId}
+                role="listbox"
+                aria-label={group.label}
+                className="max-h-48 overflow-y-auto py-1"
+            >
+                <div className="relative w-full" style={{ height: totalSize }}>
+                    {virtualItems.map((row) => {
+                        const option = options[row.index];
+                        if (!option) return null;
+                        return (
+                            <div
+                                key={row.key}
+                                data-index={row.index}
+                                ref={measureElement}
+                                className="absolute inset-s-0 top-0 w-full"
+                                style={{ transform: `translateY(${row.start}px)` }}
+                            >
+                                <SavedFilterOption
+                                    id={optionId(row.index)}
+                                    option={option}
+                                    selected={option.value === group.value}
+                                    active={row.index === activeIndex}
+                                    onClick={() => choose(option)}
+                                />
+                            </div>
+                        );
+                    })}
+                </div>
+            </div>
+        </div>
+    );
+};
+
+const MobileSavedFilterGroup: React.FC<{
+    group: ReferenceFilterGroup;
+    onDone?: () => void;
+}> = ({ group, onDone }) => {
+    const { query, setQuery, all, shown } = useShownSavedFilters(group);
+    const choose = (value: string) => {
+        group.onSelect(value);
+        onDone?.();
+    };
+    return (
+        <>
+            <MobileSheetSearch value={query} onChange={setQuery} placeholder={group.label} />
+            {all.map((option) => (
+                <MobileSheetRow key={option.value} selected={option.value === group.value} onClick={() => choose(option.value)}>
+                    {option.label}
+                </MobileSheetRow>
+            ))}
+            <SavedFilterList
+                options={shown}
+                value={group.value}
+                label={group.label}
+                renderRow={(option, selected) => (
+                    <MobileSheetRow selected={selected} onClick={() => choose(option.value)}>
+                        {option.label}
+                    </MobileSheetRow>
+                )}
+            />
+        </>
+    );
+};
+
+const SearchableFilterGroup: React.FC<{
+    group: ReferenceFilterGroup;
+    mobile: boolean;
+    onDone?: () => void;
+}> = ({ group, mobile, onDone }) => (
+    mobile ? <MobileSavedFilterGroup group={group} onDone={onDone} /> : <DesktopSavedFilterGroup group={group} onDone={onDone} />
+);
+
 const MobileReferenceFilterSheet: React.FC<{
     title: string;
     trigger: (open: () => void) => React.ReactNode;
@@ -339,7 +568,9 @@ const MobileReferenceFilterSheet: React.FC<{
             <MobileOverlayPanel open={open} title={title} onClose={() => setOpen(false)}>
                 {groups.map((entry) => (
                     <MobileSheetSection key={entry.label} title={entry.label}>
-                        {entry.options.map((option) => (
+                        {entry.searchable ? (
+                            <SearchableFilterGroup group={entry} mobile onDone={() => setOpen(false)} />
+                        ) : entry.options.map((option) => (
                             <MobileSheetRow
                                 key={option.value}
                                 selected={option.value === entry.value}
@@ -375,6 +606,7 @@ export const ReferenceFilterPanel: React.FC<ReferenceFilterPanelProps> = ({
     positionerClassName,
 }) => {
     const { t } = useI18n();
+    const [open, setOpen] = React.useState(false);
     const pressed = summary !== '';
     const accessibleLabel = ariaLabel ?? (pressed ? `${title}: ${summary}` : title);
     const tooltip = triggerTitle ?? (pressed ? `${title} · ${summary}` : title);
@@ -434,7 +666,7 @@ export const ReferenceFilterPanel: React.FC<ReferenceFilterPanelProps> = ({
     }
 
     return (
-        <DropdownMenu>
+        <DropdownMenu open={open} onOpenChange={setOpen}>
             <DropdownMenuTrigger asChild>{trigger()}</DropdownMenuTrigger>
             <DropdownMenuContent
                 align="end"
@@ -449,13 +681,17 @@ export const ReferenceFilterPanel: React.FC<ReferenceFilterPanelProps> = ({
                     <React.Fragment key={entry.label}>
                         {index > 0 ? <DropdownMenuSeparator /> : null}
                         <DropdownMenuLabel>{entry.label}</DropdownMenuLabel>
-                        <DropdownMenuRadioGroup value={entry.value} onValueChange={entry.onSelect}>
-                            {entry.options.map((option) => (
-                                <DropdownMenuRadioItem key={option.value} value={option.value} disabled={entry.taken} className={entry.taken ? 'opacity-50' : undefined}>
-                                    {option.label}
-                                </DropdownMenuRadioItem>
-                            ))}
-                        </DropdownMenuRadioGroup>
+                        {entry.searchable ? (
+                            <SearchableFilterGroup group={entry} mobile={false} onDone={() => setOpen(false)} />
+                        ) : (
+                            <DropdownMenuRadioGroup value={entry.value} onValueChange={entry.onSelect}>
+                                {entry.options.map((option) => (
+                                    <DropdownMenuRadioItem key={option.value} value={option.value} disabled={entry.taken} className={entry.taken ? 'opacity-50' : undefined}>
+                                        {option.label}
+                                    </DropdownMenuRadioItem>
+                                ))}
+                            </DropdownMenuRadioGroup>
+                        )}
                     </React.Fragment>
                 ))}
                 {labelSection ? (

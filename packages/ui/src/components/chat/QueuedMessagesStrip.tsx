@@ -1,4 +1,5 @@
 import React, { memo } from 'react';
+import { useChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import {
     DndContext,
     MouseSensor,
@@ -64,6 +65,7 @@ interface QueuedMessageRowProps {
 
 const QueuedMessageRow: React.FC<QueuedMessageRowProps> = ({ message, target, composerAgentName, onEdit, onSend, lead }) => {
     const { t } = useI18n();
+    const offline = useChatActionUnavailable();
     const removeFromQueue = useMessageQueueStore((state) => state.removeFromQueue);
     const firstLine = getQueuedMessagePreview(message);
     const capturedAgentName = message.sendConfig?.agent;
@@ -120,11 +122,12 @@ const QueuedMessageRow: React.FC<QueuedMessageRowProps> = ({ message, target, co
                                 variant="ghost"
                                 size="sm"
                                 onClick={() => onSend(message)}
+                                disabled={offline}
                                 onMouseDown={(event) => event.preventDefault()}
                                 className={ROW_ACTION_CLASS}
                             >
                                 <Icon name="send-plane" className="size-3.5" aria-hidden="true" />
-                                {t('chat.queuedMessage.send')}
+                                {t(offline ? 'connection.unavailable.reconnectToSend' : 'chat.queuedMessage.send')}
                             </Button>
                         </TooltipTrigger>
                         <TooltipContent side="top" sideOffset={6}>{t('contextTooltips.chat.queueSend')}</TooltipContent>

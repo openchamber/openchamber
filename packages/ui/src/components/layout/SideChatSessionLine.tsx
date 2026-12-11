@@ -48,11 +48,11 @@ export const SideChatSessionLine: React.FC<{ sessionId: string; directory: strin
         <span dir="auto" className="min-w-0 grow truncate">
           {tail.map((part, index) => (
             <React.Fragment key={index}>
-              {index > 0 || projectLabel || branchLabel ? <span aria-hidden="true" className={index > 0 ? 'mx-1.5' : 'me-1.5'}>·</span> : null}
+              {index > 0 || projectLabel || branchLabel ? <span className="whitespace-pre">{index > 0 ? ' · ' : '· '}</span> : null}
               {part}
             </React.Fragment>
           ))}
-          {effort ? <span className="opacity-60"><span aria-hidden="true" className="mx-1">/</span>{effort}</span> : null}
+          {effort ? <span className="whitespace-pre opacity-60">{' / '}{effort}</span> : null}
         </span>
       ) : null}
     </div>

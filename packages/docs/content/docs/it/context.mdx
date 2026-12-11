@@ -1,0 +1,38 @@
+---
+title: Contesto
+description: Guarda quanta memoria del modello sta usando una sessione.
+---
+
+# Contesto
+
+Ogni modello può tenere a mente solo una certa quantità di conversazione alla volta: il suo contesto. OpenChamber mostra quanto è pieno, così capisci quando una sessione si avvicina al limite e una risposta potrebbe iniziare a perdere i dettagli più vecchi.
+
+## L'indicatore rapido
+
+Mentre chatti, un piccolo indicatore mostra la percentuale di contesto usata. Cambia colore man mano che si riempie:
+
+- verde — tanto spazio libero
+- giallo — si sta riempiendo (circa tre quarti)
+- rosso — quasi pieno
+
+Passaci sopra con il puntatore (o toccalo su mobile) per vedere il numero esatto di token.
+
+## Il pannello completo del contesto
+
+Apri la scheda **Contesto** nella barra laterale destra per un quadro più completo della sessione corrente:
+
+- il modello in uso e quando è iniziata la sessione
+- i token totali rispetto al limite del modello
+- i totali di messaggi e costi
+- una suddivisione dei token dell'ultima risposta
+- una ripartizione approssimativa di cosa occupa il contesto (i tuoi messaggi, quelli dell'agente, l'output degli strumenti e tutto ciò che la stima non riesce ad attribuire: il prompt, gli schemi degli strumenti e degli MCP, le skill)
+
+La ripartizione è misurata sulla stessa cifra della finestra mostrata sopra, quindi i quattro segmenti sommati danno i token usati. La ripartizione in sé è una stima, non un conteggio esatto: usala per capire cosa sta riempiendo la finestra, non per la fatturazione.
+
+## Cosa fare quando è pieno
+
+Avvia una nuova sessione per una nuova attività invece di far crescere una sessione all'infinito. Un contesto più breve è più veloce e mantiene il modello concentrato.
+
+## Correlati
+
+- [Progetti](/it/projects/) — le sessioni sono raggruppate per progetto

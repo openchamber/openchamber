@@ -102,9 +102,9 @@ own data fetching and reconciliation; the layout's right slot owns column width.
   stamps copied onto parts, because they are not observed first-output times.
   Trailing plumbing records do not move a turn's conversation boundary. Positive
   waits below 50ms remain distinguishable from zero when formatting seconds.
-- Quota aliases identify the same billed account. `claude-agent` and
-  `claude-code` use the Claude subscription reported by `claude`; `kilocode` and
-  `kilo-code` use the Kilo Gateway account reported by `kilo`.
+- Quota aliases match providers for display, not account identities. A Claude
+  Code home or Codex CLI login can belong to a different account from the one
+  selected in OpenCode.
 - A compact usage summary prefers the provider's cap rows. When OpenRouter
   reports a monthly total and no cap, the total is the summary, so monthly
   spending cannot displace a lifetime or monthly cap. When the total is unknown
@@ -372,9 +372,9 @@ readout (`prRowTarget.ts`).
 
 ## Data sources
 
-Everything is read from already-warm caches. The panel adds no aggregated
-endpoint; quota data refreshes through the shared fixed three-minute quota timer,
-which requests only providers enabled for this panel.
+Compact quota data refreshes through the shared three-minute quota timer, which
+requests only providers enabled for this panel. Expanded account usage starts
+its own read when requested.
 
 | Block | Source | Notes |
 |---|---|---|
@@ -963,6 +963,14 @@ The account name truncates first in a narrow panel, and its full text is the
 row's tooltip: the label sits under the row's click target, so a `title` on the
 name itself would never show.
 
+### Why compact labels travel with the quota result
+
+The reader knows which credential it used. Joining to the active account in
+the client would give another login's name to CLI or home readings and would
+add an inventory read to compact. Unidentified local readings name only their
+source (Claude Code, `CLAUDE_CODE_OAUTH_TOKEN` or Codex CLI) and say in the
+tooltip that the account is unknown.
+
 ### Why folded provider rows stay mounted
 
 The provider body uses `hidden` to leave the layout, tab order and accessibility
@@ -971,30 +979,31 @@ reset already underway, making a second press possible on reopening.
 
 ## Limit resets
 
-Under a provider's limit rows, inside the same fold, the Usage section lists the
-limit resets the account still holds (Claude's "Limit resets", Codex's banked
-resets), one row per kind of reset: what it restores,
-when the first of them ends, and how many are left. The end time takes the
-format of the reset time on the limit rows above it (`formatQuotaResetShort`,
-so the hour shows in the last week). When the row is tight the name truncates
-and the date and count stay whole; the row's tooltip carries the full name and
-the full date.
-The count is muted text like the other values. The server groups and counts
+A limit reset the account still holds (Claude's "Limit resets", Codex's banked
+resets) is an icon before the value of the limit it refills
+(`limitResetPlacement.ts`): a 5-hour reset on the 5-hour row, a weekly one on
+the weekly row, a model's on that model's row. A reset with no row of its own
+(Codex's general credit, a model the user hid) sits on the first row with a
+percentage; only a provider with no limit rows at all gets a row of its own for
+its resets. The icon's tooltip says what it restores, how many are left and when
+the first of them ends (`formatQuotaResetLabel`). The server groups and counts
 them (`packages/web/server/lib/quota/DOCUMENTATION.md`, *Limit resets*); the
 panel only words the kind.
 
-The list is not part of the usage result. `components/usage/useLimitResets.ts`
+The list is not part of the usage result. `hooks/useLimitResets.ts`
 reads it for Claude and Codex from the session's machine
 (`GET /api/quota/<provider>/limit-resets`) only while someone looks at it: when
 the panel is visible and the Usage section is open, when the section's refresh
 is pressed while it is open, and after a spend. Usage polling never asks for it,
 because the Claude list is only given to a request that names itself Claude
 Code. A failed read keeps the provider's last list for that machine, and another
-machine's list never shows. A provider that reports none gets no row; one that
-reports resets and no limits still gets its fold, with the reset rows alone.
+machine's list never shows. The icons belong to a provider's compact group,
+which the account view keeps for every provider it cannot read per login.
 
-A row whose reset can be spent now (`spendable`) carries a quiet icon button
-before the count (`components/usage/UsageLimitResetButton.tsx`). It asks first,
+A reset that can be spent now (`spendable`) makes the icon a button
+(`components/usage/UsageLimitResetButton.tsx`); one that cannot, and every reset
+in VS Code, whose webview has no bridge for the spend route, keeps the icon
+disabled so the count stays one hover away. The button asks first,
 in a dialog with a sentence that says what this kind of reset restores and that
 it cannot be undone; only the dialog's action sends the request, and a second
 press while one is running does nothing. The button spins until the request and
@@ -1006,23 +1015,74 @@ kept. A 4xx without a code was answered in front of the route, an expired UI
 session for one, and reads as not used. The spend goes to the machine whose usage
 is shown and names the sign-in marker the list came with. After a spend,
 confirmed or not, that machine's usage and reset list are read afresh; the usage
-replaces what was shown even when the provider fails that read. The dialog is a sibling of the row, outside the
-row's tooltip, and carries `data-work-status-popup`, so a press in it does not
-close the floating card. VS Code draws no button: its webview has no bridge for the
-spend route.
+replaces what was shown even when the provider fails that read. The dialog
+carries `data-work-status-popup`, so a press in it does not close the floating
+card.
+
+### Why the reset sits on its limit and not on a row of its own
+
+A row per kind of reset repeated, in a sentence, the limit right above it
+("Weekly resets available" under "Weekly"), and with a date and a count took a
+second line's width for one number. On the limit's row the icon says which limit
+it refills by where it is, and the details wait in the tooltip.
 
 ### Why the reset button asks first when the gift button does not
 
-The Z.ai gift button sits on the limit it refills and is disabled while that
-limit is nearly full, so a stray press costs little. A Claude or Codex reset can
-be spent at any usage and is worth a week's allowance, and the row it sits on is
-a count, not a limit; one press without a question would be too easy to regret.
+The Z.ai gift button is disabled while its limit is nearly full, so a stray
+press costs little. A Claude or Codex reset can be spent at any usage and is
+worth a week's allowance; one press without a question would be too easy to
+regret.
 
 ### Why only the work status panel lists them
 
 The usage page and the phone's popover could read the list too. They were asked for here, next to the limits a reset would restore
 while the work is running; the other surfaces stay as they are until someone
 needs the count there.
+
+## Expanded Usage accounts
+
+Web and Electron offer all accounts from the Usage header for a session on
+this computer, and only when some provider holds two or more stored logins the
+account read supports (`GET /api/quota/accounts/readable`, a count that reads
+no provider, asked again on a credential catalog change). With one such login
+or none the view would repeat compact Usage, so the header shows no toggle. A
+paired machine refuses the account read at its route policy
+(`nodes/policy.ts`), so its sessions keep compact Usage only. Compact stays the
+default. With no compact rows, a separate action opens the account view so
+parked-only accounts remain reachable. The toggle shows its pressed state in
+the primary text colour, like the warming toggle, with no fill.
+
+In the account view, a provider with a login the read supports lists those
+logins; every other provider (an external Claude Agent login, API keys,
+providers with no per-login read) keeps its compact group with its limit-reset
+icons, and logins the read does not support are left out instead of listed as
+unavailable. Until the first account read answers, every provider shows its
+compact group. The provider pick, model rows, and used versus remaining display
+stay shared with compact Usage, and so does each provider's remembered fold.
+Compact polling and the reset list keep running in the account view, because it
+shows compact groups too.
+
+The account read starts when the expanded view and panel are visible, and runs
+again on reopen, Refresh, or a credential catalog change. Folding or hiding the
+panel stops client reads. An inventory failure keeps the last rows for that
+runtime and provider selection. A failed account read keeps that account's last sample marked stale with its
+original read time and the known reason in a keyboard-focusable tooltip. The
+tooltip names the server's rate-limit deadline when reported. Refresh in the
+header is the only retry action. An expired login opens the Accounts section
+of its own provider without starting sign-in, changing selection, or refreshing
+tokens, and first points the Providers settings target at the account's machine,
+so an earlier pick of another machine in Settings cannot route the action there. If the provider is disabled, Settings jumps to its existing entry in
+Disabled providers. Providers owns any available sign-in or replacement flow.
+
+### Why the account view falls back to compact groups
+
+Most providers have no per-login read, and Claude's external Claude Agent login
+carries nothing that ties it to a reading. Listing those logins as "Account
+usage unavailable" turned the view into a list of failures that hid the
+readings compact Usage already had, the limit resets included.
+
+VS Code retains its separate compact quota bridge. Hosted and native mobile
+still omit Work Status Usage and keep their existing Usage page and popover.
 
 ## Actions
 

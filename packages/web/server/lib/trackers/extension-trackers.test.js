@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readEnterprisePolicy } from '../enterprise-mode.js';
 import { enterpriseBlockedCapabilities } from '../guests/enterprise.js';
 import { createOutboundHandles } from '../source-control/outbound-handles.js';
-import { createTrackerAccounts, trackerAccountsPersistPath } from './extension-accounts.js';
+import { createTrackerAccounts, trackerAccountKey, trackerAccountsPersistPath } from './extension-accounts.js';
 import { createTrackerOAuth } from './extension-oauth.js';
 import { createExtensionTrackers } from './extension-trackers.js';
 import { createTrackerRegistry } from './registry.js';
@@ -52,7 +52,9 @@ const harness = async (catalog = [guestRow()]) => {
       }
       const data = request.method === 'auth.probe' ? { supported: true }
         : request.method === 'comments.create' ? { comment: { id: 'c-1' } }
-          : { account: { id: 'u-1', login: 'mona' } };
+          : request.method === 'auth.status' ? { account: { id: 'svc-1', login: 'mona' }, instance: state.serviceInstance }
+            : request.method === 'items.get' ? { item: null }
+              : { account: { id: 'u-1', login: 'mona' } };
       return { status: 200, body: JSON.stringify({ ok: true, data }) };
     },
     persistPath: '/data/extensions.json',
@@ -83,6 +85,12 @@ describe('extension trackers follow the catalog', () => {
     expect(h.emitChanged).toHaveBeenCalledTimes(2);
     expect(h.sessionStatus.forget).toHaveBeenCalledWith('ext-youtrack');
     expect(h.revokeGuest).not.toHaveBeenCalled();
+    expect(h.registry.uncached('ext-youtrack')).toBe(false);
+
+    // A tracker its own service signs in is marked so its reads are never shared from the cache.
+    h.state.catalog = [guestRow({ version: '1.2.0', tracker: { ...contribution, auth: { ...contribution.auth, login: { kind: 'service', hint: 'Sign in in the panel' } } } })];
+    await h.trackers.reconcile();
+    expect(h.registry.uncached('ext-youtrack')).toBe(true);
   });
 
   it('a replacement keeps what the old adapter started: a connect in flight still commits', async () => {
@@ -99,7 +107,7 @@ describe('extension trackers follow the catalog', () => {
     const second = await h.registry.implementation('ext-youtrack');
     expect(second).not.toBe(first);
     release();
-    expect(await connecting).toMatchObject({ instance: 'https://yt.example.com', activeAccountId: 'u-1' });
+    expect(await connecting).toMatchObject({ instance: 'https://yt.example.com', activeAccountId: trackerAccountKey('https://yt.example.com', 'u-1') });
     expect((await second.auth.status()).connected).toBe(true);
   });
 
@@ -110,9 +118,54 @@ describe('extension trackers follow the catalog', () => {
     await tracker.auth.connectToken({ instance: 'https://yt.example.com', token: 't' });
     // The adapter asked for a reconcile; wait for it.
     await h.trackers.reconcile();
-    expect(h.registry.descriptor('ext-youtrack').urlPatterns).toEqual([{ host: 'yt.example.com', path: expect.stringContaining('^/issue/') }]);
-    expect((await h.registry.implementation('ext-youtrack')).matchUrl('https://yt.example.com/issue/PROJ-1')).toBe('PROJ-1');
+    expect(h.registry.descriptor('ext-youtrack').urlPatterns).toEqual([{ host: 'yt.example.com', path: expect.stringContaining('^/issue/'), origin: 'https://yt.example.com' }]);
+    expect((await h.registry.implementation('ext-youtrack')).matchUrl('https://yt.example.com/issue/PROJ-1')).toEqual({ identifier: 'PROJ-1', instance: 'https://yt.example.com' });
     expect(h.emitChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it('a service-owned sign-in compiles the links of the server it answered, so a link to it is never searched on the next one', async () => {
+    const serviceOnly = { ...contribution, auth: { login: { kind: 'service', hint: 'Sign in in the panel' } } };
+    const h = await harness([guestRow({ tracker: serviceOnly })]);
+    h.state.serviceInstance = 'https://a.example.com';
+    await h.trackers.reconcile();
+    await (await h.registry.implementation('ext-youtrack')).auth.status();
+    await h.trackers.reconcile();
+    expect(h.registry.descriptor('ext-youtrack').urlPatterns.map((pattern) => pattern.host)).toEqual(['a.example.com']);
+    const tracker = await h.registry.implementation('ext-youtrack');
+    expect(tracker.matchUrl('https://a.example.com/issue/PROJ-1')).toEqual({ identifier: 'PROJ-1', instance: 'https://a.example.com' });
+
+    // The service moves to B: A's link finds nothing and is never sent to B.
+    h.state.serviceInstance = 'https://b.example.com';
+    const before = h.proxied();
+    expect(await tracker.list({ query: 'https://a.example.com/issue/PROJ-1' })).toEqual({ connected: true, items: [], cursor: null, hasMore: false });
+    expect(h.proxied() - before).toBe(1);
+  });
+
+  it('builds link patterns for every connected server and drops one when its last account leaves', async () => {
+    const multi = { ...contribution, capabilities: { ...contribution.capabilities, multipleAccounts: true } };
+    const h = await harness([guestRow({ tracker: multi })]);
+    await h.trackers.reconcile();
+    const tracker = await h.registry.implementation('ext-youtrack');
+    // A client saved before any account already pins its server, as it did before accounts kept one each.
+    await h.accounts.setClient('ext-youtrack', {
+      instance: 'https://c.example.com', clientId: 'client-c',
+      target: { authorizeUrl: 'https://c.example.com/auth', tokenUrl: 'https://c.example.com/token' },
+    });
+    await h.trackers.reconcile();
+    expect(h.registry.descriptor('ext-youtrack').urlPatterns.map((pattern) => pattern.host)).toEqual(['c.example.com']);
+    await tracker.auth.connectToken({ instance: 'https://a.example.com', token: 't' });
+    await h.accounts.connect('ext-youtrack', {
+      instance: 'https://b.example.com', account: { providerId: 'u-2', login: 'bob' }, credential: { kind: 'token', token: 't2', login: null },
+    });
+    await h.trackers.reconcile();
+    expect(h.registry.descriptor('ext-youtrack').urlPatterns.map((pattern) => pattern.host)).toEqual(['a.example.com', 'b.example.com', 'c.example.com']);
+    const second = await h.registry.implementation('ext-youtrack');
+    expect(second.matchUrl('https://b.example.com/issue/PROJ-2')).toEqual({ identifier: 'PROJ-2', instance: 'https://b.example.com' });
+
+    await h.accounts.removeAccount('ext-youtrack', trackerAccountKey('https://b.example.com', 'u-2'));
+    await h.trackers.reconcile();
+    expect(h.registry.descriptor('ext-youtrack').urlPatterns.map((pattern) => pattern.host)).toEqual(['a.example.com', 'c.example.com']);
+    expect((await h.registry.implementation('ext-youtrack')).matchUrl('https://b.example.com/issue/PROJ-2')).toBeNull();
   });
 
   it('detaches a guest that stopped being eligible, stops its comments and handles, and forgets accounts only on removal', async () => {
@@ -144,7 +197,7 @@ describe('extension trackers follow the catalog', () => {
     await h.trackers.reconcile();
     const tracker = await h.registry.implementation('ext-youtrack');
     await h.accounts.connect('ext-youtrack', {
-      instance: 'https://yt.example.com', account: { id: 'u-1', login: 'mona', name: 'Mona' }, credential: { kind: 'token', token: 'secret-1', login: null },
+      instance: 'https://yt.example.com', account: { providerId: 'u-1', login: 'mona', name: 'Mona' }, credential: { kind: 'token', token: 'secret-1', login: null },
     });
     // The catalog applies the policy on every read: a blocked guest keeps its row, loses the grant and names what was blocked.
     h.state.catalog = [guestRow({ capabilityGrants: [], enterpriseBlocked: ['service'] })];

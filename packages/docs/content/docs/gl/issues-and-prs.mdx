@@ -1,0 +1,94 @@
+---
+title: Issues e PR
+description: Explora as issues e pull requests dun proxecto, ou as túas issues de Linear, e comeza a traballar a partir dunha.
+---
+
+# Issues e PR
+
+O taboleiro **Issues e PR** é unha páxina completa que lista as issues e pull requests de GitHub, GitLab, Gitea, Forgejo ou Gerrit dun proxecto (merge requests en GitLab, cambios en Gerrit, que non ten issues), ou as túas issues de Linear. Escolle un elemento e a súa vista previa ábrese ao lado da lista. Mirar aquí outro proxecto non cambia o proxecto no que está o resto da aplicación.
+
+## Abrir o taboleiro
+
+- Fai clic na icona de pull request na cabeceira da barra lateral, xunto ás tarefas programadas e ao arquivo.
+- Escolle **Issues e PR** na paleta de comandos.
+- Preme <kbd>⌘K</kbd> e despois <kbd>B</kbd> (<kbd>Ctrl+K</kbd> e despois <kbd>B</kbd> en Windows e Linux). As mesmas teclas péchano.
+
+Nun teléfono, toca o botón de pull request no pé do menú de sesións. O taboleiro non está dispoñible na extensión de VS Code.
+
+O taboleiro volve abrirse no proxecto, a lapela e o equipo nos que o deixaches.
+
+## Atopar elementos
+
+Todo está nunha fila da barra de ferramentas. Á esquerda está o selector de proxectos, coas iconas dos proxectos e unha busca. Ao seu lado cambias entre **Issues**, **Pull requests** e **Linear**. As issues e as pull requests veñen do propio host do proxecto: GitHub, GitLab, Gitea, Forgejo, Gerrit ou un host que engade unha [extensión](/gl/extensions/#unha-extensión-como-host-git). A lapela **Linear** só aparece despois de conectar Linear. Un proxecto que non está en ningún destes hosts amosa só esa lapela, ou indica que non hai nada que listar. Un remoto nun alias de host de `~/.ssh/config`, como `github.com-work`, non conta como ningún deles.
+
+Un segundo selector xunto ao selector de proxectos escolle o que lista o taboleiro, e aparece cando o cartafol contén máis dun repositorio. Nun cartafol que non é un repositorio Git pero ten repositorios dentro, **Todos os repositorios** vai primeiro e é o predeterminado: o taboleiro lista xuntas as issues e pull requests de cada repositorio de GitHub do cartafol, e cada fila nomea o seu repositorio. A busca funciona en todos eles, tamén cunha ligazón pegada ou un número. Unha nota enriba da lista indica cantos repositorios non se inclúen, por exemplo un en GitLab, Gitea, Forgejo ou Gerrit ou un que ningunha conta conectada pode ler, e o seu menú amosa cales e por que. Escolle un só repositorio para listar só ese.
+
+Un cartafol que é un repositorio Git lístase a si mesmo e segue sendo o predeterminado, cos seus submódulos e checkouts aniñados ao lado para escoller no seu lugar. Alí non se ofrece **Todos os repositorios**, xa que os elementos propios da raíz aparecerían ao lado de si mesmos. O taboleiro lembra a escolla para cada proxecto, e é independente do repositorio que ten seleccionado a vista Git.
+
+Os comentarios, as etiquetas, os revisores e a fusión funcionan no repositorio ao que pertence un elemento. **Nova sesión** segue comezando no cartafol do proxecto. **Cambios** e **Percorrido** abren a pull request no seu propio repositorio e deixan como estaba o repositorio que ten seleccionado a vista Git. Aínda non se ofrece comezar a traballar nun worktree para estes elementos. Unha ligazón a unha issue ou pull request dun destes repositorios ábrese en Seguimento, lida a través dese repositorio. No teléfono ábrese no taboleiro, que tamén a le a través do seu propio repositorio, e a lista queda como estaba. A extensión de VS Code non ten taboleiro, así que nada disto cambia nada alí.
+
+En **Linear** o selector de proxectos convértese nun selector de equipos: escolle **Todos os equipos** ou un equipo. Para un proxecto que só ten **Linear**, o selector de proxectos queda xunto ao selector de equipos, para que poidas cambiar a outro proxecto. Se conectaches máis dun workspace de Linear, cambia de workspace desde o mesmo menú. Como conectar Linear explícase en [Integracións](/gl/integrations/).
+
+A busca admite un título, un número ou unha ligazón pegada. O menú de filtros queda aberto mentres escolles, así que podes combinar filtros. En GitHub o campo tamén admite os seus propios cualificadores (`is:closed`, `label:bug`, `author:@me`), que teñen prioridade sobre o menú.
+
+Para GitHub, GitLab, Gitea, Forgejo e Gerrit:
+
+- Estado: **Abertas**, **Pechadas**, **Todas** e **Fusionadas** para as pull requests
+- Persoas: **Calquera**, **Asignadas a min**, **Creadas por min** e **Revisión solicitada** para as pull requests
+
+O menú **Filtro** tamén lista as etiquetas do repositorio, cunha busca e unha marca por etiqueta; cada marca reduce a lista ao momento. O filtro lémbrase para cada repositorio e lapela.
+
+Para Linear:
+
+- Estado: **Abertas**, **Todas**, **Lista de espera**, **Por facer**, **En curso**, **En revisión**, **Feito**, **Cancelado**, **Duplicado**
+- Persoas: **Calquera**, **Asignadas a min**, **Creadas por min**
+- Prioridade: **Todas as prioridades**, **Urxente**, **Alta**, **Media**, **Baixa**, **Sen prioridade**
+
+## Ler un elemento
+
+A vista previa amosa a descrición, as etiquetas e os comentarios. Nunha issue de Linear, fai clic na pastilla de estado para movela a outro dos estados do equipo.
+
+A fila **Etiquetas** ten un botón de lapis que abre unha lista con busca das etiquetas do repositorio. Marca ou desmarca as que queiras. O cambio gárdase ao pechar a lista, así que varios clics contan como un só cambio. Unha pull request aberta (merge request en GitLab) tamén ten unha fila **Revisores** que funciona igual, coas persoas que poden revisar no repositorio. En GitHub non se ofrece o autor da pull request. As issues de Linear non teñen ningunha das dúas filas.
+
+Unha issue tamén ten unha fila **Asignados**. O seu lapis lista as persoas que se poden asignar no repositorio; escolle a quen asignar, ou quítaos a todos, e o conxunto completo gárdase ao pechar a lista. Un host que non o admite, ou unha persoa que segundo o host non pode escribir, ve os nomes sen o lapis.
+
+Un lapis xunto ao título edita o título e a descrición xuntos. <kbd>⌘</kbd>+<kbd>Enter</kbd> garda (<kbd>Ctrl</kbd>+<kbd>Enter</kbd> en Windows e Linux), <kbd>Esc</kbd> cancela, e despois a vista previa le o que gardou o host. Un elemento aberto mediante unha ligazón non ten lapis, e tampouco un host que non pode cambiar o texto.
+
+As issues e as pull requests listan os elementos que as mencionan na cronoloxía, cada un con quen o mencionou, cando e unha etiqueta (`owner/repo#42` entre repositorios) que o abre. Unha discusión non ten esa lista: GitHub non expón cronoloxía para elas. GitHub, GitLab, Gitea e Forgejo amosan estas filas, e tamén un host engadido por unha extensión que as envíe; Gerrit non amosa ningunha.
+
+## Comentar e revisar
+
+Debaixo da actividade dunha issue ou pull request hai unha caixa de comentarios. **Comentar** publica o teu texto no host do repositorio, e tamén <kbd>⌘</kbd>+<kbd>Enter</kbd> (<kbd>Ctrl</kbd>+<kbd>Enter</kbd> en Windows e Linux). O texto queda na caixa ata que se publica, así que unha publicación fallida non perde nada. Cambiar a outro elemento baleira a caixa. As issues de Linear non a teñen.
+
+Unha pull request aberta (merge request en GitLab) tamén ten **Aprobar** e **Solicitar cambios**, e o texto da caixa vai coa revisión. **Solicitar cambios** precisa un texto que diga que cambiar. A revisión é para os commits que amosa a vista previa: se alguén fixo push despois, rexéitase e a vista previa actualízase para que volvas mirar. En GitLab, **Solicitar cambios** funciona cando es revisor da merge request, e o texto da revisión publícase como un comentario aparte. Se só falla ese comentario, a revisión segue contando e o teu texto queda na caixa.
+
+Un cambio de Gerrit ten unha fila por cada etiqueta do proxecto, como Code-Review e Verified, coas puntuacións que podes dar; escólleas e escolle **Votar**. O teu texto vai cos votos como mensaxe. Os votos van no patchset máis recente, así que non se ofrecen mentres les un anterior.
+
+Un comentario que escribiches ten un menú xunto ao seu botón de envío: **Editar** reescríbeo no sitio e **Eliminar** quítao despois de preguntar. Unha resposta edítase e quítase do mesmo xeito. As dúas actúan no host, así que o comentario cambia para todos.
+
+## Comezar a traballar
+
+As accións están na parte inferior da vista previa.
+
+- **Nova sesión** abre unha sesión nova no proxecto co elemento anexo á caixa de mensaxe. Escribes ti a primeira mensaxe.
+- **Nova sesión nun worktree…** nunha issue, ou **Facer checkout nun worktree…** nunha pull request, abre o diálogo Novo worktree co elemento xa escollido. Unha pull request fai checkout da súa propia rama. Consulta [Sesións en worktrees](/gl/worktrees/).
+
+Para unha issue de Linear, **Comezar en** amosa o proxecto no que comezará a sesión. É o proxecto asignado ao equipo da issue na tarxeta de Linear en [Integracións](/gl/integrations/). Sen asignación de equipo é o proxecto predeterminado e, sen el, o último proxecto que amosou o taboleiro. Podes escoller alí outro proxecto para esta issue.
+
+## Pull requests
+
+A vista previa dunha pull request tamén amosa a súa rama, o seu tamaño (liñas engadidas e quitadas, e ficheiros modificados), as súas comprobacións e a súa revisión. Onde o host o permite, un lapis xunto á rama base lista as ramas do repositorio, sen a que xa usa a pull request; escoller unha move a pull request a ela, e a vista previa amosa a nova base cando o host a ten. O fluxo **Actividade** pon os comentarios, os veredictos de revisión e os commits máis recentes na orde en que ocorreron. Os commits que chegaron seguidos agrúpanse, así podes ver a que commits respondeu unha revisión.
+
+Hai dous botóns xunto ao tamaño. **Cambios** abre o diff da pull request no panel lateral e **Percorrido** abre o seu [percorrido](/gl/walkthrough/). Se a aplicación está noutro proxecto, primeiro cambia ao proxecto da PR. Nun teléfono, **Cambios** abre a PR na lapela **Git** do caixón do espazo de traballo; **Percorrido** só está no escritorio e na web.
+
+Na parte inferior, **Fusionar** pregunta antes de fusionar e usa o teu método de fusión habitual. A pastilla de estado xunto ao título abre un menú que cambia a solicitude de cambios entre **Converter en borrador** e **Lista para revisión**, onde o host o admite, e péchaa ou reábrea. Unha pull request aberta que non é borrador tamén ofrece **Actualizar a rama** ou **Facer rebase sobre a base**, onde o host o admite; o host pode rematar en segundo plano, así que o elemento só indica que o traballo comezou.
+
+En Gerrit a vista previa tamén amosa o tema do cambio e se é privado ou un traballo en curso. Cando un cambio ten máis dun patchset, un selector xunto a **Cambios** escolle de cal veñen os ficheiros e o diff; comeza no máis recente. **Fusionar** é **Enviar**, e queda desactivado ata que se cumpren os requisitos de envío do cambio, cos que faltan nomeados ao lado. **Pechar** e **Reabrir** son **Abandonar o cambio** e **Restaurar o cambio**.
+
+O mesmo menú pecha unha issue ou pull request aberta (**Pechar a issue**, **Pechar a pull request**, **Pechar a merge request** en GitLab) e reabre unha pechada (**Reabrir a issue**, **Reabrir a pull request**, **Reabrir a merge request**). Ningunha das dúas accións pregunta antes, xa que se poden desfacer. Unha pull request fusionada non ten esa opción. En GitHub, pechar unha issue ofrece **Pechar como completada**, **Pechar como non planificada** e **Pechar como duplicada**, que o host garda e amosa a todos; os demais hosts pechan sen motivo.
+
+## Relacionado
+
+- [Hosts de Git](/gl/github/): conecta GitHub, GitLab, Gitea, Forgejo ou Gerrit e anexa elementos ás mensaxes
+- [Sesións en worktrees](/gl/worktrees/): onde comezan as sesións en worktrees
+- [Integracións](/gl/integrations/): conecta Linear e asigna equipos a proxectos

@@ -134,4 +134,22 @@ export const customProviderPricesI18n = {
     'settings.providers.page.custom.models.cacheWritePrice': 'מחיר כתיבה למטמון',
     'settings.providers.page.custom.error.price': 'יש להזין מספר 0 ומעלה',
   },
+  it: {
+    'settings.providers.page.custom.models.prices': "Prezzi per 1M di token (USD)",
+    'settings.providers.page.custom.models.pricesInfo': "Usati per i costi delle sessioni e nel selettore dei modelli. Lascia vuoti tutti e quattro per mantenere il prezzo di Valori predefiniti dei modelli, se impostato.",
+    'settings.providers.page.custom.models.inputPrice': "Prezzo input",
+    'settings.providers.page.custom.models.outputPrice': "Prezzo output",
+    'settings.providers.page.custom.models.cacheReadPrice': "Prezzo lettura cache",
+    'settings.providers.page.custom.models.cacheWritePrice': "Prezzo scrittura cache",
+    'settings.providers.page.custom.error.price': "Inserisci un numero pari o superiore a 0",
+  },
+  gl: {
+    "settings.providers.page.custom.models.prices": "Prezos por millón de tokens (USD)",
+    "settings.providers.page.custom.models.pricesInfo": "Úsanse para o custo das sesións e para o selector de modelos. Deixa os catro baleiros para manter o prezo dos valores predeterminados do modelo, se hai un.",
+    "settings.providers.page.custom.models.inputPrice": "Prezo de entrada",
+    "settings.providers.page.custom.models.outputPrice": "Prezo de saída",
+    "settings.providers.page.custom.models.cacheReadPrice": "Prezo de lectura da caché",
+    "settings.providers.page.custom.models.cacheWritePrice": "Prezo de escritura da caché",
+    "settings.providers.page.custom.error.price": "Introduce un número igual ou maior que 0",
+  },
 };

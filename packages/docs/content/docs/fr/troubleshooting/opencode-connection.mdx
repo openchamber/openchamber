@@ -5,18 +5,19 @@ description: Corrigez OpenChamber lorsqu’il ne se connecte pas à son serveur 
 
 # Connexion à OpenCode
 
-Si OpenChamber se charge mais reste bloqué sur « OpenCode redémarre », ou si le chat ne répond pas, le serveur auquel il parle n’est pas joignable. Suivez ces vérifications.
+Si OpenChamber se charge mais affiche **OpenCode ne répond pas**, ou si le démarrage s’arrête sur **Le démarrage a échoué** en indiquant qu’OpenCode n’est pas prêt, le serveur auquel il parle n’est pas joignable. Suivez ces vérifications.
 
-## Il reste bloqué sur « OpenCode redémarre »
+## Il affiche « OpenCode ne répond pas »
 
-- laissez-lui un moment juste après le lancement — cet état est normal pendant le démarrage du serveur
+- laissez-lui un moment juste après le lancement ; **Le démarrage prend plus de temps que prévu…** est normal pendant le démarrage du serveur
+- appuyez sur **Redémarrer OpenCode**, puis sur **Vérifier à nouveau**
 - vérifiez si le serveur est vivant avec `openchamber status`
 - redémarrez-le avec `openchamber restart`
 - consultez les détails de démarrage avec `openchamber logs`
 
 ## Vous vous connectez à votre propre serveur
 
-Si vous avez configuré OpenChamber pour utiliser un serveur existant, revérifiez la configuration depuis [Serveur OpenCode](/opencode-server/) :
+Si vous avez configuré OpenChamber pour utiliser un serveur existant, revérifiez la configuration depuis [Serveur OpenCode](/fr/opencode-server/) :
 
 - `OPENCODE_HOST` doit inclure le port, sans chemin — par exemple `http://localhost:4096`
 - définissez `OPENCODE_SKIP_START=true` pour qu’OpenChamber ne démarre pas aussi le sien
@@ -30,5 +31,5 @@ Si vous avez configuré OpenChamber pour utiliser un serveur existant, revérifi
 
 ## Pages liées
 
-- [Serveur OpenCode](/opencode-server/) — comment OpenChamber trouve et gère le serveur
-- [Dépannage](/troubleshooting/) — autres problèmes courants
+- [Serveur OpenCode](/fr/opencode-server/) — comment OpenChamber trouve et gère le serveur
+- [Dépannage](/fr/troubleshooting/) — autres problèmes courants

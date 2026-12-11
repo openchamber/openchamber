@@ -1,3 +1,4 @@
+import { useChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import React from 'react';
 import { cn, formatPathForDisplay } from '@/lib/utils';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
@@ -405,6 +406,9 @@ export const PermissionActions: React.FC<{
   variant: 'inline' | 'dock';
 }> = ({ permission, isResponding, onRespond, variant }) => {
   const { t } = useI18n();
+  const offline = useChatActionUnavailable();
+  const disabled = isResponding || offline;
+  const reason = offline ? <span className="typography-meta text-muted-foreground">{t('connection.unavailable.reconnectToSubmit')}</span> : null;
   const always = useAlwaysLabel(permission);
   const hasSave = always.full !== undefined;
   const canSave = canSavePermission(permission.save);
@@ -417,20 +421,21 @@ export const PermissionActions: React.FC<{
   if (variant === 'dock') {
     return (
       <div className="flex flex-wrap items-center gap-1.5 px-3 pb-2 pt-1">
-        <Button variant="ghost" size="xs" disabled={isResponding} onClick={() => onRespond('reject')} className="text-[var(--status-error)]">
+        <Button variant="ghost" size="xs" disabled={disabled} onClick={() => onRespond('reject')} className="text-[var(--status-error)]">
           <Icon name="close" className="size-3.5" />
           {t('chat.permissionCard.deny')}
           {shortcutHint('permission_deny')}
         </Button>
+        {reason}
         <div className="min-w-0 flex-1" />
         {canSave ? (
-          <Button variant="outline" size="xs" disabled={isResponding} onClick={() => onRespond('always')} title={always.full}>
+          <Button variant="outline" size="xs" disabled={disabled} onClick={() => onRespond('always')} title={always.full}>
             <Icon name="time" className="size-3.5" />
             <span className="max-w-[180px] truncate">{always.label}</span>
             {!hasSave ? shortcutHint('permission_allow_always') : null}
           </Button>
         ) : null}
-        <Button size="xs" disabled={isResponding} onClick={() => onRespond('once')}>
+        <Button size="xs" disabled={disabled} onClick={() => onRespond('once')}>
           {isResponding ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : <Icon name="check" className="size-3.5" />}
           {t('chat.permissionCard.allowOnce')}
           {shortcutHint('permission_allow_once')}
@@ -446,9 +451,10 @@ export const PermissionActions: React.FC<{
 
   return (
     <div className="px-2 pb-2 sm:pb-1.5 pt-1.5 sm:pt-1 flex flex-col sm:flex-row sm:items-center sm:flex-wrap gap-1.5 border-t border-edge-muted">
+      {reason}
       <button
         onClick={() => onRespond('once')}
-        disabled={isResponding}
+        disabled={disabled}
         className={cn(rowClass, 'bg-[var(--status-success)]/10 text-[var(--status-success)] hover:bg-[var(--status-success)]/20')}
       >
         <Icon name="check" className="h-3.5 w-3.5 sm:h-3 sm:w-3 flex-shrink-0" />
@@ -459,7 +465,7 @@ export const PermissionActions: React.FC<{
       {canSave ? (
         <button
           onClick={() => onRespond('always')}
-          disabled={isResponding}
+          disabled={disabled}
           title={always.full}
           className={cn(rowClass, 'bg-[var(--muted)]/50 text-muted-foreground hover:bg-[var(--muted)]/70')}
         >
@@ -471,7 +477,7 @@ export const PermissionActions: React.FC<{
 
       <button
         onClick={() => onRespond('reject')}
-        disabled={isResponding}
+        disabled={disabled}
         className={cn(rowClass, 'bg-[var(--status-error)]/10 text-[var(--status-error)] hover:bg-[var(--status-error)]/20')}
       >
         <Icon name="close" className="h-3.5 w-3.5 sm:h-3 sm:w-3 flex-shrink-0" />

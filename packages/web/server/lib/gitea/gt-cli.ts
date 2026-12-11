@@ -7,7 +7,7 @@ import yaml from 'yaml';
 import { z } from 'zod';
 
 import { isString } from '../shared/guards.js';
-import { normalizeGiteaInstance } from './instance.js';
+import { normalizeOriginInstance } from '../source-control/origin-instance.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -67,7 +67,7 @@ function instancesFromHosts(text: string) {
     const active = host.success ? host.data?.user : undefined;
     if (!active) continue;
     if (TOKENLESS_METHODS.has(host.data?.users?.[active]?.auth_method ?? '')) continue;
-    try { instances.push(normalizeGiteaInstance(url)); } catch { continue; }
+    try { instances.push(normalizeOriginInstance(url, { label: 'Gitea' })); } catch { continue; }
   }
   return [...new Set(instances)];
 }

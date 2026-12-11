@@ -17,10 +17,16 @@ import { listedLinkedWorktrees } from '@/lib/worktrees/readOnlySessionAssociatio
 import { checkoutHoldsDirectory } from '@/lib/worktrees/worktreePaths';
 import { isMachineWorktreeOf, machineCheckoutOf } from '@/lib/locations/machineCheckout';
 import { nodeIdOfLocation } from '@/lib/locations/location';
+import { useFolderPresenceStore } from '@/lib/locations/folderPresence';
 
 export const isSessionAdmitted = (directory: string | null | undefined): boolean => isSessionDirectoryAdmitted(
   directory, useProjectsStore.getState().projects, useSessionUIStore.getState().availableWorktreesByProject,
-);
+) || isGoneFolder(directory);
+
+const isGoneFolder = (directory: string | null | undefined): boolean => {
+  const normalized = normalizePath(directory);
+  return Boolean(normalized && useFolderPresenceStore.getState().missing.has(normalized));
+};
 
 function nestedSessionProject(sessionId: string, directory: string) {
   if (isVSCodeRuntime()) return null;

@@ -5,7 +5,7 @@ description: Erreiche deinen OpenChamber-Server von überall über ein Ende-zu-E
 
 # Privates Relay
 
-Das OpenChamber Private Relay ermöglicht es deinen gekoppelten Geräten, deinen Server von überall aus zu erreichen — im Mobilfunknetz, im Café, in einer anderen Stadt — ohne Ports zu öffnen, einen Tunnel einzurichten oder deinen Rechner direkt mit dem Internet zu verbinden. Die Einrichtung ist selbstständig: Ein Gerät mit **Anywhere** unter [Connect a Device](/connect-devices/) zu koppeln reicht aus.
+Das OpenChamber Private Relay ermöglicht es deinen gekoppelten Geräten, deinen Server von überall aus zu erreichen — im Mobilfunknetz, im Café, in einer anderen Stadt — ohne Ports zu öffnen, einen Tunnel einzurichten oder deinen Rechner direkt mit dem Internet zu verbinden. Die Einrichtung ist selbstständig: Ein Gerät mit **Anywhere** unter [Connect a Device](/de/connect-devices/) zu koppeln reicht aus.
 
 ## So funktioniert es
 
@@ -18,7 +18,7 @@ Wenn eine direkte Verbindung verfügbar ist — du bist wieder zu Hause im selbe
 Das Relay ist ein blinder Kurier, kein Vermittler:
 
 - **Ende-zu-Ende verschlüsselt.** Dein Gerät und dein Server handeln Verschlüsselungsschlüssel direkt miteinander aus. Das Relay leitet nur versiegelte Daten weiter, für die es keine Schlüssel hat — es kann weder deinen Code noch deine Prompts oder Passwörter lesen.
-- **Nur deine Geräte können sich verbinden.** Ein Gerät muss ein Token besitzen, das über [one-time pairing](/connect-devices/) von *deinem* Server ausgestellt wurde. Niemand kann deinen Server über das Relay entdecken oder ohne ein von dir erstelltes Token darauf zugreifen — und du kannst jedes Token jederzeit widerrufen.
+- **Nur deine Geräte können sich verbinden.** Ein Gerät muss ein Token besitzen, das über [one-time pairing](/de/connect-devices/) von *deinem* Server ausgestellt wurde. Niemand kann deinen Server über das Relay entdecken oder ohne ein von dir erstelltes Token darauf zugreifen — und du kannst jedes Token jederzeit widerrufen.
 - **Pairing-Links sind nur einmal verwendbar.** Ein QR-Code zum Koppeln funktioniert genau einmal und läuft ab, wenn er nicht verwendet wird; ein geleakter alter Link ist also wertlos.
 - **Nichts wird geteilt, bevor du es erlaubst.** Das Relay bleibt aus, bis du es aktivierst oder ein Gerät darüber koppelst, und du kannst es jederzeit deaktivieren — Geräte, die darüber verbunden sind, werden sofort getrennt.
 - **Die Relay-Schlüssel deines Servers bleiben auf deinem Rechner.** Sie liegen in `~/.config/openchamber/relay-identity.json`, das nur dein Benutzerkonto lesen kann. Wer eine Kopie dieser Datei hat, kann sich im Relay als dein Server ausgeben, also gehört sie nicht in Fehlerberichte, geteilte Backups oder Dotfile-Repos.
@@ -35,11 +35,11 @@ Unter **Einstellungen → Maschinen → Wer diesen Computer nutzen darf** kannst
 ## Relay oder ein Tunnel?
 
 - Nutze das **Relay**, um von deinen eigenen gekoppelten Geräten aus deinen eigenen Server zu erreichen. Es kommt ohne Einrichtung aus, und nichts ist öffentlich exponiert.
-- Nutze einen [Tunnel](/tunnels/), wenn du eine einfache **öffentliche URL** brauchst — zum Beispiel um OpenChamber in einem normalen Browser auf einem Rechner zu öffnen, den du nicht koppeln kannst, oder um Zugriff hinter einem [UI password](/security/) zu teilen.
+- Nutze einen [Tunnel](/de/tunnels/), wenn du eine einfache **öffentliche URL** brauchst — zum Beispiel um OpenChamber in einem normalen Browser auf einem Rechner zu öffnen, den du nicht koppeln kannst, oder um Zugriff hinter einem [UI password](/de/security/) zu teilen.
 
 ## Verwandt
 
-- [Connect a Device](/connect-devices/) — ein Gerät mit einem einmaligen QR-Code koppeln
-- [Mobile Apps](/mobile/) — die iOS- oder Android-App installieren
-- [Security](/security/) — Passwörter, Passkeys und Grundlagen der Freigabe
-- [Remote access](/troubleshooting/remote-access/) — wenn eine Verbindung nicht zustande kommt
+- [Connect a Device](/de/connect-devices/) — ein Gerät mit einem einmaligen QR-Code koppeln
+- [Mobile Apps](/de/mobile/) — die iOS- oder Android-App installieren
+- [Security](/de/security/) — Passwörter, Passkeys und Grundlagen der Freigabe
+- [Remote access](/de/troubleshooting/remote-access/) — wenn eine Verbindung nicht zustande kommt

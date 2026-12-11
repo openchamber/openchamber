@@ -1,0 +1,89 @@
+---
+title: Prompts máxicos
+description: Personaliza os prompts integrados que hai detrás dos fluxos automáticos de OpenChamber.
+---
+
+# Prompts máxicos
+
+OpenChamber usa prompts integrados entre bastidores sempre que fai algo automaticamente: escribir unha mensaxe de commit, redactar unha PR, revisar unha issue, resolver un conflito, resumir unha sesión. Prompts máxicos é onde les e reescribes eses prompts. Ábreo en **Axustes → Prompts máxicos**.
+
+Non precisas esta páxina para o uso normal. Bótalle man cando queiras que un fluxo se comporte doutro xeito: por exemplo, mensaxes de commit cun estilo concreto.
+
+## Editar un prompt
+
+1. Abre **Axustes → Prompts máxicos**.
+2. Escolle un prompt dos grupos da barra lateral: Git, Planificación e Sesión.
+3. Edita o texto e gárdao.
+
+Algúns prompts teñen unha parte visible (a mensaxe que verías) e unha parte de instrucións (indicacións ocultas para o axente). Os prompts poden levar `{{placeholders}}` que enche OpenChamber, como o diff ou o título da issue: mantenos no seu sitio.
+
+## Restablecer
+
+Cambiaches de idea? Cada prompt ten **Restablecer os valores predeterminados**, e hai un **Restablecer todas as substitucións** se queres empezar de novo en todas partes.
+
+## Prompts do proxecto
+
+Un prompt tamén pode ter unha substitución para un só proxecto. OpenChamber usa a substitución do proxecto cando existe; se non, a túa substitución global; e se non, o texto integrado. Unha substitución gardada conta aínda que estea baleira.
+
+Para engadir unha, escolle o proxecto no selector da parte superior da barra lateral e despois escolle **Proxecto** en **Ámbito**. Fai clic en **Gardar** debaixo de cada bloque que cambies. Os botóns de restablecer só cambian o ámbito que tes aberto. En **Proxecto**, **Quitar a substitución do proxecto** e **Quitar todas as substitucións do proxecto** recuperan a túa substitución global ou o texto integrado. Gardar o texto integrado en **Global** elimina a túa substitución global. En **Proxecto**, ese texto queda gardado, así que o proxecto mantén o texto integrado aínda que a túa substitución global diga outra cousa.
+
+As substitucións do proxecto gárdanse na clave `magicPrompts` de `.openchamber/project.json` na copia do proxecto, o mesmo ficheiro que a [configuración do repositorio](/gl/repository-config/). Fai commit del para compartir os prompts co teu equipo. As substitucións globais quedan en `magic-prompts.json`, no cartafol de datos do servidor.
+
+Un worktree usa os prompts do proxecto da súa copia principal, salvo que engadises o worktree como proxecto propio. Un chat sen proxecto, un cartafol que non pertence a ningún proxecto e o traballo nun espazo illado só usan os prompts globais. A extensión de VS Code non ten páxina de Prompts máxicos. Alí editas os ficheiros a man, e o ficheiro global é sempre `~/.config/openchamber/magic-prompts.json`.
+
+Cando non se pode ler o ficheiro do proxecto, por exemplo porque non é JSON válido, os fluxos que o precisan detéñense cun erro e non recorren ao texto integrado. Os axustes amosan o motivo e un botón **Tentar de novo**. Que falte o ficheiro do proxecto non é un erro, e nese caso o proxecto herda todos os prompts.
+
+## Onde se usa cada prompt
+
+Cada prompt de abaixo indica onde se executa e que o activa. Mira o activador antes de editar, para saber que fluxo estás a cambiar.
+
+### Git
+
+| Prompt | Onde se executa | Cando se activa |
+| --- | --- | --- |
+| Xeración de commit | O botón de xerar da caixa de commit da vista de git, e a pantalla Cambios do móbil | Xeras unha mensaxe de commit. Énchese cos ficheiros seleccionados e os asuntos dos commits recentes da rama, para que o asunto siga o estilo que xa ten o teu repositorio. |
+| Xeración de PR | O formulario de crear pull request na lapela de PR da vista de git | Xeras o título e o corpo dunha PR. Énchese coas ramas base e de orixe, os commits e os ficheiros cambiados entre elas, o contexto adicional que achegues e o modelo de PR do repositorio cando existe. |
+| Percorrido polos cambios | O panel de percorrido polos cambios | Xeras un percorrido. Baleiro por defecto. O que escribas engádese ao prompt do percorrido como as túas preferencias de ton, énfase e en que deterse; non pode cambiar o formato do percorrido. |
+| Resolución de conflitos de merge/rebase | O diálogo de conflitos da vista de git, cando un merge ou un rebase se detén por conflitos | Escolles "Resolver na sesión actual" ou "Resolver nunha sesión nova". O axente le os ficheiros en conflito, propón unha estratexia de resolución para cada ficheiro e agarda a túa confirmación antes de editar, preparar ou continuar a operación. |
+| Resolución de conflitos de cherry-pick | A sección "Reintegrar os commits" dunha sesión de worktree | Levar os commits da sesión á rama de destino dá cun conflito e pásasllo ao axente. O axente resólveo dentro do worktree temporal, prepara os ficheiros resoltos e continúa o cherry-pick. |
+
+### Planificación
+
+| Prompt | Onde se executa | Cando se activa |
+| --- | --- | --- |
+| Planificar tarefa | O panel de tarefas da barra lateral do proxecto | Envías unha tarefa a unha sesión ou a unha nova sesión de worktree. O texto da tarefa convértese na mensaxe visible; as instrucións convérteno nun diálogo de planificación que empeza por preguntas en vez de saltar directamente á implementación. |
+| Mellorar o plan | A acción "Mellorar" dun plan gardado na vista de plans | Envías un plan gardado a un fluxo de mellora. O axente le primeiro o ficheiro do plan e despois propón cambios baseados no estado actual do repositorio e ofrécese a editar o mesmo ficheiro. |
+| Implementar o plan | A acción "Implementar" dun plan gardado | Envías un plan gardado a un fluxo de implementación. O axente le o ficheiro do plan e implementao de principio a fin sen ampliar o alcance, gardando os axustes do plan no ficheiro cando resulta que o propio plan está mal. |
+
+### Sesión
+
+A maioría destes están detrás de comandos de barra que se escriben no editor. A maioría aparecen tamén como suxestións de inicio no borrador dunha sesión nova.
+
+| Prompt | Onde se executa | Cando se activa |
+| --- | --- | --- |
+| Percorrido polo código | `/explore` | Pides unha orientación xeral sobre o código. |
+| Resumo da sesión | `/summary`, opcionalmente `/summary <topic>` | Resumes a conversa ata agora, útil para pasarlla a unha sesión nova. Precisa unha sesión existente. |
+| Revisión do espazo de traballo | `/workspace-review` | Pídeslle ao axente que revise o diff actual do espazo de traballo en canto a intención, corrección e seguridade. |
+| Planificación de funcionalidades | `/plan-feature` | Convertes unha idea aproximada de funcionalidade nun plan de implementación mediante un diálogo guiado de preguntas e respostas. |
+| Creación de Goal | `/craft-goal`, opcionalmente `/craft-goal <idea>` | Convertes unha idea nun obxectivo verificable para o diálogo de Goal. |
+| Poñerse ao día | `/catch-up` | Volves a un proxecto e preguntas como están as cousas e que coller a seguir. |
+| Depuración | `/debug` | Investigas un erro: o axente formula hipóteses, confirma a causa de raíz no código e só entón propón un arranxo. |
+| Comparar enfoques | `/weigh` | Sabes que queres construír pero non como. O axente compara dous ou tres enfoques e recomenda un. |
+| Fusion | A acción "Fusionar os resultados" dun grupo de multi-run | Combinas as saídas de varias execucións nunha soa resposta. As saídas das execucións engádense despois das instrucións. |
+
+### Prompts sen entrada nos axustes
+
+Algúns prompts actívanse automaticamente e non teñen páxina editable nos axustes:
+
+| Prompt | Cando se activa |
+| --- | --- |
+| Tarefa programada | `/schedule-task`, opcionalmente cunha idea inicial. Guía o diálogo que define unha tarefa programada. |
+| Traspaso para revisión | `/handoff-review`, ou o botón de revisión da vista de diff co traspaso activado. Xera o traspaso na sesión de traballo. |
+| Inicio da sesión de revisión | A mensaxe inicial da sesión de revisión xerada, co traspaso cando se produciu e sen el no caso contrario. |
+| Comentarios da revisión / resposta da implementación | Mensaxes que van e veñen entre as dúas sesións: os comentarios do revisor volven á sesión que implementa, e a resposta de quen implementa volve á sesión de revisión. |
+
+## Relacionado
+
+- [Fluxos de Git](/gl/git/): moitos destes prompts están detrás dos fluxos de git
+- [Notas, tarefas e plans](/gl/notes-todos-plans/): as tarefas e os plans que hai detrás dos prompts de planificación
+- [Multi-run](/gl/multi-run/): grupos de execucións e fusión

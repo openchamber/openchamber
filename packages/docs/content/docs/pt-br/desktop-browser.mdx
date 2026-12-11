@@ -7,21 +7,28 @@ description: Navegue em qualquer página dentro do aplicativo, anote-a e deixe o
 
 O painel do navegador abre qualquer página bem ao lado do seu chat. Abra-o pelo botão do globo no cabeçalho.
 
-No aplicativo desktop é um navegador de verdade: seus logins persistem, a recarga a quente funciona e as ferramentas de desenvolvedor estão a um clique. Em uma aba do navegador o painel exibe a página, mas não consegue olhar dentro dela — as ferramentas de anotação abaixo são exclusivas do desktop.
+No aplicativo desktop é um navegador de verdade: seus logins persistem, a recarga a quente funciona e as ferramentas de desenvolvedor estão a um clique. Em uma aba do navegador o painel exibe a página, mas não consegue olhar dentro dela — as ferramentas de anotação abaixo são exclusivas do desktop. A extensão do VS Code não tem painel do navegador: o VS Code já é um editor com um navegador ao lado, e tudo o que faz este painel valer a pena precisa do app de desktop.
 
 Páginas abertas aqui não podem usar sua câmera, seu microfone nem sua localização: esses pedidos são recusados.
+
+Copiar e colar usam a área de transferência do computador no macOS, no Windows e no Linux. Uma página
+precisa estar em foco para poder copiar. Leituras da área de transferência via JavaScript só funcionam
+numa página em foco no nome de host literal `localhost`. Páginas abertas por um túnel de
+desenvolvimento remoto, páginas externas e páginas acessadas como `127.0.0.1` ou
+`[::1]` não conseguem ler a área de transferência. Colar pelo sistema continua funcionando depois que você foca um
+campo. As versões web e do VS Code não oferecem este navegador nem esse comportamento da área de transferência.
 
 ## A barra de ferramentas
 
 A barra de endereço lembra as páginas que você abriu neste projeto e as oferece enquanto você digita, procurando por parte do endereço ou do título da página. As setas percorrem a lista, Enter abre o item destacado e o botão da linha o remove.
 
-Ao lado fica **Recarregar**, junto de uma **recarga forçada** que ignora o cache quando uma mudança teima em não aparecer, e os controles de zoom, que ampliam apenas a página.
+Ao lado fica **Recarregar**, junto de **Recarregar ignorando o cache**, que ignora o cache quando uma mudança teima em não aparecer, e os controles de zoom, que ampliam apenas a página.
 
-**Limpar cookies** e **Limpar dados em cache** valem só para este painel. Sua sessão do OpenChamber e as outras janelas ficam intactas.
+**Limpar cookies** e **Limpar cache** valem só para este painel. Sua sessão do OpenChamber e as outras janelas ficam intactas.
 
 ## Anotar uma página
 
-Pressione **Anotar** e uma barra aparece sobre a página com três ferramentas:
+Pressione **Anotar página** e uma barra aparece sobre a página com três ferramentas:
 
 - **Elemento** — clique em um elemento. Clicar em outro move a seleção; clicar no mesmo de novo a remove.
 - **Região** — arraste um retângulo em volta de uma área quando o assunto envolver mais de um elemento.
@@ -31,7 +38,7 @@ Escreva o que quer no campo que aparece ao lado da sua marcação e pressione **
 
 A página em si nunca é modificada — anotar apenas marca o que já está lá. `Esc` cancela e fecha a barra.
 
-Com o ditado ativado (**Settings → OpenChamber → Voice**), o campo tem um botão de microfone: fale, pressione a marca de seleção e suas palavras entram onde está o cursor. O atalho de ditado também funciona ali quando é uma única combinação de teclas que termina em uma letra ou um dígito, como o padrão. `Esc` durante uma gravação para só a gravação, e Enter a conclui e depois anexa.
+Com o ditado ativado (**Configurações → OpenChamber → Voz**), o campo tem um botão de microfone: fale, pressione a marca de seleção e suas palavras entram onde está o cursor. O atalho de ditado também funciona ali quando é uma única combinação de teclas que termina em uma letra ou um dígito, como o padrão. `Esc` durante uma gravação para só a gravação, e Enter a conclui e depois anexa.
 
 PDFs também podem ser anotados, com **Região** e **Desenhar**. O PDF continua rolando enquanto você o marca.
 
@@ -51,11 +58,21 @@ Isso exige o aplicativo de desktop: uma página exibida numa aba do navegador n�
 
 Uma extensão pode substituir o aplicativo de desktop aqui. Uma que declare um provedor de navegador executa seu próprio navegador no servidor do OpenChamber e responde às mesmas ações, então um agente pode navegar sem nenhum aplicativo de desktop aberto, por exemplo num servidor remoto. Escolha-a em **Configurações → Geral → Ferramentas do OpenChamber → Provedor do navegador**; sem uma extensão assim instalada, a lista mostra apenas "OpenChamber Web" e fica desativada. A escolha vale a partir da próxima ação de navegador. Se essa extensão for pausada ou removida, o OpenChamber Web volta a ser usado e um aviso informa você. Autores de extensões: veja `GUEST_SERVICES.md` no pacote do SDK.
 
+## Tamanho e aparência
+
+Pressione o botão de celular para abrir a barra de dispositivos. Escolha uma predefinição ou digite uma largura e uma
+altura, e a página é diagramada nesse tamanho — reduzida para caber no painel
+quando é maior, mas ainda se medindo no tamanho que você pediu.
+
+A mesma barra força a página para o modo claro ou escuro, então dá para conferir um tema sem
+mudar nada na sua máquina. Ela não mexe no DevTools; uma página só pode
+ter um depurador conectado, então feche o DevTools antes se ele estiver aberto.
+
 ## Ferramentas de desenvolvedor
 
 Pressione o botão de terminal na barra para abrir as ferramentas de desenvolvedor do próprio Chromium para a página — console, rede, elementos, tudo o que você espera.
 
 ## Relacionado
 
-- [Pré-visualização e servidores de desenvolvimento](/preview/) — abrir seu aplicativo em execução, inclusive em uma máquina remota
+- [Pré-visualização e servidores de desenvolvimento](/pt-br/preview/) — abrir seu aplicativo em execução, inclusive em uma máquina remota
 - [Ferramenta de controle para agentes](/pt-br/agent-control-tool/) — sessões, worktrees e tarefas agendadas pelo chat

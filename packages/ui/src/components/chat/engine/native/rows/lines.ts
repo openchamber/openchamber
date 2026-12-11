@@ -6,6 +6,9 @@ import { NAME_SLOT, readWake } from '../../../message/wake';
 import { activityDescription, type ActivityDescription, type ActivityKind } from '../../../components/activityDescription';
 import { el, iconElement } from '../dom';
 import type { NativeContext } from '../types';
+import { cn } from '@/lib/utils';
+import { TOOL_ROW_DESCRIPTION_CLASS } from '../../../message/parts/toolRow/toolRowStyles';
+import { dispatchRowExpand } from '../../../lib/scroll/timelineScrollIntent';
 import { FoldLineView } from './foldLine';
 
 const LINE_LOOK = { wake: { icon: 'notification-3' }, reply: { icon: 'message-2' } } as const;
@@ -124,21 +127,37 @@ export class TurnLineView {
     }
 }
 
-export type GroupLineInput = { turn: TurnRecord; parts: readonly Part[]; open: boolean; onToggle: () => void };
+type GroupMoreInput = { hidden: number; open: boolean; onToggle: () => void };
+
+export type GroupLineInput = { turn: TurnRecord; parts: readonly Part[]; open: boolean; onToggle: () => void; more: GroupMoreInput | null };
+
+const GROUP_MORE_CLASS = cn('shrink-0 whitespace-nowrap rounded-md py-1.5 sm:py-1 px-1 opacity-60 hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none', TOOL_ROW_DESCRIPTION_CLASS);
 
 export class GroupLineView {
     readonly element: HTMLDivElement;
     private readonly line: FoldLineView;
+    private readonly more: HTMLButtonElement;
+    private moreInput: GroupMoreInput | null = null;
     private signature = '';
 
     constructor(input: GroupLineInput, context: NativeContext) {
         this.line = new FoldLineView(input.onToggle);
         this.element = this.line.element;
+        this.more = el('button', GROUP_MORE_CLASS, { type: 'button' });
+        this.more.style.color = 'var(--tools-description)';
+        this.more.addEventListener('click', this.handleMore);
         this.update(input, context);
     }
 
     update(input: GroupLineInput, context: NativeContext): void {
         this.line.setOnToggle(input.onToggle);
+        this.moreInput = input.more;
+        this.line.setTrailing(input.more ? this.more : null);
+        if (input.more) {
+            const { t } = context.i18n;
+            const text = input.more.open ? t('chat.activityGroup.showLess') : t('chat.activityGroup.showEarlier', { count: input.more.hidden });
+            if (this.more.textContent !== text) this.more.textContent = text;
+        }
         const ids = new Set(input.parts.map((part) => part.id));
         const messages = input.turn.assistantMessages.flatMap((message) => {
             const own = message.parts.filter((part) => ids.has(part.id));
@@ -152,7 +171,14 @@ export class GroupLineView {
         this.line.replaceContent(...activityDescriptionNodes(description, context));
     }
 
+    private readonly handleMore = (): void => {
+        if (!this.moreInput) return;
+        if (!this.moreInput.open) dispatchRowExpand(this.more);
+        this.moreInput.onToggle();
+    };
+
     dispose(): void {
+        this.more.removeEventListener('click', this.handleMore);
         this.line.dispose();
     }
 }

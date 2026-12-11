@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
+    <!-- Capacitor checks whether the system can handle photo capture before launching it. -->
+    <queries>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
@@ -57,6 +64,41 @@
             android:name=".DictateShortcut"
             android:targetActivity=".MainActivity"
             android:exported="false" />
+
+        <!-- The digital-assistant role, which the press-and-hold power button gesture uses. Only
+             the system holds BIND_VOICE_INTERACTION, so no other app can start the session; the
+             session opens the Dictate alias above. The recognizer is required by Android and
+             refuses every request. All three are enabled from Android 12 (values-v31/bools.xml). -->
+        <service
+            android:name=".AssistantDictateService"
+            android:enabled="@bool/assistant_enabled"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/assistant_service" />
+        </service>
+        <service
+            android:name=".AssistantDictateSessionService"
+            android:enabled="@bool/assistant_enabled"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <service
+            android:name=".AssistantRecognitionService"
+            android:enabled="@bool/assistant_enabled"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.speech"
+                android:resource="@xml/assistant_recognition_service" />
+        </service>
 
         <!-- Not a toggle: the tile starts a session, like the iOS Control Center control. -->
         <service
@@ -130,8 +172,7 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Camera: QR pairing scan via @capacitor-mlkit/barcode-scanning. Without this declared,
-         requestPermissions() returns denied without ever prompting the user. -->
+    <!-- Camera: QR pairing and chat photos. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- Android 13+ requires this declared for FCM push notifications to be shown; the runtime

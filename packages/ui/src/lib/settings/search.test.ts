@@ -5,6 +5,7 @@ import type { I18nKey, I18nParams } from '@/lib/i18n/store';
 import { acmeTrackerDescriptor, linearLikeTrackerDescriptor } from '@/lib/trackers/descriptor.fixture';
 import { acmeDescriptor, githubLikeDescriptor, gitlabLikeDescriptor } from '@/lib/source-control/providers/descriptor.fixture';
 import { buildSettingsSearchResults, SETTINGS_ANCHOR_PAGES } from './search';
+import type { SettingsRuntimeContext } from './metadata';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { dict as ukDict } from '@/lib/i18n/messages/uk';
 
@@ -28,7 +29,7 @@ const runtimeCtx = {
 };
 
 describe('settings search', () => {
-  test('finds the Machines list where it shows: on the desktop always, elsewhere when the server allows machines', () => {
+  test('finds the Machines list only where the policy allows other machines, the desktop included', () => {
     for (const context of [
       runtimeCtx,
       { ...runtimeCtx, isMobile: true },
@@ -38,7 +39,7 @@ describe('settings search', () => {
       { ...runtimeCtx, isVSCode: true, remoteMachines: true },
     ]) {
       const hubAvailable = !context.isVSCode && (!('remoteMachines' in context) || context.remoteMachines);
-      const listAvailable = hubAvailable || (!context.isVSCode && context.isDesktop === true);
+      const listAvailable = hubAvailable;
       for (const [query, id, available] of [
         ['machines', 'machines.list', listAvailable],
         ['ssh', 'machines.list', listAvailable],
@@ -50,6 +51,22 @@ describe('settings search', () => {
         expect(results.some((result) => result.id === id && result.page === 'remote-instances')).toBe(available);
       }
     }
+  });
+
+  test('finds no Machines entry while the policy is still unknown, so nothing a policy would allow flickers away and nothing claims a policy', () => {
+    const found = buildSettingsSearchResults({ query: 'machines', runtimeCtx: { ...runtimeCtx, policyKnown: false, remoteMachines: false }, t, getPageTitle: (page) => page })
+      .filter((result) => result.page === 'remote-instances').map((result) => result.id);
+    expect(found).toEqual([]);
+  });
+
+  test('finds phone pairing only while the policy leaves devices a way in, and the Machines page only while it has something to show', () => {
+    const found = (query: string, context: Partial<SettingsRuntimeContext>) => buildSettingsSearchResults({ query, runtimeCtx: { ...runtimeCtx, ...context }, t, getPageTitle: (page) => page })
+      .filter((result) => result.page === 'remote-instances').map((result) => result.id);
+    expect(found('pairing', { remoteMachines: false })).toContain('remote-instances.client-auth');
+    expect(found('pairing', { remoteMachines: false, devicesBlocked: true })).toEqual([]);
+    expect(found('machines', { remoteMachines: false, devicesBlocked: true })).toEqual([]);
+    expect(found('machines', { isDesktop: true, remoteMachines: false, devicesBlocked: true })).toEqual([]);
+    expect(found('pairing', { remoteMachines: true, devicesBlocked: true })).not.toContain('remote-instances.client-auth');
   });
 
   test('finds the Chats defaults outside VS Code once the Chats root is known', async () => {

@@ -1,5 +1,6 @@
 import type { SourceControlProviderDescriptor } from './providers/descriptor';
 import type { GitRemote, PageResult, SourceControlAuthAccount, SourceControlBindingRead, SourceControlIdentity, SourceControlReadContext, SourceControlRepositoryRemote } from '@/lib/api/types';
+import { httpOriginOf, isConfirmedHttpInstanceOrigin } from './privateNetworkHost';
 
 export type AliasedGitRemote = GitRemote & Pick<SourceControlRepositoryRemote, 'sshHostName'>;
 
@@ -188,7 +189,7 @@ export const isSshRemoteUrl = (remoteUrl: string): boolean => {
   return !value.includes('://') && /^(?:[^@/:\s]+@)?[^/:\s]+:[^\s]+$/.test(value);
 };
 
-export type RemoteTraits = { host: string | null; https: boolean; ssh: boolean; sshPort?: number; sshHostName?: string };
+export type RemoteTraits = { host: string | null; https: boolean; ssh: boolean; sshPort?: number; sshHostName?: string; httpOrigin?: string };
 
 export const remoteTraits = (remoteUrl: string): RemoteTraits => {
   const value = remoteUrl.trim();
@@ -204,8 +205,13 @@ export const remoteTraits = (remoteUrl: string): RemoteTraits => {
   }
   const traits: RemoteTraits = { host: gitRemoteHost(value), https: value.startsWith('https://'), ssh };
   if (sshPort !== undefined) traits.sshPort = sshPort;
+  const httpOrigin = httpOriginOf(value);
+  if (httpOrigin) traits.httpOrigin = httpOrigin;
   return traits;
 };
+
+export const accountReachesRemote = (instance: string, remoteUrl: string): boolean => remoteUrl.trim().startsWith('https://')
+  || isConfirmedHttpInstanceOrigin(instance, httpOriginOf(remoteUrl) ?? undefined);
 
 export const repositoryRemoteTraits = (remote: Pick<SourceControlRepositoryRemote, 'fetch' | 'sshHostName'>): RemoteTraits => {
   const traits = remoteTraits(remote.fetch.displayUrl);

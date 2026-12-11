@@ -1036,6 +1036,148 @@ describe('OpenChamber control service', () => {
         .resolves.toMatchObject({ sessionStatus: { type: 'waiting' } });
       expect(sleep).not.toHaveBeenCalled();
     });
+
+    const asking = () => ({ ses_1: {
+      pages: [{ id: 'call_1', sessionID: 'ses_1', title: 'How should I resolve the conflict?' }],
+      forms: [{ id: 'frm_1', sessionID: 'ses_1', title: 'Questions', fields: [
+        { key: 'q0', type: 'string', title: 'Rebase', description: 'Rebase onto main, or merge main in?' },
+        { key: 'q1', type: 'string', title: 'Reviewer' },
+        { key: 'token', type: 'string', title: 'Token', hidden: true },
+      ] }],
+      permissions: [
+        { id: 'per_1', sessionID: 'ses_1', directory: '/repo', action: 'shell', resources: ['git push --force-with-lease'] },
+        { id: 'per_2', sessionID: 'ses_1', directory: '/repo', action: 'read', resources: ['/repo/README.md'] },
+      ],
+    } });
+    const asked = {
+      page: { kind: 'page', title: 'How should I resolve the conflict?' },
+      form: { kind: 'form', title: 'Questions', questions: ['Rebase onto main, or merge main in?', 'Reviewer'] },
+      permission: { kind: 'permission', action: 'shell', resources: ['git push --force-with-lease'] },
+      read: { kind: 'permission', action: 'read', resources: ['/repo/README.md'] },
+    };
+
+    it('says what a waiting session waits on', async () => {
+      const { service, client } = createService({ readPendingRequests: asking });
+      client.session.active.mockResolvedValue({ ses_1: { type: 'running' } });
+      client.session.list.mockResolvedValue({ data: [{ id: 'ses_1', time: {} }] });
+      const waiting = { type: 'waiting', waitingOn: [asked.page, asked.form, asked.permission, asked.read] };
+
+      await expect(service.execute('session.status', { sessionId: 'ses_1', directory: '/repo' }))
+        .resolves.toEqual({ sessionId: 'ses_1', directory: '/repo', sessionStatus: waiting });
+      await expect(service.execute('session.messages', { sessionId: 'ses_1', directory: '/repo' }))
+        .resolves.toMatchObject({ sessionStatus: waiting });
+      const listed = await service.execute('session.list', { directory: '/repo', withStatus: true });
+      expect(listed.sessions[0].status).toEqual(waiting);
+    });
+
+    it('tells a sender what its prompt waits behind', async () => {
+      const { service, client, sessionService } = createService({ readPendingRequests: asking });
+      client.session.active.mockResolvedValue({ ses_1: { type: 'running' } });
+      const sent = (dispatch, options) => {
+        sessionService.send.mockResolvedValue({ sessionId: 'ses_1', directory: '/repo', promptDispatched: true, dispatchedAsCommand: false, ...dispatch });
+        return service.execute('session.send', { sessionId: 'ses_1', directory: '/repo', prompt: 'Rebase it' }, '/repo', options);
+      };
+      const agent = { contextSessionId: 'ses_caller' };
+
+      const fromAgent = await sent({}, agent);
+      expect(fromAgent).toMatchObject({ promptDispatched: true, waitingOn: [asked.page, asked.form, asked.permission, asked.read] });
+      expect(fromAgent.note).toContain('waitingOn');
+      // Any other prompt ends a page's wait, and so does an agent's slash command, which OpenCode takes as the user's.
+      expect((await sent({})).waitingOn).toEqual([asked.form, asked.permission, asked.read]);
+      expect((await sent({ dispatchedAsCommand: true }, agent)).waitingOn).toEqual([asked.form, asked.permission, asked.read]);
+      expect(await sent({ promptDispatched: false, promptError: 'no queued message' }, agent)).not.toHaveProperty('waitingOn');
+    });
+
+    it('lists a request that opened while the prompt went out, without saying the agent read it', async () => {
+      let pending = {};
+      const { service, client, sessionService } = createService({ readPendingRequests: () => pending });
+      client.session.active.mockResolvedValue({ ses_1: { type: 'running' } });
+      sessionService.send.mockImplementation(async () => {
+        pending = { ses_1: { pages: [], permissions: [], forms: asking().ses_1.forms } };
+        return { sessionId: 'ses_1', directory: '/repo', promptDispatched: true, dispatchedAsCommand: false };
+      });
+
+      const result = await service.execute('session.send', { sessionId: 'ses_1', directory: '/repo', prompt: 'Rebase it' }, '/repo', { contextSessionId: 'ses_caller' });
+      expect(result).toMatchObject({ promptDispatched: true, waitingOn: [asked.form] });
+      expect(result.note).toContain('may not read it');
+      expect(result.note).not.toMatch(/delivered|has read/);
+    });
+
+    it('leaves out a request the user answered while the prompt went out', async () => {
+      let pending = asking();
+      const { service, client, sessionService } = createService({ readPendingRequests: () => pending });
+      client.session.active.mockResolvedValue({ ses_1: { type: 'running' } });
+      sessionService.send.mockImplementation(async () => {
+        pending = { ses_1: { ...asking().ses_1, forms: [] } };
+        return { sessionId: 'ses_1', directory: '/repo', promptDispatched: true, dispatchedAsCommand: false };
+      });
+
+      const result = await service.execute('session.send', { sessionId: 'ses_1', directory: '/repo', prompt: 'Rebase it' }, '/repo', { contextSessionId: 'ses_caller' });
+      expect(result.waitingOn).toEqual([asked.page, asked.permission, asked.read]);
+    });
+
+    it('leaves out a request a later turn opened in a session that was idle', async () => {
+      let pending = {};
+      const { service, sessionService } = createService({ readPendingRequests: () => pending });
+      sessionService.send.mockImplementation(async () => {
+        pending = asking();
+        return { sessionId: 'ses_1', directory: '/repo', promptDispatched: true, dispatchedAsCommand: false };
+      });
+
+      const result = await service.execute('session.send', { sessionId: 'ses_1', directory: '/repo', prompt: 'Rebase it' }, '/repo', { contextSessionId: 'ses_caller' });
+      expect(result).not.toHaveProperty('waitingOn');
+      expect(result).not.toHaveProperty('note');
+    });
+
+    it('sends once and says the waiting state is unknown when the status read fails', async () => {
+      const { service, client, sessionService } = createService({ readPendingRequests: asking });
+      client.session.active.mockRejectedValue(new Error('connection refused'));
+      sessionService.send.mockResolvedValue({ sessionId: 'ses_1', directory: '/repo', promptDispatched: true, dispatchedAsCommand: false });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      const result = await service.execute('session.send', { sessionId: 'ses_1', directory: '/repo', prompt: 'Rebase it' }, '/repo', { contextSessionId: 'ses_caller' });
+      expect(sessionService.send).toHaveBeenCalledTimes(1);
+      expect(result).toMatchObject({ promptDispatched: true, waitingOnUnknown: true });
+      expect(result).not.toHaveProperty('waitingOn');
+      expect(result.note).toContain('could not be read');
+      warn.mockRestore();
+    });
+
+    it('says the waiting state is unknown when the status read fails and this server knows of no request', async () => {
+      const { service, client, sessionService } = createService({ readPendingRequests: () => ({}) });
+      client.session.active.mockRejectedValue(new Error('connection refused'));
+      sessionService.send.mockResolvedValue({ sessionId: 'ses_1', directory: '/repo', promptDispatched: true, dispatchedAsCommand: false });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      const result = await service.execute('session.send', { sessionId: 'ses_1', directory: '/repo', prompt: 'Rebase it' }, '/repo', { contextSessionId: 'ses_caller' });
+      expect(sessionService.send).toHaveBeenCalledTimes(1);
+      expect(result).toMatchObject({ promptDispatched: true, waitingOnUnknown: true });
+      expect(result).not.toHaveProperty('waitingOn');
+      expect(result.note).toContain('could not be read');
+      warn.mockRestore();
+    });
+
+    it('says nothing about a prompt that no request holds', async () => {
+      const { service, client, sessionService } = createService({ readPendingRequests: pendingFor('ses_1') });
+      sessionService.send.mockResolvedValue({ sessionId: 'ses_1', directory: '/repo', promptDispatched: true });
+      sessionService.fork.mockResolvedValue({ sessionId: 'ses_fork', directory: '/repo', promptDispatched: true });
+      const input = { sessionId: 'ses_1', directory: '/repo', prompt: 'Go' };
+      const agent = { contextSessionId: 'ses_caller' };
+
+      // A request left from a stopped turn holds nothing: the prompt starts a new one.
+      const toIdle = await service.execute('session.send', input, '/repo', agent);
+      expect(toIdle).not.toHaveProperty('waitingOn');
+      expect(toIdle).not.toHaveProperty('note');
+      client.session.active.mockResolvedValue({ ses_1: { type: 'running' } });
+      // A fork's prompt goes to a new session.
+      expect(await service.execute('session.fork', input, '/repo', agent)).not.toHaveProperty('waitingOn');
+      const nobodyAsks = createService();
+      nobodyAsks.sessionService.send.mockResolvedValue({ sessionId: 'ses_1', directory: '/repo', promptDispatched: true });
+      nobodyAsks.client.session.active.mockResolvedValue({ ses_1: { type: 'running' } });
+      const unheld = await nobodyAsks.service.execute('session.send', input, '/repo', agent);
+      expect(unheld).not.toHaveProperty('waitingOn');
+      expect(unheld).not.toHaveProperty('note');
+    });
   });
 
   it('asks for sessionId before looking up the project', async () => {
@@ -1095,6 +1237,21 @@ describe('OpenChamber control service', () => {
       // Unscoped means every project: the caller's directory is not a filter.
       expect(client.session.list).toHaveBeenNthCalledWith(1, { parentID: null, limit: 200 });
       expect(client.session.list).toHaveBeenCalledTimes(3);
+    });
+
+    it('reports no done hint while the hint is turned off, even for one written before', async () => {
+      const { service, client } = createService({ ...withSettings({ sessionDoneHintEnabled: false }) });
+      client.session.list.mockResolvedValueOnce({ data: [
+        session('working', { metadata: open() }),
+        session('hinted', { metadata: open({ suggestDoneAt: 60 }) }),
+      ], cursor: {} });
+
+      const result = await service.execute('session.list', { inWork: true }, '/repo');
+
+      expect(result.sessions.map(({ id, inWork, doneSuggested }) => [id, inWork, doneSuggested])).toEqual([
+        ['working', true, false],
+        ['hinted', true, false],
+      ]);
     });
 
     it('lists what choosing a session needs and leaves the rest of the record out', async () => {

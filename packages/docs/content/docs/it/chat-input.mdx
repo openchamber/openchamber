@@ -1,0 +1,90 @@
+---
+title: Input della chat
+description: "Cosa puoi scrivere nella casella della chat: comandi, skill, snippet, menzioni e allegati."
+---
+
+# Input della chat
+
+La casella della chat riconosce alcuni simboli. Scrivine uno e si apre un selettore; scegli una voce, oppure continua a scrivere per filtrare. Un simbolo conta solo all'inizio di una parola, e un comando deve aprire il messaggio.
+
+| Scrivi | Sceglie | Funziona |
+| --- | --- | --- |
+| `/` | un comando | proprio all'inizio del messaggio |
+| `$` | una skill | ovunque |
+| `#` | uno snippet | ovunque |
+| `@` | un file o un agente | ovunque |
+
+Un simbolo che non indica nulla di ciò che hai resta testo normale: `$5` sono solo soldi, e `a/b` è solo un percorso.
+
+## Comandi
+
+Un comando è un prompt salvato che esegui con una barra, come `/review`. Gestiscili in **Impostazioni → Comandi**.
+
+1. Apri **Impostazioni → Comandi** e crea un comando.
+2. Dagli un nome, una descrizione e il testo del prompt che deve inviare.
+3. Se vuoi, legalo a un agente o a un modello specifico.
+4. Scegli l'ambito personale o di progetto.
+
+In chat, scrivi `/` come **primo** carattere del messaggio per far comparire i comandi, poi scegline uno. Il testo può usare dei segnaposto:
+
+- `$ARGUMENTS`: tutto ciò che scrivi dopo il comando
+- `@filename`: inserisce il contenuto di un file
+- `` !`command` ``: inserisce l'output di un comando shell
+
+I comandi integrati `init` e `review` si possono reimpostare ma non eliminare. OpenChamber include anche comandi come `/explore` e `/summary`; vedi [Prompt magici](/it/magic-prompts/) per l'elenco completo.
+
+## Skill
+
+Scrivi `$` in qualsiasi punto di un messaggio per far comparire il selettore delle skill, poi scegline una. L'agente carica le istruzioni di quella skill per la risposta. Vedi [Skill](/it/skills/) per scriverne di tue.
+
+Comandi e skill hanno selettori separati, quindi un `/` all'inizio non elenca mai le skill e un `$` non elenca mai i comandi.
+
+## Snippet
+
+Uno snippet è un testo riutilizzabile che richiami nel messaggio con un hashtag, come `#signoff`. Gestiscili in **Impostazioni → Snippet**.
+
+1. Apri **Impostazioni → Snippet** e crea uno snippet.
+2. Dagli un nome e il testo che rappresenta. Aggiungi degli alias se vuoi più di un attivatore.
+3. Scegli l'ambito personale o di progetto.
+
+In chat, scrivi `#` e scegli uno snippet. OpenChamber lo sostituisce con il testo completo prima dell'invio.
+
+## File e agenti
+
+Scrivi `@` per allegare un file o eseguire il messaggio con un altro agente.
+
+- Un file, come `@src/index.ts`, viene allegato al messaggio come se lo scegliessi dal menu **+**. Immagini e documenti vengono letti e inviati con il messaggio.
+- Un agente, come `@build`, esegue questo messaggio con quell'agente. Senza menzione, lo esegue l'agente selezionato nel composer.
+
+## Allegare file e contesto
+
+Il menu **+** accanto alla casella della chat allega più di un semplice file:
+
+- file dal tuo computer
+- issue e pull request del tuo repository (GitHub, GitLab, Gitea, Forgejo o Gerrit, a seconda di dove è ospitato il progetto)
+- issue di Linear, quando Linear è collegato
+- attività dalle [estensioni](/it/extensions/) installate che offrono di allegarle
+
+Puoi anche incollare un'immagine o trascinare un file direttamente sulla casella della chat. Comunque arrivi, ognuno diventa un chip nel tuo testo, dove si trovava il cursore, così il messaggio può dire cosa farne: "confronta questo con quello". Fai clic su un chip per vederne l'anteprima. Elimina il chip e il suo allegato non parte più con il messaggio; annullare li riporta indietro entrambi. Un messaggio invia solo ciò che il suo testo contiene ancora.
+
+I file Word, PowerPoint, Excel e OpenDocument (docx, pptx, xlsx, odt, odp, ods) che trascini, incolli o scegli ti chiedono cosa fare. **Allega così com'è** mette l'originale dove gira OpenCode e lo collega tramite percorso, così l'agente lo apre con i suoi strumenti. **Converti in testo** invia il testo estratto. Scegli una volta per tutte in **Impostazioni → Chat**, alla voce **Documenti Office**. Un file trascinato dal pannello File o menzionato con `@` funziona come prima.
+
+## Eseguire un comando shell
+
+Inizia il messaggio con `!` e OpenChamber lo esegue come comando shell, senza inviare nulla all'agente. Premi **Esc**, oppure cancella fino a lasciare la casella vuota, per uscire dalla modalità shell.
+
+## Tastiera
+
+- **Invio** invia e **Maiusc+Invio** va a capo. In **Impostazioni → Chat** puoi scambiarli, così Invio va a capo e **Ctrl/Cmd+Invio** invia. Ctrl/Cmd+Invio invia sempre.
+- **Freccia su** e **Freccia giù** richiamano i tuoi messaggi precedenti.
+- Con un selettore aperto, **Ctrl+N** e **Ctrl+P** si muovono al suo interno, **Invio** o **Tab** scelgono ed **Esc** lo chiude.
+
+Nel composer espanso, Invio va sempre a capo e **Ctrl/Cmd+Invio** invia.
+
+Su un telefono, Invio va sempre a capo. Invia con il pulsante di invio o con **Ctrl/Cmd+Invio**.
+
+## Correlati
+
+- [Skill](/it/skills/): carica set di istruzioni più ampi quando servono
+- [Prompt magici](/it/magic-prompts/): i comandi integrati e dove viene eseguito ciascuno
+- [Host Git](/it/github/): allega issue e pull request

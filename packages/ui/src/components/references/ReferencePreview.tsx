@@ -607,7 +607,7 @@ const RepositoryPreview: React.FC<{
                 <dl className="grid grid-cols-[max-content_minmax(0,1fr)] items-center gap-x-4 gap-y-1.5">
                     {reference.author ? (
                         <MetaRow label={t('references.picker.preview.author')}>
-                            <span className="inline-flex items-center gap-1.5">
+                            <span className="flex items-center gap-1.5">
                                 {reference.author.avatarUrl && !authorBroken ? (
                                     <img src={reference.author.avatarUrl} alt="" className="size-4 rounded-full" loading="lazy" onError={onError} />
                                 ) : reference.author.avatarUrl ? (
@@ -626,7 +626,7 @@ const RepositoryPreview: React.FC<{
                             {reference.category.answerable ? (
                                 <MetaRow label={t('references.picker.preview.answer')}>
                                     {reference.answered ? (
-                                        <span className="inline-flex items-center gap-1">
+                                        <span className="flex items-center gap-1">
                                             <Icon name="checkbox-circle" className="size-3.5 text-[var(--status-success)]" />
                                             {t('references.picker.state.answered')}
                                         </span>
@@ -781,10 +781,10 @@ const TrackerPreview: React.FC<{
     pinned: boolean;
     now: number;
     footer?: React.ReactNode;
-    stateControl?: React.ReactNode;
+    stateControl?: React.ReactNode; reply?: React.ReactNode;
     onOpenIssue?: (issue: TrackerItemSummary) => void;
     onRefresh?: () => Promise<void>;
-}> = ({ issue: listed, detail, purpose, pinned, now, footer: footerOverride, stateControl, onOpenIssue, onRefresh }) => {
+}> = ({ issue: listed, detail, purpose, pinned, now, footer: footerOverride, stateControl, reply, onOpenIssue, onRefresh }) => {
     const { t } = useI18n();
     const newestFirst = useReferencePreviewDisplayStore((state) => selectReferencePreviewDisplay(state).referencePreviewNewestFirst);
     const collapseDescription = useReferencePreviewDisplayStore((state) => selectReferencePreviewDisplay(state).referencePreviewCollapseDescription);
@@ -883,7 +883,7 @@ const TrackerPreview: React.FC<{
             </div>
 
             {full && capabilities.children ? <SubIssuesSection issue={full} onOpen={onOpenIssue} /> : null}
-            {detail.status === 'ready' ? <ReferenceCommentsSection state={comments} total={null} now={now} /> : null}
+            {detail.status === 'ready' ? <ReferenceCommentsSection state={comments} total={null} now={now} /> : null}{capabilities.comments ? reply : null}
         </PreviewFrame>
     );
 };
@@ -934,7 +934,7 @@ export const ReferencePreview: React.FC<{
         );
     }
     if (item.source === 'tracker') {
-        return <TrackerPreview issue={item.item} detail={trackerDetail} purpose={purpose} pinned={pinned} now={now} footer={footer} stateControl={trackerStateControl} onOpenIssue={onOpenTrackerItem} onRefresh={onRefresh} />;
+        return <TrackerPreview issue={item.item} detail={trackerDetail} purpose={purpose} pinned={pinned} now={now} footer={footer} stateControl={trackerStateControl} reply={reply} onOpenIssue={onOpenTrackerItem} onRefresh={onRefresh} />;
     }
     return (
         <ReferenceMarkdownRewriteContext.Provider value={rewriteMarkdown}>

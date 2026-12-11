@@ -1,28 +1,46 @@
 ---
 title: Máquinas
-description: Conecte outro computador ao OpenChamber e gerencie seu acesso e capacidade para agentes.
+description: Conecte computadores e celulares ao OpenChamber e gerencie o acesso e a capacidade para agentes.
 ---
 
 # Máquinas
 
-Abra **Configurações → Máquinas** para conectar outro computador que executa o OpenChamber. As [sessões dele aparecem na barra lateral](/pt-br/sidebar/).
+Use **Configurações → Máquinas** para conectar outro computador que executa o OpenChamber. Assim que ele aparecer na lista, você pode [abrir as sessões dele](/pt-br/sidebar/#sessões-em-outras-máquinas) na janela atual ou usar o OpenChamber dessa máquina numa janela própria.
 
-1. No computador que quer adicionar, abra **Configurações → Máquinas → Quem pode usar este computador → Usar este computador de um celular ou de outro computador → Outro computador**.
-2. Informe o nome do computador de onde vai se conectar. Crie o link e copie-o.
-3. No seu computador, abra **Configurações → Máquinas → Usar outra máquina daqui → Link de pareamento**, cole o link e adicione a máquina.
+## Adicionar por link de pareamento
 
-A máquina aparece na lista. O link funciona uma vez e expira se não for usado. Para conectar um telefone, escolha **Celular (código QR)** e [escaneie o código QR](/pt-br/connect-devices/).
+1. No computador que você quer adicionar, abra **Configurações → Máquinas → Quem pode usar este computador** e selecione **Usar este computador de um celular ou de outro computador → Outro computador**.
+2. Informe o nome do computador de onde você vai se conectar, selecione **Criar link** e depois **Copiar link**.
+3. No computador de onde vai se conectar, abra **Configurações → Máquinas → Usar outra máquina daqui → Link de pareamento**, cole o link e adicione a máquina.
 
-**Usar outra máquina daqui** também oferece **Endereço** e **SSH**. Informe um endereço que seu servidor OpenChamber consiga acessar. Na web, informe a senha da interface se houver. No app para desktop, o formulário aceita um token e cabeçalhos de requisição adicionais. Pela internet, use um link de pareamento.
+A máquina aparece em **Máquinas**. O link funciona uma vez e expira se não for usado. Para dar acesso a um celular, escolha **Celular (código QR)** e [escaneie o código QR](/pt-br/connect-devices/).
 
-Para SSH pela web, informe um destino como `user@host` e a porta do OpenChamber na máquina. O servidor usa as próprias chaves ou o agente SSH e pode instalar o OpenChamber se necessário. No app para desktop, selecione um [host SSH salvo](/pt-br/ssh-hosts-proxying/) ou digite seu comando habitual. Se não conectar, consulte [Acesso remoto](/pt-br/troubleshooting/remote-access/).
+## Adicionar por endereço ou SSH
 
-A linha mostra o estado, o tipo de conexão, a versão e quantas sessões adicionais de agentes a máquina pode executar. Expanda a linha para ver seus projetos, inclusive os [mantidos atualizados](/pt-br/projects-on-machines/). No menu, abra ou adicione um projeto, renomeie a máquina, mude o limite de sessões, **Incluir na seleção automática de máquina**, tente conectar de novo ou remova a máquina.
+Abra **Configurações → Máquinas → Usar outra máquina daqui** e escolha uma conexão:
 
-No desktop, você pode trocar esta janela, abrir uma janela própria, abrir ao iniciar, editar a conexão e conectar ou desconectar o SSH. Na web, escolha **Abrir em uma nova aba** se o navegador puder acessar o endereço diretamente.
+- **Endereço**. Informe um endereço que o seu servidor OpenChamber consiga acessar. Na web, informe a senha da interface da máquina, se houver uma. O formulário de endereço do app para desktop aceita um token de conexão e cabeçalhos de requisição adicionais. Para um computador do outro lado da internet, use um link de pareamento.
+- **SSH**. Na web, informe um destino SSH como `user@host` e a porta do OpenChamber nessa máquina. O servidor usa as próprias chaves ou o agente SSH. Se o OpenChamber ainda não roda lá, selecione **Instalar o OpenChamber nessa máquina se necessário**. No app para desktop, escolha um host SSH salvo ou digite o comando SSH que você costuma usar. Veja [Hosts SSH e proxy](/pt-br/ssh-hosts-proxying/).
 
-Remover a máquina da lista mantém as sessões e os arquivos nela. Se não foi possível revogar o acesso, siga a indicação na linha ou revogue o acesso na outra máquina.
+Se a máquina não conectar, consulte [Solução de problemas de acesso remoto](/pt-br/troubleshooting/remote-access/).
 
-Em **Este computador**, marque **Incluir na seleção automática de máquina** para mostrar **Limite de sessões simultâneas**. A seleção automática de máquina e os agentes de fluxos de trabalho param de enviar trabalho para cá quando esse número de sessões está em execução. Use **Pasta neste computador para projetos de outras máquinas** para escolher onde guardar os projetos recebidos.
+## Estado e ações da máquina
 
-**Quem pode usar este computador** mostra como e quando cada conexão recebeu acesso. Revogue-o ali. Para conectar novamente, crie outro link.
+A linha de uma máquina mostra o nome, o estado da conexão, a rota e a versão do OpenChamber. Para máquinas incluídas na seleção automática de máquina, a linha também mostra as vagas livres para agentes. Expanda a linha para ver os projetos dela e os [projetos que ela mantém atualizados](/pt-br/projects-on-machines/).
+
+Abra o menu da linha para abrir ou adicionar um projeto, renomear a máquina, ativar **Enviar trabalho para cá quando houver espaço**, mudar **Agentes ao mesmo tempo** quando essa opção estiver ativada ou tentar de novo uma conexão offline. As ações disponíveis dependem da conexão:
+
+- **Desktop**. Escolha **Trocar esta janela para ela** para mudar a janela inteira ou **Abrir em uma janela própria** para manter as duas abertas. **Abrir ao iniciar** faz dela a conexão de inicialização. Use **Editar conexão** para mudar as configurações. Conexões SSH também oferecem **Conectar** ou **Desconectar**.
+- **Web**. Escolha **Abrir em uma nova aba** quando o navegador consegue abrir o endereço da máquina diretamente.
+
+**Remover** tira a máquina da lista e deixa as sessões e os arquivos dela lá. Se não foi possível revogar o acesso porque a máquina estava offline, siga a mensagem na linha ou revogue o acesso na outra máquina.
+
+## Este computador
+
+- **Enviar trabalho para cá quando houver espaço** permite que a [seleção automática de máquina](/pt-br/agent-control-tool/#iniciar-uma-sessão-em-outra-máquina) escolha este computador.
+- **Agentes ao mesmo tempo** aparece quando essa opção está ativada. A seleção automática de máquina e os agentes de fluxos de trabalho param de enviar trabalho para cá quando esse número de sessões está em execução.
+- **Onde outras máquinas clonam projetos** define onde este computador clona projetos de outras máquinas.
+
+## Quem pode usar este computador
+
+**Quem pode usar este computador** lista as conexões que este computador autorizou, como cada uma recebeu acesso e quando. Use **Revogar** numa entrada para encerrar o acesso dela. Para conectar de novo depois de revogar, crie um novo link de pareamento neste computador.

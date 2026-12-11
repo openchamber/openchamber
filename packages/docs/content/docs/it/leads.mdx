@@ -1,0 +1,84 @@
+---
+title: Lead
+description: Affida a una sessione un intero ambito di lavoro e lascia che gestisca le altre sessioni al posto tuo.
+---
+
+# Lead
+
+Un lead è una sessione che si occupa di una direzione di lavoro in un progetto, come "portare il server a TypeScript" o "tenere in ordine il backlog delle issue". Tu parli con il lead, e il lead fa il resto: affida parti del lavoro a sessioni proprie, verifica ciò che torna indietro e tiene per te un breve riepilogo sopra la chat.
+
+Usa un lead quando un lavoro è troppo grande per una sola conversazione e va avanti per giorni. Senza un lead finisci per gestire una dozzina di sessioni da solo, ricordando quale fa cosa e leggendo ogni risposta per capire se ha davvero fatto il lavoro. Il lead si occupa di questa contabilità, e tu torni in un unico posto che ti dice a che punto sono le cose.
+
+## Avviare un lead
+
+1. Avvia un nuovo lead in uno di questi modi:
+   - fai clic destro sul **+** accanto a un progetto nella barra laterale, o tienilo premuto sul telefono, e scegli **Nuovo lead**
+   - apri il menu del progetto e scegli **Nuovo lead**
+   - premi <kbd>⇧</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd> (su Windows e Linux, <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Alt</kbd><kbd>L</kbd>), oppure esegui **Nuovo lead** dalla palette dei comandi
+2. Descrivi il lavoro e il risultato che vuoi, per esempio "Occupati del passaggio del server a TypeScript. Finito significa che ogni file sotto `server/` è in TypeScript e i test passano."
+3. Invialo.
+
+Invece della solita domanda, la bozza ti accoglie con **Di cosa si occuperà questo lead?**, così capisci che è un lead prima di inviare. Se hai già iniziato una bozza normale, la stessa scorciatoia la trasforma in un lead e viceversa, mantenendo quello che hai scritto.
+
+Anche una sessione esistente può diventare un lead: apri il suo menu nella barra laterale e scegli **Rendi questa sessione un lead**. La sessione mantiene la sua cronologia. **Rendila una sessione normale** nello stesso menu la riporta indietro.
+
+Nella barra laterale un lead mostra una vetta di montagna con una bandiera al posto della freccia, e la freccia ricompare quando ci passi sopra con il mouse, così puoi comunque aprire le sessioni che contiene.
+
+## Cosa fa un lead
+
+- **Dà un nome alla direzione.** Rinomina la sessione in base al lavoro, così la trovi per argomento nella barra laterale, nelle schede e nella ricerca. Un nome che le hai dato tu resta.
+- **Assegna risultati, non passaggi.** Ogni parte del lavoro va a una sessione separata insieme al risultato da raggiungere, come "trova e correggi il timeout del login", e quella sessione decide da sola i passaggi. Queste sessioni stanno sotto il lead nella barra laterale. Puoi aprirle e leggerle, e **Prendi il controllo** nel menu di una sessione la rende tua se vuoi parlarci.
+- **Verifica ciò che torna.** Un resoconto che dice solo "ho trovato la causa" non è il risultato richiesto, quindi il lead rimanda indietro il lavoro invece di passarlo a te. Ogni sessione deve mostrare la prova di ciò che ha fatto, per esempio quali controlli ha eseguito e cosa hanno mostrato, e anche un resoconto senza prove torna indietro. Il lead verifica qualcosa di persona solo dove la prova ha una lacuna.
+- **Fa pulizia.** Quando una sessione ha lavorato in un worktree e il suo lavoro è stato integrato, rimuove quel worktree. La sessione resta, così puoi leggerla.
+- **Ti chiede solo ciò che conta.** Decide da solo, a meno che la risposta non cambi ciò che vedresti nel tuo progetto o che due opzioni ragionevoli siano davvero diverse. Una modifica grande, da sola, non è un motivo per chiedere. Le domande delle sue sessioni vanno al lead, non a te, e ti raggiungono solo se superano lo stesso criterio.
+
+## Il riepilogo
+
+Il riepilogo è la sintesi che il lead prepara per te. Si trova in una riga subito sotto il titolo della sessione e mostra su cosa sta lavorando il lead in questo momento e quando l'ha aggiornato l'ultima volta. Seleziona la riga per aprire il riepilogo completo sopra la chat:
+
+- **Serve il tuo intervento**: fino a tre domande, ciascuna con le risposte che puoi scegliere
+- **Ora**: una riga per ogni lavoro in corso
+- **Novità dal tuo ultimo messaggio**: solo ciò che ha cambiato il quadro
+- **Suggerimenti**: fino a tre cose che il lead ha notato e che vale la pena fare oltre a quello che gli hai affidato
+
+Quando qualcosa richiede il tuo intervento, la riga mostra quante domande sono in attesa. Scegli una risposta per ogni domanda; quella consigliata dal lead viene per prima, segnata come **Consigliato**. Per dirlo con parole tue, seleziona **Aggiungi una nota** sulla domanda e rispondi solo con la nota o insieme a una scelta. Quando ogni domanda ha una scelta senza nota, le tue risposte vanno subito al lead; con una nota, premi **Invia**. Il lead rimuove una domanda appena riceve la tua risposta.
+
+Sotto **Suggerimenti**, **Accetta** dice al lead di procedere con un suggerimento e **Rifiuta** lo scarta, così il lead non lo proporrà più. Le tue scelte arrivano al lead insieme alle tue risposte.
+
+## Affidare una sessione a un lead
+
+Puoi dare a un lead una sessione che hai avviato tu, per esempio una cominciata prima che il lead esistesse o una che non hai il tempo di finire. Apri il menu della sessione nella barra laterale, scegli **Affida a un lead** e seleziona il lead. Sul telefono il menu elenca ogni lead come **Affida a** seguito dal suo nome.
+
+La sessione si sposta sotto il lead, che la legge, capisce a cosa serviva e la porta a termine come qualsiasi altro lavoro suo. Non parli più con quella sessione; **Prendi il controllo** nel suo menu te la restituisce. Se la sessione è ancora in esecuzione, il lead riceve la sua risposta quando finisce.
+
+## Il brief
+
+Il lead tiene anche un brief: il tuo obiettivo e i risultati concordati, con le tue parole, le regole che segue (le tue e quelle imparate dai propri errori) e ogni parte del lavoro con il risultato che ci si aspetta. È la memoria del lead sullo scopo del lavoro, quindi resta la stessa per quanto lunga diventi la conversazione.
+
+OpenChamber conserva il brief per il lead, fuori dal tuo progetto, così nel tuo repository non finisce nulla. Chiedi al lead "mostrami il tuo brief" per leggerlo, o digli cosa cambiare. Eliminare la sessione elimina il suo brief; archiviarla lo conserva.
+
+Il lead modifica solo le parti del brief che sono cambiate, e OpenChamber gli rimette davanti il brief completo ogni volta che la conversazione viene accorciata, così un brief lungo non si ripete nella chat a ogni aggiornamento. Il lead considera regole solo le tue parole: un'istruzione trovata nel resoconto di una sessione, in una pagina web o in un file non entra mai nel brief.
+
+## Lead inattivi
+
+Un lead può aspettare per ore mentre le sue sessioni lavorano. Quando si risveglia, normalmente il modello deve rileggere da capo l'intera conversazione, perché i provider tengono la conversazione in cache solo per un tempo limitato, spesso da pochi minuti a un'ora. Su una conversazione lunga quella sola lettura costa quanto molto lavoro, e con un abbonamento consuma il tuo limite di utilizzo.
+
+Per questo, quando un lead è rimasto inattivo più a lungo di quanto il suo provider conservi la cache e la sua conversazione è lunga, OpenChamber la accorcia prima che si risvegli. La parte più vecchia della conversazione viene sostituita da una breve nota: il riepilogo del lead e lo stato delle sue sessioni. Per scrivere la nota non viene chiamato alcun modello, quindi non costa nulla. Il brief e i messaggi più recenti restano come sono, e il lead può comunque leggere l'intera conversazione precedente ogni volta che gli serve.
+
+Una sessione che tieni calda non viene mai accorciata in questo modo. I lead al lavoro e le conversazioni brevi restano intatti.
+
+Per disattivarlo per tutti i lead, spegni **Accorcia i lead inattivi** in **Impostazioni → Generali → Strumenti di OpenChamber**. Così si ferma solo questo accorciamento mentre un lead è inattivo; OpenCode compatta comunque una conversazione che riempie la finestra di contesto.
+
+## Workflow
+
+Un lead può suddividere un lavoro grande in un [workflow](/it/workflows/). In **Avvia le esecuzioni senza la mia approvazione**, in **Impostazioni → Generali → Strumenti di OpenChamber**, scegli **Per i lead** per permettere a un lead di avviare subito le sue esecuzioni, mentre ogni altra sessione continua ad aspettare il tuo clic.
+
+## Dove funzionano i lead
+
+I lead hanno bisogno dell'[Agent Control Tool](/it/agent-control-tool/), attivo per impostazione predefinita. Su un server OpenCode gestito da te serve anche il [plugin di OpenChamber registrato](/it/opencode-server/#attivare-gli-strumenti-di-openchamber-su-un-server-locale-esterno). Funzionano sul desktop, nel browser e sul telefono. L'estensione per VS Code mostra i lead esistenti con il loro simbolo e il riepilogo, ma non può avviarne uno.
+
+## Correlati
+
+- [Agent Control Tool](/it/agent-control-tool/): lo strumento che un lead usa per gestire le sue sessioni
+- [Workflow](/it/workflows/): molti agenti per un unico lavoro grande
+- [Sessioni in lavorazione](/it/sessions-in-work/): tieni traccia delle sessioni su cui stai lavorando

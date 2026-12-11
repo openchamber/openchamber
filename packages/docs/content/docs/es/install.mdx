@@ -36,7 +36,7 @@ En macOS, Windows y las versiones `.deb` y `.rpm` de Linux, el servidor se ejecu
 - Si además está activado **Iniciar OpenChamber al iniciar sesión**, al iniciar sesión solo se inicia el servidor, sin ventana ni icono en la bandeja. macOS lo muestra como elemento en segundo plano en los ítems de inicio de la configuración del sistema.
 - En el Monitor de Actividad o el Administrador de tareas aparece como **OpenChamber Server**, junto a **OpenCode** y **OpenChamber Git**.
 
-La AppImage detiene el servidor al salir de la app. Un administrador puede desactivar el servidor en segundo plano para todos, consulta [Seguridad](/es/security/).
+La AppImage detiene el servidor al salir de la app. Un administrador puede desactivar el servidor en segundo plano para todos, consulta [Seguridad](/es/security/#evitar-que-el-servidor-de-escritorio-siga-en-segundo-plano).
 
 ## Web + PWA
 
@@ -56,3 +56,32 @@ Instala OpenChamber desde el [VS Code Marketplace](https://marketplace.visualstu
 ## Móvil
 
 Instala la app de iPhone con TestFlight o la app de Android desde la última versión, y luego emparéjala con tu ordenador. [Apps móviles y PWA](/es/mobile/) explica ambos pasos.
+
+## Docker
+
+Cada versión publica la app web como imagen de contenedor, `ghcr.io/openchamber/openchamber`, para Linux x86_64 y ARM64. Incluye OpenCode y se ejecuta como un usuario sin privilegios de root. El contenedor escucha más allá de sí mismo, así que necesita una contraseña de la interfaz:
+
+```bash
+docker run -d --name openchamber -p 127.0.0.1:3000:3000 \
+  -e OPENCHAMBER_UI_PASSWORD=be-creative-here \
+  -v openchamber-config:/home/openchamber/.config \
+  -v openchamber-data:/home/openchamber/.local \
+  -v openchamber-ssh:/home/openchamber/.ssh \
+  -v openchamber-workspaces:/home/openchamber/workspaces \
+  ghcr.io/openchamber/openchamber:latest
+```
+
+Abre `http://localhost:3000`. Los volúmenes conservan los ajustes, las sesiones, la clave SSH y tus proyectos cuando sustituyes el contenedor; clona los proyectos en `/home/openchamber/workspaces`. `latest` es la versión más reciente. Para fijar una, usa su número de versión como etiqueta, por ejemplo `:2.8.0`.
+
+## Nix
+
+En NixOS, o en cualquier Linux con Nix, el flake del repositorio de OpenChamber compila las mismas apps:
+
+```bash
+nix run github:openchamber/openchamber        # web server on http://localhost:3000
+nix run github:openchamber/openchamber#gui    # desktop app
+```
+
+El flake también expone `packages.openchamber` y `packages.openchamber-desktop`, y un módulo systemd `nixosModules.openchamber` con `host`, `port`, `openFirewall` y `uiPasswordFile`. El archivo de contraseña se lee mediante `LoadCredential` de systemd, así que un secreto 0400 propiedad de root funciona con el usuario dinámico predeterminado.
+
+Las actualizaciones llegan a través del flake. La CLI de OpenCode empaquetada tiene desactivado su actualizador integrado, porque una ruta del store de Nix no puede actualizarse a sí misma; para actualizar, descarga el flake de nuevo y vuelve a compilar.

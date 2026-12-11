@@ -15,7 +15,7 @@ every source, the repository's provider, each tracker and each extension, as its
 
 - A close, reopen or merge through the app ends the item's label hold immediately, so the changed state can remove it from the list. A label hold restores a dropped item only in a label-filtered list; a drop from an unfiltered list is authoritative.
 - Repository cache keys include the binding revision and resolved read context. An in-flight answer for an earlier binding fills only its earlier key.
-- A forced value read waits for any read already running before asking again, so an answer from before a write cannot replace its follow-up.
+- A forced value read starts a new request at once instead of waiting for one already running; the older request's answer is dropped because it is no longer the key's running request, so it cannot replace the follow-up. The same holds after `forget` or `clear`, and a settled key keeps no record of its requests.
 - A batch read supplies an outcome for every requested key. An omitted key becomes an error, so it cannot remain pending indefinitely.
 - The label panel reads once per opening even when the binding changes its reader's identity. Treating each new reader as another opening can loop reads.
 - Comment edits preserve leading whitespace because Markdown uses it for indented code blocks.
@@ -24,6 +24,7 @@ every source, the repository's provider, each tracker and each extension, as its
 - List-backed change-request size is available only with changed-file diffs, and pipeline totals only with CI jobs. A detail read without those inputs leaves the totals unknown.
 - A followed tracker state can retain its existing id when its name changes. A transition to another state does not supply that state's id here.
 - Unsaved comment drafts include the writing account's provider, instance and account id in their scope, with an empty account marker while unknown. Switching that scope closes the current editor. Comment and item draft stores each retain at most 20 drafts, dropping the oldest.
+- A tracker reply draft includes the runtime, tracker, item identifier and writing account, so it follows that account across mount and disconnect and never appears for another account. A refused or disconnected post keeps it; a posted comment drops it. The reply draft store retains at most 20 drafts.
 - Closing or unmounting the image viewer restores application shortcuts, including when its preview disappears while the viewer is open.
 - A replacement scroll element owns a separate saved offset. Crossing the phone layout threshold or retrying a boundary must not restore an earlier element's offset into it.
 
@@ -708,3 +709,21 @@ capped at 12 rem. A `labels` section (the pull request pickers, see
 loaded and reads nothing. It starts as one collapsed row with the chosen labels
 as chips, because those pickers are small, and opens a list capped at seven
 rows (14 rem, 19.25 rem on touch).
+
+## A remembered saved filter waits for the list
+
+The filter menu narrows a tracker board by a saved filter the provider declares.
+The choice is remembered per runtime, tracker and signed-in account in
+`trackerFilterMemory`, apart from the read that lists the filters; Status, People
+and Priority stay remembered per tracker only, shared across runtimes and
+accounts. `useTrackerSavedFilters` therefore reports whether that
+read has settled: while it is loading or has failed, `normalizedTrackerFilter`
+keeps the remembered id instead of reading the empty list as "no such filter".
+The first `items.list` already carries the id, so a remembered choice never
+starts with an unfiltered read after an account or runtime switch, and only a
+settled list drops an id the provider no longer offers. Until the name is read,
+the trigger and the menu group fall back to the group label, so an applied
+scope is never drawn as no filter at all. Refresh clears the cached lists, and
+a read started before it answers only its own caller: the value cache writes an
+answer only while that read is still the key's current one, so a stale empty
+list cannot drop the remembered id.

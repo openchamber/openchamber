@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { environmentI18n } from './environment.i18n';
 
-const locales = ['en', 'de', 'fr', 'nl', 'es', 'ja', 'pt-BR', 'uk', 'ko', 'pl', 'zh-CN', 'zh-TW', 'tr'] as const;
+const locales = ['en', 'de', 'fr', 'nl', 'es', 'ja', 'pt-BR', 'uk', 'ko', 'pl', 'zh-CN', 'zh-TW', 'tr', 'it', 'gl'] as const;
 
 describe('environment variable translations', () => {
   test('provides every key in every supported locale, translated', () => {

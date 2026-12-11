@@ -1,0 +1,74 @@
+---
+title: Sessioni nei worktree
+description: Dai a una sessione un branch e una cartella tutti suoi, così il lavoro resta isolato.
+---
+
+# Sessioni nei worktree
+
+Una sessione in un worktree lavora in una copia del tuo repository con un proprio checkout, su un proprio branch (un git worktree). Così le sessioni in parallelo non si pestano i piedi sui file: una può fare un refactoring mentre un'altra corregge un bug, senza dover passare continuamente da un branch all'altro.
+
+## Crearne una
+
+1. Apri la finestra del nuovo worktree: scegli **Nuovo worktree…** nel menu del branch sopra il compositore quando avvii una nuova sessione, oppure usa il pulsante del worktree sulla riga di un progetto nella barra laterale.
+2. Sotto **Parti da**, scegli una di queste opzioni:
+   - **Nuovo branch**: dai un nome al branch
+   - **Branch esistente**: fai il checkout di un branch che hai già
+   - **Pull request o issue**: scegline una da GitHub, GitLab, Gitea, Forgejo, Gerrit, Linear o da un'estensione; il branch prende il suo nome (una PR fa il checkout del proprio branch, una change di Gerrit del suo ultimo patchset su `change-<number>`), e l'elemento viene allegato al tuo primo messaggio
+3. Controlla **Basato su** (il branch da cui parte quello nuovo, per impostazione predefinita il branch predefinito del remoto, come `origin/main`) e **Nome della cartella**; cambiali solo se serve.
+4. Crealo. Se il progetto ha comandi di configurazione, vengono eseguiti subito dopo.
+
+OpenChamber crea il branch, prepara la cartella e apre lì una nuova sessione, pronta per il tuo primo messaggio. Puoi anche avviarne una direttamente da un'[attività](/it/notes-todos-plans/) o da una [issue o pull request](/it/github/).
+
+Per saltare le domande, scegli **Worktree rapido** nello stesso menu del branch: OpenChamber dà al branch un nome provvisorio e vi indirizza la nuova sessione. Quando l'agente dà un nome all'attività, rinomina anche il branch di conseguenza, per esempio `fix/login-timeout`, purché il branch non sia ancora stato pushato.
+
+## Creare worktree con un tuo strumento
+
+Ogni nuovo worktree è un checkout da zero, quindi in un progetto grande possono passare minuti a installare dipendenze prima che parta qualcosa. Uno strumento copy-on-write crea invece il worktree come clone di un checkout che hai già: `node_modules`, `.venv` e l'output di build vengono copiati e non occupano spazio su disco aggiuntivo finché non cambiano.
+
+Per usarne uno, apri le impostazioni del progetto, vai su **Worktree** e inserisci il comando del tuo strumento in **Creazione dei worktree**. OpenChamber crea prima il branch, poi esegue il comando nella radice del progetto con due variabili d'ambiente:
+
+- `$WORKTREE_PATH` è la cartella in cui creare il worktree. Non esiste ancora.
+- `$WORKTREE_BRANCH` è il branch di cui fare il checkout lì. Esiste già.
+
+Questo comando fa ciò che OpenChamber fa quando non ne indichi uno; metti il comando del tuo strumento al posto di `git worktree add`:
+
+```bash
+git worktree add "$WORKTREE_PATH" "$WORKTREE_BRANCH"
+```
+
+Il worktree compare poi nella barra laterale come qualsiasi altro, e al suo interno vengono eseguiti i comandi di configurazione del progetto. Se lo strumento tiene il checkout altrove e lascia un collegamento in `$WORKTREE_PATH`, OpenChamber lavora nella cartella reale. Se il comando fallisce, OpenChamber ne mostra l'output ed elimina il branch che ha creato. In seguito l'eliminazione del worktree funziona anche se lo strumento lo ha bloccato.
+
+Il comando è solo tuo: non viene salvato nel repository, quindi i colleghi senza lo strumento continuano con la creazione normale. Lascia il campo vuoto per tornare a git. I worktree per una pull request proveniente dal fork di qualcuno usano sempre git.
+
+## Nella barra laterale
+
+Un worktree è una sola riga nella barra laterale, con tutte le sue sessioni sotto. Sotto il suo progetto compare tra le altre sessioni del progetto in base all'attività più recente, quindi un worktree in cui hai appena lavorato sta vicino alla cima. La riga mostra il nome dell'attività una volta che l'agente l'ha assegnato (fino ad allora, il suo branch), la pull request o la issue che segue come segno colorato, e se una sessione lì dentro è in esecuzione o ha novità per te. Un worktree creato per una pull request o una issue parte con il titolo di quell'elemento finché l'agente non sceglie un nome più breve. Passaci sopra il mouse per vedere il branch. Se preferisci leggere i worktree per branch, attiva **Assegna i nomi dei worktree in base al branch** nel menu di visualizzazione della barra laterale: il branch diventa il nome della riga e il nome dell'attività passa sotto, nelle righe dettagliate. Una sessione che sposti in un nuovo worktree porta con sé il nome della sua attività. Fai clic sulla riga per aprire la sessione in cui hai lavorato per ultima; passa il mouse sull'icona del branch a sinistra e fai clic sulla freccia che ne prende il posto per aprire l'elenco. Il suo menu rinomina l'attività, sposta il worktree in una cartella del progetto, lo archivia o lo elimina. Sul telefono, tocca la freccia sulla riga per aprire l'elenco, e scorri la riga di lato per segnarla come completata, rinominare l'attività, archiviare il worktree o eliminarlo. Vedi [Sessioni in lavorazione](/it/sessions-in-work/) per come i lavori entrano ed escono dal blocco In lavorazione.
+
+## Progetti aperti su una cartella del repository
+
+Se apri un progetto su una cartella all'interno di un repository, come `repo/ai`, anche i nuovi worktree si aprono lì. Una sessione in un nuovo worktree parte dalla stessa cartella del checkout, così OpenCode trova la configurazione che vi si trova. Un progetto aperto sulla radice del repository parte dalla radice del worktree, come prima. Quando un branch non ha quella cartella, la sessione parte dalla radice del worktree e OpenChamber te lo segnala.
+
+## Riportare indietro il lavoro
+
+Quando il lavoro va bene, usa **Reintegra i commit** nella vista Git per portare i commit del worktree su un altro branch (come `main`). Se una modifica va in conflitto, puoi affidare il conflitto all'agente perché lo risolva.
+
+Per continuare una sessione in un worktree su un altro computer, vedi [Spostare una sessione su un'altra macchina](/it/move-session-to-machine/).
+
+## Fare pulizia
+
+Quando l'attività è finita, scegli **Archivia worktree** nel menu della riga, oppure tieni premuto Maiusc e fai clic sul pulsante di archiviazione che prende il posto del pulsante della nuova sessione sulla riga. OpenChamber lo archivia: la cartella viene rimossa, e le sue sessioni, le modifiche non committate e il branch aspettano nella pagina Archivio. Se una sessione al suo interno è ancora in esecuzione, il worktree resta.
+
+Segnare la riga come completata la toglie solo da In lavorazione. Per archiviare un worktree ogni volta che lo segni come completato, o appena la sua PR viene unita, attiva l'opzione in **Impostazioni → Sessioni → Worktree completati**.
+
+Nella pagina Archivio, i worktree archiviati si trovano sotto il loro progetto. **Ripristina** ne riporta uno con il suo branch, esegue i comandi di configurazione del progetto e rimette al loro posto modifiche e sessioni; ripristinare una delle sue sessioni fa lo stesso. I file ignorati da git, come `node_modules` o `.env`, non vengono conservati, quindi sono i comandi di configurazione a ricrearli. Anche la pagina Worktree del progetto elenca i worktree archiviati.
+
+Per sbarazzarti di un worktree per sempre, eliminalo dal suo menu, oppure elimina un worktree archiviato dalla pagina Archivio. Eliminando dal menu puoi scegliere se eliminare anche il branch: quello locale e, se esiste, quello remoto.
+
+## Se qualcosa non torna
+
+Un worktree può richiedere attenzione se la sua cartella è sparita, il suo branch è in stato detached, o un merge o un rebase è rimasto a metà. OpenChamber segnala questi casi così puoi sistemarli: vedi [Worktree e Git](/it/troubleshooting/worktrees-git/).
+
+## Correlati
+
+- [Multi-run](/it/multi-run/): avvia molte sessioni in worktree in una volta
+- [Flussi di lavoro Git](/it/git/): fai commit e integra direttamente da OpenChamber

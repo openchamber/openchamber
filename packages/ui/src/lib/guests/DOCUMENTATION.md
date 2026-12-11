@@ -156,6 +156,10 @@ A loopback address is a dev server or a container port the user just started, so
 
 A chat link like `slack://…` asks before it opens, because the model or a pasted message wrote it and nobody approved it. An extension that lists `contributes.urlSchemes` had those schemes approved by the user in the install dialog, and an update that adds one asks again, so `openGuestUrl` hands a link in an approved scheme to `openConfirmedAppLinkUrl` without a second prompt. The bridge refuses any scheme `isAppUrlScheme` rejects before the effect runs, and `openGuestUrl` refuses a scheme the user did not approve with `NOT_GRANTED`. Both checks read the reserved list chat links use, so no approval can reach `file:`, `javascript:` or a scheme OpenChamber handles itself. In VS Code the editor's own schemes stay refused by `isAppLinkUrl`. `host.openUrl` reaches `openGuestUrl` through `openGuestLink`, which passes the extension on, so a link the Tracker does not show still meets these checks. Other callers of `openGuestUrl`, like sidebar marks, pass no extension and keep the http(s)-only path. A desktop window served from a remote host has no native opener, and Electron drops a custom-scheme `window.open` there, so `openValidatedExternalUrl` reports an app link as not opened instead of falling back to it; the guest gets `Could not open URL.`
 
+### Why stored app links ask before they open
+
+`attach`, `startSession`, `sessionLink` and `sessionUnlink` take an app link (`obsidian://…`) as well as an http(s) address, so a note-taking extension's item survives a server restart instead of pointing at a port that is gone. The bridge (`isLinkableUrl`) and the server's extension link route (`openchamber-sessions/session-linked-issues.ts`) both check the scheme with `isAppUrlScheme`, the list `contributes.urlSchemes` uses. Storing a link needs no scheme approval, because opening it is not the extension's call: a stored link opens later from a chip, Work Status or the New worktree dialog, through `useOpenTrackerItem` or `openAppLinkWithConfirmation`, and asks first the way a chat link does. The New worktree dialog draws an app link as a button, not an anchor, so a middle click, drag or the native link menu cannot open it past that prompt.
+
 ### Why `host.openUrl` tries the Tracker first and not a new `openPullRequest`
 
 An extension's issue or pull request link opens where the same link in a chat message opens: the Tracker beside the chat, or the Issues and PRs board on the phone, while "Open issues and pull requests in OpenChamber" is on. The browser panel is not signed in to the forge, so a private repository's page there is a 404. A separate `openPullRequest` call would need a features flag and a second code path in every extension, and it would ignore the user's setting; `openGuestLink` takes `useShowTrackerItem` from its caller instead, so one call serves every link. `openGuestLink` adds the Tracker step in front of `openGuestUrl`; sidebar marks keep calling `openGuestUrl`, because the phone's marks open their link through their own path and both should match. Mini Chat skips the Tracker because it has no context panel, as its chat links do.
@@ -227,6 +231,10 @@ v2 creates the session on a selection, so the first prompt runs on the model the
 ### Why the host answers the first-party Linear read itself
 
 `GET /api/linear/issues/get` with host-provided auth is issued by the host, not through the guest proxy. An extension attaching a Linear issue therefore never receives that integration's credentials, and the proxy stays off the path.
+
+### Why the pane answers tracker reads from the frame's provider
+
+A request that named its provider would let one extension read another's tracker. The `tracker` message has no provider field: the pane derives it from the frame's guest id (`ext-<panel.id>`) and calls the tracker routes under that provider, so a panel reads only its own tracker and the account store and service credentials stay on the host side. The host labels each item with the site of the account that served it (`instance`); the guest item shapes are strict and carry no site, so `tracker-reads.ts` drops it from items, parents and children before the bridge checks the answer, and the guest contract stays as it was.
 
 ### Why the install link parser is pure
 

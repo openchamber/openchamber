@@ -17,6 +17,7 @@ export type TimelineEntry =
         isLastTurn: boolean;
         hasLaterAssistant?: boolean;
         nextEntryFirstMessage?: ChatMessageEntry;
+        carriesOn?: boolean;
     };
 
 type HistoryEntriesInput = {
@@ -27,6 +28,7 @@ type HistoryEntriesInput = {
     ungroupedMessageIds: ReadonlySet<string>;
     hasStreamingTurn: boolean;
     trailingEntryFirstMessage: ChatMessageEntry | undefined;
+    trailingTurnAwaitsAnswer?: boolean;
 };
 
 export const findFirstVisibleMessageId = (messages: readonly ChatMessageEntry[]): string | undefined => (
@@ -80,12 +82,18 @@ const orderHistoryEntries = ({
     return ordered;
 };
 
+const endsBetweenSteps = (turn: TurnRecord): boolean => {
+    const last = turn.assistantMessages.at(-1)?.info;
+    return last?.role === 'assistant' && last.finish === 'tool-calls';
+};
+
 const isSameEntry = (previous: TimelineEntry, next: TimelineEntry): boolean => {
     if (previous.kind === 'turn' && next.kind === 'turn') {
         return previous.turn === next.turn
             && previous.isLastTurn === next.isLastTurn
             && previous.hasLaterAssistant === next.hasLaterAssistant
-            && previous.nextEntryFirstMessage === next.nextEntryFirstMessage;
+            && previous.nextEntryFirstMessage === next.nextEntryFirstMessage
+            && previous.carriesOn === next.carriesOn;
     }
     if (previous.kind === 'ungrouped' && next.kind === 'ungrouped') {
         return previous.message === next.message
@@ -109,7 +117,8 @@ export const buildHistoryEntries = (
         if (entry.kind === 'turn') {
             const following = ordered[index + 1];
             const nextEntryFirstMessage = following ? entryFirstMessage(following) : input.trailingEntryFirstMessage;
-            if (nextEntryFirstMessage) next = { ...entry, nextEntryFirstMessage };
+            const carriesOn = !following && input.trailingTurnAwaitsAnswer === true && nextEntryFirstMessage?.info.role === 'user' && endsBetweenSteps(entry.turn);
+            if (nextEntryFirstMessage) next = { ...entry, nextEntryFirstMessage, ...(carriesOn ? { carriesOn } : {}) };
         }
         const reusable = previousByKey.get(next.key);
         if (reusable && isSameEntry(reusable, next)) next = reusable;

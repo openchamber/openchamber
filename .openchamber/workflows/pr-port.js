@@ -12,7 +12,7 @@ export const meta = {
 // wrong or decides (returned to the coordinator, who decides who fixes it).
 // Nothing here pushes or writes to GitHub.
 const SKILL = '.agents/skills/triage-prs/SKILL.md';
-const SOL = 'openai/gpt-6.2-sol';
+const SOL = 'openai/gpt-6.1-sol';
 const models = { port: SOL, review: SOL, apply: SOL, ...(args.models || {}) };
 const requested = Array.isArray(args.prs) ? args.prs : [];
 if (requested.length === 0 || !requested.every((number) => Number.isInteger(number) && number > 0)) {

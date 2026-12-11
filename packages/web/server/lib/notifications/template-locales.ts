@@ -329,6 +329,50 @@ const he = {
   shareAnswersTitle: '{count} תשובות לדפים ששותפו',
 };
 
+const it = {
+  readyTitle: '{agent_name} è pronto',
+  readyMessage: "{model_name} ha completato l'attività",
+  errorTitle: 'Errore dello strumento',
+  errorBody: 'Si è verificato un errore',
+  questionTitle: 'Input richiesto',
+  questionBody: 'L’agente attende la tua risposta',
+  permissionTitle: 'Serve un’autorizzazione',
+  permissionBody: 'L’agente attende la tua approvazione',
+  planModeTitle: 'Passa alla modalità piano',
+  buildModeTitle: 'Passa alla modalità build',
+  reviewCleanTitle: 'Revisione completata',
+  reviewCleanBody: 'Nessun rilievo rimasto',
+  reviewDisputedTitle: 'La revisione richiede una tua decisione',
+  reviewDisputedBody: 'Alcuni rilievi sono ancora contestati',
+  reviewLimitTitle: 'Revisione interrotta dopo cinque cicli',
+  reviewLimitBody: 'Ci sono ancora rilievi aperti',
+  reviewFailedTitle: 'Revisione non riuscita',
+  shareAnswerTitle: '{label} ha risposto a “{title}”',
+  shareAnswersTitle: '{count} risposte alle pagine condivise',
+};
+
+const gl = {
+  readyTitle: '{agent_name} está preparado',
+  readyMessage: '{model_name} completou a tarefa',
+  errorTitle: 'Erro da ferramenta',
+  errorBody: 'Produciuse un erro',
+  questionTitle: 'Necesítase unha resposta',
+  questionBody: 'O axente agarda a túa resposta',
+  permissionTitle: 'Necesítase permiso',
+  permissionBody: 'O axente agarda a túa aprobación',
+  planModeTitle: 'Cambiar ao modo plan',
+  buildModeTitle: 'Cambiar ao modo build',
+  reviewCleanTitle: 'Revisión rematada',
+  reviewCleanBody: 'Non queda ningún achado',
+  reviewDisputedTitle: 'A revisión precisa da túa decisión',
+  reviewDisputedBody: 'Algúns achados seguen en disputa',
+  reviewLimitTitle: 'Revisión detida tras cinco roldas',
+  reviewLimitBody: 'Aínda hai achados abertos',
+  reviewFailedTitle: 'A revisión fallou',
+  shareAnswerTitle: '{label} respondeu a «{title}»',
+  shareAnswersTitle: '{count} respostas a páxinas compartidas',
+};
+
 export const NOTIFICATION_TEXT_BY_LOCALE = {
   en,
   de,
@@ -345,6 +389,8 @@ export const NOTIFICATION_TEXT_BY_LOCALE = {
   tr,
   ar,
   he,
+  it,
+  gl,
 };
 
 const DEFAULT_NOTIFICATION_LOCALE = 'en';
@@ -365,6 +411,8 @@ const TURN_NOTIFICATION_TITLES = {
   tr: { workDone: 'İş tamamlanmış görünüyor', waitingOnYou: 'Ajan yanıtını bekliyor' },
   ar: { workDone: 'يبدو أن العمل قد انتهى', waitingOnYou: 'الوكيل بانتظار ردّك' },
   he: { workDone: 'נראה שהעבודה הסתיימה', waitingOnYou: 'הסוכן מחכה לתשובה שלך' },
+  it: { workDone: 'Il lavoro sembra finito', waitingOnYou: 'L’agente ti sta aspettando' },
+  gl: { workDone: 'O traballo parece rematado', waitingOnYou: 'O axente agarda a túa resposta' },
 } satisfies Record<keyof typeof NOTIFICATION_TEXT_BY_LOCALE, { workDone: string; waitingOnYou: string }>;
 
 const isNotificationLocale = (value: string): value is keyof typeof NOTIFICATION_TEXT_BY_LOCALE =>

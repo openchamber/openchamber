@@ -14,6 +14,7 @@ export function WorktreeCreateActions({ onQuick, onCustom, className, machine }:
     const { t } = useI18n();
     const press = (action: () => void) => ({
         onPointerDown: (event: React.PointerEvent) => { event.stopPropagation(); },
+        onKeyDown: (event: React.KeyboardEvent) => { if (event.key === 'Enter') event.stopPropagation(); },
         onClick: (event: React.MouseEvent) => { event.preventDefault(); event.stopPropagation(); action(); },
     });
     return (

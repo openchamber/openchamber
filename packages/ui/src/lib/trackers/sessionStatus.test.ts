@@ -62,9 +62,9 @@ describe('postTrackerSessionStarted', () => {
       posts.push(`${provider}:${input.identifier}`);
       return { connected: true, posted: true, commentId: null };
     },
-    providers: unexpected, authStatus: unexpected, authStart: unexpected, authDisconnect: unexpected,
-    authActivate: unexpected, list: unexpected, refreshListReads: unexpected, refreshItemReads: unexpected, get: unexpected, states: unexpected,
-    updateState: unexpected, mappingGet: unexpected, mappingSet: unexpected, preferencesGet: unexpected,
+    providers: unexpected, authStatus: unexpected, authStart: unexpected, authCancel: unexpected, authDisconnect: unexpected,
+    authActivate: unexpected, list: unexpected, refreshListReads: unexpected, refreshItemReads: unexpected, get: unexpected, states: unexpected, savedFilters: unexpected,
+    updateState: unexpected, commentCreate: unexpected, mappingGet: unexpected, mappingSet: unexpected, preferencesGet: unexpected,
     preferencesSet: unexpected,
   };
 

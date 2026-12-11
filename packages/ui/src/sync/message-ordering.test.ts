@@ -5,6 +5,7 @@ import {
   messagesBefore,
   messagesFrom,
 } from "./message-ordering"
+import { createOptimisticItem } from "./optimistic"
 
 const message = (id: string, created: number): Message => ({
   id,
@@ -66,6 +67,26 @@ describe("message chronology", () => {
     messages.splice(messages.indexOf(second), 1)
     insertMessageInEventOrder(messages, delivered)
     expect(messages).toEqual([first, step, delivered, third])
+  })
+
+  test("a prompt just sent goes under a report waiting in the inbox and stays there through both deliveries", () => {
+    const answer: Message = { id: "msg_answer", sessionID: "session-a", role: "assistant", time: { created: 90 }, agent: "build", providerID: "p", modelID: "m" }
+    const report: Message = { id: "msg_report", sessionID: "session-a", role: "synthetic", time: { created: 100 }, text: "ctx", pending: true }
+    const prompt = message("msg_prompt", 120)
+    createOptimisticItem(prompt, [])
+    const messages: Message[] = [answer, report]
+    insertMessageInEventOrder(messages, prompt)
+    expect(messages).toEqual([answer, report, prompt])
+
+    const deliveredReport = context("msg_report", 130)
+    messages.splice(messages.indexOf(report), 1)
+    insertMessageInEventOrder(messages, deliveredReport)
+    expect(messages).toEqual([answer, deliveredReport, prompt])
+
+    const deliveredPrompt = message("msg_prompt", 131)
+    messages.splice(messages.indexOf(prompt), 1)
+    insertMessageInEventOrder(messages, deliveredPrompt)
+    expect(messages).toEqual([answer, deliveredReport, deliveredPrompt])
   })
 
   test("splits a revert branch by marker position instead of ID value", () => {

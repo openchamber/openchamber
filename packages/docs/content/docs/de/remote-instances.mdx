@@ -1,28 +1,46 @@
 ---
 title: Maschinen
-description: Verbinde weitere Rechner mit OpenChamber und verwalte Zugriff und Agentenkapazität.
+description: Verbinde Computer und Handys mit OpenChamber und verwalte Zugriff und Agentenkapazität.
 ---
 
 # Maschinen
 
-Öffne **Einstellungen → Maschinen**, um einen anderen Rechner mit OpenChamber zu verbinden. Seine [Sitzungen erscheinen in der Seitenleiste](/de/sidebar/).
+Unter **Einstellungen → Maschinen** verbindest du einen anderen Computer, auf dem OpenChamber läuft. Sobald er in der Liste steht, kannst du [seine Sitzungen](/de/sidebar/#sitzungen-auf-anderen-rechnern) im aktuellen Fenster öffnen oder OpenChamber auf diesem Rechner in einem eigenen Fenster nutzen.
 
-1. Öffne auf dem Rechner, den du hinzufügen willst, **Einstellungen → Maschinen → Wer diesen Computer nutzen darf → Diesen Computer vom Handy oder einem anderen Computer aus nutzen → Anderer Computer**.
-2. Gib den Namen des Rechners ein, von dem aus du dich verbindest. Erstelle und kopiere den Link.
-3. Öffne auf deinem Rechner **Einstellungen → Maschinen → Von hier aus eine andere Maschine nutzen → Kopplungslink**, füge den Link ein und bestätige.
+## Per Kopplungslink hinzufügen
 
-Der Rechner erscheint in der Liste. Der Link ist einmalig und läuft ungenutzt ab. Wähle für ein Handy **Handy (QR-Code)** und [scanne den QR-Code](/de/connect-devices/).
+1. Öffne auf dem Computer, den du hinzufügen willst, **Einstellungen → Maschinen → Wer diesen Computer nutzen darf** und wähle **Diesen Computer vom Handy oder einem anderen Computer aus nutzen → Anderer Computer**.
+2. Gib den Namen des Computers ein, von dem aus du dich verbindest, wähle **Link erstellen** und dann **Link kopieren**.
+3. Öffne auf dem Computer, von dem aus du dich verbindest, **Einstellungen → Maschinen → Von hier aus eine andere Maschine nutzen → Kopplungslink**, füge den Link ein und füge die Maschine hinzu.
 
-Unter **Von hier aus eine andere Maschine nutzen** kannst du auch **Adresse** oder **SSH** wählen. Gib für die Adresse eine URL an, die dein OpenChamber-Server erreicht. Im Web gibst du bei Bedarf das UI-Passwort ein. Die Desktop-App nimmt ein Token und zusätzliche Anfrage-Header an. Für Rechner im Internet empfiehlt sich der Kopplungslink.
+Die Maschine erscheint unter **Maschinen**. Der Link funktioniert einmal und läuft ab, wenn er nicht genutzt wird. Um einem Handy Zugriff zu geben, wähle **Handy (QR-Code)** und [scanne den QR-Code](/de/connect-devices/).
 
-Gib für SSH im Web ein Ziel wie `user@host` und den OpenChamber-Port dort an. Der Server verwendet seine SSH-Schlüssel oder seinen SSH-Agenten. Bei Bedarf kann er OpenChamber dort installieren. In der Desktop-App wählst du einen [gespeicherten SSH-Host](/de/ssh-hosts-proxying/) oder gibst deinen SSH-Befehl ein. Hilfe findest du unter [Zugriff von außen](/de/troubleshooting/remote-access/).
+## Per Adresse oder SSH hinzufügen
 
-Die Zeile zeigt Status, Verbindung, Version und freie Plätze für Agentensitzungen. Klappe sie auf, um vorhandene und [aktuell gehaltene Projekte](/de/projects-on-machines/) zu sehen. Im Menü kannst du ein Projekt öffnen oder hinzufügen, den Rechner umbenennen, Agentenplätze ändern, **In die automatische Maschinenwahl aufnehmen**, erneut verbinden oder den Rechner entfernen.
+Öffne **Einstellungen → Maschinen → Von hier aus eine andere Maschine nutzen** und wähle eine Verbindungsart:
 
-Auf dem Desktop kannst du das Fenster umschalten, ein eigenes Fenster öffnen, die Verbindung beim Start öffnen, bearbeiten oder SSH verbinden und trennen. Im Web ist **In neuem Tab öffnen** verfügbar, wenn der Browser die Adresse direkt erreicht.
+- **Adresse**. Gib eine Adresse ein, die dein OpenChamber-Server erreichen kann. Im Web gibst du das UI-Passwort der Maschine ein, falls sie eins hat. Das Adressformular der Desktop-App nimmt ein Verbindungstoken und zusätzliche Anfrage-Header an. Für einen Computer irgendwo im Internet verwende einen Kopplungslink.
+- **SSH**. Im Web gibst du ein SSH-Ziel wie `user@host` und den OpenChamber-Port auf dieser Maschine ein. Der Server verwendet seine SSH-Schlüssel oder seinen SSH-Agenten. Läuft OpenChamber dort noch nicht, wähle **OpenChamber bei Bedarf dort installieren**. In der Desktop-App wählst du einen gespeicherten SSH-Host oder gibst den SSH-Befehl ein, den du sonst verwendest. Siehe [SSH-Hosts & Proxying](/de/ssh-hosts-proxying/).
 
-Beim Entfernen bleiben Sitzungen und Dateien auf dem Rechner. Konnte der Zugriff nicht entzogen werden, folge dem Hinweis in der Zeile oder entziehe ihn auf dem anderen Rechner.
+Wenn die Maschine sich nicht verbindet, hilft [Fehlerbehebung: Remote-Zugriff](/de/troubleshooting/remote-access/).
 
-Unter **Dieser Computer** findest du **In die automatische Maschinenwahl aufnehmen**. Nur wenn die Option aktiv ist, erscheint **Limit für gleichzeitige Sitzungen**. Die automatische Maschinenwahl und Workflow-Agenten senden keine weitere Arbeit hierher, sobald so viele Sitzungen laufen. **Ordner für Projekte anderer Maschinen auf diesem Computer** legt fest, wo die Rechner ihre Projekte hier ablegen.
+## Status und Aktionen einer Maschine
 
-**Wer diesen Computer nutzen darf** zeigt, wie und seit wann Verbindungen Zugriff haben. Dort kannst du ihn widerrufen. Zum erneuten Verbinden ist ein neuer Link nötig.
+Die Zeile einer Maschine zeigt ihren Namen, den Verbindungsstatus, den Verbindungsweg und die OpenChamber-Version. Bei Maschinen, die an der automatischen Maschinenwahl teilnehmen, zeigt sie außerdem freie Agentenplätze. Klappe die Zeile auf, um ihre Projekte und die [Projekte, die sie aktuell hält](/de/projects-on-machines/), zu sehen.
+
+Im Menü der Zeile kannst du ein Projekt öffnen oder hinzufügen, die Maschine umbenennen, **Arbeit hierher senden, wenn Platz ist** einschalten, bei eingeschalteter Option **Agenten gleichzeitig** ändern oder eine Offline-Verbindung erneut versuchen. Welche Aktionen verfügbar sind, hängt von der Verbindung ab:
+
+- **Desktop**. Wähle **Dieses Fenster darauf umschalten**, um das ganze Fenster zu wechseln, oder **In eigenem Fenster öffnen**, um beide offen zu halten. **Beim Start öffnen** macht sie zur Verbindung beim Start. Mit **Verbindung bearbeiten** änderst du ihre Einstellungen. SSH-Verbindungen bieten außerdem **Verbinden** oder **Trennen**.
+- **Web**. Wähle **In neuem Tab öffnen**, wenn der Browser die Adresse der Maschine direkt öffnen kann.
+
+**Entfernen** nimmt die Maschine aus der Liste; ihre Sitzungen und Dateien bleiben dort. Konnte der Zugriff nicht widerrufen werden, weil die Maschine offline war, folge dem Hinweis in der Zeile oder widerrufe den Zugriff auf der anderen Maschine.
+
+## Dieser Computer
+
+- **Arbeit hierher senden, wenn Platz ist** lässt die [automatische Maschinenwahl](/de/agent-control-tool/#sitzung-auf-einem-anderen-rechner-starten) diesen Computer auswählen.
+- **Agenten gleichzeitig** erscheint, wenn diese Option an ist. Die automatische Maschinenwahl und Workflow-Agenten senden keine Arbeit mehr hierher, sobald so viele Sitzungen laufen.
+- **Wohin andere Maschinen Projekte klonen** legt fest, wohin dieser Computer Projekte von anderen Maschinen klont.
+
+## Wer diesen Computer nutzen darf
+
+**Wer diesen Computer nutzen darf** listet die Verbindungen auf, denen dieser Computer Zugriff gegeben hat, wie sie ihn bekommen haben und wann. Mit **Widerrufen** an einem Eintrag beendest du seinen Zugriff. Um dich nach dem Widerruf wieder zu verbinden, erstelle auf diesem Computer einen neuen Kopplungslink.

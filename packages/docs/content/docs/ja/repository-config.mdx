@@ -18,7 +18,7 @@ OpenChamber はそれらをリポジトリ直下の `.openchamber/project.json` 
 | リポジトリのアクションのうち自分だけ非表示にしたもの | 下書きスターター（ピン留めしたコマンドとスキル） |
 | リポジトリのコマンドに対する信頼の回答 | プラン |
 
-スケジュールタスクはあなたのもので、リポジトリに入ることはありません。ノートと Todo も、プロジェクトで **メモとTODOをリポジトリに保存** をオンにしない限り、あなたの設定に残ります（[プロジェクトのノート、Todo、プラン](/notes-todos-plans/) を参照）。
+スケジュールタスクはあなたのもので、リポジトリに入ることはありません。ノートと Todo も、プロジェクトで **メモとTODOをリポジトリに保存** をオンにしない限り、あなたの設定に残ります（[プロジェクトのノート、Todo、プラン](/ja/notes-todos-plans/) を参照）。
 
 ## 項目を移動する
 
@@ -68,7 +68,7 @@ OpenChamber はそれらをリポジトリ直下の `.openchamber/project.json` 
 
 `teardownWorktree` は、ワークツリーを削除またはアーカイブする直前に、その中で OpenChamber が順番に実行するシェルコマンドの一覧です。たとえば、ワークツリーが起動したスタックを止める `docker compose down` などです。いずれかが失敗するとワークツリーは残り、OpenChamber がコマンドのエラーを表示します。リポジトリのものが先に、その後にあなたのものが実行されます。自分のセットアップコマンドだけを使う設定にしていても同じです。セットアップコマンドと同じ信頼の確認を経て実行されます。
 
-`projectActions` はプロジェクトのアクション一覧で、Work Status、プロジェクトアクションのダイアログ、コマンドパレットから実行するアクションです。`id`、`name`、`command` は必須です。`icon` は省略可能で、省略時は play アイコンになります。OpenChamber が認識する名前は `play`、`build`、`lint`、`terminal`、`tools`、`bug`、`flask`、`rocket`、`code`、`server`、`branch`、`search`、`settings`、`brain`、`stack`、`robot`、`command`、`file` です。`autoOpenUrl: true` はコマンドが出力したアドレスを開きます（[プレビューと開発サーバー](/preview/) を参照）。`platforms` はアクションを `macos`、`linux`、`windows` に限定します。`runIn: "parent"` は現在のワークツリーではなくメインのチェックアウトでアクションを実行します。
+`projectActions` はプロジェクトのアクション一覧で、Work Status、プロジェクトアクションのダイアログ、コマンドパレットから実行するアクションです。`id`、`name`、`command` は必須です。`icon` は省略可能で、省略時は play アイコンになります。OpenChamber が認識する名前は `play`、`build`、`lint`、`terminal`、`tools`、`bug`、`flask`、`rocket`、`code`、`server`、`branch`、`search`、`settings`、`brain`、`stack`、`robot`、`command`、`file` です。`autoOpenUrl: true` はコマンドが出力したアドレスを開きます（[プレビューと開発サーバー](/ja/preview/) を参照）。`platforms` はアクションを `macos`、`linux`、`windows` に限定します。`runIn: "parent"` は現在のワークツリーではなくメインのチェックアウトでアクションを実行します。
 
 `draftStarters` はコマンドとスキルを新規セッション画面にピン留めします。各項目は `{ "type": "command" | "skill", "name": "..." }` の形で、コマンドやスキル自体はリポジトリの OpenCode 設定に存在している必要があります。
 
@@ -88,7 +88,7 @@ OpenChamber はそれらをリポジトリ直下の `.openchamber/project.json` 
 
 リポジトリのセットアップコマンドとアクションはあなたのマシンで実行され、`git pull` で内容が変わることがあります。そのため、いずれかが初めて実行されそうになったとき、OpenChamber は正確なコマンドを表示して確認します。**Trust and run** はこのインスタンスで回答を記憶します。**Not this time** はあなた自身のコマンドだけを実行します。
 
-回答はコマンドそのものに結び付いています。pull でリポジトリのコマンドが変わると、新しい内容について再度確認されます。プロジェクト設定の Worktree セクションにある **reset trust** で回答を忘れさせることができます。
+回答はコマンドそのものに結び付いています。pull でリポジトリのコマンドが変わると、新しい内容について再度確認されます。プロジェクト設定の Worktree セクションにある **許可を取り消す** で回答を忘れさせることができます。
 
 自分のコマンドをリポジトリへ移動することは、そのコマンドを信頼したものとみなされます。いま自分で見たばかりだからです。
 
@@ -100,6 +100,6 @@ OpenChamber はそれらをリポジトリ直下の `.openchamber/project.json` 
 
 ## 関連
 
-- [プロジェクトアクション](/project-actions/)
-- [ワークツリー](/worktrees/)
-- [プロジェクトのノート、Todo、プラン](/notes-todos-plans/)
+- [プロジェクトアクション](/ja/project-actions/)
+- [ワークツリー](/ja/worktrees/)
+- [プロジェクトのノート、Todo、プラン](/ja/notes-todos-plans/)

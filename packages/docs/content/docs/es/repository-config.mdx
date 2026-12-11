@@ -18,7 +18,7 @@ OpenChamber los guarda en `.openchamber/project.json` en la raíz del repositori
 | Qué acción del repositorio has ocultado para ti | Arranques de borrador (comandos y skills fijados) |
 | Tu respuesta de confianza para los comandos del repositorio | Planes |
 
-Las tareas programadas son tuyas y nunca acaban en el repositorio. Las notas y las tareas también se quedan en tu configuración, salvo que actives **Guardar notas y tareas pendientes en el repositorio** para el proyecto (consulta [Notas, tareas y planes del proyecto](/notes-todos-plans/)).
+Las tareas programadas son tuyas y nunca acaban en el repositorio. Las notas y las tareas también se quedan en tu configuración, salvo que actives **Guardar notas y tareas pendientes en el repositorio** para el proyecto (consulta [Notas, tareas y planes del proyecto](/es/notes-todos-plans/)).
 
 ## Mover un elemento
 
@@ -68,7 +68,7 @@ Solo `version` es obligatorio. El resto de claves son opcionales, y OpenChamber 
 
 `teardownWorktree` es la lista de comandos de shell que OpenChamber ejecuta dentro de un worktree justo antes de eliminarlo o archivarlo, en orden, por ejemplo `docker compose down` para un stack que levantó el worktree. Si uno falla, el worktree se queda y OpenChamber muestra el error del comando. Primero se ejecutan los del repositorio y después los tuyos, también cuando usas solo tus propios comandos de configuración. Pasan por la misma pregunta de confianza que los comandos de configuración.
 
-`projectActions` es la lista de acciones del proyecto, las que ejecutas desde Work Status, el diálogo de acciones del proyecto y la paleta de comandos. `id`, `name` y `command` son obligatorios. `icon` es opcional y por defecto es un icono de play; los nombres que OpenChamber conoce son `play`, `build`, `lint`, `terminal`, `tools`, `bug`, `flask`, `rocket`, `code`, `server`, `branch`, `search`, `settings`, `brain`, `stack`, `robot`, `command` y `file`. `autoOpenUrl: true` abre la dirección que imprime el comando, consulta [Vista previa y servidores de desarrollo](/preview/). `platforms` limita la acción a `macos`, `linux` o `windows`. `runIn: "parent"` ejecuta la acción en el checkout principal en lugar del worktree actual.
+`projectActions` es la lista de acciones del proyecto, las que ejecutas desde Work Status, el diálogo de acciones del proyecto y la paleta de comandos. `id`, `name` y `command` son obligatorios. `icon` es opcional y por defecto es un icono de play; los nombres que OpenChamber conoce son `play`, `build`, `lint`, `terminal`, `tools`, `bug`, `flask`, `rocket`, `code`, `server`, `branch`, `search`, `settings`, `brain`, `stack`, `robot`, `command` y `file`. `autoOpenUrl: true` abre la dirección que imprime el comando, consulta [Vista previa y servidores de desarrollo](/es/preview/). `platforms` limita la acción a `macos`, `linux` o `windows`. `runIn: "parent"` ejecuta la acción en el checkout principal en lugar del worktree actual.
 
 `draftStarters` fija comandos y skills en la pantalla de nueva sesión. Cada entrada es `{ "type": "command" | "skill", "name": "..." }`, y el comando o skill tiene que existir en la configuración de OpenCode del repositorio.
 
@@ -88,7 +88,7 @@ La marca de espera sale de tus ajustes cuando la has fijado, y si no, del reposi
 
 Los comandos de configuración y las acciones del repositorio se ejecutan en tu máquina, y un `git pull` puede cambiarlos. Por eso, la primera vez que uno de ellos está a punto de ejecutarse, OpenChamber muestra los comandos exactos y pregunta. **Trust and run** recuerda tu respuesta en esta instancia. **Not this time** ejecuta solo tus propios comandos.
 
-La respuesta va ligada a los comandos en sí. Cuando un pull cambia un comando del repositorio, la pregunta vuelve para el texto nuevo. Puedes olvidar la respuesta con **reset trust** en la sección Worktree de los ajustes del proyecto.
+La respuesta va ligada a los comandos en sí. Cuando un pull cambia un comando del repositorio, la pregunta vuelve para el texto nuevo. Puedes olvidar la respuesta con **Revocar** en la sección Worktree de los ajustes del proyecto.
 
 Mover un comando tuyo al repositorio cuenta como confiar en él, porque acabas de verlo.
 
@@ -100,6 +100,6 @@ Cada archivo `.md` de esa carpeta aparece en la pestaña Planes, incluidos los e
 
 ## Relacionado
 
-- [Acciones del proyecto](/project-actions/)
-- [Worktrees](/worktrees/)
-- [Notas, tareas y planes del proyecto](/notes-todos-plans/)
+- [Acciones del proyecto](/es/project-actions/)
+- [Worktrees](/es/worktrees/)
+- [Notas, tareas y planes del proyecto](/es/notes-todos-plans/)

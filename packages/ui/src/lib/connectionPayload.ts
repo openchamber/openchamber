@@ -1,4 +1,6 @@
+import { z } from 'zod';
 import { compressP256PublicJwk, decompressP256PublicJwk } from './p256Point';
+import { pairingHeaderOrigin, pairingHeadersSchema, type PairingHeaderRefusal } from './pairingHeaders';
 
 const MAX_PAIRING_PAYLOAD_LENGTH = 16_384;
 const MAX_DATE_MS = 8_640_000_000_000_000;
@@ -30,6 +32,7 @@ export type PairingConnectionPayload = {
   fingerprint?: string;
   expiresAt?: string;
   candidates: PairingEndpointCandidate[];
+  headers?: Record<string, string>;
 };
 
 const globalWithBuffer = globalThis as typeof globalThis & {
@@ -138,6 +141,18 @@ export const normalizePairingCandidate = (value: unknown): PairingEndpointCandid
   return null;
 };
 
+const isPairingCandidate = (candidate: PairingEndpointCandidate | null): candidate is PairingEndpointCandidate => Boolean(candidate);
+
+const headerRefusalOf = (
+  read: ReturnType<typeof pairingHeadersSchema.safeParse>,
+  candidates: PairingEndpointCandidate[],
+): PairingHeaderRefusal | null => {
+  if (!read.success) return 'invalid-headers';
+  if (!read.data) return null;
+  const target = pairingHeaderOrigin(candidates);
+  return target.ok ? null : target.refusal;
+};
+
 const normalizePairingPayload = (value: unknown): PairingConnectionPayload | null => {
   if (!value || typeof value !== 'object') return null;
   const record = value as Record<string, unknown>;
@@ -146,9 +161,11 @@ const normalizePairingPayload = (value: unknown): PairingConnectionPayload | nul
   const secret = typeof record.secret === 'string' ? record.secret.trim() : '';
   if (!pairingId || !secret) return null;
   const candidates = Array.isArray(record.candidates)
-    ? record.candidates.map(normalizePairingCandidate).filter((candidate): candidate is PairingEndpointCandidate => Boolean(candidate))
+    ? record.candidates.map(normalizePairingCandidate).filter(isPairingCandidate)
     : [];
   if (candidates.length === 0) return null;
+  const headers = pairingHeadersSchema.safeParse(record.headers);
+  if (headerRefusalOf(headers, candidates)) return null;
   const field = (key: 'expiresAt' | 'label' | 'fingerprint' | 'serverId') => {
     const value = record[key];
     return typeof value === 'string' ? value.trim() || undefined : undefined;
@@ -166,6 +183,7 @@ const normalizePairingPayload = (value: unknown): PairingConnectionPayload | nul
   if (serverId && /^[A-Za-z0-9_-]{43}$/.test(serverId)) payload.serverId = serverId;
   if (fingerprint) payload.fingerprint = fingerprint;
   if (expiresAt) payload.expiresAt = expiresAt;
+  if (headers.data) payload.headers = headers.data;
   return payload;
 };
 
@@ -178,6 +196,7 @@ export const buildPairingConnectionPayload = (input: Omit<PairingConnectionPaylo
   if (input.serverId) payload.serverId = input.serverId;
   if (fingerprint) payload.fingerprint = fingerprint;
   if (expiresAt) payload.expiresAt = expiresAt;
+  if (input.headers) payload.headers = input.headers;
   return payload;
 };
 
@@ -216,7 +235,7 @@ export const encodePairingConnectionPayload = (payload: PairingConnectionPayload
 export const encodeCompactPairingConnectionPayload = (payload: PairingConnectionPayload): string => {
   const normalized = normalizePairingPayload(payload);
   if (!normalized) throw new Error('Invalid pairing connection payload');
-  if (normalized.serverId) return encodePairingConnectionPayload(normalized);
+  if (normalized.serverId || normalized.headers) return encodePairingConnectionPayload(normalized);
   const entries: Array<[string, string]> = [
     ['v', '3'],
     ['i', normalized.pairingId],
@@ -374,6 +393,25 @@ export const parsePairingConnectionPayloadString = (value: string): PairingConne
   if (!decoded || decoded.length > MAX_PAIRING_PAYLOAD_LENGTH) return null;
   try {
     return normalizePairingPayload(JSON.parse(decoded) as unknown);
+  } catch {
+    return null;
+  }
+};
+
+const linkHeaderPartsSchema = z.object({
+  headers: z.unknown(),
+  candidates: z.array(z.unknown()).catch([]),
+});
+
+export const pairingLinkHeaderRefusal = (value: string): PairingHeaderRefusal | null => {
+  const url = URL.parse(trimTransferNoise(value));
+  if (url?.protocol !== 'openchamber:' || url.hostname !== 'connect' || stripTransferNoise(url.searchParams.get('v') || '') !== '2') return null;
+  const decoded = base64UrlDecode(stripTransferNoise(url.searchParams.get('p') || ''));
+  try {
+    const parts = linkHeaderPartsSchema.safeParse(JSON.parse(decoded || 'null'));
+    if (!parts.success) return null;
+    const candidates = parts.data.candidates.map(normalizePairingCandidate).filter(isPairingCandidate);
+    return headerRefusalOf(pairingHeadersSchema.safeParse(parts.data.headers), candidates);
   } catch {
     return null;
   }

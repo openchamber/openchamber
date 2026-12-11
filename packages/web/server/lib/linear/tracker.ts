@@ -21,9 +21,10 @@ export const LINEAR_TRACKER_DESCRIPTOR: TrackerDescriptor = Object.freeze({
     labels: true,
     priority: true,
     fields: false,
-    filters: Object.freeze({ people: true, priority: true }),
+    filters: Object.freeze({ people: true, priority: true, saved: false }),
     projectMapping: true,
     sessionComments: true,
+    comments: false,
     hostAccess: true,
   }),
   stateFilters: Object.freeze(['open', 'all', 'backlog', 'todo', 'in-progress', 'inReview', 'done', 'canceled', 'duplicate']),
@@ -312,7 +313,10 @@ export function createLinearTracker(libraries: TrackerLibraries): TrackerImpleme
       };
     },
 
-    matchUrl: matchLinearUrl,
+    matchUrl: (url: string) => {
+      const identifier = matchLinearUrl(url);
+      return identifier ? { identifier } : null;
+    },
 
     mapping: {
       get: async () => {

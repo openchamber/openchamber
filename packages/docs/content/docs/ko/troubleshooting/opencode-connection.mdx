@@ -5,11 +5,12 @@ description: OpenChamber가 OpenCode 서버에 연결되지 않는 문제를 해
 
 # OpenCode 연결
 
-OpenChamber가 로드되지만 "OpenCode is restarting"에서 넘어가지 못하거나 채팅이 응답하지 않는다면, 통신하는 서버에 접근할 수 없는 상태입니다. 다음을 차례로 확인하세요.
+OpenChamber가 로드되지만 **OpenCode가 응답하지 않습니다**라고 표시되거나, 시작이 OpenCode가 준비되지 않았다는 **시작 실패**에서 멈춘다면, 통신하는 서버에 접근할 수 없는 상태입니다. 다음을 차례로 확인하세요.
 
-## "OpenCode is restarting"에서 멈춰 있음
+## "OpenCode가 응답하지 않습니다"라고 표시됨
 
-- 실행 직후에는 잠시 기다리세요. 서버가 시작되는 동안에는 정상적인 상태입니다
+- 실행 직후에는 잠시 기다리세요. 서버가 시작되는 동안 **시작이 예상보다 오래 걸리고 있습니다…**가 표시되는 것은 정상입니다
+- **OpenCode 다시 시작**을 누른 다음 **다시 확인**을 누릅니다
 - `openchamber status`로 서버가 살아 있는지 확인합니다
 - `openchamber restart`로 재시작합니다
 - `openchamber logs`로 시작 세부 정보를 봅니다

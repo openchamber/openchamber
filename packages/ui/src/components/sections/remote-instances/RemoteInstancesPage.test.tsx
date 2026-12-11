@@ -56,10 +56,12 @@ mock.module('@/lib/desktopHosts', () => ({
 }));
 
 const { I18nProvider } = await import('@/lib/i18n');
+const { useEnterprisePolicyStore } = await import('@/stores/useEnterprisePolicyStore');
 const { RemoteInstancesPage } = await import('./RemoteInstancesPage');
 const { createRoot } = await import('react-dom/client');
 let root: Root;
 beforeEach(() => {
+  useEnterprisePolicyStore.setState({ status: 'known', remoteMachines: true });
   host = { ...baseHost };
   saved = [];
   directStatus = 'wrong-service';

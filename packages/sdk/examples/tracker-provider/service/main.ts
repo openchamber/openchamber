@@ -143,8 +143,11 @@ const toLiveSummary = (raw: TeaboardSummary): TrackerProviderLiveSummary => ({
   state: { name: raw.state.name, category: CATEGORY[raw.state.kind] ?? 'todo' },
 });
 
+// Teaboard signs in with a token on the card and declares no `auth.login`, so OpenChamber never asks it for `auth.status`.
+type Method = Exclude<TrackerProviderMethod, 'auth.status'>;
+
 type Handlers = {
-  [M in TrackerProviderMethod]: (call: Call, input: TrackerProviderInputs[M]) => Promise<TrackerProviderDataByMethod[M]>;
+  [M in Method]: (call: Call, input: TrackerProviderInputs[M]) => Promise<TrackerProviderDataByMethod[M]>;
 };
 
 const handlers: Handlers = {
@@ -203,6 +206,8 @@ const handlers: Handlers = {
     return { containers: projects.map(toContainer) };
   },
 
+  'filters.list': async () => ({ filters: [] }),
+
   'comments.create': async (call, input) => {
     const comment = await orNull(api<TeaboardComment>(call, 'POST', `/api/items/${seg(input.identifier)}/comments`, { body: { body: input.body } }));
     return { comment: comment ? { id: comment.id } : null };
@@ -221,7 +226,7 @@ const failureOf = (error: Error): TrackerProviderError => {
   return failure;
 };
 
-const answer = async <M extends TrackerProviderMethod>(method: M, call: Call, input: SourceControlJsonObject): Promise<TrackerProviderResult> => {
+const answer = async <M extends Method>(method: M, call: Call, input: SourceControlJsonObject): Promise<TrackerProviderResult> => {
   try {
     // SAFETY: OpenChamber built and checked `input` for `method`; its shape is `TrackerProviderInputs[M]`.
     const data = await handlers[method](call, input as TrackerProviderInputs[M]);
@@ -261,6 +266,10 @@ const server = http.createServer((req, res) => {
     const request = readTrackerProviderRequest(body);
     if (!request) {
       send(res, 400, { error: 'not a tracker call this service understands' });
+      return;
+    }
+    if (request.method === 'auth.status') {
+      send(res, 200, { ok: false, error: { message: 'Teaboard signs in with a token on the card.', status: 501, code: 'UNSUPPORTED' } });
       return;
     }
     send(res, 200, await answer(request.method, { instance: request.session.instance, handle: request.session.handle }, request.input));

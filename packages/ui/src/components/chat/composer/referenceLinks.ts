@@ -22,7 +22,7 @@ export const findWebLinks = (text: string): WebLinkRange[] => {
 
 const referenceLinkTarget = (link: string, urls: RepositoryUrlMatcher, trackerUrls: TrackerUrlMatcher): ReferenceLinkTarget | null => {
     const tracked = trackerUrls(link);
-    if (tracked) return { source: 'tracker', provider: tracked.provider, identifier: tracked.identifier };
+    if (tracked) return { source: 'tracker', provider: tracked.provider, identifier: tracked.identifier, instance: tracked.instance };
     const resolver = urls.resolverFor?.(link);
     if (resolver) return { source: 'repository-url', ...resolver };
     const item = urls.match(link);

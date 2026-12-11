@@ -18,7 +18,7 @@ OpenChamber zapisuje je w pliku `.openchamber/project.json` w katalogu głównym
 | Które akcje z repozytorium ukrywasz u siebie | Startery szkicu (przypięte polecenia i skille) |
 | Twoja odpowiedź o zaufaniu do poleceń z repozytorium | Plany |
 
-Zaplanowane zadania są Twoje i nigdy nie trafiają do repozytorium. Notatki i todo też zostają w Twoich ustawieniach, chyba że włączysz dla projektu **Przechowuj notatki i zadania w repozytorium** (zobacz [Notatki, todo i plany projektu](/notes-todos-plans/)).
+Zaplanowane zadania są Twoje i nigdy nie trafiają do repozytorium. Notatki i todo też zostają w Twoich ustawieniach, chyba że włączysz dla projektu **Przechowuj notatki i zadania w repozytorium** (zobacz [Notatki, todo i plany projektu](/pl/notes-todos-plans/)).
 
 ## Przenoszenie elementu
 
@@ -68,7 +68,7 @@ Wymagany jest tylko `version`. Wszystkie pozostałe klucze są opcjonalne, a Ope
 
 `teardownWorktree` to lista poleceń powłoki, które OpenChamber uruchamia w worktree tuż przed jego usunięciem lub zarchiwizowaniem, po kolei, na przykład `docker compose down` dla stosu uruchomionego przez worktree. Jeśli któreś się nie powiedzie, worktree zostaje, a OpenChamber pokazuje błąd polecenia. Najpierw uruchamiane są polecenia z repozytorium, potem Twoje, także gdy używasz tylko własnych poleceń konfiguracji. Obowiązuje je to samo pytanie o zaufanie co polecenia konfiguracji.
 
-`projectActions` to lista akcji projektu, tych, które uruchamiasz z Work Status, okna akcji projektu i palety poleceń. `id`, `name` i `command` są wymagane. `icon` jest opcjonalna i domyślnie jest to ikona play; OpenChamber zna nazwy `play`, `build`, `lint`, `terminal`, `tools`, `bug`, `flask`, `rocket`, `code`, `server`, `branch`, `search`, `settings`, `brain`, `stack`, `robot`, `command` i `file`. `autoOpenUrl: true` otwiera adres wypisany przez polecenie, zobacz [Podgląd i serwery deweloperskie](/preview/). `platforms` ogranicza akcję do `macos`, `linux` lub `windows`. `runIn: "parent"` uruchamia akcję w głównym checkoucie zamiast w bieżącym worktree.
+`projectActions` to lista akcji projektu, tych, które uruchamiasz z panelu Stan pracy, okna akcji projektu i palety poleceń. `id`, `name` i `command` są wymagane. `icon` jest opcjonalna i domyślnie jest to ikona play; OpenChamber zna nazwy `play`, `build`, `lint`, `terminal`, `tools`, `bug`, `flask`, `rocket`, `code`, `server`, `branch`, `search`, `settings`, `brain`, `stack`, `robot`, `command` i `file`. `autoOpenUrl: true` otwiera adres wypisany przez polecenie, zobacz [Podgląd i serwery deweloperskie](/pl/preview/). `platforms` ogranicza akcję do `macos`, `linux` lub `windows`. `runIn: "parent"` uruchamia akcję w głównym checkoucie zamiast w bieżącym worktree.
 
 `draftStarters` przypina polecenia i skille do ekranu nowej sesji. Każdy wpis ma postać `{ "type": "command" | "skill", "name": "..." }`, a samo polecenie lub skill musi istnieć w konfiguracji OpenCode tego repozytorium.
 
@@ -88,7 +88,7 @@ Flaga oczekiwania pochodzi z Twoich ustawień, jeśli ją ustawisz, w przeciwnym
 
 Polecenia konfiguracji i akcje z repozytorium uruchamiają się na Twoim komputerze, a `git pull` może je zmienić. Dlatego za pierwszym razem, gdy któreś z nich ma się uruchomić, OpenChamber pokazuje dokładną treść poleceń i pyta. **Trust and run** zapamiętuje odpowiedź w tej instancji. **Not this time** uruchamia tylko Twoje własne polecenia.
 
-Odpowiedź jest związana z samymi poleceniami. Gdy pull zmieni polecenie z repozytorium, pytanie wraca dla nowej treści. Odpowiedź możesz zapomnieć przyciskiem **reset trust** w sekcji Worktree ustawień projektu.
+Odpowiedź jest związana z samymi poleceniami. Gdy pull zmieni polecenie z repozytorium, pytanie wraca dla nowej treści. Odpowiedź możesz zapomnieć przyciskiem **Cofnij zgodę** w sekcji Worktree ustawień projektu.
 
 Przeniesienie własnego polecenia do repozytorium liczy się jako zaufanie, bo właśnie je widziałeś.
 
@@ -100,6 +100,6 @@ Każdy plik `.md` w tym folderze pojawia się w karcie Plany, także pliki zapis
 
 ## Powiązane
 
-- [Akcje projektu](/project-actions/)
-- [Worktrees](/worktrees/)
-- [Notatki, todo i plany projektu](/notes-todos-plans/)
+- [Akcje projektu](/pl/project-actions/)
+- [Worktrees](/pl/worktrees/)
+- [Notatki, todo i plany projektu](/pl/notes-todos-plans/)

@@ -1,4 +1,5 @@
 import React from 'react';
+import { useChatActionUnavailable } from '@/components/connection/connectionRecovery';
 
 export function useBlockDelivery(initiallySent: boolean, clearDraft?: (draft: null) => void) {
   const [sending, setSending] = React.useState(false);
@@ -20,5 +21,6 @@ export function useBlockDelivery(initiallySent: boolean, clearDraft?: (draft: nu
       return false;
     }).finally(() => setSending(false));
   }, [clearDraft]);
-  return { sending, sent, setSent, failed, delivering, deliver };
+  const offline = useChatActionUnavailable();
+  return { sending, sent, setSent, failed, delivering, deliver, offline };
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isLoopbackHost } from '../git/loopback-http.js';
+import { isPrivateNetworkHost } from './private-network-host.js';
 import { isSafeRepositoryEndpoint, parseBindingResponse } from './binding-contract.js';
 
 const bindingWith = (presentation) => ({
@@ -39,11 +40,12 @@ describe('binding credential presentation', () => {
     expect(accepts(httpsPresentation('https://review.example.com', 'jane\u0085'))).toBe(false);
   });
 
-  // The presentation inlines the loopback rule to stay dependency-free; it must be the transport's.
-  it.each(['localhost', '127.0.0.1', '127.0.0.2', '127.255.255.254', '[::1]', 'example.com', '128.0.0.1', '10.0.0.1', '[::2]'])(
+  // The presentation inlines the loopback rule to stay dependency-free; with the private-network rule it must be the transport's.
+  it.each(['localhost', '127.0.0.1', '127.0.0.2', '127.255.255.254', '[::1]', 'example.com', '128.0.0.1', '10.0.0.1', '192.168.1.20', '[fd12::1]', 'nas.lan', '93.184.216.34', '[::2]'])(
     'treats http://%s like the Git transport does',
     (host) => {
-      expect(accepts(httpsPresentation(`http://${host}:8080`))).toBe(isLoopbackHost(new URL(`http://${host}`).hostname));
+      const { hostname } = new URL(`http://${host}`);
+      expect(accepts(httpsPresentation(`http://${host}:8080`))).toBe(isLoopbackHost(hostname) || isPrivateNetworkHost(hostname));
     },
   );
 

@@ -7,6 +7,7 @@ import type {
   SourceControlProviderBindingMutation,
   SourceControlRepositoryBinding,
 } from '@/lib/api/types';
+import { remoteTraits } from './identity';
 import { applyIdentityToRepository, auxiliaryGrantIntent, describeIdentityApplicability, grantIdentityToRemote, identityApplicability } from './applyIdentity';
 import { repositoryBindingOwner } from './repository-binding';
 
@@ -94,6 +95,21 @@ describe('identityApplicability', () => {
       .toEqual({ applicable: false, reason: 'scheme', scheme: 'https' });
     expect(identityApplicability(identity({ account: gitea, transport: 'ssh', sshCredentialId: 'k' }), { ...separateSsh, host: 'elsewhere.example' }, hosts))
       .toEqual({ applicable: false, reason: 'host', host: 'gitea.example.com' });
+  });
+
+  test('an account on a plain-HTTP instance serves only remotes on that exact confirmed origin', () => {
+    const lan = { provider: 'gitea', instance: 'http://192.168.1.20:3000', accountId: 'l' } as const;
+    const account = identity({ account: lan, transport: 'account' });
+    expect(identityApplicability(account, remoteTraits('http://192.168.1.20:3000/team/repo.git'))).toEqual({ applicable: true });
+    expect(identityApplicability(account, remoteTraits('http://192.168.1.20:3001/team/repo.git')))
+      .toEqual({ applicable: false, reason: 'scheme', scheme: 'https' });
+    expect(identityApplicability(account, remoteTraits('http://192.168.1.21:3000/team/repo.git')))
+      .toEqual({ applicable: false, reason: 'host', host: '192.168.1.20' });
+    expect(identityApplicability(identity({ account: lan, transport: 'anonymous' }), remoteTraits('http://192.168.1.20:3000/team/repo.git')))
+      .toEqual({ applicable: false, reason: 'scheme', scheme: 'https' });
+    const publicHttp = { provider: 'gitlab', instance: 'http://93.184.216.34', accountId: 'p' } as const;
+    expect(identityApplicability(identity({ account: publicHttp, transport: 'account' }), remoteTraits('http://93.184.216.34/team/repo.git')))
+      .toEqual({ applicable: false, reason: 'scheme', scheme: 'https' });
   });
 
   test('a remote on an SSH alias belongs to the instance the server resolved it to', () => {

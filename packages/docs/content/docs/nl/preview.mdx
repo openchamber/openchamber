@@ -9,27 +9,51 @@ Als u een ontwikkelserver start, kan OpenChamber die binnen de app openen in pla
 
 ## Een ontwikkelserver openen
 
-Open het browserpaneel met de wereldbol bovenaan de app. Een draaiende ontwikkelserver staat daar in de lijst en is met één klik te openen. OpenChamber kijkt welke servers daadwerkelijk op uw computer luisteren, dus het maakt niet uit hoe u ze hebt gestart.
+Open het browserpaneel met de wereldbol bovenaan de app. Draait er al een ontwikkelserver, dan staat die daar in de lijst en is hij met één klik te openen. OpenChamber kijkt welke servers daadwerkelijk op uw computer luisteren, dus het maakt niet uit hoe u ze hebt gestart.
 
 Een ontwikkelserver wordt ook automatisch geopend wanneer u:
 
-- bij een lokaal adres in de terminal op **Voorbeeld openen** klikt
+- bij een lokaal adres in de terminal op **Preview** klikt
 - een [projectactie](/nl/project-actions/) start waarvoor automatisch openen aanstaat
 - een lokale link in een chatbericht volgt
 
-U kunt altijd zelf een adres invoeren. `localhost:5173` wordt als `http://` behandeld, dus het protocol hoeft u niet te typen.
+U kunt altijd zelf een adres invoeren. Een kaal `localhost:5173` wordt als `http://` behandeld, dus het protocol hoeft u niet te typen.
 
 ## Werken met OpenChamber op afstand
 
-Als OpenChamber op een andere computer draait, staat de ontwikkelserver op *die* computer. `localhost` op uw laptop verwijst ergens anders naar. De desktopapp regelt dit voor u: ze opent een lokale poort die de verbinding naar de remote-ontwikkelserver doorstuurt. De pagina laadt normaal, inclusief automatisch herladen en ontwikkeltools. U blijft het vertrouwde adres invoeren; de verbinding wordt achter de schermen geregeld.
+Als OpenChamber op een andere computer draait, staat de ontwikkelserver op *die* computer. `localhost` op uw laptop is iets heel anders. De desktopapp regelt dit voor u: ze opent een lokale poort die de verbinding doorstuurt naar de ontwikkelserver op afstand. De pagina laadt dus normaal, met werkend automatisch herladen en ontwikkeltools. U blijft het adres typen dat u verwacht; de verbinding wordt achter de schermen geregeld.
 
-Open de [sessie op de verbonden machine](/nl/sidebar/) en kies de ontwikkelserver in het **Browser**-paneel. De desktopapp en de native telefoonapp kunnen de preview tonen. In een webbrowser kan dat alleen op de computer waarop de OpenChamber-server draait waaraan de machine is toegevoegd, via een lokaal adres zoals `http://localhost:3000`. De foutmelding noemt de computer waarop je de sessie kunt openen om de preview te zien.
+De OpenChamber-app voor iOS en Android doet hetzelfde: open het tabblad **Browser** in de werkruimtelade, kies een draaiende ontwikkelserver, en de pagina laadt op de telefoon met automatisch herladen, ook via een relayverbinding. Terug gaat eerst door de eigen geschiedenis van de pagina en keert daarna terug naar de lijst met servers. Op de telefoon is de pagina om te bekijken: elementen aanwijzen en erop tekenen kan alleen op de desktop.
+
+## Een sessie op een verbonden machine bekijken
+
+Open de sessie vanuit de [groep van de machine in de zijbalk](/nl/sidebar/#sessies-op-andere-machines), open het paneel **Browser** en kies de draaiende ontwikkelserver. De desktopapp en de native telefoonapps kunnen de voorbeeldweergave tonen via de verbinding met de machine.
+
+Een browser op de hubcomputer kan de voorbeeldweergave openen als hij met de hub verbonden is via het lokale adres, zoals `http://localhost:3000`. Wilt u de voorbeeldweergave openen in een browser op een andere computer of telefoon, stel dan een voorbeelddomein in op de hub. De desktopapp en de native telefoonapps werken zonder voorbeelddomein.
+
+### Een voorbeelddomein instellen
+
+1. Kies een apart HTTPS-domein voor voorbeeldweergaven. Gebruik bijvoorbeeld `preview.example.net` voor een hub op `app.example.com`. Gebruik een apart geregistreerd domein, zodat de app en zijn aanmeldingsproxy nooit cookies delen met voorbeeldpagina's.
+2. Laat wildcard-DNS voor `*.preview.example.net` naar de reverse proxy van de hub wijzen. Installeer op die proxy een certificaat dat geldig is voor `*.preview.example.net`. Elke machine en poort krijgt een vaste hostnaam, zodat Herladen de browseropslag van de ontwikkelapp behoudt.
+3. Stuur de wildcardhost door naar `127.0.0.1:49642` op de hub, met behoud van de oorspronkelijke `Host`, de URL-paden en WebSocket-upgrades. Deze poort accepteert alleen voorbeeldverkeer. Stuur de wildcard niet door naar de app en gebruik de voorbeeldhost niet voor andere diensten. Houd de start-URL en het eenmalige ticket erin buiten de toegangslogs van de proxy.
+4. Stel in **Instellingen → Machines → Deze computer** het **Voorbeelddomein** in op `https://preview.example.net`. Laat de wildcard weg. Open een sessie op een machine en kies de ontwikkelserver in **Browser**.
+
+Met een al geïnstalleerd wildcardcertificaat ziet een Caddy-configuratie op de hub er bijvoorbeeld zo uit:
+
+```caddyfile
+*.preview.example.net {
+    tls /etc/caddy/certs/preview.pem /etc/caddy/certs/preview.key
+    reverse_proxy 127.0.0.1:49642
+}
+```
+
+De hub opent de loopback-listener zodra een browser op afstand om een voorbeeldweergave vraagt. Elke startlink kan één keer worden gebruikt, binnen een minuut. De voorbeeldweergave gebruikt een beveiligde, gepartitioneerde cookie die alleen voor de host geldt; noch die cookie noch inloggegevens van de app worden naar de ontwikkelserver van de machine gestuurd. De sessiecookies van de ontwikkelapp blijven op de eigen voorbeeldhostnaam en worden door de browser gepartitioneerd. Als u de instelling leegmaakt, komen er geen nieuwe verzoeken meer naar dat domein.
 
 ## Aantekeningen op de pagina maken
 
-Zie [Browserpaneel](/nl/desktop-browser/) voor het aanwijzen van elementen, tekenen op de pagina en meesturen met de chat.
+Zie [Browserpaneel](/nl/desktop-browser/) voor het aanwijzen van elementen, tekenen op de pagina en alles naar de chat sturen.
 
 ## Zie ook
 
-- [Projectacties](/nl/project-actions/) om een server bij het starten automatisch te openen
-- [Browserpaneel](/nl/desktop-browser/) voor annotaties en bediening door de agent
+- [Projectacties](/nl/project-actions/): open een server automatisch wanneer u hem start
+- [Browserpaneel](/nl/desktop-browser/): pagina's annoteren en de agent laten besturen

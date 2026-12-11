@@ -27,7 +27,7 @@ export type TimelineRow =
     | ({ kind: 'turn-fold'; key: string; hiddenItems?: number; live: boolean } & TurnRowFields)
     | ({ kind: 'turn-line'; key: string; open: boolean; unread: boolean; wake: boolean; groups: GroupRef[] } & TurnRowFields)
     | ({ kind: 'earlier-lines'; key: string; exchangeId: string; hiddenTurnIds: string[]; open: boolean; groups: GroupRef[] } & TurnRowFields)
-    | ({ kind: 'turn-group'; key: string; parts: Part[]; messageIds: string[]; open: boolean } & TurnRowFields)
+    | ({ kind: 'turn-group'; key: string; parts: Part[]; messageIds: string[]; open: boolean; preview: boolean; more: GroupMore | null } & TurnRowFields)
     | ({
         kind: 'turn-message';
         key: string;
@@ -85,9 +85,18 @@ const sliceKey = (cut: TextCut) => `${cut.partId}:${cut.offset}`;
 
 const LIVE_GROUP_ROWS = 7;
 
-const liveGroupPartIds = (segment: ActivitySegment, doneMessageIds: ReadonlySet<string>): ReadonlySet<string> => (
-    new Set(segment.parts.filter((part) => isActivityRowDrawn(part, doneMessageIds.has(part.messageID))).slice(-LIVE_GROUP_ROWS).map((part) => part.id))
-);
+export type GroupMore = { hidden: number; open: boolean };
+
+export const groupAllKey = (groupKey: string): string => `all:${groupKey}`;
+
+type GroupView = 'closed' | 'preview' | 'all';
+
+const groupView = (key: string, expansion: ReadonlyMap<string, boolean>, deep: boolean, running: boolean): GroupView => {
+    const open = expansion.get(key);
+    if (!running) return open ?? deep ? 'all' : 'closed';
+    if (open === false) return 'closed';
+    return expansion.get(groupAllKey(key)) ?? deep ? 'all' : 'preview';
+};
 
 export const AFTER_LAST_PART: TextCut = { partId: 'after-last-part', offset: 0 };
 
@@ -120,16 +129,21 @@ const messagePieces = (message: ChatMessageEntry, segmentByPart: ReadonlyMap<str
     return pieces.length > 0 ? pieces : [{ segment: undefined, partIds: [], text: false }];
 };
 
+const isWorkInView = (entry: TurnEntry): boolean => entry.isLastTurn || entry.carriesOn === true;
+
 type GroupedRows = { rows: TimelineRow[]; partIdsByRow: Map<TimelineRow, readonly string[]> };
 
 const groupedRows = (entry: TurnEntry, options: TimelineRowsOptions, fields: TurnRowFields): GroupedRows => {
     const { assistantMessages } = entry.turn;
     const partIdsByRow = new Map<TimelineRow, readonly string[]>();
-    const live = entry.isLastTurn && options.working === true && !getLiveFinalMessage(assistantMessages);
+    const live = isWorkInView(entry) && options.working === true && !getLiveFinalMessage(assistantMessages);
     const segments = segmentActivity(assistantMessages, options.showReasoningTraces, live);
     const segmentByPart = new Map(segments.flatMap((segment) => segment.parts.map((part) => [part.id, segment] as const)));
-    const lastSegment = liveSegmentOf(segments);
-    const livePartIds = live && lastSegment ? liveGroupPartIds(lastSegment, new Set(assistantMessages.filter(isMessageCompleted).map((message) => message.info.id))) : new Set<string>();
+    const lastSegment = live ? liveSegmentOf(segments) : undefined;
+    const doneMessageIds = new Set(assistantMessages.filter(isMessageCompleted).map((message) => message.info.id));
+    const liveRows = lastSegment?.parts.filter((part) => isActivityRowDrawn(part, doneMessageIds.has(part.messageID))) ?? [];
+    const livePartIds = new Set(liveRows.slice(-LIVE_GROUP_ROWS).map((part) => part.id));
+    const hiddenLiveRows = Math.max(0, liveRows.length - LIVE_GROUP_ROWS);
     const started = new Set<string>();
     const rows: TimelineRow[] = [];
     const { turnId } = entry.turn;
@@ -141,12 +155,14 @@ const groupedRows = (entry: TurnEntry, options: TimelineRowsOptions, fields: Tur
         const emitted: Array<{ row: Extract<TimelineRow, { kind: 'turn-message' }>; piece: Pick<Piece, 'from' | 'to'>; keyFrom?: TextCut }> = [];
         pieces.forEach((piece, index) => {
             const { segment } = piece;
-            const open = segment?.grouped ? options.expandedTurns.get(segment.key) ?? deep : true;
+            const view = segment?.grouped ? groupView(segment.key, options.expandedTurns, deep, segment === lastSegment) : 'all';
+            const open = view === 'all';
             if (segment?.grouped && !started.has(segment.key)) {
                 started.add(segment.key);
-                rows.push({ kind: 'turn-group', ...fields, key: segment.key, parts: segment.parts, messageIds: segment.messageIds, open });
+                const more = segment === lastSegment && view !== 'closed' && hiddenLiveRows > 0 ? { hidden: hiddenLiveRows, open } : null;
+                rows.push({ kind: 'turn-group', ...fields, key: segment.key, parts: segment.parts, messageIds: segment.messageIds, open: view !== 'closed', preview: view === 'preview', more });
             }
-            const running = live && segment !== undefined && segment === lastSegment && piece.partIds.some((id) => livePartIds.has(id));
+            const running = view === 'preview' && piece.partIds.some((id) => livePartIds.has(id));
             const firstLive = running && !open ? piece.partIds.findIndex((id) => livePartIds.has(id)) : 0;
             const endsTurn = isLast && index === pieces.length - 1 && (live || message.info.role !== 'assistant' || message.info.error !== undefined || message.info.finish === 'stop');
             if (!open && !running && !endsTurn) return;
@@ -207,13 +223,13 @@ const unifiedRows = (entry: TurnEntry, options: TimelineRowsOptions, fields: Tur
             items.push(-1);
             return;
         }
-        if (!(row.kind === 'turn-message' && row.depth > 0)) item += 1;
+        if (row.kind === 'ungrouped' || row.depth === 0) item += 1;
         items.push(item);
     });
     if (expansion === undefined && item + notes <= 0) return work;
     const heldIndex = work.findIndex((row, index) => items[index] >= 0 && heldKeys.includes(row.key));
     const heldItem = heldIndex >= 0 && items[heldIndex] >= 0 ? items[heldIndex] : item + 1;
-    const firstShown = Math.min(heldItem, expansion === undefined && entry.isLastTurn && !final ? item + 1 - WORK_ITEMS : item + 1);
+    const firstShown = Math.min(heldItem, expansion === undefined && isWorkInView(entry) && !final ? item + 1 - WORK_ITEMS : item + 1);
     const shown = work.filter((_, index) => pinned[index] || items[index] >= firstShown);
     if (firstShown > 0 && firstShown <= item) fold.hiddenItems = firstShown;
     return [fold, ...shown];
@@ -258,7 +274,9 @@ const isSameRow = (previous: TimelineRow, next: TimelineRow): boolean => {
     }
     if (previous.kind === 'turn-fold' && next.kind === 'turn-fold') return previous.hiddenItems === next.hiddenItems && previous.live === next.live;
     if (previous.kind === 'turn-group' && next.kind === 'turn-group') {
-        return previous.open === next.open && sameItems(previous.parts, next.parts);
+        return previous.open === next.open && previous.preview === next.preview
+            && previous.more?.hidden === next.more?.hidden && previous.more?.open === next.more?.open
+            && sameItems(previous.parts, next.parts);
     }
     return true;
 };

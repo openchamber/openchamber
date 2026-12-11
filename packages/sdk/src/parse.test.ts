@@ -1975,7 +1975,7 @@ describe('contributes.tracker', () => {
       token: { header: 'authorization', scheme: 'bearer', scopes: ['YouTrack'], createPath: '/users/me?tab=account-security' },
       oauth: { authorizeUrl: '/hub/api/rest/oauth2/auth', tokenUrl: '/hub/api/rest/oauth2/token', scopes: ['YouTrack'] },
     },
-    capabilities: { stateUpdate: true, labels: true, priority: true, filters: { people: true }, projectMapping: true, sessionComments: true },
+    capabilities: { stateUpdate: true, labels: true, priority: true, filters: { people: true, saved: true }, projectMapping: true, sessionComments: true },
     stateFilters: ['open', 'all', 'todo', 'in-progress', 'done', 'inReview'],
     identifier: 'key-number',
     urls: { item: ['/issue/{id}', '/{segments+}/issue/{id}', '/agiles/{segment}/current?issue={id}'] },
@@ -1991,7 +1991,7 @@ describe('contributes.tracker', () => {
     // Capabilities left out are off; filters default together.
     expect(parsed.capabilities).toEqual({
       multipleAccounts: false, stateUpdate: true, children: false, labels: true, priority: true, fields: false,
-      filters: { people: true, priority: false }, projectMapping: true, sessionComments: true,
+      filters: { people: true, priority: false, saved: true }, projectMapping: true, sessionComments: true, comments: false,
     });
     expect(toPublicTracker(parsed)).toEqual({
       label: 'YouTrack',
@@ -2010,6 +2010,17 @@ describe('contributes.tracker', () => {
     expect(parse({ panel: pageless, service: role })).toMatchObject({ ok: false, code: 'invalid-service', message: expect.stringContaining('come together') });
     expect(parse({ panel: pageless, service: { ...role, provides: undefined }, tracker })).toMatchObject({ ok: false, code: 'invalid-service' });
     expect(parse({ panel: { ...pageless, id: 'a'.repeat(29) }, service: role, tracker })).toMatchObject({ ok: false, code: 'invalid-service', message: expect.stringContaining('28') });
+  });
+
+  test('comments is its own capability: off unless the service writes item comments', () => {
+    const off = parse({ panel: pageless, service: role, tracker });
+    expect(off).toMatchObject({ ok: true });
+    if (!off.ok) throw new Error(off.message);
+    expect(off.manifest.contributes.tracker!.capabilities.comments).toBe(false);
+    const on = parse({ panel: pageless, service: role, tracker: { ...tracker, capabilities: { ...tracker.capabilities, comments: true } } });
+    expect(on).toMatchObject({ ok: true });
+    if (!on.ok) throw new Error(on.message);
+    expect(on.manifest.contributes.tracker!.capabilities.comments).toBe(true);
   });
 
   test('an extension is a Git host or a tracker, never both', () => {
@@ -2048,7 +2059,16 @@ describe('contributes.tracker', () => {
     const withTracker = <T,>(patch: T) => parse({ panel: pageless, service: role, tracker: { ...tracker, ...patch } });
     expect(withTracker({ wire: 2 })).toMatchObject({ ok: false, code: 'invalid-service', message: expect.stringContaining('contributes.tracker.wire') });
     expect(withTracker({ instances: { kind: 'fixed', origin: 'http://tracker.example.com' } })).toMatchObject({ ok: false, code: 'invalid-service', message: expect.stringContaining('contributes.tracker.instances') });
-    expect(withTracker({ auth: {} })).toMatchObject({ ok: false, code: 'invalid-service', message: expect.stringContaining('token, oauth or both') });
+    expect(withTracker({ auth: {} })).toMatchObject({ ok: false, code: 'invalid-service', message: expect.stringContaining('token, oauth, login or a combination') });
+    const login = { kind: 'service', hint: 'Connect your account in the Acme panel' };
+    const loginOnly = withTracker({ auth: { login: { ...login, hint: `  ${login.hint}  ` } } });
+    expect(loginOnly).toMatchObject({ ok: true, manifest: { contributes: { tracker: { auth: { login } } } } });
+    if (!loginOnly.ok) throw new Error(loginOnly.message);
+    expect(toPublicTracker(loginOnly.manifest.contributes.tracker!)).toMatchObject({ authMethods: [], login: { hint: login.hint } });
+    expect(withTracker({ auth: { ...tracker.auth, login } })).toMatchObject({ ok: true });
+    expect(withTracker({ auth: { login: { ...login, hint: '   ' } } })).toMatchObject({ ok: false, code: 'invalid-service' });
+    expect(withTracker({ auth: { login: { ...login, kind: 'cli' } } })).toMatchObject({ ok: false, code: 'invalid-service' });
+    expect(withTracker({ auth: { login: { ...login, future: true } } })).toMatchObject({ ok: false, code: 'invalid-service' });
     expect(withTracker({ auth: { oauth: { authorizeUrl: 'http://auth.example.com/authorize', tokenUrl: '/token' } } })).toMatchObject({ ok: false, code: 'invalid-service' });
     expect(withTracker({ auth: { oauth: { authorizeUrl: 'https://auth.example.com/authorize', tokenUrl: 'https://auth.example.com/token' } } })).toMatchObject({ ok: true });
     expect(withTracker({ auth: { token: { header: 'authorization', scheme: 'basic' } } })).toMatchObject({ ok: false, code: 'invalid-service' });
@@ -2058,6 +2078,8 @@ describe('contributes.tracker', () => {
     expect(withTracker({ stateFilters: ['open', 'all', 'In Review'] })).toMatchObject({ ok: false, code: 'invalid-service' });
     expect(withTracker({ identifier: 'uuid' })).toMatchObject({ ok: false, code: 'invalid-service', message: expect.stringContaining('contributes.tracker.identifier') });
     expect(withTracker({ capabilities: { hostAccess: true } })).toMatchObject({ ok: false, code: 'invalid-service' });
+    expect(withTracker({ capabilities: { filters: { saved: 'yes' } } })).toMatchObject({ ok: false, code: 'invalid-service' });
+    expect(withTracker({ capabilities: { filters: { saved: true } } })).toMatchObject({ ok: true, manifest: { contributes: { tracker: { capabilities: { filters: { people: false, priority: false, saved: true } } } } } });
     expect(withTracker({ label: '' })).toMatchObject({ ok: false, code: 'invalid-service' });
     expect(withTracker({ extra: 1 })).toMatchObject({ ok: false, code: 'invalid-service' });
   });

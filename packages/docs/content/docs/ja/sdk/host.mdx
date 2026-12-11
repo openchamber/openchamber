@@ -5,7 +5,7 @@ description: 拡張機能が呼べる connectHost の全メソッド、OpenChamb
 
 # Host API
 
-`connectHost` のメソッド、上限、エラーコードを正確に知りたいときにこのページを使ってください。フォルダ構成、マニフェスト、インストールについては [拡張機能を作る](/sdk/) から始めてください。
+`connectHost` のメソッド、上限、エラーコードを正確に知りたいときにこのページを使ってください。フォルダ構成、マニフェスト、インストールについては [拡張機能を作る](/ja/sdk/) から始めてください。
 
 ```ts
 import { connectHost, HostRequestError } from "@openchamber/sdk";
@@ -19,7 +19,7 @@ const host = connectHost();
 
 `onReady` は最初のスナップショットで発火し、OpenChamber がそれを更新するたびに再び発火します。
 
-一度だけ実行されるマウント用コールバックではありません。UI のマウントと購読登録は一度だけ行い、以降は入力欄や下書きを置き換えずにテーマとコンテキストを更新します。[UI kit](/sdk/ui/) のガード付き例を参照してください。`onConnection` などは現在値を即座に通知し、新しいスナップショットで同じ値を再通知する場合があります。次のリクエストを始める前に必要なフィールドを比較し、古いリクエストの応答は無視してください。
+一度だけ実行されるマウント用コールバックではありません。UI のマウントと購読登録は一度だけ行い、以降は入力欄や下書きを置き換えずにテーマとコンテキストを更新します。[UI kit](/ja/sdk/ui/) のガード付き例を参照してください。`onConnection` などは現在値を即座に通知し、新しいスナップショットで同じ値を再通知する場合があります。次のリクエストを始める前に必要なフィールドを比較し、古いリクエストの応答は無視してください。
 
 | フィールド | 内容 |
 | --- | --- |
@@ -29,10 +29,10 @@ const host = connectHost();
 | `directory` | 現在のプロジェクトディレクトリ、または `null` |
 | `session` | `{ id, title, busy }` または `null`。タイトルがなければセッション ID になります。`busy` はライブの状態です。セッションが持っていれば `model` と `agent`(OpenCode のエージェント)も含まれます。 |
 | `surface` | レールは `panel`、添付ウィンドウは `dialog`、全画面は `page`、Work Status パネルは `status`、Files のファイルエディターは `file`、チャットの UI ブロック内は `block` |
-| `item` | この画面が何のために開かれたか、または `null`。ユーザーがクリックした添付済みの項目(`attach` に渡したのと同じフィールド、`data` を含む)、または宣言したアクションから来たメッセージ(`kind: "message"`)かセッション(`kind: "session"`)。`contributes.links` で受け持つリンクからは `kind: "link"`、あなたのツールカードの開くボタンからは `kind: "tool"` になります。[アクション](/sdk/#アクションコマンドバッジ) を参照。 |
+| `item` | この画面が何のために開かれたか、または `null`。ユーザーがクリックした添付済みの項目(`attach` に渡したのと同じフィールド、`data` を含む)、または宣言したアクションから来たメッセージ(`kind: "message"`)かセッション(`kind: "session"`)。`contributes.links` で受け持つリンクからは `kind: "link"`、あなたのツールカードの開くボタンからは `kind: "tool"` になります。[アクション](/ja/sdk/#アクションコマンドバッジ) を参照。 |
 | `connection` | あなたの連携の `{ connected, account }` |
 | `settings` | `integration.settings` で宣言した入力欄の値 |
-| `device` | `{ formFactor, pointer, insets, keyboard }`: `phone`、`tablet`、`desktop`、`coarse` か `fine`、px 単位の安全領域、画面キーボードが覆う px。回転やキーボードなどで変わると再送されます。古いホストでは含まれません。[スマートフォンでは](/sdk/#スマートフォンでは)を参照してください。 |
+| `device` | `{ formFactor, pointer, insets, keyboard }`: `phone`、`tablet`、`desktop`、`coarse` か `fine`、px 単位の安全領域、画面キーボードが覆う px。回転やキーボードなどで変わると再送されます。古いホストでは含まれません。[スマートフォンでは](/ja/sdk/#スマートフォンでは)を参照してください。 |
 
 アクセストークンはここにも `request` の結果にも決して現れません。
 
@@ -40,26 +40,27 @@ const host = connectHost();
 
 `onDirectory`、`onSession`、`onSessionLifecycle`、`onConnection`、`onSettings`、`onItem` は、遅れて購読しても最新の値を再送し、その後は変化のたびに発火し続けます。
 
-`theme.tokens` には `primaryText`、`successText`、`warningText`、`errorText`、`infoText` が含まれます。これらは必須フィールドで、ホストが計算した文字色を持ちます。ニュートラルな背景や UI キットの淡い色付きコントロール用で、濃い単色の塗りつぶし用ではありません。`applyHostReady` はスナップショットごとにこれらを適用します。CSS 変数については [UI キット](/sdk/ui/)を参照してください。
+`theme.tokens` には `primaryText`、`successText`、`warningText`、`errorText`、`infoText` が含まれます。これらは必須フィールドで、ホストが計算した文字色を持ちます。ニュートラルな背景や UI キットの淡い色付きコントロール用で、濃い単色の塗りつぶし用ではありません。`applyHostReady` はスナップショットごとにこれらを適用します。CSS 変数については [UI キット](/ja/sdk/ui/)を参照してください。
 
 ## メソッド
 
 | 呼び出し | 動作 |
 | --- | --- |
 | `toast({ kind, message })` | アプリにトーストを表示します。`kind` は `info`、`success`、`error` のいずれかです。 |
-| `openUrl(url)` | ユーザーのブラウザで URL を開く |
-| `openSurface(surfaceId, options?)` | パネルを開きます。`openSurface("notes", { tab: "todos" })` の `tab` には、プロジェクトのナレッジの `notes`、`todos`、`plans` を指定できます。`openSurface("plugin:<id>", { item })` はマニフェストの拡張機能 ID を使い、自分のパネルに `onItem` 経由で `GuestItem` を渡します。どちらのオプションも、パネルがすでに開いている場合や別ウィンドウにある場合に使えます。スマートフォンで拡張機能のパネルを開くには、マニフェストに `panel.mobile` が必要です。古いホストは `options` を無視します。拡張機能が `{ tab }` または `{ item }` に依存する場合は、マニフェストの `engines.openchamber` の最低バージョンを、2.8.2 の次の対応リリースである `2.8.3` に設定してください。これで 2.8.2 はこの拡張機能を拒否します。 受け取りを確認できるように、受信側パネルは最初の対応リリース以降の SDK でビルドしてください。スマートフォンでは、呼び出すと宛先のタブに切り替わります。この切り替えで呼び出し元のフレーム（作業状況のセクションなど）が破棄されると、宛先は開きますが、呼び出し元は結果を受け取れません。 |
+| `openUrl(url)` | チャットメッセージ内の同じリンクが開く場所で URL を開きます。プロジェクトが開いていて、ユーザーの「Issue とプルリクエストを OpenChamber で開く」設定がオンの間は、GitHub、GitLab などのフォージの Issue やプルリクエストのリンクはチャットの横のトラッカーで開き、スマートフォンでは「Issue と PR」ボードで開きます。デスクトップアプリでは、ローカルアドレスはチャットの横のブラウザーパネルで開きます。 |
+| `openSurface(surfaceId, options?)` | 組み込みのパネルまたは自分の拡張機能のパネルを開きます。必要なら[宛先](#パネルの宛先)も指定できます |
 | `writeClipboard(text)` | テキストをコピーします。1 から 32000 文字。 |
 | `compose({ text, mode? })` | 送信せずにチャット欄にテキストを入れます。`mode` は `append`(デフォルト)または `replace`。トリム後 1 から 16000 文字。 |
 | `attach({ ... })` | チャット欄にチップを付けます。GitHub や Linear の項目が置かれるのと同じ場所です。チップは同時に 1 つだけ。 |
 | `startSession({ ... })` | その項目を添付したセッションを作ります。`{ sessionId, sent }` を返します。`sessions` 権限が必要です。 |
 | `prompt({ text, send? })` | 現在のセッションに書き込む、または送信します。`{ sent }` を返します。送信には `prompt` 権限が必要です。 |
-| `sessionLink({ ... })` | セッションを作らずに、現在のセッションに項目を添付する |
+| `sessionLink({ ..., sessionId? })` | 既存のセッションにリンクを追加する |
+| `sessionUnlink({ url, sessionId? })` | この拡張機能が追加したリンクを削除する |
 | `close()` | 添付ウィンドウを閉じます。レール上では何もしません。 |
 | `oauthStart()` | プロバイダーの認可ページを開く。`host: { provider: "linear" }` 連携なら Linear のページ |
 | `oauthDisconnect()` | 保存されたトークン、または Linear 接続を忘れる |
 | `request({ method, path, query?, body? })` | ユーザーのトークンを付けて連携の `apiOrigin` を呼ぶ |
-| `serviceRequest({ method, path, query?, body? })` | 拡張機能のローカルサービスを呼ぶ(`GUEST_SERVICES.md` を参照) |
+| `serviceRequest({ method, path, query?, body? })` | 拡張機能のローカルサービスを呼ぶ(`GUEST_SERVICES.md` を参照)。`bytes` と `responseType: "bytes"` でファイルを受け渡せます |
 | `serviceStatus()` | `stopped`、`starting`、`ready`、`failed` のいずれか |
 | `readFile(path)` | テキストファイルを読む。`{ content }` を返す。 |
 | `writeFile(path, content)` | テキストファイルをアトミックに書き、親フォルダも作成する。`{ written: true }` を返す。 |
@@ -78,6 +79,23 @@ const host = connectHost();
 | `reportFileChange({ dirty, edited })` | ファイルエディター: 未保存の変更があるか、ドキュメントが今変わったかを OpenChamber に伝える |
 | `requestFileSave()` | ファイルエディター: Cmd/Ctrl+S と同じように今すぐ保存する |
 | `reportFileUnsupported()` | ファイルエディター: このファイルはここでは開けないので、代わりにソースを表示する |
+
+## パネルの宛先
+
+```ts
+await host.openSurface("notes", { tab: "todos" });
+await host.openSurface("plugin:tasks-demo", { item: { kind: "link", identifier: "DEMO-12" } });
+```
+
+`notes` はプロジェクトナレッジを開きます。`tab` は `notes`、`todos`、`plans` のいずれかを選び、パネルがすでに開いていても切り替えます。この選択はプロジェクト間で共有され、アプリを再読み込みするとリセットされます。
+
+`plugin:<id>` には拡張機能のマニフェスト ID を使います。パネルは、項目のチップをクリックしたときと同じように `onItem` で `GuestItem` を受け取ります。パネルがすでに開いている場合も同じです。スマートフォンでは、拡張機能のワークスペースタブのためにマニフェストで `panel.mobile` を設定する必要があります。
+
+項目の受け取りを確認できるように、受信側のパネルは対応リリース以降の SDK でビルドしてください。スマートフォンでは、宛先を開くとそのワークスペースタブに切り替わります。Work Status のセクションのように、この切り替えで呼び出し元のフレームが破棄される場合、宛先は開きますが、呼び出し元は結果を受け取れません。
+
+どちらのオプションも、コンテキストパネルが切り離されているときにメインウィンドウから使えます。`options` を省くと、選択や項目を変えずにパネルを開きます。不正な宛先や、別の拡張機能宛ての項目は `HOST_REJECTED` で拒否されます。Mini Chat のようにここでは開けないパネルは `UNSUPPORTED` で拒否されます。
+
+宛先は 2.8.2 の次のリリースから使えます。2.8.2 以前のホストは `options` を無視します。拡張機能が `{ tab }` や `{ item }` に依存する場合は、マニフェストの `engines.openchamber` の最低バージョンを `2.8.3` に設定してください。これで 2.8.2 はその拡張機能を拒否します。
 
 ## attach、startSession、sessionLink
 
@@ -119,7 +137,11 @@ await host.startSession({
 
 結果は `sessionId`、`directory`、`sent`、`linked` と任意の `worktree` を含みます。`sent` は `sent`、`no-model`、`skipped`、`failed` です。`linked: false` は項目の保存失敗です。準備やセッション作成の失敗後に worktree が残った場合は `sessionId: null` と `failure: "bootstrap-failed" | "session-create-failed"` を返します。再試行前に確認してください。待機は最大180秒で、タイムアウトは取り消しの証拠ではありません。
 
-`sessionLink` は今開いているセッションに項目を添付します。プロジェクトやセッションがない場合は `NO_SESSION` エラーになります。
+`sessionLink` は `attach` と同じ項目フィールドを受け取ります。どちらのリンク呼び出しも、`sessionId` を渡さなければフレームの現在のセッションを使います。明示したターゲットはフレームのプロジェクト内にある必要があります。アーカイブ済みのセッションや、そのプロジェクトの worktree にあるセッションも有効なターゲットです。どちらの呼び出しもターゲットのセッションを開きません。
+
+`sessionUnlink` には、`sessionLink` または `startSession` に渡した URL を指定します。すでにある URL をリンクしても、その所有権は拡張機能に移りません。古い OpenChamber で拡張機能がリンクした項目は `sessionLink` で更新されます(タイトルと `data` が保存されます)が、所有者がないままなので `sessionUnlink` では削除できません。ターゲットが見つからないかプロジェクトの外にある場合、または拡張機能が一致するリンクを所有していない場合は `NOT_FOUND` で拒否されます。呼び出しの途中で別のプロジェクトへ移されたセッションも `NOT_FOUND` になり、何も変わりません。
+
+`ready.features.sessionLinks` が示すのは、フレームを表示しているアプリが対応している内容で、その背後の OpenChamber サーバーではありません。このフラグがなければ、`sessionUnlink` と `sessionId` 付きの `sessionLink` は `UNSUPPORTED` で拒否されます。アプリがサーバーより新しい場合は、フラグが立っていてもサーバーがこれらの呼び出しより古いことがあります。そのとき `sessionId` なしの `sessionLink` は動作しますが、`sessionUnlink` と `sessionId` 付きの `sessionLink` は `HOST_REJECTED` で拒否され、何も変わりません。
 
 送信前にクライアント側で適用される上限:
 
@@ -148,17 +170,82 @@ host.onSessionLifecycle((event) => {
 
 `onSessionLifecycle` はセッションが何をしているかを伝えます。`phase` は、モデルが作業中なら `started`、アイドルになったら `completed`、予期しない状態なら `failure` です。遅れて登録したリスナーにも現在の phase がすぐ届きます。
 
-## プロジェクト、ライブ状態、保存
+## プロジェクト、worktree、ライブセッション
 
-`listProjects()`、`listWorktrees(projectId)`、`listSessions(projectId)` は既存の `sessions` 権限で共有ストアを読みます。呼び出しごとに Git を調べず、会話内容も公開しません。プロジェクトの ID・名前・ディレクトリ、worktree のブランチ・利用状態、セッションの日時・親・worktree・この拡張機能の添付項目を取得できます。既知のアーカイブ済みセッションも含みます。
+これらのメソッドは既存の `sessions` 権限とアプリの共有ストアを使います。リクエストごとに Git を調べることはなく、会話の内容も公開しません。
 
-`await onProjects(listener)`、`await onWorktrees(projectId, listener)`、`await onSessions(projectId, listener)` は購読解除関数を返します。登録時の権限エラーを処理してください。初期スナップショットの後に変更が届きます。1フレーム最大32件で、`dispose()`、閉じる操作、一時停止、削除、サーバー切り替えで解除されます。`state` は `loading`、`ready`、`error` で、セッションにはディレクトリ別の `coverage` もあります。失敗時はデータを保持し、完全な空一覧を保証するのは `ready` だけです。
+```ts
+const projects = await host.listProjects();
+const projectId = projects.projects[0]?.id;
+if (projectId) {
+  const worktrees = await host.listWorktrees(projectId);
+  const sessions = await host.listSessions(projectId);
+  const stop = await host.onSessions(projectId, (snapshot) => {
+    renderSessions(snapshot.sessions, snapshot.state);
+  });
+  // Call stop() when this view closes.
+}
+```
 
-`activity` は `unknown`、`idle`、`running`、`retrying`、`waiting-permission`、`waiting-question` です。`outcome` は観測済みの `completed`、`failed`、または `null` で、最大2,000セッション分をメモリだけに保持します。エラー後の idle は次の実行まで失敗を保持します。タスクの完了を意味しません。`inWork` はセッションがサイドバーの作業中ブロックにあるとき `true` で、ユーザーが作業中をオフにしている間は常に `false` です。古いホストでは省略されます。`unread` は最後のターンが終わってから誰もセッションを開いていないとき `true` で、サイドバーに表示される印と同じです。再起動後も残り、どのデバイスでも消えます。`openSession(sessionId)` でチャットを明示的に開けます。
+`onProjects(listener)` と `onWorktrees(projectId, listener)` も同じように動作します。権限エラーを捕まえるには登録を await してください。結果は購読解除関数です。どれも最初のスナップショットを送り、その後は変更を送ります。`dispose()` はすべての購読を解除します。ホストが許す購読は 1 フレームにつき最大 32 件で、アンマウント、一時停止、削除、サーバーの切り替えで解除されます。
 
-`tool` は `activity` が `running` の間にセッションが扱っているものです。実行中のツール呼び出し、またはエージェントが結果を考えている間は最後に終わった呼び出しです。`name` は OpenCode での名前（`read`、`edit`、`bash`）、`target` は呼び出しが指すファイルまたはフォルダーで、セッションの `directory` からの相対パス（外側なら名前だけ）、指していなければ `null` です。シェルコマンドの本文がここに入ることはありません。`context` はセッションの最新ステップ後のコンテキストウィンドウの使用量です。`tokens` は保持していたトークン数、`limit` はモデルのウィンドウで、ホストが知らなければ `null` です。`tool` はセッションが実行中でない間は `null`、`context` はホストがステップをまだ見ていない間と、コンパクション後に次のステップが測るまでは `null` です。古いホストはどちらも省きます。
+スナップショットには `state: "loading" | "ready" | "error"` があります。loading と error でもデータが残っていることがあり、完全な空一覧を保証するのは ready だけです。セッションのスナップショットには、ディレクトリごとの `coverage` と既知のアーカイブ済みセッションが含まれます。プロジェクトは ID、名前、ディレクトリを、worktree はディレクトリ、名前、ブランチ、利用可否を公開します。セッションには、そのプロジェクト、ディレクトリ、worktree、日時、親 ID、この拡張機能が添付した項目の ID と data が含まれます。
 
-`host.storage.get(key)`、`set(key, value)`、`delete(key)`、`keys()` は追加権限なしで独自 JSON を接続先サーバーに保存します。未保存は `undefined`、保存した null は null です。キーは1〜128文字、値は UTF-8 で64 KiB、全体は2 MiB・2,000キーまでです。プロジェクト別データにはキーにプロジェクト ID を含めます。書き込みは直列化されアトミックで、失敗時は既存データを保持します。更新や再インストールでは保持され、アンインストールで削除されます。
+セッションの `activity` は `unknown`、`idle`、`running`、`retrying`、`waiting-permission`、`waiting-question` のいずれかです。`outcome` は観測したターンの `completed` か `failed`、または `null` です。履歴から再構成されることはなく、メモリ上に最大 2,000 セッション分だけ保持されます。エラー後の idle は、次の実行が始まるまで失敗の outcome を保持します。idle も completed も、タスクが完了したことを意味しません。`inWork` はセッションがサイドバーの「作業中」ブロックにあるとき `true` で、ユーザーが「作業中」をオフにしている間は常に `false` です。古いホストでは省略されます。`unread` は最後のターンが終わってから誰もセッションを開いていないとき `true` で、サイドバーに表示される印と同じです。再起動後も残り、すべてのデバイスで消えます。カードからそのチャットへ明示的に移るには `host.openSession(sessionId)` を、チャット内の特定のメッセージに移るには `host.openSession(sessionId, { messageId })` を使います。`ready.features.openSessionAnchor` がない場合はホストが古く、アンカーは無視されます。メッセージが見つからない場合は、アンカーなしのときと同じようにチャットの末尾が開きます。
+
+`tool` は `activity` が `running` の間にセッションが扱っているものです。実行中のツール呼び出し、またはエージェントが結果について考えている間は最後に終わった呼び出しです。`name` は OpenCode での名前(`read`、`edit`、`bash`)、`target` は呼び出しが指すファイルまたはフォルダーで、セッションの `directory` からの相対パス(外側なら名前だけ)、何も指していなければ `null` です。シェルコマンドの本文がここに入ることはありません。`context` はセッションの最新ステップ後のコンテキストウィンドウの使用量です。`tokens` は保持していたトークン数、`limit` はモデルのウィンドウで、ホストが知らなければ `null` です。`tool` はセッションが実行中でない間は常に `null`、`context` はホストがまだステップを見ていない間と、コンパクション後に次のステップが測るまでは `null` です。古いホストはどちらも省きます。任意の `tokens` フィールドは、`ready.session.tokens` と同じ形のセッション全体の累積使用量です。セッションが 0 以外の使用量を報告するまでは `null` です。
+
+## バックグラウンドのシェル
+
+`shells` 権限があれば、バックグラウンドで実行中のシェルコマンドを監視できます。範囲は、セッションとそのサブエージェント、登録済みのプロジェクト、またはすべてのセッションです。OpenChamber はローカルのストアから応答し、ネットワークからの読み取りは発生しません。
+
+| 呼び出し | 動作 |
+| --- | --- |
+| `onRunningShells(scope, listener)` | 範囲内のシェルコマンドを購読します。`{ kind: 'session', sessionId }` はセッションとそのサブエージェント、`{ kind: 'project', projectId }` は登録済みのプロジェクト、`{ kind: 'global' }` はすべてのセッションが対象です。実行中のコマンドが古い順に、それぞれの `background` フラグ付きで届き、終了したコマンドも届きます。購読解除関数を返します。 |
+| `readShellOutput(shellId, { cursor?, tailBytes? })` | 実行中または終了したコマンドの出力を 1 ページ分読みます。`cursor` がなければ、末尾から `tailBytes`(最大 65536)手前から始まります。`{ output, cursor, skipped }` を返します。 |
+| `stopShell(shellId)` | まずエージェントに停止の通知を送り、そのあとコマンドを削除します。 |
+
+スナップショットは `{ kind: "shells", scope, shells, ended }` で、`scope` には購読時の範囲がそのまま入ります。実行中の各シェルは `{ id, sessionID, command, startedAt, background }` で、最大 200 件、古い順です。`background` は、ターンが終わりを待たないジョブのとき `true` です。
+
+`ended` には OpenChamber が終了を確認したコマンドが、終了が古い順に並びます。最大 200 件で、新しいものが残ります。それぞれに `status`、`endedAt`、そしてコードで終了した場合は `exit` が加わります。status は `exited`、`timeout`、シグナルによる `killed`、ユーザーによる `stopped`、再接続中に終了した場合の `unknown` のいずれかです。OpenChamber はこの一覧をメモリにだけ保持します。アプリを再読み込みすると空になるので、パネルに表示する内容は拡張機能のストレージに保存してください。
+
+OpenCode は、ディレクトリごとに直近 25 件の終了したコマンドの出力を保持します。停止したコマンドの出力はすぐに失われます。OpenChamber が一度も見ていないシェルや、OpenCode がもう持っていない出力を読むと `NOT_FOUND` です。実行中でないシェルを停止しようとした場合も同じです。`shells` 権限が承認されていなければ `NOT_GRANTED` です。
+
+## プロジェクトナレッジ
+
+`contributes.capabilities` に `knowledge` を宣言します。承認ダイアログには「追加したすべてのプロジェクトのプロジェクトナレッジで、個人用の計画を含む計画や ToDo を確認し、計画を開けます。メモとエージェントのメモリは非公開のままです。内容は変更できません。」と表示されます。`listProjects()` から取得した `projectId` を使ってください。絶対ファイルパスと Chats のナレッジのルートも非公開のままです。
+
+| メソッド | 結果 |
+| --- | --- |
+| `listKnowledge(projectId, options?)` | 計画と ToDo をそれぞれ最大 200 件含むスナップショット。後続のページを読むには `plansOffset` または `todosOffset` を渡します |
+| `onKnowledge(projectId, listener)` | 最初のページと、そのスナップショットの変更。購読解除関数を受け取るには登録を await します。1 フレームあたり 32 件の購読上限を共有します |
+| `readKnowledgePlan(projectId, planId)` | `{ id, title, body }`。800,000 バイトを超える計画ファイルも一覧には表示されることがあります。読み取るか開こうとすると `FILE_TOO_LARGE` が返ります |
+| `openKnowledgePlan(projectId, planId)` | 特定の計画を Notes に表示します。そのプロジェクトが、フレームに対して Notes がすでに表示しているプロジェクトである必要があります。タブだけを開くには `openSurface('notes', { tab: 'plans' })` を使います |
+
+オフセットは 0 以上の安全な整数で、各リストの現在の順序で 0 から数えます。リクエストの間に変更があると項目の位置がずれることがあります。ページを移動する間は `onKnowledge` を監視し、`plansTotal` と `todosTotal` を比較してください。合計はページ分けの前に取得できる件数です。`complete` が `true` になるのは、スナップショットが ready で、両方のリストをすべて含み、共有計画フォルダーにエラーがない場合だけです。
+
+一覧は最新の読み取りを待ちます。`loading` は購読の最初の読み込みを示します。読み込み済みのデータを更新する間は `ready` のままです。`error` では以前のデータが残ることがあります。ファイルツールで計画を編集すると、次のプロジェクトナレッジの変更、ウィンドウへのフォーカス、再接続まで、計画のステップ数の表示が遅れることがあります。
+
+共有フォルダーから直接一覧に表示される計画の ID には、`shared:roadmap.md` のようにファイル名が含まれます。計画の `sessionId` は、その計画を最後に送信したセッション、または `null` です。
+
+承認されていなければ、呼び出しは `NOT_GRANTED` を返します。未登録のプロジェクトや、見つからない計画またはファイルは `NOT_FOUND` です。別の登録済みプロジェクトの計画を開こうとすると `HOST_REJECTED` が返るので、先にそのプロジェクトのセッションを開いてください。ディレクトリがない状態で開こうとすると `NO_DIRECTORY` です。Electron の Mini Chat は読み取りに対応しますが、計画を開くと `UNSUPPORTED` を返します。VS Code は拡張機能を読み込みません。
+
+## マイク
+
+`microphone` 権限があれば、`openMicrophone()` でユーザーのマイクを `MediaStream` としてパネルに渡せます。ブラウザーはサンドボックス化されたフレームに `getUserMedia` を許さないため、フレーム自身はそれを呼べません。そこで OpenChamber が音声を取り込み、フレームに流します。
+
+```ts
+button.addEventListener("click", async () => {
+  const microphone = await host.openMicrophone();
+  peer.addTrack(microphone.stream.getAudioTracks()[0], microphone.stream);
+  microphone.onEnded((reason) => showEnded(reason));
+  hangUp.onclick = () => microphone.close();
+});
+```
+
+フレーム内のクリックから開いてください。音声はユーザーの操作からしか始まりません。先に `onReady` で `features.microphone` を確認してください。古いホストや、非表示のバックグラウンドのフレームは `UNSUPPORTED` を返します。開けるマイクは 1 フレームにつき 1 つで、開いている間の 2 回目の呼び出しは `HOST_REJECTED` です。ユーザーまたはシステムが拒否した場合は `DENIED`、入力デバイスがなければ `NOT_FOUND`、権限が承認されていなければ `NOT_GRANTED` です。
+
+`close()` は取り込みを止めてトラックを終了します。`onEnded` は、OpenChamber が自ら止めたときに知らせます。ユーザーが権限を取り消したか拡張機能を一時停止した場合は `revoked`、デバイスがなくなった場合は `device-lost` です。フレームの再読み込みや削除でも止まります。ストリームはモノラルで、エコーキャンセル、ノイズ抑制、自動ゲインがオンです。
 
 ## モデルピッカー
 
@@ -171,20 +258,16 @@ if (model) save(model.providerID, model.modelID);
 
 ユーザーがピッカーを閉じると `null` が返ります。呼び出しはユーザーの操作を最大 24 時間待ちます。`current` は、すでに持っているモデルを選択済みとして示します。フレーム内のクリックから呼び出してください。クリックなしの呼び出しは `HOST_REJECTED` になります。先に `onReady` で `features.modelPicker` を確認してください。古い OpenChamber は `UNSUPPORTED` を返します。開けるピッカーは一度に 1 つで、開いている間の 2 回目の呼び出しは `HOST_REJECTED` になります。
 
-## プロジェクトナレッジ
+## 拡張機能の永続データ
 
-`contributes.capabilities` に `knowledge` を宣言すると、承認後に登録済みプロジェクトの計画と ToDo を読み取れます。個人用の計画も含まれます。プロジェクト ID は `listProjects()` から取得します。メモ、エージェントのメモリ、絶対ファイルパス、Chats のナレッジは非公開のままです。この権限で変更はできません。
+```ts
+await host.storage.set("board", { columns: ["Todo", "Review"] });
+const board = await host.storage.get("board");
+const keys = await host.storage.keys();
+await host.storage.delete("board");
+```
 
-- `listKnowledge(projectId, options?)` は最新データを読み込み、計画と ToDo をそれぞれ最大 200 件返します。`plansOffset` と `todosOffset` には 0 以上の安全な整数を指定します。`loading` は初回読み込み中です。読み込み済みのデータの更新中は `ready` のままで、`error` では以前のデータが残ることがあります。
-- `onKnowledge(projectId, listener)` は最初のページとそのページの変更を通知します。登録を待ち、返された解除関数を保持してください。上限はフレーム全体で 32 件です。
-- `readKnowledgePlan(projectId, planId)` は `{ id, title, body }` を返します。800,000 バイトを超える計画ファイルも一覧に表示されることがあります。読み取るか開こうとすると `FILE_TOO_LARGE` が返ります。
-- `openKnowledgePlan(projectId, planId)` は Notes で指定した計画を開きます。タブだけを開くには `openSurface('notes', { tab: 'plans' })` を使います。Notes が別のプロジェクトを表示している場合は、先に対象プロジェクトのセッションを開いてください (`HOST_REJECTED`)。ディレクトリがなければ `NO_DIRECTORY` になります。Electron Mini Chat は読み取りに対応しますが、計画を開くと `UNSUPPORTED` を返します。VS Code は拡張機能を読み込みません。
-
-オフセットは各リストの現在の順序で 0 から数えます。リクエストの間にデータが変わると項目の位置がずれることがあります。ページを移動する際は `onKnowledge` を監視し、ページ分け前の取得可能な件数である `plansTotal` と `todosTotal` を比較してください。`complete` が `true` になるのは、状態が `ready` で両方のリストがすべて含まれ、共有計画フォルダーにエラーがない場合だけです。
-
-未承認の場合は `NOT_GRANTED`、未登録のプロジェクトや見つからない計画またはファイルは `NOT_FOUND` になります。ファイルツールで計画を編集すると、次のプロジェクトナレッジの変更、ウィンドウへのフォーカス、再接続まで進捗の表示が遅れることがあります。
-
-共有フォルダーから直接一覧に表示される計画の ID には、`shared:roadmap.md` のようにファイル名が含まれます。`sessionId` は計画を最後に送信したセッションの ID で、まだ送信していない場合は `null` です。
+追加の権限は不要です。ストレージは接続先サーバー上のこの拡張機能のもので、再読み込み、更新、再インストールでは残り、アンインストールで削除されます。`get` は存在しないキーに対して `undefined` を返し、保存した JSON の null は null のままです。キーは 1〜128 文字です。シリアライズした各 JSON 値は UTF-8 で最大 64 KiB、名前空間全体は最大 2 MiB または 2,000 キーです。プロジェクトごとのデータには、キーにプロジェクト ID を含めてください。書き込みは直列化されアトミックで、失敗しても既存のデータは保持されます。
 
 ## request
 
@@ -218,6 +301,21 @@ const result = await host.serviceRequest({ method: "GET", path: "/containers" })
 ```
 
 `path` は `request` と同じ規則に従います。ローカルサービスを宣言すると、インストール時にユーザーが承認する権限に `service` が加わります。承認されるまで、すべての `serviceRequest` は `NO_SERVICE` です。完全な契約はパッケージ内のファイル `GUEST_SERVICES.md` にあります。
+
+### ファイルを 1 回の呼び出しで
+
+サービスにファイルを送るには、`body` の代わりに `bytes`(`Uint8Array`)を渡します。ファイルを受け取るには `responseType: "bytes"` を渡し、結果の `bytes` を読みます。
+
+```ts
+const zip = new Uint8Array(await file.arrayBuffer());
+await host.serviceRequest({ method: "PUT", path: "/sessions/import", bytes: zip });
+
+const { bytes } = await host.serviceRequest({ method: "GET", path: "/sessions/export", responseType: "bytes" });
+```
+
+サービスはバイト列を `Content-Type: application/octet-stream` の生のリクエストボディとして受け取り、その応答はそのまま返ります。それぞれの方向で最大 64 MiB(`GUEST_SERVICE_BYTES_MAX`)を運べます。`bytes` がそれを超えると `FILE_TOO_LARGE`、応答がそれを超えると `RESPONSE_TOO_LARGE` です。バイト列を伴う呼び出しは最大 300 秒待ちます。`bytes` は `body` とも `GET` とも併用できません。
+
+先に `onReady` で `features.serviceBytes` を確認してください。これがない OpenChamber はテキストしか運べず、呼び出しは `UNSUPPORTED` で拒否されます。
 
 ## セッションイベント
 
@@ -407,9 +505,9 @@ if (url.pathname === NOTIFICATIONS_PROVIDER_PATH) {
 }
 ```
 
-ユーザーは、拡張機能のアカウント にあるトラッカーのカードでアカウントを接続します。トークンか、`auth.oauth` を宣言した場合はブラウザーでのサインインです（OpenChamber はユーザーが入力した client id でサインインを実行し、トークンを保持します）。サービスが認証情報を見ることはありません。`urls.item` はアイテムのアドレスのテンプレートで、`{id}` が識別子を表します（クエリで渡される場合は `?name={id}` の形も使えます）。OpenChamber がこれをコンパイルするので、貼り付けたリンクはリンクされたアイテムになります。`identifier` はキーの形を示します。`key-number`（`PROJ-42`）、`number`、`short-code` のいずれかです。
+ユーザーは、拡張機能のアカウント にあるトラッカーのカードでアカウントを接続します。トークンか、`auth.oauth` を宣言した場合はブラウザーでのサインインです（OpenChamber はユーザーが入力した client id でサインインを実行し、トークンを保持します）。サービスがそれらの認証情報を見ることはありません。ユーザーがパネルに渡したトークンや CLI のログインのように、サービスがすでに独自のサインインを持っている場合は、`auth.login: { kind: "service", hint }` を宣言します。カードにはサービスが報告するアカウントが表示され、何も報告されていない間は `hint` が表示されます。OpenChamber はこれについて何も保存しません。`urls.item` はアイテムのアドレスのテンプレートで、`{id}` が識別子を表します（クエリで渡される場合は `?name={id}` の形も使えます）。OpenChamber がこれをコンパイルするので、貼り付けたリンクはリンクされたアイテムになります。`identifier` はキーの形を示します。`key-number`（`PROJ-42`）、`number`、`short-code` のいずれかです。
 
-OpenChamber は 9 種類の呼び出しを `POST /tracker` に転送します。`auth.probe` と `auth.verify`、読み取りの `items.list`、`items.get`、`items.liveSummaries`、`states.list`、`containers.list`、書き込みの `items.updateState` と `comments.create` です。それぞれ `readTrackerProviderRequest` で読み取り、中立的なアイテムの形で応答し、トラッカーのサーバーには送信ヘルパー経由でのみアクセスします。ヘルパーは呼び出しのハンドルを付けてリクエストを OpenChamber に送り、OpenChamber が認証情報を加え、リクエストをアカウントのサーバーに限定します。読み取りのハンドルは `GET` しか送れません。
+OpenChamber は 10 種類の呼び出しを `POST /tracker` に転送します。`auth.probe`、`auth.verify`、`auth.status`(`auth.login` があるときだけ送られます)、読み取りの `items.list`、`items.get`、`items.liveSummaries`、`states.list`、`containers.list`、書き込みの `items.updateState` と `comments.create` です。それぞれ `readTrackerProviderRequest` で読み取り、中立的なアイテムの形で応答し、トラッカーのサーバーには送信ヘルパー経由でのみアクセスします。ヘルパーは呼び出しのハンドルを付けてリクエストを OpenChamber に送り、OpenChamber が認証情報を加え、リクエストをアカウントのサーバーに限定します。読み取りのハンドルは `GET` しか送れません。サービス独自のサインインで行われた呼び出しには、送信ヘルパーが拒否するハンドルが渡されます。その場合は自分の認証情報でサーバーにアクセスしてください。
 
 ```ts
 import { TRACKER_PROVIDER_PATH, createTrackerOutbound, readTrackerProviderRequest } from "@openchamber/sdk";
@@ -463,7 +561,7 @@ if (url.pathname === QUOTA_PROVIDER_PATH) {
 
 ## ファイル
 
-相対パスは開いているプロジェクトの中を指し、`files` 権限が必要です。`/` または `~/` で始まるパスは、宣言済みの `contributes.filesystem` パターンに一致する必要があり、`filesystem` 権限が必要です。規則は [拡張機能を作る](/sdk/#ファイル) を参照してください。
+相対パスは開いているプロジェクトの中を指し、`files` 権限が必要です。`/` または `~/` で始まるパスは、宣言済みの `contributes.filesystem` パターンに一致する必要があり、`filesystem` 権限が必要です。規則は [拡張機能を作る](/ja/sdk/#ファイル) を参照してください。
 
 ```ts
 const { content } = await host.readFile("package.json");
@@ -480,7 +578,18 @@ const info = await host.stat("~/.config/opencode/opencode.json");
 const { text } = await host.generate({ prompt: notes, system: "Summarize in one sentence." });
 ```
 
-`prompt` はトリム後 1 から 64,000 文字、`system` は 8,000 文字まで、`maxOutputTokens` は 1 から 4,000 です。何もセッションには入らず、履歴も残りません。拡張機能がモデルを選ぶことはありません。呼び出しは最大 90 秒待ちます。使える Small Model がない場合は `NO_MODEL`、モデルがエラーを返した場合は `MODEL_FAILED` です。[テキストを生成する](/sdk/#テキストを生成する) を参照してください。
+`prompt` はトリム後 1 から 64,000 文字、`system` は 8,000 文字まで、`maxOutputTokens` は 1 から 4,000 です。何もセッションには入らず、履歴も残りません。拡張機能がモデルを選ぶことはありません。呼び出しは最大 960 秒待ちます。使える Small Model がない場合は `NO_MODEL`、モデルがエラーを返した場合は `MODEL_FAILED` です。[テキストを生成する](/ja/sdk/#テキストを生成する) を参照してください。
+
+回答が届く前に、ユーザーがパネルを閉じたり別のプロジェクトに切り替えたりすることがあります。それでも生成は最後まで行われ、アプリは同じウィンドウの同じサーフェスとプロジェクトで次に開くパネルのために回答を保持します。そこで受け取るには `onLateGenerateResult` を登録してください。
+
+```ts
+host.onLateGenerateResult((late) => {
+  if (late.ok) showSummary(late.request.prompt, late.result.text);
+  else showError(late.error);
+});
+```
+
+`late.request` は閉じたパネルが送った内容なので、どのリクエストへの回答かを判別できます。各回答は一度だけ届きます。アプリは回答を 1 時間、拡張機能ごとに最大 8 件保持し、拡張機能が無効化または削除されると破棄します。アプリ全体の再読み込みや別のウィンドウは空の状態から始まります。遅れた回答を保持しないアプリは `ready.features.lateGenerateResults` を設定せず、リスナーを呼びません。
 
 ## エラーコード
 
@@ -494,21 +603,21 @@ const { text } = await host.generate({ prompt: notes, system: "Summarize in one 
 | `DISCONNECTED` | 連携用のトークンや Linear 接続がない |
 | `BAD_PATH` | `path` の形式が不正、または許可されたオリジンの外に出ようとした |
 | `NO_INTEGRATION` | マニフェストに `integration` がない |
-| `NO_SESSION` | 開いているセッションがない状態での `prompt` または `sessionLink` |
+| `NO_SESSION` | 開いているセッションがない状態での `prompt`、またはターゲットも開いているセッションもない状態でのリンク呼び出し |
 | `SESSION_BUSY` | セッションがビジー中の `prompt({ send: true })` |
 | `DISABLED` | ユーザーが 設定 → 拡張機能 で拡張機能を一時停止した |
 | `NO_SERVICE` | ローカルサービスが未宣言、未承認、または未起動 |
 | `NOT_GRANTED` | この呼び出しに必要な権限をユーザーが承認していない |
 | `SERVICE_FAILED` | ローカルサービスがクラッシュした、または ready にならなかった |
-| `NO_DIRECTORY` | 開いているプロジェクトがない状態で相対ファイルパスを使った、または開いているプロジェクトがない状態で `openCommit` を呼んだ |
+| `NO_DIRECTORY` | 開いているプロジェクトがない状態で相対ファイルパスを使った、開いているプロジェクトがない状態で `openCommit` を呼んだ、またはチャットもプロジェクトも開いていない状態で `openSurface` を呼んだ |
 | `NOT_FOUND` | 存在しないファイルに対する `readFile`、またはプロジェクトにないコミットへの `openCommit` |
-| `FILE_TOO_LARGE` | 読み込みまたは書き込み時にファイル内容が上限を超えた |
+| `FILE_TOO_LARGE` | 読み込みまたは書き込み時にファイル内容が上限を超えた、または `serviceRequest` の `bytes` が 64 MiB を超えた |
 | `DENIED` | オペレーティングシステムがファイル操作を拒否した |
 | `NO_MODEL` | 利用できる Small Model がない状態での `generate` |
 | `MODEL_FAILED` | Small Model がエラーを返した |
-| `UNSUPPORTED` | この OpenChamber では実行できない呼び出し。例: Diff ビューがない場所での `openCommit` |
+| `UNSUPPORTED` | この OpenChamber では実行できない呼び出し。例: Diff ビューがない場所での `openCommit`、そこでは開けない画面への `openSurface` |
 
 ## 関連
 
-- [拡張機能を作る](/sdk/): フォルダ、マニフェスト、インストール、権限
-- [UI キット](/sdk/ui/): ボタン、入力欄、リスト、その他の部品
+- [拡張機能を作る](/ja/sdk/): フォルダ、マニフェスト、インストール、権限
+- [UI キット](/ja/sdk/ui/): ボタン、入力欄、リスト、その他の部品

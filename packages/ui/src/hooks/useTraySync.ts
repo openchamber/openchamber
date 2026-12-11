@@ -354,6 +354,7 @@ const buildSnapshot = (instanceName: string, includeTray: boolean): TraySnapshot
       live,
       planSessionIds: new Set(),
       folderByMember: new Map(),
+      doneHintEnabled: useUIStore.getState().sessionDoneHintEnabled,
     };
     return factsContext;
   };

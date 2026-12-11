@@ -49,6 +49,32 @@ turn projection and scroll-follow policy.
   React attaches that ref after the menu's layout effects. A menu hidden with
   its session and shown again does not take back its own draft, so hiding
   still closes the comment.
+- A desktop selection comment owns its recording for the lifetime of the
+  comment, not of its popover. When the message moves to the row that
+  replaces it, the recording, its processing and failed audio move with the
+  comment (`selectionCommentDictation.ts`): a transcript that arrives between
+  the rows waits for the restored editor and lands there once. Dismissal, a
+  hidden session, or a handoff nobody restores discards the audio, because the
+  comment has no durable target. The menu tells a moved message from a hidden
+  session by its message body: a replaced row's body has left the document, a
+  hidden session's has not. The body is read after React attaches its ref,
+  since the ref is not set yet in the menu's layout effects and is already
+  cleared in their cleanup. Recovery stays in the popover because
+  clicking outside dismisses it. An inserted transcript joins the current
+  comment before Attach.
+- Editing a quote mark's comment dictates into the open edit only. Closing the
+  edit, by Save, Escape or a press outside, discards its recording, the same
+  as typed text that was never saved; Save waits until the transcript lands.
+- A one-row comment field (a new selection comment, a quote mark's edit) gives
+  its text the popover's full width once the text wraps, with its buttons on a
+  row below (`useStackedCommentField`). It stays that way until the field is
+  cleared, because the wider field would fit the text on one line again and
+  flip the layout back and forth. Both boxes ease into a new height with the
+  shared size morph, and a desktop selection menu placed above its quote holds
+  its bottom edge to the quote with CSS `bottom`. Positioning its top from the
+  measured height painted one frame of the grown menu hanging down from the
+  old spot before it jumped up; `bottom` needs no measurement and keeps whole
+  pixels, which `translateY(-100%)` would not.
 - Attachment focus belongs to the column's composer before comment images are
   attached. Images from an abandoned comment never enter the composer.
 - Hidden user continuations are determined by display normalization, keeping
@@ -130,9 +156,9 @@ include block boxes whose translucent overlaps create dark bands.
 
 The chat or BTW scroller bounds the menu so it stays away from the desktop drag
 zone without covering the message's first lines. Placement prefers space above
-or below the quote, hides while it is scrolled out of view, and remeasures when
-editing changes the menu size. Whole-pixel coordinates keep text sharp on
-non-retina screens.
+or below the quote, hides while it is scrolled out of view, and tracks the
+menu size as the comment and its dictation controls change. Whole-pixel
+coordinates keep text sharp on non-retina screens.
 
 ### Why mobile comment focus is synchronous and not deferred
 

@@ -59,13 +59,12 @@ describe('digest draft', () => {
     expect(keepDigestItems(EMPTY_DIGEST_DRAFT, [], [])).toBe(EMPTY_DIGEST_DRAFT);
   });
 
-  test('the last choice sends only while no open card has a note open or typed', () => {
-    const picked = (answer: { note: string; noteOpen?: boolean }) => ({ answers: new Map([['a@1', { pick: 'Yes', note: '' }], ['b@1', { pick: 'No', ...answer }]]), suggestions: new Map([['CI', true]]) });
-    expect(sendsOnLastChoice(picked({ note: '' }), ['a@1', 'b@1'], ['CI'])).toBe(true);
-    expect(sendsOnLastChoice(picked({ note: '', noteOpen: true }), ['a@1', 'b@1'], ['CI'])).toBe(false);
-    expect(sendsOnLastChoice(picked({ note: 'and keep docs' }), ['a@1', 'b@1'], ['CI'])).toBe(false);
-    expect(sendsOnLastChoice(picked({ note: 'sent before', noteOpen: true }), ['a@1'], ['CI'])).toBe(true);
-    expect(sendsOnLastChoice(picked({ note: '' }), ['a@1', 'b@1'], ['CI', 'Docs'])).toBe(false);
+  test('the last choice sends once every open card has a pick or a note-only answer and every suggestion a decision', () => {
+    const second = (answer: { pick?: string; note: string; noteOpen?: boolean; noteOnly?: boolean }) => ({ answers: new Map([['a@1', { pick: 'Yes', note: '' }], ['b@1', answer]]), suggestions: new Map([['CI', true]]) });
+    expect(sendsOnLastChoice(second({ pick: 'No', note: 'and keep docs' }), ['a@1', 'b@1'], ['CI'])).toBe(true);
+    expect(sendsOnLastChoice(second({ note: 'skip it', noteOnly: true }), ['a@1', 'b@1'], ['CI'])).toBe(true);
+    expect(sendsOnLastChoice(second({ note: 'still typing', noteOpen: true }), ['a@1', 'b@1'], ['CI'])).toBe(false);
+    expect(sendsOnLastChoice(second({ pick: 'No', note: '' }), ['a@1', 'b@1'], ['CI', 'Docs'])).toBe(false);
   });
 });
 

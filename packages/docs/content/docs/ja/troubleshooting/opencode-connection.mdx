@@ -5,18 +5,19 @@ description: OpenChamber が OpenCode サーバーへ接続できない問題を
 
 # OpenCode 接続
 
-OpenChamber は読み込まれるのに "OpenCode is restarting" から進まない、またはチャットが応答しない場合、接続先サーバーに到達できていません。次を順に確認してください。
+OpenChamber は読み込まれるのに **OpenCode が応答していません** と表示される、または起動が **起動に失敗しました** で止まり OpenCode の準備ができていないと表示される場合、接続先サーバーに到達できていません。次を順に確認してください。
 
-## "OpenCode is restarting" のまま止まっている
+## "OpenCode が応答していません" と表示される
 
-- 起動直後は少し待ってください。サーバー起動中はこの状態が正常です
+- 起動直後は少し待ってください。サーバー起動中は **起動に予想より時間がかかっています…** と表示されるのが正常です
+- **OpenCode を再起動** を押してから、**もう一度確認** を押します
 - `openchamber status` でサーバーが生きているか確認します
 - `openchamber restart` で再起動します
 - `openchamber logs` で起動詳細を確認します
 
 ## 自分のサーバーへ接続している
 
-既存サーバーを使うよう OpenChamber を設定した場合は、[OpenCode サーバー](/opencode-server/) の設定を再確認してください。
+既存サーバーを使うよう OpenChamber を設定した場合は、[OpenCode サーバー](/ja/opencode-server/) の設定を再確認してください。
 
 - `OPENCODE_HOST` はポートを含み、パスを含まない必要があります。例: `http://localhost:4096`
 - `OPENCODE_SKIP_START=true` を設定し、OpenChamber が自分のサーバーも起動しないようにします
@@ -30,5 +31,5 @@ OpenChamber は読み込まれるのに "OpenCode is restarting" から進まな
 
 ## 関連
 
-- [OpenCode サーバー](/opencode-server/) — OpenChamber がサーバーを見つけて管理する方法
-- [トラブルシューティング](/troubleshooting/) — その他のよくある問題
+- [OpenCode サーバー](/ja/opencode-server/) — OpenChamber がサーバーを見つけて管理する方法
+- [トラブルシューティング](/ja/troubleshooting/) — その他のよくある問題

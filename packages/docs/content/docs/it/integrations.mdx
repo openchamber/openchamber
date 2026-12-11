@@ -1,0 +1,147 @@
+---
+title: Integrazioni
+description: Collega i servizi e gli abbonamenti con cui lavora OpenChamber.
+---
+
+# Integrazioni
+
+**Impostazioni → Integrazioni** è il posto in cui accedi ai servizi con cui lavora OpenChamber. L'accesso viene memorizzato sul server di OpenChamber, quindi web, desktop e un telefono associato lo condividono.
+
+## Catalogo delle integrazioni
+
+Il catalogo delle integrazioni elenca oltre 150 servizi che puoi dare all'agente con un clic: Linear, Notion, Sentry, Supabase, Figma, strumenti di osservabilità, CRM, note delle riunioni e altro ancora. Installarne uno di solito aggiunge il server MCP del servizio (la connessione che l'agente usa per leggere e modificare le cose lì) e a volte skill o un plugin che lo accompagnano. Si installa per il tuo utente, quindi ce l'hanno tutti i progetti.
+
+1. Scegli l'icona del negozio nell'intestazione della barra laterale.
+2. Trova un servizio: cercalo per nome oppure restringi l'elenco con una categoria come **Codice** o **Qualità e operazioni**. **OpenChamber** elenca le nostre estensioni e i nostri plugin.
+3. Scegli **+** sulla sua riga, oppure aprilo e scegli **Installa**.
+4. Accedi nel modo che chiede il servizio:
+   - **OAuth**: la pagina di accesso del servizio si apre nel browser. Approva l'accesso lì.
+   - **Token**: incolla un token API in **Token API**. **Ottieni un token** apre la pagina in cui il servizio ne rilascia uno.
+   - **Nessun accesso**: non devi fare nulla.
+
+Al termine, il servizio mostra un segno di spunta e compare sotto **Installate** a sinistra, e i suoi strumenti sono disponibili dal tuo prossimo messaggio. Un punto giallo o **Accesso richiesto** significa che l'accesso non è stato completato; apri il servizio e accedi di nuovo.
+
+Alcune voci richiedono più di un accesso:
+
+- I **server locali** girano sulla macchina su cui gira OpenCode e possono richiedere Node.js, Python con uv o Docker. Il primo avvio può richiedere un po' di tempo.
+- I **plugin** sono codice che gira dentro OpenCode, quindi il catalogo ti chiede di confermare e prima mostra la licenza del plugin.
+- Le **skill** che accompagnano un servizio si installano con esso. Se ne manca una, nella pagina del servizio compare il suo **Installa**.
+
+Per rimuovere un servizio, aprilo, scegli **Altre azioni** (**⋯**), poi **Disinstalla**. Così rimuovi solo ciò che il catalogo ha aggiunto; il tuo account sul servizio resta com'è. Puoi anche gestire server MCP, plugin e skill nelle Impostazioni come al solito.
+
+Il catalogo è disponibile nell'app web e nell'app desktop. È nascosto in [modalità enterprise](/it/security/#modalità-enterprise).
+
+## GitHub
+
+Espandi la scheda **GitHub** e scegli **Collega GitHub** per accedere con un breve codice dispositivo. Una volta collegato, OpenChamber può avviare sessioni da issue e pull request, allegarle ai messaggi e aprire o aggiornare PR. Tutto quello che possono fare gli host Git è descritto in [Host Git](/it/github/).
+
+## GitLab, Gitea, Forgejo e Gerrit
+
+GitLab, Gitea, Forgejo e Gerrit hanno ciascuno una scheda propria accanto a GitHub. Una volta collegati, le loro issue e pull request (merge request su GitLab, change su Gerrit) compaiono nella bacheca [Issue e PR](/it/issues-and-prs/) e nel menu **+** della chat, come quelle di GitHub.
+
+- **GitLab**: su gitlab.com accedi con un breve codice dispositivo, un token di accesso personale o il login di `glab` sul server. Per un GitLab self-managed, aggiungi il suo indirizzo e incolla un token di accesso personale con lo scope `api`. L'accesso con codice dispositivo funziona lì solo se il server imposta `OPENCHAMBER_GITLAB_CLIENT_ID` su un'applicazione registrata su quell'istanza.
+- **Gitea**: aggiungi l'indirizzo della tua istanza, per esempio `https://gitea.example.com`, e incolla un token di accesso personale con gli scope `write:repository`, `write:issue` e `read:user`. La scheda rimanda alla pagina della tua istanza che lo crea. Se sul server hai fatto il login con la CLI `gt` di Gitea (`gt auth login`), l'istanza compare da sola sulla scheda: scegli **Use gt CLI** per lavorare con quel login. Il login di `gt` copre issue e pull request; per push e pull collega un token o configura Git da solo, per esempio con `gt auth setup-git`. Serve Gitea 1.21 o successivo, servito dalla radice del suo indirizzo.
+- **Forgejo**: Codeberg è già sulla scheda, quindi per collegarlo basta un token di accesso personale con gli scope `write:repository`, `write:issue` e `read:user`; la scheda rimanda alla pagina di Codeberg che lo crea. Per un altro server Forgejo, aggiungi il suo indirizzo, per esempio `https://forgejo.example.com`, e incolla un token con gli stessi scope. Serve Forgejo 7.0 o successivo, servito dalla radice del suo indirizzo. Un server Forgejo si collega da questa scheda e un server Gitea dalla scheda Gitea.
+- **Gerrit**: aggiungi l'indirizzo della tua istanza, per esempio `https://gerrit.example.com`, poi il tuo nome utente Gerrit e una password HTTP. Genera la password in Gerrit sotto **Settings → HTTP Credentials**; la scheda rimanda lì. La password con cui accedi non funziona e un account senza nome utente non può collegarsi. Serve Gerrit 3.8 o successivo, servito dalla radice del suo indirizzo. I siti in cui l'indirizzo di revisione è diverso dall'indirizzo Git, come googlesource.com con `.gitcookies`, non sono supportati.
+- **HTTP semplice sulla tua rete**: un GitLab, Gitea, Forgejo o Gerrit self-hosted senza HTTPS si può aggiungere con un indirizzo come `http://192.168.1.20:3000`. Quando lo aggiungi, OpenChamber ti chiede di consentire l'HTTP semplice, perché il tuo token e tutto ciò che viene letto o scritto lì viaggiano non cifrati sulla tua rete. Vale solo un indirizzo privato: `10.x`, `172.16.x`–`172.31.x`, `192.168.x`, link-local `169.254.x`, IPv6 `fc00::/7` e `fe80::/10`, un nome senza punti o un nome che termina in `.local`, `.lan` o `.internal`. I nomi vengono valutati così come sono scritti, senza una ricerca DNS, e un indirizzo pubblico in HTTP non è mai consentito. Il permesso vale per quell'esatto indirizzo e porta: l'indirizzo HTTPS dello stesso server è un'istanza separata, e le richieste che il server reindirizza a un altro indirizzo o tra HTTP e HTTPS vengono rifiutate. Anche clone, fetch, pull, push e l'apertura di una pull request in un worktree usano lì il token collegato: OpenChamber lo passa a Git solo per quell'esatto indirizzo e porta, mai dopo un reindirizzamento e mai a un indirizzo privato che non hai consentito. Il Git che esegui da solo in un terminale non riceve il token tramite HTTP semplice. Prima di tornare a una versione precedente al supporto dell'HTTP semplice, rimuovi un'istanza GitLab in HTTP semplice: finché è salvata, quella versione non riesce a leggere nessun account di host Git salvato. Un'istanza Gitea, Forgejo o Gerrit in HTTP semplice blocca lì solo la propria scheda.
+
+Su Gerrit si revisionano i change. Ogni caricamento di un change è un patchset e l'anteprima del change ti permette di sceglierne uno precedente da leggere. Revisioni votando sulle etichette del progetto, come Code-Review e Verified, e fai atterrare un change con **Invia** quando i suoi requisiti di invio sono soddisfatti. Gerrit non ha issue, quindi compaiono solo i change. Per creare un change, o caricare un nuovo patchset su uno esistente, usa **Push per la revisione** nel pannello Git; vedi [Git](/it/git/#push-per-la-revisione-su-gerrit).
+
+Il remote del progetto decide quale account di scheda usa OpenChamber, e un account su una qualsiasi di queste schede può essere l'[identità Git](/it/git-identities/) di un progetto. Un'[estensione](/it/extensions/#unestensione-come-host-git) può aggiungere un altro host con una scheda propria.
+
+## Linear
+
+### Collegare un'area di lavoro
+
+1. Espandi la scheda **Linear** e scegli **Connetti**.
+2. Approva l'accesso nella scheda del browser che si apre. Finché non lo fai, la scheda mostra **In attesa di autorizzazione**.
+
+Collega un'altra organizzazione Linear con **Aggiungi area di lavoro**. È attiva un'area di lavoro alla volta: cambiala con **Passa a**, e **Scollega** rimuove solo quella attiva. L'associazione ai progetti resta.
+
+### Sfogliare le issue
+
+Le issue di Linear si trovano nella bacheca **Issue e PR**. Aprila con l'icona della pull request nell'intestazione della barra laterale, oppure premi <kbd>⌘K</kbd> e poi <kbd>B</kbd> (<kbd>Ctrl+K</kbd> e poi <kbd>B</kbd> su Windows e Linux), e scegli **Linear** in alto. La bacheca elenca le issue dell'area di lavoro attiva e ti permette di:
+
+- mostrare un solo team oppure **Tutti i team**
+- cambiare l'area di lavoro attiva, quando ne sono collegate più di una
+- filtrare per stato, per chi le riguarda (**Assegnate a me** o **Create da me**) e per priorità, tutto insieme, e cercare per titolo o identificatore
+- leggere la descrizione, i commenti, le etichette e la priorità di una issue accanto all'elenco
+- cambiarne lo **Stato**
+
+### Avviare una sessione da una issue
+
+- Nella bacheca, scegli una issue e seleziona **Nuova sessione nel worktree…** per un branch nuovo, oppure **Nuova sessione** per lavorare sul progetto così com'è.
+- Nella finestra **Nuovo worktree**, scegli una issue di Linear.
+
+In entrambi i casi la sessione si apre con la issue allegata alla casella del messaggio, e il primo messaggio lo scrivi tu. La bacheca la avvia nel progetto associato al team della issue, mostrato accanto ad **Avvia in**; se serve, lì puoi scegliere un altro progetto. Associa i team nella scheda Linear: **Progetto predefinito** copre tutti i team e **Progetti dei team** lo sostituisce team per team. Senza un'associazione, la bacheca usa l'ultimo progetto che ha mostrato.
+
+### Collegare una issue a un messaggio
+
+Nel compositore della chat, apri il menu **+** e scegli **Linear**. La issue accompagna il tuo prossimo messaggio come contesto e il pannello dello stato del lavoro della sessione conserva un link per tornarci.
+
+### Commenti di sessione
+
+Attiva **Commenti di sessione** nella scheda Linear e una sessione avviata da una issue, o il cui primo messaggio ha la issue allegata, pubblica un commento su quella issue quando parte, termina o non riesce, ciascuno con un link che apre la sessione. I commenti vengono pubblicati solo quando questo server OpenChamber ha un indirizzo pubblico, così il link funziona per tutti quelli che seguono la issue; con un indirizzo locale o privato non viene pubblicato nulla.
+
+## Installare un'integrazione
+
+1. Apri **Impostazioni → Integrazioni**.
+2. Trova l'integrazione e scegli **Installa**.
+3. Riavvia OpenCode quando richiesto: il provider compare dopo il riavvio.
+4. Scegli **Configura** e accedi. I modelli compaiono poi nel selettore dei modelli della chat.
+
+Le integrazioni si installano per il tuo utente, quindi funzionano in tutti i progetti. Puoi aggiornarle o rimuoverle dalla stessa scheda in qualsiasi momento.
+
+## Canali di notifica delle estensioni
+
+Un'[estensione](/it/extensions/) può consegnare le tue notifiche su Slack, Matrix o un proprio server. Dopo che l'hai consentita in **Impostazioni → Estensioni**, riceve una scheda sotto **Account delle estensioni** in questa pagina. Inserisci lì il token dell'account, e l'indirizzo del server quando la scheda lo chiede, e collegati: da quel momento l'estensione riceve le stesse notifiche che riceverebbe il tuo telefono, secondo i tuoi [interruttori delle notifiche](/it/notifications/). Il token resta in OpenChamber; il servizio dell'estensione invia tramite OpenChamber e non lo vede mai.
+
+Se in seguito il server rifiuta il token, la scheda segnala che l'account richiede attenzione; collegati di nuovo con un nuovo token. Scollega l'account per interrompere le consegne senza rimuovere l'estensione, oppure metti in pausa l'estensione. Rimuovendo l'estensione l'account viene dimenticato.
+
+## Tracker delle estensioni
+
+Un'[estensione](/it/extensions/) può aggiungere un tracker di elementi di lavoro accanto a Linear. Dopo che l'hai consentita in **Impostazioni → Estensioni**, riceve una scheda sotto **Account delle estensioni** in questa pagina. Inserisci l'indirizzo del server quando la scheda lo chiede, poi collega un account: incolla un token, oppure salva il client id dell'app che hai registrato nel tracker e accedi nel browser. Dove il tracker gestisce più account, **Aggiungi account** ne collega un altro e **Passa a** cambia quello in uso. L'associazione ai progetti e i commenti di sessione compaiono sulla scheda quando il tracker li offre, come per Linear.
+
+I suoi elementi compaiono poi nel selettore, nel menu **+** della chat, in Nuovo worktree, tra gli elementi collegati di una sessione e negli stati in tempo reale degli elementi che segui. I token restano in OpenChamber; il servizio dell'estensione raggiunge il tracker tramite OpenChamber e non li vede mai. Se in seguito il tracker rifiuta una credenziale, la scheda segnala che l'account richiede attenzione; collegalo di nuovo. Mettere in pausa l'estensione toglie il tracker da ogni superficie e mantiene gli account; rimuoverla li dimentica.
+
+## Claude Code
+
+Claude Code usa il tuo piano Claude Pro o Max tramite la CLI di Claude Code sulla tua macchina, senza chiavi API.
+
+1. Installa l'integrazione (vedi sopra).
+2. Scegli **Configura** e accedi. Se non hai ancora la CLI di Claude Code, la configurazione ti propone di installarla prima e poi di farti accedere.
+
+**Come resta al sicuro il tuo account Claude:** questa integrazione usa il Claude Agent SDK ufficiale di Anthropic e la CLI di Claude Code che hai installato. Non dirotta OAuth, non estrae né riutilizza token del browser, non si spaccia per un client non supportato e non aggira il flusso di autenticazione di Anthropic. Resta sul percorso di accesso supportato da Anthropic, quindi non comporta il rischio di ban dell'account legato al dirottamento dei token o a scorciatoie di autenticazione non autorizzate.
+
+## Aggiornare o rimuovere
+
+- **Aggiorna** installa l'ultima versione pubblicata del plugin.
+- **Rimuovi** elimina il plugin dalla tua configurazione di OpenCode. Il provider smette di caricarsi dopo che OpenCode si aggiorna.
+
+Se una scheda dice che le voci vanno gestite manualmente, scegli **Gestisci plugin** e ripulisci lì i duplicati.
+
+## Excalidraw
+
+Excalidraw ti permette di disegnare direttamente in File nei file `.excalidraw` e nei disegni `.excalidraw.md` di Obsidian. È un'estensione di OpenChamber, elencata sotto **Estensioni OpenChamber** nella stessa pagina.
+
+1. Apri **Impostazioni → Integrazioni** e scegli **Installa** sulla scheda Excalidraw. Puoi anche aprire un disegno in File e scegliere **Installa** nell'avviso sopra di esso.
+2. Apri di nuovo il disegno. La tela sostituisce il testo del file, e Cmd/Ctrl+S, il salvataggio automatico, il passaggio al sorgente e lo schermo intero funzionano come per qualsiasi file.
+
+La scheda aggiorna l'estensione quando esce una nuova versione, la riattiva se l'hai messa in pausa e la rimuove. Quando la rimuovi i tuoi disegni restano come sono; si aprono semplicemente come testo. Solo web e desktop.
+
+## Monitor risorse
+
+Monitor risorse mostra quanta CPU e memoria usa la tua macchina e quanta ne va a OpenChamber, a OpenCode, a tutto ciò che hanno avviato e ai server di sviluppo che girano sotto di loro. È un'estensione di OpenChamber, elencata sotto **Estensioni OpenChamber** nella stessa pagina.
+
+1. Apri **Impostazioni → Integrazioni** e scegli **Installa** sulla scheda Monitor risorse.
+2. Approva il suo servizio locale in **Impostazioni → Estensioni**. I numeri arrivano da un piccolo processo che OpenChamber avvia accanto al pannello. Misura solo mentre il pannello o la sezione **Risorse** sono sullo schermo.
+3. Apri **Monitor risorse** dalla barra dei pannelli. Un breve riepilogo compare anche sotto **Risorse** nel pannello dello stato del lavoro.
+
+Ferma su un server di sviluppo o su un job termina quel comando con tutto ciò che ha avviato, così un watcher non può riportare in vita il server. **Ferma tutto** nel gruppo Terminale termina tutto ciò che gira nel terminale e nelle azioni del progetto e lascia aperte le schede del terminale. OpenChamber stesso e il server OpenCode non hanno Ferma.
+
+I server di sviluppo compaiono quando girano sotto OpenChamber: avviati nel terminale integrato, oppure da un agente quando è stato OpenChamber ad avviare OpenCode. Un server che si stacca dal processo padre, o un container avviato con `docker compose up -d`, non compare nell'elenco. Quando sei connesso a un OpenChamber remoto, il monitor mostra quella macchina. Solo web e desktop.
+
+## Pagine correlate
+
+- [Host Git](/it/github/): tutto quello che GitHub, GitLab, Gitea, Forgejo e Gerrit possono fare in OpenChamber
+- [Sessioni nei worktree](/it/worktrees/): dove possono partire le sessioni da una issue

@@ -4,7 +4,9 @@ import path from 'path';
 export interface LocalModelCatalogEntry {
   type: 'nemo_transducer' | 'whisper' | 'qwen3_asr' | 'kokoro' | 'vits';
   archiveUrl: string;
+  archiveSha256?: string;
   extractedDir: string;
+  replacesDirs?: string[];
   files: Record<string, string>;
   description: string;
   languages?: string[];
@@ -46,8 +48,10 @@ export const LOCAL_STT_MODEL_CATALOG: LocalModelCatalog = {
   'parakeet-ultra-int8': {
     type: 'nemo_transducer',
     archiveUrl:
-      'https://github.com/openchamber/openchamber/releases/download/asr-models/sherpa-onnx-nemo-parakeet-ultra-int8.tar.bz2',
-    extractedDir: 'sherpa-onnx-nemo-parakeet-ultra-int8',
+      'https://github.com/openchamber/openchamber/releases/download/asr-models/sherpa-onnx-nemo-parakeet-ultra-int8-2026-12-09.tar.bz2',
+    archiveSha256: 'f129b5c67c9c601f7c10d6456717fbdff3f38ec026129ba39c840abe02fef99e',
+    extractedDir: 'sherpa-onnx-nemo-parakeet-ultra-int8-2026-12-09',
+    replacesDirs: ['sherpa-onnx-nemo-parakeet-ultra-int8'],
     files: {
       encoder: 'encoder.int8.onnx',
       decoder: 'decoder.int8.onnx',

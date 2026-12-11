@@ -60,6 +60,24 @@ describe('source control provider registry', () => {
     expect(readCredential).toHaveBeenCalledWith({ instance: 'https://gitlab.com', credentialId: 'one', credentialRevision: 2 });
   });
 
+  it('counts as allowed plain HTTP only the private-network origins a built-in provider has stored', async () => {
+    const instances = {
+      gitlab: ['https://gitlab.com', 'http://localhost:8080', 'http://192.168.1.20:8080'],
+      gitea: ['http://nas.lan:3000', 'http://192.168.1.20:8080'],
+      gerrit: null, // a section that cannot be read allows nothing, and blocks no other provider
+      forgejo: [],
+    };
+    const authStore = { section: vi.fn((id) => ({
+      listInstances: async () => {
+        if (!instances[id]) throw new Error('unreadable');
+        return instances[id];
+      },
+    })) };
+    const providers = createSourceControlProviders({ authStore });
+    await expect(providers.confirmedHttpOrigins()).resolves.toEqual(['http://192.168.1.20:8080', 'http://nas.lan:3000']);
+    expect(authStore.section).not.toHaveBeenCalledWith('github');
+  });
+
   it('serves only the descriptors it was given, so a registry can hold one provider', () => {
     const providers = createSourceControlProviders({
       descriptors: createProviderDescriptors([gitlabDescriptor]), loaders: {},

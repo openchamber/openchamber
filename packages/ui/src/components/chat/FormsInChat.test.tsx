@@ -21,6 +21,7 @@ type FormAnswer = import('@/sync/session-actions').FormAnswer;
 type Call = { kind: 'reply' | 'cancel' | 'send'; sessionID: string; formID: string; answer?: FormAnswer };
 
 let calls: Call[] = [];
+let permissionsAnswered: string[] = [];
 let pendingForms: FormRequest[] = [];
 // When set, the recovery view the chat derives its recovered questions from; `closeOnSend` makes a send record its outcome.
 let recoveredView: import('@/sync/recoverable-questions').RecoverableQuestionStoreView | null = null;
@@ -39,6 +40,7 @@ const subscribePendingForms = (listener: () => void) => {
 const actualSessionActions = await import('@/sync/session-actions');
 mock.module('@/sync/session-actions', () => ({
   ...actualSessionActions,
+  respondToPermission: async (_sessionID: string, _requestID: string, choice: string) => { permissionsAnswered.push(choice); },
   replyToForm: async (sessionID: string, formID: string, answer: FormAnswer) => { calls.push({ kind: 'reply', sessionID, formID, answer }); },
   cancelForm: async (sessionID: string, formID: string) => { calls.push({ kind: 'cancel', sessionID, formID }); },
   sendRecoveredFormAnswer: async (question: RecoveredQuestion) => {
@@ -75,6 +77,9 @@ mock.module('@/components/icon/Icon', () => ({ Icon: () => null }));
 
 const { FormDock } = await import('./FormDock');
 const { FormCard } = await import('./FormCard');
+const { PermissionActions } = await import('./PermissionCard');
+const { usePermissionResponse } = await import('./usePermissionResponse');
+const { useConnectionRecoveryStore } = await import('@/components/connection/connectionRecovery');
 const { TranscriptForms } = await import('./TranscriptForms');
 const { FormDockModeContext, resolveFormsInChat } = await import('./formsInChat');
 const { I18nProvider } = await import('@/lib/i18n');
@@ -158,6 +163,7 @@ describe('questions in the chat', () => {
 
   beforeEach(() => {
     calls = [];
+    permissionsAnswered = [];
     pendingForms = [question('form-1', 'Pick a color')];
     recoveredView = null;
     closeOnSend = false;
@@ -169,8 +175,39 @@ describe('questions in the chat', () => {
 
   afterEach(async () => {
     await act(async () => root.unmount());
+    useConnectionRecoveryStore.setState({ actionsUnavailable: false });
     takeWaitingPageReveal('session-1');
     dom.restore();
+  });
+
+  test('a disconnect leaves a form editable but blocks submitting and answering permission shortcuts', async () => {
+    const form = question('form-offline', 'Offline question');
+    const permission = { id: 'perm-offline', sessionID: 'session-1', action: 'bash', resources: [] };
+    const Permission = () => {
+      const { respond, isResponding } = usePermissionResponse(permission);
+      return <div data-permission-actions><PermissionActions permission={permission} isResponding={isResponding} onRespond={respond} variant="inline" /></div>;
+    };
+    await render(<><FormCard form={form} directory="/project" /><Permission /></>);
+    await click(button(dom.container, 'Red'));
+    await act(async () => useConnectionRecoveryStore.setState({ actionsUnavailable: true }));
+    await type(dom.container, 'Still writing');
+    const submit = button(dom.container, en['chat.formCard.submit']);
+    const cancel = button(dom.container, en['chat.formCard.cancel']);
+    const permissionButtons = [...dom.container.querySelectorAll<HTMLButtonElement>('[data-permission-actions] button')];
+    const controls = [submit, cancel, ...permissionButtons];
+    const allowShortcut = () => window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', altKey: true, cancelable: true }));
+    await act(async () => { allowShortcut(); });
+    expect({ enabled: controls.map(({ disabled }) => !disabled), calls, permissionsAnswered }).toEqual({ enabled: [false, false, false, false], calls: [], permissionsAnswered: [] });
+    for (const control of controls) await click(control);
+    expect(calls).toEqual([]);
+    expect(dom.container.querySelector('textarea')?.value).toBe('Still writing');
+    await act(async () => useConnectionRecoveryStore.setState({ actionsUnavailable: false }));
+    expect(permissionsAnswered).toEqual([]);
+    expect(calls).toEqual([]);
+    await click(submit);
+    expect(calls).toEqual([{ kind: 'reply', sessionID: 'session-1', formID: 'form-offline', answer: { color: 'red', note: 'Still writing' } }]);
+    await act(async () => { allowShortcut(); });
+    expect(permissionsAnswered).toEqual(['once']);
   });
 
   test('with the setting off the dock is the full question, as before', async () => {

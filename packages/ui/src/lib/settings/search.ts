@@ -21,6 +21,7 @@ import { CLASSIFICATION_SEARCH_ITEMS } from './search-classification';
 import { VOICE_SEARCH_ITEMS } from './search-voice';
 import { PROJECT_DATA_SEARCH_ITEMS } from './search-project-data';
 import { SKILLS_SEARCH_ITEMS } from './search-skills';
+import { MCP_SEARCH_ITEMS } from './search-mcp';
 import { DESKTOP_APP_SEARCH_ITEMS } from './search-desktop-app';
 import { REMOTE_MACHINE_SEARCH_ITEMS } from './search-remote-machines';
 import { NOTIFICATION_SEARCH_ITEMS } from './search-notifications';
@@ -1051,36 +1052,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.commands.page.section.template',
     keywords: ['prompt', 'template', 'arguments', 'shell', 'file'],
   },
-  {
-    id: 'mcp.create',
-    page: 'mcp',
-    titleKey: 'settings.mcp.sidebar.actions.addServerTitle',
-    keywords: ['create', 'add', 'server'],
-  },
-  {
-    id: 'mcp.server',
-    page: 'mcp',
-    titleKey: 'settings.mcp.page.server.title',
-    keywords: ['server', 'name', 'transport'],
-  },
-  {
-    id: 'mcp.command',
-    page: 'mcp',
-    titleKey: 'settings.mcp.page.connection.command',
-    keywords: ['stdio', 'local', 'command'],
-  },
-  {
-    id: 'mcp.environment',
-    page: 'mcp',
-    titleKey: 'settings.mcp.page.env.title',
-    keywords: ['env', 'variables', 'api key'],
-  },
-  {
-    id: 'mcp.advanced',
-    page: 'mcp',
-    titleKey: 'settings.mcp.page.advanced.title',
-    keywords: ['oauth', 'headers', 'timeout', 'code mode', 'codemode'],
-  },
+  ...MCP_SEARCH_ITEMS,
   {
     id: 'plugins.create',
     page: 'plugins',

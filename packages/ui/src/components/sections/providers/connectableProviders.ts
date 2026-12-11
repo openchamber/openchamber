@@ -19,7 +19,7 @@ export const POPULAR_PROVIDERS: readonly PopularProvider[] = [
   { id: 'openrouter', noteKey: 'settings.providers.connect.note.openrouter', recommended: true },
   { id: 'anthropic', noteKey: 'settings.providers.connect.note.anthropic', recommended: false },
   { id: 'github-copilot', noteKey: 'settings.providers.connect.note.githubCopilot', recommended: false },
-  { id: 'google', noteKey: 'settings.providers.connect.note.google', recommended: false },
+  { id: 'google-ai-plan', noteKey: 'settings.providers.connect.note.googleAiPlan', recommended: false },
   { id: 'vercel', noteKey: 'settings.providers.connect.note.vercel', recommended: false },
 ];
 

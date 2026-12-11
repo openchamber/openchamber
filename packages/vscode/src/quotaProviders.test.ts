@@ -1436,6 +1436,28 @@ describe('Codex quota provider (VS Code parity)', () => {
     assert.equal(expired.error, 'Session expired \u2014 please re-authenticate with OpenAI');
   });
 
+  test('names the stored login it read, unless the response belongs to another workspace', async () => {
+    const login: CredentialEntry = {
+      ...oauth('openai'),
+      label: 'Work',
+      value: { type: 'oauth', methodID: 'chatgpt-browser', access: 'test-token', refresh: 'test-refresh', expires: 0, metadata: { accountID: 'acct_work' } },
+    };
+    configureOpenCodeCredentials({ list: async () => [login] });
+    try {
+      globalThis.fetch = async () => Response.json({ account_id: 'acct_work', rate_limit: { primary_window: { used_percent: 12, limit_window_seconds: 18000 } } });
+      const own = await fetchQuotaForProvider('codex');
+      assert.equal(own.accountLabel, 'Work');
+      assert.equal(own.accountSource, undefined);
+
+      globalThis.fetch = async () => Response.json({ account_id: 'acct_other', rate_limit: { primary_window: { used_percent: 34, limit_window_seconds: 18000 } } });
+      const other = await fetchQuotaForProvider('codex');
+      assert.equal(other.usage?.windows['5h'].usedPercent, 34);
+      assert.equal(other.accountLabel, undefined);
+    } finally {
+      configureOpenCodeCredentials({ list: async () => baseCredentialList() });
+    }
+  });
+
   // Usage is read-only: renewing here would race OpenCode's own refresh for the rotating refresh token.
   test('reports an expired stored login without trying to renew it', async () => {
     const expiredLogin: CredentialEntry = {
@@ -1494,6 +1516,7 @@ describe('Codex quota provider (VS Code parity)', () => {
       assert.equal(result.ok, true);
       assert.equal(result.usage?.windows['5h'].usedPercent, 42);
       assert.equal(result.accountLabel, 'cli@example.com');
+      assert.equal(result.accountSource, 'codex-cli');
       assert.deepEqual(authorizations, ['Bearer test-token', 'Bearer cli-token']);
     });
 
@@ -1944,6 +1967,7 @@ describe('Claude quota provider (VS Code parity)', () => {
     assert.equal(result.usage?.windows['7d']?.usedPercent, 34);
     assert.equal(result.usage?.models?.Sonnet?.windows['7d']?.usedPercent, 56);
     assert.equal(result.usage?.windows.extra_usage?.valueLabel, '$25.00 / $100.00');
+    assert.equal(result.accountLabel, 'default');
   });
 
   test('reads usage without the Claude Code identity, and asks for limit resets as Claude Code only on the reset list read', async () => {

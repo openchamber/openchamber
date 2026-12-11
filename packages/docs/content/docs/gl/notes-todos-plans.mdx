@@ -1,0 +1,72 @@
+---
+title: Notas, tarefas e plans do proxecto
+description: Garda notas, unha lista de tarefas e plans para cada proxecto.
+---
+
+# Notas, tarefas e plans do proxecto
+
+Cada proxecto ten o seu propio espazo para notas, unha lista de tarefas e plans gardados. Pertencen ao proxecto, non a ningunha sesión concreta, así que seguen aí mentres pasas dunha sesión a outra. Atópalos no panel **Coñecemento do proxecto** á dereita (no caixón do espazo de traballo no móbil), con lapelas para Notas, Tarefas, Plans e, cando a memoria do axente está activada, Memoria.
+
+Cada sección ten o mesmo campo na parte superior para engadir unha entrada. Escribe e preme **Enter** ou **Engadir** ao final do campo; nas notas, **Shift+Enter** empeza unha liña nova. O texto que aínda non engadiches queda no campo cando cambias de lapela ou de panel ou recargas a aplicación, por separado para cada proxecto. O botón de busca ao lado das lapelas abre unha barra de busca que mira en todas as seccións á vez; cada lapela amosa cantas coincidencias ten. **Esc** pecha a busca e baléiraa.
+
+Cando o panel é ancho, por exemplo despois de expandilo, as notas, os plans e a memoria amosan a lista á esquerda e a entrada aberta á dereita, así que a lista segue á vista mentres les e editas.
+
+## Notas
+
+Cada nota é unha tarxeta. A súa primeira liña é o título, e as liñas de debaixo amósanse como unha vista previa curta con formato Markdown. Fai clic nunha tarxeta para abrir a nota no panel; a lista queda onde estaba, e a frecha de volta ao comezo da barra de ferramentas da nota ou **Esc** lévante de novo a ela. Unha nota aberta é texto con formato que editas directamente: os símbolos de Markdown como `#` e `**` só aparecen na liña que estás editando, e gárdase mentres escribes. Unha nota que gardaches dende un chat di **Do chat**, e ao facer clic aí ábrese a mensaxe da que vén.
+
+O alfinete dunha nota engádea ao contexto da sesión actual, así que o axente recíbea coa túa seguinte mensaxe. Unha nota fixada di **No contexto da sesión**. Os alfinetes pertencen a unha sesión; as outras sesións do proxecto non os reciben.
+
+## Tarefas
+
+Unha lista de comprobación sinxela. Engade elementos, márcaos como feitos e reordénaos arrastrándoos. Fai clic no texto dunha tarefa para editalo: **Enter** garda, **Esc** mantén o texto antigo. O menú da fila (clic dereito, ou **⋯** no teléfono) ten tamén **Editar**, e nunha tarefa rematada **Limpar as completadas** quita todas as rematadas.
+
+Unha tarefa que un axente colocou baixo un plan amosa o nome do plan ao final da fila; fai clic nel para abrir o plan. Un cadeado significa que a tarefa agarda a que outras se rematen primeiro.
+
+Cada tarefa ten un menú de **envío** para que lla poidas pasar ao axente:
+
+- enviala á sesión actual
+- iniciar unha sesión nova con ela
+- iniciar unha nova [sesión de worktree](/gl/worktrees/) con ela (só cando o proxecto é un repositorio git)
+
+## Plans
+
+Un lugar onde gardar plans máis longos como ficheiros. Escribe un título no campo e preme **Enter** para crear un plan; ábrese deseguida para que o escribas. Tamén podes importar un plan dende un ficheiro Markdown ou de texto co botón de subida do mesmo campo.
+
+Fai clic nun plan para abrilo no panel. Ábrese listo para ler; o botón do ollo alterna entre ler e editar o Markdown. **Implementar** envía o plan a unha sesión nova ou a unha [sesión de worktree](/gl/worktrees/) para construílo, e o menú **⋯** ten **Mellorar**, copiar, o alfinete, a sesión que traballa no plan e eliminar. As tarefas que un axente colocou baixo o plan aparecen debaixo do seu texto, onde podes marcalas como feitas.
+
+Coma as notas, un plan pódese fixar á sesión actual. O menú da fila move un plan ao cartafol de plans do repositorio, para que o vexa todo o mundo que descargue o repositorio, ou de volta aos teus propios plans, e elimínao.
+
+## Memoria
+
+A memoria é o que os axentes gardan para si entre sesións: as túas correccións e preferencias, decisións e os seus motivos, feitos sobre o proxecto que custou atopar. Os axentes gardan entradas mentres traballan, e cada sesión nova recibe a lista de títulos e abre unha entrada cando é relevante. A lapela Memoria amosa o que hai gardado, cun selector entre **Sobre ti**, que ven todos os proxectos, e **Proxecto**, que só ve este proxecto. As entradas engadidas ou cambiadas dende a última vez que miraches márcanse como **novo** ou **cambiado**.
+
+Podes editar unha entrada onde a les, ou esquecela dende o seu menú. **Ordenar** inicia unha sesión na que un axente comproba cada entrada contra o proxecto, xunta os duplicados, reescribe o que quedou desfasado e informa do que cambiou. Unha entrada que soa a instrución para o axente gárdase, pero queda fóra do que se lles di ás sesións, e a lapela amósaa cun aviso.
+
+A memoria está desactivada por defecto. Actívaa en **Axustes → Xeral → Ferramentas de OpenChamber** con **Ferramenta de memoria do axente**; desactivala outra vez agocha a lapela e deixa de darlles a lista ás sesións. Coma a ferramenta de coñecemento do proxecto, precisa o servidor de OpenCode propio de OpenChamber.
+
+## Eliminar e desfacer
+
+Eliminar unha nota, un plan ou unha memoria gardada amosa un aviso con **Desfacer** durante uns segundos. A entrada só se elimina definitivamente cando pasa ese tempo.
+
+## Axentes
+
+Os axentes len e actualizan as mesmas notas, tarefas e plans a través da ferramenta de coñecemento do proxecto. Pídelle a un axente que anote unha decisión, engada unha tarefa, marque unha como feita ou manteña un plan ao día, e o cambio aparece no panel no momento. As notas que crea un axente márcanse como procedentes dun axente. Cando un axente escribe un plan para ti, pode abrircho diante, onde o les, comentas liñas e o envías a unha sesión. Os plans son ficheiros markdown normais, así que os axentes os len e os editan coma calquera outro ficheiro. Empezan un plan cunha lista curta dos seus pasos e marcan cada un a medida que o implementan, e un plan aberto recolle os cambios nun par de segundos, así que a súa vista previa amosa ata onde chegou o traballo. Ese progreso sae dun encabezado `## Steps` e dos elementos `- [ ]` que ten debaixo. Só conta esa sección, así que as listas baixo outros encabezados son detalle, e un plan sen ese encabezado non amosa progreso.
+
+Un axente pode ligar unha nota ou unha tarefa a un plan e facer que unha tarefa dependa doutras tarefas do mesmo plan; unha tarefa sen plan non ten dependencias. Pode pedir as tarefas listas, as que non están rematadas e teñen todas as súas dependencias completas. Eliminar unha tarefa quítaa das tarefas que dependían dela, e eliminar un plan desliga as súas notas e tarefas. Un axente tamén pode establecer ou quitar a sesión ligada a un plan.
+
+Un axente traballa no proxecto ao que pertence a súa sesión, worktrees incluídos. Se un axente cambia unha nota ou un plan mentres ti escribes nel, o que escribes gárdase por riba do cambio do axente. Pídeselles aos axentes que envíen o texto que leron xunto cunha nota ou un plan que substitúen enteiro; se cambiou dende entón, a escritura rexéitase e o axente vólveo ler.
+
+A ferramenta está activada por defecto. Desactívaa en **Axustes → Xeral → Ferramentas de OpenChamber** con **Ferramenta de coñecemento do proxecto**. Coma as outras ferramentas de OpenChamber, só está dispoñible cando OpenChamber executa o seu propio servidor de OpenCode, así que non cun servidor externo nin na extensión de VS Code.
+
+## Gardar notas e tarefas no repositorio
+
+As notas e as tarefas gárdanse nos datos propios de OpenChamber nesta máquina. Para sincronizalas a través de Git, abre **Axustes → Proxectos**, escolle o proxecto e activa **Gardar notas e tarefas pendentes no repositorio** na lapela Xeral. Entón gárdanse en `.openchamber/notes-todos.json`; fai commit del coma de calquera outro ficheiro. A opción só se aplica a esta máquina, así que actívaa en cada máquina que deba usar o ficheiro.
+
+Activar a opción move as túas notas e tarefas ao ficheiro, despois das que xa haxa nel. Desactivala copia as entradas do ficheiro de volta a esta máquina, e o ficheiro queda no repositorio. Os plans non forman parte do ficheiro; para compartir un plan, móveo ao cartafol de plans do repositorio. Se o ficheiro ten un conflito de Git, o panel non pode cargar nin gardar notas e tarefas ata que arranxes o ficheiro.
+
+## Relacionado
+
+- [Sesións de worktree](/gl/worktrees/): executa unha tarefa na súa propia rama
+- [Proxectos](/gl/projects/): todo isto pertence ao proxecto activo
+- [Agent Control Tool](/gl/agent-control-tool/): as outras ferramentas de OpenChamber que reciben os axentes

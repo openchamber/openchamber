@@ -1,0 +1,44 @@
+---
+title: Azioni del progetto
+description: Salva i comandi che esegui spesso e lanciali con un clic.
+---
+
+# Azioni del progetto
+
+Un'azione del progetto è un comando shell che salvi una volta ed esegui con un clic: il tuo server di sviluppo, una build, un giro di test. Ogni progetto ha il proprio elenco. Configurale in **Impostazioni → Progetti → Azioni del progetto**.
+
+## Aggiungere un'azione
+
+1. Apri **Impostazioni → Progetti** e trova la sezione **Azioni del progetto**.
+2. Aggiungi un'azione, dalle un nome, scegli un'icona e inserisci il comando da eseguire.
+3. Salva.
+
+Puoi limitare un'azione a certi sistemi operativi se un comando ha senso solo su uno.
+
+## Eseguire un'azione
+
+La sezione **Progetto** del pannello Stato del lavoro, la scheda a destra della chat, ha una riga delle azioni. Premi l'azione per eseguirla e premila di nuovo per fermarla. La freccia accanto sceglie un'altra azione, e la sua voce **Aggiungi nuova azione** apre **Impostazioni → Progetti**. La riga mostra l'ultima azione che hai scelto e, mentre un'azione è in esecuzione, mostra quella. Quando un'esecuzione ha un indirizzo di anteprima, un pulsante a forma di globo accanto alla riga lo apre.
+
+Da tastiera, premi **⌘⌥R** su macOS o **Ctrl+Alt+R** su Windows e Linux per aprire la finestra delle azioni del progetto. Elenca le azioni del progetto corrente con il loro stato. Le frecce spostano la selezione, Invio esegue un'azione ferma o ferma una in esecuzione, ed Esc chiude la finestra. Un campo di ricerca filtra l'elenco, e **Configura azioni** in fondo apre le impostazioni delle azioni del progetto. La finestra si apre con selezionata l'azione di Stato del lavoro, quindi la scorciatoia seguita da Invio ripete l'ultima esecuzione. Per cambiare la scorciatoia, cerca **Apri azioni del progetto** in **Impostazioni → Scorciatoie**.
+
+Nella palette dei comandi, che apri con ⌘P o Ctrl+P, scrivi "esegui" o il nome di un'azione per trovare voci come **Esegui: dev** e **Ferma: dev**. **Azioni del progetto** nella palette apre la finestra.
+
+Ogni azione gira in un terminale nella cartella della sessione, cioè il worktree quando la sessione è in uno, oppure il checkout principale per le azioni impostate per girare lì. Il terminale si apre così puoi seguire l'output. Le azioni del progetto sono disponibili sul desktop e nell'app web. VS Code, i telefoni e le sessioni in Chat non ne hanno.
+
+## Aprire automaticamente un server di sviluppo
+
+Attiva **Apri l'URL che stampa** per un'azione che avvia un server. OpenChamber cerca un indirizzo locale nell'output e propone di aprirlo: vedi [Anteprima e server di sviluppo](/it/preview/). Sul desktop puoi anche farlo passare da un port forward SSH.
+
+Se il server ha un indirizzo fisso, inseriscilo nel campo URL dell'azione. `{worktree}` e `{branch}` vengono sostituiti con il checkout in cui gira l'azione, così una sola azione funziona in ogni worktree. Con [portless](https://github.com/vercel-labs/portless), `https://{worktree}.myapp.localhost` apre `https://auth.myapp.localhost` in un worktree su `feature/auth` e `https://myapp.localhost` nel checkout principale. Potresti non aver bisogno del campo: quando portless stampa il suo indirizzo, OpenChamber apre quello invece della porta che c'è dietro. Su un desktop collegato a un'istanza remota apre invece la porta, perché solo le porte di loopback passano nel tunnel verso la macchina remota.
+
+## Lasciare che l'agente esegua le azioni
+
+Anche un agente può eseguire le azioni del progetto, così avvia il tuo server di sviluppo con il comando che hai salvato. Attiva **Azioni del progetto** in **Impostazioni → Generali → Strumenti di OpenChamber**; di default è disattivato. A quel punto le sessioni in un progetto che ha delle azioni ne vengono informate.
+
+L'agente elenca le azioni per questo computer, ne esegue una nella stessa cartella in cui la eseguiresti tu, legge cosa ha stampato e la ferma. La sua esecuzione compare nel menu delle azioni con l'etichetta **dall'agente**, così non ne avvii una seconda copia. Se l'azione la stai già eseguendo tu, l'agente usa la tua esecuzione e non può fermarla. Le esecuzioni dell'agente si fermano quando la sua sessione viene archiviata o quando OpenChamber si chiude. Le sessioni in uno spazio isolato non ricevono lo strumento.
+
+## Correlati
+
+- [Configurazione del repository](/it/repository-config/) — tieni azioni e comandi di setup nel repository per tutto il team
+
+- [Anteprima e server di sviluppo](/it/preview/) — apri un server di sviluppo in esecuzione dentro OpenChamber

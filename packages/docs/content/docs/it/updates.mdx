@@ -1,0 +1,37 @@
+---
+title: Aggiornamenti
+description: Mantieni OpenChamber aggiornato su desktop, web e VS Code.
+---
+
+# Aggiornamenti
+
+Come aggiorni OpenChamber dipende da come l'hai installato. In ogni caso puoi controllare la versione attuale in **Impostazioni → OpenChamber → Informazioni**.
+
+## App desktop
+
+L'app desktop cerca gli aggiornamenti tra le release di GitHub. Quando ce n'è uno disponibile, OpenChamber te lo segnala, lo scarica quando decidi tu e lo installa al riavvio successivo. Hai sempre il controllo: niente viene installato senza il tuo consenso.
+
+## Web / CLI
+
+Se hai installato la CLI, aggiornala da **Informazioni** con i pulsanti di controllo e aggiornamento, oppure dal terminale:
+
+```bash
+openchamber update
+```
+
+OpenChamber rileva come è stato installato (npm, pnpm, yarn o bun) ed esegue l'aggiornamento giusto per te.
+
+## App Android
+
+Quando esce una nuova build dell'app Android, un avviso ti propone di scaricarla. Chiudere l'avviso salta quella versione solo per l'avviso: **Impostazioni → OpenChamber → Informazioni** mantiene un pulsante **Scarica l'app** accanto alla versione dell'app finché non la installi, e il pulsante di controllo lì verifica anche l'app. Gli altri pulsanti di aggiornamento in Informazioni aggiornano il server a cui l'app è collegata, non l'app.
+
+L'app iOS si aggiorna tramite l'App Store.
+
+## Il server OpenCode
+
+OpenChamber e OpenCode si aggiornano separatamente. Quando è disponibile una nuova versione di OpenCode, OpenChamber propone di aggiornarla e poi riavvia il server. Vedi [Server OpenCode](/it/opencode-server/) per come viene gestito quel server.
+
+## Correlati
+
+- [Installazione](/it/install/) — come si installa ciascuna app
+- [Server OpenCode](/it/opencode-server/) — aggiornare il server sottostante

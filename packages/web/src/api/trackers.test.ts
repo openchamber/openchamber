@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { RuntimeFetchOptions } from '@openchamber/ui/lib/runtime-fetch';
 import { linearLikeTrackerDescriptor } from '@openchamber/ui/lib/trackers/descriptor.fixture';
+import { guestTrackerResultSchema } from '@openchamber/sdk/schemas';
 import { BUILT_IN_LINEAR_TRACKER, createWebTrackerAPI } from './trackers';
 
 const fetchMock = vi.fn(async (_input: string, _init?: RuntimeFetchOptions): Promise<Response> => Response.json({}));
@@ -34,7 +35,7 @@ const neutralItem = {
 /** A server that serves `/api/tracker`; `answer` answers everything after the providers read. */
 const trackerServer = (answer: (path: string) => Response) => {
   fetchMock.mockImplementation(async (path: string) => (
-    path === '/api/tracker/providers' ? Response.json({ providers: [BUILT_IN_LINEAR_TRACKER] }) : answer(path)
+    path === '/api/tracker/providers?patterns=full' ? Response.json({ providers: [BUILT_IN_LINEAR_TRACKER] }) : answer(path)
   ));
 };
 
@@ -55,6 +56,35 @@ describe('web trackers: an extension tracker\'s status', () => {
     trackerServer(() => Response.json({ connected: false, accounts: [{ id: 42 }], connect: { instance: null, instances: { kind: 'fixed', origin: 'https://yt.example.com' }, hasClient: true, redirectUri: null } }));
     await expect(api.authStatus('ext-youtrack')).resolves.toMatchObject({ connected: false, accounts: [], connect: { hasClient: true } });
   });
+
+  it('keeps the reason a provider gives for an account that needs attention', async () => {
+    const account = { id: 'u-1', name: 'Mona', user: { name: 'Mona', avatarUrl: null }, current: true, authorizedAt: 5, status: 'valid', method: 'token', health: { state: 'needs-attention', reason: 'The token was revoked', checkedAt: 9 } };
+    trackerServer(() => Response.json({ connected: true, account, accounts: [account], connect: { instance: 'https://yt.example.com', instances: { kind: 'user', label: 'Server address' }, hasClient: false, redirectUri: null } }));
+    const api = createWebTrackerAPI({ fetch: fetchMock });
+    await expect(api.authStatus('ext-youtrack')).resolves.toMatchObject({ connected: true, account: { health: { state: 'needs-attention', reason: 'The token was revoked', checkedAt: 9 } } });
+  });
+
+  it('keeps the stored login a basic-auth reconnect fills in', async () => {
+    const account = { id: 'u-1', login: 'mona@corp', name: 'Mona', user: { name: 'Mona', avatarUrl: null }, current: true, method: 'token' };
+    trackerServer(() => Response.json({ connected: true, account, accounts: [account] }));
+    const api = createWebTrackerAPI({ fetch: fetchMock });
+    await expect(api.authStatus('ext-youtrack')).resolves.toMatchObject({ account: { login: 'mona@corp' }, accounts: [{ login: 'mona@corp' }] });
+  });
+
+  it('reads the server of each account and the servers with a saved OAuth client', async () => {
+    trackerServer(() => Response.json({
+      connected: true,
+      account: { id: 'u-2', name: 'Bob', instance: 'https://b.example.com', current: true },
+      accounts: [
+        { id: 'u-1', name: 'Mona', instance: 'https://a.example.com', current: false },
+        { id: 'u-2', name: 'Bob', instance: 'https://b.example.com', current: true },
+      ],
+      connect: { instance: 'https://b.example.com', instances: { kind: 'user', label: 'Server address' }, hasClient: true, redirectUri: null },
+    }));
+    const status = await createWebTrackerAPI({ fetch: fetchMock }).authStatus('ext-youtrack');
+    expect(status.accounts?.map((account) => `${account.id}@${account.instance}`)).toEqual(['u-1@https://a.example.com', 'u-2@https://b.example.com']);
+    expect(status.connect).toMatchObject({ instance: 'https://b.example.com', hasClient: true });
+  });
 });
 
 describe('web trackers: providers', () => {
@@ -62,7 +92,7 @@ describe('web trackers: providers', () => {
     fetchMock.mockResolvedValueOnce(Response.json({ providers: [{ ...BUILT_IN_LINEAR_TRACKER, name: 'Linear EU' }] }));
     const providers = await createWebTrackerAPI({ fetch: fetchMock }).providers();
     expect(providers.map((provider) => [provider.id, provider.name])).toEqual([['linear', 'Linear EU']]);
-    expect(lastPath()).toBe('/api/tracker/providers');
+    expect(lastPath()).toBe('/api/tracker/providers?patterns=full');
   });
 
   it('answers with the built-in Linear descriptor when the server predates the route', async () => {
@@ -120,10 +150,10 @@ describe('web trackers: providers', () => {
     // The older server has no `/api/tracker`; its first call asks before it reads.
     runtime = 'url:https://old.example';
     fetchMock.mockImplementation(async (path: string) => (
-      path === '/api/tracker/providers' ? new Response('Not Found', { status: 404 }) : Response.json({ connected: false })
+      path === '/api/tracker/providers?patterns=full' ? new Response('Not Found', { status: 404 }) : Response.json({ connected: false })
     ));
     await api.authStatus('linear');
-    expect(fetchMock.mock.calls.slice(-2).map(([path]) => path)).toEqual(['/api/tracker/providers', '/api/linear/auth/status']);
+    expect(fetchMock.mock.calls.slice(-2).map(([path]) => path)).toEqual(['/api/tracker/providers?patterns=full', '/api/linear/auth/status']);
   });
 });
 
@@ -131,8 +161,8 @@ describe('web trackers: the neutral routes', () => {
   it('names the tracker in every path and sends the list filters as asked', async () => {
     trackerServer(() => Response.json({ connected: true, items: [neutralItem, { id: 'broken' }], cursor: 'c2', hasMore: true }));
     const api = createWebTrackerAPI({ fetch: fetchMock });
-    const result = await api.list('linear', { query: ' login ', state: 'in-progress', people: 'me', priority: 'high', containerId: 'team-eng' });
-    expect(lastPath()).toBe('/api/tracker/linear/items/list?query=login&state=in-progress&people=me&priority=high&containerId=team-eng');
+    const result = await api.list('linear', { query: ' login ', state: 'in-progress', people: 'me', priority: 'high', containerId: 'team-eng', savedFilter: 'f-1', account: 'acct-1' });
+    expect(lastPath()).toBe('/api/tracker/linear/items/list?query=login&state=in-progress&people=me&priority=high&containerId=team-eng&savedFilter=f-1&account=acct-1');
     // One malformed item is dropped, never the list; label colours read as `#rrggbb`.
     expect(result).toEqual({
       connected: true,
@@ -140,6 +170,17 @@ describe('web trackers: the neutral routes', () => {
       cursor: 'c2',
       hasMore: true,
     });
+  });
+
+  it('keeps a saved filter id opaque from the provider answer to the next request', async () => {
+    trackerServer((path) => Response.json(path.includes('/filters')
+      ? { connected: true, filters: [{ id: '  f-1  ', name: 'My queue' }] }
+      : { connected: true, items: [], cursor: null, hasMore: false }));
+    const api = createWebTrackerAPI({ fetch: fetchMock });
+    await expect(api.savedFilters('linear', 'acct-1')).resolves.toEqual({ connected: true, filters: [{ id: '  f-1  ', name: 'My queue' }] });
+    expect(lastPath()).toBe('/api/tracker/linear/filters?account=acct-1');
+    await api.list('linear', { savedFilter: '  f-1  ', account: 'acct-1' });
+    expect(lastPath()).toBe('/api/tracker/linear/items/list?savedFilter=++f-1++&account=acct-1');
   });
 
   it('reads an item with its comments and children', async () => {
@@ -158,9 +199,28 @@ describe('web trackers: the neutral routes', () => {
     if (!result.connected || !result.item) throw new Error('expected an item');
     expect(result.item.comments).toEqual([{ id: 'c1', body: 'Still broken', createdAt: null, author: { name: 'Bob', avatarUrl: null } }]);
     expect(result.item.children?.map((child) => child.identifier)).toEqual(['ENG-13']);
-    // Provider fields are shown on the item only; a child's rows are dropped.
-    expect(result.item.children?.[0]?.fields).toBeUndefined();
+    // A related item keeps the rows the provider sent for it.
+    expect(result.item.children?.[0]?.fields).toEqual([{ id: 'f1', label: 'Story points', value: '5' }]);
     expect(result.item.childrenMore).toBe(true);
+  });
+
+  it('keeps an empty title and empty field rows on the item and its related items through the guest result', async () => {
+    const blank = { ...neutralItem, title: '', fields: [{ id: 'f-empty', label: 'Due date', value: '' }] };
+    const child = { ...blank, id: 'uuid-13', identifier: 'ENG-13' };
+    trackerServer((path) => Response.json(path.includes('/items/get')
+      ? { connected: true, item: { ...blank, parent: { ...neutralItem, fields: [{ id: 'f-parent', label: 'Parent row', value: '' }] }, children: [child] } }
+      : { connected: true, items: [blank], cursor: null, hasMore: false }));
+    const api = createWebTrackerAPI({ fetch: fetchMock });
+    const listed = await api.list('jira', {});
+    expect(listed).toMatchObject({ connected: true, items: [{ title: '', fields: blank.fields }] });
+    expect(guestTrackerResultSchema.safeParse({ op: 'list', result: listed }).success).toBe(true);
+    const detail = await api.get('jira', 'uuid-12');
+    if (!detail.connected || !detail.item) throw new Error('expected an item');
+    expect(detail.item.title).toBe('');
+    expect(detail.item.fields).toEqual(blank.fields);
+    expect(detail.item.parent?.fields).toEqual([{ id: 'f-parent', label: 'Parent row', value: '' }]);
+    expect(detail.item.children?.[0]?.fields).toEqual(blank.fields);
+    expect(guestTrackerResultSchema.safeParse({ op: 'get', result: detail }).success).toBe(true);
   });
 
   it('passes a disconnected answer through and rejects a failed one', async () => {
@@ -168,9 +228,48 @@ describe('web trackers: the neutral routes', () => {
     const api = createWebTrackerAPI({ fetch: fetchMock });
     await expect(api.states('linear', 'team-eng')).resolves.toEqual({ connected: false });
     expect(lastPath()).toBe('/api/tracker/linear/states?containerId=team-eng');
+    await expect(api.savedFilters('linear')).resolves.toEqual({ connected: false });
+    expect(lastPath()).toBe('/api/tracker/linear/filters');
 
     fetchMock.mockResolvedValueOnce(Response.json({ error: 'This tracker does not support this action', code: 'UNSUPPORTED' }, { status: 404 }));
     await expect(api.mappingGet('linear')).rejects.toThrow('does not support');
+  });
+
+  it('posts an item comment with its identifier and keeps the optional answer', async () => {
+    trackerServer(() => Response.json({ connected: true, comment: { id: 'c-1' } }));
+    const api = createWebTrackerAPI({ fetch: fetchMock });
+    await expect(api.commentCreate('linear', { identifier: 'ENG-12', body: 'Fixed' })).resolves.toEqual({ connected: true, comment: { id: 'c-1' } });
+    expect(lastPath()).toBe('/api/tracker/linear/comments');
+    expect(lastBody()).toBe(JSON.stringify({ identifier: 'ENG-12', body: 'Fixed', account: null }));
+    await expect(api.commentCreate('linear', { identifier: 'ENG-12', body: 'Fixed', account: 'u-1' })).resolves.toEqual({ connected: true, comment: { id: 'c-1' } });
+    expect(lastBody()).toBe(JSON.stringify({ identifier: 'ENG-12', body: 'Fixed', account: 'u-1' }));
+    await api.commentCreate('linear', { identifier: 'ENG-12', body: 'Fixed', account: 'u-1', instance: 'https://b.example.com' });
+    expect(lastBody()).toBe(JSON.stringify({ identifier: 'ENG-12', body: 'Fixed', account: 'u-1', instance: 'https://b.example.com' }));
+    trackerServer(() => Response.json({ connected: true, comment: null }));
+    await expect(api.commentCreate('linear', { identifier: 'ENG-404', body: 'Fixed' })).resolves.toEqual({ connected: true, comment: null });
+    trackerServer(() => Response.json({ connected: false }));
+    await expect(api.commentCreate('linear', { identifier: 'ENG-12', body: 'Fixed' })).resolves.toEqual({ connected: false });
+  });
+
+  it('fails the saved-filter read when the provider answer is partial or malformed', async () => {
+    const api = createWebTrackerAPI({ fetch: fetchMock });
+    trackerServer(() => Response.json({ connected: true, filters: [{ id: 'f-1', name: 'My queue' }] }));
+    await expect(api.savedFilters('linear')).resolves.toEqual({ connected: true, filters: [{ id: 'f-1', name: 'My queue' }] });
+
+    const spaced = ' '.repeat(256);
+    trackerServer(() => Response.json({ connected: true, filters: [{ id: 'f-2', name: spaced }] }));
+    await expect(api.savedFilters('linear')).resolves.toEqual({ connected: true, filters: [{ id: 'f-2', name: spaced }] });
+
+    for (const answer of [
+      { connected: true, filters: [{ id: 'f-1', name: 'My queue' }, { id: 'f-2' }] },
+      { connected: true, filters: 'not a list' },
+      { connected: true, filters: [{ id: 'f-1', name: 'My queue', jql: 'project = X' }] },
+      { connected: true, filters: Array.from({ length: 101 }, (_, index) => ({ id: `f-${index}`, name: `Filter ${index}` })) },
+    ]) {
+      trackerServer(() => Response.json(answer));
+      await expect(api.savedFilters('linear')).rejects.toThrow('Failed to load tracker filters: unreadable answer');
+    }
+    expect(lastPath()).toBe('/api/tracker/linear/filters');
   });
 
   it('sends writes with their neutral bodies', async () => {
@@ -184,6 +283,13 @@ describe('web trackers: the neutral routes', () => {
     await api.refreshItemReads('linear', 'ENG-12');
     expect(lastPath()).toBe('/api/tracker/linear/read-cache/refresh?scope=item&identifier=ENG-12');
     expect(fetchMock.mock.calls.at(-1)?.[1]?.method).toBe('POST');
+  });
+
+  it('reads a skip for a destination site with no connected account', async () => {
+    trackerServer(() => Response.json({ connected: true, posted: false, skipped: 'account-not-connected' }));
+    const api = createWebTrackerAPI({ fetch: fetchMock });
+    await expect(api.sessionStatusPost('ext-jira', { kind: 'completed', sessionId: 's1' }))
+      .resolves.toEqual({ connected: true, posted: false, skipped: 'account-not-connected' });
   });
 });
 
@@ -302,5 +408,6 @@ describe('web trackers: a server from before /api/tracker', () => {
     await api.authActivate('linear', 'org-2').catch(() => undefined);
     expect(lastBody()).toBe(JSON.stringify({ organizationId: 'org-2' }));
     await expect(api.list('jira')).rejects.toThrow('Unknown tracker');
+    await expect(api.commentCreate('linear', { identifier: 'ENG-12', body: 'Fixed' })).rejects.toThrow('not available');
   });
 });

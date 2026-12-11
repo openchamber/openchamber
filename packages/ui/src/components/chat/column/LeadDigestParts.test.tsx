@@ -12,13 +12,13 @@ import type { Session } from '@/lib/opencode/model';
 import type { LeadQuestion } from '@/lib/sessionLead';
 import { SyncProvider } from '@/sync/sync-context';
 import { createWebAPIs } from '../../../../../web/src/api/index';
-import type { QuestionDraft } from './LeadQuestionCard';
+import type { QuestionDraft } from './leadDigestDraft';
 import type { LeadChild } from './leadTracks';
 
 plugin({ name: 'lead-digest-worker-url', setup(build) {
   build.onLoad({ filter: /markdown-shiki\.worker\.ts\?worker&url$/ }, () => ({ contents: 'export default "";', loader: 'js' }));
 } });
-const { LeadQuestionCard } = await import('./LeadQuestionCard');
+const { AnsweredQuestionCard, LeadQuestionCard } = await import('./LeadQuestionCard');
 const { LeadTrackRow } = await import('./LeadTrackRow');
 const { loadMarkdownRendererModule } = await import('../markdownRendererLoader');
 await loadMarkdownRendererModule();
@@ -112,7 +112,7 @@ test('a question card leads with the recommended option, keeps its background fo
   await render(<Card picks={picks} answered={answered} />);
   expect(host.textContent).toContain('From Relay cleanup · 5min ago');
   expect(host.textContent).toContain('Keep it for one more release?');
-  const options = buttons().filter((button) => button.hasAttribute('aria-pressed'));
+  const options = buttons().filter((button) => ['Keep', 'Drop'].some((label) => button.textContent?.startsWith(label)));
   expect(options.map((button) => button.textContent)).toEqual(['Keep Recommended', 'Drop']);
 
   const about = Array.from(host.querySelectorAll('div')).find((node) => node.id && node.textContent?.includes('before 2.0'));
@@ -126,8 +126,22 @@ test('a question card leads with the recommended option, keeps its background fo
   expect(host.querySelector('textarea')).not.toBeNull();
   await click(buttonNamed('Drop'));
   expect(picks).toEqual(['Drop']);
-  expect(buttonNamed('Drop')?.getAttribute('aria-pressed')).toBe('true');
-  expect(host.querySelector('textarea')).not.toBeNull();
+});
+
+test('a decided card folds to its answer: Change while staged, no Change once sent', async () => {
+  const changed: string[] = [];
+  await render(
+    <ul>
+      <AnsweredQuestionCard item={question} draft={{ pick: 'Keep', note: 'until 2.5' }} disabled={false} onChange={() => changed.push('relay')} />
+      <AnsweredQuestionCard item={{ ...question, id: 'docs' }} draft={{ note: 'skip it', noteOnly: true }} disabled />
+    </ul>,
+  );
+  const [staged, sent] = Array.from(host.querySelectorAll('[data-lead-question]'));
+  expect(staged.textContent).toBe('Old relayKeepChangeuntil 2.5');
+  expect(sent.textContent).toBe('Old relayNoteSentskip it');
+  expect(host.querySelector('textarea')).toBeNull();
+  await click(buttonNamed('Change'));
+  expect(changed).toEqual(['relay']);
 });
 
 const child = (state: LeadChild['state']): LeadChild => ({

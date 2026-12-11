@@ -1,0 +1,63 @@
+---
+title: Provider, modelli e agenti
+description: Collega i provider di IA, scegli i modelli e configura gli agenti.
+---
+
+# Provider, modelli e agenti
+
+Prima di poter fare qualsiasi cosa, OpenChamber ha bisogno di almeno un provider di IA collegato. Questa pagina spiega come collegare un provider, scegliere un modello e personalizzare gli agenti.
+
+## Collega un provider
+
+1. Apri **Impostazioni → Provider**.
+2. Apri **Connetti provider** e scegli un provider non ancora collegato, oppure scegli **Provider personalizzato** per un endpoint compatibile con OpenAI.
+3. Accedi in uno dei due modi, a seconda del provider:
+   - **Chiave API** — incolla la tua chiave e salva.
+   - **Accesso (device flow)** — OpenChamber mostra un link e un breve codice. Apri il link, inserisci il codice e approva. OpenChamber completa il collegamento da solo.
+
+### Provider personalizzati / altri
+
+Per gateway, LLM universitari, Ollama, LiteLLM e API simili compatibili con OpenAI:
+
+1. Scegli **Provider personalizzato** nell'elenco dei provider.
+2. Inserisci un ID del provider, un nome visualizzato, un URL di base (`http://` o `https://`), una chiave API (o `{env:VAR_NAME}`) e almeno un id/nome di modello.
+3. Facoltativamente, elenca i livelli di ragionamento di un modello (per esempio `low, medium, high`). Ogni livello compare nel selettore delle varianti del modello in chat, come per i provider integrati.
+4. Facoltativamente, aggiungi intestazioni alla richiesta. Per un gateway che richiede TLS reciproco, aggiungi i percorsi del certificato client e della chiave privata sotto **Certificato client** (OpenCode 2.3.0 o successivo); una chiave cifrata richiede anche la sua passphrase, meglio se come `{env:VAR_NAME}`.
+5. Salva — OpenChamber scrive il blocco del provider nella configurazione di OpenCode e salva la chiave nell'autenticazione di OpenCode (chiavi letterali) oppure registra un riferimento `{env:VAR}`.
+6. Per cambiare un provider personalizzato esistente, aprilo e scegli **Modifica**.
+
+I provider personalizzati richiedono una chiave API o `{env:VAR_NAME}` prima di risultare completamente collegati. Senza credenziali i modelli possono comparire, ma le chiamate in chat falliranno.
+
+Quando un provider risulta collegato, i suoi modelli diventano disponibili in chat.
+
+Per scollegarlo, apri il provider e scegli di rimuoverne l'accesso.
+
+## Scegli un modello
+
+Scegli il modello dove stai lavorando:
+
+- in chat, usa il selettore dei modelli nella barra dei messaggi per impostare provider e modello di quella sessione
+- per agente, imposta un modello predefinito (vedi sotto)
+
+## Configura gli agenti
+
+Un agente è una configurazione con un nome: un modello, una personalità e ciò che gli è permesso fare.
+
+1. Apri **Impostazioni → Agenti**.
+2. Scegli un agente o creane uno nuovo.
+3. Modifica uno qualsiasi di questi campi:
+   - **description** — a cosa serve l'agente
+   - **model** — il suo modello predefinito
+   - **temperature** — quanto sono creative le sue risposte
+   - **prompt** — istruzioni permanenti che segue sempre
+   - **tool rules** — quali strumenti può usare
+
+## Dove si trovano i tuoi accessi
+
+Gli accessi ai provider sono salvati da OpenCode, non da OpenChamber, quindi sono condivisi con la CLI di OpenCode. Se configuri lo stesso provider in più posti, vince l'impostazione più specifica: un'impostazione per progetto prevale su quella personale.
+
+## Correlati
+
+- [Integrazioni](/it/integrations/) — collega GitHub e Linear
+- [Server MCP](/it/mcp/) — aggiungi strumenti extra per gli agenti
+- [Utilizzo e quote](/it/usage/) — tieni traccia di quanto hai usato

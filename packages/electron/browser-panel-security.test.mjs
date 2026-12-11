@@ -3,10 +3,15 @@ import test from 'node:test';
 
 import {
   applyBrowserPanelUserAgent,
+  browserPanelEmulationOverride,
   browserPanelPermissionAuditDetails,
   browserPanelWindowOpenTarget,
+  chromeClientHintHeaders,
+  chromeUserAgentMetadata,
+  chromeUserAgentOverride,
   electronUserAgent,
   keepCameraFromAppWindows,
+  parseChromeVersion,
   plainChromeUserAgent,
   shouldAllowBrowserPanelCertificateError,
   shouldAllowBrowserPanelPermission,
@@ -31,6 +36,8 @@ test('keeps a form posted into a popup a window while an agent acts, since a tab
 test('opens a link meant for a new tab in a panel tab, in front or behind as asked', () => {
   assert.equal(browserPanelWindowOpenTarget({ url: 'https://example.com', disposition: 'foreground-tab', hasPostBody: false }), 'tab');
   assert.equal(browserPanelWindowOpenTarget({ url: 'https://example.com', disposition: 'background-tab', hasPostBody: false }), 'background-tab');
+  assert.equal(browserPanelWindowOpenTarget({ url: 'https://example.com', disposition: 'foreground-tab', hasPostBody: false, agentActing: true }), 'agent-tab');
+  assert.equal(browserPanelWindowOpenTarget({ url: 'https://example.com', disposition: 'background-tab', hasPostBody: false, agentActing: true }), 'agent-tab');
 });
 
 test('keeps a POST form aimed at a new tab in place, since a tab could only repeat it as a GET', () => {
@@ -167,35 +174,125 @@ test('does not bypass other certificate failures or malformed URLs', () => {
   }), false);
 });
 
-test('plainChromeUserAgent drops the app and Electron tokens', () => {
+test('plainChromeUserAgent drops the app and Electron tokens and reduces the Chrome build', () => {
   const electronDefault = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) OpenChamber/2.1.1 Chrome/140.0.7339.41 Electron/38.1.0 Safari/537.36';
   assert.equal(
     plainChromeUserAgent(electronDefault),
-    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.7339.41 Safari/537.36',
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
   );
   const chrome = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
   assert.equal(plainChromeUserAgent(chrome), chrome);
 });
 
 test('electronUserAgent names Electron once, where its default agent does', () => {
-  const plain = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.7339.41 Safari/537.36';
-  const expected = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.7339.41 Electron/38.1.0 Safari/537.36';
+  const plain = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+  const expected = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Electron/38.1.0 Safari/537.36';
   assert.equal(electronUserAgent(plain, '38.1.0'), expected);
   assert.equal(electronUserAgent(expected, '38.1.0'), expected);
 });
 
-test('Google sign-in gets one user agent that names Electron, other hosts the plain one', () => {
-  const plain = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.7339.41 Safari/537.36';
-  let sessionUserAgent = plain.replace(' Safari/', ' Electron/38.1.0 Safari/');
+test('Chrome client hints include the Google Chrome brand and the reduced major version', () => {
+  assert.deepEqual(parseChromeVersion('Chrome/156.0.8078.75'), { major: '156', full: '156.0.8078.75' });
+  assert.deepEqual(parseChromeVersion('156.0.8078.75'), { major: '156', full: '156.0.8078.75' });
+  const override = chromeUserAgentOverride({
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36',
+    chromeVersion: '156.0.8078.75',
+    platform: 'darwin',
+    arch: 'arm64',
+  });
+  assert.equal(override.userAgent.includes('Chrome/156.0.0.0'), true);
+  assert.equal(override.userAgentMetadata.fullVersionList.find((brand) => brand.brand === 'Google Chrome').version, '156.0.8078.75');
+  const metadata = chromeUserAgentMetadata({
+    userAgent: 'Mozilla/5.0 Chrome/156.0.8078.75 Safari/537.36',
+    platform: 'darwin',
+    arch: 'arm64',
+  });
+  assert.deepEqual(metadata.brands, [
+    { brand: 'Not:A-Brand', version: '8' },
+    { brand: 'Chromium', version: '156' },
+    { brand: 'Google Chrome', version: '156' },
+  ]);
+  assert.equal(metadata.platform, 'macOS');
+  assert.equal(metadata.architecture, 'arm');
+  assert.equal(metadata.bitness, '64');
+  assert.equal(metadata.mobile, false);
+  const headers = chromeClientHintHeaders({ userAgent: 'Mozilla/5.0 Chrome/156.0.8078.75', platform: 'darwin' });
+  assert.equal(headers['sec-ch-ua'], '"Not:A-Brand";v="8", "Chromium";v="156", "Google Chrome";v="156"');
+  assert.equal(headers['sec-ch-ua-mobile'], '?0');
+  assert.equal(headers['sec-ch-ua-platform'], '"macOS"');
+});
+
+test('Google sign-in gets one user agent that names Electron, other hosts the plain reduced one with client hints', () => {
+  const electronDefault = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.7339.41 Electron/38.1.0 Safari/537.36';
+  const reduced = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+  let sessionUserAgent = electronDefault;
+  let acceptLanguages = null;
   let listener = null;
   applyBrowserPanelUserAgent({
     getUserAgent: () => sessionUserAgent,
-    setUserAgent: (value) => { sessionUserAgent = value; },
+    setUserAgent: (value, languages) => { sessionUserAgent = value; acceptLanguages = languages; },
     webRequest: { onBeforeSendHeaders: (filter, handler) => { listener = { filter, handler }; } },
-  }, '38.1.0');
-  assert.equal(sessionUserAgent, plain);
-  assert.deepEqual(listener.filter.urls, ['https://accounts.google.com/*', 'https://accounts.youtube.com/*']);
+  }, '38.1.0', { acceptLanguages: ['en-GB', 'en-BY', 'ru-BY'], platform: 'darwin' });
+  assert.equal(sessionUserAgent, reduced);
+  assert.equal(acceptLanguages, 'en-GB,en-BY,ru-BY');
+  assert.deepEqual(listener.filter.urls, ['http://*/*', 'https://*/*']);
+
   let sent = null;
-  listener.handler({ requestHeaders: { Accept: '*/*', 'user-agent': plain } }, (answer) => { sent = answer.requestHeaders; });
-  assert.deepEqual(sent, { Accept: '*/*', 'User-Agent': electronUserAgent(plain, '38.1.0') });
+  listener.handler({ url: 'https://example.com/', requestHeaders: { Accept: '*/*', 'user-agent': electronDefault } }, (answer) => {
+    sent = answer.requestHeaders;
+  });
+  assert.equal(sent.Accept, '*/*');
+  assert.equal(sent['User-Agent'], reduced);
+  assert.equal(sent['Accept-Language'], undefined);
+  assert.equal(sent['sec-ch-ua'], '"Chromium";v="140", "Not=A?Brand";v="24", "Google Chrome";v="140"');
+  assert.equal(sent['sec-ch-ua-mobile'], '?0');
+  assert.equal(sent['sec-ch-ua-platform'], '"macOS"');
+
+  listener.handler({ url: 'https://example.com/', requestHeaders: { 'accept-language': 'de-DE' } }, (answer) => {
+    sent = answer.requestHeaders;
+  });
+  assert.equal(sent['accept-language'], 'de-DE');
+  assert.equal(Object.keys(sent).filter((name) => name.toLowerCase() === 'accept-language').length, 1);
+
+  listener.handler({ url: 'http://example.com/', requestHeaders: { Accept: '*/*' } }, (answer) => {
+    sent = answer.requestHeaders;
+  });
+  assert.equal(sent['User-Agent'], reduced);
+  assert.deepEqual(Object.keys(sent).filter((name) => name.toLowerCase().startsWith('sec-ch-')), []);
+
+  for (const url of ['http://localhost:3000/', 'http://127.0.0.1:8080/']) {
+    listener.handler({ url, requestHeaders: {} }, (answer) => {
+      sent = answer.requestHeaders;
+    });
+    assert.equal(sent['sec-ch-ua-platform'], '"macOS"');
+  }
+
+  listener.handler({
+    url: 'https://accounts.google.com/o/oauth2/auth',
+    requestHeaders: { Accept: '*/*', 'Sec-CH-UA': '"Chromium";v="140"', 'sec-ch-ua-mobile': '?0', 'SEC-CH-UA-PLATFORM': '"macOS"' },
+  }, (answer) => {
+    sent = answer.requestHeaders;
+  });
+  assert.equal(sent['User-Agent'], electronUserAgent(reduced, '38.1.0'));
+  assert.equal(sent.Accept, '*/*');
+  assert.deepEqual(Object.keys(sent).filter((name) => name.toLowerCase().startsWith('sec-ch-')), []);
+  assert.equal(sent['Accept-Language'], undefined);
+
+  const googleOverride = browserPanelEmulationOverride({
+    url: 'https://accounts.google.com/o/oauth2/auth',
+    userAgent: reduced,
+    electronVersion: '38.1.0',
+    chromeVersion: '140.0.7339.41',
+  });
+  assert.equal(googleOverride.userAgent, electronUserAgent(reduced, '38.1.0'));
+  assert.equal(googleOverride.userAgentMetadata, undefined);
+
+  const chromeOverride = browserPanelEmulationOverride({
+    url: 'https://example.com/',
+    userAgent: reduced,
+    electronVersion: '38.1.0',
+    chromeVersion: '140.0.7339.41',
+  });
+  assert.equal(chromeOverride.userAgent.includes('Electron/'), false);
+  assert.equal(chromeOverride.userAgentMetadata.fullVersionList.find((brand) => brand.brand === 'Google Chrome').version, '140.0.7339.41');
 });

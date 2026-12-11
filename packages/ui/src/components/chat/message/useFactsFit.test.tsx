@@ -19,8 +19,11 @@ void importWindow.happyDOM.close();
 
 class TestResizeObserver implements ResizeObserver {
   static observed: Element[] = [];
+  static callbacks = new Map<Element, () => void>();
+  constructor(private readonly callback: ResizeObserverCallback) {}
   observe(target: Element): void {
     TestResizeObserver.observed.push(target);
+    TestResizeObserver.callbacks.set(target, () => this.callback([], this));
   }
   unobserve(): void {}
   disconnect(): void {}
@@ -70,6 +73,7 @@ describe('useFactsFit', () => {
     root = createRoot(container);
     widthReads = 0;
     TestResizeObserver.observed = [];
+    TestResizeObserver.callbacks = new Map();
     restore = () => {
       for (const [name, descriptor] of previous) {
         if (descriptor) Object.defineProperty(globalThis, name, descriptor);
@@ -103,7 +107,17 @@ describe('useFactsFit', () => {
 
     await render({ show: true, duration: '3s', tick: 1 });
     expect(widthReads).toBeGreaterThan(0);
-    expect(TestResizeObserver.observed).toHaveLength(1);
+    expect(TestResizeObserver.observed.length).toBeGreaterThan(0);
+  });
+
+  test('the row refits when the footer around it widens, though its own width follows its facts', async () => {
+    await render({ show: true, duration: '3s', tick: 0 });
+    const afterMount = widthReads;
+    const footer = document.querySelector('[data-tick]');
+    expect(footer).not.toBeNull();
+
+    await act(async () => { if (footer) TestResizeObserver.callbacks.get(footer)?.(); });
+    expect(widthReads).toBeGreaterThan(afterMount);
   });
 
   test('a web font that finishes loading refits the row', async () => {

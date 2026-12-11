@@ -1,0 +1,52 @@
+---
+title: Strumento di controllo agente
+description: Lascia che un agente gestisca sessioni, worktree e attività pianificate di OpenChamber dalla chat.
+---
+
+# Strumento di controllo agente
+
+Usa lo strumento agente `openchamber` per gestire il lavoro nell'app direttamente dalla chat, e `openchamber_schedule` per le attività pianificate. Entrambi sono attivi di default quando OpenChamber esegue il proprio server OpenCode locale: non c'è niente da installare né comandi shell da lanciare.
+
+## Cosa puoi chiedere
+
+Chiedi all'agente in linguaggio naturale. Per esempio:
+
+- "Crea una nuova sessione di OpenChamber in questo progetto, usa il modello `openai/gpt-5.6-sol` e inviale questo prompt: rivedi il flusso di autenticazione."
+- "Crea una nuova sessione di OpenChamber per questo compito in un worktree separato e chiedile di aggiungere test per il flusso di login."
+- "Usa OpenChamber per elencare le mie 10 sessioni più recenti con il loro stato attuale."
+- "Crea un'attività pianificata di OpenChamber chiamata Revisione feriale che invia questo prompt alle 09:00 di ogni giorno feriale: rivedi le modifiche dall'ultima esecuzione."
+- "Esegui adesso l'attività pianificata di OpenChamber chiamata Revisione feriale."
+- "Controlla la sessione di OpenChamber chiamata Revisione autenticazione e mostrami l'ultima risposta dell'assistente."
+
+Lo strumento di controllo può elencare i progetti e le preferenze sui modelli, cercare nel catalogo dei modelli, creare sessioni e seguirle, fare il fork di una sessione e creare sessioni in worktree isolati. Lo strumento di pianificazione crea, modifica, esegue, mette in pausa ed elimina attività pianificate. Le sessioni avviate in questo modo compaiono in OpenChamber come tutte le altre, quindi puoi aprirle e continuare il lavoro tu stesso.
+
+## Da tenere presente
+
+- Di default i prompt per una nuova sessione ritornano subito. Segui la sessione in OpenChamber, oppure chiedi all'agente di controllarla più tardi.
+- Un worktree separato viene creato solo se lo chiedi. Le modifiche non committate del worktree attuale non vengono copiate.
+- Quando il checkout sembra occupato, per esempio perché un'altra sessione lavora sullo stesso branch, l'agente può proporti di spostare la propria sessione in un nuovo worktree. Si sposta dopo che hai accettato, e porta con sé solo i file che ha modificato.
+- Gli strumenti non possono eliminare sessioni o worktree, registrare percorsi di progetto, eseguire comandi shell arbitrari o chiamare URL arbitrari.
+
+## Avvia una sessione su un'altra macchina
+
+Prima [aggiungi la macchina](/it/remote-instances/) e [prepara lì il progetto](/it/projects-on-machines/). Chiedi all'agente di avviare una sessione su una macchina con un nome preciso, per esempio: "Avvia una sessione su studio e chiedile di rivedere il README." Indica i percorsi dei file relativi al progetto, così la sessione li trova nel proprio checkout.
+
+Chiedi la **selezione automatica della macchina** per scegliere, tra le macchine idonee, quella con più slot liberi per gli agenti. Anche questo computer può essere idoneo. Il risultato dice **La selezione automatica della macchina ha scelto** seguito dal nome della macchina, oppure **La selezione automatica della macchina ha scelto questo computer**.
+
+Lo strumento di controllo usa `session.create` con `target: { kind: 'node', node: 'studio' }` per una macchina indicata per nome, oppure `target: { kind: 'auto' }` per la selezione automatica. Anche [un workflow può distribuire i suoi agenti sulle macchine](/it/workflows/#eseguire-agenti-su-altre-macchine).
+
+## Attivare o disattivare gli strumenti
+
+Apri **Impostazioni → Generali → Strumenti di OpenChamber** e cambia **Strumento di controllo agente** o **Strumento di pianificazione agente**; ognuno si attiva per conto suo. Se avevi disattivato lo strumento di controllo prima che la pianificazione diventasse uno strumento separato, anche lo strumento di pianificazione parte disattivato. Il cambio raggiunge le sessioni in corso al loro turno successivo, senza riavvio.
+
+Le installazioni desktop e web che usano il server OpenCode gestito da OpenChamber supportano questi strumenti automaticamente. Se sei collegato a un server OpenCode locale esterno o condiviso, registra il plugin di OpenChamber nella configurazione globale di OpenCode da **Impostazioni → Generali → Server OpenCode** (vedi [Server OpenCode](/it/opencode-server/#attivare-gli-strumenti-di-openchamber-su-un-server-locale-esterno)). Gli strumenti non sono disponibili su un server OpenCode remoto né nell'estensione per VS Code.
+
+## Correlati
+
+- [Attività pianificate](/it/scheduled-tasks/)
+- [Sessioni nei worktree](/it/worktrees/)
+- [Obiettivi di sessione](/it/session-goals/)
+- [Pagine dell'agente](/it/agent-pages/): grafici, mockup e domande su una pagina, anche per i colleghi
+- [Workflow](/it/workflows/): lo strumento workflow, per distribuire un compito grande su molti agenti
+- [Pannello browser](/it/desktop-browser/) — lo strumento OpenChamber Web, per guardare e pilotare una pagina
+- [Note, todo e piani del progetto](/it/notes-todos-plans/) — lo strumento della conoscenza del progetto, per le note, i todo e i piani nella scheda Contesto

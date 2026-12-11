@@ -5,11 +5,12 @@ description: 修复 OpenChamber 无法连接到它的 OpenCode 服务器的问�
 
 # OpenCode 连接
 
-如果 OpenChamber 加载了但始终无法越过 “OpenCode is restarting”，或者聊天没有响应，那就是它所通信的服务器无法访问。请逐项排查。
+如果 OpenChamber 加载了但显示 **OpenCode 没有响应**，或者启动停在 **启动失败** 并提示 OpenCode 尚未就绪，那就是它所通信的服务器无法访问。请逐项排查。
 
-## 卡在 “OpenCode is restarting”
+## 显示 “OpenCode 没有响应”
 
-- 启动后稍等片刻 — 服务器启动期间出现此状态是正常的
+- 启动后稍等片刻；服务器启动期间显示 **启动时间比预期更长…** 是正常的
+- 点击 **重启 OpenCode**，然后点击 **重新检查**
 - 用 `openchamber status` 检查服务器是否存活
 - 用 `openchamber restart` 重启它
 - 用 `openchamber logs` 查看启动详情

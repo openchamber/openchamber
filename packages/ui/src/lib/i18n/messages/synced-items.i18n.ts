@@ -134,4 +134,22 @@ export const syncedItemsI18n = {
     'chat.draftAttachmentNote.machineBound': '{file} 留在另一台電腦上：它是那台電腦上的檔案',
     'chat.draftAttachmentNote.machineBoundUnnamed': '一個附件留在另一台電腦上：它是那台電腦上的檔案',
   },
+  it: {
+    'sessions.scheduledTasks.dialog.runsOn.device': "Viene eseguito su {device}",
+    'sessions.scheduledTasks.dialog.runsOn.unknown': "Viene eseguito su un'altra macchina",
+    'sessions.scheduledTasks.dialog.actions.runHere': "Esegui su questa macchina",
+    'chat.draftAttachmentNote.tooLarge': "{file} è rimasto sull'altra macchina: troppo grande da sincronizzare",
+    'chat.draftAttachmentNote.tooLargeUnnamed': "Un allegato è rimasto sull'altra macchina: troppo grande da sincronizzare",
+    'chat.draftAttachmentNote.machineBound': "{file} è rimasto sull'altra macchina: è un file su quella macchina",
+    'chat.draftAttachmentNote.machineBoundUnnamed': "Un allegato è rimasto sull'altra macchina: è un file su quella macchina",
+  },
+  gl: {
+    "sessions.scheduledTasks.dialog.runsOn.device": "Execútase en {device}",
+    "sessions.scheduledTasks.dialog.runsOn.unknown": "Execútase noutro equipo",
+    "sessions.scheduledTasks.dialog.actions.runHere": "Executar neste equipo",
+    "chat.draftAttachmentNote.tooLarge": "{file} quedou no outro equipo: é demasiado grande para sincronizarse",
+    "chat.draftAttachmentNote.tooLargeUnnamed": "Un anexo quedou no outro equipo: é demasiado grande para sincronizarse",
+    "chat.draftAttachmentNote.machineBound": "{file} quedou no outro equipo: é un ficheiro dese equipo",
+    "chat.draftAttachmentNote.machineBoundUnnamed": "Un anexo quedou no outro equipo: é un ficheiro dese equipo",
+  },
 };

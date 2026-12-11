@@ -15,7 +15,7 @@ export const workerRequestSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('session.create'),
     ...sessionTarget,
-    modelsDir: z.string(),
+    modelDir: z.string(),
     modelId: z.string(),
     language: z.string().optional().catch(undefined),
   }),

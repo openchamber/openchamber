@@ -7,31 +7,33 @@ description: Przeglądaj dowolną stronę w aplikacji, dodawaj do niej adnotacje
 
 Panel przeglądarki otwiera dowolną stronę tuż obok czatu. Otwórz go przyciskiem globusa w nagłówku aplikacji.
 
-W aplikacji desktopowej to prawdziwa przeglądarka: twoje logowania są zachowywane, przeładowanie na gorąco działa, a narzędzia deweloperskie są o jedno kliknięcie. W karcie przeglądarki panel wyświetli stronę, ale nie zajrzy do jej wnętrza — poniższe narzędzia adnotacji są dostępne tylko na desktopie.
+W aplikacji desktopowej to prawdziwa przeglądarka: twoje logowania są zachowywane, przeładowanie na gorąco działa, a narzędzia deweloperskie są o jedno kliknięcie. W karcie przeglądarki panel wyświetli stronę, ale nie zajrzy do jej wnętrza — poniższe narzędzia adnotacji są dostępne tylko na desktopie. Rozszerzenie VS Code w ogóle nie ma panelu przeglądarki: VS Code to już edytor z przeglądarką obok, a wszystko, co czyni ten panel wartościowym, wymaga aplikacji desktopowej.
 
 Strony otwarte tutaj nie mogą użyć twojej kamery, mikrofonu ani lokalizacji: takie prośby są odrzucane.
+
+Kopiowanie i wklejanie korzysta ze schowka komputera na macOS, Windows i Linuksie. Strona musi mieć fokus, zanim będzie mogła kopiować. Odczyt schowka przez JavaScript działa tylko dla strony z fokusem pod dosłowną nazwą hosta `localhost`. Strony otwarte przez zdalny tunel deweloperski, strony zewnętrzne oraz strony adresowane jako `127.0.0.1` lub `[::1]` nie mogą czytać schowka. Natywne wklejanie nadal działa po kliknięciu w pole. Wersje webowa i VS Code nie mają tej przeglądarki ani takiego działania schowka.
 
 ## Pasek narzędzi
 
 Pasek adresu pamięta strony otwierane w tym projekcie i podpowiada je podczas pisania, dopasowując fragment adresu albo tytułu strony. Strzałki przechodzą po liście, Enter otwiera podświetloną pozycję, a przycisk w wierszu usuwa ją z listy.
 
-Obok jest **odświeżenie**, a także **twarde odświeżenie**, które pomija pamięć podręczną, gdy zmiana uparcie się nie pokazuje, oraz sterowanie powiększeniem działające tylko na stronę.
+Obok jest **Odśwież**, a także **Przeładuj z pominięciem pamięci podręcznej**, gdy zmiana uparcie się nie pokazuje, oraz sterowanie powiększeniem działające tylko na stronę.
 
-**Wyczyść ciasteczka** i **Wyczyść dane w pamięci podręcznej** dotyczą wyłącznie tego panelu. Twoja sesja OpenChamber i pozostałe okna zostają nietknięte.
+**Wyczyść pliki cookie** i **Wyczyść pamięć podręczną** dotyczą wyłącznie tego panelu. Twoja sesja OpenChamber i pozostałe okna zostają nietknięte.
 
 ## Dodawanie adnotacji
 
-Naciśnij **Adnotuj** — nad stroną pojawi się pasek z trzema narzędziami:
+Naciśnij **Dodaj adnotację do strony** — nad stroną pojawi się pasek z trzema narzędziami:
 
 - **Element** — kliknij element. Kliknięcie innego przenosi zaznaczenie, ponowne kliknięcie tego samego je zdejmuje.
 - **Obszar** — obrysuj fragment ramką, gdy chodzi o więcej niż jeden element.
 - **Rysuj** — szkicuj odręcznie po stronie.
 
-Napisz, czego oczekujesz, w polu obok swojego oznaczenia i naciśnij **Dołącz** — albo po prostu Enter. Do wiadomości trafi karta ze wszystkim, co zaznaczyłeś, z twoją notatką i ze zrzutem widocznej strony z naniesionymi oznaczeniami — możesz więc powiedzieć „ten przycisk, trochę bardziej zaokrąglony" zamiast opisywać, gdzie jest.
+Napisz, czego oczekujesz, w polu obok swojego oznaczenia i naciśnij **Dołącz** — albo po prostu Enter. Do wiadomości trafi karta ze wszystkim, co zaznaczyłeś, z twoją notatką i ze zrzutem widocznej strony z naniesionymi oznaczeniami — możesz więc powiedzieć „ten przycisk, trochę bardziej zaokrąglony” zamiast opisywać, gdzie jest.
 
 Sama strona nie jest zmieniana — adnotacja tylko oznacza to, co już tam jest. `Esc` anuluje i zamyka pasek.
 
-Z włączonym dyktowaniem (**Settings → OpenChamber → Voice**) pole ma przycisk mikrofonu: mów, naciśnij znacznik, a słowa trafią tam, gdzie jest kursor. Skrót dyktowania też tam działa, jeśli to jedna kombinacja klawiszy zakończona literą lub cyfrą, tak jak domyślny. `Esc` w trakcie nagrania zatrzymuje tylko nagranie, a Enter je kończy i dołącza adnotację.
+Z włączonym dyktowaniem (**Ustawienia → OpenChamber → Głos**) pole ma przycisk mikrofonu: mów, naciśnij znacznik, a słowa trafią tam, gdzie jest kursor. Skrót dyktowania też tam działa, jeśli to jedna kombinacja klawiszy zakończona literą lub cyfrą, tak jak domyślny. `Esc` w trakcie nagrania zatrzymuje tylko nagranie, a Enter je kończy i dołącza adnotację.
 
 Adnotacje można dodawać też do PDF, narzędziami **Obszar** i **Rysuj**. PDF da się przewijać także podczas oznaczania.
 
@@ -51,11 +53,17 @@ Wymaga to aplikacji desktopowej: stroną pokazaną w karcie przeglądarki nie da
 
 Rozszerzenie może tu zastąpić aplikację desktopową. Takie, które deklaruje dostawcę przeglądarki, uruchamia własną przeglądarkę na serwerze OpenChamber i odpowiada na te same działania, więc agent może przeglądać, gdy żadna aplikacja desktopowa nie jest otwarta, na przykład na zdalnym serwerze. Wybierz je w **Ustawienia → Ogólne → Narzędzia OpenChamber → Dostawca przeglądarki**; bez takiego rozszerzenia lista pokazuje tylko „OpenChamber Web” i jest wyłączona. Wybór obowiązuje od następnego działania w przeglądarce. Jeśli to rozszerzenie zostanie wstrzymane lub usunięte, znów używane jest OpenChamber Web, a powiadomienie o tym informuje. Autorzy rozszerzeń: zobacz `GUEST_SERVICES.md` w pakiecie SDK.
 
+## Rozmiar i wygląd
+
+Naciśnij przycisk telefonu, żeby otworzyć pasek urządzeń. Wybierz gotowy rozmiar albo wpisz szerokość i wysokość, a strona zostanie ułożona w tym rozmiarze — pomniejszona, żeby zmieścić się w panelu, gdy jest większa, ale nadal mierząca się w rozmiarze, o który prosisz.
+
+Ten sam pasek wymusza na stronie jasny lub ciemny motyw, więc motyw można sprawdzić bez zmieniania czegokolwiek na komputerze. Nie dotyka przy tym DevTools; do strony może być podłączony tylko jeden debugger, więc jeśli DevTools są otwarte, najpierw je zamknij.
+
 ## Narzędzia deweloperskie
 
 Naciśnij przycisk terminala na pasku, aby otworzyć własne narzędzia deweloperskie Chromium dla strony — konsolę, sieć, elementy, wszystko czego oczekujesz.
 
 ## Powiązane
 
-- [Podgląd i serwery deweloperskie](/preview/) — otwieranie działającej aplikacji, także na zdalnym komputerze
+- [Podgląd i serwery deweloperskie](/pl/preview/) — otwieranie działającej aplikacji, także na zdalnym komputerze
 - [Narzędzie sterowania dla agentów](/pl/agent-control-tool/) — sesje, worktree i zaplanowane zadania prosto z czatu

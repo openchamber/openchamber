@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { ConnectionStatus, OpenCodeManager } from './opencode';
 
 const API_URL_WAIT_TIMEOUT_MS = 30000;
+const EXTERNAL_PROBE_TIMEOUT_MS = 3000;
 const openCodeVersion = z.string().regex(/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/);
 const infoSchema = z.object({ version: openCodeVersion });
 const legacyInfoSchema = z.object({ version: openCodeVersion.startsWith('1.'), healthy: z.boolean() });
@@ -17,7 +18,7 @@ export async function probeExternalOpenCode(
 ): Promise<string | null> {
   if (signal.aborted) return null;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3000);
+  let timer = setTimeout(() => controller.abort(), EXTERNAL_PROBE_TIMEOUT_MS);
   const abort = () => controller.abort();
   signal.addEventListener('abort', abort, { once: true });
   let currentHeaders = headers;
@@ -28,7 +29,9 @@ export async function probeExternalOpenCode(
     if (!refresh || (response.status !== 401 && response.status !== 403)) return response;
     const getNewHeaders = refresh;
     refresh = undefined;
+    clearTimeout(timer);
     const newHeaders = await getNewHeaders(controller.signal);
+    timer = setTimeout(() => controller.abort(), EXTERNAL_PROBE_TIMEOUT_MS);
     if (!newHeaders) return response;
     currentHeaders = newHeaders;
     await response.body?.cancel();

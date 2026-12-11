@@ -8,7 +8,7 @@ body:
       value: |
         A few sentences in your own words, the way you'd explain it to a person. A long generated write-up (headings, implementation plans, file lists, edge-case tables) isn't read: if an agent drafted this, keep only what you'd actually say.
 
-        Building starts after the maintainer marks the request `accepted`. A pull request before that is closed automatically and reopens once the request is accepted.
+        Once the maintainer marks the request `accepted`, a pull request for it is welcome.
 
         Please write in English. Machine translation is fine.
 

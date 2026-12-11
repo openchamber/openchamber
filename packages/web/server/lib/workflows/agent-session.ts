@@ -10,6 +10,7 @@ import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { isSessionNotFound } from '../openchamber-sessions/session-metadata-store.js';
 import { canonicalizeWith } from '../opencode/directory-canonicalization.js';
 import type { SessionDirectoryCanonicalizer } from '../opencode/directory-canonicalization.js';
+import { actionMatches } from '../opencode/permission-rules.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import type { SessionActivityOptions } from '../opencode/session-activity.js';
 import { hasErrorMessage } from './contracts.js';
@@ -104,11 +105,6 @@ const readOnlyRules = (allowTools: string[]): PermissionRule[] => [
 
 const agentPermissionsSchema = z.object({ permissions: z.array(permissionRuleSchema) });
 const agentListSchema = z.array(agentPermissionsSchema);
-
-const actionMatches = (tool: string, pattern: string) => {
-  const source = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
-  return new RegExp(`^${source}$`, 's').test(tool);
-};
 
 export const readOnlyAgentRules = (agentRules: PermissionRule[], allowTools: string[]): PermissionRule[] => [
   { action: '*', resource: '*', effect: 'deny' },

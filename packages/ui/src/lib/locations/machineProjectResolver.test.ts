@@ -46,6 +46,11 @@ describe('the project of a machine worktree outside every marked folder', () => 
     expect(sidebarAndPanel([], worktree, [worktree])).toEqual({ sidebar: null, panel: null });
   });
 
+  test('is the project whose listed worktree holds a session of the same OpenCode project, when the worktree itself is gone', () => {
+    const elsewhere = session('b', root('/home/me/.wt/other'), 'oc-app');
+    expect(sidebarAndPanel([elsewhere], worktree, [elsewhere, worktree], [root('/home/me/.wt/other')])).toEqual({ sidebar: 'app', panel: 'app' });
+  });
+
   test('reads the same sessions in both places, also when the sidebar lists only some of them', () => {
     expect(sidebarAndPanel([session('a', root('/home/me/app'), 'oc-app')], worktree, [worktree])).toEqual({ sidebar: 'app', panel: 'app' });
   });

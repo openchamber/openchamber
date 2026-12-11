@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, jest, test } from 'bun:test';
 
 import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-version.ts';
 import { connectHost, HostRequestError } from './host.ts';
@@ -11,6 +11,7 @@ import {
   GUEST_RESOLVE_ERROR_MAX,
   GUEST_CLIPBOARD_TEXT_MAX,
   GUEST_TOAST_MAX,
+  GUEST_TRACKER_TIMEOUT_MS,
   type GuestMessage,
   type GuestRequestResult,
   type HostMessage,
@@ -1060,6 +1061,59 @@ describe('connectHost', () => {
       }
     }
     host.dispose();
+  });
+
+  test('gives a tracker read past forty-five seconds a budget that still answers', async () => {
+    jest.useFakeTimers();
+    const parent = createFrame();
+    const guest = createFrame();
+    guest.parent = parent.parent;
+    const host = connectHost({ target: guest, acceptSource: () => true, requestTimeoutMs: 5 });
+    try {
+      const pending = host.tracker.list();
+      jest.advanceTimersByTime(46_000);
+      const posted = parent.posted.find((message) => message.type === 'tracker');
+      if (posted?.type !== 'tracker') throw new Error('expected a tracker request');
+      guest.dispatch(new MessageEvent('message', {
+        data: {
+          channel: OPENCHAMBER_SDK_CHANNEL,
+          v: 1,
+          type: 'result',
+          id: posted.id,
+          ok: true,
+          payload: { op: 'list', result: { connected: true, items: [], cursor: null, hasMore: false } },
+        },
+      }));
+      expect(await pending).toEqual({ connected: true, items: [], cursor: null, hasMore: false });
+    } finally {
+      host.dispose();
+      jest.useRealTimers();
+    }
+  });
+
+  test('times out a tracker read at the documented deadline when the host never answers', async () => {
+    jest.useFakeTimers();
+    const parent = createFrame();
+    const guest = createFrame();
+    guest.parent = parent.parent;
+    const host = connectHost({ target: guest, acceptSource: () => true, requestTimeoutMs: 5 });
+    try {
+      let settled = false;
+      const pending = host.tracker.list().then(
+        () => null,
+        (error: HostRequestError) => error,
+      ).finally(() => { settled = true; });
+      jest.advanceTimersByTime(45_000);
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      jest.advanceTimersByTime(GUEST_TRACKER_TIMEOUT_MS - 45_000);
+      const error = await pending;
+      expect(error).toBeInstanceOf(HostRequestError);
+      if (error instanceof HostRequestError) expect(error.code).toBe('HOST_TIMEOUT');
+    } finally {
+      host.dispose();
+      jest.useRealTimers();
+    }
   });
 });
 

@@ -31,6 +31,8 @@ const { useFileDiagram, useFileViewModes } = await import('./useFilePreviewModes
 const { useFileCloseState, useFileClosing } = await import('./useFileClosing');
 const { useFileOpening } = await import('./useFileOpening');
 const { useFilePreviewModes } = await import('./useFilePreviewModes');
+const { useFileFreshness } = await import('./useFileFreshness');
+const { notifyWatchedFileChanged } = await import('@/lib/watchedFiles');
 
 const ROOT = '/repo';
 const A = '/repo/notes/a.txt';
@@ -42,11 +44,22 @@ const writes: Array<[string, string]> = [];
 let failWrites = false;
 let holdWrites = false;
 const heldWrites: Array<() => void> = [];
+const reads: string[] = [];
+let holdStats = false;
+const heldStats: Array<() => void> = [];
+const stat = async (path: string) => {
+  if (holdStats) await new Promise<void>((resolve) => heldStats.push(resolve));
+  const content = disk.get(path) ?? '';
+  return { path, isFile: true, size: content.length, mtimeMs: writes.length };
+};
 const web = createWebAPIs();
-const files = {
+const files: Omit<typeof web.files, 'statFile'> & { statFile?: typeof stat } = {
   ...web.files,
   statFile: undefined,
-  readFile: async (path: string) => ({ path, content: disk.get(path) ?? '' }),
+  readFile: async (path: string) => {
+    reads.push(path);
+    return { path, content: disk.get(path) ?? '' };
+  },
   writeFile: async (path: string, content: string) => {
     if (failWrites) return { success: false, path };
     if (holdWrites) await new Promise<void>((resolve) => heldWrites.push(resolve));
@@ -89,6 +102,7 @@ const Harness = () => {
     canvasState, closeState, draft, fileDocument, fileOpening, fileSaving, layout, scope, tabs,
     isMobile: false, onCloseFile: undefined, visible: true,
   });
+  useFileFreshness({ diagram, draft, fileDocument, fileSaving, scope, tabs, t, visible: true });
   const previewModes = useFilePreviewModes({
     canvasState, diagram, draft, fileDocument,
     fileKinds: { canEdit: true, canMountCanvas: false, guestFileEditor: null, isDrawio: tabs.selectedFile?.path === D, isMarkdown: false },
@@ -129,6 +143,10 @@ beforeEach(async () => {
   failWrites = false;
   holdWrites = false;
   heldWrites.length = 0;
+  reads.length = 0;
+  holdStats = false;
+  heldStats.length = 0;
+  files.statFile = undefined;
   editor = null;
   useFilesViewTabsStore.setState({ byRoot: {} });
   useFileDraftsStore.setState({ drafts: {}, pendingClose: null });
@@ -283,6 +301,38 @@ test('Discard in the canvas prompt also drops the text waiting for that file', a
   await show(B);
   await show(A);
   expect(current().draft.draftContent).toBe('alpha\n');
+});
+
+test('a large file stays in the editor when the watcher reports its own save before the save finishes', async () => {
+  // Above 200 KB the freshness check compares only the file's size and time, never its text.
+  const large = `${'x'.repeat(250_000)}\n`;
+  disk.set(B, large);
+  files.statFile = stat;
+  await show(B);
+  expect(current().document.loadedFilePath).toBe(B);
+  const readsBefore = reads.length;
+
+  await type(`${large}typed\n`);
+  holdStats = true;
+  let saving: Promise<boolean> = Promise.resolve(false);
+  await act(async () => { saving = current().saving.saveDraft(); });
+  await settle();
+  // The write is done; the watcher reports it while the save still waits for its own check of the file.
+  await act(async () => notifyWatchedFileChanged(B));
+  await settle();
+  holdStats = false;
+  // The watcher's check answers first, the save's own check last.
+  while (heldStats.length > 0) {
+    await act(async () => heldStats.pop()?.());
+    await settle();
+  }
+  await act(async () => { await saving; });
+  await settle();
+
+  expect(disk.get(B)).toBe(`${large}typed\n`);
+  expect(current().saving.isDirty).toBe(false);
+  expect(current().document.loadedFilePath).toBe(B);
+  expect(reads.length).toBe(readsBefore);
 });
 
 test('a tab without unsaved text closes without asking', async () => {

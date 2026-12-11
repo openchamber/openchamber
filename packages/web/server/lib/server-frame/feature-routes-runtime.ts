@@ -614,7 +614,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
     let trackedItemsService: ReturnType<typeof createTrackedItemsService> | null = null;
     const providerReadCache = createProviderReadCache({
       sourceControlProviderIds: sourceControlProviders.list().map((descriptor) => descriptor.id),
-      trackerIds: () => trackers.list(),
+      trackerIds: trackers,
       onChange: (provider) => trackedItemsService?.refreshProvider(provider),
       onItemRefresh: (provider, item) => trackedItemsService?.refreshItem(provider, item),
     });
@@ -779,7 +779,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
     networkOperations = createNetworkOperations({
       validateManagedSshCredential: managedSshInventory.assertAvailable,
       resolveSourceControlAccount,
-      sourceControlProviders: sourceControlProviders.descriptors,
+      sourceControlProviders: sourceControlProviders.descriptors, listConfirmedHttpOrigins: sourceControlProviders.confirmedHttpOrigins,
       bindClonedRepository: walkthroughBindingService.bindClonedRepository,
       validateGitTransportContext: walkthroughBindingService.validateGitTransportContext,
       validateGitAuxiliaryContext: walkthroughBindingService.validateGitAuxiliaryContext,

@@ -224,6 +224,9 @@
     "agentWorkflowAutoApproveLeads": {
       "scope": "instance"
     },
+    "leadsAutoCompact": {
+      "scope": "instance"
+    },
     "isolatedSpacesEnabled": {
       "scope": "instance"
     },
@@ -599,6 +602,13 @@
         "desktop"
       ]
     },
+    "sidebarEdgePeekEnabled": {
+      "scope": "profile",
+      "surfaces": [
+        "web",
+        "desktop"
+      ]
+    },
     "openLinksInBrowserPanel": {
       "scope": "profile",
       "surfaces": [
@@ -841,6 +851,9 @@
     "sessionWorkEnabled": {
       "scope": "profile"
     },
+    "sessionDoneHintEnabled": {
+      "scope": "profile"
+    },
     "sessionWorkAutoDoneDays": {
       "scope": "profile"
     },
@@ -948,6 +961,9 @@
       "scope": "profile"
     },
     "usageDisplayMode": {
+      "scope": "profile"
+    },
+    "usageResetDisplay": {
       "scope": "profile"
     },
     "usageDropdownProviders": {

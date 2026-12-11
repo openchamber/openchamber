@@ -4,11 +4,12 @@ import { mapLimited } from '../shared/map-limited.js';
 import { changeRequestNetworkTarget } from '../source-control/repository-network.js';
 import { notApplied } from '../source-control/mutation-classification.js';
 import {
-  asDraftTitle, asReadyTitle, branchRepoId, liveChangeRequestSummary, liveIssueSummary, mapGiteaChangedFile, mapGiteaCI, mapGiteaComment, mapGiteaIssue, mapGiteaPull, mapGiteaRepo, mapGiteaReviewBody, mapGiteaReviewComment, mapGiteaUser, splitUnifiedDiff, SUBMITTED_REVIEW_STATES,
+  asDraftTitle, asReadyTitle, branchRepoId, liveChangeRequestSummary, liveIssueSummary, mapGiteaChangedFile, mapGiteaCI, mapGiteaComment, mapGiteaIssue, mapGiteaPull, mapGiteaRepo, mapGiteaReviewBody, mapGiteaReviewComment, mapGiteaUser, splitUnifiedDiff, SUBMITTED_REVIEW_STATES, type GiteaProject,
 } from './mappers.js';
 import { resolveGiteaReposFromDirectory } from './repo.js';
 import { giteaBranchFlags, giteaItemWrites } from './item-writes.js';
 import { createPeopleReader } from './people.js';
+import { createReferenceCandidates } from './reference-candidates.js';
 import { canDismissReviews, giteaReviewMethods, readReviewContext } from './review-summaries.js';
 import { readTimelineCommits, readTimelineReferences, withIssueReferences, withReferences } from './references.js';
 import type { JsonObject, JsonValue } from '../shared/json-values.js';
@@ -16,7 +17,6 @@ import type { ProviderMutationContext, ProviderReadContext } from '../source-con
 import type { reviewCommentPosition } from '../source-control/review-position.js';
 import type { SourceControlMutationTarget } from '@openchamber/sdk';
 import type { GiteaBody, GiteaQuery, createGiteaClient } from './client.js';
-import type { GiteaProject } from './mappers.js';
 
 export interface GiteaResourceOptions {
   origin: string;
@@ -136,7 +136,7 @@ export function createGiteaResourceService({
       if (!repos.some((known) => known.project.id === item.project.id)) repos.push(item);
     }
     const [first, ...rest] = repos;
-    if (!first) throw malformed(`No ${providerLabel} repository found for the repository remotes`);
+    if (!first) throw Object.assign(malformed(`No ${providerLabel} repository found for the repository remotes`), { code: 'GITEA_NO_REPOSITORY' });
     return [first, ...rest];
   };
 
@@ -357,7 +357,7 @@ export function createGiteaResourceService({
     return comments;
   };
 
-  return { ...giteaItemWrites({ client, targetRepo, repoPath, providerLabel, requireIssue, projectOfTarget, malformed, repoUsers, requirePull, requireExpected, readTargetPull }), ...createPeopleReader({ network, repoUsers, mapUser: mapGiteaUser, identity }),
+  return { ...giteaItemWrites({ client, targetRepo, repoPath, providerLabel, requireIssue, projectOfTarget, malformed, repoUsers, requirePull, requireExpected, readTargetPull }), ...createPeopleReader({ network, repoUsers, mapUser: mapGiteaUser, identity }), ...createReferenceCandidates({ client, network, readCurrentLogin, repoPath, malformed: () => malformed(`${providerLabel} returned an invalid pull request`) }),
     async changeRequestStatus(directory: string, branch: string, remote?: Remote) {
       const sources = await resolveDirectoryRepos(directory, remote);
       const targets = await withParents(sources, { requireComplete: true });

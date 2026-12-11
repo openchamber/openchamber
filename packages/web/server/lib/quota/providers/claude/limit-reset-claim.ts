@@ -7,7 +7,8 @@ import { QuotaRouteError } from '../../route-error.js';
 import type { UsageLimitReset } from '../../utils/contracts.js';
 import { findClaudeCredential, isClaudeConnected, readClaudeCredentialContext } from './auth.js';
 import type { ClaudeCredential } from './auth.js';
-import { forgetClaudeUsage } from './index.js';
+import { CLAUDE_COOLDOWN, forgetClaudeUsage } from './index.js';
+import { activeCooldown, startCooldown } from '../../utils/cooldown.js';
 import { claudeAccountMarkerOf } from '../../utils/account-marker.js';
 import { CLAUDE_CODE_USER_AGENT, CLAUDE_LIMIT_RESETS_URL, claudeGrantToSpendOf, claudeLimitResetsOf, claudeUsagePayloadOf, resetClaudeClientVersionWarning, warnWhenClaudeRefusesClientVersion } from './limit-resets.js';
 
@@ -36,10 +37,13 @@ const refused = (message: string) => new QuotaRouteError(409, 'RESET_REFUSED', m
 const failed = (message: string) => new QuotaRouteError(502, 'RESET_FAILED', message);
 const unconfirmed = (detail: string) => new QuotaRouteError(502, 'RESET_UNCONFIRMED', `Anthropic could not confirm the reset${detail}. Refresh usage to see whether it was used.`);
 
+const RATE_LIMITED_ERROR = 'Anthropic is rate limiting requests. Try again in a few minutes.';
 const unsettledClaims = new Map<string, { requestId: string; until: number }>();
+let lastList: { limitResets: UsageLimitReset[]; account: string } | null = null;
 
 export const resetClaudeLimitResetClaims = () => {
   unsettledClaims.clear();
+  lastList = null;
   resetClaudeClientVersionWarning();
 };
 
@@ -58,7 +62,7 @@ const request = (url: string, credential: ClaudeCredential, timeoutMs: number, b
 
 const answered = async (response: Response, what: string) => {
   if (response.status === 401 || response.status === 403) throw failed(SESSION_EXPIRED_ERROR);
-  if (response.status === 429) throw failed('Anthropic is rate limiting requests. Try again in a few minutes.');
+  if (response.status === 429) throw failed(RATE_LIMITED_ERROR);
   if (!response.ok) throw failed(`${what}: API error ${response.status}`);
   return response.json();
 };
@@ -81,11 +85,30 @@ const credentialShownAs = async (account: string) => {
 const readResetsPayload = async (credential: ClaudeCredential) =>
   claudeUsagePayloadOf(await answered(await request(CLAUDE_LIMIT_RESETS_URL, credential, READ_TIMEOUT_MS), 'Reading the resets'));
 
+const lastListOf = (account: string) => {
+  if (lastList?.account !== account) return null;
+  const now = Date.now();
+  return { ...lastList, limitResets: lastList.limitResets.filter(({ expiresAt }) => expiresAt === null || expiresAt > now) };
+};
+
 export const listClaudeLimitResets = async () => {
   const credential = await currentCredential();
-  const payload = await readResetsPayload(credential);
+  const account = claudeAccountMarkerOf(credential);
+  if (activeCooldown('claude', credential.accessToken)) {
+    const kept = lastListOf(account);
+    if (!kept) throw failed(RATE_LIMITED_ERROR);
+    return kept;
+  }
+  const response = await request(CLAUDE_LIMIT_RESETS_URL, credential, READ_TIMEOUT_MS);
+  if (response.status === 429) {
+    startCooldown('claude', credential.accessToken, response, CLAUDE_COOLDOWN);
+    const kept = lastListOf(account);
+    if (kept) return kept;
+  }
+  const payload = claudeUsagePayloadOf(await answered(response, 'Reading the resets'));
   warnWhenClaudeRefusesClientVersion(payload);
-  return { limitResets: claudeLimitResetsOf(payload, Date.now()), account: claudeAccountMarkerOf(credential) };
+  lastList = { limitResets: claudeLimitResetsOf(payload, Date.now()), account };
+  return lastList;
 };
 
 export const claimClaudeLimitReset = async (target: { kind: UsageLimitReset['kind']; model?: string | undefined; account: string }) => {
@@ -112,6 +135,7 @@ export const claimClaudeLimitReset = async (target: { kind: UsageLimitReset['kin
     console.error('The Claude limit reset claim got no answer:', error);
   } finally {
     forgetClaudeUsage();
+    lastList = null;
   }
   if (repeated && response?.status === 429) throw unconfirmed(' (rate limited)');
   if (response && [401, 403, 429].includes(response.status)) await answered(response, 'Using the reset');

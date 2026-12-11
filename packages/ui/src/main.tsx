@@ -6,7 +6,7 @@ import './index.css'
 import App from './App.tsx'
 import { SessionAuthGate } from './components/auth/SessionAuthGate'
 import { ServerUnavailableScreen } from './components/connection/ServerUnavailableScreen'
-import { startServerAvailabilityWatch } from './lib/serverAvailability'
+import { startConnectionRecoveryWatch } from './components/connection/watchConnectionRecovery'
 import { ThemeSystemProvider } from './contexts/ThemeSystemContext'
 import { ThemeProvider } from './components/providers/ThemeProvider'
 import './lib/debug'
@@ -70,7 +70,7 @@ if (!rootElement) {
 // text instead of empty message boxes until the chunk arrives.
 preloadMarkdownRenderer();
 
-startServerAvailabilityWatch();
+startConnectionRecoveryWatch();
 
 createRoot(rootElement).render(
   <StrictMode>

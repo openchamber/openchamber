@@ -31,6 +31,11 @@ export interface QuotaRoutesDependencies {
   }>;
 }
 
+const accountUsageQuery = z.object({
+  providers: z.string().max(1024).regex(/^[a-z0-9,-]+$/).transform((value) => value.split(',')),
+  refresh: z.literal('1').optional(),
+});
+
 const isManagedProvider = (value: unknown): value is ManagedCredentialProvider =>
   typeof value === 'string' && Object.hasOwn(normalizers, value);
 
@@ -97,6 +102,30 @@ export function registerQuotaRoutes(app: Application, { getQuotaProviders }: Quo
   app.use('/api/quota/credentials', (req, res, next) => {
     if (!isHubRequest(req)) return next();
     res.status(403).json({ code: 'host_only_route', error: 'Set up usage credentials in OpenChamber on this machine itself.' });
+  });
+
+  app.get('/api/quota/accounts/readable', async (req, res) => {
+    const query = accountUsageQuery.safeParse(req.query);
+    if (!query.success) return res.status(400).json({ code: 'INVALID_REQUEST' });
+    res.set('Cache-Control', 'no-store');
+    try {
+      const { countReadableAccounts } = await import('./accounts.js');
+      return res.json({ readable: await countReadableAccounts(query.data.providers) });
+    } catch {
+      return res.status(503).json({ code: 'ACCOUNT_USAGE_UNAVAILABLE' });
+    }
+  });
+
+  app.get('/api/quota/accounts/usage', async (req, res) => {
+    const query = accountUsageQuery.safeParse(req.query);
+    if (!query.success) return res.status(400).json({ code: 'INVALID_REQUEST' });
+    res.set('Cache-Control', 'no-store');
+    try {
+      const { listAccountUsage } = await import('./accounts.js');
+      return res.json({ accounts: await listAccountUsage(query.data.providers, query.data.refresh === '1') });
+    } catch {
+      return res.status(503).json({ code: 'ACCOUNT_USAGE_UNAVAILABLE' });
+    }
   });
 
   app.get('/api/quota/extensions', (_req, res) => {

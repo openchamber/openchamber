@@ -49,13 +49,13 @@ export const isOverviewFollowed = (session: Session, context: { workEnabled: boo
   context.workEnabled ? isSessionInWork(session) : context.now - session.time.updated < OVERVIEW_UNTRACKED_WINDOW_MS
 );
 
-const doneSignalOf = (facts: OverviewSessionFacts): OverviewDoneSignal | null => {
+const doneSignalOf = (facts: OverviewSessionFacts, doneHintEnabled: boolean): OverviewDoneSignal | null => {
   const merged = facts.prs.some((pr) => pr.prState === 'merged');
   if (merged && !facts.prsPending && !facts.prs.some((pr) => pr.prState === 'open')) return 'merged';
   if (facts.issues.length > 0 && facts.issues.every((state) => state === 'completed' || state === 'dropped')) {
     return facts.issues.includes('completed') ? 'issueClosed' : 'issueDropped';
   }
-  return isDoneSuggested(facts.session) ? 'hint' : null;
+  return doneHintEnabled && isDoneSuggested(facts.session) ? 'hint' : null;
 };
 
 const vetoOf = (facts: OverviewSessionFacts): OverviewVeto | null => {
@@ -66,7 +66,7 @@ const vetoOf = (facts: OverviewSessionFacts): OverviewVeto | null => {
 
 export function classifyOverviewSession(
   facts: OverviewSessionFacts,
-  context: { workEnabled: boolean; now: number },
+  context: { workEnabled: boolean; doneHintEnabled: boolean; now: number },
 ): OverviewSessionRow | null {
   const { session } = facts;
   const kind = sessionKind(session);
@@ -87,7 +87,7 @@ export function classifyOverviewSession(
   if (unread) return { section: 'waiting', session, reason: 'finished', pr: null };
   if (!inWork) return null;
 
-  const signal = doneSignalOf(facts);
+  const signal = doneSignalOf(facts, context.doneHintEnabled);
   const veto = vetoOf(facts);
   if (signal && !veto) return { section: 'done', session, signal };
   return { section: 'working', session, signal, veto, stalled: context.now - session.time.updated >= OVERVIEW_STALLED_AFTER_MS };
@@ -115,7 +115,7 @@ export type OverviewSessionSections = {
 
 export function buildOverviewSessionSections(
   facts: readonly OverviewSessionFacts[],
-  context: { workEnabled: boolean; now: number },
+  context: { workEnabled: boolean; doneHintEnabled: boolean; now: number },
 ): OverviewSessionSections {
   const sections: OverviewSessionSections = { waiting: [], running: [], done: [], working: [], stalled: [] };
   for (const entry of facts) {

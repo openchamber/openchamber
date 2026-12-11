@@ -7,31 +7,33 @@ description: Öffne jede Seite in der App, annotiere sie und lass den Agenten si
 
 Das Browser-Panel öffnet jede Seite direkt neben deinem Chat. Öffne es über die Globus-Schaltfläche in der Kopfzeile.
 
-In der Desktop-App ist es ein echter Browser: Deine Logins bleiben erhalten, Hot Reload funktioniert, und die Entwicklerwerkzeuge sind einen Klick entfernt. In einem Browser-Tab zeigt das Panel eine Seite zwar an, kann aber nicht in sie hineinsehen — die Annotationswerkzeuge unten gibt es nur auf dem Desktop.
+In der Desktop-App ist es ein echter Browser: Deine Logins bleiben erhalten, Hot Reload funktioniert, und die Entwicklerwerkzeuge sind einen Klick entfernt. In einem Browser-Tab zeigt das Panel eine Seite zwar an, kann aber nicht in sie hineinsehen — die Annotationswerkzeuge unten gibt es nur auf dem Desktop. Die VS-Code-Erweiterung hat gar kein Browser-Panel: VS Code ist schon ein Editor mit einem Browser daneben, und alles, was dieses Panel lohnenswert macht, braucht die Desktop-App.
 
 Seiten, die hier geöffnet werden, bekommen keinen Zugriff auf Kamera, Mikrofon oder Standort: solche Anfragen werden abgelehnt.
+
+Kopieren und Einfügen nutzen unter macOS, Windows und Linux die Zwischenablage des Computers. Eine Seite muss den Fokus haben, bevor sie kopieren kann. Lesen aus der Zwischenablage per JavaScript funktioniert nur für eine fokussierte Seite mit genau dem Hostnamen `localhost`. Seiten, die über einen Tunnel für entfernte Entwicklung geöffnet werden, externe Seiten und Seiten, die als `127.0.0.1` oder `[::1]` aufgerufen werden, können die Zwischenablage nicht lesen. Natives Einfügen funktioniert weiterhin, nachdem du ein Feld fokussiert hast. Die Web- und VS-Code-Versionen bieten diesen Browser und sein Verhalten bei der Zwischenablage nicht.
 
 ## Die Werkzeugleiste
 
 Die Adressleiste merkt sich Seiten, die du in diesem Projekt geöffnet hast, und schlägt sie beim Tippen vor — passend zu einem Teil der Adresse oder des Seitentitels. Mit den Pfeiltasten gehst du durch die Liste, Enter öffnet den markierten Eintrag, und die Schaltfläche in einer Zeile entfernt ihn.
 
-Daneben liegt **Neu laden**, dazu ein **hartes Neuladen**, das den Cache übergeht, wenn eine Änderung partout nicht erscheint, sowie eine Zoomsteuerung, die nur die Seite skaliert.
+Daneben liegt **Neu laden**, dazu **Ohne Cache neu laden** für den Fall, dass eine Änderung partout nicht erscheint, sowie eine Zoomsteuerung, die nur die Seite skaliert.
 
-**Cookies löschen** und **Zwischengespeicherte Daten löschen** gelten allein für dieses Panel. Deine OpenChamber-Sitzung und andere Fenster bleiben unberührt.
+**Cookies löschen** und **Cache löschen** gelten allein für dieses Panel. Deine OpenChamber-Sitzung und andere Fenster bleiben unberührt.
 
 ## Eine Seite annotieren
 
-Drücke **Annotieren**, und über der Seite erscheint eine Leiste mit drei Werkzeugen:
+Drücke **Seite annotieren**, und über der Seite erscheint eine Leiste mit drei Werkzeugen:
 
 - **Element** — klicke ein Element an. Ein Klick auf ein anderes verschiebt die Auswahl, ein erneuter Klick auf dasselbe hebt sie auf.
 - **Bereich** — ziehe einen Rahmen um einen Ausschnitt, wenn es um mehr als ein Element geht.
 - **Zeichnen** — skizziere frei über die Seite.
 
-Schreib dein Anliegen in das Feld neben deiner Markierung und drücke **Anhängen** — oder einfach Enter. Deine Chat-Nachricht bekommt eine Karte mit allem Markierten, deiner Notiz und einem Screenshot der sichtbaren Seite mit deinen Markierungen darauf — du kannst also „dieser Button, etwas runder" sagen, statt zu beschreiben, wo er steht.
+Schreib dein Anliegen in das Feld neben deiner Markierung und drücke **Anhängen** — oder einfach Enter. Deine Chat-Nachricht bekommt eine Karte mit allem Markierten, deiner Notiz und einem Screenshot der sichtbaren Seite mit deinen Markierungen darauf — du kannst also „dieser Button, etwas runder“ sagen, statt zu beschreiben, wo er steht.
 
 Die Seite selbst wird nie verändert — Annotieren markiert nur, was da ist. `Esc` bricht ab und schließt die Leiste.
 
-Mit eingeschaltetem Diktat (**Einstellungen → OpenChamber → Sprache**) hat das Feld einen Mikrofon-Knopf: sprechen, das Häkchen drücken, und Ihre Worte landen an der Cursorposition. Das Tastenkürzel fürs Diktat funktioniert dort ebenfalls, wenn es wie das voreingestellte eine einzelne Tastenkombination ist, die auf einen Buchstaben oder eine Ziffer endet. `Esc` während einer Aufnahme beendet nur die Aufnahme, Enter schließt sie ab und hängt dann an.
+Mit eingeschaltetem Diktat (**Einstellungen → OpenChamber → Sprache**) hat das Feld einen Mikrofon-Knopf: sprechen, das Häkchen drücken, und deine Worte landen an der Cursorposition. Das Tastenkürzel fürs Diktat funktioniert dort ebenfalls, wenn es wie das voreingestellte eine einzelne Tastenkombination ist, die auf einen Buchstaben oder eine Ziffer endet. `Esc` während einer Aufnahme beendet nur die Aufnahme, Enter schließt sie ab und hängt dann an.
 
 Auch PDFs lassen sich annotieren, mit **Bereich** und **Zeichnen**. Das PDF lässt sich dabei weiter scrollen.
 
@@ -39,17 +41,23 @@ Auch PDFs lassen sich annotieren, mit **Bereich** und **Zeichnen**. Das PDF läs
 
 Der Agent kann das Browser-Panel selbst benutzen — eine Seite öffnen, lesen, was darauf steht (eingebettete Frames eingeschlossen), klicken, darüberfahren, tippen und Tasten drücken, ziehen, scrollen, Hinweise und Rückfragen der Seite beantworten, Dateien an ein Upload-Feld anhängen und zwischen mobiler, Tablet- und Desktop-Ansicht wechseln — um seine eigene Arbeit zu prüfen, statt dich darum zu bitten. Du siehst es im Panel passieren.
 
-Beliebigen Code kann der Agent auf der Seite nicht ausführen. Der Browser behält deine echten Logins, deshalb bleibt er auf die genannten Aktionen beschränkt. Dateien, die er an ein Upload-Feld anhängt, kommen nur aus dem Projektordner und dem temporären Ordner von OpenCode. Seiten, die der Agent selbst öffnet, nutzen ein eigenes Browserprofil ohne deine Anmeldungen; was du oder der Agent dort anmeldet, bleibt für den Agenten erhalten. Sollen diese Tabs deine Anmeldungen nutzen, aktiviere **Agent-Tabs nutzen meine Anmeldungen** beim Werkzeug OpenChamber Web unter **Einstellungen → Allgemein → OpenChamber-Werkzeuge**.
+Beliebigen Code kann der Agent auf der Seite nicht ausführen. Der Browser behält deine echten Logins, deshalb bleibt er auf die genannten Aktionen beschränkt. Dateien, die er an ein Upload-Feld anhängt, kommen nur aus dem Projektordner und dem temporären Ordner von OpenCode. Seiten, die der Agent selbst öffnet, nutzen ein eigenes Browserprofil ohne deine Anmeldungen; was du oder der Agent dort anmeldet, bleibt für den Agenten erhalten. Sollen diese Tabs stattdessen deine Anmeldungen nutzen, aktiviere **Agent-Tabs nutzen meine Anmeldungen** beim Werkzeug **Browser** (OpenChamber Web) unter **Einstellungen → Allgemein → OpenChamber-Werkzeuge**.
 
 Er kann außerdem ein Bild dessen, was er sieht, in `.openchamber/screenshots/` in deinem Projekt speichern und es dir in seiner Antwort zeigen. Genau das macht ein Vorher-Nachher möglich, und die Datei bleibt danach liegen, um sie an einen Pull Request zu hängen.
 
-Die Browser-Aktionen sind das **OpenChamber-Web-Werkzeug**, das sich unter **Einstellungen → Allgemein → OpenChamber-Werkzeuge** einzeln ein- und ausschalten lässt.
+Die Browser-Aktionen sind das Werkzeug OpenChamber Web, das unter **Einstellungen → Allgemein → OpenChamber-Werkzeuge** als **Browser** eigenständig ein- und ausgeschaltet werden kann.
 
-Dafür braucht es die Desktop-App: eine Seite in einem Browser-Tab lässt sich nicht steuern.
+Dafür braucht es die Desktop-App: Eine Seite in einem Browser-Tab lässt sich nicht steuern.
 
 ### Browser-Anbieter
 
 Eine Erweiterung kann hier die Desktop-App vertreten. Eine, die einen Browser-Anbieter deklariert, betreibt ihren eigenen Browser auf dem OpenChamber-Server und beantwortet dieselben Aktionen, sodass ein Agent auch dann browsen kann, wenn keine Desktop-App geöffnet ist, etwa auf einem entfernten Server. Wähle sie unter **Einstellungen → Allgemein → OpenChamber-Werkzeuge → Browser-Anbieter**; ohne eine solche Erweiterung zeigt das Dropdown nur „OpenChamber Web“ und ist deaktiviert. Die Wahl gilt ab der nächsten Browser-Aktion. Wird die Erweiterung pausiert oder entfernt, kommt wieder OpenChamber Web zum Einsatz, und ein Hinweis sagt dir das. Für Autoren von Erweiterungen: siehe `GUEST_SERVICES.md` im SDK-Paket.
+
+## Größe und Darstellung
+
+Drücke die Handy-Schaltfläche, um die Geräteleiste zu öffnen. Wähle eine Vorlage oder gib eine Breite und Höhe ein, und die Seite wird in dieser Größe aufgebaut — verkleinert, damit sie ins Panel passt, wenn sie größer ist, aber sie misst sich weiterhin in der Größe, die du angegeben hast.
+
+Dieselbe Leiste erzwingt für die Seite hell oder dunkel, sodass sich ein Theme prüfen lässt, ohne auf deinem Rechner etwas zu ändern. Die DevTools lässt sie in Ruhe; an eine Seite kann nur ein Debugger angehängt sein, schließe die DevTools also vorher, wenn sie offen sind.
 
 ## Entwicklerwerkzeuge
 
@@ -57,5 +65,5 @@ Drücke die Terminal-Schaltfläche in der Leiste, um Chromiums eigene Entwickler
 
 ## Verwandt
 
-- [Vorschau & Dev-Server](/preview/) — deine laufende App öffnen, auch auf einem entfernten Rechner
-- [Agenten-Steuerungswerkzeug](/agent-control-tool/) — Sitzungen, Worktrees und geplante Aufgaben aus dem Chat
+- [Vorschau & Dev-Server](/de/preview/) — deine laufende App öffnen, auch auf einem entfernten Rechner
+- [Agenten-Steuerungswerkzeug](/de/agent-control-tool/) — Sitzungen, Worktrees und geplante Aufgaben aus dem Chat

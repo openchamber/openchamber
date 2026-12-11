@@ -26,7 +26,7 @@ type Session = Awaited<ReturnType<Client['session']['get']>> & { directory?: str
 export interface SessionWorkOptions {
   buildOpenCodeUrl: (route: string, query: string) => string;
   getOpenCodeAuthHeaders: () => Record<string, string>;
-  getSettings?: () => { enabled: boolean; pinnedInWork: boolean; reviewOffer: boolean };
+  getSettings?: () => { enabled: boolean; pinnedInWork: boolean; doneHint: boolean; reviewOffer: boolean };
   classifierEndpoint: () => Promise<ClassifierEndpoint | null>;
   jev: Pick<ReturnType<typeof createJevClient>, 'ask'>;
   readMetadata: (sessionId: string, directory: string) => Promise<SessionMetadata | null | undefined>;
@@ -364,7 +364,8 @@ export function createSessionWorkRuntime({
     cancelDoneHint(sessionId);
     const timer = setTimeout(() => {
       pendingDoneHints.delete(sessionId);
-      if (stopped) return;
+      const settings = getSettings();
+      if (stopped || !settings.enabled || !settings.doneHint) return;
       writeHint({ sessionId, directory, generation, patch: suggestDonePatch })
         .catch((error) => console.warn('[session-work] could not write a done hint:', error instanceof Error ? error.message : String(error)));
     }, doneHintDelayMs);
@@ -387,7 +388,7 @@ export function createSessionWorkRuntime({
   const evaluateTurnEnd = async ({ sessionId, directory, assist, notifications, notificationReplyId, onVerdict }: TurnEndInput) => {
     if (stopped || lineage?.isChild(sessionId) === true) return null;
     const settings = getSettings();
-    if (!settings.enabled && !settings.reviewOffer && !assist.recap && !assist.suggestion
+    if (!(settings.enabled && settings.doneHint) && !settings.reviewOffer && !assist.recap && !assist.suggestion
       && !notifications?.workDone && !notifications?.waitingOnYou) return null;
     if (!turnGenerations.has(sessionId)) advanceTurn(sessionId);
     const generation = turnGeneration(sessionId);
@@ -401,13 +402,13 @@ export function createSessionWorkRuntime({
       if (!session || session.revert?.messageID || !canClassify(session) || await isSessionArchived(sessionId)) return null;
       const forWork = canBeInWork(session);
       if (!forWork && !notifications?.workDone && !notifications?.waitingOnYou) return null;
-      const work = forWork && settings.enabled ? readWork(await readMetadata(sessionId, directory)) : null;
+      const work = forWork && settings.enabled && settings.doneHint ? readWork(await readMetadata(sessionId, directory)) : null;
       const context = await loadAssistContext({ readPage: readPages(client, sessionId, signal), signal });
       if (!context) return null;
       const turn = context.turns.at(-1);
       if (notificationReplyId && turn.assistant.id !== notificationReplyId) return null;
       const changedFiles = turn.changedFiles ? turn.changedFiles.size > 0 : null;
-      const hintWrapUp = settings.enabled && work?.state === 'open';
+      const hintWrapUp = settings.enabled && settings.doneHint && work?.state === 'open';
       const ask = {
         wrapUp: hintWrapUp || notifications?.workDone === true,
         reviewReady: forWork && settings.reviewOffer && changedFiles !== false,

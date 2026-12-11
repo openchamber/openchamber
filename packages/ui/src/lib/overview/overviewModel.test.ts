@@ -37,8 +37,8 @@ const pr = (prState: string, visualState: string, mergeableState: string | null 
   canMerge: null, mergeableState, repo: null,
 });
 
-const on = { workEnabled: true, now: NOW };
-const off = { workEnabled: false, now: NOW };
+const on = { workEnabled: true, doneHintEnabled: true, now: NOW };
+const off = { workEnabled: false, doneHintEnabled: true, now: NOW };
 
 describe('classifyOverviewSession', () => {
   test('a request waits on the user from any session, even one outside In work', () => {
@@ -99,6 +99,10 @@ describe('classifyOverviewSession', () => {
     expect(classifyOverviewSession(facts(hinted, { issues: ['dropped', 'dropped'] }), on)).toMatchObject({ section: 'done', signal: 'issueDropped' });
     expect(classifyOverviewSession(facts(hinted, { issues: ['completed', 'open'] }), on)).toMatchObject({ section: 'done', signal: 'hint' });
     expect(classifyOverviewSession(facts(hinted, { issues: ['completed', null] }), on)).toMatchObject({ section: 'done', signal: 'hint' });
+    expect(classifyOverviewSession(facts(hinted, { issues: ['completed', 'open'] }), { ...on, doneHintEnabled: false }))
+      .toMatchObject({ section: 'working', signal: null });
+    expect(classifyOverviewSession(facts(hinted, { prs: [pr('merged', 'merged')] }), { ...on, doneHintEnabled: false }))
+      .toMatchObject({ section: 'done', signal: 'merged' });
   });
 
   test('a merged PR closes the work only while no other PR of the session is open', () => {

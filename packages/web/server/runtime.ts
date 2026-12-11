@@ -186,7 +186,7 @@ import { createMemoryProjectResolver } from './lib/agent-memory/project-resoluti
 import { createSpacesHost } from './lib/spaces/host.js';
 import { assertSessionMoveWriteAllowed, createOpenCodeMoveAccess, guardMoveWriteUrl, machineWorkExtension } from './lib/machine-work/extension.js';
 import { createMachineAccess } from './lib/machine-work/machine-access.js';
-import { closeMachinesRuntimes, createMachinesRuntime, gateMachinePush, identifyHubCaller, machineAwareHostLimit, machineOutbox, machineWork, mergeMachineSessions, openMachineFetch, readServerLabel, refusesHubClients, setWorkflowAgentResultHandler, stampOwnTurn, subscribeMachineTurnEnds } from './lib/nodes/wiring.js';
+import { closeMachinesRuntimes, createMachinesRuntime, gateMachinePush, identifyHubCaller, machineAwareHostLimit, machineOutbox, machineWork, mergeMachineSessions, openMachineFetch, readServerLabel, refusesClientKindByPolicy, setWorkflowAgentResultHandler, stampOwnTurn, subscribeMachineTurnEnds } from './lib/nodes/wiring.js';
 import { machineAgentPort, workflowAgentResults } from './lib/nodes/workflow-agents.js';
 import { refuseNodeDirectory } from './lib/nodes/paths.js';
 import { createSpaceArchive } from './lib/spaces/space-archive.js';
@@ -235,7 +235,7 @@ import { createTurnDurationRecorder } from './lib/openchamber-sessions/turn-dura
 import { createOpenCodeClient } from './lib/openchamber-sessions/opencode-client.js';
 import { createScheduledTaskService } from './lib/scheduled-tasks/service.js';
 import { createModelCatalogReader } from './lib/scheduled-tasks/model-catalog.js';
-import { createOpenChamberControlService, type ControlOptions, type SessionActionResult } from './lib/openchamber-control/service.js';
+import { createOpenChamberControlService, type ControlOptions } from './lib/openchamber-control/service.js';
 import { createSessionDraftsStore } from './lib/session-drafts/routes.js';
 import { createSessionFoldersStore } from './lib/session-folders/store.js';
 import { createPluginNotificationEmitter } from './lib/notifications/emit-route.js';
@@ -254,7 +254,7 @@ import type { ScheduledTaskEventClient } from './lib/scheduled-tasks/routes.js';
 import { isBoolean, isRecord, isString } from './lib/shared/object-guards.js';
 import type { TranslatedEvent } from './lib/event-stream/translate-v2.js';
 import type { MemoryChangedEvent } from './lib/agent-memory/contracts.js';
-import type { ControlInput, SessionReadAction, SessionReadResults } from './lib/openchamber-control/contracts.js';
+import type { ControlInput, SessionActionResult, SessionReadAction, SessionReadResults } from './lib/openchamber-control/contracts.js';
 import { createAccountSyncServer } from './lib/account-sync/server.js';
 import { createAccountSyncAdapters } from './lib/account-sync/adapters/index.js';
 import { createMagicPromptRuntime } from './lib/magic-prompts/runtime.js';
@@ -1146,7 +1146,7 @@ const sessionLead = createSessionLeadServer({
   syncBriefEntry: (sessionID, directory, brief) => sessionKnowledgeRuntime.syncLeadBrief(sessionID, directory, brief),
   executeControl: (...args) => openChamberControlService.execute(...args),
   listLeads: (signal) => sessionIndexRuntime.listLeads(signal),
-  readWorkflowSettings: () => readWorkflowSettings(),
+  readWorkflowSettings: () => readWorkflowSettings(), readInstanceSettings: () => settingsRuntime.readAuthoritativeSettings(),
   createError: (message, status) => new OpenChamberControlError(message, status),
   buildOpenCodeUrl: (route, directory) => buildOpenCodeUrl(route, directory), getOpenCodeAuthHeaders: () => getOpenCodeAuthHeaders(), quiet: quietCompaction,
   isSessionWarm: (sessionID, cacheLifetimeMs) => sessionWarmingRuntime.isSessionWarm(sessionID, cacheLifetimeMs),
@@ -1226,7 +1226,7 @@ const routingRuntime = createRoutingRuntime({
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
   broadcastGlobalUiEvent: broadcastOpenChamberUiEvent,
-  isSessionWarm: (sessionId, cacheLifetimeMs) => sessionWarmingRuntime.isSessionWarm(sessionId, cacheLifetimeMs),
+  isSessionWarm: (sessionId, cacheLifetimeMs) => sessionWarmingRuntime.isSessionWarm(sessionId, cacheLifetimeMs), afterAgentSwitch: (sessionId, directory) => sessionKnowledgeRuntime.sync(sessionId, directory),
 });
 
 const sessionWorkRuntime = createSessionWorkRuntime({
@@ -1641,7 +1641,7 @@ const remoteClientAuthRuntime = createRemoteClientAuthRuntime({
   crypto,
   accountHubsAllowed: machineAccess.allowsAccountHubs,
   storePath: REMOTE_CLIENTS_FILE_PATH, accountAccessHolds: (accountId, deviceId) => openChamberAccountRuntime.lease()?.accountId === accountId && accounts.members.holds(accountId, deviceId), accountAccessPending: (accountId) => (openChamberAccountRuntime.lease() ?? openChamberAccountRuntime.ownerApi())?.accountId === accountId && accounts.members.pending(accountId),
-  refusesClientKind: refusesHubClients,
+  refusesClientKind: refusesClientKindByPolicy,
 });
 const clientPushAccess = createClientPushAccess({
   listClients: remoteClientAuthRuntime.listClients, isClientUsable: remoteClientAuthRuntime.isClientUsable,
@@ -1659,7 +1659,7 @@ const clientPairingRuntime = createClientPairingRuntime({
   crypto,
   storePath: CLIENT_PAIRING_SESSIONS_FILE_PATH,
   remoteClientAuthRuntime,
-  refusesClientKind: refusesHubClients,
+  refusesClientKind: refusesClientKindByPolicy,
 });
 const featureRoutesRuntime = createFeatureRoutesRuntime({
   clientReloadDelayMs: CLIENT_RELOAD_DELAY_MS,
@@ -2589,7 +2589,7 @@ async function main(options: WebUiServerOptions = {}) {
     getDirectCandidateUrls: resolveDirectLanUrls,
     getServerId: () => (relayServiceInstance ? relayServiceInstance.getServerId() : Promise.resolve(null)),
     getServerLabel: readServerLabel,
-    refusesClientKind: refusesHubClients,
+    refusesClientKind: refusesClientKindByPolicy,
     readSettingsFromDiskMigrated,
     normalizeTunnelSessionTtlMs,
     sayTTSCapability,

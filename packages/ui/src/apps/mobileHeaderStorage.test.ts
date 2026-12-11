@@ -46,9 +46,9 @@ Object.defineProperty(globalThis, 'window', {
     },
   }),
 });
-const { upsertMobileConnection, loadMobileConnections, loadMobileConnectionHeaders, autoConnectLastInstance, reprobeActiveConnection } = await import('./mobileConnections');
+const { upsertMobileConnection, loadMobileConnections, loadMobileConnectionHeaders, autoConnectLastInstance, reprobeActiveConnection, resumeMobileConnection } = await import('./mobileConnections');
 const { loadStoredPushToken, syncPushTokenToSavedConnections } = await import('./mobilePushTokens');
-const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+const { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
 
 beforeEach(() => {
   secrets.clear();
@@ -112,6 +112,31 @@ test('unavailable or malformed secure headers cannot become an empty successful 
   await expect(loadMobileConnectionHeaders(saved[0].id)).rejects.toThrow();
   expect(await autoConnectLastInstance()).toEqual({ status: 'unreachable', label: 'Protected' });
 });
+
+for (const withToken of [false, true]) {
+  test(`resume keeps the native endpoint when the ${withToken ? 'token' : 'header'} cannot be read`, async () => {
+    await upsertMobileConnection(withToken ? { ...connection, clientToken: 'test-token' } : connection);
+    const fetchMock = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ authenticated: true, disabled: true }));
+    const originalTimer = window.setTimeout;
+    try {
+      expect(await autoConnectLastInstance()).toMatchObject({ status: 'connected' });
+      const key = getRuntimeKey();
+      failRead = true;
+      Object.defineProperty(window, 'setTimeout', { value: (handler: () => void, delay?: number, ...args: unknown[]) => originalTimer(handler, delay === 4000 || delay === 10000 ? 0 : delay, ...args) });
+      // The runtime mints its URL auth token after connecting; that fetch is not a resume probe.
+      const probeCalls = () => fetchMock.mock.calls.filter(([input]) => !String(input).endsWith('/auth/url-token')).length;
+      const before = probeCalls();
+      expect(await resumeMobileConnection(true, () => true)).toBe('retained');
+      expect(probeCalls()).toBe(before);
+      expect(getRuntimeKey()).toBe(key);
+      expect(getRuntimeApiBaseUrl()).toBe(url);
+    } finally {
+      window.setTimeout = originalTimer;
+      fetchMock.mockRestore();
+      switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+    }
+  });
+}
 
 test('learning a direct server identity keeps the token key and active runtime stable', async () => {
   const address = 'https://manual.example';

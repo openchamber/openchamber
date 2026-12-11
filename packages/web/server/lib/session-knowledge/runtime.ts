@@ -21,6 +21,7 @@ import { UI_BLOCKS_GUIDANCE } from './ui-blocks-guidance.js';
 import { LEAD_GUIDANCE, leadBriefEntry } from '../session-lead/guidance.js';
 import { readLead } from '../session-lead/metadata.js';
 import { createKeyedSerializer } from '../fs/text-write.js';
+import { isActionDenied } from '../opencode/permission-rules.js';
 
 const pinCopies = z.array(z.object({ kind: z.enum(['note', 'plan']), id: z.string(), body: z.string(), title: z.string() }));
 const PINS_METADATA_KEY = 'project_context_pins';
@@ -43,6 +44,13 @@ const TOOL_ENTRY_KEYS = [
   KNOWLEDGE_ENTRY_KEYS.lead,
   KNOWLEDGE_ENTRY_KEYS.leadBrief,
 ] as const;
+
+const CONTROL_TOOL = 'openchamber';
+const MEMORY_TOOL = 'openchamber_memory';
+const RENDER_TOOL = 'openchamber_render';
+const SECRET_TOOL = 'openchamber_secret';
+const WORKFLOW_TOOL = 'openchamber_workflow';
+const ACTIONS_TOOL = 'openchamber_actions';
 
 const KNOWLEDGE_MAX_LENGTH = 8000;
 
@@ -222,9 +230,9 @@ export const PROJECT_ACTIONS_GUIDANCE = "This project has actions, the commands 
   + " instead of starting it yourself in a shell: the user sees your run in the actions menu and does not start a second copy.";
 
 const directToolNames = ({ rendering, secrets, workflows }: Pick<GuidanceOptions, 'rendering' | 'secrets' | 'workflows'>) => [
-  rendering ? 'openchamber_render' : '',
-  secrets ? 'openchamber_secret' : '',
-  workflows ? 'openchamber_workflow' : '',
+  rendering ? RENDER_TOOL : '',
+  secrets ? SECRET_TOOL : '',
+  workflows ? WORKFLOW_TOOL : '',
 ].filter(Boolean);
 
 const buildGuidance = ({ linking, naming, rendering, secrets, workflows, projectActions, heavyRunHelper, lead = false }: GuidanceOptions) => {
@@ -274,6 +282,7 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     resolveProjectId,
     isAgentMemoryEnabled,
     isToolHost = async () => true,
+    readAgentRules = async () => [],
     isMemoryToolAvailable,
     isSessionLinkingAvailable = null,
     isWorkNamingAvailable = async () => false,
@@ -319,7 +328,7 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     return result;
   };
 
-  const collect = async (directory: string, pins: SessionPins | null = { notes: [], plans: [] }) => {
+  const collect = async (directory: string, pins: SessionPins | null = { notes: [], plans: [] }, send?: { sessionId: string; nextAgent?: string | undefined }) => {
     const projectId = directory ? await resolveProjectId(directory) : '';
 
     let notes: KnowledgeNote[] | undefined = [];
@@ -352,11 +361,15 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
       if (copy.kind === 'note') notes?.push({ ...copy, createdAt: 0 });
       else plans?.push(copy);
     }
-    const toolHost = await Promise.resolve(isToolHost(directory)).catch(() => null);
-    const hasTools = toolHost === true;
+    const hostHasTools = await Promise.resolve(isToolHost(directory)).catch(() => null);
+    const agentRules = hostHasTools === true && send
+      ? await readAgentRules(send.sessionId, directory, send.nextAgent).catch(() => null)
+      : [];
+    const toolHost = agentRules ? hostHasTools : null;
+    const has = (tool: string) => toolHost === true && agentRules !== null && !isActionDenied(agentRules, tool);
 
     let memory: MemoryIndex = { global: [], project: [], enabled: false, complete: false };
-    const memoryEnabled = hasTools && (isMemoryToolAvailable
+    const memoryEnabled = has(MEMORY_TOOL) && (isMemoryToolAvailable
       ? await isMemoryToolAvailable().catch(() => false)
       : true);
     if (memoryEnabled) {
@@ -374,7 +387,7 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
       }
     }
 
-    const linking = hasTools && isSessionLinkingAvailable
+    const linking = has(CONTROL_TOOL) && isSessionLinkingAvailable
       ? await Promise.resolve(isSessionLinkingAvailable()).catch(() => false)
       : false;
     const naming = linking && Boolean(directory)
@@ -387,10 +400,10 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
       : false;
     const checkout = branch !== null ? { directory, branch, placeholder } : null;
 
-    const rendering = hasTools && await Promise.resolve(isPageRenderingAvailable()).catch(() => false);
-    const secrets = hasTools && await Promise.resolve(isSecretRequestAvailable()).catch(() => false);
-    const workflows = hasTools && await Promise.resolve(isWorkflowAvailable()).catch(() => false);
-    const projectActions = hasTools && Boolean(directory) && await Promise.resolve(hasProjectActions(directory)).catch(() => false);
+    const rendering = has(RENDER_TOOL) && await Promise.resolve(isPageRenderingAvailable()).catch(() => false);
+    const secrets = has(SECRET_TOOL) && await Promise.resolve(isSecretRequestAvailable()).catch(() => false);
+    const workflows = has(WORKFLOW_TOOL) && await Promise.resolve(isWorkflowAvailable()).catch(() => false);
+    const projectActions = has(ACTIONS_TOOL) && Boolean(directory) && await Promise.resolve(hasProjectActions(directory)).catch(() => false);
 
     return { notes, plans, memory, linking, naming, rendering, secrets, workflows, projectActions, heavyRunHelper: dependencies.heavyRunHelper?.(directory), checkout, toolHost };
   };
@@ -445,11 +458,11 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     return summary;
   };
 
-  const syncOnce = async (sessionId: string, directory: string, responseStyleInstruction?: string | null) => {
+  const syncOnce = async (sessionId: string, directory: string, responseStyleInstruction?: string | null, nextAgent?: string) => {
     if (!instructionEntries || !sessionId) return false;
     try {
       const session = await readStoredSession(sessionId).catch(() => null);
-      const { toolHost, ...collected } = await collect(directory, session ? readPins(session) : null);
+      const { toolHost, ...collected } = await collect(directory, session ? readPins(session) : null, { sessionId, nextAgent });
       const entries: Partial<KnowledgeEntries> = buildKnowledgeEntries({
         ...collected,
         responseStyleInstruction,
@@ -485,12 +498,12 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
   };
 
   const syncTails = new Map<string, Promise<boolean>>();
-  const sync = (sessionId: string, directory: string, responseStyleInstruction?: string | null) => {
+  const sync = (sessionId: string, directory: string, responseStyleInstruction?: string | null, nextAgent?: string) => {
     if (!sessionId) return Promise.resolve(false);
     const previous = syncTails.get(sessionId) ?? Promise.resolve(false);
     const current = previous
       .catch(() => false)
-      .then(() => syncOnce(sessionId, directory, responseStyleInstruction));
+      .then(() => syncOnce(sessionId, directory, responseStyleInstruction, nextAgent));
     syncTails.set(sessionId, current);
     return current.finally(() => {
       if (syncTails.get(sessionId) === current) syncTails.delete(sessionId);

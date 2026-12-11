@@ -274,6 +274,7 @@ export const sourceControlServiceLoginSchema = z.object({
   kind: z.literal('service'),
   hint: z.string().min(1).max(2_000),
 });
+const manifestServiceLoginSchema = sourceControlServiceLoginSchema.extend({ hint: z.string().trim().pipe(sourceControlServiceLoginSchema.shape.hint) }).strict();
 
 const sourceControlSchema = z.object({
   wire: z.literal(1),
@@ -297,9 +298,7 @@ const sourceControlSchema = z.object({
     { message: 'without custom instances, defaultInstances names at least one' },
   ),
   capabilities: sourceControlCapabilitiesSchema,
-  login: sourceControlServiceLoginSchema.extend({
-    hint: z.string().trim().pipe(sourceControlServiceLoginSchema.shape.hint),
-  }).strict().optional(),
+  login: manifestServiceLoginSchema.optional(),
   token: z.object({
     header: z.enum(['authorization', 'private-token']),
     scheme: z.enum(['bearer', 'token', 'basic', 'none']),
@@ -431,7 +430,8 @@ const trackerSchema = z.object({
       tokenUrl: trackerOauthEndpointSchema,
       scopes: z.array(z.string().trim().min(1).max(64)).max(32).optional(),
     }).strict().optional(),
-  }).strict().refine((auth) => auth.token !== undefined || auth.oauth !== undefined, { message: 'declare token, oauth or both' }),
+    login: manifestServiceLoginSchema.optional(),
+  }).strict().refine((auth) => auth.token !== undefined || auth.oauth !== undefined || auth.login !== undefined, { message: 'declare token, oauth, login or a combination' }),
   capabilities: trackerCapabilitiesSchema,
   stateFilters: z.array(z.string().trim().regex(TRACKER_STATE_FILTER)).min(TRACKER_BASE_STATE_FILTERS.length).max(TRACKER_STATE_FILTERS_MAX)
     .refine((filters) => new Set(filters).size === filters.length, { message: 'state filters must be unique' })

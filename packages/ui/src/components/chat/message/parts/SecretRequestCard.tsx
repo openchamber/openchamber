@@ -1,3 +1,4 @@
+import { isChatActionUnavailable, useChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import React from 'react';
 
 import { dispatchPageWaiting } from '@/components/chat/lib/scroll/timelineScrollIntent';
@@ -75,12 +76,14 @@ function SecretCallRow({ part }: { part: ToolPart }) {
 
 export function SecretRequestCard({ part, request }: { part: ToolPart; request: RequestedSecret }) {
     const { t } = useI18n();
+    const offline = useChatActionUnavailable();
     const directory = useSessionDirectory(part.sessionID);
     const [value, setValue] = React.useState('');
     const [busy, setBusy] = React.useState(false);
     const [sent, setSent] = React.useState(false);
 
     const send = React.useCallback(async (answer: { value: string } | { declined: true }) => {
+        if (isChatActionUnavailable()) return;
         setBusy(true);
         try {
             await answerSecretRequest({ sessionId: part.sessionID, callId: part.callID, ...answer }, directory);
@@ -116,15 +119,16 @@ export function SecretRequestCard({ part, request }: { part: ToolPart; request: 
                     ariaLabel={t('chat.secretRequest.inputLabel')}
                     disabled={busy}
                 />
-                <Button type="submit" disabled={busy || !value.trim()}>{t('chat.secretRequest.save')}</Button>
+                <Button type="submit" disabled={busy || offline || !value.trim()}>{t('chat.secretRequest.save')}</Button>
             </form>
             <div className="mt-2 flex items-center gap-1.5 typography-meta text-muted-foreground">
                 <Icon name="shield-check" className="size-3.5 shrink-0" />
                 <span className="min-w-0 flex-1">{t('chat.secretRequest.privacy')}</span>
-                <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void send({ declined: true })}>
+                <Button type="button" variant="ghost" size="sm" disabled={busy || offline} onClick={() => void send({ declined: true })}>
                     {t('chat.secretRequest.decline')}
                 </Button>
             </div>
+            {offline ? <p className="typography-meta text-muted-foreground">{t('connection.unavailable.reconnectToSubmit')}</p> : null}
         </div>
     );
 }
@@ -170,6 +174,7 @@ function useSecretCardFields(part: ToolPart, directory: string | undefined, wait
 
 export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSecretRun }) {
     const { t } = useI18n();
+    const offline = useChatActionUnavailable();
     const directory = useSessionDirectory(part.sessionID);
     const [values, setValues] = React.useState<Record<string, string>>({});
     const [keep, setKeep] = React.useState<Record<string, SecretKeep>>({});
@@ -193,6 +198,7 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
     });
 
     const forget = React.useCallback(async (env: string) => {
+        if (isChatActionUnavailable()) return;
         setBusy(true);
         try {
             setCard(await forgetSavedSecret({ sessionId: part.sessionID, callId: part.callID, env }, directory));
@@ -207,6 +213,7 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
     }, [directory, part.callID, part.sessionID, setCard, t]);
 
     const send = React.useCallback(async (answer: { values: Record<string, string>; remember: string[]; save: string[]; saveGlobally: string[]; saved: string[] } | { declined: true }, outcome: SentRun) => {
+        if (isChatActionUnavailable()) return;
         setBusy(true);
         try {
             await answerSecretRequest({ sessionId: part.sessionID, callId: part.callID, ...answer }, directory);
@@ -262,7 +269,7 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
                                 <div className="flex items-center gap-1.5 typography-meta text-muted-foreground">
                                     <Icon name="lock" className="size-3.5 shrink-0" />
                                     <span className="min-w-0 flex-1">{t(card?.savedGlobally.includes(field.env) ? 'chat.secretRun.savedGlobally' : 'chat.secretRun.savedForProject')}</span>
-                                    <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void forget(field.env)}>
+                                    <Button type="button" variant="ghost" size="sm" disabled={busy || offline} onClick={() => void forget(field.env)}>
                                         {t('chat.secretRun.forgetSaved')}
                                     </Button>
                                 </div>
@@ -309,10 +316,11 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
                             <span className="min-w-0 flex-1">{t('chat.secretRun.privacy')}</span>
                         </>
                     )}
-                    <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void send({ declined: true }, 'declined')}>
+                    {offline ? <span className="typography-meta text-muted-foreground">{t('connection.unavailable.reconnectToSubmit')}</span> : null}
+                    <Button type="button" variant="ghost" size="sm" disabled={busy || offline} onClick={() => void send({ declined: true }, 'declined')}>
                         {t('chat.secretRequest.decline')}
                     </Button>
-                    <Button type="submit" size="sm" disabled={busy || !complete}>{t('chat.secretRun.submit')}</Button>
+                    <Button type="submit" size="sm" disabled={busy || offline || !complete}>{t('chat.secretRun.submit')}</Button>
                 </div>
             </form>
         </div>
@@ -321,6 +329,7 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
 
 export function SecretForgetCard({ part }: { part: ToolPart }) {
     const { t } = useI18n();
+    const offline = useChatActionUnavailable();
     const directory = useSessionDirectory(part.sessionID);
     const [busy, setBusy] = React.useState(false);
     const [sent, setSent] = React.useState(false);
@@ -331,6 +340,7 @@ export function SecretForgetCard({ part }: { part: ToolPart }) {
     const blockRef = useWaitingIntoView(asking);
 
     const send = React.useCallback(async (answer: { values: Record<string, string>; remember: string[]; save: string[]; saveGlobally: string[]; saved: string[] } | { declined: true }) => {
+        if (isChatActionUnavailable()) return;
         setBusy(true);
         try {
             await answerSecretRequest({ sessionId: part.sessionID, callId: part.callID, ...answer }, directory);
@@ -367,10 +377,11 @@ export function SecretForgetCard({ part }: { part: ToolPart }) {
                 ))}
             </ul>
             <div className="mt-3 flex items-center justify-end gap-1.5">
-                <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void send({ declined: true })}>
+                {offline ? <span className="typography-meta text-muted-foreground">{t('connection.unavailable.reconnectToSubmit')}</span> : null}
+                <Button type="button" variant="ghost" size="sm" disabled={busy || offline} onClick={() => void send({ declined: true })}>
                     {t('chat.secretForget.keep')}
                 </Button>
-                <Button type="button" variant="destructive" size="sm" disabled={busy} onClick={() => void send({ values: {}, remember: [], save: [], saveGlobally: [], saved: card.saved })}>
+                <Button type="button" variant="destructive" size="sm" disabled={busy || offline} onClick={() => void send({ values: {}, remember: [], save: [], saveGlobally: [], saved: card.saved })}>
                     {t('chat.secretForget.confirm')}
                 </Button>
             </div>

@@ -14,17 +14,19 @@ import { fileArtifactsI18n } from './file-artifacts.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
+import { mcpAppsI18n } from './mcp-apps.i18n';
 import { browserAuthI18n } from './browser-auth.i18n';
 import { accountLoginI18n } from './account-login.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
-import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n'; import { machineUpdateI18n } from './machine-update.i18n';
+import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n'; import { connectLinkHeadersI18n } from './connect-link-headers.i18n'; import { machineUpdateI18n } from './machine-update.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
 import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
 import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
+import { folderGoneI18n } from './folder-gone.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
 import { sessionNoticesI18n } from './session-notices.i18n';
 import { settingsHintsI18n } from './settings-hints.i18n';
@@ -35,7 +37,9 @@ import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
+import { workStatusAccountsI18n } from './work-status-accounts.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
+import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
@@ -255,17 +259,19 @@ export const dict: Record<I18nKey, string> = {
   ...fileContentSearchI18n.uk,
   ...fileEditorAidsI18n.uk,
   ...htmlRenderI18n.uk,
+  ...mcpAppsI18n.uk,
   ...browserAuthI18n.uk,
   ...accountLoginI18n.uk,
   ...documentToolbarI18n.uk,
   ...uiBlocksI18n.uk,
-  ...updateDialogCanaryI18n.uk, ...updateIdleI18n.uk, ...machineUpdateI18n.uk,
+  ...updateDialogCanaryI18n.uk, ...updateIdleI18n.uk, ...connectLinkHeadersI18n.uk, ...machineUpdateI18n.uk,
   ...aboutReleaseNotesI18n.uk,
   ...themePackageI18n.uk,
   ...connectionUnavailableI18n.uk,
   ...partLoadFailedI18n.uk,
   ...updateCheckErrorsI18n.uk,
   ...secretRequestI18n.uk,
+  ...folderGoneI18n.uk,
   ...questionsInChatI18n.uk,
   ...sessionNoticesI18n.uk,
   ...settingsHintsI18n.uk,
@@ -276,7 +282,9 @@ export const dict: Record<I18nKey, string> = {
   ...connectionHeartbeatI18n.uk,
   ...machineUsageI18n.uk,
   ...openCodeProxyI18n.uk,
+  ...workStatusAccountsI18n.uk,
   ...compactionSettingsI18n.uk,
+  ...usageAccountSourceI18n.uk,
   ...heapSnapshotI18n.uk,
   ...consoleBudgetsI18n.uk,
   ...imageToolI18n.uk,
@@ -398,7 +406,9 @@ export const dict: Record<I18nKey, string> = {
   "common.language.turkish": "Турецька",
   "common.language.arabic": "Арабська",
   "common.language.hebrew": "Іврит",
+  "common.language.italian": "Італійська",
   "common.language.dutch": "Нідерландська",
+  "common.language.galician": "Галісійська",
   "common.revealPath.finder": "Показати у Finder",
   "common.revealPath.fileExplorer": "Відкрити у File Explorer",
   "common.revealPath.fileManager": "Відкрити у файловому менеджері",
@@ -2564,6 +2574,8 @@ export const dict: Record<I18nKey, string> = {
   "chat.promptNavigator.aria": "Навігація за промптами",
   "chat.promptNavigator.currentPrompt": "Поточний промпт",
   "chat.promptNavigator.loadMore": "Завантажити більше промптів",
+  "chat.promptNavigator.searchPlaceholder": "Пошук промптів...",
+  "chat.promptNavigator.emptySearch": "Немає відповідних промптів",
   "chat.timeline.relative.justNow": "щойно",
   "chat.timeline.relative.minutesAgo": "{count} хв тому",
   "chat.timeline.relative.hoursAgo": "{count} год тому",
@@ -2804,6 +2816,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.messageBody.toast.generateImageFailed": "Не вдалося створити зображення",
   "chat.chatInput.actions.commands": "Команди",
   "chat.chatInput.actions.attachFiles": "Прикріпити файли",
+  "chat.chatInput.actions.takePhoto": "Зробити фото",
   "chat.chatInput.actions.addAttachment": "Додати вкладення",
   "chat.chatInput.actions.modelAgentSettings": "Параметри моделі та агента",
   "chat.chatInput.actions.sendMessageAria": "Надіслати повідомлення",
@@ -2838,6 +2851,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.chatInput.toast.skillLoadFailed": "Навичка \"{skill}\" не завантажилась зі свого MCP-сервера. Перевірте в Налаштуваннях, що сервер підключено, і надішліть ще раз.",
   "chat.chatInput.toast.noModelSelected": "Виберіть постачальника та модель перед надсиланням.",
   "chat.chatInput.toast.clipboardAttachFailed": "Не вдалося вкласти зображення з буфера обміну",
+  "chat.chatInput.toast.photoAttachFailed": "Не вдалося прочитати фото",
   "chat.chatInput.toast.clipboardTextAttachFailed": "Не вдалося долучити вставлений текст як файл",
   "chat.chatInput.largeTextPaste.title": "Виявлено великий текст",
   "chat.chatInput.largeTextPaste.attach": "Долучити як файл",
@@ -2874,6 +2888,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.chatInput.draftPicker.searchBranches": "Пошук гілок...",
   "chat.chatInput.draftPicker.noProjectsFound": "Проєктів не знайдено.",
   "chat.chatInput.draftPicker.addProject": "Додати проєкт…",
+  "chat.chatInput.draftPicker.noBranchesFound": "Гілок або робочих дерев не знайдено.",
   "chat.chatInput.worktrees": "Worktree",
   "chat.chatInput.worktreeQuick": "Швидкий worktree",
   "chat.chatInput.worktreeCustom": "Новий worktree…",
@@ -3734,13 +3749,15 @@ export const dict: Record<I18nKey, string> = {
   "common.duration.secondsCompact": "{seconds}с",
   "common.duration.minutesSecondsCompact": "{minutes}хв {seconds}с",
   "common.duration.hoursMinutesCompact": "{hours}год {minutes}хв",
+  "common.duration.daysHoursCompact": "{days}дн {hours}год",
   "contextFileOpen.failure.tooLarge": "{name} завеликий, щоб його відкрити",
   "contextFileOpen.failure.tooLargeDetail": "Понад {count} рядків · {size}",
   "contextFileOpen.failure.tooLargeSize": "Понад {limit} · {size}",
   "contextFileOpen.failure.missing": "{name} не знайдено",
   "contextFileOpen.failure.unreadable": "Не вдалося відкрити {name}",
   "quota.window.5h": "5 годин",
-  "quota.window.7d": "Ліміт на 7 днів",
+  "quota.reset.inDuration": "через {duration}",
+  "quota.reset.lessThanMinute": "менше хвилини",
   "quota.window.extraUsage": "Додаткове використання",
   "quota.window.weekly": "Щотижня",
   "quota.window.daily": "Щодня",

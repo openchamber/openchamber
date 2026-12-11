@@ -5,18 +5,19 @@ description: OpenChamber'ın OpenCode sunucusuna bağlanmamasını düzeltin.
 
 # OpenCode Bağlantısı
 
-OpenChamber açılıyor ama "OpenCode is restarting" aşamasını geçmiyorsa ya da sohbet yanıt vermiyorsa, konuştuğu sunucuya ulaşılamıyordur. Şunları sırayla deneyin.
+OpenChamber açılıyor ama **OpenCode yanıt vermiyor** diyorsa ya da başlatma OpenCode'un hazır olmadığını söyleyen **Başlatma başarısız oldu** ekranında duruyorsa, konuştuğu sunucuya ulaşılamıyordur. Şunları sırayla deneyin.
 
-## "OpenCode is restarting" ekranında takılı kalıyorsa
+## "OpenCode yanıt vermiyor" diyorsa
 
-- başlatmadan hemen sonra biraz bekleyin. Sunucu açılırken bu durum normaldir
+- başlatmadan hemen sonra biraz bekleyin. Sunucu açılırken **Başlatma beklenenden uzun sürüyor…** mesajı normaldir
+- **OpenCode'u yeniden başlat** düğmesine, ardından **Yeniden kontrol et** düğmesine basın
 - `openchamber status` ile sunucunun canlı olup olmadığını kontrol edin
 - `openchamber restart` ile yeniden başlatın
 - `openchamber logs` ile başlangıç ayrıntılarını görün
 
 ## Kendi sunucunuza bağlanıyorsanız
 
-OpenChamber'ı var olan bir sunucu kullanacak şekilde ayarladıysanız, [OpenCode Server](/opencode-server/) bölümündeki kurulumu yeniden kontrol edin:
+OpenChamber'ı var olan bir sunucu kullanacak şekilde ayarladıysanız, [OpenCode Server](/tr/opencode-server/) bölümündeki kurulumu yeniden kontrol edin:
 
 - `OPENCODE_HOST`, portu içermeli ve yol içermemeli. Örneğin `http://localhost:4096`
 - OpenChamber'ın kendi sunucusunu da başlatmaması için `OPENCODE_SKIP_START=true` ayarlayın
@@ -30,5 +31,5 @@ OpenChamber'ı var olan bir sunucu kullanacak şekilde ayarladıysanız, [OpenCo
 
 ## İlgili
 
-- [OpenCode Server](/opencode-server/) — OpenChamber'ın sunucuyu nasıl bulup yönettiği
-- [Troubleshooting](/troubleshooting/) — diğer yaygın sorunlar
+- [OpenCode Server](/tr/opencode-server/) — OpenChamber'ın sunucuyu nasıl bulup yönettiği
+- [Troubleshooting](/tr/troubleshooting/) — diğer yaygın sorunlar

@@ -27,6 +27,18 @@ Open **Instellingen → Projecten** om een eigen naam, kleur of pictogram in te 
 
 > In VS Code gebruikt OpenChamber altijd de geopende map als enige project. U hoeft daar dus geen projecten toe te voegen of ertussen te wisselen. De instellingenpagina Projecten is er verborgen.
 
+## Sessies in mappen groeperen
+
+Klik in de zijbalk met de rechtermuisknop op een sessie en kies **Naar map verplaatsen** om haar in een map te zetten, of **Nieuwe map...** om er een te maken. Een map hoort bij de hoofdmap van het project of bij één worktree, en de rij van de map heeft knoppen om haar te hernoemen of te verwijderen. Een map in de hoofdmap van het project kan ook hele worktrees bevatten: open het menu van een worktree en kies **Naar map verplaatsen**. Als u een map verwijdert, blijft de inhoud bewaard en gaat die terug naar het project.
+
+Mappen worden op de OpenChamber-server opgeslagen, dus alles wat met dezelfde server verbonden is, toont dezelfde mappen: een andere computer die erop is aangemeld, de webapp en de telefoon. Een wijziging op het ene apparaat verschijnt binnen een seconde op de andere, zonder herladen. Elke server heeft zijn eigen mappen. Welke mappen zijn ingeklapt, wordt per apparaat bewaard.
+
+De telefoon toont de mappen, inclusief de worktrees erin, maar kan ze niet wijzigen. Verplaats sessies op de desktop of in de webapp.
+
+Maakt een apparaat voor het eerst verbinding na een update vanaf een versie die mappen per apparaat bewaarde, dan worden de mappen ervan toegevoegd aan die van de server. Een map met dezelfde naam op dezelfde plek als een map die de server al heeft, wordt daarmee samengevoegd, en de sessies gaan mee; er gaat niets verloren. Een sessie die de server al in een map had gezet, blijft in de map van de server.
+
+Als u een sessie verwijdert, verdwijnt ze uit haar map, en als u een project sluit, verdwijnen de mappen ervan. In VS Code blijven mappen in de extensie en worden ze niet gedeeld.
+
 ## Projectomgeving
 
 Als de tools van een project uit direnv, devenv of een Nix-shell komen, vinden Git-hooks, de terminal en [projectacties](/nl/project-actions/) ze niet vanzelf. Open **Instellingen → Projecten**, kies het project en ga naar **Omgeving**. Daar kunt u:

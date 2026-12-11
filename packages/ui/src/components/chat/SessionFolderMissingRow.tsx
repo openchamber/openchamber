@@ -1,24 +1,20 @@
 import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
-import { MoveSessionDialog } from '@/components/session/MoveSessionDialog';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/lib/i18n';
+import { nodeIdOfLocation } from '@/lib/locations/location';
+import { useNodeMark } from '@/lib/locations/nodes-store';
 import { formatDirectoryName } from '@/lib/utils';
-import { useIsSessionWorktreeMovePending } from '@/lib/worktrees/sessionWorktreeMove';
+import { useFolderGoneMove } from './useFolderGoneMove';
 
-export const SessionFolderMissingRow: React.FC<{ sessionId: string; directory: string; busy: boolean }> = React.memo(({ sessionId, directory, busy }) => {
+export const FolderGoneMoveButton: React.FC<{ sessionId: string | null; directory: string; busy: boolean }> = ({ sessionId, directory, busy }) => {
     const { t } = useI18n();
-    const [dialogOpen, setDialogOpen] = React.useState(false);
-    const moving = useIsSessionWorktreeMovePending(sessionId);
-
+    const move = useFolderGoneMove(sessionId, directory);
+    if (!move.run) return null;
     return (
-        <div role="group" className="flex oc-composer-row min-w-0 items-center gap-2 border-b border-edge ps-3 pe-1.5">
-            <Icon name="alert" className="size-3.5 shrink-0 text-status-warning" aria-hidden="true" />
-            <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground" title={directory}>
-                {t('chat.folderMissing.text', { name: formatDirectoryName(directory) })}
-            </span>
+        <>
             <Tooltip>
                 <TooltipTrigger asChild>
                     <span className="inline-flex shrink-0">
@@ -26,21 +22,35 @@ export const SessionFolderMissingRow: React.FC<{ sessionId: string; directory: s
                             type="button"
                             variant="ghost"
                             size="sm"
-                            disabled={moving || busy}
-                            onClick={() => setDialogOpen(true)}
+                            disabled={move.moving || busy}
+                            onClick={move.run}
                             onMouseDown={(event) => event.preventDefault()}
-                            className="shrink-0 text-primary/80 hover:bg-transparent hover:text-primary"
+                            className="-my-1.5 shrink-0 text-primary/80 hover:bg-transparent hover:text-primary"
                         >
-                            {moving ? <Icon name="loader-4" className="size-3 animate-spin" aria-hidden="true" /> : null}
-                            {t('chat.folderMissing.action')}
+                            {move.moving ? <Icon name="loader-4" className="size-3 animate-spin" aria-hidden="true" /> : null}
+                            {move.label}
                         </Button>
                     </span>
                 </TooltipTrigger>
                 <TooltipContent side="top" sideOffset={6}>{t(busy ? 'sessions.sidebar.session.moveToWorktree.tooltipBusy' : 'contextTooltips.chat.moveSession')}</TooltipContent>
             </Tooltip>
-            {dialogOpen ? (
-                <MoveSessionDialog open onOpenChange={setDialogOpen} sessionId={sessionId} sourceDirectory={directory} />
-            ) : null}
+            {move.dialog}
+        </>
+    );
+};
+
+export const SessionFolderMissingRow: React.FC<{ sessionId: string; directory: string; busy: boolean }> = React.memo(({ sessionId, directory, busy }) => {
+    const { t } = useI18n();
+    const nodeId = nodeIdOfLocation(directory);
+    const machine = useNodeMark(nodeId)?.name || t('sessions.sidebar.group.machine');
+    const name = formatDirectoryName(directory);
+    return (
+        <div role="group" className="flex oc-composer-row min-w-0 items-center gap-2 border-b border-edge ps-3 pe-1.5">
+            <Icon name="alert" className="size-3.5 shrink-0 text-status-warning" aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground" title={directory}>
+                {nodeId ? t('chat.folderMissing.textOnMachine', { name, machine }) : t('chat.folderMissing.text', { name })}
+            </span>
+            <FolderGoneMoveButton sessionId={sessionId} directory={directory} busy={busy} />
         </div>
     );
 });

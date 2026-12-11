@@ -5,7 +5,7 @@ import type { Server } from 'node:http';
 import { createRelayIdentityRuntime } from './identity.js';
 import { describeRelayError, startRelayHost } from './host-client.js';
 import { consumeRelayProof } from './provenance.js';
-import { isEnterpriseMode, readEnterprisePolicy } from '../enterprise-mode.js';
+import { isEnterpriseMode, pinnedRelayUrlOf, readEnterprisePolicy } from '../enterprise-mode.js';
 import type { Application } from '../shared/http-contracts.js';
 import type { RelaySigningDependencies } from './signing-key.js';
 import type { RelayLegacySettings, RelayPublicJwk } from './key-store.js';
@@ -82,10 +82,7 @@ export const normalizeRelayUrl = (value: string | null | undefined) => {
   return trimmed;
 };
 
-export const pinnedRelayUrl = () => {
-  const raw = readEnterprisePolicy().relayUrl;
-  return raw && isValidRelayUrl(raw) ? raw.trim() : null;
-};
+export const pinnedRelayUrl = () => pinnedRelayUrlOf(readEnterprisePolicy());
 
 const RELAY_BLOCKED_ERROR = 'In enterprise mode the relay runs on your own endpoint: set relayUrl in the policy file or OPENCHAMBER_RELAY_URL to a self-hosted relay.';
 export const relayBlockedByEnterprise = () => isEnterpriseMode() && pinnedRelayUrl() === null;

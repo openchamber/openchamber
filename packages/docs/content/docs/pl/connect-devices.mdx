@@ -1,17 +1,63 @@
 ---
 title: Połącz urządzenie
-description: Połącz aplikację OpenChamber na telefonie za pomocą jednorazowego kodu QR.
+description: Sparuj aplikację OpenChamber na telefonie z komputerem za pomocą jednorazowego kodu QR.
 ---
 
 # Połącz urządzenie
 
-1. Na komputerze z OpenChamber otwórz **Ustawienia → Maszyny → Kto może korzystać z tego komputera**.
-2. Wybierz **Używaj tego komputera z telefonu lub innego komputera → Telefon (kod QR)** i nadaj telefonowi nazwę.
-3. Wybierz **Wszędzie**, aby korzystać z Wi-Fi w domu i [Private Relay](/pl/private-relay/) poza domem, **Tylko sieć domowa** dla Wi-Fi lub **Tylko ten komputer** dla aplikacji uruchomionych na tym samym komputerze.
-4. Utwórz kod. W aplikacji na telefonie naciśnij **Skanuj kod QR** i zeskanuj go.
+Zeskanuj jednorazowy kod QR, żeby dać [aplikacji OpenChamber na telefon](/pl/mobile/) dostęp do komputera. Aby połączyć inny komputer z OpenChamber, [użyj linku do parowania](/pl/remote-instances/#dodawanie-przez-link-do-parowania).
 
-Telefon pojawi się w sekcji **Kto może korzystać z tego komputera**. Tutaj możesz odebrać mu dostęp. Kod działa raz i wygasa, jeśli go nie użyjesz. Telefon otrzymuje własny token.
+## Parowanie urządzenia
 
-Aby połączyć inny komputer, użyj [łącza parowania](/pl/remote-instances/). Aplikacja na telefonie pokazuje na liście połączeń maszyny komputera, z którym jest połączona. Dotknij maszyny, aby się połączyć. Jeśli adres jest niedostępny, zeskanuj lub wklej łącze utworzone na tej maszynie.
+1. Na komputerze z OpenChamber otwórz **Ustawienia › Maszyny › Kto może korzystać z tego komputera**, naciśnij **Używaj tego komputera z telefonu lub innego komputera** i wybierz **Telefon (kod QR)**, żeby dostać kod QR.
+2. Nadaj urządzeniu nazwę (np. *Mój iPhone*), żeby później je rozpoznać.
+3. Wybierz, gdzie będziesz używać urządzenia:
+   - **Tylko ten komputer** — dla aplikacji działających na tym samym komputerze
+   - **Tylko sieć domowa** — łączy się bezpośrednio przez Wi-Fi. Gdy opcja **Zezwól też na szyfrowany relay poza domem** jest odznaczona, urządzenie nie działa poza tą siecią i nie dostaje powiadomień, bo powiadomienia docierają do telefonu przez internet
+   - **Wszędzie** — działa w domu i poza nim; ruch poza domem idzie przez [Private Relay](/pl/private-relay/), szyfrowany end-to-end tunel, który nie wymaga konfiguracji
+4. Naciśnij **Utwórz kod QR**.
+5. W aplikacji na telefonie stuknij **Skanuj kod QR** na ekranie połączenia lub na liście połączeń i zeskanuj kod.
 
-Na serwerze bez interfejsu uruchom `openchamber connect-url --port 3000 --qr`. Użyj `--relay` do dostępu poza domem lub uruchom serwer z `--lan`, aby korzystać z sieci domowej. W razie problemów zobacz [Dostęp zdalny](/pl/troubleshooting/remote-access/).
+Okno zamyka się, gdy telefon się połączy, a telefon pojawia się w sekcji **Kto może korzystać z tego komputera**. Jeśli nie chce się połączyć, zobacz [Dostęp zdalny](/pl/troubleshooting/remote-access/).
+
+## Dlaczego parowanie jest bezpieczne
+
+- **Kod QR jest jednorazowy.** Przestaje działać w chwili, gdy urządzenie go użyje, i sam wygasa, jeśli nikt go nie użyje.
+- **Każde urządzenie dostaje własny token.** Zeskanowanie kodu nigdy nie ujawnia hasła interfejsu, a tokenem jednego urządzenia nie da się podszyć pod inne.
+- **Masz wszystko pod kontrolą.** Każdy wpis pokazuje, jak i kiedy urządzenie uzyskało dostęp. Możesz go odebrać w dowolnej chwili.
+- **Ruch poza domem jest szyfrowany end-to-end.** Przy opcji **Wszędzie** ruch spoza twojej sieci idzie przez [Private Relay](/pl/private-relay/), który nie może odczytać tego, co przez niego przechodzi.
+
+## Zarządzanie sparowanymi urządzeniami
+
+Otwórz **Ustawienia → Maszyny → Kto może korzystać z tego komputera**. Wybierz **Unieważnij** przy wpisie telefonu, żeby zakończyć jego dostęp.
+
+Telefon ma własną listę połączeń. Gdy jest połączony, otwórz tę listę, żeby zobaczyć **Twoje maszyny**. Stuknij maszynę, żeby połączyć z nią telefon. Jeśli telefon nie może dotrzeć do jej adresu, zeskanuj lub wklej link do parowania utworzony na tej maszynie.
+
+## Łączenie z wiersza poleceń
+
+Jeśli serwer działa bez interfejsu (żaden UI nie jest otwarty), utwórz link połączenia w terminalu na tej maszynie.
+
+Dla urządzenia w tej samej sieci:
+
+```bash
+openchamber connect-url --port 3000 --qr
+```
+
+Dla urządzenia, które ma się łączyć **z dowolnego miejsca** — odpowiednik wyboru **Wszędzie** w oknie:
+
+```bash
+openchamber connect-url --relay --qr
+```
+
+Link z `--relay` niesie obie drogi, tak jak w oknie: urządzenie łączy się bezpośrednio przez sieć lokalną, gdy dociera do serwera, a poza domem przechodzi na [Private Relay](/pl/private-relay/). Relay uruchamia się sam: działająca instancja odbiera link w ciągu minuty, a zatrzymana przy następnym uruchomieniu.
+
+> Droga bezpośrednia działa tylko wtedy, gdy serwer faktycznie nasłuchuje w twojej sieci. Domyślnie OpenChamber nasłuchuje tylko na samym komputerze — uruchom go z `--lan`, żeby był osiągalny przez Wi-Fi. Polecenie ostrzega (`[LAN_UNREACHABLE]`), gdy bezpośrednia droga linku nie zadziała z innych urządzeń; link z `--relay` nadal wtedy działa, tylko zawsze przez relay.
+
+Wypisany link i kod QR działają dokładnie tak samo jak te z okna ustawień — jednorazowe, wygasające, z możliwością unieważnienia.
+
+## Powiązane
+
+- [Private Relay](/pl/private-relay/) — jak działają połączenia „Wszędzie” i co relay widzi, a czego nie
+- [Aplikacje mobilne i PWA](/pl/mobile/) — zainstaluj aplikację na iOS lub Androida
+- [Maszyny](/pl/remote-instances/): połącz inny komputer przez link do parowania, jego adres lub SSH
+- [Dostęp zdalny](/pl/troubleshooting/remote-access/) — gdy urządzenie nie chce się połączyć

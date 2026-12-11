@@ -72,6 +72,8 @@ describe('gt instances', () => {
       '    user: dave',
       '  http://plain.example.com:',
       '    user: erin',
+      '  http://192.168.1.20:3000:',
+      '    user: frank',
     ].join('\n'));
 
     await expect(createGtCli({ execFile, readFile }).listInstances()).resolves.toEqual(['https://gitea.example.com', 'http://localhost:3000']);

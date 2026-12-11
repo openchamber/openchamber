@@ -119,7 +119,7 @@ describe('provider route capabilities', () => {
 
   it('refuses a source resolution for a provider the registry does not hold', async () => {
     const providers = createSourceControlProviders({ descriptors: createProviderDescriptors([acme]), loaders: {} });
-    const shell = registerProviderRoutes({ get: vi.fn(), post: vi.fn(), delete: vi.fn() }, { providers });
+    const shell = registerProviderRoutes({ get: vi.fn(), post: vi.fn(), delete: vi.fn(), use: vi.fn() }, { providers });
     await expect(shell.resolveChangeRequestSource({ context: { provider: 'sourcehut' } }))
       .rejects.toMatchObject({ code: 'INVALID_SOURCE_CONTROL_READ_CONTEXT', status: 400 });
   });

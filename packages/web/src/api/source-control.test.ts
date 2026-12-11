@@ -1456,6 +1456,28 @@ describe('createWebSourceControlAPI', () => {
     })).rejects.toMatchObject({ code: 'SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN' });
   });
 
+  it('keeps a confirmed plain-HTTP instance confirmed on capabilities, auth status and token save', async () => {
+    const api = createWebSourceControlAPI({ fetch: runtimeFetchMock });
+    const confirmed = { provider: 'gitlab', instance: 'http://192.168.1.20:8080/', insecureHttpConfirmed: true };
+    const confirmedQuery = new URLSearchParams({ instance: 'http://192.168.1.20:8080', allowInsecureHttp: '1' });
+    const status = { connected: false, accounts: [], cli: { available: false, disabled: true, active: false } };
+    runtimeFetchMock.mockResolvedValueOnce(Response.json({ identity: { provider: 'gitlab', instance: 'http://192.168.1.20:8080' } }));
+    runtimeFetchMock.mockResolvedValueOnce(Response.json(status));
+    runtimeFetchMock.mockResolvedValueOnce(Response.json({ connected: true }));
+    runtimeFetchMock.mockResolvedValueOnce(Response.json(status));
+
+    await api.capabilities(confirmed);
+    await expect(api.authStatus(confirmed)).resolves.toMatchObject({ instance: 'http://192.168.1.20:8080' });
+    await api.authSetToken(confirmed, 'secret-token');
+
+    expect(runtimeFetchMock.mock.calls.map(([path, init]) => [path, init?.query])).toEqual([
+      ['/api/source-control/gitlab/capabilities', confirmedQuery],
+      ['/api/source-control/gitlab/auth/status', confirmedQuery],
+      ['/api/source-control/gitlab/auth/token', confirmedQuery],
+      ['/api/source-control/gitlab/auth/status', confirmedQuery],
+    ]);
+  });
+
   it('normalizes GitLab identities and uses GitLab auth routes', async () => {
     const api = createWebSourceControlAPI({ fetch: runtimeFetchMock });
     runtimeFetchMock.mockResolvedValueOnce(Response.json({

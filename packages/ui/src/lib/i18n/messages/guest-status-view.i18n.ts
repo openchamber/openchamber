@@ -135,4 +135,22 @@ export const guestStatusViewI18n = {
     'chat.workStatus.guestView.pointNow': '{value} · עכשיו',
     'chat.workStatus.guestView.pointAgo': '{value} · לפני {seconds} שנ׳',
   },
+  it: {
+    'chat.workStatus.guestView.reading': 'Lettura',
+    'chat.workStatus.guestView.empty': 'Niente da mostrare ancora',
+    'chat.workStatus.guestView.unreachable': "Il servizio dell'estensione non ha risposto.",
+    'chat.workStatus.guestView.invalid': "Il servizio dell'estensione ha inviato qualcosa che l'app non può mostrare.",
+    'chat.workStatus.guestView.actionFailed': "L'estensione non ha potuto farlo.",
+    'chat.workStatus.guestView.pointNow': '{value} · ora',
+    'chat.workStatus.guestView.pointAgo': '{value} · {seconds} s fa',
+  },
+  gl: {
+    "chat.workStatus.guestView.reading": "Lendo",
+    "chat.workStatus.guestView.empty": "Aínda nada que amosar",
+    "chat.workStatus.guestView.unreachable": "O servizo da extensión non respondeu.",
+    "chat.workStatus.guestView.invalid": "O servizo da extensión enviou algo que a app non pode amosar.",
+    "chat.workStatus.guestView.actionFailed": "A extensión non puido facelo.",
+    "chat.workStatus.guestView.pointNow": "{value} · agora",
+    "chat.workStatus.guestView.pointAgo": "{value} · hai {seconds} s",
+  },
 } as const;

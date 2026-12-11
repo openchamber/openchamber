@@ -1,0 +1,48 @@
+---
+title: Hosts SSH e proxy
+description: Importa hosts SSH gardados e engade redireccións de porto SSH extra na app de escritorio.
+---
+
+# Hosts SSH e proxy
+
+Usa **Axustes → Máquinas** na app de escritorio para importar hosts SSH gardados e facer dispoñibles portos extra a través da mesma conexión SSH.
+
+> Os hosts SSH e o proxy SSH son funcións **só de escritorio**. Usan o cliente SSH do teu equipo.
+
+## Importa un host SSH
+
+OpenChamber pode ler hosts da túa configuración SSH local, o mesmo sitio que usan comandos como `ssh work-server`.
+
+1. Abre **Axustes → Máquinas → Usar outra máquina dende aquí → SSH**.
+2. Abre **Dende a configuración SSH** e escolle un host.
+3. Se o host é un patrón, introduce o destino real, como `deploy@app.example.com`.
+4. Selecciona **Conectar** nos axustes da máquina.
+
+Cando a conexión estea activa, usa o menú da fila da máquina para [cambiar a xanela a ela ou abrir unha separada](/gl/remote-instances/#estado-e-accións-da-máquina).
+
+## Engade redireccións de porto extra
+
+Abre o menú da fila da máquina SSH e escolle **Editar a conexión → Axustes avanzados → Redireccións de porto**. Selecciona **Engadir redirección** cando algo nun lado da conexión SSH necesite chegar a un porto do outro lado.
+
+OpenChamber admite tres tipos de redirección:
+
+- **Local (-L)** — abre un porto no teu equipo que se conecta a algo na máquina remota.
+- **Remota (-R)** — abre un porto na máquina remota que se conecta de volta ao teu equipo.
+- **Dinámica (-D)** — abre un proxy SOCKS local a través da conexión SSH.
+
+Para a maioría das vistas previas de apps e paneis que se executan na máquina remota, usa **Local (-L)**.
+
+## Usa o proxy SOCKS
+
+Escolle **Dinámica (-D)** cando queiras que outras ferramentas do teu equipo naveguen a través da máquina remota. OpenChamber abre un porto de proxy SOCKS local para esa conexión SSH.
+
+Cando a conexión estea lista, copia ou usa o enderezo do proxy local dende a fila da redirección. Configura o teu navegador ou ferramenta para usalo como proxy SOCKS5.
+
+## Mantelo privado
+
+Usa `127.0.0.1` ou `localhost` como hosts de enlace locais, a non ser que queiras expresamente que outros dispositivos da túa rede cheguen ao porto redirixido.
+
+## Relacionado
+
+- [Máquinas](/gl/remote-instances/): conecta por SSH, por enderezo ou cunha ligazón de vinculación
+- [Acceso remoto](/gl/troubleshooting/remote-access/) — cando SSH ou o acceso remoto non se conectan

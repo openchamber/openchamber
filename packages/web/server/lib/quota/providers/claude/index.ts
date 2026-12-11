@@ -1,10 +1,12 @@
 import { fetchWithOutboundProxy } from '../../../outbound-proxy.js';
 
 import { createHash } from 'crypto';
+import { z } from 'zod';
 
-import { buildResult } from '../../utils/index.js';
+import { buildResult, reportedNumber } from '../../utils/index.js';
 import type { ProviderUsage, QuotaResult } from '../../utils/contracts.js';
 import { readOpenCodeCredentials } from '../../../opencode/auth.js';
+import { activeCooldown, clearCooldowns, startCooldown } from '../../utils/cooldown.js';
 import type { LegacyAuthFile } from '../../../opencode/auth.js';
 import { findClaudeCredential, isClaudeConnected, readClaudeCredentialContext } from './auth.js';
 import type { ClaudeCredential, ClaudeCredentialContext } from './auth.js';
@@ -15,36 +17,27 @@ export const providerName = 'Claude';
 
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 const OAUTH_BETA_HEADER = 'oauth-2025-04-20';
-const DEFAULT_COOLDOWN_MS = 5 * 60 * 1000;
-const MAX_COOLDOWN_MS = 60 * 60 * 1000;
+export const CLAUDE_COOLDOWN = { fallbackMs: 5 * 60 * 1000, maxMs: 60 * 60 * 1000 };
+const RATE_LIMITED_ERROR = 'Rate limited. Retrying soon.';
 const REQUEST_TIMEOUT_MS = 15_000;
 const SESSION_EXPIRED_ERROR = 'Claude session expired. Open Claude Code to sign in again.';
 const USAGE_DENIED_ERROR = 'Anthropic does not let this Claude token read usage. A token from `claude setup-token` cannot; a Claude Code sign-in (`/login`) can.';
 const ACCOUNT_CHANGED_ERROR = 'Claude usage account changed. Refresh usage again.';
 
 let cachedUsage: { fingerprint: string; usage: ProviderUsage; planLabel: string | null } | null = null;
-let cooldownUntil = 0;
 type PendingFetch = { context: ClaudeCredentialContext; promise: Promise<QuotaResult> };
 let pendingFetch: PendingFetch | null = null;
-let lastFingerprint: string | null = null;
 
 const fingerprintOf = (credential: ClaudeCredential) =>
   createHash('sha256').update(`${credential.accessToken}\0${credential.refreshToken ?? ''}`).digest('hex');
 
-const cooldownFromHeader = (response: Response) => {
-  const raw = response.headers.get('retry-after');
-  const retryAfter = raw ? Number(raw) : Number.NaN;
-  if (Number.isFinite(retryAfter) && retryAfter >= 0) {
-    return Math.min(retryAfter * 1000, MAX_COOLDOWN_MS);
-  }
-  const retryAt = raw ? Date.parse(raw) : Number.NaN;
-  if (Number.isFinite(retryAt) && retryAt > Date.now()) {
-    return Math.min(retryAt - Date.now(), MAX_COOLDOWN_MS);
-  }
-  return DEFAULT_COOLDOWN_MS;
-};
+const accountOf = ({ accountLabel, source }: ClaudeCredential) => ({
+  accountLabel: accountLabel ?? null,
+  accountSource: source === 'keychain' || source === 'credentials-file' ? 'claude-code' as const
+    : source === 'env' ? 'claude-env' as const : undefined,
+});
 
-const cachedResultFor = (fingerprint: string, planLabel: string | null) => {
+const cachedResultFor = (fingerprint: string, credential: ClaudeCredential) => {
   if (!cachedUsage || cachedUsage.fingerprint !== fingerprint) return null;
   return buildResult({
     providerId,
@@ -52,7 +45,8 @@ const cachedResultFor = (fingerprint: string, planLabel: string | null) => {
     ok: true,
     configured: true,
     usage: cachedUsage.usage,
-    planLabel: planLabel ?? cachedUsage.planLabel
+    planLabel: credential.planLabel ?? cachedUsage.planLabel,
+    ...accountOf(credential),
   });
 };
 
@@ -63,6 +57,41 @@ export const isConfigured = (auth: LegacyAuthFile) => {
   if (!isClaudeConnected(auth)) return false;
   const context = readClaudeCredentialContext();
   return Boolean(context.configDir || context.error || findClaudeCredential(auth, context));
+};
+
+const requestUsage = (accessToken: string, signal: AbortSignal, redirect: RequestRedirect = 'follow') => fetchWithOutboundProxy(USAGE_URL, {
+  method: 'GET',
+  redirect,
+  headers: {
+    Authorization: `Bearer ${accessToken}`,
+    'anthropic-beta': OAUTH_BETA_HEADER
+  },
+  signal
+});
+
+const legacyAccountWindow = z.looseObject({ utilization: reportedNumber });
+const accountAmount = z.looseObject({ amount_minor: reportedNumber.nullish() }).nullish();
+const accountQuotaPayload = z.looseObject({
+  limits: z.array(z.looseObject({ kind: z.string(), percent: z.unknown() }).refine(({ kind, percent }) =>
+    !['session', 'weekly_all', 'weekly_scoped'].includes(kind) || reportedNumber.safeParse(percent).success)).nullish(),
+  five_hour: legacyAccountWindow.nullish(),
+  seven_day: legacyAccountWindow.nullish(),
+  spend: z.looseObject({ enabled: z.boolean(), percent: reportedNumber.nullish(), used: accountAmount, limit: accountAmount }).nullish(),
+}).refine((payload) => 'limits' in payload || 'five_hour' in payload || 'seven_day' in payload || 'spend' in payload);
+
+export const readClaudeAccountUsage = async ({ accessToken }: { accessToken: string }, deadline: AbortSignal) => {
+  const cooldown = activeCooldown(providerId, accessToken);
+  if (cooldown) return { status: 'cooldown', ...cooldown } as const;
+  const response = await requestUsage(accessToken, AbortSignal.any([deadline, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]), 'error');
+  if (response.status === 401) return { status: 'expired' } as const;
+  if (response.status === 403) return { status: 'unsupported' } as const;
+  if (response.status === 429) return { status: 'cooldown', ...startCooldown(providerId, accessToken, response, CLAUDE_COOLDOWN) } as const;
+  if (!response.ok) return { status: 'transient' } as const;
+  const payload = accountQuotaPayload.safeParse(await response.json());
+  if (!payload.success) return { status: 'transient' } as const;
+  const usage = toClaudeUsage(payload.data);
+  if (payload.data.spend?.enabled && !usage.windows.extra_usage) return { status: 'transient' } as const;
+  return { status: 'fresh', usage, planLabel: null } as const;
 };
 
 const fetchQuotaUncoalesced = async (context: ClaudeCredentialContext, isCurrent: () => boolean) => {
@@ -82,32 +111,20 @@ const fetchQuotaUncoalesced = async (context: ClaudeCredentialContext, isCurrent
   if (!isCurrent()) return failure(ACCOUNT_CHANGED_ERROR);
 
   const fingerprint = fingerprintOf(credential);
-  if (lastFingerprint !== null && lastFingerprint !== fingerprint) {
-    cachedUsage = null;
-    cooldownUntil = 0;
-  }
-  lastFingerprint = fingerprint;
 
   const expiresAt = credential.expiresAt;
   if (expiresAt !== null && Number.isFinite(expiresAt) && expiresAt > 0 && expiresAt <= Date.now()) {
     return failure(SESSION_EXPIRED_ERROR);
   }
 
-  if (Date.now() < cooldownUntil) {
-    return cachedResultFor(fingerprint, credential.planLabel)
-      ?? failure('Rate limited. Retrying soon.');
+  if (activeCooldown(providerId, credential.accessToken)) {
+    return cachedResultFor(fingerprint, credential)
+      ?? failure(RATE_LIMITED_ERROR);
   }
 
   let response;
   try {
-    response = await fetchWithOutboundProxy(USAGE_URL, {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${credential.accessToken}`,
-        'anthropic-beta': OAUTH_BETA_HEADER
-      },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-    });
+    response = await requestUsage(credential.accessToken, AbortSignal.timeout(REQUEST_TIMEOUT_MS));
   } catch (error) {
     if (error instanceof DOMException && error.name === 'TimeoutError') return failure('Request timed out');
     return failure(error instanceof Error ? error.message : 'Request failed');
@@ -116,9 +133,9 @@ const fetchQuotaUncoalesced = async (context: ClaudeCredentialContext, isCurrent
   if (!isCurrent()) return failure(ACCOUNT_CHANGED_ERROR);
 
   if (response.status === 429) {
-    cooldownUntil = Date.now() + cooldownFromHeader(response);
-    return cachedResultFor(fingerprint, credential.planLabel)
-      ?? failure('Rate limited. Retrying soon.');
+    startCooldown(providerId, credential.accessToken, response, CLAUDE_COOLDOWN);
+    return cachedResultFor(fingerprint, credential)
+      ?? failure(RATE_LIMITED_ERROR);
   }
 
   if (response.status === 401) {
@@ -152,7 +169,8 @@ const fetchQuotaUncoalesced = async (context: ClaudeCredentialContext, isCurrent
     ok: true,
     configured: true,
     usage,
-    planLabel: credential.planLabel
+    planLabel: credential.planLabel,
+    ...accountOf(credential),
   });
 };
 
@@ -188,13 +206,12 @@ export const fetchQuota = () => {
 
 export const forgetClaudeUsage = () => {
   cachedUsage = null;
-  cooldownUntil = 0;
+  clearCooldowns(providerId);
   pendingFetch = null;
 };
 
 export const resetClaudeQuotaCache = () => {
   cachedUsage = null;
-  cooldownUntil = 0;
+  clearCooldowns(providerId);
   pendingFetch = null;
-  lastFingerprint = null;
 };

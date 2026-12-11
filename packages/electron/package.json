@@ -17,10 +17,10 @@
   "devDependencies": {
     "@effect/platform-node": "4.1.0",
     "@electron/rebuild": "^4.2.0",
-    "@opencode/plugin": "2.4.6",
-    "@opencode/schema": "2.4.6",
-    "@opencode/server": "2.4.6",
-    "@opencode/util": "2.4.6",
+    "@opencode/plugin": "2.5.1",
+    "@opencode/schema": "2.5.1",
+    "@opencode/server": "2.5.1",
+    "@opencode/util": "2.5.1",
     "effect": "4.1.0",
     "electron": "^45.6.1",
     "electron-builder": "^26.0.0",
@@ -100,6 +100,7 @@
       "!**/node_modules/7zip-bin/!(${os})/**/*",
       "!**/node_modules/7zip-bin/win/!(${arch}){,/**}",
       "!node_modules/node-pty/prebuilds/!(${platform}-${arch}){,/**}",
+      "!**/node_modules/{sherpa-onnx,piper-phonemize}-{darwin,linux,win}-!(${arch}){,/**}",
       "!**/node_modules/@vscode/ripgrep-*{,/**}",
       "!**/node_modules/@lydell/node-pty*{,/**}",
       "!**/node_modules/@parcel/watcher*{,/**}",
@@ -138,6 +139,7 @@
         "to": "notifier"
       }
     ],
+    "beforePack": "scripts/before-pack.cjs",
     "afterPack": "scripts/after-pack.cjs",
     "directories": {
       "buildResources": "resources/icons",

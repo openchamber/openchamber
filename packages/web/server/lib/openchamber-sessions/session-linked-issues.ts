@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { isDeepStrictEqual } from 'node:util';
-import { GUEST_ATTACH_URL_MAX } from '@openchamber/sdk';
+import { GUEST_ATTACH_URL_MAX, isAppUrlScheme } from '@openchamber/sdk';
 import type { JsonValue } from '@opencode/client';
 import type { SessionPayload } from './routes.js';
 import type { SessionMetadata } from './session-metadata-store.js';
@@ -28,7 +28,13 @@ const linkedEntrySchema = z.looseObject({
 
 const extensionOwnerSchema = z.object({ sessionId: z.string(), storageId: z.string() });
 type ExtensionLinkOwner = z.infer<typeof extensionOwnerSchema>;
-const httpUrl = z.url({ protocol: /^https?$/ }).trim().max(GUEST_ATTACH_URL_MAX);
+const linkAddress = (value: string) => {
+  if (!URL.canParse(value)) return null;
+  const url = new URL(value);
+  const scheme = url.protocol.slice(0, -1);
+  return scheme === 'https' || scheme === 'http' || isAppUrlScheme(scheme) ? url.href : null;
+};
+const linkUrl = z.string().trim().max(GUEST_ATTACH_URL_MAX).refine((value) => linkAddress(value) !== null, 'expected an http(s) or app link');
 const extensionLinkScope = z.object({
   id: z.string().min(1),
   storageId: z.string().min(1),
@@ -38,12 +44,12 @@ const extensionLinkOperationSchema = z.discriminatedUnion('operation', [
   z.object({
     operation: z.literal('link'),
     extension: extensionLinkScope,
-    entry: linkedEntrySchema.extend({ kind: z.literal('guest'), identifier: z.string().min(1), url: httpUrl }),
+    entry: linkedEntrySchema.extend({ kind: z.literal('guest'), identifier: z.string().min(1), url: linkUrl }),
   }),
   z.object({
     operation: z.literal('unlink'),
     extension: extensionLinkScope,
-    url: httpUrl,
+    url: linkUrl,
   }),
 ]);
 type ExtensionLinkOperation = z.infer<typeof extensionLinkOperationSchema>;
@@ -133,12 +139,6 @@ export const buildLinkedIssuesPatch = (metadata: SessionMetadata | JsonValue | u
   }
   if (next === current || JSON.stringify(next) === JSON.stringify(current)) return null;
   return { openchamber: { linked_issues: next } };
-};
-
-const linkAddress = (value: string) => {
-  if (!URL.canParse(value)) return null;
-  const url = new URL(value);
-  return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null;
 };
 
 export const buildExtensionLinksPatch = (

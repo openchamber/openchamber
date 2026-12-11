@@ -1111,8 +1111,8 @@ the muted action color / check in `status.success`, one icon size up because
 the glyph draws small), quick archive/delete, the menu. Pin/unpin lives in the
 menu only. Touch layouts (`alwaysShowActions`) keep Track / Done in the menu.
 At rest a row in work shows a grey check only while Jev's done hint is
-current (`isDoneSuggested`); the composer shows the same hint as a top row
-(`components/chat/SessionDoneHintRow.tsx`). The phone's session swipe actions
+current (`isDoneSuggested`) and the done hint setting is on; the composer shows
+the same hint as a top row (`components/chat/SessionDoneHintRow.tsx`). The phone's session swipe actions
 run left to right by how often they are used on a phone: archive, pin
 (top-level rows), Track / Done (rows that are works, feature on), delete, rename;
 AI rename sits inside the rename editor. Phone rows also show the goal glyph and the permission/question badges
@@ -2189,10 +2189,11 @@ same "Name worktrees by branch" naming) with the server icon added: it takes the
 one-line row's leading slot, with the local worktree icon right after it so the
 row still reads as a worktree, and leads the detailed meta line; the tooltip
 names the machine and the branch. The owning machine reports the worktree's
-task name, branch and pin. A worktree the hub lists before that report describes
-it (just created, or chosen in the composer) is still a worktree group with
-every worktree action; its branch comes from the machine's Git status, and only
-a reported worktree gets a row with no sessions in it. Work rows take their
+task name, branch and pin, and only a worktree in that report is a worktree
+group. A session in any other folder of the machine (a worktree the machine no
+longer has, one the hub remembers from the composer, a sub-folder) is an
+ordinary row of the project's root group, as a session of a deleted local
+worktree is, so no worktree action is offered on a folder that is not one. Work rows take their
 actions from `useWorktreeWork`, so the desktop and phone rows of every placement
 (the project, Pinned, In work, a folder) offer what the local twin offers
 (`works/machineWorkActions.test.tsx`). Git actions address the project on that machine;
@@ -2217,15 +2218,52 @@ and a busy machine pushed local sessions down. In the root group every session
 ranks by time and Show more caps them together; the server icon on each row
 keeps the machine visible.
 
-### Why a listed machine worktree keeps its actions before the report
+### Why a session whose folder is gone is shown in Archived
+
+A worktree or folder removed behind the app's back (`git worktree remove`, an
+agent or a script cleaning up) leaves its sessions in a folder that no longer
+exists. On this computer the registered-folder filter used to drop them: they
+were in no project, not in search and not in Archive, while the same session on
+a machine was listed with nothing said and its panels failed with Retry. Now
+both sides ask the folder's own computer (`lib/locations/folderPresence.ts`),
+and a root session whose folder is gone is shown in Archived: the project's
+archived bucket (shown inline in VS Code), the Archive page, search's Archived
+block and the phone, all
+from one set (`list/goneFolderArchive.ts`). The placement is derived, never
+written: the session is not archived, no Unarchive is offered for it (Archive
+and Delete are), and when the folder is back the next check puts it under its
+project again. A check that failed or a machine that did not answer moves
+nothing.
+
+The project list would otherwise fill with leftovers after every cleanup
+(maintainer decision, 2026-12-09). What the person placed stays where they put
+it, with a warning mark naming the machine: a pinned session, one filed in a
+folder, one tracked in In work. A running session is not moved while it runs.
+An open tab stays open. Opened from Archived the session reads as before: the
+header says the folder no longer exists, Git, files, changes, terminal,
+walkthrough, the pull request panel and preview show one calm state
+(`FolderGonePane`), and the composer is read-only with Move session (this
+computer) or Move to the main checkout (a machine, the session's own project).
+
+Its project comes from its OpenCode project: through the configured project
+whose canonical folder is that project's, for a machine session too when no
+live session of the project is left on the machine. The OpenCode project list
+is always this server's own (`opencodeClient.listProjects` asks without a
+folder); it used to follow the open folder, so with a machine session open it
+held the machine's projects under the machine's paths.
+
+### Why only a reported machine worktree is a worktree row
 
 The hub learns a machine's worktrees from its project report, read on a probe:
-every minute on a direct route, and on the relay only at start. A worktree made
-after the last read had no metadata, so its row lost rename, pin, archive and
-delete, and Mark done did not archive, with nothing to tell the user why. The
-hub now reads the report again when the machine announces a worktree change
-(`web/server/lib/nodes/DOCUMENTATION.md`, *Probing*); until that read lands, a
-worktree the hub already lists is treated as one.
+every minute on a direct route, and on the relay only at start. Rows built from
+anything else lied in both directions: a worktree made after the last read lost
+rename, pin, archive and delete, and a path the hub only remembered (the
+composer's choice survives in the machine-projects cache) kept every worktree
+action after the machine had removed it, so Archive failed with "Not a worktree
+of this repository". The hub now reads the report again when the machine
+announces a worktree change (`web/server/lib/nodes/DOCUMENTATION.md`,
+*Probing*), so the report is the authority within about a second, and a folder
+it does not list is treated as a folder.
 
 ### Why Settings opens the project in the project tree
 

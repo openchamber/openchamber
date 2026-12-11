@@ -29,6 +29,7 @@ type TrackerAuthStore = {
 const EMPTY_ENTRY: TrackerAuthEntry = { status: null, isLoading: false, hasChecked: false };
 
 const inFlight = new Map<TrackerProviderId, Promise<TrackerAuthStatusWithError | null>>();
+const followUp = new Set<TrackerProviderId>();
 let authGeneration = 0;
 
 export const useTrackerAuthStore = create<TrackerAuthStore>((set, get) => {
@@ -44,7 +45,10 @@ export const useTrackerAuthStore = create<TrackerAuthStore>((set, get) => {
       if (!trackers) return current.status;
       if (current.hasChecked && !options?.force) return current.status;
       const pending = inFlight.get(provider);
-      if (pending) return pending;
+      if (pending) {
+        if (options?.force) followUp.add(provider);
+        return pending;
+      }
 
       const generation = authGeneration;
       patch(provider, { isLoading: true });
@@ -64,8 +68,12 @@ export const useTrackerAuthStore = create<TrackerAuthStore>((set, get) => {
           });
           return null;
         }
-      })().finally(() => {
+      })().then(async (status) => {
         if (inFlight.get(provider) === request) inFlight.delete(provider);
+        if (generation === authGeneration && followUp.delete(provider)) {
+          return get().refreshStatus(trackers, provider, { force: true });
+        }
+        return status;
       });
       inFlight.set(provider, request);
       return request;
@@ -77,6 +85,7 @@ export const useTrackerAuthStore = create<TrackerAuthStore>((set, get) => {
     resetForRuntimeSwitch: () => {
       authGeneration += 1;
       inFlight.clear();
+      followUp.clear();
       set({ entries: {} });
     },
   };
@@ -91,6 +100,14 @@ export const isTrackerConnected = (entry: TrackerAuthEntry | undefined): boolean
 export const currentTrackerAccountId = (entry: TrackerAuthEntry | undefined): string => {
   const status = entry?.status;
   return status?.connected ? status.account?.id ?? '' : '';
+};
+
+export const trackerAccountIdOn = (entry: TrackerAuthEntry | undefined, instance: string | null | undefined): string => {
+  if (!instance) return currentTrackerAccountId(entry);
+  const status = entry?.status;
+  const current = status?.connected ? status.account ?? null : null;
+  if (current && current.instance === instance) return current.id;
+  return status?.accounts?.find((account) => account.instance === instance && account.status !== 'invalid')?.id ?? '';
 };
 
 export async function refreshTrackers(trackers: TrackerAPI | undefined): Promise<void> {

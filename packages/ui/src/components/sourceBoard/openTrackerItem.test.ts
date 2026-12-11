@@ -71,7 +71,7 @@ test('Linear links open the board only with an available connected integration',
       await act(async () => host.querySelector('button')?.click());
       if (available && connected) {
         expect(external).toEqual([]);
-        expect(useSourceBoardStore.getState().trackerFocus).toEqual({ provider: 'linear', identifier: 'OPE-282' });
+        expect(useSourceBoardStore.getState().trackerFocus).toEqual({ provider: 'linear', identifier: 'OPE-282', instance: 'https://linear.app', url });
         expect(useUIStore.getState().isSourceBoardOpen).toBe(true);
       } else {
         expect(external).toEqual([url]);
@@ -214,7 +214,7 @@ describe('trackerTargetOfUrl', () => {
     expect(trackerTargetOfUrl('https://github.com/openchamber/openchamber/issues/4483', urls, trackers)).toEqual({ source: 'repository', kind: 'issue' });
     expect(trackerTargetOfUrl('https://gitlab.com/group/sub/app/-/merge_requests/7', urls, trackers)).toEqual({ source: 'repository', kind: 'pull' });
     expect(trackerTargetOfUrl('https://gitlab.com/group/sub/app/-/issues/3', urls, trackers)).toEqual({ source: 'repository', kind: 'issue' });
-    expect(trackerTargetOfUrl('https://linear.app/openchamber/issue/ope-282/some-title', urls, trackers)).toEqual({ source: 'tracker', provider: 'linear', identifier: 'OPE-282' });
+    expect(trackerTargetOfUrl('https://linear.app/openchamber/issue/ope-282/some-title', urls, trackers)).toEqual({ source: 'tracker', provider: 'linear', identifier: 'OPE-282', instance: 'https://linear.app' });
   });
 
   test('leaves anything else to the browser', () => {
@@ -260,7 +260,7 @@ describe('tracker links', () => {
 
   test('a tracker the UI has no code for opens and labels through its served patterns', () => {
     const acme = createTrackerUrlMatcher([linearLikeTrackerDescriptor(), acmeTrackerDescriptor()]);
-    expect(trackerTargetOfUrl('https://tickets.example.com/t/OPS-7', urls, acme)).toEqual({ source: 'tracker', provider: 'acme-tickets', identifier: 'OPS-7' });
+    expect(trackerTargetOfUrl('https://tickets.example.com/t/OPS-7', urls, acme)).toEqual({ source: 'tracker', provider: 'acme-tickets', identifier: 'OPS-7', instance: 'https://tickets.example.com' });
     expect(trackerItemLabel('https://tickets.example.com/t/OPS-7', urls, acme)).toBe('OPS-7');
   });
 });
@@ -276,4 +276,44 @@ describe('a provider the UI has no code for', () => {
     // Without its descriptor the link is nobody's.
     expect(trackerTargetOfUrl(link, urls, trackers)).toBeNull();
   });
+});
+
+test('a stored app link asks before it opens, as the same link does in a message', async () => {
+  const browser = new Window({ url: 'http://localhost' });
+  const descriptors = new Map<string, PropertyDescriptor | undefined>();
+  for (const [key, value] of Object.entries({
+    window: browser, document: browser.document, navigator: browser.navigator,
+    HTMLElement: browser.HTMLElement, Element: browser.Element, IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+  }
+  const { getAppLinkConfirmationSnapshot, settleAppLinkConfirmation } = await import('@/components/chat/appLinkConfirmation');
+  const external: string[] = [];
+  browser.open = (url) => { external.push(String(url)); return null; };
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const url = 'obsidian://open?vault=V&file=P';
+  function Link() {
+    const open = useOpenTrackerItem();
+    return React.createElement('button', { onClick: () => open(url, '/repo') }, 'Open note');
+  }
+  try {
+    await act(async () => root.render(React.createElement(Link)));
+    await act(async () => host.querySelector('button')?.click());
+    expect(getAppLinkConfirmationSnapshot()?.url).toBe(url);
+    expect(external).toEqual([]);
+    await act(async () => settleAppLinkConfirmation('cancel'));
+    expect(getAppLinkConfirmationSnapshot()).toBeNull();
+    expect(external).toEqual([]);
+  } finally {
+    settleAppLinkConfirmation('cancel');
+    await act(async () => root.unmount());
+    await browser.happyDOM.close();
+    for (const [key, descriptor] of descriptors) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
 });

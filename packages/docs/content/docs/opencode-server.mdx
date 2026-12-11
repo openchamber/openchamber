@@ -154,9 +154,9 @@ openchamber tunnel stop --port 3000
 
 Stopping the tunnel does not restart the service or the app.
 
-## "OpenCode is restarting"
+## "OpenCode isn't answering"
 
-While the server is starting or restarting, OpenChamber shows an "OpenCode is restarting" state and pauses requests until it's ready. This is normal right after launch or a restart. If it never clears, see [OpenCode connection](/troubleshooting/opencode-connection/).
+When OpenChamber starts slowly, it says **Startup is taking longer than expected…** until OpenCode is ready. If OpenCode stops responding later, OpenChamber shows **OpenCode isn't answering** with **Restart OpenCode**, **Check again** and **Copy logs**. You can keep reading and writing meanwhile; sending waits until OpenCode is back. If it doesn't come back, see [OpenCode connection](/troubleshooting/opencode-connection/).
 
 ## Related
 

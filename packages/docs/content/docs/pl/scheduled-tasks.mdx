@@ -12,15 +12,16 @@ Zaplanowane zadanie uruchamia za Ciebie prompt według harmonogramu — na przyk
 1. Otwórz okno zaplanowanych zadań z paska bocznego sesji.
 2. Dodaj zadanie i nadaj mu nazwę.
 3. Wybierz, kiedy się uruchamia:
-   - **daily** — o jednej lub kilku porach każdego dnia
-   - **weekly** — w wybrane dni tygodnia i godziny
-   - **once** — jedna data i godzina
+   - **Codziennie** — o jednej lub kilku porach każdego dnia
+   - **Co tydzień** — w wybrane dni tygodnia i godziny
+   - **Jednorazowo** — jedna data i godzina
+   - **Cron** — dowolne wyrażenie cron
 4. Ustaw, co robi: prompt do wysłania oraz dostawcę, model i agenta do użycia. Promptem może być polecenie z ukośnikiem, jak `/review`.
 5. Zapisz i upewnij się, że zadanie jest włączone.
 
-Dowolne zadanie możesz uruchomić natychmiast za pomocą **run now**, aby sprawdzić, czy robi to, czego oczekujesz.
+Dowolne zadanie możesz uruchomić natychmiast za pomocą **Uruchom teraz**, aby sprawdzić, czy robi to, czego oczekujesz.
 
-Zaznacz **Uruchom jako cel**, aby uruchomienie doprowadziło prompt do końca zamiast zatrzymywać się po jednej odpowiedzi — zobacz [Cele sesji](/session-goals/).
+Zaznacz **Uruchom jako cel**, aby uruchomienie doprowadziło prompt do końca zamiast zatrzymywać się po jednej odpowiedzi — zobacz [Cele sesji](/pl/session-goals/).
 
 ## Uruchamianie tylko wtedy, gdy jest co robić
 
@@ -44,6 +45,49 @@ To polecenie wypisuje jedną linię dla każdego otwartego issue z etykietą `bu
 - Widzi to samo środowisko co inne polecenia aplikacji: `PATH` Twojej powłoki logowania, zmienne z **Ustawienia → Ogólne → Zmienne środowiskowe** (zobacz [Zmienne środowiskowe](/pl/environment/)) i [środowisko projektu](/pl/projects/#środowisko-projektu).
 - **Uruchom teraz** też sprawdza polecenie, więc pokazuje, co zrobi następne zaplanowane uruchomienie.
 - Gdy prompt jest poleceniem z ukośnikiem, polecenie decyduje tylko o tym, czy zadanie się uruchomi. Jego wynik nie jest dodawany.
+
+## Pętle: zaplanowane zadania jako pliki Markdown
+
+**Pętla** to zaplanowane zadanie zdefiniowane jako przenośny plik Markdown, który możesz zatwierdzić w repozytorium. Wrzuć plik do `.agents/loops/` i otwórz listę zaplanowanych zadań, żeby go zsynchronizować — bez restartu serwera:
+
+```markdown
+---
+name: daily-digest
+schedule: "0 9 * * *"
+enabled: true
+model: anthropic/claude-sonnet-4-5
+agent: plan
+timezone: Europe/Kyiv
+---
+Summarize repository changes since yesterday and post the digest.
+```
+
+### Gdzie leżą pliki
+
+- **Zakres projektu** — `.agents/loops/*.md` w katalogu projektu lub w dowolnym katalogu nadrzędnym aż do katalogu głównego worktree git.
+- **Zakres użytkownika** — `~/.agents/loops/*.md` dotyczy każdego projektu, który otwierasz.
+
+Jeśli pętla projektu i pętla użytkownika mają tę samą nazwę, wygrywa pętla projektu.
+
+### Pola
+
+| Pole | Znaczenie |
+|---|---|
+| `name` | Nazwa zadania (wymagana, maks. 80 znaków). |
+| `schedule` | Wyrażenie cron (wymagane) — pliki pętli obsługują tylko cron. |
+| `enabled` | Ustaw `true`, żeby uruchamiać. Pętle są **domyślnie wyłączone**, więc zatwierdzenie pliku nigdy samo nie uruchamia zadania. Pętla, która przyszła z repozytorium, czeka też, aż włączysz ją w zaplanowanych zadaniach na swoim komputerze, i ponownie po zmianie jej harmonogramu, modelu lub promptu. Pętle w `~/.agents/loops` uruchamiają się już przy samym `true`. |
+| `model` | `provider/model` (wymagane), np. `anthropic/claude-sonnet-4-5`. |
+| `agent` | Agent do użycia (opcjonalnie). |
+| `timezone` | Strefa czasowa IANA (opcjonalnie, domyślnie strefa serwera). |
+| `check` | Polecenie powłoki dla **Uruchom tylko, jeśli** (opcjonalnie). Pętla, która przyszła z repozytorium, uruchamia je dopiero po tym, jak włączysz pętlę na swoim komputerze, a zmiana polecenia znów wymaga twojej zgody. |
+| treść | Prompt do wykonania (wymagany). Może być poleceniem z ukośnikiem, jak `/review src/`. |
+
+### Jak działają pętle
+
+- **Plik jest nadrzędny**, dopóki istnieje. **Edytuj** otwiera go we wbudowanym edytorze plików, przełącznik włączenia aktualizuje jego frontmatter, a usunięcie zadania usuwa plik Markdown po potwierdzeniu. **Uruchom teraz** nadal jest dostępne.
+- Stan wykonania (ostatnie uruchomienie, następne uruchomienie, status) jest przechowywany w konfiguracji projektu i nigdy nie trafia z powrotem do pliku Markdown.
+- Zmiana pola `name` zmienia nazwę zadania w miejscu. Jeśli pliku pętli chwilowo nie da się sparsować (w trakcie edycji, konflikt scalania), zadanie zachowuje ostatnią poprawną definicję, dopóki plik nie zostanie naprawiony.
+- Harmonogramy codzienne, cotygodniowe i jednorazowe oraz ustawienia celu są dostępne tylko w interfejsie; pliki pętli zawsze używają cron.
 
 ## Jak wygląda sukces
 

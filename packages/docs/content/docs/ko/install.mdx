@@ -36,7 +36,7 @@ macOS, Windows, Linux의 `.deb`·`.rpm` 빌드에서는 서버가 별도 프로�
 - **로그인 시 OpenChamber 시작**도 켜져 있으면 로그인할 때 창이나 트레이 아이콘 없이 서버만 시작됩니다. macOS는 시스템 설정의 로그인 항목에 백그라운드 항목으로 표시합니다.
 - 활성 상태 보기나 작업 관리자에는 **OpenChamber Server**로 표시되며, **OpenCode**와 **OpenChamber Git**이 함께 보입니다.
 
-AppImage는 앱을 종료하면 서버도 멈춥니다. 관리자는 모든 사용자의 백그라운드 서버를 끌 수 있습니다. [보안](/ko/security/)을 참고하세요.
+AppImage는 앱을 종료하면 서버도 멈춥니다. 관리자는 모든 사용자의 백그라운드 서버를 끌 수 있습니다. [보안](/ko/security/#데스크톱-서버가-백그라운드에서-실행되지-않게-하기)을 참고하세요.
 
 ## 웹 + PWA
 
@@ -55,4 +55,33 @@ CLI가 출력한 URL(보통 `http://localhost:3000`)을 여세요. OpenChamber �
 
 ## 모바일
 
-TestFlight로 iPhone 앱을, 최신 릴리스에서 Android 앱을 설치한 뒤 컴퓨터와 페어링하세요. [모바일 앱 & PWA](/ko/mobile/)에서 두 단계를 모두 안내합니다.
+TestFlight로 iPhone 앱을, 최신 릴리스에서 Android 앱을 설치한 뒤 컴퓨터와 페어링하세요. [모바일 앱](/ko/mobile/)에서 두 가지를 모두 안내합니다.
+
+## Docker
+
+릴리스마다 웹 앱이 Linux x86_64와 ARM64용 컨테이너 이미지 `ghcr.io/openchamber/openchamber`로 게시됩니다. OpenCode가 포함되어 있으며 root가 아닌 사용자로 실행됩니다. 컨테이너는 자기 자신 밖에서도 수신 대기하므로 UI 비밀번호가 필요합니다.
+
+```bash
+docker run -d --name openchamber -p 127.0.0.1:3000:3000 \
+  -e OPENCHAMBER_UI_PASSWORD=be-creative-here \
+  -v openchamber-config:/home/openchamber/.config \
+  -v openchamber-data:/home/openchamber/.local \
+  -v openchamber-ssh:/home/openchamber/.ssh \
+  -v openchamber-workspaces:/home/openchamber/workspaces \
+  ghcr.io/openchamber/openchamber:latest
+```
+
+`http://localhost:3000`을 여세요. 볼륨 덕분에 컨테이너를 교체해도 설정, 세션, SSH 키, 프로젝트가 유지됩니다. 프로젝트는 `/home/openchamber/workspaces`에 클론하세요. `latest`는 최신 릴리스입니다. 특정 릴리스로 고정하려면 버전을 태그로 쓰세요(예: `:2.8.0`).
+
+## Nix
+
+NixOS나 Nix가 있는 Linux에서는 OpenChamber 저장소의 flake로 같은 앱을 빌드할 수 있습니다.
+
+```bash
+nix run github:openchamber/openchamber        # web server on http://localhost:3000
+nix run github:openchamber/openchamber#gui    # desktop app
+```
+
+flake는 `packages.openchamber`와 `packages.openchamber-desktop`, 그리고 `host`, `port`, `openFirewall`, `uiPasswordFile`을 갖춘 systemd 모듈 `nixosModules.openchamber`도 제공합니다. 비밀번호 파일은 systemd의 `LoadCredential`로 읽으므로, root 소유의 0400 비밀 파일도 기본 동적 사용자로 작동합니다.
+
+업데이트는 flake를 통해 이루어집니다. 패키징된 OpenCode CLI는 Nix 스토어 경로가 스스로 업데이트할 수 없기 때문에 앱 내 업데이트가 꺼져 있습니다. 업데이트하려면 flake를 가져와 다시 빌드하세요.

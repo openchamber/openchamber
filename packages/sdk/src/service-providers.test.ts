@@ -456,10 +456,19 @@ describe('tracker provider contract', () => {
     expect(readTrackerProviderRequest(call({ input: [] }))).toBeNull();
   });
 
-  test('the nine methods, the two writes and their deadlines', () => {
+  test('only auth.status may come with no instance', () => {
+    const status = { method: 'auth.status', session: { ...session, instance: null, account: null }, input: {} };
+    expect(readTrackerProviderRequest(call(status))?.session).toEqual({ instance: null, handle: 'h-1', account: null });
+    expect(readTrackerProviderRequest(call({ ...status, session: { ...status.session, instance: 'https://youtrack.example.com' } }))?.session.instance).toBe('https://youtrack.example.com');
+    expect(readTrackerProviderRequest(call({ ...status, session: { ...status.session, instance: '' } }))).toBeNull();
+    expect(readTrackerProviderRequest(call({ session: { ...session, instance: null } }))).toBeNull();
+  });
+
+  test('the eleven methods, the two writes and their deadlines', () => {
     expect(TRACKER_PROVIDER_METHODS).toEqual([
-      'auth.probe', 'auth.verify', 'items.list', 'items.get', 'items.updateState', 'items.liveSummaries', 'states.list', 'containers.list', 'comments.create',
+      'auth.probe', 'auth.verify', 'auth.status', 'items.list', 'items.get', 'items.updateState', 'items.liveSummaries', 'states.list', 'containers.list', 'filters.list', 'comments.create',
     ]);
+    expect(trackerProviderTimeoutMs('auth.status')).toBe(15_000);
     expect(TRACKER_PROVIDER_WRITE_METHODS).toEqual(['items.updateState', 'comments.create']);
     expect(isTrackerProviderMethod('items.list')).toBe(true);
     expect(isTrackerProviderMethod('listIssues')).toBe(false);
@@ -507,6 +516,10 @@ describe('tracker provider contract', () => {
     };
     expect(schemas.data['auth.verify'].safeParse({ account: { id: 'u-1', login: 'mona', name: 'Mona' } }).success).toBe(true);
     expect(schemas.data['auth.verify'].safeParse({ account: { id: 'u-1', login: null } }).success).toBe(true);
+    expect(schemas.data['auth.status'].safeParse({ account: { id: 'u-1', login: 'mona' }, instance: 'https://youtrack.example.com' }).success).toBe(true);
+    expect(schemas.data['auth.status'].safeParse({ account: null }).success).toBe(true);
+    expect(schemas.data['auth.status'].safeParse({}).success).toBe(false);
+    expect(schemas.data['auth.status'].safeParse({ account: null, instance: '' }).success).toBe(false);
     expect(schemas.data['auth.verify'].safeParse({ account: { id: '', login: 'mona' } }).success).toBe(false);
     expect(schemas.data['auth.probe'].safeParse({ supported: false, message: 'Not a YouTrack server' }).success).toBe(true);
     expect(schemas.data['items.list'].safeParse({ items: [summary], cursor: null, hasMore: false }).success).toBe(true);
@@ -533,11 +546,31 @@ describe('tracker provider contract', () => {
     expect(schemas.data['containers.list'].safeParse({ containers: [{ id: 'e-1', key: null, name: 'Epic', kind: 'epic' }] }).success).toBe(false);
     expect(schemas.data['containers.list'].safeParse({ containers: [{ id: 'b-1', key: null, name: 'Board', kind: 'board', parent: { id: 'p-1', key: 'PROJ', name: 'Project', kind: 'project' } }] }).success).toBe(false);
     expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, container: { id: 'p-1', key: 'PROJ', name: 'Project', kind: 'project' } }], cursor: null, hasMore: false }).success).toBe(true);
+    expect(schemas.data['filters.list'].safeParse({ filters: [{ id: 'f-1', name: 'My queue' }] }).success).toBe(true);
+    expect(schemas.data['filters.list'].safeParse({ filters: [] }).success).toBe(true);
+    expect(schemas.data['filters.list'].safeParse({ filters: [{ id: 'f-1' }] }).success).toBe(false);
+    expect(schemas.data['filters.list'].safeParse({ filters: [{ id: 'f-1', name: 'My queue', jql: 'project = X' }] }).success).toBe(false);
+    expect(schemas.data['filters.list'].safeParse({ filters: Array.from({ length: 101 }, (_, index) => ({ id: `f-${index}`, name: `Filter ${index}` })) }).success).toBe(false);
     expect(schemas.data['comments.create'].safeParse({ comment: { id: 'c-9' } }).success).toBe(true);
     expect(schemas.data['comments.create'].safeParse({ comment: null }).success).toBe(true);
     expect(schemas.data['comments.create'].safeParse({ comment: { id: 'c-9', body: 'echo' } }).success).toBe(false);
     expect(schemas.envelope.safeParse({ ok: false, error: { message: 'Not found', status: 404, code: 'NOT_FOUND' } }).success).toBe(true);
     expect(schemas.outboundRequest.safeParse({ method: 'GET', path: 'https://evil.example/x' }).success).toBe(false);
+  });
+
+  test('an answer may say how the account is doing, bounded and only beside data', () => {
+    const schemas = trackerProviderSchemasV1;
+    expect(schemas.envelope.safeParse({ ok: true, data: {}, health: { state: 'ok' } }).success).toBe(true);
+    expect(schemas.envelope.safeParse({ ok: true, data: {}, health: { state: 'needs-attention', reason: 'The token was revoked' } }).success).toBe(true);
+    expect(schemas.envelope.safeParse({ ok: true, data: {}, health: { state: 'needs-attention', reason: 'x'.repeat(256) } }).success).toBe(true);
+    expect(schemas.envelope.safeParse({ ok: true, data: {} }).success).toBe(true);
+    expect(schemas.envelope.safeParse({ ok: true, data: {}, health: { state: 'needs-attention' } }).success).toBe(false);
+    expect(schemas.envelope.safeParse({ ok: true, data: {}, health: { state: 'needs-attention', reason: '' } }).success).toBe(false);
+    expect(schemas.envelope.safeParse({ ok: true, data: {}, health: { state: 'needs-attention', reason: '   ' } }).success).toBe(false);
+    expect(schemas.envelope.safeParse({ ok: true, data: {}, health: { state: 'needs-attention', reason: 'x'.repeat(257) } }).success).toBe(false);
+    expect(schemas.envelope.safeParse({ ok: true, data: {}, health: { state: 'expiring' } }).success).toBe(false);
+    expect(schemas.envelope.safeParse({ ok: true, data: {}, health: { state: 'ok', reason: 'fine' } }).success).toBe(false);
+    expect(schemas.envelope.safeParse({ ok: false, error: { message: 'Not found' }, health: { state: 'ok' } }).success).toBe(false);
   });
 });
 

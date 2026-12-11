@@ -1,5 +1,7 @@
 import type { ChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
 
+import { holdSelectionCommentDictation } from './selectionCommentDictation';
+
 export interface SelectionCommentHandoff {
     plainText: string;
     markdownText: string;
@@ -7,6 +9,7 @@ export interface SelectionCommentHandoff {
     anchor: ChatQuoteAnchor;
     commentText: string;
     pastedImages: ReadonlyMap<string, File>;
+    dictationKey: string;
 }
 
 const HANDOFF_TTL_MS = 2000;
@@ -23,6 +26,7 @@ export const leaveSelectionComment = (key: string, owner: symbol, draft: Selecti
     const now = Date.now();
     dropExpired(now);
     handoffs.set(key, { draft, owner, expires: now + HANDOFF_TTL_MS });
+    holdSelectionCommentDictation(draft.dictationKey, HANDOFF_TTL_MS);
 };
 
 export const takeSelectionComment = <T>(

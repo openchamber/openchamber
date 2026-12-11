@@ -7,6 +7,7 @@ import type { useComposerDraftText } from './useComposerDraftText';
 import type { useComposerColumn } from './useComposerColumn';
 import type { ComposerSendHandlers } from './composerSendHandlers';
 import React from 'react';
+import { isChatActionUnavailable, useChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import { useInputStore } from '@/sync/input-store';
 import { getChatDraftIdentityKey } from '@/lib/chatDraftPersistence';
 import { appendWithLineBreaks } from '../../composer/text';
@@ -36,6 +37,7 @@ export function useComposerExternalSubmits({
     const { handleSubmit } = submission;
     const { submitPresetPrompt } = sendActions;
     const { configCatalogLoaded, currentProviderId, currentModelId, mailboxTarget } = selection;
+    const offline = useChatActionUnavailable();
 
     React.useEffect(() => {
         const pending = immediateBtwSubmitRef.current;
@@ -45,7 +47,8 @@ export function useComposerExternalSubmits({
             return;
         }
         immediateBtwSubmitRef.current = null;
-        void handleSubmit({ presetText: pending.text });
+        if (isChatActionUnavailable()) setMessage(appendWithLineBreaks(composerText.get(), pending.text));
+        else void handleSubmit({ presetText: pending.text });
     });
 
     React.useEffect(() => {
@@ -58,7 +61,7 @@ export function useComposerExternalSubmits({
 
     React.useEffect(() => {
         if (pendingDraftSubmit == null || columnPinned) return;
-        if (draftSubmitDraftId === pendingDraftSubmit.draftId && (!configCatalogLoaded || !currentProviderId || !currentModelId)) return;
+        if (!offline && draftSubmitDraftId === pendingDraftSubmit.draftId && (!configCatalogLoaded || !currentProviderId || !currentModelId)) return;
         const text = useInputStore.getState().consumePendingDraftSubmit(draftSubmitDraftId);
         if (!text) return;
         const composerHolds = getCurrentInputSnapshot().hasContent
@@ -68,7 +71,7 @@ export function useComposerExternalSubmits({
             return;
         }
         setMessage(text);
-        void handleSubmitRef.current({ presetText: text });
-    }, [columnPinned, composerText, configCatalogLoaded, currentModelId, currentProviderId, draftSubmitDraftId, getCurrentInputSnapshot, mailboxTarget, pendingDraftSubmit, setMessage, handleSubmitRef]);
+        if (!offline && !isChatActionUnavailable()) void handleSubmitRef.current({ presetText: text });
+    }, [columnPinned, composerText, configCatalogLoaded, currentModelId, currentProviderId, draftSubmitDraftId, getCurrentInputSnapshot, mailboxTarget, offline, pendingDraftSubmit, setMessage, handleSubmitRef]);
 
 }

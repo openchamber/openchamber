@@ -28,7 +28,7 @@ jobs:
       (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login != 'openchamber-bot[bot]' && (github.event.comment.body == '/oc-review' || startsWith(github.event.comment.body, '/oc-review ') || github.event.comment.body == '@openchamber-bot review' || startsWith(github.event.comment.body, '@openchamber-bot review '))) ||
       (github.event_name == 'pull_request_review_comment' && github.event.comment.user.login != 'openchamber-bot[bot]' && (github.event.comment.body == '/oc-review' || startsWith(github.event.comment.body, '/oc-review ') || github.event.comment.body == '@openchamber-bot review' || startsWith(github.event.comment.body, '@openchamber-bot review ')))
     runs-on: ubuntu-latest
-    # Read access for the contribution gate check.
+    # Read access for the in-house issue check.
     permissions:
       contents: read
       issues: read
@@ -62,14 +62,13 @@ jobs:
           script: |
             const {
               COMMITTED_MEDIA,
-              GATE_LABEL,
-              GATE_MARKER,
+              IN_HOUSE_GATE,
               MISSING_SCREENSHOTS,
               UNPROVEN_RUNTIME,
-              evaluateContributionGate,
               evaluateRuntimeProof,
               evaluateVisualEvidence,
               isWaived,
+              linkedInHouseIssues,
               listPullFiles,
             } = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/pr-checks.cjs`);
             const { owner, repo } = context.repo;
@@ -77,8 +76,7 @@ jobs:
             const files = await listPullFiles({ github, owner, repo, pr });
 
             const failing = [];
-            const gate = await evaluateContributionGate({ github, owner, repo, pr, files, workspace: process.env.GITHUB_WORKSPACE });
-            if (!gate.exempt && !gate.passes) failing.push({ name: "contribution gate", label: GATE_LABEL, marker: GATE_MARKER });
+            if ((await linkedInHouseIssues({ github, owner, repo, pr })).length > 0) failing.push({ name: "links an in-house issue", ...IN_HOUSE_GATE });
             const evidence = evaluateVisualEvidence({ pr, files });
             if (evidence.committedMedia.length > 0) failing.push({ name: "evidence in the branch", ...COMMITTED_MEDIA });
             if (evidence.missingScreenshots) failing.push({ name: "no screenshot", ...MISSING_SCREENSHOTS });
@@ -470,9 +468,8 @@ jobs:
           fi
           echo "Author role: $role"
           echo "role=$role" >> "$GITHUB_OUTPUT"
-          # The list the contribution gate reads (pr-checks.cjs), from the base
-          # branch: a review_comment run checks out the PR's merge ref, where a PR
-          # could add its own author. A failed read leaves the author untrusted.
+          # The trusted-contributor list, from the base branch: a review_comment
+          # run checks out the PR's merge ref, where a PR could add its own author. A failed read leaves the author untrusted.
           trusted="no"
           if list="$(gh api "repos/${GITHUB_REPOSITORY}/contents/.github/trusted-contributors?ref=${PR_BASE_REF}" \
               -H 'Accept: application/vnd.github.raw')" \

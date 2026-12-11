@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { referencePickerI18n } from './reference-picker.i18n';
 
-const locales = ['en', 'de', 'fr', 'nl', 'es', 'ja', 'pt-BR', 'uk', 'ko', 'pl', 'zh-CN', 'zh-TW', 'tr'] as const;
+const locales = ['en', 'de', 'fr', 'nl', 'es', 'ja', 'pt-BR', 'uk', 'ko', 'pl', 'zh-CN', 'zh-TW', 'tr', 'it', 'gl'] as const;
 
 // Words these languages use as is, so the translation is the English word.
 const sameAsEnglish = {
@@ -14,6 +14,8 @@ const sameAsEnglish = {
   uk: ['references.picker.tab.mergeRequests', 'references.picker.tab.issues', 'references.picker.tab.pulls'],
   pl: ['references.picker.tab.issues', 'references.picker.preview.review', 'references.picker.preview.commitsSingle', 'references.picker.filter.group.status'],
   tr: ['references.picker.preview.commitsSingle'],
+  it: ['references.picker.filter.tracker.state.backlog', 'references.picker.preview.team', 'references.picker.preview.branch', 'references.picker.preview.commitsSingle'],
+  gl: ['references.picker.tab.mergeRequests', 'references.picker.tab.issues', 'references.picker.tab.pulls', 'references.picker.preview.commitsSingle', 'references.picker.preview.commitsPlural'],
 } satisfies Partial<Record<(typeof locales)[number], readonly string[]>>;
 
 const allowedSame = (locale: string): readonly string[] => Object.entries(sameAsEnglish).find(([name]) => name === locale)?.[1] ?? [];

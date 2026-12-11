@@ -1,0 +1,92 @@
+---
+title: Sesións en curso
+description: Mantén o traballo que estás facendo na parte superior da barra lateral ata que o marques como feito.
+---
+
+# Sesións en curso
+
+Cada sesión na que envías unha mensaxe pon o seu traballo no bloque **En curso** da parte superior da barra lateral, e queda alí ata que o marques como feito, por moito tempo que pase dende a última vez que o abriches. Os teus proxectos gardan todo o que fixeches; En curso contén só o que aínda non remataches.
+
+## Que é un traballo
+
+A barra lateral lista traballos, non sesións soltas. Un traballo é:
+
+- **un worktree** con todas as súas sesións, amosado como unha soa fila co nome da tarefa (mira [Sesións de worktree](/gl/worktrees/)), ou
+- **unha sesión no cartafol propio do teu proxecto**, co que saíu dela aniñado debaixo: os seus subaxentes, a súa revisión, as súas bifurcacións e as preguntas á parte que gardaches, e as sesións que o seu axente iniciou por ti.
+
+Fai clic na fila para abrila; a frecha da súa esquerda abre as sesións que ten debaixo.
+
+## Onde atopalo
+
+O bloque **En curso** está na barra lateral baixo Chats, enriba dos teus proxectos ou da lista por tempo. Un traballo que está nel sae do seu proxecto, así que cada traballo aparece unha soa vez. Para mantelo tamén baixo o seu proxecto, abre **Personalizar seccións…** no menú de visualización da barra lateral e activa **Tamén en proxectos** na fila En curso. A busca lístao unha vez, no bloque En curso.
+
+Cada fila ocupa unha liña: o título e o seu estado, cunha marca de cor cando ten unha pull request ou unha issue. As filas ordénanse pola actividade máis recente, así que non amosan data. Pasa o rato por riba dunha fila para ver o seu proxecto, a rama, a hora e as ligazóns, ou activa **Filas detalladas** no menú de visualización para amosalos baixo o título. As filas detalladas aplícanse tamén baixo os teus proxectos; as sesións de dentro dun traballo quedan nunha liña.
+
+As sesións fixadas teñen o seu propio bloque **Fixadas** enriba de En curso; para telas só baixo os seus proxectos, desactiva o interruptor de Fixadas en **Personalizar seccións…**. Unha sesión ou un worktree fixado queda fóra de En curso. Para que os fixados poidan estar en curso coma calquera outro, activa **Tamén en curso** na fila Fixadas de **Personalizar seccións…**, ou **As fixadas poden estar en curso** no menú de visualización do teléfono. Entón aparecen nos dous bloques, e o axuste aplícase en todos os teus dispositivos. Desactivalo saca os fixados de En curso.
+
+A lista de sesións do teléfono é igual. O seu menú de visualización ten **Amosar tamén o que está en curso baixo os proxectos** como elemento propio. As súas filas ocupan dúas liñas salvo que desactives **Filas detalladas**, e a frecha que abre un traballo está sempre á vista, xa que non hai onde pasar o rato.
+
+Se creas seccións propias en **Personalizar seccións…**, En curso só lista os traballos que non amosa ningunha delas. As seccións filtradas por estado, como **En execución** ou **Agarda resposta**, e os grupos de proxectos non sacan traballos de En curso. Agocha unha sección e os seus traballos volven.
+
+## Como entran as sesións
+
+Envía unha mensaxe nunha sesión e entra en En curso. Isto vale para calquera sesión dun proxecto, incluídas as sesións en worktrees. Un worktree novo entra en canto o creas, mentres o borrador que se abre nel aínda está sen enviar.
+
+Unha sesión que marcaches como feita volve cando envías nela unha mensaxe nova.
+
+Os chats, as sesións arquivadas, as sesións de revisión e as execucións de [tarefas programadas](/gl/scheduled-tasks/) nunca entran por si soas; bifurca unha execución para seguir traballando nela, e a bifurcación si entra. Un subaxente nunca pon en curso a súa sesión nai.
+
+Despois de [mover unha sesión a outra máquina](/gl/move-session-to-machine/), a orixinal sae de **En curso**. Ábrea dende o proxecto para atopar a ligazón á sesión na máquina de destino.
+
+## Nomes das tarefas
+
+O axente pon nome a cada traballo segundo a súa tarefa en canto esta está clara, en poucas palabras, como "Arranxo do tempo de espera do inicio de sesión". Un worktree garda o nome na descrición da súa rama, así que o ves en calquera sitio onde abras o repositorio; unha sesión no cartafol do proxecto colle o nome como título. Renoméao ti e o teu nome mantense: o axente nunca renomea unha tarefa que nomeaches ti.
+
+## Seguir e rematar unha sesión a man
+
+- **Seguir:** pasa o rato por riba dunha fila e preme o ollo, ou escolle **Seguir como en curso** no menú da sesión.
+- **Rematar:** pasa o rato por riba dunha fila do bloque e preme a marca de verificación, ou escolle **Marcar como feito** no menú. Marcalo como feito remata o traballo enteiro: todas as súas sesións que aínda estaban en curso.
+
+Marcar como feito un worktree sácao de En curso e déixao onde está. Para arquivalo tamén ao marcalo como feito, activa **Arquivar un worktree ao marcalo como feito** en **Axustes → Sesións**: o cartafol desaparece, e as súas sesións, os seus cambios e a súa rama agardan na páxina Arquivo, listos para restaurar. Se unha sesión de alí aínda está en marcha, o worktree queda.
+
+No teléfono, despraza unha fila cara a un lado para chegar á mesma acción.
+
+Os chats non teñen o ollo: son conversas sen máis.
+
+### "Este traballo parece rematado"
+
+Cun [provedor de clasificación](/gl/classification-providers/) configurado, Jev revisa cada quenda dunha sesión en curso. Cando unha quenda parece o final do traballo (o axente informa de traballo rematado, non segue por si mesmo, non agarda a túa resposta e non ofrece nada máis), Jev deixa unha pista en vez de pechar nada:
+
+- unha marca de verificación gris na fila da sesión na barra lateral
+- unha franxa enriba do editor: **Este traballo parece rematado.** cun botón **Marcar como feito**
+
+A pista aparece cando levas 10 minutos sen dicir nada despois da quenda, para que non estorbe mentres pasas dun paso ao seguinte. Preme **Marcar como feito** se Jev ten razón. Se non, simplemente segue: a pista desaparece coa túa seguinte mensaxe. Sen provedor de clasificación non hai pista, e marcas ti as sesións como feitas.
+
+## Resumo e suxestión da seguinte mensaxe
+
+Despois de que o axente remate e a sesión quede en silencio un minuto, OpenChamber pode escribir dúas cousas co teu modelo pequeno (mira [Provedores, modelos e axentes](/gl/providers/)):
+
+- **Resumo:** un recordatorio curto do que se fixo e de como están as cousas, amosado baixo a última resposta e na información emerxente da sesión na barra lateral
+- **Suxestión:** a seguinte mensaxe que probablemente enviarías, como unha fila na parte superior do editor; fai clic nela para poñer o texto no editor, nunca se envía soa
+
+Se Jev está dispoñible, OpenChamber pregúntalle primeiro se a quenda os precisa. Un simple "grazas, iso é todo" despois dun traballo real segue recibindo resumo, pero a suxestión omítese cando non queda nada por facer, e o modelo pequeno nin se chama cando ningún dos dous é útil. Sen Jev xéranse os dous despois de cada quenda, coma antes.
+
+Actívaos ou desactívaos en **Axustes → Chat → Asistencia da sesión**.
+
+## Axustes
+
+Abre **Axustes → Sesións → Sesións en curso**. **Amosar as sesións en curso** está activado por defecto. Desactívao e a función enteira queda desactivada: sen bloque, e enviar unha mensaxe xa non pon sesións en curso.
+
+Para agochar só o bloque, desactiva o seu interruptor en **Personalizar seccións…** no menú de visualización da barra lateral. No teléfono, usa **Amosar o que está en curso** no menú de visualización.
+
+A limpeza de sesións mantén as sesións do bloque En curso. Para que caduquen coma calquera outra sesión, activa **Incluír as sesións «En curso»** en **Axustes → Sesións → Retención de sesións**. Está desactivado por defecto, e as sesións fixadas quedan en calquera caso.
+
+## Onde funciona
+
+O bloque e o seguimento e marcado como feito manuais funcionan en todas partes, VS Code incluído. Seguir as sesións ao enviar unha mensaxe, a pista de "parece rematado" e o filtro de Jev para os resumos precisan o servidor de OpenChamber, así que funcionan na aplicación de escritorio, na aplicación web e no teléfono, pero non en VS Code. En VS Code segues as sesións a man.
+
+## Relacionado
+
+- [Provedores de clasificación (Jev)](/gl/classification-providers/): configura a pista de "parece rematado"
+- [Chats](/gl/chats/): conversas que quedan fóra do traballo en curso
+- [Obxectivos da sesión](/gl/session-goals/): mantén o axente traballando cara a unha meta

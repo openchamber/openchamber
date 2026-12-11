@@ -1,28 +1,46 @@
 ---
 title: Maszyny
-description: Połącz komputery i telefony z OpenChamber oraz zarządzaj dostępem i limitami agentów.
+description: Połącz komputery i telefony z OpenChamber oraz zarządzaj dostępem i liczbą agentów.
 ---
 
 # Maszyny
 
-Otwórz **Ustawienia → Maszyny**, aby połączyć inny komputer, na którym działa OpenChamber. Jego [sesje pojawią się na pasku bocznym](/pl/sidebar/).
+W **Ustawienia → Maszyny** połączysz inny komputer, na którym działa OpenChamber. Gdy pojawi się na liście, możesz [otwierać jego sesje](/pl/sidebar/#sesje-na-innych-maszynach) w bieżącym oknie albo używać OpenChamber na tej maszynie w osobnym oknie.
 
-1. Na komputerze, który dodajesz, otwórz **Ustawienia → Maszyny → Kto może korzystać z tego komputera → Używaj tego komputera z telefonu lub innego komputera → Inny komputer**.
-2. Wpisz nazwę komputera, z którego się łączysz. Utwórz i skopiuj łącze.
-3. Na swoim komputerze otwórz **Ustawienia → Maszyny → Używaj innej maszyny z tego miejsca → Link parowania**, wklej łącze i dodaj maszynę.
+## Dodawanie przez link do parowania
 
-Maszyna pojawi się na liście. Łącze jest jednorazowe i wygasa, jeśli go nie użyjesz. W przypadku telefonu wybierz **Telefon (kod QR)** i [zeskanuj kod QR](/pl/connect-devices/).
+1. Na komputerze, który chcesz dodać, otwórz **Ustawienia → Maszyny → Kto może korzystać z tego komputera** i wybierz **Używaj tego komputera z telefonu lub innego komputera → Inny komputer**.
+2. Wpisz nazwę komputera, z którego będziesz się łączyć, wybierz **Utwórz link**, a potem **Kopiuj link**.
+3. Na komputerze, z którego się łączysz, otwórz **Ustawienia → Maszyny → Używaj innej maszyny z tego miejsca → Link do parowania**, wklej link i dodaj maszynę.
 
-W oknie **Używaj innej maszyny z tego miejsca** dostępne są też opcje **Adres** i **SSH**. Podaj adres osiągalny dla serwera OpenChamber. W przeglądarce wpisz hasło interfejsu, jeśli jest wymagane. Aplikacja desktopowa przyjmuje token i dodatkowe nagłówki. Przez internet użyj łącza parowania.
+Maszyna pojawi się w sekcji **Maszyny**. Link działa raz i wygasa, jeśli go nie użyjesz. Aby dać dostęp telefonowi, wybierz **Telefon (kod QR)** i [zeskanuj kod QR](/pl/connect-devices/).
 
-W przypadku SSH w przeglądarce wpisz adres, np. `user@host`, oraz port OpenChamber na tamtej maszynie. Serwer użyje własnych kluczy lub agenta SSH. W razie potrzeby może zainstalować OpenChamber. W aplikacji desktopowej wybierz [zapisany host SSH](/pl/ssh-hosts-proxying/) lub wpisz zwykłe polecenie SSH. Zobacz [Dostęp zdalny](/pl/troubleshooting/remote-access/), jeśli nie możesz się połączyć.
+## Dodawanie przez adres lub SSH
 
-Wiersz pokazuje stan połączenia, jego sposób, wersję i liczbę wolnych miejsc dla agentów. Rozwiń go, żeby zobaczyć projekty, w tym [projekty aktualizowane na bieżąco](/pl/projects-on-machines/). Menu pozwala otworzyć lub dodać projekt, zmienić nazwę lub limit agentów, **Uwzględnij w automatycznym wyborze maszyny**, ponowić połączenie i usunąć maszynę.
+Otwórz **Ustawienia → Maszyny → Używaj innej maszyny z tego miejsca** i wybierz sposób połączenia:
 
-Aplikacja desktopowa pozwala przełączyć bieżące okno, otworzyć osobne okno, otwierać połączenie przy starcie, zmienić ustawienia i łączyć lub rozłączać SSH. W przeglądarce wybierz **Otwórz w nowej karcie**, jeśli można bezpośrednio otworzyć adres.
+- **Adres**. Wpisz adres, do którego dociera twój serwer OpenChamber. W przeglądarce wpisz hasło interfejsu maszyny, jeśli je ma. Formularz adresu w aplikacji desktopowej przyjmuje token połączenia i dodatkowe nagłówki żądań. Do komputera po drugiej stronie internetu użyj linku do parowania.
+- **SSH**. W przeglądarce wpisz cel SSH, np. `user@host`, oraz port OpenChamber na tej maszynie. Serwer użyje swoich kluczy lub agenta SSH. Jeśli OpenChamber jeszcze tam nie działa, zaznacz **W razie potrzeby zainstaluj tam OpenChamber**. W aplikacji desktopowej wybierz zapisany host SSH albo wpisz polecenie SSH, którego zwykle używasz. Zobacz [Hosty SSH i proxy](/pl/ssh-hosts-proxying/).
 
-Usunięcie maszyny z listy pozostawia na niej pliki i sesje. Jeśli nie udało się odebrać dostępu, postępuj zgodnie z komunikatem lub odbierz dostęp na drugiej maszynie.
+Jeśli maszyna się nie łączy, zobacz [Dostęp zdalny](/pl/troubleshooting/remote-access/).
 
-W sekcji **Ten komputer** włącz **Uwzględnij w automatycznym wyborze maszyny**, aby zobaczyć **Limit jednoczesnych sesji**. Automatyczny wybór maszyny i agenci przepływów pracy przestają wysyłać tu pracę po osiągnięciu tej liczby aktywnych sesji. W ustawieniu **Folder na tym komputerze na projekty z innych maszyn** wybierz miejsce zapisu projektów.
+## Stan maszyny i działania
 
-**Kto może korzystać z tego komputera** pokazuje, jak i kiedy przyznano dostęp. Można go tu odebrać. Aby połączyć się ponownie, utwórz nowe łącze.
+Wiersz maszyny pokazuje jej nazwę, stan połączenia, sposób połączenia i wersję OpenChamber. Dla maszyn uwzględnianych w automatycznym wyborze maszyny wiersz pokazuje też wolne miejsca dla agentów. Rozwiń wiersz, żeby zobaczyć jej projekty i [projekty, które aktualizuje na bieżąco](/pl/projects-on-machines/).
+
+Menu wiersza pozwala otworzyć lub dodać projekt, zmienić nazwę maszyny, włączyć **Wysyłaj tu pracę, gdy jest miejsce**, zmienić **Agenci jednocześnie**, gdy ta opcja jest włączona, albo ponowić połączenie z maszyną offline. Dostępne działania zależą od połączenia:
+
+- **Desktop**. Wybierz **Przełącz to okno na nią**, żeby zmienić całe okno, albo **Otwórz w osobnym oknie**, żeby mieć otwarte oba. **Otwieraj przy starcie** ustawia ją jako połączenie startowe. **Edytuj połączenie** zmienia jego ustawienia. Połączenia SSH mają też **Połącz** lub **Rozłącz**.
+- **Przeglądarka**. Wybierz **Otwórz w nowej karcie**, gdy przeglądarka może bezpośrednio otworzyć adres maszyny.
+
+**Usuń** zdejmuje maszynę z listy, a jej sesje i pliki zostają na niej. Jeśli nie udało się odebrać dostępu, bo maszyna była offline, postępuj zgodnie z komunikatem w wierszu albo odbierz dostęp na drugiej maszynie.
+
+## Ten komputer
+
+- **Wysyłaj tu pracę, gdy jest miejsce** pozwala [automatycznemu wyborowi maszyny](/pl/agent-control-tool/#rozpoczynanie-sesji-na-innej-maszynie) wybierać ten komputer.
+- **Agenci jednocześnie** pojawia się, gdy ta opcja jest włączona. Automatyczny wybór maszyny i agenci przepływów pracy przestają wysyłać tu pracę, gdy działa tyle sesji.
+- **Gdzie inne maszyny klonują projekty** ustawia, dokąd ten komputer klonuje projekty z innych maszyn.
+
+## Kto może korzystać z tego komputera
+
+**Kto może korzystać z tego komputera** pokazuje połączenia, którym ten komputer dał dostęp, jak każde go uzyskało i kiedy. **Unieważnij** przy wpisie kończy jego dostęp. Aby połączyć się ponownie po unieważnieniu, utwórz na tym komputerze nowy link do parowania.

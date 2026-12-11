@@ -17,7 +17,7 @@ const helpers = [
   'node_modules/piper-phonemize-node/espeak-ng-data/phontab',
 ];
 
-const completeApp = () => [
+const completeApp = (target = { platform: process.platform, arch: process.arch }) => [
   ...['dist-bundle/entry.mjs', 'dist-bundle/main.mjs', 'dist-bundle/early-startup.mjs', 'dist-bundle/service.mjs', 'dist-bundle/agent.mjs', 'dist-bundle/server-build.json', 'preload.cjs', 'browser-panel-preload.cjs', 'package.json'],
   `${web}/package.json`,
   `${web}/build/server/index.js`,
@@ -25,7 +25,13 @@ const completeApp = () => [
   `${web}/build/bin/cli.js`,
 ].map((filePath) => ({ path: filePath, unpacked: false }))
   .concat(helpers.map((filePath) => ({ path: filePath, unpacked: true })))
-  .concat(process.platform === 'win32' ? [{ path: `node_modules/7zip-bin/win/${process.arch}/7za.exe`, unpacked: true }] : []);
+  .concat(speechAddons(target).map((filePath) => ({ path: filePath, unpacked: true })))
+  .concat(target.platform === 'win32' ? [{ path: `node_modules/7zip-bin/win/${target.arch}/7za.exe`, unpacked: true }] : []);
+
+const speechAddons = ({ platform = process.platform, arch = process.arch } = {}) => {
+  const os = platform === 'win32' ? 'win' : platform;
+  return [`node_modules/sherpa-onnx-${os}-${arch}/sherpa-onnx.node`, `node_modules/piper-phonemize-${os}-${arch}/piper-phonemize.node`];
+};
 
 const writeAsar = (directory, header) => {
   const json = Buffer.from(JSON.stringify(header), 'utf8');
@@ -47,11 +53,23 @@ test('Windows packages require an unpacked decoder for the target architecture',
   for (const arch of ['x64', 'arm64']) {
     const target = { platform: 'win32', arch };
     const decoder = `node_modules/7zip-bin/win/${arch}/7za.exe`;
-    const files = completeApp().filter((file) => !file.path.startsWith('node_modules/7zip-bin/'));
+    const files = completeApp(target).filter((file) => !file.path.startsWith('node_modules/7zip-bin/'));
     assert.deepEqual(findPackagedAppContentProblems(files, target), [`${decoder} is missing`]);
     assert.deepEqual(findPackagedAppContentProblems([...files, { path: decoder, unpacked: false }], target), [`${decoder} must be unpacked from the asar`]);
     assert.deepEqual(findPackagedAppContentProblems([...files, { path: decoder, unpacked: true }], target), []);
   }
+});
+
+test('Windows arm64 packages require the arm64 speech addons and reject the build host\'s', () => {
+  const target = { platform: 'win32', arch: 'arm64' };
+  const [sherpa, piper] = speechAddons(target);
+  const withoutAddons = completeApp(target).filter((file) => file.path !== sherpa && file.path !== piper);
+  assert.deepEqual(findPackagedAppContentProblems(withoutAddons, target), [`${sherpa} is missing`, `${piper} is missing`]);
+  const hostAddons = speechAddons({ platform: 'win32', arch: 'x64' }).map((filePath) => ({ path: filePath, unpacked: true }));
+  assert.deepEqual(findPackagedAppContentProblems([...completeApp(target), ...hostAddons], target), [
+    'sherpa-onnx-win-x64 must not be packaged; the speech worker loads only the target\'s addons',
+    'piper-phonemize-win-x64 must not be packaged; the speech worker loads only the target\'s addons',
+  ]);
 });
 
 test('packaging keeps only the target Windows decoder and no decoders on macOS or Linux', () => {
@@ -75,6 +93,15 @@ test('packaging keeps only the target Windows decoder and no decoders on macOS o
         }
       }
       assert.equal(filter(path.join(appDir, 'node_modules/7zip-bin/index.js'), { isDirectory: () => false }), true);
+      for (const speechOs of ['win', 'darwin', 'linux']) {
+        for (const speechArch of ['ia32', 'x64', 'arm64']) {
+          for (const addon of [`sherpa-onnx-${speechOs}-${speechArch}/sherpa-onnx.node`, `piper-phonemize-${speechOs}-${speechArch}/piper-phonemize.node`]) {
+            assert.equal(filter(path.join(appDir, 'node_modules', addon), { isDirectory: () => false }), speechArch === arch, `${targetOs}/${arch}: ${addon}`);
+          }
+        }
+      }
+      assert.equal(filter(path.join(appDir, 'node_modules/sherpa-onnx-node/addon.js'), { isDirectory: () => false }), true);
+      assert.equal(filter(path.join(appDir, 'node_modules/piper-phonemize-node/addon.js'), { isDirectory: () => false }), true);
       for (const [file, included] of [
         [`${web}/build/server/index.js`, true],
         [`${web}/build/server/index.js.map`, true],

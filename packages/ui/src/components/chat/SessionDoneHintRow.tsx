@@ -21,10 +21,11 @@ export const SessionDoneHintRow: React.FC<SessionDoneHintRowProps> = React.memo(
   const session = useSession(sessionId ?? '', directory);
   const status = useSessionStatus(sessionId ?? '', directory);
   const sessionWorkEnabled = useUIStore((state) => state.sessionWorkEnabled);
+  const sessionDoneHintEnabled = useUIStore((state) => state.sessionDoneHintEnabled);
   const [pending, setPending] = React.useState(false);
   const isIdle = !status || status.type === 'idle';
 
-  if (!sessionId || !session || !sessionWorkEnabled || !isIdle || !isDoneSuggested(session)) return null;
+  if (!sessionId || !session || !sessionWorkEnabled || !sessionDoneHintEnabled || !isIdle || !isDoneSuggested(session)) return null;
 
   const handleMarkDone = async () => {
     if (pending) return;

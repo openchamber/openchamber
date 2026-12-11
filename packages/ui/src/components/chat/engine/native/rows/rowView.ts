@@ -7,6 +7,7 @@ import type { NativeContext, NativeView } from '../types';
 import { createNativeAssistantMessage, type AssistantMessageInput } from '../assistant/assistantMessage';
 import { assistantRowInput } from '../assistant/assistantRowInput';
 import { createNativeUserMessage, type NativeUserMessage } from '../user/userMessage';
+import { groupAllKey } from '../../../lib/turns/timelineRows';
 import { EarlierLinesView, GroupLineView, TurnLineView } from './lines';
 import { TimelineNoticeView, isNoticeEntry } from './timelineNotice';
 import { TurnFoldView } from './turnFold';
@@ -111,7 +112,14 @@ export class RowView {
             return;
         }
         if (row.kind === 'turn-group') {
-            const input = { turn: entry.turn, parts: row.parts, open: row.open, onToggle: () => this.env.onToggleTurnActivity(row.key, { open: !row.open }) };
+            const { more } = row;
+            const input = {
+                turn: entry.turn,
+                parts: row.parts,
+                open: row.open,
+                onToggle: () => this.env.onToggleTurnActivity(row.key, { open: !row.open }),
+                more: more ? { ...more, onToggle: () => this.env.onToggleTurnActivity(groupAllKey(row.key), { open: !more.open }) } : null,
+            };
             if (this.content?.kind === 'group') this.content.view.update(input, this.context);
             else this.setContent({ kind: 'group', view: new GroupLineView(input, this.context) });
             return;

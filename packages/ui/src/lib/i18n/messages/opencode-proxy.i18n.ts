@@ -60,4 +60,12 @@ export const openCodeProxyI18n = {
     'opencode.proxy.unsupportedNode.title': 'OpenCode לא יכול להשתמש בפרוקסי שלך',
     'opencode.proxy.unsupportedNode.description': 'HTTP_PROXY מוגדר, אבל OpenCode רץ על Node {version}, ששולח בקשות ישירות. קריאות למודלים, הורדות מהרשת ושרתי MCP מרוחקים עלולים להיכשל. Node 22.21 או 24.5 ומעלה משתמשים בפרוקסי.',
   },
+  it: {
+    'opencode.proxy.unsupportedNode.title': "OpenCode non può usare il tuo proxy",
+    'opencode.proxy.unsupportedNode.description': "HTTP_PROXY è impostato, ma OpenCode gira su Node {version}, che invia le richieste direttamente. Chiamate ai modelli, recuperi web e server MCP remoti potrebbero non riuscire. Node 22.21 o 24.5 e successivi usano il proxy.",
+  },
+  gl: {
+    "opencode.proxy.unsupportedNode.title": "OpenCode non pode usar o teu proxy",
+    "opencode.proxy.unsupportedNode.description": "HTTP_PROXY está configurado, pero OpenCode execútase en Node {version}, que envía as solicitudes directamente. As chamadas a modelos, as descargas web e os servidores MCP remotos poden fallar. Node 22.21 ou 24.5 e posteriores usan o proxy.",
+  },
 };

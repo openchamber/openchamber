@@ -154,6 +154,7 @@ export function createRoutingRuntime({
   readSessionAgent = null,
   isSessionWarm = () => false,
   readToolCall = null,
+  afterAgentSwitch = null,
   now = Date.now,
 }: RoutingRuntimeOptions) {
   const hookDecisions = new Map<string, { at: number; result: Promise<HookPermissionVerdict> }>();
@@ -440,6 +441,7 @@ export function createRoutingRuntime({
     });
     if (!resolved) return null;
     await applySessionSelection(sessionId, directory, resolved);
+    if (resolved.agent && directory) await afterAgentSwitch?.(sessionId, directory);
     return resolved.decision;
   };
 

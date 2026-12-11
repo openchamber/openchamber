@@ -18,6 +18,8 @@ const LANGUAGE_NAMES = {
   tr: 'Turkish',
   ar: 'Arabic',
   he: 'Hebrew',
+  it: 'Italian',
+  gl: 'Galician',
 };
 
 const isLanguageTag = (value: unknown): value is string => typeof value === 'string';

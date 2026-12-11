@@ -10,13 +10,14 @@ import { describe, expect, it } from 'vitest';
 import { registerHubExchangeRoute } from './hub-exchange-route.js';
 import { createClientPairingRuntime } from './pairing.js';
 import { createRemoteClientAuthRuntime } from './remote-clients.js';
+import { isDeviceClientKind, isMachineClientKind } from './client-policy.js';
 import { resolveClientCreation } from './hub-clients.js';
 
 const HUB = 'hubServerIdAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
-const makeServer = async ({ refusesHub = false } = {}) => {
+const makeServer = async ({ machinesOff = false, devicesOff = false } = {}) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-hub-clients-test-'));
-  const refusesClientKind = (kind) => refusesHub && kind === 'hub';
+  const refusesClientKind = (kind) => (machinesOff && isMachineClientKind(kind)) || (devicesOff && isDeviceClientKind(kind));
   const clients = createRemoteClientAuthRuntime({ fsPromises: fs, path, crypto, storePath: path.join(dir, 'clients.json'), refusesClientKind });
   const pairing = createClientPairingRuntime({ fsPromises: fs, path, crypto, storePath: path.join(dir, 'pairing.json'), remoteClientAuthRuntime: clients, refusesClientKind });
   return { dir, clients, pairing };
@@ -113,14 +114,40 @@ describe('hub clients', () => {
     expect(resolveClientCreation({ clientKind: 'hub', hubServerId: HUB }, () => true)).toMatchObject({ ok: false, status: 403 });
   });
 
-  it('refuses hubs at pairing and at every request once the policy turns other machines off', async () => {
+  it('refuses hubs and other computers’ desktop windows at pairing, sign-in and every request once the policy turns other machines off, and keeps phones', async () => {
     const open = await makeServer();
     const hub = await redeem(open.pairing, await open.pairing.createPairingSession({ allowedClientKinds: ['hub'] }), { clientKind: 'hub', hubServerId: HUB });
-    const sameStoreClosed = createRemoteClientAuthRuntime({ fsPromises: fs, path, crypto, storePath: path.join(open.dir, 'clients.json'), refusesClientKind: (kind) => kind === 'hub' });
+    const window = await redeem(open.pairing, await open.pairing.createPairingSession(), { clientKind: 'desktop' });
+    const phone = await redeem(open.pairing, await open.pairing.createPairingSession(), { clientKind: 'mobile' });
+    const sameStoreClosed = createRemoteClientAuthRuntime({ fsPromises: fs, path, crypto, storePath: path.join(open.dir, 'clients.json'), refusesClientKind: isMachineClientKind });
     expect(await sameStoreClosed.authenticateBearerToken(hub.token)).toBeNull();
+    expect(await sameStoreClosed.authenticateBearerToken(window.token)).toBeNull();
+    expect(await sameStoreClosed.authenticateBearerToken(phone.token)).toMatchObject({ clientId: phone.client.id });
     expect((await open.clients.authenticateBearerToken(hub.token))?.client?.id).toBe(hub.client.id);
-    const closed = await makeServer({ refusesHub: true });
-    await expect(redeem(closed.pairing, await closed.pairing.createPairingSession({ allowedClientKinds: ['hub'] }), { clientKind: 'hub', hubServerId: HUB })).rejects.toThrow('Invalid or expired pairing session');
+
+    const closed = await makeServer({ machinesOff: true });
+    await expect(closed.pairing.createPairingSession({ allowedClientKinds: ['hub'] })).rejects.toMatchObject({ statusCode: 403, code: 'enterprise_mode' });
+    expect((await closed.pairing.createPairingSession()).pairing.allowedClientKinds).toEqual(['mobile']);
+    await expect(redeem(closed.pairing, await closed.pairing.createPairingSession(), { clientKind: 'desktop' })).rejects.toThrow('Invalid or expired pairing session');
+    await expect(closed.clients.createClient({ clientKind: 'desktop', dedupeKey: 'desktop:other', authMethod: 'password' })).rejects.toMatchObject({ statusCode: 403, code: 'enterprise_mode' });
+    expect(resolveClientCreation({ clientKind: 'desktop' }, isMachineClientKind)).toMatchObject({ ok: false, status: 403, answer: { code: 'enterprise_mode' } });
+    expect((await redeem(closed.pairing, await closed.pairing.createPairingSession(), { clientKind: 'mobile' })).client.clientKind).toBe('mobile');
+    expect((await closed.clients.createClient({ clientKind: 'desktop-local', dedupeKey: 'desktop-local' })).client.clientKind).toBe('desktop-local');
+  });
+
+  it('refuses every phone and other computer, at pairing, sign-in and every request, while the policy leaves devices no way in', async () => {
+    const open = await makeServer();
+    const phone = await redeem(open.pairing, await open.pairing.createPairingSession(), { clientKind: 'mobile' });
+    const hub = await redeem(open.pairing, await open.pairing.createPairingSession({ allowedClientKinds: ['hub'] }), { clientKind: 'hub', hubServerId: HUB });
+    const sameStoreClosed = createRemoteClientAuthRuntime({ fsPromises: fs, path, crypto, storePath: path.join(open.dir, 'clients.json'), refusesClientKind: isDeviceClientKind });
+    expect(await sameStoreClosed.authenticateBearerToken(phone.token)).toBeNull();
+    expect(await sameStoreClosed.authenticateBearerToken(hub.token)).toMatchObject({ clientId: hub.client.id });
+
+    const closed = await makeServer({ devicesOff: true });
+    await expect(closed.pairing.createPairingSession()).rejects.toMatchObject({ statusCode: 403, code: 'enterprise_mode' });
+    await expect(closed.clients.createClient({ clientKind: 'mobile', authMethod: 'password' })).rejects.toMatchObject({ statusCode: 403, code: 'enterprise_mode' });
+    expect((await closed.clients.createClient({ label: 'OpenChamber Desktop SSH', authMethod: 'password' })).client.clientKind).toBeNull();
+    expect((await closed.clients.createClient({ clientKind: 'desktop-local', dedupeKey: 'desktop-local' })).client.clientKind).toBe('desktop-local');
   });
 
   it('binds a hub exchanged by a device to that device: it ends with it and only it may replace it', async () => {

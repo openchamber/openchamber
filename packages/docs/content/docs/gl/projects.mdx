@@ -1,0 +1,60 @@
+---
+title: Proxectos
+description: Organiza o teu traballo en proxectos e cambia dun a outro.
+---
+
+# Proxectos
+
+Un proxecto é un cartafol do teu computador do que OpenChamber leva a conta, normalmente un código base. Cambiar de proxecto cambia o cartafol no que traballa o axente, xunto coas sesións e os axustes dese proxecto.
+
+## Engadir un proxecto
+
+Podes engadir un proxecto desde varios sitios:
+
+- a entrada **Engadir proxecto** na paleta de ordes
+- o botón **+** na parte superior da barra lateral de sesións
+- o explorador de cartafoles cando escolles un directorio
+
+Indícalle un cartafol e OpenChamber lémbrao. O nome sae do cartafol; podes cambialo máis tarde.
+
+## Cambiar de proxecto
+
+Escolle un proxecto na barra lateral para activalo. Todo (sesións, git, notas) segue o proxecto que tes aberto.
+
+## Fai que un proxecto se recoñeza
+
+Abre **Axustes → Proxectos** para darlle a un proxecto un nome, unha cor ou unha icona personalizados. OpenChamber tenta atopar unha icona automaticamente: consulta [Iconas dos proxectos](/gl/project-icons/).
+
+> En VS Code, OpenChamber sempre usa o cartafol que tes aberto como único proxecto, así que non hai nada que engadir nin cambiar. A páxina de axustes Proxectos está oculta alí.
+
+## Agrupar sesións en cartafoles
+
+Na barra lateral, fai clic dereito nunha sesión e escolle **Mover a un cartafol** para metela nun cartafol, ou **Novo cartafol...** para crear un. Un cartafol pertence á raíz do proxecto ou a un worktree, e a fila do cartafol ten botóns para renomealo ou eliminalo. Un cartafol da raíz do proxecto tamén pode conter worktrees enteiros: abre o menú dun worktree e escolle **Mover a un cartafol**. Eliminar un cartafol conserva o que había nel, que volve ao proxecto.
+
+Os cartafoles gárdanse no servidor de OpenChamber, así que todo o que está conectado ao mesmo servidor amosa os mesmos: outro computador que iniciou sesión nel, a app web e o teléfono. Un cambio nun deles vese nos demais nun segundo, sen recargar. Cada servidor ten os seus propios cartafoles. Que cartafoles están contraídos queda en cada dispositivo.
+
+O teléfono amosa os cartafoles, incluídos os worktrees que conteñen, pero non pode cambialos. Move as sesións no escritorio ou na app web.
+
+Cando un dispositivo se conecta por primeira vez despois de actualizar desde unha versión que gardaba os cartafoles en cada dispositivo, os seus cartafoles súmanse aos do servidor. Un cartafol co mesmo nome e no mesmo sitio que outro que o servidor xa ten únese a el, e as súas sesións van con el; non se perde nada. Unha sesión que o servidor xa arquivou nun cartafol queda no cartafol do servidor.
+
+Eliminar unha sesión sácaa do seu cartafol, e pechar un proxecto elimina os seus cartafoles. En VS Code os cartafoles quedan na extensión e non se comparten.
+
+## Contorno do proxecto
+
+Cando as ferramentas dun proxecto veñen de direnv, devenv ou un shell de Nix, os hooks de Git, o terminal e as [accións do proxecto](/gl/project-actions/) non as atopan por si sós. Abre **Axustes → Proxectos**, escolle o proxecto e, en **Contorno**:
+
+- engade as variables que só necesita este proxecto
+- ou define unha **orde de contorno** que as imprima, por exemplo `direnv export json` ou `devenv print-dev-env --json`
+
+A orde execútase no cartafol do proxecto, e no cartafol propio dun worktree para ese worktree. Volve executarse cando fas un commit, abres un terminal ou executas unha acción, unha vez que a última execución ten uns minutos, e **Executar de novo** execútaa de inmediato. Ter o proxecto aberto sen máis non a executa. Debaixo do campo ves cantas variables engadiu a última execución, ou por que fallou. Unha execución fallida non engade nada, e Git e o terminal seguen funcionando sen ela.
+
+Estas variables van a Git, ao terminal e ás accións do proxecto, ademais das de **Axustes → Xeral → Variables de contorno** (consulta [Variables de contorno](/gl/environment/#variables-para-opencode-git-e-o-terminal)). OpenCode serve todos os proxectos desde un só proceso, así que non recibe as variables do proxecto: pon o que necesita o axente na lista xeral.
+
+A orde é só túa. Non se le do repositorio, así que un repositorio clonado non pode facer que OpenChamber execute nada.
+
+## Relacionado
+
+- [Chats](/gl/chats/) — sesións sen proxecto, para preguntas rápidas
+- [Notas, tarefas e plans do proxecto](/gl/notes-todos-plans/) — garda notas de traballo por proxecto
+- [Accións do proxecto](/gl/project-actions/) — garda as ordes que executas a miúdo
+- [Contexto](/gl/context/) — mira canta memoria do modelo está a usar unha sesión

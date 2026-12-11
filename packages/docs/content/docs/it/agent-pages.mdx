@@ -1,0 +1,84 @@
+---
+title: Pagine dell'agente
+description: Lascia che un agente mostri grafici e mockup in chat, ti faccia domande su una pagina e mandi una pagina a un collega perché risponda.
+---
+
+# Pagine dell'agente
+
+Un agente può disegnare una pagina direttamente in chat: un grafico, una tabella, un diagramma, il mockup di un'interfaccia o un breve modulo. Lì può chiederti di scegliere un'opzione e, quando la risposta deve arrivare da qualcun altro, può mandare la stessa pagina a un collega tramite link e PIN.
+
+## Chiedere una pagina
+
+Chiedilo all'agente con parole tue. Per esempio:
+
+- "Mostrami le tre opzioni di layout come mockup e fammene scegliere una."
+- "Metti i risultati dei test in un grafico."
+- "Chiedimi quale di queste migrazioni eseguire per prima."
+
+La pagina compare in chat, in un riquadro che non può raggiungere i tuoi file. **Apri a schermo intero** la mostra più grande e **Scarica come HTML** ne salva una copia.
+
+## Rispondere a una pagina
+
+Quando l'agente ti chiede qualcosa su una pagina, la chat mostra **In attesa della tua risposta sulla pagina**. Scegli un'opzione o compila i campi, poi premi il pulsante di invio della pagina. L'agente riceve la tua risposta e la pagina mostra cosa hai scelto.
+
+- **Rifiuta** dice all'agente che non sceglierai. Non sceglie al posto tuo.
+- Puoi anche rispondere a parole: scrivi in chat e l'agente legge il tuo messaggio.
+
+### Rispondere più tardi
+
+L'agente non deve sempre aspettarti. Può mostrare una pagina e continuare a lavorare. La pagina resta aperta finché non rispondi, anche dopo la fine del turno dell'agente o il riavvio dell'app. La tua risposta arriva nella sessione come riga a sé e riavvia l'agente se era inattivo.
+
+## Condividere una pagina con un collega
+
+Quando la risposta deve arrivare da qualcun altro, per esempio un collega o un responsabile, chiedi all'agente di mandargli la pagina:
+
+- "Chiedi a Yulia e Denis quale di questi due design preferiscono."
+
+1. L'agente crea un link per persona. Una scheda sotto il suo messaggio elenca ogni nome con **Copia link** e **Copia PIN**.
+2. Manda tu a ciascuno il suo link e il suo PIN, con qualsiasi app di messaggistica.
+3. La persona apre il link in un browser, inserisce il PIN e risponde sulla pagina. Non le serve OpenChamber.
+4. La sua risposta torna nella sessione che l'ha chiesta, con una notifica per te. L'agente la legge e va avanti.
+
+L'agente può anche condividere una pagina che le persone si limitano a leggere, come un report con tabelle e grafici. Non ha un modulo e non torna indietro nessuna risposta.
+
+La scheda mostra quando ogni persona ha aperto la pagina e quando ha risposto. **Apri** nella scheda ti mostra la pagina come la vedono loro, e la tua occhiata non conta come loro apertura.
+
+### Come funzionano i link condivisi
+
+- Non c'è nulla da attivare: una pagina non raggiunge nessuno finché non mandi a qualcuno il link.
+- Ogni persona risponde una volta sola, e la risposta è definitiva.
+- Un link funziona per un massimo di due giorni lavorativi, senza contare sabato e domenica. Chiedi all'agente una durata più breve se ti serve.
+- **Annulla link** nel menu di una persona sulla scheda ritira il suo link.
+- Troppi PIN sbagliati bloccano il link.
+- OpenChamber non verifica chi risponde: può farlo chiunque abbia il link e il PIN. Il nome sulla scheda è quello che hai dato all'agente.
+- La pagina e la risposta viaggiano cifrate. Il servizio di condivisione conserva solo la copia cifrata e la elimina appena la risposta ti arriva. Il link senza il suo PIN non apre nulla.
+- Le pagine passano dal servizio di condivisione di OpenChamber, oppure dal tuo relay se ne configuri uno in [Private Relay](/it/private-relay/).
+
+## Aprire una pagina che qualcuno ha condiviso con te
+
+Con OpenChamber puoi aprire una pagina condivisa nell'app, così il tuo agente può leggerla e aiutarti a decidere:
+
+1. Incolla il link nell'input della chat. Diventa un chip con un campo per il PIN.
+2. Inserisci il PIN, scrivi la tua domanda e invia. L'agente riceve il contenuto della pagina insieme al tuo messaggio, segnato come contenuto di un'altra persona.
+3. Sotto il tuo messaggio, **Apri** mostra la pagina nel pannello laterale, oppure a schermo intero su un telefono. Rispondi con il pulsante di invio della pagina stessa.
+
+L'agente può suggerire una risposta, ma solo tu puoi inviarla. Il link e il PIN non arrivano mai al modello.
+
+**Pagine condivise** nel pannello laterale elenca tutte le pagine che hai ricevuto, dalla più recente, con il loro stato. Su un telefono è una scheda nel cassetto dell'area di lavoro. **Aggiungi alla chat** su una pagina aperta la allega al messaggio che stai scrivendo.
+
+## Attivarle o disattivarle
+
+Le pagine dell'agente sono attive per impostazione predefinita. Per disattivarle, apri **Impostazioni → Generali → Strumenti di OpenChamber** e spegni **Grafici e mockup**.
+
+## Da tenere a mente
+
+- Le pagine dell'agente richiedono il server OpenCode di OpenChamber, come lo [Strumento di controllo agente](/it/agent-control-tool/).
+- Nell'estensione per VS Code, i link condivisi restano testo semplice, e una pagina a cui l'agente ti chiede di rispondere più tardi compare senza controlli per rispondere. Rispondi dall'app desktop o web.
+- In modalità enterprise, la condivisione funziona solo tramite il relay della tua organizzazione. Senza, all'agente non viene proprio offerta la condivisione. Vedi [Sicurezza](/it/security/).
+
+## Correlati
+
+- [Strumento di controllo agente](/it/agent-control-tool/)
+- [Private Relay](/it/private-relay/)
+- [Notifiche](/it/notifications/)
+- [Sicurezza](/it/security/)

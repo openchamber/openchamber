@@ -1,0 +1,164 @@
+---
+title: Server OpenCode
+description: Collega OpenChamber a un server OpenCode locale o remoto.
+---
+
+# Server OpenCode
+
+OpenChamber funziona sopra un server OpenCode. Di norma ne avvia uno per te, quindi non devi fare nulla. Questa pagina ti serve solo se vuoi collegare OpenChamber a un server che già gestisci tu, o amministrare quello che avvia lui.
+
+## Come OpenChamber trova un server
+
+All'avvio, OpenChamber cerca un server in quest'ordine:
+
+1. riusa un server che ha già avviato
+2. si collega a un server esterno se hai configurato `OPENCODE_HOST`, `OPENCODE_PORT` o `OPENCODE_SKIP_START`
+3. si collega al daemon locale condiviso `opencode serve --service` se **Usa il servizio OpenCode condiviso** è attivo
+4. altrimenti ne avvia e gestisce uno proprio
+
+Di norma OpenChamber gestisce un proprio server su una porta assegnata. La porta può cambiare dopo un riavvio. Non si collega automaticamente a un altro server OpenCode sulla porta `4096`.
+
+## Usare il servizio OpenCode condiviso
+
+Se usi anche la CLI o la TUI di OpenCode, puoi collegare OpenChamber allo stesso servizio locale in background `opencode serve --service` senza impostare variabili d'ambiente.
+
+1. Apri **Impostazioni → Generali → Server OpenCode**.
+2. Attiva **Usa il servizio OpenCode condiviso**.
+
+OpenChamber legge l'indirizzo e la password del servizio in esecuzione dal file `service.json` di OpenCode e passa a quel servizio. Se non c'è nessun servizio in esecuzione e un binario della CLI di OpenCode è installato, OpenChamber avvia `opencode serve --service` per te. In modalità enterprise, OpenChamber si collega solo a un servizio locale già in esecuzione e non ne avvia uno da solo.
+
+Disattivando l'opzione, OpenChamber torna al suo server OpenCode privato senza fermare il servizio condiviso.
+
+Se OpenCode viene eseguito da un gestore di servizi come systemd, lascia l'opzione disattivata e [collegati al server che già gestisci](#collegarsi-a-un-server-che-già-gestisci). OpenChamber non avvia né riavvia mai un server a cui si collega in quel modo.
+
+Dopo `opencode update`, il servizio in esecuzione mantiene la vecchia versione finché non si riavvia. Quando OpenChamber si collega e trova installata una release di OpenCode più recente del servizio in esecuzione, riavvia il servizio, tranne in modalità enterprise. Dalla notifica di aggiornamento di OpenCode, seleziona **Aggiorna** per eseguire `opencode upgrade`, poi **Ricarica OpenCode** per riavviare il servizio con la nuova versione.
+
+## Attivare gli strumenti di OpenChamber su un server locale esterno
+
+Quando OpenChamber si collega a un server esterno locale (tramite **Usa il servizio OpenCode condiviso** oppure tramite `OPENCODE_HOST` e `OPENCODE_SKIP_START`), non può iniettare i suoi plugin gestiti all'avvio del server. Mette invece a disposizione un'unica cartella di plugin da registrare nella configurazione globale di OpenCode:
+
+1. Apri **Impostazioni → Generali → Server OpenCode**.
+2. Nel banner informativo, seleziona **Aggiungi alla configurazione di OpenCode**.
+
+Se il tuo `opencode.json` globale è in sola lettura o gestito dalla tua organizzazione, seleziona **Copia percorso** nello stesso banner e aggiungi quel percorso all'elenco `plugins` nella configurazione di OpenCode gestita.
+
+Una volta registrato il plugin, gli strumenti di OpenChamber, il failover sui limiti e i titoli delle sessioni si attivano automaticamente ogni volta che OpenChamber è in esecuzione, e gli strumenti integrati di OpenCode che si sovrappongono (come il browser e gli strumenti di automazione integrati di OpenCode) vengono nascosti mentre OpenChamber è aperto. Quando OpenChamber si chiude, il plugin si disattiva e OpenCode torna ai suoi strumenti e prompt integrati standard.
+
+Le sessioni in una cartella in cui OpenCode ha caricato il plugin ricevono anche le istruzioni di OpenChamber per i suoi strumenti, per esempio quando collegare una issue, disegnare una pagina o chiedere un segreto, e lì funzionano anche i [lead](/it/leads/). Una configurazione di progetto che disattiva il plugin per una cartella disattiva anche quelle istruzioni.
+
+Gli strumenti di OpenChamber richiedono un server OpenCode locale sulla stessa macchina e non sono disponibili quando sei collegato a un server remoto.
+
+## Collegarsi a un server che già gestisci
+
+Imposta queste variabili prima di avviare OpenChamber:
+
+```bash
+OPENCODE_HOST=http://localhost:4096 OPENCODE_SKIP_START=true openchamber
+```
+
+- `OPENCODE_HOST` — l'indirizzo completo del tuo server OpenCode, porta inclusa (un valore come `http://localhost:4096`). Non deve avere un percorso alla fine.
+- `OPENCODE_SKIP_START=true` — dice a OpenChamber di non avviare un proprio server.
+
+Se ti serve solo cambiare la porta, imposta `OPENCODE_PORT` invece di `OPENCODE_HOST`.
+
+Se in `OPENCODE_HOST` manca la porta o c'è un percorso, OpenChamber lo ignora e ripiega sull'avvio di un proprio server. Se una connessione che ti aspettavi non è avvenuta, cerca un avviso `[config]` nei log di avvio.
+
+## Condividere un server con VS Code
+
+L'app desktop e l'estensione VS Code di norma avviano server OpenCode separati. Su Windows alcuni plugin, tra cui `opencode-mem`, non riescono ad aprire lo stesso database da due processi. Collega entrambe le app a un unico server per evitare il conflitto.
+
+Il server condiviso richiede OpenCode 2.2.4 o successivo. Con una versione precedente, entrambe le app si fermano sulla schermata "aggiorna OpenCode".
+
+1. Chiudi OpenChamber Desktop e VS Code, così i loro server gestiti si fermano. Ferma anche qualsiasi altro server OpenCode che usa gli stessi dati dei plugin, per esempio uno in esecuzione in un terminale. Anche la TUI di OpenCode avvia un server in background che resta attivo dopo averla chiusa. Controllalo con `opencode service status` e fermalo con `opencode service stop`.
+2. Avvia un server OpenCode e lascialo in esecuzione:
+
+   ```bash
+   opencode serve --port 4096
+   ```
+
+   OpenCode stampa l'indirizzo su cui è in ascolto in una riga `server listening on`. Usa quell'indirizzo ovunque i passaggi seguenti indicano `http://localhost:4096`.
+
+   Se né `OPENCODE_PASSWORD` né `OPENCODE_SERVER_PASSWORD` sono impostate, OpenCode stampa anche una `server password` generata. Se una delle due è impostata, non stampa nessuna password e il server usa quella che hai impostato. Tieni la password riservata e usala nei passaggi successivi.
+
+3. Avvia OpenChamber Desktop con `OPENCODE_HOST=http://localhost:4096`, `OPENCODE_SKIP_START=true` e `OPENCODE_PASSWORD` impostata sulla password del server. Su Windows, avvialo da una finestra di PowerShell:
+
+   ```powershell
+   $env:OPENCODE_HOST = 'http://localhost:4096'
+   $env:OPENCODE_SKIP_START = 'true'
+   $password = Read-Host 'OpenCode server password' -AsSecureString
+   $env:OPENCODE_PASSWORD = [System.Net.NetworkCredential]::new('', $password).Password
+   & "$env:LOCALAPPDATA\Programs\@openchamberelectron\OpenChamber.exe"
+   ```
+
+   Se hai installato Desktop altrove, usa il percorso del tuo `OpenChamber.exe`.
+
+4. Avvia VS Code dalla stessa finestra di PowerShell con `code`. Nelle impostazioni di VS Code, imposta `openchamber.apiUrl` su `http://localhost:4096`, poi esegui **Developer: Reload Window**.
+
+Ora entrambe le app usano il server a quell'indirizzo. Tienilo in esecuzione mentre usi una delle due app. Avvia sempre entrambe le app da PowerShell come nei passaggi 3 e 4: se apri Desktop dal menu Start, avvia di nuovo un proprio server, e VS Code non ha la password per quello condiviso. Se riavvii il server senza una password impostata, ne stampa una nuova, quindi usa quella. Anche il vecchio nome `OPENCODE_SERVER_PASSWORD` funziona quando `OPENCODE_PASSWORD` non è impostata. Non esporre il server a una rete non attendibile. Non puoi usare questa configurazione con il server gestito automaticamente da Desktop, che usa una porta e una password che cambiano.
+
+Un server esterno non riceve automaticamente i plugin gestiti di OpenChamber; consulta [Attivare gli strumenti di OpenChamber su un server locale esterno](#attivare-gli-strumenti-di-openchamber-su-un-server-locale-esterno) per registrare il plugin di OpenChamber nella configurazione globale di OpenCode. Se una delle due app non riesce a collegarsi, consulta [Connessione a OpenCode](/it/troubleshooting/opencode-connection/).
+
+## Gestire il server dalla CLI
+
+```bash
+openchamber status
+openchamber logs
+openchamber restart
+openchamber stop
+```
+
+`openchamber` da solo avvia il server in background. Aggiungi `--foreground` per tenerlo collegato al terminale.
+
+## Avviare OpenChamber all'accesso
+
+Usa `startup enable` per installare un servizio utente nativo. OpenChamber usa `launchd` su macOS, `systemd --user` su Linux e l'Utilità di pianificazione su Windows.
+
+```bash
+openchamber startup enable
+openchamber startup status
+openchamber startup disable
+```
+
+Per proteggere l'interfaccia, imposta la password quando attivi il servizio:
+
+```bash
+OPENCHAMBER_UI_PASSWORD='secret' openchamber startup enable
+```
+
+Per un server headless che parte all'accesso ed è pensato per client desktop o mobile, aggiungi `--api-only` e un host raggiungibile:
+
+```bash
+openchamber startup enable --port 3000 --api-only --host 0.0.0.0 --ui-password secret
+```
+
+`startup enable` salva nel servizio un'istantanea del tuo ambiente attuale, così si comporta più come se avviassi `openchamber` dalla stessa shell. L'istantanea conserva i token dei provider, le impostazioni dell'agente SSH e le altre variabili di autenticazione e configurazione delle CLI; esclude `PATH`. Le variabili che un OpenChamber in esecuzione ha inserito in quella shell, come le impostazioni dell'app desktop o la password dell'OpenCode gestito, vengono escluse. Usa `--no-env-snapshot` se vuoi un ambiente di servizio minimo.
+
+Su Linux l'istantanea esclude anche i valori legati alla sessione di login, come `DISPLAY`, `WAYLAND_DISPLAY` e le impostazioni del metodo di input, che diventano obsoleti dopo un nuovo accesso. Se hai attivato il servizio su Linux con una versione precedente, esegui di nuovo `openchamber startup enable` con le opzioni originali, e di nuovo `OPENCHAMBER_UI_PASSWORD` se l'avevi impostata in linea, dalla shell il cui ambiente il servizio deve usare. Così l'istantanea viene riscritta; riavviare solo il servizio mantiene quella vecchia.
+
+Il servizio di avvio ricorda `--port`, `--host`, `--ui-password` e `--api-only`. Il riavvio dalla CLI e quello dopo un aggiornamento riusano queste impostazioni salvate.
+
+Per creare un link di connessione per un'altra app OpenChamber, usa:
+
+```bash
+openchamber connect-url --port 3000 --server http://your-host:3000 --qr
+```
+
+Esegui `openchamber connect-url --help` per vedere tutte le opzioni del link, tra cui `--name`, `--lan`, `--server`, `--api-only`, `--ui-password` e `--qr`.
+
+Puoi comunque gestire i tunnel in modo indipendente per quel servizio in esecuzione:
+
+```bash
+openchamber tunnel start --port 3000
+openchamber tunnel stop --port 3000
+```
+
+Fermare il tunnel non riavvia né il servizio né l'app.
+
+## "OpenCode non risponde"
+
+Quando OpenChamber si avvia lentamente, mostra **L'avvio sta richiedendo più tempo del previsto…** finché OpenCode non è pronto. Se in seguito OpenCode smette di rispondere, OpenChamber mostra **OpenCode non risponde** con **Riavvia OpenCode**, **Controlla di nuovo** e **Copia i log**. Nel frattempo puoi continuare a leggere e scrivere; l'invio attende che OpenCode torni disponibile. Se non torna, consulta [Connessione a OpenCode](/it/troubleshooting/opencode-connection/).
+
+## Pagine correlate
+
+- [Provider, modelli e agenti](/it/providers/) — configura ciò con cui il server comunica
+- [Connessione a OpenCode](/it/troubleshooting/opencode-connection/) — se non riesce a collegarsi

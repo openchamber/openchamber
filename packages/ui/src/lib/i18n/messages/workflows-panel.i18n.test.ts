@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { workflowsPanelI18n } from './workflows-panel.i18n';
 
-const locales = ['de', 'fr', 'nl', 'es', 'ja', 'pt-BR', 'uk', 'ko', 'pl', 'zh-CN', 'zh-TW', 'tr', 'ar', 'he'] as const;
+const locales = ['de', 'fr', 'nl', 'es', 'ja', 'pt-BR', 'uk', 'ko', 'pl', 'zh-CN', 'zh-TW', 'tr', 'ar', 'he', 'it', 'gl'] as const;
 // Words several languages use themselves: "Details", "Session", "Script", "Runs", "No", "optional".
 const SAME_WORD_KEYS = new Set([
   'workflows.panel.result.details',

@@ -7,6 +7,7 @@ import { getRecentSessionErrors } from '@/sync/session-error-log';
 import { z } from 'zod';
 import { diagnosticIdentity, formatDiagnosticEvents, getDiagnosticEvents, getDiagnosticOmittedCount, getDiagnosticScopeStartedAt, mergeDiagnosticEvents, recordDiagnosticEvent, type DiagnosticEvent } from './timeline';
 import { isLocalDiagnosticRuntime, readServerHealth, sampleServerHealth, type DiagnosticHealthSample } from './capture';
+import { appVersion } from '@/lib/appVersion';
 
 type FileDiagnostics = { events: DiagnosticEvent[]; coverage: { source: string; status: string; omitted?: number; filtered?: number; warnings?: number; errors?: number }[] };
 const SESSION_ERROR_TYPE = /^(?:unknown|[a-z]{1,20}\.[a-z-]{1,40})$/;
@@ -213,10 +214,8 @@ const formatOpenCodeLoad = (load: OpenCodeLoad | null): string => {
   return `${locations}, ${processes}`;
 };
 
-declare const __APP_VERSION__: string | undefined;
-
 const formatEnvironment = (health: DiagnosticHealthSample | null, openCodeVersion: string | undefined): string[] => [
-  `OpenChamber: ${typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'unknown'} (${canUseElectronDesktopIPC() ? 'desktop' : 'web'})`,
+  `OpenChamber: ${appVersion()} (${canUseElectronDesktopIPC() ? 'desktop' : 'web'})`,
   `Platform: ${navigator.userAgent}`,
   `OpenCode: ${openCodeVersion ?? 'unknown'}${health ? `, binary source=${health.binarySource}, wrapper=${health.wrapper}` : ''}`,
   `Last OpenCode start error: ${health ? health.lastError ?? 'none' : 'unknown'}`,

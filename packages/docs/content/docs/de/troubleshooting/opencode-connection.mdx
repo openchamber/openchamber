@@ -5,18 +5,19 @@ description: Beheben Sie, dass OpenChamber keine Verbindung zu seinem OpenCode-S
 
 # OpenCode-Verbindung
 
-Wenn OpenChamber lädt, aber nie über „OpenCode is restarting“ hinauskommt, oder der Chat nicht antwortet, ist der Server, mit dem es spricht, nicht erreichbar. Gehen Sie diese Punkte durch.
+Wenn OpenChamber lädt, aber **OpenCode antwortet nicht** anzeigt, oder der Start bei **Start fehlgeschlagen** mit dem Hinweis stehen bleibt, dass OpenCode nicht bereit ist, ist der Server, mit dem es spricht, nicht erreichbar. Gehen Sie diese Punkte durch.
 
-## Es hängt bei „OpenCode is restarting“
+## Es zeigt „OpenCode antwortet nicht“
 
-- geben Sie ihm direkt nach dem Start einen Moment — dieser Zustand ist normal, während der Server hochfährt
+- geben Sie ihm direkt nach dem Start einen Moment; **Der Start dauert länger als erwartet…** ist normal, während der Server hochfährt
+- drücken Sie **OpenCode neu starten** und dann **Erneut prüfen**
 - prüfen Sie mit `openchamber status`, ob der Server noch läuft
 - starten Sie ihn mit `openchamber restart` neu
 - sehen Sie sich mit `openchamber logs` die Startdetails an
 
 ## Sie verbinden sich mit Ihrem eigenen Server
 
-Wenn Sie OpenChamber so konfiguriert haben, dass es einen vorhandenen Server nutzt, prüfen Sie die Einrichtung aus [OpenCode Server](/opencode-server/) noch einmal:
+Wenn Sie OpenChamber so konfiguriert haben, dass es einen vorhandenen Server nutzt, prüfen Sie die Einrichtung aus [OpenCode Server](/de/opencode-server/) noch einmal:
 
 - `OPENCODE_HOST` muss den Port enthalten, aber keinen Pfad — zum Beispiel `http://localhost:4096`
 - setzen Sie `OPENCODE_SKIP_START=true`, damit OpenChamber nicht auch noch seinen eigenen Server startet
@@ -30,5 +31,5 @@ Wenn Sie OpenChamber so konfiguriert haben, dass es einen vorhandenen Server nut
 
 ## Verwandt
 
-- [OpenCode Server](/opencode-server/) — wie OpenChamber den Server findet und verwaltet
-- [Fehlerbehebung](/troubleshooting/) — weitere häufige Probleme
+- [OpenCode Server](/de/opencode-server/) — wie OpenChamber den Server findet und verwaltet
+- [Fehlerbehebung](/de/troubleshooting/) — weitere häufige Probleme

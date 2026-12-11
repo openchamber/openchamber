@@ -5,6 +5,8 @@ import '@/styles/katex-css';
 import '@/index.css';
 import '@/lib/debug';
 import { SessionAuthGate } from '@/components/auth/SessionAuthGate';
+import { ServerUnavailableScreen } from '@/components/connection/ServerUnavailableScreen';
+import { startConnectionRecoveryWatch } from '@/components/connection/watchConnectionRecovery';
 import { preloadMarkdownRenderer } from '@/components/chat/markdownRendererLoader';
 import { ThemeProvider } from '@/components/providers/ThemeProvider';
 import { ThemeSystemProvider } from '@/contexts/ThemeSystemContext';
@@ -21,6 +23,7 @@ import { installPenDragRelay } from '@/lib/penDragRelay';
 export function renderElectronMiniChatApp(apis: RuntimeAPIs) {
   installPenDragRelay();
   markMiniChatWindow();
+  startConnectionRecoveryWatch();
   initializeSharedPreferences({ logLabel: '[mini-chat-main]' });
   leaveLastActiveSessionToMainWindow();
   preloadMarkdownRenderer();
@@ -41,6 +44,7 @@ export function renderElectronMiniChatApp(apis: RuntimeAPIs) {
           <ThemeProvider>
             <SessionAuthGate>
               <ElectronMiniChatApp apis={apis} />
+              <ServerUnavailableScreen apis={apis} warmOnly />
             </SessionAuthGate>
           </ThemeProvider>
         </ThemeSystemProvider>

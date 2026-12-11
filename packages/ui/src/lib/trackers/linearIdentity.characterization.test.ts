@@ -1,7 +1,9 @@
 // Characterisation of the Linear identity strings and agent text that the
-// tracker refactor must keep byte-identical (persisted data, session metadata,
-// open tabs). The agent context text changed shape on purpose with the
-// tracker contract: it is now the neutral item, the same for every tracker.
+// tracker refactor must keep byte-identical (persisted data, session metadata).
+// The agent context text changed shape on purpose with the tracker contract: it
+// is now the neutral item, the same for every tracker. A matched link target
+// carries the site as well, so the same key on two servers stays two items; a
+// stored link, chip and picker key without a site keeps its old shape.
 import { describe, expect, test } from 'bun:test';
 
 import { composerReferenceKey, toLinkedIssue } from '@/components/chat/composer/composerReferences';
@@ -66,10 +68,10 @@ describe('Linear identity strings', () => {
 
     test('a Linear link opens a Tracker tab keyed linear:IDENTIFIER', () => {
         const target = trackerTargetOfUrl('https://linear.app/openchamber/issue/eng-12/broken-login', NO_REPOSITORY_URLS, TRACKER_URLS);
-        expect(target).toEqual({ source: 'tracker', provider: 'linear', identifier: 'ENG-12' });
+        expect(target).toEqual({ source: 'tracker', provider: 'linear', identifier: 'ENG-12', instance: 'https://linear.app' });
         // The tab key `openTrackerItem.ts` builds from that target.
         if (target?.source !== 'tracker') throw new Error('expected a tracker target');
-        expect(`${target.provider}:${target.identifier}`).toBe('linear:ENG-12');
+        expect(`${target.provider}:${target.instance.toLowerCase()}:${target.identifier}`).toBe('linear:https://linear.app:ENG-12');
     });
 
     test('the URL table the server matcher shares', () => {

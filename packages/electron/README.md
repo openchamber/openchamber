@@ -226,6 +226,20 @@ From the repository root inside that disposable container:
 xvfb-run -a packages/electron/node_modules/.bin/electron --no-sandbox packages/electron/scripts/smoke-context-menu.mjs
 ```
 
+`scripts/smoke-packaged-speech.mjs` checks local speech in a built or installed
+app: it speaks a sentence with Kokoro and transcribes it with Whisper tiny
+through the app's own speech worker, downloading both models into the given
+folder on first use. Run it with the packaged executable so the worker forks
+the app's runtime; the optional last argument fails the run when the app runs
+as another architecture, as an x64 build under Windows on ARM emulation would.
+The desktop smoke workflow runs it on Windows x64 and on a Windows on ARM
+runner.
+
+```bash
+ELECTRON_RUN_AS_NODE=1 /Applications/OpenChamber.app/Contents/MacOS/OpenChamber \
+  packages/electron/scripts/smoke-packaged-speech.mjs /Applications/OpenChamber.app/Contents/Resources "$(mktemp -d)" arm64
+```
+
 The local diagnostics IPC combines the desktop log with the SSH manager's in-memory history. `main.mjs` classifies SSH messages in the native process before returning them; host names, stderr and other raw SSH output never cross to the renderer. Remote SSH files are not read.
 
 A window whose renderer crashes is reloaded (`renderer-recovery.mjs`). A crash
@@ -271,12 +285,13 @@ IPC results if its endpoint changes while the read is pending.
 | `startup-url-selection.mjs` | Pure bundled/HMR startup probe and loopback connection-limit policy |
 | `app-cache.mjs` | Help > Clear Cache: drops the HTTP cache only, keeps site storage (device settings, pinned sessions, login cookies), reloads windows |
 | `session-link-gate.mjs` | Whether the main window's current document listens for session links: it does once it asks for its pending links, or after a fallback delay for a remote page that never asks. Until then links wait in the queue |
-| `pairing-deep-link.mjs` | Validates an `openchamber://connect` pairing link for the confirmation prompt. After the user confirms, the main window's renderer redeems it (`desktop_take_pending_host_actions`) with the same code as Import Link, so relay-only links pair over the E2EE tunnel. `openchamber://host/<id>` for a host with a relay leg goes through the same queue |
+| `pairing-deep-link.mjs` | Validates an `openchamber://connect` pairing link for the confirmation prompt. A link with request headers is checked by the renderer's own rules (`packages/ui/src/lib/pairingHeaders.ts`), so the prompt names exactly the origin and headers that will be installed, values masked, in the app's language. After the user confirms, the main window's renderer redeems it (`desktop_take_pending_host_actions`) with the same code as Import Link, so relay-only links pair over the E2EE tunnel. `openchamber://host/<id>` for a host with a relay leg goes through the same queue |
 | `remote-page-policy.mjs` | What remote-safe IPC accepts from and returns to another server's page: the commands remote pages may invoke, splash colour parsing, tray locale codes, host list without credentials |
 | `shell-environment.mjs` | Asynchronous login-shell environment discovery and shared one-shot probe |
 | `windows-app-discovery.mjs` | Windows "Open in": which apps are installed, their icons, and launch candidates. Every `where.exe` and PowerShell lookup is awaited, because a synchronous spawn per candidate froze the window for the whole scan |
 | `linux-app-discovery.mjs` | Linux "Open in": installed FreeDesktop entries, their icons, launch candidates and the chain that runs them. The generic "Terminal" id tries `xdg-terminal-exec` first with `--dir=<path>`, the only spelling the reference implementation parses. The binary runs only after its file, or the file a packaged launcher forwards to, shows support for `--dir=`, and `--print-id` runs bounded only where that file lists it, because older versions ignore that flag and `--help` and open a terminal. Explicit apps reach it only after their own entry fails. Every terminal candidate starts in the project directory; entries get it as an argument through `%f`/`%F` or a known working-directory option. A single-instance terminal without either opens in its own directory. A candidate that exits non-zero within 1 second counts as failed and the chain moves on (#6092) |
 | `preload.cjs` | Safe bridge from the rendered UI to Electron IPC |
+| `remote-hosts-policy.mjs` | The policy's `remoteMachines` for the desktop's own windows: while it is off, main opens no window, probe, login, update or SSH tunnel to a saved machine, reads the saved default as this computer without rewriting it, shows the policy instead of the connect prompt, and returns every window that reaches another machine (in the page too, reported through its runtime key) to this computer. The policy is watched, so turning it off mid-session sends open windows home and stops SSH tunnels. `OPENCHAMBER_SERVER_URL` at another machine is refused the same way: the app opens on its own server and says why once, and without a local server it shows the policy and quits; an address of this computer stays allowed |
 | `ssh-manager.mjs` | SSH host import, connection lifecycle, tunnel/port forwarding helpers |
 | `startup-ssh.mjs` | Opening the default SSH instance's tunnel during startup, bounded, with teardown so a failed attempt boots Local (`sshStartupFallbackHostId` in the boot outcome) |
 | `dev-dock-identity.mjs` | Unpackaged macOS runs only: the dev icon, the app icon behind construction tape, in the Dock and the issue or PR number from the checked-out branch on its badge, so copies from several worktrees can be told apart. On a numbered branch the number keeps the badge over the unread-chats count; without a number the count works as in the packaged app |
@@ -441,6 +456,14 @@ SignPath refuses a signing request from a run where any job ran on a runner othe
 electron-builder compiles the uninstaller and embeds it in the installer within one NSIS step, and SignPath signs only files a workflow step uploads. The `win.signtoolOptions.sign` hook is the one point between those two: in the first pass it copies the uninstaller out, in the second it replaces the freshly compiled uninstaller with the signed copy. Both come from the same NSIS script and version.
 
 ## Platform Notes
+
+Linux frameless windows can opt into a native alpha channel with
+`OPENCHAMBER_TRANSPARENT_WINDOW=1` at launch. Themes then control background
+alpha through the alpha of their surface colours. The early window,
+additional app windows and Mini Chat share the same eligibility check.
+Preload exposes `transparentWindow` as a read-only window capability. An unset
+variable, any other value, a native Linux title bar or another platform keeps
+the existing opaque behavior. There is no whole-window opacity adjustment.
 
 macOS packaging needs Xcode/build tools for notarized builds and icon asset compilation.
 
@@ -661,12 +684,20 @@ The server (`packages/web/server/lib/fs/ripgrep.js`) looks for ripgrep in this o
   drops session cookies (no expiry) on quit, and many sign-ins live in one, so
   before quitting they are rewritten with an expiry (`browser-panel-cookies.mjs`),
   as Chrome keeps them when it continues where you left off.
-  Pages see a plain Chrome user agent, without the `OpenChamber/` and
-  `Electron/` tokens, because some sites refuse Electron. Google's sign-in
+  Pages see a reduced Chrome user agent (`Chrome/<major>.0.0.0`), without the
+  `OpenChamber/` and `Electron/` tokens, because some sites refuse Electron.
+  Chrome 101+ puts only the major version in the UA string, so the panel does
+  too. Navigation and
+  subresource requests to `https:` and to `localhost`/`127.0.0.1` also send
+  `sec-ch-ua`, `sec-ch-ua-mobile`, and `sec-ch-ua-platform` with a Google
+  Chrome brand, and the session's default `Accept-Language` is the app locale
+  followed by the OS language list so it matches `navigator.languages`; a value
+  the page sets itself is kept. Google's sign-in
   hosts (`accounts.google.com`, `accounts.youtube.com`) are the exception:
   Google rejects an embedded browser that claims to be Chrome ("This browser
   or app may not be secure") and lets one that names Electron through, so
-  requests to those hosts get the `Electron/` token back in their header.
+  requests to those hosts get the `Electron/` token back in their header and
+  no `sec-ch-ua*` headers.
 - `window.open` from a page in that session (`browserPanelWindowOpenTarget`): a
   scripted popup opens as a sandboxed child window of the app window, keeping
   `window.opener`, so a Google, GitHub or SSO sign-in can post its result back;
@@ -677,8 +708,13 @@ The server (`packages/web/server/lib/fs/ripgrep.js`) looks for ripgrep in this o
   it is sent and starts it again itself; later navigations keep that agent. A
   form posted into a new window is not repeated and keeps Electron's agent.
   Chromium reports `window.open(url)` without window features as a new tab, the
-  same as a target=_blank link, so the session's preload (`browser-panel-preload.cjs`, exposes nothing) marks every
-  `window.open` that keeps its opener as a popup. A popup that is not a POST
+  same as a target=_blank link; main tells them apart by whether the created
+  page kept `window.opener` (`browser-panel-window-open.mjs`), so a bare
+  `window.open(url)` still opens a popup with its opener while `window.open`
+  stays the native function. The session's preload (`browser-panel-preload.cjs`)
+  exposes nothing; it fills `chrome.app` on `window.chrome`, creating that
+  object in frames where Chromium leaves none, so an iframe has it the same as
+  the top page. A popup that is not a POST
   and opens while an agent's click, hover, typing or dialog answer runs on
   the page, or within 5 seconds after that action (`browser-panel-agent-actions.mjs`), becomes a background panel tab
   owned by the acting session instead, without `window.opener`, so the agent

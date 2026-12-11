@@ -1,0 +1,20 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="tile_new_session">Nuova sessione</string>
+    <string name="tile_new_session_description">Avvia una nuova sessione OpenChamber</string>
+    <string name="shortcut_new_session">Nuova sessione</string>
+    <string name="shortcut_waiting">In attesa di me</string>
+    <string name="shortcut_dictate">Dettatura</string>
+    <string name="sealed_push_channel_name">Aggiornamenti degli agenti</string>
+    <string name="widget_usage_label">Utilizzo</string>
+    <string name="widget_sessions_label">Sessioni</string>
+    <string name="widget_usage_description">Quote di utilizzo dei provider connessi</string>
+    <string name="widget_sessions_description">Sessioni recenti e scorciatoia per una nuova chat</string>
+    <string name="widget_open_to_sync">Apri OpenChamber per sincronizzare</string>
+    <string name="widget_refresh">Aggiorna</string>
+    <string name="widget_new_session">Nuova sessione</string>
+    <string name="enrolment_push_title">Aggiungere questo nuovo dispositivo?</string>
+    <string name="enrolment_push_body">Aggiungere %1$s al tuo account?</string>
+    <string name="page_push_title">Nuova pagina</string>
+    <string name="page_push_body">%1$s ti ha inviato una pagina</string>
+</resources>

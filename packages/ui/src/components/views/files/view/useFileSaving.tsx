@@ -204,6 +204,11 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
     }
   }, [autoSaveEnabled, saveKeptDraft]);
 
+  const recordWrittenStat = React.useCallback(async (path: string) => {
+    const stat = await readFileStat(path).catch(() => null);
+    if (stat) lastLoadedFileStatRef.current = stat;
+  }, [readFileStat]);
+
   const saveDraft = React.useCallback(async () => {
     if (!selectedFile || !files.writeFile) {
       toast.error(t('filesView.toast.savingNotSupported'));
@@ -263,6 +268,7 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
           toast.error(t('filesView.toast.writeFileFailed'));
           return false;
         }
+        await recordWrittenStat(selectedFile.path);
         canvasEditorRef.current?.markSaved(canvasSnapshot.signature);
       } else {
         const contentToWrite = serializeEditorContent(canvasSnapshot ? canvasSnapshot.content : draftContent, loadedFileLineEnding);
@@ -272,6 +278,7 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
           toast.error(t('filesView.toast.writeFileFailed'));
           return false;
         }
+        await recordWrittenStat(selectedFile.path);
         if (canvasSnapshot) {
           applyLoadedTextContent(contentToWrite, false);
           canvasEditorRef.current?.markSaved(canvasSnapshot.signature);
@@ -288,13 +295,6 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
         diagramXmlRef.current = draftContent;
         diagramSavedXmlRef.current = draftContent;
       }
-      void readFileStat(selectedFile.path)
-        .then((stat) => {
-          if (stat) {
-            lastLoadedFileStatRef.current = stat;
-          }
-        })
-        .catch(() => {});
       return true;
     } catch (error) {
       const encodingMessage = fileEncodingSaveErrorMessage(error, t);
@@ -307,7 +307,7 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
     } finally {
       setIsSaving(false);
     }
-  }, [afterFileWritten, applyLoadedTextContent, contentDetectedBinary, draftContent, canvasDirty, fileContent, fileLoading, files, isDirty, loadedFileEncoding, loadedFileLineEnding, loadedFilePath, readFileStat, root, selectedFile, t]);
+  }, [afterFileWritten, applyLoadedTextContent, contentDetectedBinary, draftContent, canvasDirty, fileContent, fileLoading, files, isDirty, loadedFileEncoding, loadedFileLineEnding, loadedFilePath, recordWrittenStat, root, selectedFile, t]);
 
   React.useEffect(() => {
     if (autoSaveEnabled) {

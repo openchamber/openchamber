@@ -12,6 +12,7 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setSessionRecapEnabled'
   | 'setSessionSuggestionEnabled'
   | 'setSessionWorkEnabled'
+  | 'setSessionDoneHintEnabled'
   | 'setSessionWorkAutoDoneDays'
   | 'setSessionReviewOfferEnabled'
   | 'setSessionGoalEnabled'
@@ -29,6 +30,7 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setFileEditorWrapLines'
   | 'setConfirmFileTreeMove'
   | 'setLayoutAnimations'
+  | 'setSidebarEdgePeekEnabled'
   | 'setOpenLinksInBrowserPanel'
   | 'setLiveBrowserTabLimit'
   | 'setAgentBrowserSharesLogins'
@@ -131,6 +133,10 @@ export const createPreferenceActions: UIStoreSlice<
     set({ sessionWorkEnabled: value });
   },
 
+  setSessionDoneHintEnabled: (value) => {
+    set({ sessionDoneHintEnabled: value });
+  },
+
   setSessionWorkAutoDoneDays: (days) => {
     const normalized = Number.isFinite(days) ? Math.max(0, Math.min(365, Math.round(days))) : 0;
     set({ sessionWorkAutoDoneDays: normalized });
@@ -199,6 +205,10 @@ export const createPreferenceActions: UIStoreSlice<
 
   setLayoutAnimations: (value) => {
     set({ layoutAnimations: value });
+  },
+
+  setSidebarEdgePeekEnabled: (value) => {
+    set({ sidebarEdgePeekEnabled: value });
   },
 
   setOpenLinksInBrowserPanel: (value) => {

@@ -1,0 +1,363 @@
+---
+title: Proxy inverso
+description: Configura OpenChamber correctamente detrás de Nginx, Nginx Proxy Manager ou outro proxy inverso.
+---
+
+# Proxy inverso
+
+Usa esta páxina se executas OpenChamber detrás de Nginx, Nginx Proxy Manager, Caddy, Cloudflare ou outro proxy inverso.
+
+## Antes de poñerlle un proxy
+
+1. Comproba primeiro que OpenChamber funciona directamente.
+2. Abre `http://<server-ip>:3000` ou o teu porto personalizado desde a mesma rede.
+3. Engade o proxy inverso só despois de que funcione a conexión directa.
+
+## O que debe admitir o proxy
+
+- WebSockets para o transporte de mensaxes en directo:
+  - `/api/event/ws`
+  - `/api/global/event/ws`
+  - `/api/terminal/ws`
+- SSE sen búfer:
+  - `/api/event`
+  - `/api/global/event`
+  - `/api/notifications/stream`
+  - `/api/openchamber/events`
+  - `/api/terminal/:sessionId/stream`
+- Corpos de solicitude grandes para anexos e operacións con ficheiros
+- Tempos de espera de lectura longos para os fluxos en directo e as sesións de terminal
+
+## Regras que importan
+
+- Activa o proxy de WebSocket.
+- Desactiva o búfer nas rutas SSE.
+- Desactiva gzip no proxy se OpenChamber xa comprime as respostas.
+- Mantén a compresión activada nunha soa capa.
+- Reenvía as cabeceiras de proxy habituais, como `Host`, `X-Forwarded-For` e `X-Forwarded-Proto`.
+- Se o proxy se executa noutra máquina ou noutro contedor, engade o seu enderezo a [`OPENCHAMBER_TRUSTED_PROXIES`](/gl/environment/#openchamber_trusted_proxies). Se non, todos os que están detrás del comparten un único límite de intentos fallidos de inicio de sesión.
+- Aumenta os límites de tamaño do corpo se os usuarios soben ficheiros.
+
+## Lista de comprobación rápida
+
+- OpenChamber accesible directamente na LAN
+- WebSockets activados no proxy
+- As rutas SSE teñen o búfer desactivado
+- `gzip off` no host do proxy, ou a compresión do proxy desactivada doutro xeito
+- `client_max_body_size` abondo grande para os anexos
+- `proxy_read_timeout` abondo longo para os fluxos
+
+## Exemplo: Nginx
+
+<details>
+<summary>Amosar a configuración de exemplo</summary>
+
+```nginx
+client_max_body_size 50M;
+client_body_buffer_size 50M;
+proxy_request_buffering off;
+
+proxy_http_version 1.1;
+proxy_set_header Connection "";
+proxy_set_header Host $host;
+proxy_set_header X-Real-IP $remote_addr;
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+proxy_set_header X-Forwarded-Proto $scheme;
+proxy_set_header X-Forwarded-Host $host;
+
+gzip off;
+
+location = /api/terminal/ws {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+}
+
+location = /api/global/event/ws {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+}
+
+location = /api/event/ws {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+}
+
+location ~ ^/api/(event|global/event|notifications/stream|openchamber/events)$ {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Accept "text/event-stream";
+    proxy_set_header Cache-Control "no-cache";
+    proxy_buffering off;
+    proxy_cache off;
+    gzip off;
+    add_header X-Accel-Buffering "no" always;
+    add_header Cache-Control "no-cache, no-transform" always;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+}
+
+location ~ ^/api/terminal/.+/stream$ {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Accept "text/event-stream";
+    proxy_set_header Cache-Control "no-cache";
+    proxy_buffering off;
+    proxy_cache off;
+    gzip off;
+    add_header X-Accel-Buffering "no" always;
+    add_header Cache-Control "no-cache, no-transform" always;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+}
+
+location /api {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+}
+
+location / {
+    proxy_pass http://127.0.0.1:3000;
+}
+```
+
+</details>
+
+## Exemplo: Nginx Proxy Manager
+
+<details>
+<summary>Amosar o exemplo da lapela Advanced</summary>
+
+```nginx
+client_max_body_size 50M;
+client_body_buffer_size 50M;
+proxy_request_buffering off;
+
+proxy_http_version 1.1;
+proxy_set_header Connection "";
+proxy_set_header Host $host;
+proxy_set_header X-Real-IP $remote_addr;
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+proxy_set_header X-Forwarded-Proto $scheme;
+proxy_set_header X-Forwarded-Host $host;
+
+gzip off;
+
+location = /api/terminal/ws {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+    proxy_connect_timeout 30s;
+}
+
+location = /api/global/event/ws {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+    proxy_connect_timeout 30s;
+}
+
+location = /api/event/ws {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+    proxy_connect_timeout 30s;
+}
+
+location = /api/event {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Accept "text/event-stream";
+    proxy_set_header Cache-Control "no-cache";
+    proxy_buffering off;
+    proxy_cache off;
+    gzip off;
+    add_header X-Accel-Buffering "no" always;
+    add_header Cache-Control "no-cache, no-transform" always;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+    proxy_connect_timeout 30s;
+}
+
+location = /api/global/event {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Accept "text/event-stream";
+    proxy_set_header Cache-Control "no-cache";
+    proxy_buffering off;
+    proxy_cache off;
+    gzip off;
+    add_header X-Accel-Buffering "no" always;
+    add_header Cache-Control "no-cache, no-transform" always;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+    proxy_connect_timeout 30s;
+}
+
+location = /api/notifications/stream {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Accept "text/event-stream";
+    proxy_set_header Cache-Control "no-cache";
+    proxy_buffering off;
+    proxy_cache off;
+    gzip off;
+    add_header X-Accel-Buffering "no" always;
+    add_header Cache-Control "no-cache, no-transform" always;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+    proxy_connect_timeout 30s;
+}
+
+location = /api/openchamber/events {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Accept "text/event-stream";
+    proxy_set_header Cache-Control "no-cache";
+    proxy_buffering off;
+    proxy_cache off;
+    gzip off;
+    add_header X-Accel-Buffering "no" always;
+    add_header Cache-Control "no-cache, no-transform" always;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+    proxy_connect_timeout 30s;
+}
+
+location ~ ^/api/terminal/.+/stream$ {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Accept "text/event-stream";
+    proxy_set_header Cache-Control "no-cache";
+    proxy_buffering off;
+    proxy_cache off;
+    gzip off;
+    add_header X-Accel-Buffering "no" always;
+    add_header Cache-Control "no-cache, no-transform" always;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+    proxy_connect_timeout 30s;
+}
+
+location /api {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+    proxy_connect_timeout 30s;
+}
+
+location / {
+    proxy_pass http://127.0.0.1:3000;
+}
+```
+
+</details>
+
+Activa tamén `Websockets Support` en Nginx Proxy Manager para este host.
+
+## Sinais habituais de fallo
+
+### A páxina cárgase, pero o envío de mensaxes falla
+
+- Os WebSockets non están activados no proxy
+- `/api/event/ws` ou `/api/global/event/ws` non pasan correctamente
+
+### As notificacións ou o estado en directo non se actualizan
+
+- unha das rutas SSE ten búfer ou caché
+- falta `X-Accel-Buffering "no"`
+
+### Falla a subida de ficheiros
+
+- `client_max_body_size` é demasiado pequeno
+
+### Todo funciona en local, pero falla só detrás do proxy
+
+- o proxy comprime e mete en búfer o tráfico en directo
+- ao proxy fáltalle compatibilidade con WebSocket
+
+## Exemplo: Caddy
+
+<details>
+<summary>Amosar a configuración de exemplo</summary>
+
+```caddy
+reverse_proxy 127.0.0.1:3000 {
+    # WebSocket support is automatic in Caddy
+
+    # Flush SSE responses immediately
+    flush_interval -1
+
+    # Pass through Host and proxy headers
+    header_up Host {host}
+    header_up X-Real-IP {remote_host}
+    header_up X-Forwarded-For {remote_host}
+    header_up X-Forwarded-Proto {scheme}
+
+    # Increase timeouts for long-lived streams
+    transport http {
+        read_timeout 3600s
+        write_timeout 3600s
+    }
+}
+```
+
+</details>
+
+Caddy xestiona automaticamente as actualizacións a WebSocket, sen configuración adicional. A directiva `flush_interval -1` fai que os fragmentos SSE se reenvíen ao momento, sen búfer.
+
+## Proxies con inicio de sesión (Authentik, Authelia, oauth2-proxy)
+
+Se os usuarios inician sesión no proxy antes de chegar a OpenChamber, os paneis das extensións precisan unha excepción. Un panel execútase nun marco illado, e o navegador non envía a cookie de sesión do proxy coas solicitudes propias dese marco, así que o proxy manda os ficheiros do panel á súa páxina de inicio de sesión e o panel queda baleiro.
+
+Deixa pasar `/api/guest-files/` sen inicio de sesión. Esa ruta só serve os ficheiros das extensións que instalaches, e só mediante unha ligazón que OpenChamber lle dá a un usuario con sesión iniciada para ese panel. Non abre nada máis. Con Nginx e `auth_request`:
+
+```nginx
+location ^~ /api/guest-files/ {
+    auth_request off;
+    proxy_pass http://127.0.0.1:3000;
+}
+```
+
+Noutros proxies, engade unha regra que salte o inicio de sesión para o mesmo prefixo de ruta. Non exceptúes `/api/guests/`: esa ruta tamén instala extensións e atende as súas solicitudes, e sen un contrasinal da interface de OpenChamber calquera podería usala.
+
+## Aviso sobre CDN e dobre compresión
+
+Se pos unha CDN (como Cloudflare) diante do teu proxy inverso, ten en conta a dobre compresión:
+
+- OpenChamber comprime as respostas HTTP con gzip (limiar de 1 KB).
+- Cloudflare e outras CDN tamén comprimen as respostas por defecto.
+- Isto pode provocar respostas comprimidas dúas veces ou cabeceiras `Content-Encoding` incorrectas.
+
+Para evitalo, desactiva a compresión nunha **soa** capa:
+
+- **Cloudflare:** Rules → Compression → desactívaa (ou usa o modo "Passthrough").
+- **Nginx:** `gzip off` (xa aparece nos exemplos de arriba).
+- **Caddy:** Caddy non volve comprimir por defecto se o servidor de orixe xa envía contido comprimido.
+
+OpenChamber exclúe da compresión as rutas de streaming SSE, pero a CDN aínda pode metelas en búfer. Consulta a documentación da túa CDN para saber como desactivar o búfer nas rutas SSE.
+
+## Relacionado
+
+- [Túneles](/gl/tunnels/)
+- [Solución de problemas](/gl/troubleshooting/)

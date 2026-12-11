@@ -41,6 +41,12 @@ describe('provider logo aliases', () => {
         expect(providerLogoIds('exe-proxy-123')[1]).toBe('exe-dev');
     });
 
+    test('maps gocode-* endpoint providers to the bundled gocode logo', () => {
+        for (const id of ['gocode-anthropic', 'gocode-openai', 'gocode-google', 'gocode-compatible']) {
+            expect(providerLogoIds(id)[1]).toBe('gocode');
+        }
+    });
+
     test('aliases the copilot provider id to the bundled github-copilot logo', () => {
         expect(providerLogoIds('copilot')[1]).toBe('github-copilot');
     });

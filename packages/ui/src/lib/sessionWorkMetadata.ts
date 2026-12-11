@@ -31,9 +31,9 @@ export function isDoneSuggested(session: Session | null | undefined): boolean {
 
 const reviewOfferSchema = z.object({ openchamber: z.object({ reviewOffer: z.object({ at: z.number() }) }) });
 
-export function isReviewSuggested(session: Session | null | undefined): boolean {
+export function isReviewSuggested(session: Session | null | undefined, doneHintEnabled = true): boolean {
   const offeredAt = parseMetadata(reviewOfferSchema, session?.metadata).data?.openchamber.reviewOffer.at;
-  return isHintCurrent(session, offeredAt) && !isDoneSuggested(session);
+  return isHintCurrent(session, offeredAt) && !(doneHintEnabled && isDoneSuggested(session));
 }
 
 function isHintCurrent(session: Session | null | undefined, writtenAt: number | undefined): boolean {

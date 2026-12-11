@@ -120,4 +120,20 @@ export const integrateConflictI18n = {
     'gitView.integrate.conflict.kept': 'Git לא הצליח להסיר את עותק העבודה הזמני. הוא מופיע עכשיו כ-worktree, ואפשר למחוק אותו שם.',
     'gitView.integrate.conflict.sessionsHeld': 'השילוב הסתיים, אבל שיחה בעותק הזמני עדיין לא נעצרה או הועברה לפרויקט. OpenChamber ממשיך לנסות; «המשך» מנסה שוב עכשיו.',
   },
+  it: {
+    'gitView.integrate.conflict.changed': "Questa integrazione è andata avanti in un'altra finestra. Questo è il suo stato attuale.",
+    'gitView.integrate.conflict.alreadyOpen': "Un'integrazione di questi branch è già aperta. Prima continuala o annullala.",
+    'gitView.integrate.conflict.gone': "Questa integrazione è già stata completata o annullata in un'altra finestra.",
+    'gitView.integrate.conflict.busy': "Un'altra finestra sta integrando commit in questo repository. Riprova quando ha finito.",
+    'gitView.integrate.conflict.kept': "Git non è riuscito a rimuovere il checkout temporaneo. Ora è elencato come worktree, quindi puoi eliminarlo lì.",
+    'gitView.integrate.conflict.sessionsHeld': "L'integrazione è finita, ma una sessione nel suo checkout temporaneo non si è ancora fermata né spostata nel progetto. OpenChamber continua a riprovare; Continua riprova adesso.",
+  },
+  gl: {
+    "gitView.integrate.conflict.changed": "Esta integración avanzou noutra ventá. Este é o seu estado actual.",
+    "gitView.integrate.conflict.alreadyOpen": "Xa hai unha integración aberta destas ramas. Continúaa ou cancélaa primeiro.",
+    "gitView.integrate.conflict.gone": "Esta integración xa se rematou ou cancelou noutra ventá.",
+    "gitView.integrate.conflict.busy": "Outra ventá está integrando commits neste repositorio. Téntao de novo cando remate.",
+    "gitView.integrate.conflict.kept": "Git non puido eliminar a copia temporal. Agora aparece como worktree e podes eliminala aí.",
+    "gitView.integrate.conflict.sessionsHeld": "A integración rematou, pero unha sesión da copia temporal aínda non se detivo nin se moveu ao proxecto. OpenChamber segue tentándoo; Continuar téntao agora.",
+  },
 };

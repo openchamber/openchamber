@@ -28,7 +28,7 @@ export const positiveInteger = <Fallback extends number | null>(value: ControlIn
 interface SessionListingDependencies {
   assertSingleScope: (input: ControlInput) => void;
   resolveReadDirectory: (input: ControlInput, contextDirectory: ControlInput['directory']) => Promise<string | null | undefined>;
-  readSessionWorkSettings: () => Promise<{ enabled: boolean; pinnedInWork: boolean }>;
+  readSessionWorkSettings: () => Promise<{ enabled: boolean; pinnedInWork: boolean; doneHint: boolean }>;
   getClient: (directory?: string | null) => Promise<ControlClient>;
   activeSessions: (client: ControlClient) => Promise<Statuses>;
   asPublicStatus: (statuses: Statuses, sessionID: string | undefined) => Promise<PublicSessionStatus>;
@@ -81,7 +81,7 @@ export const createSessionListing = ({
     const everywhere = filtered && !scoped;
     const directory = everywhere ? null : await resolveReadDirectory(input, contextDirectory);
     const limit = positiveInteger(input.limit, filtered ? null : 10, 'limit');
-    const { enabled: workEnabled, pinnedInWork } = await readSessionWorkSettings();
+    const { enabled: workEnabled, pinnedInWork, doneHint } = await readSessionWorkSettings();
     if (inWork && !workEnabled) throw new OpenChamberControlError('In work is turned off in Settings', 409);
 
     const client = await getClient(directory ?? '');
@@ -122,7 +122,7 @@ export const createSessionListing = ({
           const title = (asNonEmptyString(record?.title) ?? '').toLowerCase();
           if (!terms.every((term) => title.includes(term))) continue;
         }
-        const session = listedSession(record, workEnabled ? { membership: workMembership, pinnedInWork } : null);
+        const session = listedSession(record, workEnabled ? { membership: workMembership, pinnedInWork, doneHint } : null);
         if (inWork && !session.inWork) continue;
         const childReport = mine ? sessionReportMetadataSchema.safeParse(record.metadata).data ?? null : null;
         collected.push(childReport ? { ...session, report: reportForSessionList(childReport, id ? boundWaits?.boundWait(id) ?? null : null) } : session);

@@ -306,6 +306,54 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ fromJSON(inputs.retention_days) }}
 
+  smoke-windows-speech:
+    needs: build-windows-electron
+    name: Smoke local speech on Windows (${{ matrix.arch }})
+    # The arm64 build is cross-built on x64; only a Windows on ARM machine
+    # proves its speech addons load and run.
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2022
+          - arch: arm64
+            runner: windows-11-arm
+    steps:
+      - name: Checkout selected ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.repository || github.repository }}
+          ref: ${{ inputs.ref || github.ref }}
+          sparse-checkout: packages/electron/scripts
+
+      - name: Download installer
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: desktop-release-smoke-windows-${{ matrix.arch }}
+          path: installer
+
+      - name: Install, then speak and transcribe through the installed app
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem installer -Filter '*.exe' | Select-Object -First 1
+          $installDir = Join-Path $env:RUNNER_TEMP 'OpenChamber'
+          # NSIS takes /D last and unquoted.
+          $install = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
+          Write-Host "Installer $($installer.Name) exited with $($install.ExitCode)"
+          $app = Get-Item (Join-Path $installDir 'OpenChamber.exe') -ErrorAction SilentlyContinue
+          if (-not $app) {
+            Get-ChildItem $installDir, "$env:LOCALAPPDATA\Programs" -ErrorAction SilentlyContinue | Out-Host
+            throw "OpenChamber.exe is not installed in $installDir"
+          }
+          Get-Process OpenChamber -ErrorAction SilentlyContinue | Stop-Process -Force
+          $env:ELECTRON_RUN_AS_NODE = '1'
+          # The app is a GUI executable: PowerShell waits for it and shows its
+          # output only when the output is piped.
+          & $app.FullName packages/electron/scripts/smoke-packaged-speech.mjs (Join-Path $app.DirectoryName 'resources') "$env:RUNNER_TEMP\speech-models" '${{ matrix.arch }}' 2>&1 | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "Speech smoke failed with exit code $LASTEXITCODE" }
+
   check-windows-signing-source:
     if: ${{ inputs.build_windows && inputs.sign_windows }}
     name: Check what Windows signing builds

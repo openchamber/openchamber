@@ -146,7 +146,12 @@ entries (`../session-knowledge/`), the control service routes the actions
 - Sleep compaction runs only for an idle lead whose context is at least
   200,000 tokens, or three quarters of a smaller window, once its provider cache
   has run out (the model's cache lifetime plus 30 seconds; when the lifetime is
-  unknown, 5 minutes for a Claude model and an hour for any other). The wait
+  unknown, 5 minutes for a Claude model and an hour for any other). The global
+  `leadsAutoCompact` setting (Settings → General → OpenChamber Tools) turns off
+  only this sleep compaction. It is read from `settings.json` on every sleep,
+  before any other read or request, so turning it off stops a lead already
+  waiting. A missing file or key means on; a read that fails skips that sleep
+  instead of compacting, and the next readable read decides. The wait
   follows the model of the last turn, the threshold the one selected when it ends. A turn that starts
   cancels the timer; a session the user keeps warm, one that is running again
   and one that is no lead any more are left alone. Overflow compaction during

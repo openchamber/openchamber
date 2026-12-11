@@ -2,6 +2,7 @@ import { isInvisibleText } from '@/lib/invisibleText';
 import { getLastConversationRecord, type TextPart, type ToolPart } from '@/lib/opencode/model';
 import { isShownInPlace, openChamberToolCall, renderedPage } from '@/lib/opencode/tools';
 import { isSessionNoticePart } from '@/lib/opencode/session-notices';
+import { hasMcpAppViews } from '@/lib/opencode/mcp-apps';
 import { isStandaloneTool } from '../../message/parts/toolRenderUtils';
 import { fenceUiBlocks } from '../../uiBlocks/taggedBlocks';
 import type { ChatMessageEntry, TurnRecord } from './types';
@@ -52,7 +53,7 @@ export function getShownPages(messages: readonly ChatMessageEntry[], finalMessag
     for (const message of messages) {
         for (const part of message.parts) {
             if (part.type === 'tool') {
-                const inView = isShownInPlace(part.tool, part.state) && !isSettledAsk(part);
+                const inView = (isShownInPlace(part.tool, part.state) || hasMcpAppViews(part)) && !isSettledAsk(part);
                 if (inView || continuesShownText(part, shown.at(-1))) shown.push(part);
             } else if (part.type === 'text' && message !== finalMessage && hasUiBlock(part.text)) {
                 shown.push(part);

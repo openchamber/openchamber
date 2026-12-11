@@ -7,21 +7,21 @@ export const REMOTE_MACHINE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.machines.devices.title',
     descriptionKey: 'settings.remoteInstances.clientAuth.description',
     keywords: ['pairing link', 'client token', 'connect desktop', 'remote access', 'relay', 'devices', 'connect from anywhere'],
-    isAvailable: (ctx) => !ctx.isVSCode,
+    isAvailable: (ctx) => !ctx.isVSCode && ctx.policyKnown !== false && ctx.devicesBlocked !== true,
   },
   {
     id: 'machines.connect-computer',
     page: 'remote-instances',
     titleKey: 'settings.machines.devices.connectShort',
     keywords: ['pairing link', 'QR code', 'phone', 'computer'],
-    isAvailable: (ctx) => !ctx.isVSCode && ctx.remoteMachines !== false,
+    isAvailable: (ctx) => !ctx.isVSCode && ctx.policyKnown !== false && ctx.remoteMachines !== false && ctx.devicesBlocked !== true,
   },
   {
     id: 'machines.connect-phone',
     page: 'remote-instances',
     titleKey: 'settings.machines.devices.connectPhoneAction',
     keywords: ['pairing', 'QR code', 'phone', 'computer'],
-    isAvailable: (ctx) => !ctx.isVSCode && ctx.remoteMachines === false,
+    isAvailable: (ctx) => !ctx.isVSCode && ctx.policyKnown !== false && ctx.remoteMachines === false && ctx.devicesBlocked !== true,
   },
   {
     id: 'machines.list',
@@ -29,7 +29,7 @@ export const REMOTE_MACHINE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.machines.title',
     descriptionKey: 'settings.machines.description',
     keywords: ['computers', 'hub', 'remote', 'delegation', 'instances', 'ssh', 'tunnel', 'switch', 'server url', 'host switcher', 'request headers', 'cloudflare access'],
-    isAvailable: (ctx) => !ctx.isVSCode && (ctx.isDesktop || ctx.remoteMachines !== false),
+    isAvailable: (ctx) => !ctx.isVSCode && ctx.policyKnown !== false && ctx.remoteMachines !== false,
   },
   {
     id: 'machines.add',
@@ -37,7 +37,7 @@ export const REMOTE_MACHINE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.machines.add.short',
     descriptionKey: 'settings.machines.description',
     keywords: ['machines', 'computers', 'hub', 'pairing link', 'address', 'ssh', 'add instance', 'connection token', 'import link'],
-    isAvailable: (ctx) => !ctx.isVSCode && (ctx.isDesktop || ctx.remoteMachines !== false),
+    isAvailable: (ctx) => !ctx.isVSCode && ctx.policyKnown !== false && ctx.remoteMachines !== false,
   },
   {
     id: 'machines.auto-local',
@@ -45,7 +45,7 @@ export const REMOTE_MACHINE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.machines.auto',
     descriptionKey: 'settings.machines.autoInfo',
     keywords: ['delegation', 'this computer'],
-    isAvailable: (ctx) => !ctx.isVSCode && ctx.remoteMachines !== false,
+    isAvailable: (ctx) => !ctx.isVSCode && ctx.policyKnown !== false && ctx.remoteMachines !== false,
   },
   {
     id: 'machines.local-slots',
@@ -53,7 +53,7 @@ export const REMOTE_MACHINE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.machines.slots.labelPlain',
     descriptionKey: 'settings.machines.slots.info',
     keywords: ['this computer', 'agent slots', 'concurrency', 'capacity', 'session limit'],
-    isAvailable: (ctx) => !ctx.isVSCode && ctx.remoteMachines !== false,
+    isAvailable: (ctx) => !ctx.isVSCode && ctx.policyKnown !== false && ctx.remoteMachines !== false,
   },
   {
     id: 'machines.account-hubs',
@@ -61,14 +61,14 @@ export const REMOTE_MACHINE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.machines.accountHubs.label',
     descriptionKey: 'settings.machines.accountHubs.description',
     keywords: ['account', 'other machines', 'hub', 'access', 'this computer', 'terminal', 'files'],
-    isAvailable: (ctx) => !ctx.isVSCode && ctx.remoteMachines !== false && ctx.accountsAvailable,
+    isAvailable: (ctx) => !ctx.isVSCode && ctx.policyKnown !== false && ctx.remoteMachines !== false && ctx.accountsAvailable,
   },
   {
     id: 'machines.preview-domain',
     page: 'remote-instances',
     titleKey: 'settings.machines.previewDomain',
     keywords: ['preview', 'dev server', 'domain', 'browser', 'HTTPS'],
-    isAvailable: (ctx) => !ctx.isVSCode && ctx.remoteMachines !== false,
+    isAvailable: (ctx) => !ctx.isVSCode && ctx.policyKnown !== false && ctx.remoteMachines !== false,
   },
   {
     id: 'machines.projects-folder',
@@ -76,6 +76,6 @@ export const REMOTE_MACHINE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.machines.projectsFolder.label',
     descriptionKey: 'settings.machines.projectsFolder.info',
     keywords: ['satellite', 'clone', 'projects folder', 'kept ready'],
-    isAvailable: (ctx) => !ctx.isVSCode && ctx.remoteMachines !== false,
+    isAvailable: (ctx) => !ctx.isVSCode && ctx.policyKnown !== false && ctx.remoteMachines !== false,
   },
 ];

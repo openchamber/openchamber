@@ -154,9 +154,9 @@ openchamber tunnel stop --port 3000
 
 トンネルを停止しても、サービスやアプリは再起動されません。
 
-## "OpenCode is restarting"
+## "OpenCode が応答していません"
 
-サーバーの起動中または再起動中、OpenChamber は "OpenCode is restarting" 状態を表示し、準備が整うまでリクエストを一時停止します。これは起動直後や再起動直後には正常です。いつまでも消えない場合は、[OpenCode 接続](/ja/troubleshooting/opencode-connection/) を参照してください。
+起動に時間がかかっている間、OpenChamber は OpenCode の準備が整うまで **起動に予想より時間がかかっています…** と表示します。その後 OpenCode が応答しなくなると、OpenChamber は **OpenCode が応答していません** と表示し、**OpenCode を再起動**、**もう一度確認**、**ログをコピー** を示します。その間も読み書きは続けられ、送信は OpenCode が戻るまで待機します。戻らない場合は、[OpenCode 接続](/ja/troubleshooting/opencode-connection/) を参照してください。
 
 ## 関連
 

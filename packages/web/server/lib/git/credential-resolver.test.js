@@ -262,6 +262,37 @@ describe('Git credential resolver', () => {
     })).rejects.toThrow('outside the managed credential policy');
   });
 
+  it('hands the token over plain HTTP only to the exact private-network origin the user saved an account for', async () => {
+    const lan = 'http://192.168.1.20:3000';
+    const stored = new Set([lan]);
+    const credentialFor = (instance) => createHttpsCredentialReference({
+      provider: 'gitlab', instance, credentialId: 'credential-one', credentialRevision: 1, providerUserId: `${instance}#7`,
+    });
+    // The store answers only for an instance it holds, which it does only after the user allowed plain HTTP.
+    const readTransportCredential = vi.fn(async ({ instance }) => (stored.has(instance) ? {
+      credentialId: 'credential-one', credentialRevision: 1, providerUserId: `${instance}#7`, status: 'valid', secret: 'lan-token', user: { login: 'alice' },
+    } : null));
+    const resolver = createGitCredentialResolver({ readTransportCredential, describeProvider });
+    const resolve = (instance, endpoint) => resolver.resolve({ mode: 'managed', credentialId: credentialFor(instance), endpoint: { path: 'team/repo.git', ...endpoint } });
+
+    await expect(resolve(lan, { protocol: 'http', host: '192.168.1.20', port: 3000 }))
+      .resolves.toMatchObject({ transport: 'https', username: 'oauth2', password: 'lan-token', allowedEndpoint: { protocol: 'http', host: '192.168.1.20', port: 3000 } });
+    readTransportCredential.mockClear();
+    for (const endpoint of [
+      { protocol: 'http', host: '192.168.1.21', port: 3000 }, // another host
+      { protocol: 'http', host: '192.168.1.20', port: 3001 }, // another port
+      { protocol: 'https', host: '192.168.1.20', port: 3000 }, // HTTP instance, HTTPS remote
+    ]) {
+      await expect(resolve(lan, endpoint)).rejects.toThrow('outside the managed credential policy');
+    }
+    // An HTTPS instance is never reached over HTTP, and a public host over HTTP never gets a token.
+    await expect(resolve('https://192.168.1.20:3000', { protocol: 'http', host: '192.168.1.20', port: 3000 })).rejects.toThrow('outside the managed credential policy');
+    await expect(resolve('http://93.184.216.34', { protocol: 'http', host: '93.184.216.34' })).rejects.toThrow('outside the managed credential policy');
+    expect(readTransportCredential).not.toHaveBeenCalled();
+    // A private host the user never allowed has no stored account to read.
+    await expect(resolve('http://192.168.1.30', { protocol: 'http', host: '192.168.1.30' })).rejects.toThrow('Managed provider account is unavailable');
+  });
+
   it('fails closed on a provider this build does not know, before any credential lookup', async () => {
     const readTransportCredential = vi.fn();
     const credentialId = createHttpsCredentialReference({

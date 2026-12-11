@@ -1,0 +1,34 @@
+---
+title: Multiexecución
+description: Executa o mesmo prompt en varios modelos ou sesións á vez.
+---
+
+# Multiexecución
+
+A multiexecución lanza varias sesións dende un só formulario: útil para probar a mesma tarefa con modelos distintos e comparar os resultados. Ábrea dende o selector de modelos do compositor (**Executar en varios modelos**) ou dende a paleta de comandos (**Executar en paralelo**).
+
+## Inicia unha multiexecución
+
+1. Abre o iniciador de multiexecución.
+2. Escolle o proxecto e ponlle nome ao grupo de execucións.
+3. Escribe o prompt e escolle os modelos cos que executalo.
+4. Escolle se queres **illar as execucións**.
+5. Lánzaa.
+
+Cada modelo ten a súa propia sesión, e todas comezan co teu prompt.
+
+## Execucións illadas
+
+Activa **illar as execucións** para darlle a cada execución o seu propio [worktree](/gl/worktrees/) e a súa rama, para que nunca toquen os mesmos ficheiros. Isto require un repositorio git; desactívase automaticamente nos cartafoles que non o son. Escolle a rama da que parten as execucións.
+
+Co illamento desactivado, cada execución é unha sesión normal no cartafol do proxecto.
+
+## Comparar resultados
+
+Cada execución é unha sesión normal que podes abrir, ler e conservar ou descartar. Se lanzaches execucións para comparar enfoques, revísaas unha xunto á outra e continúa coa mellor.
+
+Se unha execución non se chega a iniciar, as outras lánzanse igualmente; simplemente verás menos sesións das que pediches.
+
+## Relacionado
+
+- [Sesións en worktree](/gl/worktrees/) — como funciona o illamento por dentro

@@ -166,6 +166,52 @@ the wait, a timeout, or a missing RPC while the plugin is still listed, which
 is a config reload between its teardown and its new setup) leaves those
 entries as the session holds them; the other entries are written as usual.
 
+Having the plugin is the first half. The second is the agent that answers:
+OpenCode does not offer an agent a tool its rules deny for every resource, so
+each line of guidance is written only when that agent may use the tool it is
+about (`readAgentRules`, judged by `isActionDenied` in
+`../opencode/permission-rules.ts`, which follows OpenCode's own check). The
+rules are the agent's, then the session's, and the last match wins. An agent
+that denies `openchamber_render` hears nothing of pages, UI blocks or the Run
+button; one that denies `openchamber` gets no linking, naming, dispatch, lead
+or checkout text; `openchamber_memory` takes the memory entry with it. Before
+this, an agent with a tool denied was still told to call it (#8440).
+
+The agent is the one the session runs on, and OpenCode's default (the first it
+lists) for a session without one. The entries follow the session's agent at the
+moment it changes. The queue, scheduled tasks, dispatched sessions and reviews
+switch the agent before they sync. The app syncs first and switches after, and a
+form answer switches without a send, so the server syncs on the switch itself:
+`POST /api/session/:id/agent` passes through this module on its way to
+OpenCode and syncs for the agent in its body first. Model routing switches a
+session to a category's agent after the app's sync, and syncs again then
+(`afterAgentSwitch` in `../routing/`). Rules that cannot be read (OpenCode
+unreachable, the location's plugins not active yet, an agent OpenCode does not
+list) count as a check that could not answer: the tool entries stay as the
+session holds them.
+
+Two agents with the same tools get the same text, so a switch between them
+writes nothing new and OpenCode announces nothing. A switch to an agent with
+other tools changes `openchamber.guidance`, and OpenCode announces the new
+value once, at that agent's first step.
+
+### Why sync on the agent switch and not have the sender name its agent
+
+The app could pass the picked agent with its pre-send sync. Every sender that
+switches an agent would then have to remember to, and two already did not fit:
+a form answer has no sync, and routing picks the agent on the server after the
+app's. The switch request is the one place every such path goes through, and
+it costs a sync only when the agent really changes.
+
+### Why the answering agent's rules and not the tool description
+
+Moving each rule into its tool's description would keep it away from an agent
+without the tool for free, since a denied tool's description is never sent. It
+was tried first and went unread: a description is read only by an agent that
+already means to call the tool (*When to draw a page*, *When to link*). So the
+text stays in the session's instructions and the session is told only about the
+tools its agent has.
+
 ### Why ask the location and not read the plugin list or the config
 
 The global config says what should load, not what did: a project config can

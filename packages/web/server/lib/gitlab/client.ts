@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import type { Gitlab } from '@gitbeaker/rest';
 import { isPlainObject, isString } from './validation.js';
+import { isInsecureHttpOrigin } from '../source-control/origin-instance.js';
 import type { SourceControlJson } from '@openchamber/sdk';
 import type { JsonValue } from '../shared/json-values.js';
 
@@ -147,7 +148,8 @@ export function createGitLabDownloader({ origin, token, tokenType = 'token', fet
     await response.body?.cancel().catch(() => {});
     const location = response.headers.get('location');
     const next = location ? new URL(location, url) : null;
-    if (!next || (next.protocol !== 'https:' && next.origin !== url.origin)) {
+    const leavesOrigin = next?.origin !== url.origin;
+    if (!next || (leavesOrigin && (next.protocol !== 'https:' || isInsecureHttpOrigin(url.origin)))) {
       throw new Error('GitLab redirected the file to an address it may not be read from');
     }
     return fetchImpl(new Request(next, { headers, redirect: 'error', signal: signal ?? null }));

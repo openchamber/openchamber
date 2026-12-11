@@ -1,28 +1,46 @@
 ---
 title: Makineler
-description: Başka bir bilgisayarı OpenChamber'a bağlayın, erişimi ve ajan kapasitesini yönetin.
+description: Bilgisayarları ve telefonları OpenChamber'a bağlayın, erişimi ve ajan kapasitesini yönetin.
 ---
 
 # Makineler
 
-OpenChamber çalıştıran başka bir bilgisayarı bağlamak için **Ayarlar → Makineler** bölümünü açın. Makinenin [oturumları kenar çubuğunda görünür](/tr/sidebar/).
+OpenChamber çalıştıran başka bir bilgisayarı bağlamak için **Ayarlar → Makineler** bölümünü kullanın. Makine listede göründükten sonra [oturumlarını](/tr/sidebar/#başka-makinelerdeki-oturumlar) mevcut pencerenizde açabilir ya da o makinedeki OpenChamber'ı kendi penceresinde kullanabilirsiniz.
 
-1. Ekleyeceğiniz bilgisayarda **Ayarlar → Makineler → Bu bilgisayarı kimler kullanabilir → Bu bilgisayarı telefondan veya başka bir bilgisayardan kullan → Başka bir bilgisayar** seçeneğini açın.
-2. Bağlandığınız bilgisayarın adını girin, bağlantıyı oluşturun ve kopyalayın.
-3. Kendi bilgisayarınızda **Ayarlar → Makineler → Buradan başka bir makine kullan → Eşleştirme bağlantısı** yolunu izleyin, bağlantıyı yapıştırın ve makineyi ekleyin.
+## Eşleştirme bağlantısıyla ekleme
 
-Makine listede görünür. Bağlantı bir kez kullanılabilir ve kullanılmazsa süresi dolar. Telefon için **Telefon (QR kodu)** seçeneğini seçip [QR kodunu tarayın](/tr/connect-devices/).
+1. Eklemek istediğiniz bilgisayarda **Ayarlar → Makineler → Bu bilgisayarı kimler kullanabilir** bölümünü açın ve **Bu bilgisayarı telefondan veya başka bir bilgisayardan kullan → Başka bir bilgisayar** seçeneğini seçin.
+2. Bağlanacağınız bilgisayarın adını girin, **Bağlantı oluştur**'u, ardından **Bağlantıyı kopyala**'yı seçin.
+3. Bağlandığınız bilgisayarda **Ayarlar → Makineler → Buradan başka bir makine kullan → Eşleştirme bağlantısı** bölümünü açın, bağlantıyı yapıştırın ve makineyi ekleyin.
 
-**Buradan başka bir makine kullan** bölümünde **Adres** veya **SSH** de seçebilirsiniz. OpenChamber sunucunuzun erişebileceği bir adres girin. Web'de varsa arayüz parolasını girin. Masaüstü uygulaması bir erişim belirteci ve ek istek üstbilgileri kabul eder. İnternet üzerinden bağlanmak için eşleştirme bağlantısı kullanın.
+Makine **Makineler** listesinde görünür. Bağlantı bir kez çalışır ve kullanılmazsa süresi dolar. Bir telefona erişim vermek için **Telefon (QR kodu)** seçeneğini seçin ve [QR kodunu tarayın](/tr/connect-devices/).
 
-Web üzerinden SSH kullanıyorsanız `user@host` gibi bir hedef ve o makinedeki OpenChamber bağlantı noktasını girin. Sunucu kendi SSH anahtarlarını veya ajanını kullanır. Gerekirse OpenChamber'ı kurabilir. Masaüstünde [kayıtlı bir SSH sunucusu](/tr/ssh-hosts-proxying/) seçin veya her zamanki SSH komutunuzu girin. Bağlanamıyorsanız [Uzaktan erişim](/tr/troubleshooting/remote-access/) sayfasına bakın.
+## Adres veya SSH ile ekleme
 
-Makinenin satırı durumu, bağlantı türünü, sürümü ve kaç ajan oturumu daha çalıştırabileceğini gösterir. [Güncel tutulan projeler](/tr/projects-on-machines/) dahil projeleri görmek için satırı açın. Menüden proje açabilir veya ekleyebilir, adı ya da ajan sınırını değiştirebilir, **Otomatik makine seçimine dahil et**, yeniden bağlanabilir veya makineyi kaldırabilirsiniz.
+**Ayarlar → Makineler → Buradan başka bir makine kullan** bölümünü açın ve bir bağlantı türü seçin:
 
-Masaüstünde mevcut pencereyi geçirebilir, ayrı bir pencere açabilir, başlangıçta açabilir, bağlantıyı düzenleyebilir ve SSH bağlantısını kurup kesebilirsiniz. Web'de tarayıcı adrese doğrudan erişebiliyorsa **Yeni sekmede aç** seçeneğini kullanın.
+- **Adres**. OpenChamber sunucunuzun erişebileceği bir adres girin. Web'de, makinenin arayüz parolası varsa onu da girin. Masaüstü uygulamasının adres formu bir bağlantı belirteci ve ek istek üstbilgileri kabul eder. İnternet üzerindeki bir bilgisayar için eşleştirme bağlantısı kullanın.
+- **SSH**. Web'de `user@host` gibi bir SSH hedefi ve o makinedeki OpenChamber bağlantı noktasını girin. Sunucu kendi SSH anahtarlarını veya ajanını kullanır. OpenChamber orada henüz çalışmıyorsa **Gerekirse o makineye OpenChamber kur** seçeneğini seçin. Masaüstü uygulamasında kayıtlı bir SSH sunucusu seçin veya normalde kullandığınız SSH komutunu girin. Bkz. [SSH ana bilgisayarları ve proxyleme](/tr/ssh-hosts-proxying/).
 
-Bir makineyi listeden kaldırdığınızda dosyalar ve oturumlar orada kalır. Erişim iptal edilemediyse satırdaki uyarıyı izleyin veya erişimi diğer makinede iptal edin.
+Makine bağlanmazsa [Uzaktan erişim sorun giderme](/tr/troubleshooting/remote-access/) sayfasına bakın.
 
-**Bu bilgisayar** bölümünde **Otomatik makine seçimine dahil et** seçeneğini açınca **Eşzamanlı oturum sınırı** görünür. Çalışan oturumlar bu sayıya ulaştığında otomatik makine seçimi ve iş akışı ajanları buraya iş göndermeyi durdurur. Projelerin buradaki konumunu **Diğer makinelerin projeleri için bu bilgisayardaki klasör** ayarıyla belirleyin.
+## Makine durumu ve işlemler
 
-**Bu bilgisayarı kimler kullanabilir** bölümünde erişimin nasıl ve ne zaman verildiğini görebilir ve iptal edebilirsiniz. Tekrar bağlanmak için yeni bağlantı oluşturun.
+Bir makinenin satırı adını, bağlantı durumunu, rotasını ve OpenChamber sürümünü gösterir. Otomatik makine seçimine dahil olan makinelerde satır boş ajan yuvalarını da gösterir. Makinenin projelerini ve [güncel tuttuğu projeleri](/tr/projects-on-machines/) görmek için satırı genişletin.
+
+Satırın menüsünden proje açabilir veya ekleyebilir, makineyi yeniden adlandırabilir, **Yer olduğunda işi buraya gönder** seçeneğini açabilir, açıkken **Aynı anda ajan sayısı** değerini değiştirebilir veya çevrimdışı bir bağlantıyı yeniden deneyebilirsiniz. Kullanılabilen işlemler bağlantıya göre değişir:
+
+- **Masaüstü**. Tüm pencereyi değiştirmek için **Bu pencereyi ona geçir**'i, ikisini birden açık tutmak için **Kendi penceresinde aç**'ı seçin. **Başlangıçta aç** onu başlangıç bağlantısı yapar. Ayarlarını değiştirmek için **Bağlantıyı düzenle**'yi kullanın. SSH bağlantıları ayrıca **Bağlan** veya **Bağlantıyı kes** sunar.
+- **Web**. Tarayıcı makinenin adresini doğrudan açabiliyorsa **Yeni sekmede aç**'ı seçin.
+
+**Kaldır** makineyi listeden çıkarır; oturumları ve dosyaları orada kalır. Makine çevrimdışı olduğu için erişim iptal edilemediyse satırdaki mesajı izleyin veya erişimi diğer makinede iptal edin.
+
+## Bu bilgisayar
+
+- **Yer olduğunda işi buraya gönder**, [otomatik makine seçiminin](/tr/agent-control-tool/#başka-bir-makinede-oturum-başlatma) bu bilgisayarı seçmesine izin verir.
+- **Aynı anda ajan sayısı** bu seçenek açıkken görünür. Bu kadar oturum çalıştığında otomatik makine seçimi ve iş akışı ajanları buraya iş göndermeyi durdurur.
+- **Diğer makinelerin projeleri klonladığı yer**, bu bilgisayarın diğer makinelerden gelen projeleri nereye klonlayacağını belirler.
+
+## Bu bilgisayarı kimler kullanabilir
+
+**Bu bilgisayarı kimler kullanabilir**, bu bilgisayarın erişim verdiği bağlantıları, her birinin erişimi nasıl ve ne zaman aldığını listeler. Bir girdinin erişimini sonlandırmak için **Geçersiz kıl**'ı kullanın. İptalden sonra yeniden bağlanmak için bu bilgisayarda yeni bir eşleştirme bağlantısı oluşturun.

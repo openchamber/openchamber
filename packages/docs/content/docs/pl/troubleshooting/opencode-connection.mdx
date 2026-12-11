@@ -5,11 +5,12 @@ description: Napraw brak połączenia OpenChamber z serwerem OpenCode.
 
 # Połączenie z OpenCode
 
-Jeśli OpenChamber się ładuje, ale nigdy nie przechodzi poza „OpenCode uruchamia się ponownie”, albo czat nie odpowiada, serwer, z którym się komunikuje, jest nieosiągalny. Przejdź przez te kroki.
+Jeśli OpenChamber się ładuje, ale pokazuje **OpenCode nie odpowiada**, albo uruchamianie zatrzymuje się na **Uruchamianie nie powiodło się** z informacją, że OpenCode nie jest gotowy, serwer, z którym się komunikuje, jest nieosiągalny. Przejdź przez te kroki.
 
-## Utknął na „OpenCode uruchamia się ponownie”
+## Pokazuje „OpenCode nie odpowiada”
 
-- daj mu chwilę tuż po uruchomieniu — ten stan jest normalny, gdy serwer startuje
+- daj mu chwilę tuż po uruchomieniu; **Uruchamianie trwa dłużej, niż oczekiwano...** to normalny komunikat, gdy serwer startuje
+- naciśnij **Uruchom ponownie OpenCode**, a potem **Sprawdź ponownie**
 - sprawdź, czy serwer żyje, za pomocą `openchamber status`
 - zrestartuj go za pomocą `openchamber restart`
 - zobacz szczegóły startu za pomocą `openchamber logs`

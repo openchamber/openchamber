@@ -13,17 +13,19 @@ import { fileArtifactsI18n } from './file-artifacts.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
+import { mcpAppsI18n } from './mcp-apps.i18n';
 import { browserAuthI18n } from './browser-auth.i18n';
 import { accountLoginI18n } from './account-login.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
-import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n'; import { machineUpdateI18n } from './machine-update.i18n';
+import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n'; import { connectLinkHeadersI18n } from './connect-link-headers.i18n'; import { machineUpdateI18n } from './machine-update.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
 import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
 import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
+import { folderGoneI18n } from './folder-gone.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
 import { sessionNoticesI18n } from './session-notices.i18n';
 import { settingsHintsI18n } from './settings-hints.i18n';
@@ -34,7 +36,9 @@ import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
+import { workStatusAccountsI18n } from './work-status-accounts.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
+import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
@@ -244,17 +248,19 @@ export const dict = {
   ...fileContentSearchI18n.en,
   ...fileEditorAidsI18n.en,
   ...htmlRenderI18n.en,
+  ...mcpAppsI18n.en,
   ...browserAuthI18n.en,
   ...accountLoginI18n.en,
   ...documentToolbarI18n.en,
   ...uiBlocksI18n.en,
-  ...updateDialogCanaryI18n.en, ...updateIdleI18n.en, ...machineUpdateI18n.en,
+  ...updateDialogCanaryI18n.en, ...updateIdleI18n.en, ...connectLinkHeadersI18n.en, ...machineUpdateI18n.en,
   ...aboutReleaseNotesI18n.en,
   ...themePackageI18n.en,
   ...connectionUnavailableI18n.en,
   ...partLoadFailedI18n.en,
   ...updateCheckErrorsI18n.en,
   ...secretRequestI18n.en,
+  ...folderGoneI18n.en,
   ...questionsInChatI18n.en,
   ...sessionNoticesI18n.en,
   ...settingsHintsI18n.en,
@@ -265,7 +271,9 @@ export const dict = {
   ...connectionHeartbeatI18n.en,
   ...machineUsageI18n.en,
   ...openCodeProxyI18n.en,
+  ...workStatusAccountsI18n.en,
   ...compactionSettingsI18n.en,
+  ...usageAccountSourceI18n.en,
   ...heapSnapshotI18n.en,
   ...consoleBudgetsI18n.en,
   ...imageToolI18n.en,
@@ -387,7 +395,9 @@ export const dict = {
   'common.language.turkish': 'Turkish',
   'common.language.arabic': 'Arabic',
   'common.language.hebrew': 'Hebrew',
+  'common.language.italian': 'Italian',
   'common.language.dutch': 'Dutch',
+  'common.language.galician': 'Galician',
   'common.revealPath.finder': 'Reveal in Finder',
   'common.revealPath.fileExplorer': 'Open in File Explorer',
   'common.revealPath.fileManager': 'Open in File Manager',
@@ -2596,6 +2606,8 @@ export const dict = {
   'chat.promptNavigator.aria': 'Prompt navigation',
   'chat.promptNavigator.currentPrompt': 'Current prompt',
   'chat.promptNavigator.loadMore': 'Load more prompts',
+  'chat.promptNavigator.searchPlaceholder': 'Search prompts...',
+  'chat.promptNavigator.emptySearch': 'No matching prompts',
   'chat.timeline.relative.justNow': 'just now',
   'chat.timeline.relative.minutesAgo': '{count}m ago',
   'chat.timeline.relative.hoursAgo': '{count}h ago',
@@ -2836,6 +2848,7 @@ export const dict = {
   'chat.messageBody.toast.generateImageFailed': 'Failed to generate image',
   'chat.chatInput.actions.commands': 'Commands',
   'chat.chatInput.actions.attachFiles': 'Attach files',
+  'chat.chatInput.actions.takePhoto': 'Take photo',
   'chat.chatInput.actions.addAttachment': 'Add attachment',
   'chat.chatInput.actions.modelAgentSettings': 'Model and agent settings',
   'chat.chatInput.actions.sendMessageAria': 'Send message',
@@ -2882,6 +2895,7 @@ export const dict = {
   'chat.chatInput.toast.skillLoadFailed': 'Skill "{skill}" didn\'t load from its MCP server. Check that the server is connected in Settings, then send again.',
   'chat.chatInput.toast.noModelSelected': 'Select a provider and model before sending.',
   'chat.chatInput.toast.clipboardAttachFailed': 'Failed to attach image from clipboard',
+  'chat.chatInput.toast.photoAttachFailed': 'Couldn\'t read the photo',
   'chat.chatInput.toast.clipboardTextAttachFailed': 'Failed to attach pasted text as a file',
   'chat.chatInput.largeTextPaste.title': 'Large text detected',
   'chat.chatInput.largeTextPaste.attach': 'Attach as file',
@@ -2918,6 +2932,7 @@ export const dict = {
   'chat.chatInput.draftPicker.searchBranches': 'Search branches...',
   'chat.chatInput.draftPicker.noProjectsFound': 'No projects found.',
   'chat.chatInput.draftPicker.addProject': 'Add project…',
+  'chat.chatInput.draftPicker.noBranchesFound': 'No branches or worktrees found.',
   'chat.chatInput.worktrees': 'Worktrees',
   'chat.chatInput.worktreeQuick': 'Quick worktree',
   'chat.chatInput.worktreeCustom': 'New worktree…',
@@ -3743,13 +3758,15 @@ export const dict = {
   'common.duration.secondsCompact': '{seconds}s',
   'common.duration.minutesSecondsCompact': '{minutes}m {seconds}s',
   'common.duration.hoursMinutesCompact': '{hours}h {minutes}m',
+  'common.duration.daysHoursCompact': '{days}d {hours}h',
   'contextFileOpen.failure.tooLarge': '{name} is too large to open',
   'contextFileOpen.failure.tooLargeDetail': 'More than {count} lines · {size}',
   'contextFileOpen.failure.tooLargeSize': 'Larger than {limit} · {size}',
   'contextFileOpen.failure.missing': '{name} was not found',
   'contextFileOpen.failure.unreadable': 'Couldn\'t open {name}',
   'quota.window.5h': '5-Hour',
-  'quota.window.7d': '7-Day Limit',
+  'quota.reset.inDuration': 'in {duration}',
+  'quota.reset.lessThanMinute': 'less than a minute',
   'quota.window.extraUsage': 'Extra Usage',
   'quota.window.weekly': 'Weekly',
   'quota.window.daily': 'Daily',

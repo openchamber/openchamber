@@ -32,6 +32,7 @@ export function useSessionRowWork({
   const { t } = useI18n();
   const session = node.session;
   const sessionWorkEnabled = useUIStore((state) => state.sessionWorkEnabled);
+  const sessionDoneHintEnabled = useUIStore((state) => state.sessionDoneHintEnabled);
   const pinnedInWork = useSessionDisplayStore((state) => state.pinnedInWork);
   const ownsTrackableWork = sessionWorkEnabled && ownsWork && !archivedBucket && !node.session.parentID && !isChatDirectoryPath(node.session.directory);
   const pinBlocksWork = ownsTrackableWork && !pinnedInWork
@@ -42,7 +43,7 @@ export function useSessionRowWork({
     [canTrackWork, node],
   );
   const isInWork = workSessionsInWork.length > 0;
-  const showDoneHint = isInWork && !isStreaming && isDoneSuggested(session);
+  const showDoneHint = sessionDoneHintEnabled && isInWork && !isStreaming && isDoneSuggested(session);
   const toggleWork = () => { void toggleSessionWork(session.id, sessionDirectory, workSessionsInWork, t); };
   return { canTrackWork, pinBlocksWork, isInWork, showDoneHint, toggleWork };
 }

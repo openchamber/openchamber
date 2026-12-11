@@ -1,0 +1,40 @@
+---
+title: Resolución de problemas
+description: Problemas habituais de configuración e execución, con solucións rápidas.
+---
+
+# Resolución de problemas
+
+Atopaches un problema? Busca o síntoma aquí embaixo e proba a solución.
+
+## O comando openchamber sae ou non arranca
+
+- confirma Node.js `>=24.14`
+- executa `openchamber --version`
+- reinstala a CLI máis recente se fai falta
+
+## Non se chega á interface web
+
+- revisa os rexistros do servidor con `openchamber logs`
+- comproba o porto activo (por defecto `3000`)
+- abre primeiro `http://localhost:3000` directamente antes de probar as ligazóns do túnel
+
+## A ligazón remota ou do túnel non funciona
+
+- executa `openchamber tunnel status --all`
+- reinicia o túnel dende a mesma instancia e o mesmo porto
+- xera de novo a ligazón de conexión se o token anterior xa se usou
+
+Consulta [Túneles](/gl/tunnels/) para a configuración completa, e [Proxy inverso](/gl/reverse-proxy/) se usas un.
+
+## A extensión de VS Code non se conecta
+
+- confirma que o servidor de OpenChamber está en marcha
+- comproba que a extensión está actualizada
+- recarga a xanela de VS Code e tenta a conexión de novo
+
+## Relacionado
+
+- [Inicio rápido](/gl/quickstart/)
+- [Túneles](/gl/tunnels/)
+- [Proxy inverso](/gl/reverse-proxy/)

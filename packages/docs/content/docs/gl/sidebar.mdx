@@ -1,0 +1,57 @@
+---
+title: Barra lateral
+description: Que lista a barra lateral e como está organizada.
+---
+
+# Barra lateral
+
+De arriba abaixo, a barra lateral amosa **Chats**, **Fixadas** se fixaches algo, **En curso** e despois os teus proxectos. Para velo todo nunha soa lista por tempo, escolle **Por data** en **Sesións** no menú de visualización da barra lateral. **Por proxecto** devolve os proxectos.
+
+## Unha fila é un traballo
+
+- **Unha sesión no cartafol do proxecto** é unha fila. O que saíu dela, como subaxentes, revisións automáticas e preguntas á parte, queda debaixo, tras a frecha da súa esquerda. Un fork simple é unha fila propia.
+- **Un worktree** é unha fila baixo o seu proxecto, con todas as súas sesións debaixo. Fai clic na fila para abrir a sesión na que traballaches por última vez alí, ou na frecha para velas todas. Consulta [Sesións en worktrees](/gl/worktrees/).
+- **Un espazo illado** funciona igual ca un worktree.
+
+## Que amosa unha fila
+
+O lado esquerdo dunha fila amosa que é:
+
+- unha icona de rama: un worktree
+- a icona do espazo: un espazo illado
+- nada, ou unha frecha: unha sesión no cartafol do proxecto
+
+O lado dereito amosa que está a pasar: en execución, unha resposta nova ou agardando por ti. Unha marca de cor ao final é a pull request ou a issue que segue o traballo. Unha extensión pode engadir pequenas marcas propias ao seu carón, e a axuda emerxente da fila di que significa cada unha.
+
+## Sesións noutras máquinas
+
+Baixo un proxecto, desprega o grupo co nome dunha [máquina](/gl/remote-instances/) para abrir as súas sesións nesta ventá. OpenChamber agrupa o checkout dunha máquina co teu proxecto cando usan o mesmo repositorio Git. Se a máquina está sen conexión, o grupo indica **sen conexión** e amosa as sesións tal como se viron por última vez. Agarda a que a máquina se volva conectar antes de continuar unha sesión alí.
+
+Se a máquina aínda non ten o proxecto, escolle [Usar nun equipo…](/gl/projects-on-machines/) no menú do proxecto. Usa [Mover a](/gl/move-session-to-machine/) no menú dunha sesión para continuar esa sesión noutra máquina.
+
+## Nomes dos worktrees
+
+A fila dun worktree amosa o nome da tarefa, que o axente escolle cando a tarefa está clara. Ata entón amosa a rama. Se o renomeas ti, o teu nome queda. Unha sesión que moves a un worktree novo leva consigo o nome da súa tarefa.
+
+Para ler os worktrees pola rama, activa **Nomear os worktrees pola súa rama** no menú de visualización. A rama pasa a ser o nome da fila, e o nome da tarefa baixa debaixo nas filas detalladas.
+
+## En curso e Fixadas
+
+**En curso** garda o traballo que non terminaches; consulta [Sesións en curso](/gl/sessions-in-work/). Un traballo que está alí sae do seu proxecto. Para telo nos dous sitios, abre **Personalizar seccións…** no menú de visualización e activa **Tamén en proxectos** na fila de En curso. **Fixadas** garda as sesións e os worktrees que fixaches desde o menú da fila.
+
+## O menú de visualización
+
+- **Sesións**: por proxecto ou por data
+- **Ordenar proxectos**: manual, de A a Z, de Z a A ou máis recentes
+- **Personalizar seccións…**: a orde das seccións, un interruptor para amosar ou ocultar cada unha agás Proxectos, **Tamén en proxectos** nas filas de Fixadas e En curso, e **Tamén en curso** na fila de Fixadas
+- **Filas detalladas**: unha segunda liña coa rama ou o nome da tarefa, a pull request ou a issue, e o proxecto cando a lista mestura proxectos
+- **Nomear os worktrees pola súa rama**
+- **Contraer todo** e **Expandir todo**
+
+Unha lista longa remata en **Amosar máis**. **Amosar menos** prégaa de novo.
+
+## No teléfono
+
+A lista é a mesma. O menú de visualización non ten **Personalizar seccións…**: no seu lugar ten **Amosar as fixadas**, **Amosar o que está en curso**, **As fixadas poden estar en curso** e **Amosar tamén o que está en curso baixo os proxectos**. As filas ocupan dúas liñas a non ser que desactives **Filas detalladas**, e para ver as accións dunha fila deslízala cara a un lado.
+
+VS Code conserva a lista que tiña antes deste deseño.

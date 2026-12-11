@@ -82,7 +82,7 @@ describe('createTrackerRegistry', () => {
     const linear = await registry.implementation('linear');
     expect(linear.list).toBeInstanceOf(Function);
     expect(linear.sessionStatus.createRuntime).toBeInstanceOf(Function);
-    expect(linear.matchUrl('https://linear.app/acme/issue/eng-12/title')).toBe('ENG-12');
+    expect(linear.matchUrl('https://linear.app/acme/issue/eng-12/title')).toEqual({ identifier: 'ENG-12' });
     expect(linear.hostAccess.apiOrigin).toBe('https://api.linear.app');
   });
 });

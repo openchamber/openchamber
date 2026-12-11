@@ -5,11 +5,12 @@ description: Fix OpenChamber not connecting to its OpenCode server.
 
 # OpenCode Connection
 
-If OpenChamber loads but never gets past "OpenCode is restarting," or chat won't respond, the server it talks to isn't reachable. Work through these.
+If OpenChamber loads but says **OpenCode isn't answering**, or startup stops at **Startup failed** saying OpenCode is not ready, the server it talks to isn't reachable. Work through these.
 
-## It's stuck on "OpenCode is restarting"
+## It says "OpenCode isn't answering"
 
-- give it a moment right after launch — this state is normal while the server starts
+- give it a moment right after launch; **Startup is taking longer than expected…** is normal while the server starts
+- press **Restart OpenCode**, then **Check again**
 - check whether the server is alive with `openchamber status`
 - restart it with `openchamber restart`
 - view startup details with `openchamber logs`

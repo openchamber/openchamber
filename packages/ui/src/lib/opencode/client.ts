@@ -757,7 +757,7 @@ class OpencodeService {
   }
 
   async listProjects(): Promise<Project[]> {
-    const projects = await call("project.list", () => this.clientFor().project.list())
+    const projects = await call("project.list", () => this.clientFor(null).project.list())
     return projects.map(projectProject)
   }
 

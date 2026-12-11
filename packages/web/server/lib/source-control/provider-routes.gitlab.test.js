@@ -1230,6 +1230,33 @@ describe('GitLab routes', () => {
     expect(store.setAccount).not.toHaveBeenCalled();
   });
 
+  it('reaches a plain-HTTP private-network instance only once the user allowed it', async () => {
+    const lan = 'http://192.168.1.20:8080';
+    const store = { ...makeStore(), listInstances: vi.fn(async () => []) };
+    const fetch = vi.fn(async () => userResponse());
+    const app = appWith({ store, fetch });
+    const connect = (instance, query = {}) => request(app).post('/api/source-control/gitlab/auth/token')
+      .query({ instance, ...query }).send({ token: 'pat-token' });
+
+    const refused = await connect(lan).expect(403);
+    expect(refused.body.code).toBe('SOURCE_CONTROL_INSECURE_HTTP_UNCONFIRMED');
+    await request(app).get('/api/source-control/gitlab/capabilities').query({ instance: lan }).expect(403);
+    await request(app).post('/api/source-control/gitlab/auth/start').query({ instance: lan }).expect(403);
+    // A public host over HTTP stays refused, confirmation or not.
+    await connect('http://93.184.216.34', { allowInsecureHttp: '1' }).expect(400);
+    expect(fetch).not.toHaveBeenCalled();
+
+    await connect(lan, { allowInsecureHttp: '1' }).expect(200);
+    expect(fetch).toHaveBeenCalledWith(`${lan}/api/v4/user`, expect.anything());
+    expect(store.setAccount).toHaveBeenCalledWith(lan, expect.objectContaining({ token: 'pat-token' }));
+
+    // Once stored, the instance needs no confirmation; the allowance is that exact origin.
+    store.listInstances.mockResolvedValue([lan]);
+    await request(app).get('/api/source-control/gitlab/auth/accounts').query({ instance: lan }).expect(200);
+    await request(app).get('/api/source-control/gitlab/auth/accounts').query({ instance: 'http://192.168.1.20:8081' }).expect(403);
+    await connect('http://192.168.1.20').expect(403);
+  });
+
   it('verifies PATs before persistence and uses them for resource operations', async () => {
     const store = makeStore();
     const fetch = vi.fn(async () => userResponse());

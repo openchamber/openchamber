@@ -14,11 +14,16 @@ type TrackerHandler = RequestHandler<unknown, TrackerParams>;
 type RouteContext<Tracker = RegisteredTrackerImplementation> = { req: Request<unknown, TrackerParams>; descriptor: TrackerDescriptor; tracker: Tracker };
 type TokenTracker = RegisteredTrackerImplementation & { auth: { connectToken: NonNullable<RegisteredTrackerImplementation['auth']['connectToken']> } };
 type OAuthTracker = RegisteredTrackerImplementation & { auth: { setOAuthClient: NonNullable<RegisteredTrackerImplementation['auth']['setOAuthClient']> } };
+type CancellableTracker = RegisteredTrackerImplementation & { auth: { cancel: NonNullable<RegisteredTrackerImplementation['auth']['cancel']> } };
 type MappingTracker = RegisteredTrackerImplementation & { mapping: NonNullable<RegisteredTrackerImplementation['mapping']> };
 type PreferencesTracker = RegisteredTrackerImplementation & { preferences: NonNullable<RegisteredTrackerImplementation['preferences']> };
+type FiltersTracker = RegisteredTrackerImplementation & { filters: NonNullable<RegisteredTrackerImplementation['filters']> };
 type SessionStatusTracker = RegisteredTrackerImplementation & { sessionStatus: NonNullable<RegisteredTrackerImplementation['sessionStatus']> };
+type CommentTracker = RegisteredTrackerImplementation & { comments: NonNullable<RegisteredTrackerImplementation['comments']> };
 
 const JSON_LIMIT = '16kb';
+const SHIPPED_URL_PATTERNS_MAX = 8;
+const FULL_PATTERNS = 'full';
 const PEOPLE_FILTERS: ReadonlySet<string> = new Set(['any', 'me', 'created']);
 const PRIORITY_FILTERS: ReadonlySet<string> = new Set(['all', 'none', 'urgent', 'high', 'medium', 'low']);
 const SESSION_STATUS_KINDS: ReadonlySet<string> = new Set(['started', 'completed', 'failure']);
@@ -27,7 +32,7 @@ const isPriorityFilter = (value: string): value is TrackerPriorityFilter => PRIO
 const isSessionStatusKind = (value: string): value is TrackerSessionStatusKind => SESSION_STATUS_KINDS.has(value);
 
 const invalid = (message: string) => new TrackerRouteError(400, 'INVALID', message);
-const BOUNDS = Object.freeze({ token: 4_096, username: 256, instance: 2_048, clientId: 512, clientSecret: 4_096, projectPath: 4_096, containerId: 256 });
+const BOUNDS = Object.freeze({ token: 4_096, username: 256, accountId: 2_305, attempt: 128, instance: 2_048, clientId: 512, clientSecret: 4_096, projectPath: 4_096, containerId: 256, identifier: 128, savedFilter: 1_024, account: 2_305 });
 const hasStringLength = (value: unknown): value is { length?: unknown } => isString(value);
 const bounded = <T>(value: T, max: number, name: string) => {
   if (hasStringLength(value) && Number(value.length) > max) throw invalid(`${name} is too long`);
@@ -42,6 +47,12 @@ const readString = <T>(value: T) => {
 
 const queryValue = (req: Request, key: string) => readString(req.query?.[key]);
 
+const opaqueQueryValue = (req: Request, key: string) => {
+  const raw = req.query?.[key];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return isString(value) ? String(value) : '';
+};
+
 const isUserError = (error: unknown): error is { code?: unknown; userError?: unknown; message?: unknown } => error !== null
   && (typeof error === 'object' || typeof error === 'function')
   && (('code' in error && error.code === 'INVALID') || ('userError' in error && error.userError === true));
@@ -55,6 +66,11 @@ function readListOptions(req: Request, descriptor: TrackerDescriptor) {
   const priority = queryValue(req, 'priority') || 'all';
   if (!isPriorityFilter(priority)) throw invalid(`Unknown priority filter: ${priority}`);
   if (priority !== 'all' && !descriptor.capabilities.filters.priority) throw invalid('This tracker has no priority filter');
+  const savedFilter = opaqueQueryValue(req, 'savedFilter') || null;
+  if (savedFilter !== null && savedFilter.length > BOUNDS.savedFilter) throw invalid('saved filter id is too long');
+  if (savedFilter !== null && !descriptor.capabilities.filters.saved) throw invalid('This tracker has no saved filters');
+  const account = opaqueQueryValue(req, 'account') || null;
+  if (account !== null && account.length > BOUNDS.account) throw invalid('account id is too long');
   return {
     query: queryValue(req, 'query') || undefined,
     cursor: queryValue(req, 'cursor') || undefined,
@@ -62,6 +78,9 @@ function readListOptions(req: Request, descriptor: TrackerDescriptor) {
     people,
     priority,
     containerId: queryValue(req, 'containerId') || null,
+    savedFilter,
+    account,
+    instance: bounded(queryValue(req, 'instance'), BOUNDS.instance, 'instance') || undefined,
   };
 }
 
@@ -96,8 +115,14 @@ export function registerTrackerRoutes(app: Application, { registry }: { registry
 
   const readBody = (req: Request) => (isPlainObject(req.body) ? req.body : {});
 
-  app.get('/api/tracker/providers', (_req, res) => {
-    res.json({ providers: registry.descriptors() });
+  app.get('/api/tracker/providers', (req, res) => {
+    const full = queryValue(req, 'patterns') === FULL_PATTERNS;
+    const providers = registry.descriptors().map((descriptor) => (
+      full || descriptor.urlPatterns.length <= SHIPPED_URL_PATTERNS_MAX
+        ? descriptor
+        : { ...descriptor, urlPatterns: descriptor.urlPatterns.slice(0, SHIPPED_URL_PATTERNS_MAX) }
+    ));
+    res.json({ providers });
   });
 
   app.get('/api/tracker/:provider/auth/status', handle('read auth status', ({ req, tracker }) => tracker.auth.status({ origin: requestOrigin(req) || null })));
@@ -108,8 +133,16 @@ export function registerTrackerRoutes(app: Application, { registry }: { registry
       origin: body.origin === 'desktop' ? 'desktop' : 'web',
       callbackOrigin: requestOrigin(req) || null,
       instance: bounded(readString(body.instance), BOUNDS.instance, 'instance') || undefined,
+      accountId: bounded(readString(body.accountId), BOUNDS.accountId, 'accountId') || undefined,
     });
   }));
+
+  const cancels = (_descriptor: TrackerDescriptor, tracker: RegisteredTrackerImplementation): tracker is CancellableTracker => tracker.auth.cancel instanceof Function;
+  app.post('/api/tracker/:provider/auth/cancel', parseJsonBody, handle('cancel the sign-in', ({ req, tracker }) => {
+    const attempt = bounded(readString(readBody(req).attempt), BOUNDS.attempt, 'attempt');
+    if (!attempt) throw invalid('attempt is required');
+    return tracker.auth.cancel({ attempt });
+  }, cancels));
 
   const takesToken = (descriptor: TrackerDescriptor, tracker: RegisteredTrackerImplementation): tracker is TokenTracker => descriptor.authMethods.includes('token') && tracker.auth.connectToken instanceof Function;
   app.post('/api/tracker/:provider/auth/token', parseJsonBody, handle('connect a token', ({ req, tracker }) => {
@@ -118,6 +151,7 @@ export function registerTrackerRoutes(app: Application, { registry }: { registry
       instance: bounded(readString(body.instance), BOUNDS.instance, 'instance') || undefined,
       token: bounded(isString(body.token) ? body.token : '', BOUNDS.token, 'token'),
       username: bounded(readString(body.username), BOUNDS.username, 'username') || undefined,
+      accountId: bounded(readString(body.accountId), BOUNDS.accountId, 'accountId') || undefined,
     });
   }, takesToken));
 
@@ -174,7 +208,8 @@ export function registerTrackerRoutes(app: Application, { registry }: { registry
   app.get('/api/tracker/:provider/items/get', handle('load item', ({ req, tracker }) => {
     const id = queryValue(req, 'id');
     if (!id) throw invalid('id is required');
-    return tracker.get(id);
+    const instance = bounded(queryValue(req, 'instance'), BOUNDS.instance, 'instance');
+    return instance ? tracker.get(id, instance) : tracker.get(id);
   }));
 
   app.post('/api/tracker/:provider/items/update', parseJsonBody, handle('update item', ({ req, tracker }) => {
@@ -182,14 +217,34 @@ export function registerTrackerRoutes(app: Application, { registry }: { registry
     const id = readString(body.id);
     const stateId = readString(body.stateId);
     if (!id || !stateId) throw invalid('id and stateId are required');
+    const instance = bounded(readString(body.instance), BOUNDS.instance, 'instance');
+    if (instance) return tracker.updateState({ id, stateId, instance });
     return tracker.updateState({ id, stateId });
   }, (descriptor) => descriptor.capabilities.stateUpdate));
+
+  const hasComments = (descriptor: TrackerDescriptor, tracker: RegisteredTrackerImplementation): tracker is CommentTracker => descriptor.capabilities.comments && Boolean(tracker.comments);
+  app.post('/api/tracker/:provider/comments', parseJsonBody, handle('post comment', ({ req, tracker }) => {
+    const body = readBody(req);
+    const identifier = bounded(readString(body.identifier), BOUNDS.identifier, 'identifier');
+    const text = isString(body.body) ? String(body.body) : '';
+    const account = bounded(isString(body.account) ? String(body.account) : null, BOUNDS.account, 'account');
+    const instance = bounded(readString(body.instance), BOUNDS.instance, 'instance');
+    if (!identifier || !text.trim()) throw invalid('identifier and body are required');
+    return instance ? tracker.comments.create({ identifier, body: text, account, instance }) : tracker.comments.create({ identifier, body: text, account });
+  }, hasComments));
 
   app.get('/api/tracker/:provider/states', handle('load workflow states', ({ req, tracker }) => {
     const containerId = queryValue(req, 'containerId');
     if (!containerId) throw invalid('containerId is required');
-    return tracker.states(containerId);
+    const instance = bounded(queryValue(req, 'instance'), BOUNDS.instance, 'instance');
+    return instance ? tracker.states(containerId, instance) : tracker.states(containerId);
   }, (descriptor) => descriptor.capabilities.stateUpdate));
+
+  const hasFilters = (descriptor: TrackerDescriptor, tracker: RegisteredTrackerImplementation): tracker is FiltersTracker => descriptor.capabilities.filters.saved && Boolean(tracker.filters);
+  app.get('/api/tracker/:provider/filters', handle('load saved filters', ({ req, tracker }) => {
+    const account = bounded(opaqueQueryValue(req, 'account') || null, BOUNDS.account, 'account');
+    return tracker.filters({ account });
+  }, hasFilters));
 
   const hasMapping = (descriptor: TrackerDescriptor, tracker: RegisteredTrackerImplementation): tracker is MappingTracker => descriptor.capabilities.projectMapping && Boolean(tracker.mapping);
   app.get('/api/tracker/:provider/mapping', handle('load project mapping', ({ tracker }) => tracker.mapping.get(), hasMapping));
@@ -225,8 +280,11 @@ export function registerTrackerRoutes(app: Application, { registry }: { registry
     const identifier = readString(body.identifier);
     if (identifier.length > 128) throw invalid('identifier is too long');
     const sessionOrigin = readString(body.sessionOrigin);
+    const instance = readString(body.instance);
+    if (instance.length > 2_048) throw invalid('instance is too long');
     const input: TrackerSessionStatusInput = { kind, sessionId };
     if (identifier) input.identifier = identifier;
+    if (instance) input.instance = instance;
     if (sessionOrigin) input.sessionOrigin = sessionOrigin;
     return tracker.sessionStatus.post(input);
   }, hasSessionStatus));

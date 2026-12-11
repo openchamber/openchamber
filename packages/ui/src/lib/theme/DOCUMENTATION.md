@@ -68,6 +68,41 @@ retain their exact authored background. Bodies and gutters use the same fill.
 
 For authoring and supported fields, see `docs/CUSTOM_THEMES.md`. Surface semantics belong to `.agents/skills/theme-system/references/tokens-and-examples.md`.
 
+### Why native transparency changes background tokens only
+
+A theme sets how see-through a window is with the alpha of its surface colours
+only; there is no separate opacity number, because theme files carry colours,
+fonts and transitions. The provider turns the translucent block on only when
+`desktopRuntime.ts` reports a window created with an alpha channel and
+`hasWindowSurfaceAlpha` resolves an actual alpha below 1 on `surface.background`,
+`surface.muted` or `surface.elevated`. `colorAlpha` in `color.ts` reads hex,
+`rgb`/`hsl`/`hwb`/`lab`/`lch`/`oklab`/`oklch`/`color()` and named colours; a
+value whose alpha needs a browser (`var()`, `color-mix()`, relative colours)
+counts as unknown and keeps ordinary rendering, so an opaque `hsl(...)` never
+switches it on. Web, VS Code, hosted mobile, Capacitor and opaque desktop
+windows keep their existing rendering.
+
+Every background keeps its authored colour, alpha included; the block applies
+no curve of its own. `#root` itself stays transparent in the main layout: the
+canvas colour is painted on the column beside the left sidebar, so the sidebar
+composites against the window rather than over the canvas. Docked panel cards
+sit on that canvas, whose gutters around them have to show it, so a card's fill
+adds to the canvas behind it. Nested canvas layers become transparent so their
+fills cannot compound toward opaque. Screens without the main layout keep the
+canvas on `#root`. The composer takes its own opaque fill (the canvas colour in light
+themes, the chrome fill in dark ones) and the Send/Stop disc follows it through
+`--oc-composer-background`; the peeked sidebar restores an opaque sidebar fill.
+Both overlay the scrolling transcript. Window and parent opacity would also
+fade text and icons, so this path never changes either.
+
+Tailwind alpha text utilities mix toward `--oc-text-backdrop`, the opaque theme
+canvas color, through the root PostCSS pipeline. Only a transparent window sets
+that variable; its fallback preserves existing CSS on every other runtime.
+The provider makes foreground colors opaque in a rendering-only palette while
+native transparency is active. Parsing, saved themes, optional-role defaults and
+authored overrides stay unchanged. Deliberate element opacity styles remain
+unchanged.
+
 `scripts/port-opencode-theme.ts` is the maintainer's OpenCode App converter,
 promoted from the personal converter that produced the `OpenCode App / …`
 library. It reads an installed sibling `../opencode` checkout, using its actual
@@ -143,6 +178,27 @@ text follows the shared target. Its surfaces carry faint tints (slate frame,
 emerald glass on elevated surfaces in light, a sky tint on light code blocks)
 at the lightness of the OpenChamber pair. Do not move these tints back toward
 the shared surfaces.
+
+OpenChamber Low Contrast is the default pair softened for people who get
+migraines or eye strain from a bright text-on-black screen. It is derived from
+the OpenChamber files: every colour's OKLab lightness is mapped linearly so the
+canvas moves toward mid grey (dark canvas about L 0.25, light about L 0.945) and
+body text lands near 8:1, the level of a community reference theme, and
+chromatic colours keep 75% of their chroma. That compression would push
+secondary text, links, status, PR, tool and syntax colours under the 4.5:1
+floor, so each of them then moves along lightness alone to 4.6:1 on its weakest
+surface (canvas, sidebar or elevated; the code background for syntax). Pure
+white and black alpha overlays (hover, pressed, scrim) stay as authored, since
+they tint whatever is under them. Borders keep the default pair's strength or
+come out quieter; the reference theme's stronger borders were rejected, since
+an outline that stands out defeats the point of the palette.
+
+### Why low contrast is its own pair and not a setting
+
+A contrast slider would have to rescale every theme, including custom ones,
+whose authored values this module never rewrites, and the 4.5:1 floor would
+need its own repair pass at runtime. A pair of built-in files is checked by
+the same palette tests as every other built-in and needs no new code path.
 
 Built-in border strength uses OpenChamber's matching light/dark palette as the
 reference. Compare alpha-composited contrast on canvas, sidebar and elevated

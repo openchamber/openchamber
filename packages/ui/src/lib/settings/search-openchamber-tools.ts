@@ -161,4 +161,12 @@ export const OPENCHAMBER_TOOLS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['workflow', 'workflows', 'approve', 'approval', 'auto', 'automatic', 'start', 'without asking', 'unattended', 'overnight', 'lead', 'leads'],
     isAvailable: (ctx) => !ctx.isVSCode && useUIStore.getState().agentWorkflowFeatureAvailable && useUIStore.getState().agentWorkflowToolEnabled,
   },
+  {
+    id: 'sessions.lead-auto-compact',
+    page: 'general',
+    titleKey: 'settings.openchamber.tools.field.leadCompaction',
+    descriptionKey: 'settings.openchamber.tools.field.leadCompactionSummary',
+    keywords: ['lead', 'leads', 'compact', 'compaction', 'shorten', 'context', 'sleep', 'idle', 'automatic', 'auto'],
+    isAvailable: (ctx) => !ctx.isVSCode,
+  },
 ];

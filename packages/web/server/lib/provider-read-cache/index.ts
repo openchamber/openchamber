@@ -12,7 +12,8 @@ export interface RefreshedTrackerItem {
   identifier: string;
 }
 
-type TrackerIds = readonly string[] | (() => readonly string[]);
+type TrackerSource = { list: () => readonly string[]; uncached?: (provider: string) => boolean };
+type TrackerIds = readonly string[] | (() => readonly string[]) | TrackerSource;
 
 export interface ProviderReadCacheOptions {
   sourceControlProviderIds?: string[];
@@ -63,6 +64,12 @@ const hasResponseFields = (value: ProviderReadBody): value is { [key: string]: P
 );
 
 const isTrackerIdReader = (value: TrackerIds): value is () => readonly string[] => typeof value === 'function';
+const isTrackerSource = (value: TrackerIds): value is TrackerSource => !isTrackerIdReader(value) && 'list' in value;
+const trackerSourceOf = (value: TrackerIds): TrackerSource => {
+  if (isTrackerIdReader(value)) return { list: value };
+  if (isTrackerSource(value)) return value;
+  return { list: () => value };
+};
 
 const SECOND = 1000;
 const MAX_ENTRIES = 300;
@@ -162,7 +169,9 @@ export function createProviderReadCache({
   onItemRefresh = () => {},
 }: ProviderReadCacheOptions = {}) {
   const sourceControlRoutes = sourceControlProviderIds.map((provider) => ({ prefix: `/api/source-control/${provider}`, provider, tracker: false }));
-  const hasTracker = (provider: string) => (isTrackerIdReader(trackerIds) ? trackerIds() : trackerIds).includes(provider);
+  const trackers = trackerSourceOf(trackerIds);
+  const hasTracker = (provider: string) => trackers.list().includes(provider);
+  const uncachedTracker = (provider: string) => trackers.uncached?.(provider) === true;
   const routeOf = (path: string) => routeOfPath(path, sourceControlRoutes, hasTracker);
   const entries = new Map<string, CachedAnswer>();
   const inFlight = new Map<string, InFlightRead>();
@@ -174,7 +183,11 @@ export function createProviderReadCache({
       return !matches || matches(parsed.subpath, parsed.params, body);
     };
     for (const [key, entry] of entries) if (picked(key, entry.body)) entries.delete(key);
-    for (const [key, flight] of inFlight) if (picked(key, undefined)) flight.stale = true;
+    for (const [key, flight] of inFlight) {
+      if (!picked(key, undefined)) continue;
+      flight.stale = true;
+      inFlight.delete(key);
+    }
   };
 
   const remember = (key: string, body: ProviderReadBody, ttlMs: number) => {
@@ -228,14 +241,14 @@ export function createProviderReadCache({
       return next();
     }
     const ttlMs = CACHED_READS.get(subpath);
-    if (!ttlMs) return next();
+    if (!ttlMs || (route.tracker && uncachedTracker(route.provider))) return next();
     const key = requestKey(req, route);
     const cached = entries.get(key);
     if (cached && cached.expiresAt > now()) return res.json(cached.body);
     if (cached) entries.delete(key);
 
     const pending = inFlight.get(key);
-    if (pending) {
+    if (pending && !pending.stale) {
       pending.promise.then((answer) => {
         if (answer) return res.status(answer.status).json(answer.body);
         return next();

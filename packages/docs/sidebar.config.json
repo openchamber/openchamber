@@ -13,7 +13,9 @@
         "fr": "Commencer ici",
         "ja": "ここから開始",
         "de": "Hier starten",
-        "tr": "Buradan başlayın"
+        "tr": "Buradan başlayın",
+        "it": "Inizia qui",
+        "gl": "Comeza aquí"
       },
       "items": [
         {
@@ -30,7 +32,9 @@
             "fr": "Vue d’ensemble",
             "ja": "概要",
             "de": "Übersicht",
-            "tr": "Genel bakış"
+            "tr": "Genel bakış",
+            "it": "Panoramica",
+            "gl": "Visión xeral"
           }
         },
         {
@@ -47,7 +51,9 @@
             "fr": "Installation",
             "ja": "インストール",
             "de": "Installation",
-            "tr": "Kurulum"
+            "tr": "Kurulum",
+            "it": "Installazione",
+            "gl": "Instalación"
           }
         },
         {
@@ -64,7 +70,9 @@
             "fr": "Démarrage rapide",
             "ja": "クイックスタート",
             "de": "Schnellstart",
-            "tr": "Hızlı başlangıç"
+            "tr": "Hızlı başlangıç",
+            "it": "Avvio rapido",
+            "gl": "Inicio rápido"
           }
         },
         {
@@ -81,7 +89,9 @@
             "fr": "Serveur OpenCode",
             "ja": "OpenCode サーバー",
             "de": "OpenCode-Server",
-            "tr": "OpenCode Sunucusu"
+            "tr": "OpenCode Sunucusu",
+            "it": "Server OpenCode",
+            "gl": "Servidor de OpenCode"
           }
         },
         {
@@ -98,7 +108,9 @@
             "fr": "Variables d’environnement",
             "ja": "環境変数",
             "de": "Umgebungsvariablen",
-            "tr": "Ortam değişkenleri"
+            "tr": "Ortam değişkenleri",
+            "it": "Variabili d’ambiente",
+            "gl": "Variables de contorno"
           }
         }
       ]
@@ -116,7 +128,9 @@
         "fr": "Workflows",
         "ja": "ワークフロー",
         "de": "Abläufe",
-        "tr": "İş akışları"
+        "tr": "İş akışları",
+        "it": "Flussi di lavoro",
+        "gl": "Fluxos de traballo"
       },
       "items": [
         {
@@ -133,7 +147,9 @@
             "fr": "Projets",
             "ja": "プロジェクト",
             "de": "Projekte",
-            "tr": "Projeler"
+            "tr": "Projeler",
+            "it": "Progetti",
+            "gl": "Proxectos"
           }
         },
         {
@@ -150,7 +166,9 @@
             "fr": "Discussions",
             "ja": "チャット",
             "de": "Chats",
-            "tr": "Sohbetler"
+            "tr": "Sohbetler",
+            "it": "Chat",
+            "gl": "Chats"
           }
         },
         {
@@ -167,7 +185,9 @@
             "fr": "Contexte",
             "ja": "コンテキスト",
             "de": "Kontext",
-            "tr": "Bağlam"
+            "tr": "Bağlam",
+            "it": "Contesto",
+            "gl": "Contexto"
           }
         },
         {
@@ -184,7 +204,9 @@
             "fr": "Notes, todos et plans",
             "ja": "メモ、Todo、計画",
             "de": "Notizen, Aufgaben und Pläne",
-            "tr": "Notlar, yapılacaklar ve planlar"
+            "tr": "Notlar, yapılacaklar ve planlar",
+            "it": "Note, attività e piani",
+            "gl": "Notas, tarefas pendentes e plans"
           }
         },
         {
@@ -201,7 +223,9 @@
             "fr": "Tâches planifiées",
             "ja": "スケジュールタスク",
             "de": "Geplante Aufgaben",
-            "tr": "Zamanlanmış görevler"
+            "tr": "Zamanlanmış görevler",
+            "it": "Attività pianificate",
+            "gl": "Tarefas programadas"
           }
         },
         {
@@ -218,7 +242,9 @@
             "fr": "Outil de contrôle pour les agents",
             "ja": "エージェント制御ツール",
             "de": "Agenten-Steuerungstool",
-            "tr": "Agent kontrol aracı"
+            "tr": "Agent kontrol aracı",
+            "it": "Strumento di controllo per gli agenti",
+            "gl": "Ferramenta de control para axentes"
           }
         },
         {
@@ -235,7 +261,9 @@
             "fr": "Pages de l’agent",
             "ja": "エージェントページ",
             "de": "Agenten-Seiten",
-            "tr": "Agent sayfaları"
+            "tr": "Agent sayfaları",
+            "it": "Pagine dell’agente",
+            "gl": "Páxinas do axente"
           }
         },
         {
@@ -252,7 +280,9 @@
             "fr": "Workflows",
             "ja": "ワークフロー",
             "de": "Workflows",
-            "tr": "Workflow'lar"
+            "tr": "Workflow'lar",
+            "it": "Workflow",
+            "gl": "Workflows"
           }
         },
         {
@@ -269,7 +299,9 @@
             "fr": "Leads",
             "ja": "リード",
             "de": "Leads",
-            "tr": "Liderler"
+            "tr": "Liderler",
+            "it": "Lead",
+            "gl": "Leads"
           }
         },
         {
@@ -286,7 +318,9 @@
             "fr": "Objectifs de session",
             "ja": "セッションゴール",
             "de": "Sitzungsziele",
-            "tr": "Oturum hedefleri"
+            "tr": "Oturum hedefleri",
+            "it": "Obiettivi di sessione",
+            "gl": "Obxectivos de sesión"
           }
         },
         {
@@ -303,7 +337,9 @@
             "fr": "Barre latérale",
             "ja": "サイドバー",
             "de": "Seitenleiste",
-            "tr": "Kenar çubuğu"
+            "tr": "Kenar çubuğu",
+            "it": "Barra laterale",
+            "gl": "Barra lateral"
           }
         },
         {
@@ -320,7 +356,9 @@
             "fr": "Sessions en cours",
             "ja": "作業中のセッション",
             "de": "Sitzungen in Arbeit",
-            "tr": "Devam eden oturumlar"
+            "tr": "Devam eden oturumlar",
+            "it": "Sessioni in lavorazione",
+            "gl": "Sesións en curso"
           }
         },
         {
@@ -337,7 +375,9 @@
             "fr": "Permissions et filet de sécurité",
             "ja": "権限とセーフティネット",
             "de": "Berechtigungen und Sicherheitsnetz",
-            "tr": "İzinler ve güvenlik ağı"
+            "tr": "İzinler ve güvenlik ağı",
+            "it": "Permessi e rete di sicurezza",
+            "gl": "Permisos e rede de seguridade"
           }
         },
         {
@@ -354,7 +394,9 @@
             "fr": "Routage automatique des modèles",
             "ja": "自動モデルルーティング",
             "de": "Automatische Modellwahl",
-            "tr": "Otomatik model yönlendirme"
+            "tr": "Otomatik model yönlendirme",
+            "it": "Instradamento automatico dei modelli",
+            "gl": "Encamiñamento automático de modelos"
           }
         },
         {
@@ -371,7 +413,9 @@
             "fr": "Actions de projet",
             "ja": "プロジェクトアクション",
             "de": "Projektaktionen",
-            "tr": "Proje işlemleri"
+            "tr": "Proje işlemleri",
+            "it": "Azioni del progetto",
+            "gl": "Accións do proxecto"
           }
         },
         {
@@ -388,7 +432,9 @@
             "fr": "Configuration du dépôt",
             "ja": "リポジトリ設定",
             "de": "Repository-Konfiguration",
-            "tr": "Depo yapılandırması"
+            "tr": "Depo yapılandırması",
+            "it": "Configurazione nel repository",
+            "gl": "Configuración no repositorio"
           }
         },
         {
@@ -405,7 +451,9 @@
             "fr": "Aperçu et serveurs de dev",
             "ja": "プレビューと開発サーバー",
             "de": "Vorschau und Entwicklungsserver",
-            "tr": "Önizleme ve geliştirme sunucuları"
+            "tr": "Önizleme ve geliştirme sunucuları",
+            "it": "Anteprima e server di sviluppo",
+            "gl": "Vista previa e servidores de desenvolvemento"
           }
         },
         {
@@ -422,7 +470,9 @@
             "fr": "Sessions worktree",
             "ja": "Worktree セッション",
             "de": "Worktree-Sitzungen",
-            "tr": "Worktree oturumları"
+            "tr": "Worktree oturumları",
+            "it": "Sessioni in worktree",
+            "gl": "Sesións en worktree"
           }
         },
         {
@@ -433,7 +483,9 @@
             "fr": "Multi-run",
             "ja": "Multi-run",
             "de": "Mehrfachausführung",
-            "tr": "Çoklu çalıştırma"
+            "tr": "Çoklu çalıştırma",
+            "it": "Multi-run",
+            "gl": "Multi-run"
           }
         },
         {
@@ -445,7 +497,9 @@
             "es": "Git",
             "ja": "Git",
             "de": "Git",
-            "tr": "Git"
+            "tr": "Git",
+            "it": "Git",
+            "gl": "Git"
           }
         },
         {
@@ -462,7 +516,9 @@
             "fr": "Parcours des modifications",
             "ja": "変更のウォークスルー",
             "de": "Änderungsrundgang",
-            "tr": "Değişiklik incelemesi"
+            "tr": "Değişiklik incelemesi",
+            "it": "Percorso guidato delle modifiche",
+            "gl": "Percorrido polos cambios"
           }
         },
         {
@@ -479,7 +535,9 @@
             "fr": "Hôtes Git",
             "ja": "Git ホスト",
             "de": "Git-Hosts",
-            "tr": "Git sunucuları"
+            "tr": "Git sunucuları",
+            "it": "Host Git",
+            "gl": "Hosts Git"
           }
         },
         {
@@ -496,7 +554,9 @@
             "fr": "Issues et PR",
             "ja": "Issues と PR",
             "de": "Issues und PRs",
-            "tr": "Issue'lar ve PR'lar"
+            "tr": "Issue'lar ve PR'lar",
+            "it": "Issue e PR",
+            "gl": "Issues e PR"
           }
         },
         {
@@ -513,7 +573,9 @@
             "fr": "Magic Prompts",
             "ja": "マジックプロンプト",
             "de": "Magische Prompts",
-            "tr": "Sihirli istemler"
+            "tr": "Sihirli istemler",
+            "it": "Prompt magici",
+            "gl": "Prompts máxicos"
           }
         },
         {
@@ -530,7 +592,9 @@
             "fr": "Identités Git",
             "ja": "Git ID",
             "de": "Git-Identitäten",
-            "tr": "Git kimlikleri"
+            "tr": "Git kimlikleri",
+            "it": "Identità Git",
+            "gl": "Identidades de Git"
           }
         }
       ]
@@ -548,7 +612,9 @@
         "fr": "Configuration OpenCode",
         "ja": "OpenCode 設定",
         "de": "OpenCode-Einrichtung",
-        "tr": "OpenCode kurulumu"
+        "tr": "OpenCode kurulumu",
+        "it": "Configurazione di OpenCode",
+        "gl": "Configuración de OpenCode"
       },
       "items": [
         {
@@ -565,7 +631,9 @@
             "fr": "Fournisseurs, modèles et agents",
             "ja": "プロバイダー、モデル、エージェント",
             "de": "Anbieter, Modelle und Agenten",
-            "tr": "Sağlayıcılar, modeller ve agentlar"
+            "tr": "Sağlayıcılar, modeller ve agentlar",
+            "it": "Provider, modelli e agenti",
+            "gl": "Provedores, modelos e axentes"
           }
         },
         {
@@ -582,7 +650,9 @@
             "fr": "Fournisseurs de classification (Jev)",
             "ja": "分類プロバイダー（Jev）",
             "de": "Klassifizierungsanbieter (Jev)",
-            "tr": "Sınıflandırma sağlayıcıları (Jev)"
+            "tr": "Sınıflandırma sağlayıcıları (Jev)",
+            "it": "Provider di classificazione (Jev)",
+            "gl": "Provedores de clasificación (Jev)"
           }
         },
         {
@@ -599,7 +669,9 @@
             "fr": "Intégrations",
             "ja": "統合機能",
             "de": "Integrationen",
-            "tr": "Entegrasyonlar"
+            "tr": "Entegrasyonlar",
+            "it": "Integrazioni",
+            "gl": "Integracións"
           }
         },
         {
@@ -616,7 +688,9 @@
             "fr": "Serveurs MCP",
             "ja": "MCP サーバー",
             "de": "MCP-Server",
-            "tr": "MCP sunucuları"
+            "tr": "MCP sunucuları",
+            "it": "Server MCP",
+            "gl": "Servidores MCP"
           }
         },
         {
@@ -633,7 +707,9 @@
             "fr": "Skills",
             "ja": "スキル",
             "de": "Fähigkeiten",
-            "tr": "Beceriler"
+            "tr": "Beceriler",
+            "it": "Skill",
+            "gl": "Habilidades"
           }
         },
         {
@@ -650,7 +726,9 @@
             "fr": "Catalogue de skills",
             "ja": "スキルカタログ",
             "de": "Fähigkeitenkatalog",
-            "tr": "Beceri kataloğu"
+            "tr": "Beceri kataloğu",
+            "it": "Catalogo delle skill",
+            "gl": "Catálogo de habilidades"
           }
         },
         {
@@ -667,7 +745,9 @@
             "fr": "Saisie dans le chat",
             "ja": "チャット入力",
             "de": "Chat-Eingabe",
-            "tr": "Sohbet girişi"
+            "tr": "Sohbet girişi",
+            "it": "Campo della chat",
+            "gl": "Entrada do chat"
           }
         },
         {
@@ -684,7 +764,9 @@
             "fr": "Utilisation et quotas",
             "ja": "使用量とクォータ",
             "de": "Nutzung und Kontingente",
-            "tr": "Kullanım ve kotalar"
+            "tr": "Kullanım ve kotalar",
+            "it": "Utilizzo e quote",
+            "gl": "Uso e cotas"
           }
         }
       ]
@@ -702,7 +784,9 @@
         "fr": "Accès distant",
         "ja": "リモートアクセス",
         "de": "Zugriff von außen",
-        "tr": "Uzaktan erişim"
+        "tr": "Uzaktan erişim",
+        "it": "Accesso remoto",
+        "gl": "Acceso remoto"
       },
       "items": [
         {
@@ -719,7 +803,9 @@
             "fr": "Connecter un appareil",
             "ja": "デバイスを接続",
             "de": "Gerät verbinden",
-            "tr": "Cihaz bağlama"
+            "tr": "Cihaz bağlama",
+            "it": "Collega un dispositivo",
+            "gl": "Conectar un dispositivo"
           }
         },
         {
@@ -736,7 +822,9 @@
             "fr": "Machines",
             "ja": "マシン",
             "de": "Maschinen",
-            "tr": "Makineler"
+            "tr": "Makineler",
+            "it": "Macchine",
+            "gl": "Máquinas"
           }
         },
         {
@@ -753,7 +841,9 @@
             "fr": "Utiliser un projet sur une autre machine",
             "ja": "別のマシンでプロジェクトを使う",
             "de": "Ein Projekt auf einem anderen Rechner verwenden",
-            "tr": "Başka bir makinede proje kullanma"
+            "tr": "Başka bir makinede proje kullanma",
+            "it": "Usa un progetto su un’altra macchina",
+            "gl": "Usar un proxecto noutra máquina"
           }
         },
         {
@@ -770,7 +860,9 @@
             "fr": "Déplacer une session vers une autre machine",
             "ja": "セッションを別のマシンに移す",
             "de": "Eine Sitzung auf einen anderen Rechner verschieben",
-            "tr": "Oturumu başka bir makineye taşıma"
+            "tr": "Oturumu başka bir makineye taşıma",
+            "it": "Sposta una sessione su un’altra macchina",
+            "gl": "Mover unha sesión a outra máquina"
           }
         },
         {
@@ -787,7 +879,9 @@
             "fr": "Relay privé",
             "ja": "プライベートリレー",
             "de": "Privates Relay",
-            "tr": "Özel relay"
+            "tr": "Özel relay",
+            "it": "Relay privato",
+            "gl": "Relay privado"
           }
         },
         {
@@ -804,7 +898,9 @@
             "fr": "Tunnels",
             "ja": "トンネル",
             "de": "Tunnel",
-            "tr": "Tüneller"
+            "tr": "Tüneller",
+            "it": "Tunnel",
+            "gl": "Túneles"
           }
         },
         {
@@ -821,7 +917,9 @@
             "fr": "Reverse proxy",
             "ja": "リバースプロキシ",
             "de": "Reverse Proxy",
-            "tr": "Ters proxy"
+            "tr": "Ters proxy",
+            "it": "Reverse proxy",
+            "gl": "Proxy inverso"
           }
         },
         {
@@ -838,7 +936,9 @@
             "fr": "Apps mobiles et PWA",
             "ja": "モバイルアプリと PWA",
             "de": "Mobile Apps und PWA",
-            "tr": "Mobil uygulamalar ve PWA"
+            "tr": "Mobil uygulamalar ve PWA",
+            "it": "App mobili e PWA",
+            "gl": "Apps móbiles e PWA"
           }
         },
         {
@@ -855,7 +955,9 @@
             "fr": "Sécurité",
             "ja": "セキュリティ",
             "de": "Sicherheit",
-            "tr": "Güvenlik"
+            "tr": "Güvenlik",
+            "it": "Sicurezza",
+            "gl": "Seguridade"
           }
         }
       ]
@@ -873,7 +975,9 @@
         "fr": "Personnaliser",
         "ja": "カスタマイズ",
         "de": "Anpassen",
-        "tr": "Özelleştirme"
+        "tr": "Özelleştirme",
+        "it": "Personalizza",
+        "gl": "Personalizar"
       },
       "items": [
         {
@@ -890,7 +994,9 @@
             "fr": "Thèmes",
             "ja": "テーマ",
             "de": "Designs",
-            "tr": "Temalar"
+            "tr": "Temalar",
+            "it": "Temi",
+            "gl": "Temas"
           }
         },
         {
@@ -907,7 +1013,9 @@
             "fr": "Notifications",
             "ja": "通知",
             "de": "Benachrichtigungen",
-            "tr": "Bildirimler"
+            "tr": "Bildirimler",
+            "it": "Notifiche",
+            "gl": "Notificacións"
           }
         },
         {
@@ -924,7 +1032,9 @@
             "fr": "Mode vocal",
             "ja": "音声モード",
             "de": "Sprachmodus",
-            "tr": "Ses modu"
+            "tr": "Ses modu",
+            "it": "Modalità vocale",
+            "gl": "Modo de voz"
           }
         },
         {
@@ -941,7 +1051,9 @@
             "fr": "Icônes de projet",
             "ja": "プロジェクトアイコン",
             "de": "Projektsymbole",
-            "tr": "Proje simgeleri"
+            "tr": "Proje simgeleri",
+            "it": "Icone dei progetti",
+            "gl": "Iconas de proxecto"
           }
         }
       ]
@@ -959,7 +1071,9 @@
         "fr": "Extensions",
         "ja": "拡張機能",
         "de": "Erweiterungen",
-        "tr": "Eklentiler"
+        "tr": "Eklentiler",
+        "it": "Estensioni",
+        "gl": "Extensións"
       },
       "items": [
         {
@@ -976,7 +1090,9 @@
             "fr": "Utiliser les extensions",
             "ja": "拡張機能を使う",
             "de": "Erweiterungen verwenden",
-            "tr": "Eklentileri kullanma"
+            "tr": "Eklentileri kullanma",
+            "it": "Usa le estensioni",
+            "gl": "Usar extensións"
           }
         },
         {
@@ -993,7 +1109,9 @@
             "fr": "Créer une extension",
             "ja": "拡張機能を作る",
             "de": "Eine Erweiterung bauen",
-            "tr": "Eklenti oluştur"
+            "tr": "Eklenti oluştur",
+            "it": "Crea un’estensione",
+            "gl": "Crear unha extensión"
           }
         },
         {
@@ -1010,7 +1128,9 @@
             "fr": "API host",
             "ja": "ホスト API",
             "de": "Host-API",
-            "tr": "Host API"
+            "tr": "Host API",
+            "it": "API dell’host",
+            "gl": "API do host"
           }
         },
         {
@@ -1027,7 +1147,9 @@
             "fr": "Kit UI",
             "ja": "UI キット",
             "de": "UI-Kit",
-            "tr": "UI kiti"
+            "tr": "UI kiti",
+            "it": "Kit UI",
+            "gl": "Kit de UI"
           }
         },
         {
@@ -1044,7 +1166,9 @@
             "fr": "Fournisseur de modèles",
             "ja": "モデルプロバイダー",
             "de": "Modellanbieter",
-            "tr": "Model sağlayıcısı"
+            "tr": "Model sağlayıcısı",
+            "it": "Provider di modelli",
+            "gl": "Provedor de modelos"
           }
         },
         {
@@ -1061,7 +1185,9 @@
             "fr": "Exemple",
             "ja": "サンプル",
             "de": "Beispiel",
-            "tr": "Örnek"
+            "tr": "Örnek",
+            "it": "Esempio",
+            "gl": "Exemplo"
           }
         }
       ]
@@ -1079,7 +1205,9 @@
         "fr": "Desktop",
         "ja": "デスクトップ",
         "de": "Desktop",
-        "tr": "Masaüstü"
+        "tr": "Masaüstü",
+        "it": "Desktop",
+        "gl": "Escritorio"
       },
       "items": [
         {
@@ -1096,7 +1224,9 @@
             "fr": "Panneau navigateur",
             "ja": "ブラウザパネル",
             "de": "Browser-Panel",
-            "tr": "Tarayıcı paneli"
+            "tr": "Tarayıcı paneli",
+            "it": "Pannello del browser",
+            "gl": "Panel do navegador"
           }
         },
         {
@@ -1113,7 +1243,9 @@
             "fr": "Tunnels desktop",
             "ja": "デスクトップトンネル",
             "de": "Desktop-Tunnel",
-            "tr": "Masaüstü tünelleri"
+            "tr": "Masaüstü tünelleri",
+            "it": "Tunnel desktop",
+            "gl": "Túneles de escritorio"
           }
         },
         {
@@ -1130,7 +1262,9 @@
             "fr": "Hosts SSH et proxy",
             "ja": "SSH ホストとプロキシ",
             "de": "SSH-Hosts und Proxying",
-            "tr": "SSH hostları ve proxy"
+            "tr": "SSH hostları ve proxy",
+            "it": "Host SSH e proxy",
+            "gl": "Hosts SSH e proxy"
           }
         },
         {
@@ -1147,7 +1281,9 @@
             "fr": "Mises à jour",
             "ja": "更新",
             "de": "Aktualisierungen",
-            "tr": "Güncellemeler"
+            "tr": "Güncellemeler",
+            "it": "Aggiornamenti",
+            "gl": "Actualizacións"
           }
         }
       ]
@@ -1165,7 +1301,9 @@
         "fr": "Aide",
         "ja": "ヘルプ",
         "de": "Hilfe",
-        "tr": "Yardım"
+        "tr": "Yardım",
+        "it": "Aiuto",
+        "gl": "Axuda"
       },
       "items": [
         {
@@ -1182,7 +1320,9 @@
             "fr": "Dépannage",
             "ja": "トラブルシューティング",
             "de": "Fehlerbehebung",
-            "tr": "Sorun giderme"
+            "tr": "Sorun giderme",
+            "it": "Risoluzione dei problemi",
+            "gl": "Resolución de problemas"
           }
         },
         {
@@ -1199,7 +1339,9 @@
             "fr": "Connexion à OpenCode",
             "ja": "OpenCode 接続",
             "de": "OpenCode-Verbindung",
-            "tr": "OpenCode bağlantısı"
+            "tr": "OpenCode bağlantısı",
+            "it": "Connessione a OpenCode",
+            "gl": "Conexión con OpenCode"
           }
         },
         {
@@ -1216,7 +1358,9 @@
             "fr": "Worktrees et Git",
             "ja": "Worktrees と Git",
             "de": "Worktrees und Git",
-            "tr": "Worktree'ler ve Git"
+            "tr": "Worktree'ler ve Git",
+            "it": "Worktree e Git",
+            "gl": "Worktrees e Git"
           }
         },
         {
@@ -1233,7 +1377,9 @@
             "fr": "Accès distant",
             "ja": "リモートアクセス",
             "de": "Externer Zugriff",
-            "tr": "Uzaktan erişim"
+            "tr": "Uzaktan erişim",
+            "it": "Accesso remoto",
+            "gl": "Acceso remoto"
           }
         }
       ]

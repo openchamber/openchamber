@@ -1,0 +1,198 @@
+---
+title: Workflows
+description: Scripts que executan un proceso enteiro con moitos axentes, agardan polas túas respostas e poden iniciarse sós.
+---
+
+# Workflows
+
+Un workflow é un script que executa un proceso enteiro con moitos axentes. Decide que axentes iniciar, execútaos en paralelo ou por fases, pásalle ao seguinte o que devolve un axente, executa pasos de código simple sen modelo e pode deterse para preguntarche algo: consulta [Pasos e preguntas nun script](#pasos-e-preguntas-nun-script). Un workflow gardado é un ficheiro do teu proxecto, en `.openchamber/workflows/`, e vólvese executar cando o necesites. Para un traballo puntual, o axente da túa sesión tamén pode escribir un no momento. Unha execución traballa en segundo plano, así que a túa sesión queda libre, e unha execución iniciada desde unha sesión infórmaa cando remata.
+
+Unha execución pode agardar pola túa resposta durante días, mesmo a través dun reinicio de OpenChamber, e continúa desde o mesmo punto cando respondes no escritorio ou no teléfono. Un workflow gardado tamén pode iniciarse só: segundo unha programación, ante un evento como que se fusione unha pull request ou fallen as súas comprobacións, ou desde un webhook. Un webhook permite que outro servizo, como GitHub, Sentry ou Linear, inicie o workflow cando algo pasa alí e lle pase os datos dese evento. Consulta [Iniciar un workflow gardado por si só](#iniciar-un-workflow-gardado-por-si-só) e [Iniciar desde un webhook](#iniciar-desde-un-webhook).
+
+Os workflows encaixan con traballo de moitas pezas semellantes, como revisar cada ficheiro modificado, procesos de varios pasos cunha decisión túa no medio e tarefas que se repiten. Unha soa funcionalidade ou uns poucos pasos van máis rápido nunha sesión.
+
+## Activalos
+
+A ferramenta de workflows está desactivada por defecto. Abre o panel **Workflows** desde a barra de paneis e selecciona **Activar os workflows**, ou abre **Axustes → Xeral → Ferramentas de OpenChamber** e activa **Ferramenta de workflows**. As sesións en curso recíbena na súa seguinte quenda. Ao desactivala de novo quítanse a ferramenta e as súas instrucións de todas as sesións, e o panel Workflows só ofrece volver activala; as execucións que xa tes volven aparecer cando a activas.
+
+Os workflows funcionan automaticamente co servidor de OpenCode xestionado por OpenChamber, e tamén nun servidor de OpenCode externo local ou compartido despois de rexistrar o plugin de OpenChamber na túa configuración global de OpenCode desde **Axustes → Xeral → Servidor de OpenCode** (consulta [Servidor de OpenCode](/gl/opencode-server/#activar-as-ferramentas-de-openchamber-nun-servidor-local-externo)). Non están dispoñibles nun servidor de OpenCode remoto nin na extensión de VS Code.
+
+## Crear un workflow
+
+Selecciona **Novo** no panel Workflows (ou **Novo workflow** nun proxecto que aínda non ten ningún). Describe o que debe facer o workflow, escolle cando se executa (cando ti o inicias, segundo unha programación ou ante un evento) e que axente e modelo o escriben, e despois selecciona **Crear cun axente**. Ábrese unha sesión nova coas túas palabras; o axente escribe o workflow, compróbao, gárdao en `.openchamber/workflows/` e cóntache o que fai. Despois aparece en **Gardados** no panel. Os tres exemplos dun panel baleiro enchen o formulario por ti.
+
+Para cambiar un workflow gardado do mesmo xeito, ábreo no panel e selecciona **Cambiar cun axente**.
+
+## Executar un workflow
+
+1. Pide un en linguaxe natural, por exemplo: "Executa un workflow que revise cada ficheiro modificado nesta rama e liste os erros que atope."
+2. O axente propón un plan e un modelo para cada fase. Acordade os modelos antes de que comece a execución: consulta [Modelos e custo](#modelos-e-custo).
+3. Aparece no chat unha tarxeta co plan. Selecciona **Executar o workflow** para inicialo ou **Non executar** para descartalo. Non se executa nada ata que escollas, salvo que permitas iniciar execucións sen aprobación (máis abaixo).
+4. Mentres se executa, a tarxeta amosa cada fase e cada axente. A fila da sesión na barra lateral di **Workflow en execución**, e a sección **Workflows** do panel de estado do traballo lista a execución. Selecciona **Deter** para rematala antes de tempo.
+5. Cando remata a execución, o seu informe chega á sesión como mensaxe. Unha execución rematada ou fallida esperta o axente para que poida actuar segundo o resultado; unha que detiveches ou rexeitaches, non.
+
+Unha execución detida ou fallida pode continuarse con **Retomar**. Os axentes que xa responderon conservan as súas respostas e só se volven executar os demais.
+
+Os axentes dun workflow en execución non poden iniciar un workflow propio.
+
+## Pasos e preguntas nun script
+
+O axente escribe o script e, ademais de `agent()`, pode usar dúas chamadas para execucións que levan un tempo:
+
+- `step(name, fn)` executa unha vez un anaco de código simple e garda o seu resultado. Cando a execución continúa despois dun reinicio ou de **Retomar**, recupera o resultado gardado sen volver executar o código. Todo o que dá un valor distinto cada vez, como a hora actual, vai nun paso.
+- `ask(question, { choices })` pausa a execución e pregúntache. Devolve `{ choice, note }`: `choice` é a resposta que escolliches, ou `null` se só escribiches unha nota, e `note` é o que escribiches. Sen `choices`, respondes coas túas propias palabras e recíbelas como `note`.
+
+Un script que pregunta antes de cambiar nada:
+
+```js
+export const meta = {
+  name: 'flaky-tests',
+  description: 'Find flaky tests and fix them after I agree',
+  phases: ['Find', 'Fix'],
+}
+
+phase('Find')
+const checkedAt = await step('checked-at', () => new Date().toISOString())
+const flaky = await agent('Run the test suite three times. List the tests that failed in some runs and passed in others, one per line.')
+
+const answer = await ask(`These tests look flaky:\n${flaky}\nFix them?`, { choices: ['Fix them', 'Leave them'] })
+if (answer.choice !== 'Fix them') return `Left as they are. ${answer.note}`
+
+phase('Fix')
+await agent(`Fix these flaky tests:\n${flaky}\n${answer.note}`)
+return `Fixed the flaky tests found at ${checkedAt}.`
+```
+
+## Responder a unha pregunta
+
+Mentres unha execución agarda por ti, amosa **Precisa a túa resposta**. Onde respondes depende de como comezou a execución:
+
+- unha execución que o axente propuxo nun chat: na tarxeta da execución nese chat
+- unha execución que iniciaches desde o panel Workflows, ou que iniciou un disparador: na execución, no panel **Workflows**
+
+Escolle unha resposta, escribe unha nota se queres engadir algo e selecciona **Enviar a resposta**. A pregunta tamén aparece en **Precísate** e chega como notificación push se as tes activadas (consulta [Notificacións](/gl/notifications/)). As dúas abren o lugar onde respondes. Nun teléfono, responde na lapela **Workflows** do caixón dereito.
+
+## As execucións continúan despois dun reinicio
+
+Unha execución que só agarda polas túas respostas garda onde se detivo e libera a súa memoria. Continúa cando respondes, aínda que sexa días despois.
+
+Se OpenChamber se reinicia ou se actualiza mentres unha execución traballa, a execución continúa desde o mesmo punto cando OpenChamber volve. Os axentes que xa responderon conservan as súas respostas, os que aínda traballaban retómanse e os pasos rematados non se volven executar.
+
+## Iniciar execucións sen aprobación
+
+En **Ferramenta de workflows**, **Iniciar execucións sen a miña aprobación** decide se unha execución que inicia o axente agarda polo teu clic:
+
+- **Non**: cada execución agarda ata que seleccionas **Executar o workflow**
+- **Para leads**: as execucións que inicia un [lead](/gl/leads/) comezan de inmediato; calquera outra sesión segue agardando
+- **Sempre**: todas as execucións comezan de inmediato
+
+Unha execución que comeza de inmediato aparece en execución na súa tarxeta, sen botón **Executar o workflow**, e aínda podes **Deter** a execución. Isto serve para traballo que acordaches e despois deixaches: por exemplo, pídeslle ao axente que probe uns cantos modelos nun piloto pequeno e que execute todo o traballo co mellor, e el pode iniciar esa execución mentres estás fóra.
+
+Unha sesión normal segue propondo o plan e os modelos no chat antes de iniciar unha execución; o axuste só se salta o clic. Un lead fai o seu traballo pola súa conta, así que con **Para leads** pode iniciar unha execución sen preguntar antes. O servidor le o axuste en cada execución, así que volver a **Non** fai que todas as execucións agarden por ti de novo. Os límites de máis abaixo non cambian.
+
+## Modelos e custo
+
+Cada axente dun workflow usa o modelo da túa sesión, salvo que o script indique outro. Ducias de axentes nun modelo de primeira liña custan moitas veces o que custa o mesmo traballo nun pequeno. Por iso o axente suxire un modelo por fase: un barato para ler e comprobar contra unha lista fixa, un máis potente onde unha fase require criterio ou escribe o que acaba no teu proxecto. Cambia a escolla antes de aprobar a execución se non che convén.
+
+Como máximo traballan 8 axentes á vez, e unha execución inicia como máximo 200 axentes entre todos os seus intentos.
+
+## Executar axentes noutras máquinas
+
+Primeiro [engade a máquina](/gl/remote-instances/) e [prepara alí o proxecto do workflow](/gl/projects-on-machines/). No script, nomea a máquina tal como aparece en **Axustes → Máquinas**, ou usa a selección automática de máquina para escoller a máquina apta con máis prazas libres para axentes. Este ordenador tamén pode ser apto.
+
+```js
+const readme = await agent('Summarize README.md.', {
+  target: { kind: 'node', node: 'studio' },
+})
+const license = await agent('Summarize LICENSE.', {
+  target: { kind: 'auto' },
+})
+```
+
+Escribe as rutas dos ficheiros relativas ao proxecto. A fila do axente en **Progreso** amosa onde se executou. Omite `target` con `forkFrom`: a bifurcación execútase na mesma máquina que o axente do que parte.
+
+## O panel Workflows
+
+O panel **Workflows** da barra de paneis amosa todos os workflows do proxecto. A súa lista comeza coas execucións que te precisan (unha aprobación ou unha pregunta) e as que están traballando, despois os teus workflows gardados e despois o historial, agrupado por workflow coas cinco execucións máis recentes de cada un e **Amosar N máis** para o resto. OpenChamber garda as últimas 500 execucións rematadas de cada workflow e descarta as rematadas máis antigas dese workflow; nunca se descartan as execucións que aínda traballan, que agardan por ti ou cuxo informe aínda non chegou á súa sesión. A busca atopa unha execución polo seu nome, a súa sesión, os seus axentes, as súas preguntas, as liñas do seu rexistro ou o seu resultado. Nun panel ancho a lista queda á esquerda e o botón da lista ocúltaa; nun estreito a lista é unha pantalla propia e a frecha lévate de volta a ela.
+
+Unha execución ten tres vistas:
+
+- **Progreso**: as preguntas que agardan por ti arriba, despois as fases e cada axente co seu modelo, tempo e tokens. Mentres a execución traballa, a fila de cada axente di o que fai nese momento, como o ficheiro que le. Nun panel ancho, unha segunda columna amosa unha tarxeta por cada axente que traballa, e ao seleccionar un axente vense os seus pasos recentes, o último que escribiu, a súa resposta e o seu prompt, con **Abrir a sesión** para a conversa completa. Unha execución fallida ábrese aquí co axente fallido aberto.
+- **Resultado**: o que devolveu a execución. Unha lista de rexistros semellantes amósase como táboa, e unha fila ábrese para amosar os seus campos máis longos; os valores repetidos, como un veredicto, aparecen como etiquetas, con contas enriba da táboa cando a columna ten polo menos dous valores distintos. O texto longo vai pregado e o markdown debúxase. **Copiar JSON** no menú **⋯** da execución copia o resultado como JSON. Unha execución rematada ábrese nesta vista.
+- **Script**: os argumentos que recibiu a execución, o rexistro do script e o propio script con realce de sintaxe.
+
+**Executar de novo** volve executar unha execución rematada, na mesma sesión (ou pola súa conta, para unha execución que comezou soa). Para un workflow gardado executa o ficheiro tal como está agora, e o diálogo indica se o ficheiro cambiou desde esa execución; noutro caso executa o propio script da execución. Os argumentos da execución veñen cubertos e podes cambialos antes. **Eliminar a execución** no menú **⋯** da execución quita do panel unha execución rematada. As sesións dos axentes quedan.
+
+Os axentes dos workflows non aparecen na barra lateral de sesións, xa que unha execución pode iniciar un cento deles. Podes chegar a eles desde a tarxeta da execución e o panel Workflows.
+
+## Workflows gardados
+
+Pídelle ao axente que garde un workflow que queiras volver executar. Almacénase como `.openchamber/workflows/<name>.js` no proxecto, así que podes facer commit del co resto do repositorio.
+
+Executa un workflow gardado co botón de execución da súa fila en **Gardados**, ou ábreo e selecciona **Executar**. Comeza na sesión aberta ou nunha nova, e o seu informe volve a esa sesión. Tamén podes pedirlle ao axente que o execute polo nome. A páxina dun workflow gardado amosa o que fai, cando se inicia só, todas as súas execucións (**Fallidas** filtra as que fallaron) e o seu ficheiro.
+
+### Pedir datos antes de cada execución
+
+Un workflow gardado pode pedir o que cambia dunha execución a outra. Pídelle ao axente que o declare en `meta.args`:
+
+```js
+export const meta = {
+  name: 'pr-triage-finish',
+  description: 'Finish the pull requests I name',
+  phases: ['Fix', 'Review'],
+  args: {
+    prs: { type: 'array', items: 'number', required: true, description: 'Pull requests to finish' },
+    dryRun: { type: 'boolean', default: false },
+  },
+}
+```
+
+Ao executalo desde o panel ábrese un formulario cun campo por argumento: texto, un número, un interruptor, unha lista de valores separados por comas ou unha escolla cando o argumento ten `enum`. Un tipo é un de `string`, `text` (varias liñas), `number`, `integer`, `boolean` e `array`. O servidor comproba os argumentos de cada execución, tamén os dunha que inicia un axente, e completa cada valor por defecto que o script non recibiu. Unha execución disparada só recibe os valores por defecto xunto a `args.trigger`.
+
+## Iniciar un workflow gardado por si só
+
+Un workflow gardado pode iniciarse só segundo unha programación ou cando pasa algo. Pídelle ao axente que engada disparadores e el escríbeos no `meta` do script:
+
+```js
+export const meta = {
+  name: 'morning-triage',
+  description: 'Sort the issues opened since yesterday',
+  phases: ['Triage'],
+  triggers: [{ cron: '0 9 * * 1-5', timezone: 'Europe/Kyiv' }],
+}
+```
+
+Un workflow pode ter ata 10 disparadores destes tipos:
+
+- `{ cron, timezone }`: unha programación en formato cron, aquí ás 9:00 os días laborables. Sen `timezone` úsase o fuso horario do servidor. Unha hora que se perdeu mentres OpenChamber estaba apagado non se executa despois.
+- `{ event: 'pr', args: { url } }`: cambios nunha pull request: as comprobacións fallan ou pasan, aparece un conflito de fusión, alguén comenta ou revisa, ou fusiónase ou péchase.
+- un evento polo que pode agardar unha [extensión](/gl/extensions/) instalada. O axente sabe cales ofrecen as túas extensións.
+
+### Activar os disparadores
+
+Un workflow nunca se inicia só ata que o permites nesta máquina. Un workflow que veu co repositorio agarda por ti do mesmo xeito.
+
+1. Abre o panel **Workflows** e selecciona o workflow en **Gardados**.
+2. En **Iníciase só**, activa o interruptor e selecciona **Permitir**.
+
+Despois a páxina lista cada disparador coa próxima hora programada e o que pasou a última vez que se disparou: **Iniciado**, **Omitido** ou **Non se iniciou**, co motivo. Calquera edición do ficheiro desactiva o workflow ata que o volvas activar, así que un script modificado nunca se executa antes de que o permitas.
+
+### Como funciona unha execución disparada
+
+- Só hai unha execución disparada aberta á vez por workflow, salvo que `concurrency` en `meta` permita máis, ata 10. Unha programación que se dispara mentres unha execución segue aberta omítese. Un evento, en cambio, agarda e comeza cando remata a execución. Agardan ata 5 eventos, un sexto descarta o máis antigo, e o panel amosa un evento en espera como **En espera** co motivo. Desactivar o interruptor borra os eventos en espera.
+- Unha execución disparada non pertence a ningunha sesión. Atópala no historial do panel baixo o seu workflow; a súa fila di como comezou (pola súa programación, por un evento, desde un webhook). O seu informe non vai a ningún chat e non chega ningunha notificación cando remata; le o seu resultado e o seu rexistro no panel.
+- Os seus axentes comezan co modelo e o axente predeterminados do proxecto, salvo que o script indique outros. Quedan fóra da barra lateral de sesións e ábrelos desde a execución.
+- As súas preguntas agardan na execución, no panel Workflows e en **Precísate**.
+- A aplicación de escritorio en macOS, Windows e nas compilacións `.deb` e `.rpm` de Linux mantén o seu servidor en marcha despois de saír (consulta [Instalación](/gl/install/#cando-saes)), así que as programacións e os eventos seguen iniciando execucións coa xanela pechada. Noutros casos, os disparadores só se activan mentres o servidor de OpenChamber está en marcha.
+
+## Iniciar desde un webhook
+
+Un webhook é un disparador máis: un workflow gardado pode iniciarse cando GitHub, GitLab, Linear, Sentry, Stripe ou calquera outro servizo lle envía un evento. Pídelle ao axente que engada un disparador de webhook ao workflow e despois activa o workflow co interruptor da súa páxina no panel, igual que máis arriba. A páxina amosa entón o enderezo do workflow. Para GitHub e GitLab, OpenChamber tamén crea un segredo: pega o enderezo e o segredo no servizo, ou preme **Rexistrar en GitHub** para un repositorio de GitHub. Linear, Sentry e Stripe crean o segredo eles mesmos cando engades alí o enderezo; pégao no panel, xa que ata entón rexéitase cada evento. Mentres o teu ordenador está apagado, os eventos agardan no relay de OpenChamber ata 48 horas e inician o workflow cando volve. O relay gárdaos cifrados para a túa máquina.
+
+Calquera que poida crear eses eventos no servizo escribe o texto que len os axentes do workflow. Mantén `readOnly: true` no disparador salvo que os axentes teñan que cambiar ficheiros: así só poden ler ficheiros do proxecto. **Entregas recentes** no panel amosa cada entrega e o que pasou con ela.
+
+## Relacionado
+
+- [Agent Control Tool](/gl/agent-control-tool/): as outras ferramentas de OpenChamber que reciben os axentes
+- [Notas, tarefas e plans do proxecto](/gl/notes-todos-plans/): as ferramentas de coñecemento e memoria do proxecto
+- [Uso](/gl/usage/): o que custan as túas sesións

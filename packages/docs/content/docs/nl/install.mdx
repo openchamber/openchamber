@@ -16,7 +16,7 @@ Kies de app die past bij hoe u werkt:
 
 Download de nieuwste versie van de [downloadpagina](https://openchamber.dev/download/) of van [GitHub Releases](https://github.com/openchamber/openchamber/releases/latest) en open die. Voor Linux zijn er `.deb`, `.rpm` en AppImage.
 
-Op macOS kun je het installeren met Homebrew, op Windows met winget:
+Op macOS kunt u het installeren met Homebrew, op Windows met winget:
 
 ```bash
 brew install --cask openchamber
@@ -31,12 +31,12 @@ De desktopapp heeft een eigen exemplaar van [OpenCode](https://opencode.ai) aan 
 
 Op macOS, Windows en de Linux-builds `.deb` en `.rpm` draait de server als eigen proces. Als u de app stopt, blijft hij werken: agents, planningen, terminals en externe toegang gaan door, en de app opent de volgende keer meteen.
 
-- Wilt u dat de server telkens met de app stopt, zet dan **Instellingen → Algemeen → Blijven werken na het stoppen** uit. Ernaast staat **Server herstarten**.
+- Wilt u dat de server telkens met de app stopt, zet dan **Instellingen → Algemeen → Blijven werken na het stoppen** uit. Ernaast staat **Server opnieuw starten**.
 - Om hem één keer te stoppen kiest u **Stoppen en server stoppen** in het app-menu of het systeemvakmenu.
 - Staat **OpenChamber starten bij aanmelden** ook aan, dan start bij het aanmelden alleen de server, zonder venster en zonder pictogram in het systeemvak. macOS toont hem als achtergrondonderdeel bij de inloguitvoering in Systeeminstellingen.
 - In Activiteitenweergave of Taakbeheer staat hij als **OpenChamber Server**, naast **OpenCode** en **OpenChamber Git**.
 
-De AppImage stopt de server wanneer de app stopt. Een beheerder kan de achtergrondserver voor iedereen uitzetten, zie [Beveiliging](/nl/security/).
+De AppImage stopt de server wanneer de app stopt. Een beheerder kan de achtergrondserver voor iedereen uitzetten, zie [Beveiliging](/nl/security/#de-desktopserver-niet-op-de-achtergrond-laten-draaien).
 
 ## Web en PWA
 
@@ -56,3 +56,32 @@ Installeer OpenChamber vanuit de [VS Code Marketplace](https://marketplace.visua
 ## Mobiel
 
 Installeer de iPhone-app via TestFlight of de Android-app uit de nieuwste release en koppel hem daarna aan uw computer. [Mobiele apps en PWA](/nl/mobile/) beschrijft beide stappen.
+
+## Docker
+
+Bij elke release verschijnt de webapp als containerimage, `ghcr.io/openchamber/openchamber`, voor Linux x86_64 en ARM64. De image bevat OpenCode en draait als gebruiker zonder rootrechten. De container luistert ook buiten zichzelf en heeft dus een interfacewachtwoord nodig:
+
+```bash
+docker run -d --name openchamber -p 127.0.0.1:3000:3000 \
+  -e OPENCHAMBER_UI_PASSWORD=be-creative-here \
+  -v openchamber-config:/home/openchamber/.config \
+  -v openchamber-data:/home/openchamber/.local \
+  -v openchamber-ssh:/home/openchamber/.ssh \
+  -v openchamber-workspaces:/home/openchamber/workspaces \
+  ghcr.io/openchamber/openchamber:latest
+```
+
+Open `http://localhost:3000`. De volumes bewaren instellingen, sessies, de SSH-sleutel en uw projecten wanneer u de container vervangt; kloon projecten naar `/home/openchamber/workspaces`. `latest` is de nieuwste release. Wilt u een vaste versie, gebruik dan het versienummer als tag, bijvoorbeeld `:2.8.0`.
+
+## Nix
+
+Op NixOS, of op elke Linux met Nix, bouwt de flake in de OpenChamber-repository dezelfde apps:
+
+```bash
+nix run github:openchamber/openchamber        # web server on http://localhost:3000
+nix run github:openchamber/openchamber#gui    # desktop app
+```
+
+De flake biedt ook `packages.openchamber` en `packages.openchamber-desktop`, en een systemd-module `nixosModules.openchamber` met `host`, `port`, `openFirewall` en `uiPasswordFile`. Het wachtwoordbestand wordt gelezen via `LoadCredential` van systemd, dus een geheim van root met rechten 0400 werkt met de standaard dynamische gebruiker.
+
+Updates lopen via de flake. De meegeleverde OpenCode-CLI heeft de updater in de app uitgeschakeld, omdat een pad in de Nix-store zichzelf niet kan bijwerken. Haal dus de flake opnieuw op en bouw opnieuw om bij te werken.

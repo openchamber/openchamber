@@ -1,0 +1,198 @@
+---
+title: Workflow
+description: Script che eseguono un intero processo con molti agenti, aspettano le tue risposte e possono partire da soli.
+---
+
+# Workflow
+
+Un workflow è uno script che esegue un intero processo con molti agenti. Decide quali agenti avviare, li fa lavorare in parallelo o a fasi, passa al successivo ciò che restituisce un agente, esegue passaggi di semplice codice senza un modello e può fermarsi per chiederti qualcosa: vedi [Passaggi e domande in uno script](#passaggi-e-domande-in-uno-script). Un workflow salvato è un file del tuo progetto, in `.openchamber/workflows/`, e puoi rieseguirlo ogni volta che ti serve. Per un lavoro una tantum, anche l'agente della tua sessione può scriverne uno al momento. Un'esecuzione lavora in background, così la tua sessione resta libera, e un'esecuzione avviata da una sessione le riferisce l'esito quando termina.
+
+Un'esecuzione può aspettare la tua risposta per giorni, anche dopo un riavvio di OpenChamber, e riprende dallo stesso punto appena rispondi dal desktop o dal telefono. Un workflow salvato può anche partire da solo: secondo una pianificazione, a un evento come il merge di una pull request o il fallimento dei suoi controlli, oppure da un webhook. Un webhook permette a un altro servizio, come GitHub, Sentry o Linear, di avviare il workflow quando lì succede qualcosa, passandogli i dati di quell'evento. Vedi [Avviare da solo un workflow salvato](#avviare-da-solo-un-workflow-salvato) e [Avviare da un webhook](#avviare-da-un-webhook).
+
+I workflow sono adatti a lavori fatti di molti pezzi simili, come la revisione di ogni file modificato, a processi in più passaggi con una tua decisione a metà e a lavori che si ripetono. Una singola funzionalità o pochi passaggi si fanno prima in una sola sessione.
+
+## Attivarli
+
+Lo strumento workflow è disattivato per impostazione predefinita. Apri il pannello **Workflow** dalla barra dei pannelli e seleziona **Attiva i workflow**, oppure apri **Impostazioni → Generali → Strumenti di OpenChamber** e attiva **Strumento workflow**. Le sessioni in corso lo ricevono al turno successivo. Se lo disattivi di nuovo, lo strumento e le relative istruzioni spariscono da tutte le sessioni e il pannello Workflow offre soltanto di riattivarlo; le esecuzioni che hai già ricompaiono quando lo riattivi.
+
+I workflow funzionano automaticamente con il server OpenCode gestito da OpenChamber e anche con un server OpenCode locale esterno o condiviso, dopo che hai registrato il plugin di OpenChamber nella tua configurazione globale di OpenCode da **Impostazioni → Generali → Server OpenCode** (vedi [Server OpenCode](/it/opencode-server/#attivare-gli-strumenti-di-openchamber-su-un-server-locale-esterno)). Non sono disponibili su un server OpenCode remoto né nell'estensione per VS Code.
+
+## Creare un workflow
+
+Seleziona **Nuovo** nel pannello Workflow (oppure **Nuovo workflow** in un progetto che non ne ha ancora). Descrivi cosa deve fare il workflow, scegli quando parte (quando lo avvii tu, secondo una pianificazione o a un evento) e quale agente e modello lo scrive, poi seleziona **Crea con un agente**. Si apre una nuova sessione con le tue parole; l'agente scrive il workflow, lo verifica, lo salva in `.openchamber/workflows/` e ti dice cosa fa. A quel punto compare sotto **Salvati** nel pannello. I tre esempi di un pannello vuoto compilano il modulo per te.
+
+Per modificare allo stesso modo un workflow salvato, aprilo nel pannello e seleziona **Modifica con un agente**.
+
+## Eseguire un workflow
+
+1. Chiedine uno in linguaggio naturale, per esempio "Esegui un workflow che revisiona ogni file modificato su questo branch ed elenca i bug che trova."
+2. L'agente propone un piano e un modello per ogni fase. Mettetevi d'accordo sui modelli prima che l'esecuzione parta: vedi [Modelli e costi](#modelli-e-costi).
+3. Nella chat compare una scheda con il piano. Seleziona **Esegui workflow** per avviarlo, oppure **Non eseguire** per scartarlo. Non parte nulla finché non scegli, a meno che tu non abbia permesso alle esecuzioni di partire senza approvazione (vedi sotto).
+4. Durante l'esecuzione, la scheda mostra ogni fase e ogni agente. La riga della sessione nella barra laterale indica **Workflow in esecuzione** e la sezione **Workflow** del pannello dello stato del lavoro elenca l'esecuzione. Seleziona **Ferma** per terminarla in anticipo.
+5. Quando l'esecuzione termina, il suo resoconto arriva nella sessione come messaggio. Un'esecuzione completata o non riuscita risveglia l'agente perché possa agire sul risultato; un'esecuzione che hai fermato o rifiutato no.
+
+Un'esecuzione fermata o non riuscita può continuare con **Riprendi**. Gli agenti che hanno già risposto mantengono le loro risposte e vengono rieseguiti solo gli altri.
+
+Gli agenti di un workflow in esecuzione non possono avviare un workflow proprio.
+
+## Passaggi e domande in uno script
+
+Lo script lo scrive l'agente e, oltre ad `agent()`, può usare due chiamate per le esecuzioni che durano un po':
+
+- `step(name, fn)` esegue una volta un pezzo di semplice codice e ne conserva il risultato. Quando l'esecuzione continua dopo un riavvio o un **Riprendi**, riottiene il risultato conservato senza rieseguire il codice. Tutto ciò che dà un valore diverso ogni volta, come l'ora attuale, va in un passaggio.
+- `ask(question, { choices })` mette in pausa l'esecuzione e ti fa una domanda. Restituisce `{ choice, note }`: `choice` è la risposta che hai scelto, oppure `null` se hai solo scritto una nota, e `note` è quello che hai scritto. Senza `choices` rispondi con parole tue e le ricevi come `note`.
+
+Uno script che chiede prima di modificare qualcosa:
+
+```js
+export const meta = {
+  name: 'flaky-tests',
+  description: 'Find flaky tests and fix them after I agree',
+  phases: ['Find', 'Fix'],
+}
+
+phase('Find')
+const checkedAt = await step('checked-at', () => new Date().toISOString())
+const flaky = await agent('Run the test suite three times. List the tests that failed in some runs and passed in others, one per line.')
+
+const answer = await ask(`These tests look flaky:\n${flaky}\nFix them?`, { choices: ['Fix them', 'Leave them'] })
+if (answer.choice !== 'Fix them') return `Left as they are. ${answer.note}`
+
+phase('Fix')
+await agent(`Fix these flaky tests:\n${flaky}\n${answer.note}`)
+return `Fixed the flaky tests found at ${checkedAt}.`
+```
+
+## Rispondere a una domanda
+
+Mentre un'esecuzione ti aspetta, mostra **Serve la tua risposta**. Dove rispondi dipende da come è partita l'esecuzione:
+
+- un'esecuzione proposta dall'agente in una chat: sulla scheda dell'esecuzione in quella chat
+- un'esecuzione che hai avviato dal pannello Workflow, o avviata da un trigger: sull'esecuzione nel pannello **Workflow**
+
+Scegli una risposta, scrivi una nota se vuoi aggiungere qualcosa e seleziona **Invia risposta**. La domanda compare anche sotto **Serve il tuo intervento** e arriva come notifica push, se le hai attivate (vedi [Notifiche](/it/notifications/)). Entrambe aprono il punto in cui rispondere. Sul telefono rispondi nella scheda **Workflow** del pannello laterale destro.
+
+## Le esecuzioni continuano dopo un riavvio
+
+Un'esecuzione che aspetta solo le tue risposte salva il punto in cui si è fermata e libera la memoria. Continua quando rispondi, anche giorni dopo.
+
+Se OpenChamber si riavvia o si aggiorna mentre un'esecuzione sta lavorando, l'esecuzione continua dallo stesso punto quando OpenChamber torna disponibile. Gli agenti che hanno già risposto mantengono le loro risposte, quelli che stavano ancora lavorando vengono ripresi e i passaggi completati non vengono rieseguiti.
+
+## Avviare le esecuzioni senza approvazione
+
+Sotto **Strumento workflow**, **Avvia le esecuzioni senza la mia approvazione** decide se un'esecuzione avviata dall'agente aspetta il tuo clic:
+
+- **No**: ogni esecuzione aspetta finché non selezioni **Esegui workflow**
+- **Per i lead**: le esecuzioni avviate da un [lead](/it/leads/) partono subito, tutte le altre sessioni continuano ad aspettare
+- **Sempre**: ogni esecuzione parte subito
+
+Un'esecuzione che parte subito appare in corso sulla sua scheda, senza il pulsante **Esegui workflow**, e puoi comunque fermarla con **Ferma**. Serve per un lavoro su cui vi siete accordati e che poi hai lasciato andare: per esempio, chiedi all'agente di provare alcuni modelli su un piccolo pilota e di eseguire l'intero lavoro con il migliore, e lui può avviare quell'esecuzione mentre sei via.
+
+Una sessione normale propone comunque il piano e i modelli in chat prima di avviare un'esecuzione; l'impostazione salta solo il clic. Un lead porta avanti il proprio lavoro da solo, quindi con **Per i lead** può avviare un'esecuzione senza chiedere prima. Il server legge l'impostazione a ogni esecuzione, quindi tornando a **No** ogni esecuzione torna ad aspettarti. I limiti qui sotto restano invariati.
+
+## Modelli e costi
+
+Ogni agente di un workflow usa il modello della tua sessione, a meno che lo script non ne indichi un altro. Decine di agenti su un modello di punta costano molte volte quello che costa lo stesso lavoro su uno piccolo. Per questo l'agente suggerisce un modello per fase: uno economico per leggere e verificare rispetto a un elenco fisso, uno più forte dove una fase richiede giudizio o scrive ciò che finisce nel tuo progetto. Se la scelta non ti convince, cambiala prima di approvare l'esecuzione.
+
+Al massimo 8 agenti lavorano contemporaneamente e un'esecuzione avvia al massimo 200 agenti considerando tutti i suoi tentativi.
+
+## Eseguire agenti su altre macchine
+
+Prima [aggiungi la macchina](/it/remote-instances/) e [prepara lì il progetto del workflow](/it/projects-on-machines/). Nello script, indica la macchina con il nome che ha in **Impostazioni → Macchine**, oppure usa la **selezione automatica della macchina** per scegliere la macchina idonea con più posti liberi per gli agenti. Anche questo computer può essere idoneo.
+
+```js
+const readme = await agent('Summarize README.md.', {
+  target: { kind: 'node', node: 'studio' },
+})
+const license = await agent('Summarize LICENSE.', {
+  target: { kind: 'auto' },
+})
+```
+
+Scrivi i percorsi dei file relativi al progetto. La riga dell'agente in **Avanzamento** mostra dove è stato eseguito. Ometti `target` con `forkFrom`: il fork viene eseguito sulla stessa macchina dell'agente da cui deriva.
+
+## Il pannello Workflow
+
+Il pannello **Workflow** nella barra dei pannelli mostra tutti i workflow del progetto. L'elenco inizia con le esecuzioni che hanno bisogno di te (un'approvazione o una domanda) e quelle al lavoro, poi i tuoi workflow salvati, poi la cronologia, raggruppata per workflow con le cinque esecuzioni più recenti di ciascuno e **Mostra altri N** per le altre. OpenChamber conserva le ultime 500 esecuzioni terminate di ogni workflow ed elimina quelle terminate più vecchie di quel workflow; le esecuzioni ancora al lavoro, in attesa di te o il cui resoconto non ha ancora raggiunto la sua sessione non vengono mai eliminate. La ricerca trova un'esecuzione per nome, sessione, agenti, domande, righe di log o risultato. In un pannello largo l'elenco resta a sinistra e il pulsante dell'elenco lo nasconde; in uno stretto l'elenco è una schermata a sé e la freccia ti riporta lì.
+
+Un'esecuzione ha tre viste:
+
+- **Avanzamento**: in alto le domande che ti aspettano, poi le fasi e ogni agente con il suo modello, il tempo e i token. Mentre l'esecuzione lavora, la riga di ogni agente dice cosa sta facendo in quel momento, per esempio quale file sta leggendo. In un pannello largo una seconda colonna mostra una scheda per ogni agente al lavoro, e selezionando un agente vedi i suoi passaggi recenti, l'ultima cosa che ha scritto, la sua risposta e il suo prompt, con **Apri sessione** per l'intera conversazione. Un'esecuzione non riuscita si apre qui, con l'agente non riuscito già aperto.
+- **Risultato**: quello che l'esecuzione ha restituito. Un elenco di record simili appare come tabella e una riga si espande per mostrare i campi più lunghi; i valori ripetuti, come un verdetto, appaiono come etichette, con i conteggi sopra la tabella quando la colonna ha almeno due valori diversi. Il testo lungo è ripiegato e il markdown viene visualizzato. **Copia JSON** nel menu **⋯** dell'esecuzione copia il risultato come JSON. Un'esecuzione terminata si apre su questa vista.
+- **Script**: gli argomenti ricevuti dall'esecuzione, il log dello script e lo script stesso con l'evidenziazione della sintassi.
+
+**Esegui di nuovo** riesegue un'esecuzione terminata, nella stessa sessione (o da sola, per un'esecuzione partita da sola). Per un workflow salvato esegue il file così com'è adesso e la finestra indica se il file è cambiato da quell'esecuzione; altrimenti esegue lo script dell'esecuzione stessa. Gli argomenti dell'esecuzione sono già compilati e puoi modificarli prima. **Elimina esecuzione** nel menu **⋯** dell'esecuzione toglie un'esecuzione terminata dal pannello. Le sessioni degli agenti restano.
+
+Gli agenti dei workflow non compaiono nella barra laterale delle sessioni, perché un'esecuzione può avviarne un centinaio. Restano raggiungibili dalla scheda dell'esecuzione e dal pannello Workflow.
+
+## Workflow salvati
+
+Chiedi all'agente di salvare un workflow che vuoi rieseguire. Viene memorizzato come `.openchamber/workflows/<name>.js` nel progetto, così puoi fare il commit insieme al resto del repository.
+
+Esegui un workflow salvato con il pulsante di esecuzione sulla sua riga sotto **Salvati**, oppure aprilo e seleziona **Esegui**. Parte nella sessione aperta o in una nuova, e il suo resoconto torna a quella sessione. Puoi anche chiedere all'agente di eseguirlo per nome. La pagina di un workflow salvato mostra cosa fa, quando parte da solo, tutte le sue esecuzioni (**Non riuscito** le restringe a quelle non riuscite) e il suo file.
+
+### Chiedere dati prima di ogni esecuzione
+
+Un workflow salvato può chiedere ciò che cambia da un'esecuzione all'altra. Chiedi all'agente di dichiararlo in `meta.args`:
+
+```js
+export const meta = {
+  name: 'pr-triage-finish',
+  description: 'Finish the pull requests I name',
+  phases: ['Fix', 'Review'],
+  args: {
+    prs: { type: 'array', items: 'number', required: true, description: 'Pull requests to finish' },
+    dryRun: { type: 'boolean', default: false },
+  },
+}
+```
+
+Eseguendolo dal pannello si apre un modulo con un campo per argomento: testo, un numero, un interruttore, un elenco di valori separati da virgole oppure una scelta quando l'argomento ha `enum`. Un tipo è uno tra `string`, `text` (più righe), `number`, `integer`, `boolean` e `array`. Il server controlla gli argomenti di ogni esecuzione, anche di quelle avviate da un agente, e inserisce ogni valore predefinito che lo script non ha ricevuto. Un'esecuzione avviata da un trigger riceve solo i valori predefiniti accanto ad `args.trigger`.
+
+## Avviare da solo un workflow salvato
+
+Un workflow salvato può avviarsi da solo secondo una pianificazione o quando succede qualcosa. Chiedi all'agente di aggiungere dei trigger e lui li scrive nel `meta` dello script:
+
+```js
+export const meta = {
+  name: 'morning-triage',
+  description: 'Sort the issues opened since yesterday',
+  phases: ['Triage'],
+  triggers: [{ cron: '0 9 * * 1-5', timezone: 'Europe/Kyiv' }],
+}
+```
+
+Un workflow può avere fino a 10 trigger di questi tipi:
+
+- `{ cron, timezone }`: una pianificazione in formato cron, qui alle 9:00 nei giorni feriali. Senza `timezone` si usa il fuso orario del server. Un orario saltato mentre OpenChamber era spento non viene recuperato dopo.
+- `{ event: 'pr', args: { url } }`: cambiamenti su una pull request: i controlli falliscono o passano, compare un conflitto di merge, qualcuno commenta o fa una revisione, oppure viene unita o chiusa.
+- un evento che un'[estensione](/it/extensions/) installata può attendere. L'agente sa quali offrono le tue estensioni.
+
+### Attivare i trigger
+
+Un workflow non parte mai da solo finché non lo consenti su questa macchina. Anche un workflow arrivato con il repository aspetta te allo stesso modo.
+
+1. Apri il pannello **Workflow** e seleziona il workflow sotto **Salvati**.
+2. Sotto **Si avvia da solo**, attiva l'interruttore e seleziona **Consenti**.
+
+La pagina elenca poi ogni trigger con il prossimo orario pianificato e cosa è successo l'ultima volta che è scattato: **Avviato**, **Saltato** o **Non avviato**, con il motivo. Qualsiasi modifica al file disattiva il workflow finché non lo riattivi, così uno script modificato non parte mai prima che tu l'abbia consentito.
+
+### Come funziona un'esecuzione avviata da un trigger
+
+- Per ogni workflow è aperta una sola esecuzione avviata da trigger alla volta, a meno che `concurrency` in `meta` non ne consenta di più, fino a 10. Una pianificazione che scatta mentre un'esecuzione è ancora aperta viene saltata. Un evento invece aspetta e parte quando l'esecuzione termina. Possono aspettare fino a 5 eventi, un sesto scarta il più vecchio, e il pannello mostra un evento in attesa come **In attesa** con il motivo. Disattivando l'interruttore gli eventi in attesa vengono eliminati.
+- Un'esecuzione avviata da un trigger non appartiene a nessuna sessione. La trovi nella cronologia del pannello sotto il suo workflow; la sua riga dice come è partita (dalla pianificazione, da un evento, da un webhook). Il suo resoconto non va in nessuna chat e non arriva alcuna notifica quando termina; leggi il risultato e il log nel pannello.
+- I suoi agenti partono con il modello e l'agente predefiniti del progetto, a meno che lo script non ne indichi altri. Restano fuori dalla barra laterale delle sessioni e li apri dall'esecuzione.
+- Le sue domande aspettano sull'esecuzione nel pannello Workflow e sotto **Serve il tuo intervento**.
+- L'app desktop su macOS, Windows e nelle build Linux `.deb` e `.rpm` lascia il server in funzione dopo che la chiudi (vedi [Installazione](/it/install/#quando-esci)), quindi pianificazioni ed eventi avviano esecuzioni anche con la finestra chiusa. Altrove i trigger scattano solo mentre il server di OpenChamber è in funzione.
+
+## Avviare da un webhook
+
+Un webhook è un trigger in più: un workflow salvato può partire quando GitHub, GitLab, Linear, Sentry, Stripe o qualsiasi altro servizio gli invia un evento. Chiedi all'agente di aggiungere un trigger webhook al workflow, poi attiva il workflow con l'interruttore nella sua pagina del pannello, come sopra. La pagina mostra allora l'indirizzo del workflow. Per GitHub e GitLab, OpenChamber crea anche un segreto: incolla indirizzo e segreto nel servizio, oppure premi **Registra su GitHub** per un repository GitHub. Linear, Sentry e Stripe creano il segreto da soli quando aggiungi lì l'indirizzo; incollalo nel pannello, perché fino ad allora ogni evento viene rifiutato. Mentre il tuo computer è spento, gli eventi aspettano sul relay di OpenChamber fino a 48 ore e avviano il workflow quando torna acceso. Il relay li conserva cifrati per la tua macchina.
+
+Chiunque possa creare quegli eventi nel servizio scrive il testo che leggono gli agenti del workflow. Lascia `readOnly: true` sul trigger a meno che gli agenti non debbano modificare dei file: così possono solo leggere i file del progetto. **Consegne recenti** nel pannello mostra ogni consegna e cosa ne è stato.
+
+## Pagine correlate
+
+- [Strumento di controllo degli agenti](/it/agent-control-tool/): gli altri strumenti di OpenChamber che ricevono gli agenti
+- [Note, todo e piani del progetto](/it/notes-todos-plans/): gli strumenti per la conoscenza del progetto e la memoria
+- [Utilizzo](/it/usage/): quanto costano le tue sessioni

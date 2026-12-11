@@ -9,6 +9,16 @@ import { hasMessage, isNonEmptyString } from './guards.js';
 const parseJsonBody = express.json({ limit: '1mb' });
 
 const responseStyleInstructionSchema = z.string().nullable().optional();
+const agentSwitchSchema = z.object({ agent: z.string().min(1) });
+
+const directoryHeader = (header: string | undefined) => {
+  if (!header) return '';
+  try {
+    return decodeURIComponent(header);
+  } catch {
+    return header;
+  }
+};
 
 export interface SessionKnowledgeRouteDependencies {
   sessionKnowledgeRuntime: Pick<ReturnType<typeof createSessionKnowledgeRuntime>, 'sync' | 'collectSummaryForSession' | 'collectSummary' | 'setPin'>;
@@ -27,6 +37,14 @@ export const registerSessionKnowledgeRoutes = (app: Application, dependencies: S
     const parsedResponseStyleInstruction = responseStyleInstructionSchema.safeParse(body.responseStyleInstruction);
     const responseStyleInstruction = parsedResponseStyleInstruction.success ? parsedResponseStyleInstruction.data : undefined;
     return res.json({ synced: await sessionKnowledgeRuntime.sync(sessionId, directory, responseStyleInstruction) });
+  });
+
+  app.post('/api/session/:sessionId/agent', parseJsonBody, async (req, _res, next) => {
+    const directory = directoryHeader(req.get('x-opencode-directory'));
+    const switched = agentSwitchSchema.safeParse(req.body);
+    const sessionId = req.params.sessionId;
+    if (sessionId && directory && switched.success) await sessionKnowledgeRuntime.sync(sessionId, directory, undefined, switched.data.agent);
+    next();
   });
 
   app.get('/api/session-knowledge/summary', async (req, res) => {

@@ -39,10 +39,12 @@ import { cn } from '@/lib/utils';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { openExternalUrl } from '@/lib/url';
 import { useI18n, type I18nKey } from '@/lib/i18n';
-import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
+import { useDeviceClientAuth } from './useDeviceClientAuth';
 import type { PendingPairingRecord, RemoteClientRecord } from '@/lib/api/types';
 import { parsePairingConnectionPayload, type PairingEndpointCandidate } from '@/lib/connectionPayload';
 import { readPairingResponse } from '@/lib/pairingResponse';
+import { computerConnectLinkRefusalKey, confirmConnectLinkHeaders, invalidConnectLinkKey } from '@/lib/connectLinkHeadersConfirm';
+import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { RelayConflictNotice } from './RelayConflictNotice';
 import { ConnectComputerDialog } from './ConnectComputerDialog';
 import { DesktopMachineConnectionDialog, type DesktopConnectionMethod } from './DesktopMachineConnectionDialog';
@@ -58,8 +60,8 @@ import {
   desktopHostsGet,
   desktopHostsPatch,
   desktopHostsSet,
-  desktopInstallIdGet,
   desktopOpenNewWindowForHost,
+  desktopPairingRedeemRequest,
   getDesktopHostApiUrl,
   normalizeHostUrl,
   probeRelayDesktopHost,
@@ -95,15 +97,6 @@ const randomPort = (): number => {
 const isPortInUseError = (error: unknown): boolean => {
   const message = (error instanceof Error ? error.message : String(error)).toLowerCase();
   return message.includes('address already in use') || message.includes('eaddrinuse') || message.includes('port already in use');
-};
-
-const desktopPlatformName = (): string | undefined => {
-  if (typeof navigator === 'undefined') return undefined;
-  const ua = (navigator.userAgent || '').toLowerCase();
-  if (ua.includes('mac')) return 'macos';
-  if (ua.includes('win')) return 'windows';
-  if (ua.includes('linux')) return 'linux';
-  return undefined;
 };
 
 const phaseLabelKey = (phase?: string): I18nKey => {
@@ -426,7 +419,8 @@ const normalizeForSave = (instance: DesktopSshInstance): DesktopSshInstance => {
 
 export const RemoteInstancesPage: React.FC = () => {
   const { t } = useI18n();
-  const { clientAuth } = useRuntimeAPIs();
+  const headersConfirm = useConfirmDialog();
+  const { clientAuth, deviceAuth } = useDeviceClientAuth();
   const showInstanceManagement = isDesktopShell();
   const runtimeKey = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
   const instances = useDesktopSshStore((state) => state.instances);
@@ -587,11 +581,16 @@ export const RemoteInstancesPage: React.FC = () => {
     setDirectError(null);
     const payload = parsePairingConnectionPayload(directConnectLink);
     if (!payload) {
-      setDirectError(t('settings.remoteInstances.direct.error.invalidConnectLink'));
+      setDirectError(t(invalidConnectLinkKey(directConnectLink)));
       return;
     }
     const parameters = new URLSearchParams(directConnectLink.trim().split('?', 2)[1]);
     if (parameters.get('computer') === '1') {
+      const refusal = computerConnectLinkRefusalKey(payload);
+      if (refusal) {
+        setDirectError(t(refusal));
+        return;
+      }
       const isCurrent = captureRuntimeInstance();
       try {
         const { node, updated } = await registerMachine({ method: 'pairing', link: directConnectLink });
@@ -604,21 +603,8 @@ export const RemoteInstancesPage: React.FC = () => {
       }
       return;
     }
-    const installId = await desktopInstallIdGet().catch(() => '');
-    const redeemBody = JSON.stringify({
-      pairingId: payload.pairingId,
-      secret: payload.secret,
-      clientLabel: payload.label || 'OpenChamber Desktop',
-      clientKind: 'desktop',
-      deviceName: 'OpenChamber Desktop',
-      devicePlatform: desktopPlatformName(),
-      ...(installId ? { dedupeKey: `desktop:${installId}` } : {}),
-    });
-    const redeemInit: RequestInit = {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: redeemBody,
-    };
+    if (!await confirmConnectLinkHeaders(payload, headersConfirm.confirm, t)) return;
+    const redeemInit = await desktopPairingRedeemRequest(payload);
     let pairingError: string | null = null;
     const tokenFromResponse = async (response: Response): Promise<string | null> => {
       const result = await readPairingResponse(response);
@@ -716,12 +702,13 @@ export const RemoteInstancesPage: React.FC = () => {
       setDirectError(t('settings.remoteInstances.direct.error.invalidConnectLink'));
       return;
     }
-    const transportFields = {
+    const transportFields: Pick<DesktopHost, 'url' | 'apiUrl' | 'clientToken' | 'relay' | 'requestHeaders'> = {
       url,
       apiUrl: directUrl || undefined,
       clientToken: token,
       ...(relay ? { relay } : {}),
     };
+    if (payload.headers) transportFields.requestHeaders = payload.headers;
     const existing = directHosts.find((host) => (
       relay ? host.relay?.serverId === relay.serverId : (!host.relay && normalizeHostUrl(host.apiUrl || host.url) === url)
     ));
@@ -736,7 +723,7 @@ export const RemoteInstancesPage: React.FC = () => {
     setDirectConnectLink('');
     setDirectError(null);
     closeAddMachine();
-  }, [directConnectLink, directDefaultHostId, directHosts, persistDirectHosts, t]);
+  }, [directConnectLink, directDefaultHostId, directHosts, headersConfirm.confirm, persistDirectHosts, t]);
 
   const handleRemoveDirectHost = React.useCallback(async (id: string) => {
     const nextHosts = directHosts.filter((host) => host.id !== id);
@@ -1437,10 +1424,10 @@ export const RemoteInstancesPage: React.FC = () => {
     return (
       <SettingsPageLayout title={t('settings.page.remoteInstances.title')} namedBySidebar>
         <MachinesSection key={`${runtimeKey}:${machinesRevision}`} windows={desktopWindows} onAdd={openAddMachine} canAdd={showInstanceManagement || remoteMachines}
-          onConnectPhone={clientAuth ? () => void showPairingDialog(true) : undefined} webAdding={webAdding} onWebAddingDone={() => setWebAdding(false)} />
+          onConnectPhone={deviceAuth ? () => void showPairingDialog(true) : undefined} webAdding={webAdding} onWebAddingDone={() => setWebAdding(false)} />
         {directError && addMachine === null && !directEditingId ? <p role="alert" className="typography-meta text-[var(--status-error)]">{directError}</p> : null}
         <ThisComputerSection />
-        {clientAuth ? (
+        {deviceAuth ? (
           <SettingsSection
             title={t('settings.machines.devices.title')}
             info={t('settings.remoteInstances.clientAuth.description')}
@@ -1454,7 +1441,7 @@ export const RemoteInstancesPage: React.FC = () => {
             contentClassName="space-y-4"
           >
             <MachineAccessField onChange={() => void loadRemoteClients({ silent: true })} />
-            <RelayConflictNotice clientAuth={clientAuth} />
+            <RelayConflictNotice clientAuth={deviceAuth} />
             <ConnectedDevicesList clients={remoteClients} pending={pendingPairings} loading={remoteClientsLoading} onRevoke={(client) => void revokeRemoteClient(client)} onCancelPending={(id) => void cancelPendingPairing(id)} />
             {remoteClientError ? <p dir="auto" className="typography-meta text-[var(--status-error)]">{remoteClientError}</p> : null}
           </SettingsSection>
@@ -1671,6 +1658,7 @@ export const RemoteInstancesPage: React.FC = () => {
             </form>
           </DialogContent>
         </Dialog>
+        {headersConfirm.dialog}
       </SettingsPageLayout>
     );
   }

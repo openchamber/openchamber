@@ -64,6 +64,37 @@ export function toHexColor(value: string): string | null {
   return color.a < 1 ? `${hexColor(color)}${Math.round(color.a * 255).toString(16).padStart(2, '0')}` : hexColor(color);
 }
 
+const alphaValue = (value: string): number | null => {
+  const match = /^([+-]?(?:\d+\.?\d*|\.\d+))(%?)$/.exec(value.trim());
+  if (!match) return null;
+  const alpha = Number(match[1]) / (match[2] ? 100 : 1);
+  return Math.min(1, Math.max(0, alpha));
+};
+
+export function colorAlpha(value: string): number | null {
+  const text = value.trim().toLowerCase();
+  const parsed = parseColor(text);
+  if (parsed) return parsed.a;
+  if (text === 'transparent') return 0;
+  if (/^[a-z]+$/.test(text)) return text === 'currentcolor' || text === 'inherit' || text === 'initial' || text === 'unset' ? null : 1;
+  const fn = /^(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(([^()]*)\)$/.exec(text);
+  if (!fn || /\b(?:from|none)\b/.test(fn[2])) return null;
+  const slash = fn[2].split('/');
+  if (slash.length === 2) return alphaValue(slash[1]);
+  if (slash.length > 2) return null;
+  const commas = fn[2].split(',');
+  if (commas.length === 4 && /^(?:rgba?|hsla?)$/.test(fn[1])) return alphaValue(commas[3]);
+  return commas.length === 1 || commas.length === 3 ? 1 : null;
+}
+
+export function opaqueColor(value: string): string {
+  if (/^rgb\(from .+ r g b \/ 1\)$/.test(value)) return value;
+  const color = parseColor(value);
+  if (color) return hexColor(color);
+  if (/^[a-z]+$/i.test(value) && value.toLowerCase() !== 'transparent') return value;
+  return `rgb(from ${value} r g b / 1)`;
+}
+
 export function withOpacity(value: string, alpha: number): string {
   const color = parseColor(value);
   return color ? `${hexColor(color)}${Math.round(alpha * 255).toString(16).padStart(2, '0')}` : `color-mix(in srgb, ${value} ${alpha * 100}%, transparent)`;

@@ -1,0 +1,43 @@
+---
+title: Apps móbiles e PWA
+description: Instala a app de OpenChamber en iOS ou Android e conéctaa ao teu servidor.
+---
+
+# Apps móbiles e PWA
+
+OpenChamber ten apps nativas para iPhone e Android, para que poidas seguir sesións, responder aos axentes e xestionar o traballo dende o teléfono: na casa pola wifi ou dende calquera lugar a través do [Relé privado](/gl/private-relay/).
+
+## Instala a app
+
+- **iPhone/iPad** — únete á [beta de TestFlight](https://testflight.apple.com/join/5ek6GU1E)
+- **Android** — descarga o APK da [compilación Canary diaria](https://github.com/openchamber/openchamber/releases/tag/canary)
+
+## Conéctaa ao teu servidor
+
+1. No equipo onde se executa OpenChamber, abre **Axustes › Máquinas › Quen pode usar este equipo**, preme **Usar este equipo dende un teléfono ou outro equipo** e escolle **Teléfono (código QR)**.
+2. Escolle **En calquera lugar** (ou **Só a rede doméstica** se só vas usar o teléfono na casa) e preme **Crear código QR**.
+3. Na app móbil, toca **Escanear código QR** e apunta a cámara cara ao código.
+
+A app conéctase e lembra o servidor. O código QR é dun só uso e cada dispositivo recibe o seu propio token revogable; consulta [Conectar un dispositivo](/gl/connect-devices/) para ver como se mantén segura a vinculación.
+
+Podes vincular a app con varios servidores e cambiar entre eles dende a lista de instancias; a app amosa para cada un se está accesible e se estás conectado pola rede local ou polo relé.
+
+## PWA (instalación dende o navegador)
+
+Prefires prescindir de tendas de apps? A app web instálase directamente dende o navegador:
+
+- **navegador de escritorio** — usa a opción **Instalar** da barra de enderezos
+- **iPhone/iPad (Safari)** — Compartir → **Engadir á pantalla de inicio**
+- **Android (Chrome)** — menú → **Instalar app** / **Engadir á pantalla de inicio**
+
+Para chegar á PWA dende fóra da túa rede necesitarás un [túnel](/gl/tunnels/) e un [contrasinal da interface](/gl/security/) robusto; as apps nativas resólvenche isto a través do relé.
+
+## Axustes para móbil
+
+En **Axustes → OpenChamber**, algunhas opcións axustan a experiencia no móbil e na app instalada: o nome da app instalada, a orientación da pantalla e o comportamento do teclado en pantalla.
+
+## Relacionado
+
+- [Conectar un dispositivo](/gl/connect-devices/) — vinculación, códigos QR dun só uso e xestión de dispositivos
+- [Relé privado](/gl/private-relay/) — como funciona o acceso «En calquera lugar»
+- [Seguridade](/gl/security/) — protexe a interface antes de expoñela

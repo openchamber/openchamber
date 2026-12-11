@@ -1,5 +1,5 @@
 import { asNonEmptyString, isBoolean, isRecord } from '../shared/guards.js';
-import { extractTextMessages, type MessageRecord, type TextMessage } from './session-text-messages.js';
+import { extractTextMessages, type MessageRecord } from './session-text-messages.js';
 import path from 'node:path';
 import nodeFsPromises from 'node:fs/promises';
 import { OpenCode } from '@opencode/client';
@@ -20,6 +20,7 @@ import { createModelSearch, modelPreferences } from './model-search.js';
 import { createRemoteChildren, NOT_REMOTE, type MachineWork, type RemoteCreateOptions } from './remote-children.js';
 import type { HubCaller } from '../node-self/routes.js';
 import { HOLDER_AGENT_ACTIONS, TARGETED_AGENT_ACTIONS, SCHEDULER_ACTIONS } from '../nodes/agent-actions.js';
+import { createWaitingOn } from './waiting-on.js';
 import { createWorkNamer } from '../openchamber-sessions/work-naming.js';
 import { CHATS_SCOPE_PUBLIC_ID } from '../scheduled-tasks/chats-scope.js';
 import { readWorkSettings } from '../session-work/settings.js';
@@ -33,7 +34,7 @@ import type { SessionInfo, PermissionReplyInput, SessionFormCancelInput, FormInf
 import type { ControlClient } from './opencode-client.js';
 import type { FormValues } from './form-answer.js';
 import type { PageAnswerInput } from './render-page.js';
-import type { ControlInput, PendingPermission, PublicSessionStatus, SessionMessagesResult, SessionStatusResult, StoredSessionMetadata } from './contracts.js';
+import type { ControlInput, PendingRequests, PublicSessionStatus, SessionActionResult, SessionMessagesResult, SessionStatusResult, StoredSessionMetadata } from './contracts.js';
 import type { ControlErrorFields } from './error.js';
 import type { ReportPatch } from './session-report.js';
 import type { createOpenChamberSessionService } from '../openchamber-sessions/routes.js';
@@ -55,7 +56,7 @@ import type { createAgentMemoryActions } from '../agent-memory/actions.js';
 import type { createWorkflowRuntime } from '../workflows/runtime.js';
 import type { createLeadActions } from '../session-lead/actions.js';
 import type { SessionFoldersStore } from '../session-folders/store.js';
-import { createSessionFolderActions, type FolderRef, type SessionFolderActionsDependencies } from './session-folders.js';
+import { createSessionFolderActions, type SessionFolderActionsDependencies } from './session-folders.js';
 import { buildScheduledTask, patchScheduledTask, type ControlTask } from './schedule-input.js';
 
 interface ControlSettings {
@@ -113,7 +114,7 @@ export interface ControlDependencies {
   secretFiles?: Parameters<typeof createSecretRequests>[0]['files'];
   savedSecrets?: Parameters<typeof createSecretRequests>[0]['saved'];
   onPageWaitChange?: NonNullable<Parameters<typeof createPageAnswers>[0]>['onWaitChange'];
-  readPendingRequests?: () => { [sessionID: string]: { forms: object[]; pages: object[]; permissions: PendingPermission[] } };
+  readPendingRequests?: () => { [sessionID: string]: PendingRequests };
   showPlan?: KnowledgeDependencies['showPlan'];
   dispatchResults?: ReturnType<typeof createDispatchResultsRuntime> | null;
   prWatch?: WaitActionRequest['prWatch'];
@@ -155,19 +156,6 @@ interface SessionPayload {
   messageId?: string;
   pullRequest?: unknown;
   promptedBySessionId?: string;
-}
-export interface SessionActionResult {
-  sessionId: string;
-  directory: string;
-  projectId?: string;
-  title?: string;
-  worktree?: object;
-  folder?: FolderRef;
-  folderError?: string;
-  promptDispatched: boolean;
-  baselineAssistantMessageId?: string;
-  baselineIdleRecordId?: string | null;
-  lastAssistantMessage?: TextMessage | null;
 }
 type PermissionReply = Mutable<PermissionReplyInput>;
 type FormCancellation = Mutable<SessionFormCancelInput>;
@@ -371,15 +359,15 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     return Object.fromEntries(Object.entries(statuses).filter(([id]) => !isHiddenSession(id)));
   };
 
-  const isWaitingForUser = async (sessionID: string | undefined) => {
-    const pending = readPendingRequests()[String(sessionID)];
-    if (!pending) return false;
-    return pending.forms.length > 0 || pending.pages.length > 0 || pending.permissions.length > 0;
-  };
+  const waits = createWaitingOn({
+    readPendingRequests,
+    isRunning: async (sessionID) => Boolean((await activeSessions(await getClient()))[sessionID]),
+  });
 
   const asPublicStatus = async (statuses: Awaited<ReturnType<typeof activeSessions>>, sessionID: string | undefined): Promise<PublicSessionStatus> => {
     if (!statuses[String(sessionID)]) return { type: 'idle' };
-    return await isWaitingForUser(sessionID) ? { type: 'waiting' } : { type: 'busy' };
+    const waitingOn = waits.waitingOn(String(sessionID));
+    return waitingOn.length > 0 ? { type: 'waiting', waitingOn } : { type: 'busy' };
   };
 
   const sessionStatus = async (client: ControlClient, sessionID: string) => asPublicStatus(await activeSessions(client), sessionID);
@@ -711,10 +699,11 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     } else {
       if (!sessionID) throw new OpenChamberControlError('sessionId is required', 400);
       if (action === 'session.send') {
+        const runningBefore = await waits.runningBeforePrompt(sessionID);
         const { resumedOwnWork, ...sent } = parentSessionID
           ? await sessionService.send(sessionID, payload, parentSessionID)
           : await sessionService.send(sessionID, payload);
-        result = sent;
+        result = waits.withPromptHold(sessionID, runningBefore, sent, Boolean(payload.promptedBySessionId));
         if (resumedOwnWork && input.returnResult === undefined && input.wait !== true && dispatchResults) {
           delivery = assertReturnResult(action, input, parentSessionID);
         }
@@ -1194,7 +1183,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
               sessionId: sessionID,
               directory: sessionDirectory,
               sessionStatus: await sessionStatus(client, sessionID).catch(() => ({ type: 'unknown' })),
-              session: listedSession(await withArchiveEntry(record), work.enabled ? { membership: workMembership, pinnedInWork: work.pinnedInWork } : null),
+              session: listedSession(await withArchiveEntry(record), work.enabled ? { membership: workMembership, pinnedInWork: work.pinnedInWork, doneHint: work.doneHint } : null),
             };
           }
           return { sessionId: sessionID, directory: sessionDirectory, sessionStatus: await sessionStatus(client, sessionID) } satisfies SessionStatusResult;

@@ -1,0 +1,46 @@
+---
+title: Macchine
+description: Collega computer e telefoni a OpenChamber e gestisci accessi e capacità degli agenti.
+---
+
+# Macchine
+
+Usa **Impostazioni → Macchine** per collegare un altro computer su cui gira OpenChamber. Quando compare nell'elenco, puoi [aprirne le sessioni](/it/sidebar/#sessioni-su-altre-macchine) nella finestra attuale oppure usare OpenChamber su quella macchina in una finestra a parte.
+
+## Aggiungi con un link di abbinamento
+
+1. Sul computer che vuoi aggiungere, apri **Impostazioni → Macchine → Chi può usare questo computer** e seleziona **Usa questo computer da un telefono o da un altro computer → Un altro computer**.
+2. Inserisci il nome del computer da cui ti collegherai, seleziona **Crea link**, poi **Copia link**.
+3. Sul computer da cui ti colleghi, apri **Impostazioni → Macchine → Usa un'altra macchina da qui → Link di abbinamento**, incolla il link e aggiungi la macchina.
+
+La macchina compare in **Macchine**. Il link funziona una volta sola e scade se non viene usato. Per dare accesso a un telefono, scegli **Telefono (codice QR)** e [scansiona il codice QR](/it/connect-devices/).
+
+## Aggiungi con indirizzo o SSH
+
+Apri **Impostazioni → Macchine → Usa un'altra macchina da qui** e scegli una connessione:
+
+- **Indirizzo**. Inserisci un indirizzo che il tuo server OpenChamber può raggiungere. Sul web, inserisci la password dell'interfaccia della macchina, se ne ha una. Il modulo dell'indirizzo nell'app desktop accetta un token di connessione e intestazioni di richiesta aggiuntive. Per un computer dall'altra parte di internet, usa un link di abbinamento.
+- **SSH**. Sul web, inserisci una destinazione SSH come `user@host` e la porta di OpenChamber su quella macchina. Il server usa le proprie chiavi SSH o il proprio agent. Se OpenChamber non gira ancora lì, seleziona **Installa OpenChamber lì se necessario**. Nell'app desktop, scegli un host SSH salvato oppure inserisci il comando SSH che usi di solito. Vedi [Host SSH e proxy](/it/ssh-hosts-proxying/).
+
+Se la macchina non si collega, vedi [Risoluzione dei problemi di accesso remoto](/it/troubleshooting/remote-access/).
+
+## Stato e azioni della macchina
+
+La riga di una macchina mostra il nome, lo stato della connessione, il percorso e la versione di OpenChamber. Per le macchine incluse nella selezione automatica, la riga mostra anche gli eventuali slot liberi per gli agenti. Espandi la riga per vederne i progetti e gli eventuali [progetti che tiene aggiornati](/it/projects-on-machines/).
+
+Apri il menu della riga per aprire o aggiungere un progetto, rinominare la macchina, attivare **Invia lavoro qui quando c'è spazio**, cambiarne gli **Agenti contemporanei** quando è attiva, o riprovare una connessione offline. Le azioni disponibili dipendono dalla connessione:
+
+- **Desktop**. Scegli **Passa questa finestra a essa** per cambiare l'intera finestra, oppure **Apri in una finestra separata** per tenerle aperte entrambe. **Apri all'avvio** la rende la connessione di avvio. Usa **Modifica connessione** per cambiarne le impostazioni. Le connessioni SSH offrono anche **Connetti** o **Disconnetti**.
+- **Web**. Scegli **Apri in una nuova scheda** quando il browser può aprire direttamente l'indirizzo della macchina.
+
+**Rimuovi** toglie la macchina dall'elenco e lascia lì le sue sessioni e i suoi file. Se l'accesso non è stato revocato perché la macchina era offline, segui il messaggio sulla riga o revoca l'accesso sull'altra macchina.
+
+## Questo computer
+
+- **Invia lavoro qui quando c'è spazio** permette alla [selezione automatica della macchina](/it/agent-control-tool/#avvia-una-sessione-su-unaltra-macchina) di scegliere questo computer.
+- **Agenti contemporanei** compare quando questa opzione è attiva. La selezione automatica della macchina e gli agenti dei workflow smettono di mandare lavoro qui quando ci sono già in esecuzione tante sessioni quante il limite.
+- **Dove le altre macchine clonano i progetti** imposta dove questo computer clona i progetti provenienti da altre macchine.
+
+## Chi può usare questo computer
+
+**Chi può usare questo computer** elenca le connessioni a cui questo computer ha concesso l'accesso, come lo hanno ottenuto e quando. Usa **Revoca** su una voce per togliere l'accesso. Per ricollegarsi dopo una revoca, crea un nuovo link di abbinamento su questo computer.

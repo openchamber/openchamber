@@ -12,6 +12,8 @@ export function useSettingsRuntimeContext(isDesktop: boolean, isMobile: boolean)
   const jevBlockedByEnterprise = useJevBlockedByEnterprise();
   const accountsAvailable = useAccountsAvailable();
   const remoteMachines = useEnterprisePolicyStore((state) => state.remoteMachines);
+  const devicesBlocked = useEnterprisePolicyStore((state) => state.devicesBlocked);
+  const policyKnown = useEnterprisePolicyStore((state) => state.status === 'known');
   return React.useMemo(() => ({
     isVSCode: isVSCodeRuntime(),
     isWeb: !isDesktop && isWebRuntime(),
@@ -22,5 +24,7 @@ export function useSettingsRuntimeContext(isDesktop: boolean, isMobile: boolean)
     jevBlockedByEnterprise,
     accountsAvailable,
     remoteMachines,
-  }), [isDesktop, isMobile, routingAvailable, enterpriseMode, jevBlockedByEnterprise, accountsAvailable, remoteMachines]);
+    devicesBlocked,
+    policyKnown,
+  }), [isDesktop, isMobile, routingAvailable, enterpriseMode, jevBlockedByEnterprise, accountsAvailable, remoteMachines, devicesBlocked, policyKnown]);
 }

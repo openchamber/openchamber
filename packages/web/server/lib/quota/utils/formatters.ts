@@ -41,16 +41,17 @@ export const calculateResetAfterSeconds = (resetAt: ResetTimestamp | null | unde
 
 const isFiniteNumber = (value: unknown): value is number => Number.isFinite(value);
 
-export const toUsageWindow = <Input extends UsageWindowInput<unknown, unknown>>({ usedPercent, windowSeconds, resetAt, valueLabel, value, creditsUsed, credits }: Input): UsageWindow<Input['usedPercent'], NonNullable<Input['windowSeconds']> | null> => {
+export const toUsageWindow = <Input extends UsageWindowInput<unknown, unknown, ResetTimestamp | null | undefined>>(input: Input): UsageWindow<Input['usedPercent'], NonNullable<Input['windowSeconds']> | null, Input['resetAt']> => {
+  const { usedPercent, windowSeconds, resetAt, valueLabel, value, creditsUsed, credits } = input;
   const resetAfterSeconds = calculateResetAfterSeconds(resetAt);
   const resetFormatted = hasResetTimestamp(resetAt) ? formatResetTime(resetAt) : null;
   const hasFiniteUsedPercent = isFiniteNumber(usedPercent);
-  const window: UsageWindow<Input['usedPercent'], NonNullable<Input['windowSeconds']> | null> = {
+  const window: UsageWindow<Input['usedPercent'], NonNullable<Input['windowSeconds']> | null, Input['resetAt']> = {
     usedPercent,
     remainingPercent: hasFiniteUsedPercent ? Math.max(0, 100 - usedPercent) : null,
     windowSeconds: windowSeconds ?? null,
     resetAfterSeconds,
-    resetAt,
+    resetAt: input.resetAt,
     resetAtFormatted: resetFormatted,
     resetAfterFormatted: resetFormatted
   };
@@ -61,11 +62,12 @@ export const toUsageWindow = <Input extends UsageWindowInput<unknown, unknown>>(
   return window;
 };
 
-export const buildResult = <ProviderId extends string | null, ProviderName extends string | null, Usage = ProviderUsage>({ providerId, providerName, ok, configured, usage, error, planLabel, accountLabel }: QuotaResultInput<ProviderId, ProviderName, Usage>): QuotaResult<ProviderId, ProviderName, Usage> => {
+export const buildResult = <ProviderId extends string | null, ProviderName extends string | null, Usage = ProviderUsage>({ providerId, providerName, ok, configured, usage, error, planLabel, accountLabel, accountSource }: QuotaResultInput<ProviderId, ProviderName, Usage>): QuotaResult<ProviderId, ProviderName, Usage> => {
   const result: QuotaResult<ProviderId, ProviderName, Usage> = { providerId, providerName, ok, configured, usage: usage ?? null, fetchedAt: Date.now() };
   if (error) result.error = error;
   if (planLabel) result.planLabel = planLabel;
   if (accountLabel) result.accountLabel = accountLabel;
+  if (accountSource) result.accountSource = accountSource;
   return result;
 };
 

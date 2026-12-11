@@ -20,10 +20,26 @@ const NAMESPACE = /^[^\s/]+(?:\/[^\s/]+)*$/;
 const isSafeInteger = (value: unknown): value is number => Number.isSafeInteger(value);
 const isPositiveNumber = (value: unknown): value is number => isSafeInteger(value) && value > 0;
 
+const originOf = (value: { trim(): string }): string | null => {
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.origin.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+};
+
 const parseWorkItem = (value: TrackedItemInput, provider: string): TrackedWorkItem | null => {
   if (descriptors.has(provider) || isReservedProviderId(provider)) return null;
   const identifier = (isText(value.identifier) ? value.identifier.trim() : '').toUpperCase();
-  return WORK_ITEM_IDENTIFIER.test(identifier) ? { provider, kind: WORK_ITEM_KIND, identifier } : null;
+  if (!WORK_ITEM_IDENTIFIER.test(identifier)) return null;
+  const raw = value.instance;
+  if (raw !== undefined && raw !== null && raw !== '') {
+    if (!isText(raw)) return null;
+    const instance = originOf(raw);
+    return instance ? { provider, kind: WORK_ITEM_KIND, identifier, instance } : null;
+  }
+  return { provider, kind: WORK_ITEM_KIND, identifier };
 };
 
 const parseThread = (value: TrackedItemInput, descriptor: ProviderDescriptor): TrackedThread | null => {
@@ -70,7 +86,9 @@ export const threadInstance = (item: TrackedThread) => (
 );
 
 export function trackedItemKey(item: TrackedItem) {
-  if (isWorkItem(item)) return `${item.provider}|${item.identifier.toUpperCase()}`;
+  if (isWorkItem(item)) return item.instance
+    ? `${item.provider}|${item.instance.toLowerCase()}|${item.identifier.toUpperCase()}`
+    : `${item.provider}|${item.identifier.toUpperCase()}`;
   const thread = `${item.kind}|${joinProjectPath(item.owner, item.repo)}#${item.number}`.toLowerCase();
   const instance = threadInstance(item).toLowerCase();
   const account = item.accountId ? `@${item.accountId}` : '';

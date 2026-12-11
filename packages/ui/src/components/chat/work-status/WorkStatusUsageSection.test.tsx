@@ -10,6 +10,7 @@ import { quotaScopeKey, quotaScopeOf, useQuotaStore, type QuotaScope } from '@/s
 import { useUIStore } from '@/stores/useUIStore';
 import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
 import type { ProviderResult } from '@/types';
+import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 
 // Base UI reads the DOM environment when its module loads, so the section is
 // imported after a test installs its DOM, never at file load.
@@ -17,6 +18,11 @@ const seedScope = (partial: Partial<QuotaScope>) => useQuotaStore.setState((stat
   scopes: { ...state.scopes, [quotaScopeKey(null)]: { ...quotaScopeOf(state), ...partial } },
 }));
 const loadUsageSection = async () => (await import('./WorkStatusUsageSection')).WorkStatusUsageSection;
+
+const withWebRuntime = async (node: React.ReactNode) => {
+  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  return <RuntimeAPIContext.Provider value={createWebAPIs()}><I18nProvider>{node}</I18nProvider></RuntimeAPIContext.Provider>;
+};
 
 const mountUsage = () => {
   const dom = new Window({ url: 'http://usage.test' });
@@ -85,7 +91,7 @@ test('the collapsed headline shows the compacted count the row shows', async () 
         } } },
       }],
     });
-    await act(async () => root.render(<I18nProvider><WorkStatusUsageSection directory={null} /></I18nProvider>));
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection directory={null} />)));
     const heading = container.querySelector('[data-work-status-heading]')?.textContent ?? '';
     expect(heading).toContain('AI Credits4.1K / 20K');
     expect(heading).not.toContain('used');
@@ -154,7 +160,7 @@ test('provider folds are independent, remembered, and leave the active headline 
     useConfigStore.setState({ currentProviderId: 'openai' });
     useQuotaStore.setState({ savedDropdownProviderIds: dropdownProviderIds, displayMode: 'usage' });
     seedScope({ results });
-    await act(async () => root.render(<I18nProvider><WorkStatusUsageSection visible={false} directory={null} /></I18nProvider>));
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection visible={false} directory={null} />)));
     await click(usage());
 
     const codexButton = provider('Codex');
@@ -169,22 +175,42 @@ test('provider folds are independent, remembered, and leave the active headline 
     expect(findProviderButton('OpenRouter')).toBeUndefined();
 
     // The label sits under the overlay button, so the row's tooltip carries the full account name.
-    jest.useFakeTimers();
-    try {
+    const tooltipOf = async (target: HTMLButtonElement) => {
+      jest.useFakeTimers();
+      try {
+        await act(async () => {
+          // A pointer over the overlay button is also over the row around it.
+          const row = target.closest('[data-slot="tooltip-trigger"]');
+          target.dispatchEvent(new window.PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+          target.dispatchEvent(new window.MouseEvent('mouseover', { bubbles: true }));
+          row?.dispatchEvent(new window.MouseEvent('mouseenter'));
+          target.dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true }));
+          jest.advanceTimersByTime(300);
+        });
+      } finally {
+        jest.useRealTimers();
+      }
+      const text = document.querySelector('[data-slot="tooltip-content"]')?.textContent;
       await act(async () => {
-        // A pointer over the overlay button is also over the row around it.
-        const row = codexButton.closest('[data-slot="tooltip-trigger"]');
-        codexButton.dispatchEvent(new window.PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
-        codexButton.dispatchEvent(new window.MouseEvent('mouseover', { bubbles: true }));
-        row?.dispatchEvent(new window.MouseEvent('mouseenter'));
-        codexButton.dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true }));
-        jest.advanceTimersByTime(300);
+        target.closest('[data-slot="tooltip-trigger"]')?.dispatchEvent(new window.MouseEvent('mouseleave'));
+        target.dispatchEvent(new window.PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' }));
       });
-    } finally {
-      jest.useRealTimers();
-    }
-    expect(document.querySelector('[data-slot="tooltip-content"]')?.textContent).toBe('Demo account');
+      return text;
+    };
+    expect(await tooltipOf(codexButton)).toBe('Demo account');
     expect(container.querySelector('[title]')).toBeNull();
+
+    // A reading from the Codex CLI names its source, and says so when it has no account name.
+    const withCodex = (fields: Partial<ProviderResult>) => seedScope({
+      results: results.map((entry) => entry === codex ? { ...codex, accountLabel: undefined, ...fields } : entry),
+    });
+    await act(async () => withCodex({ accountSource: 'codex-cli' }));
+    expect(/Codex\s*Codex CLI/.test(labelFor(provider('Codex'))?.textContent ?? '')).toBe(true);
+    expect(await tooltipOf(provider('Codex'))).toBe('Read from Codex CLI. Account unknown.');
+    await act(async () => withCodex({ accountSource: 'codex-cli', accountLabel: 'cli@example.com' }));
+    expect(/Codex\s*cli@example.com/.test(labelFor(provider('Codex'))?.textContent ?? '')).toBe(true);
+    expect(await tooltipOf(provider('Codex'))).toBe('cli@example.comRead from Codex CLI.');
+    await act(async () => seedScope({ results }));
 
     await click(provider('Codex'));
     expect(provider('Codex').getAttribute('aria-expanded')).toBe('false');
@@ -236,6 +262,13 @@ const usageWindow = {
 const usageAnswer = (providerId: ProviderResult['providerId'], providerName: string): ProviderResult => ({
   providerId, providerName, configured: true, ok: true, fetchedAt: 123, usage: { windows: { '5h': usageWindow } },
 });
+const claudeWithWeekly: ProviderResult = {
+  ...usageAnswer('claude', 'Claude'),
+  usage: {
+    windows: { '5h': usageWindow, '7d': usageWindow },
+    models: { Fable: { windows: { '7d': usageWindow } } },
+  },
+};
 const rowsUnder = (container: HTMLElement, providerName: string) => {
   const body = Array.from(container.querySelectorAll<HTMLButtonElement>('button[aria-controls]'))
     .map((candidate) => ({ name: document.getElementById(candidate.getAttribute('aria-labelledby') ?? '')?.textContent, id: candidate.getAttribute('aria-controls') }))
@@ -250,7 +283,17 @@ const chooseInDialog = async (label: string) => {
     choice.click();
   });
 };
-const spendButtonsIn = (container: HTMLElement) => Array.from(container.querySelectorAll<HTMLButtonElement>('button[aria-label="Use a reset now"]'));
+const spendButtonsIn = (container: HTMLElement) => Array.from(container.querySelectorAll<HTMLButtonElement>('button[aria-label^="Use a reset now"]'));
+/** Each limit row under a provider with the resets its icon offers, as their accessible names. */
+const resetsByRow = (container: HTMLElement, providerName: string) => {
+  const body = Array.from(container.querySelectorAll<HTMLButtonElement>('button[aria-controls]'))
+    .map((candidate) => ({ name: document.getElementById(candidate.getAttribute('aria-labelledby') ?? '')?.textContent, id: candidate.getAttribute('aria-controls') }))
+    .find(({ name }) => name?.startsWith(providerName));
+  return Array.from(document.getElementById(body?.id ?? '')?.children ?? []).map((row) => [
+    row.textContent,
+    ...Array.from(row.querySelectorAll('button[aria-label*="resets available"]')).map((button) => button.getAttribute('aria-label')),
+  ]);
+};
 /** The machine a request names, from the directory header the runtime adds; null for this computer. */
 const machineOfRequest = (init?: RequestInit) => {
   const directory = decodeURIComponent(new Headers(init?.headers).get('x-opencode-directory') ?? '');
@@ -292,29 +335,32 @@ test('the reset list is read only while the usage section is looked at, an unrea
     if (path === '/api/quota/providers') return Response.json({ providers: ['claude', 'codex'] });
     if (path === '/api/quota/claude') {
       claudeReads += 1;
-      return Response.json(usageAnswer('claude', 'Claude'));
+      return Response.json(claudeWithWeekly);
     }
     if (path === '/api/quota/codex') return Response.json(usageAnswer('codex', 'Codex'));
     if (path === '/api/quota/claude/limit-resets') return Response.json(lists.claude);
     if (path === '/api/quota/codex/limit-resets') return Response.json(lists.codex);
     throw new Error(`Unexpected request: ${path}`);
   });
-  const rowsOf = (providerName: string) => rowsUnder(container, providerName);
+  const rowsOf = (providerName: string) => resetsByRow(container, providerName);
   const spendButtons = () => spendButtonsIn(container);
+  const weekly = 'Use a reset now. Weekly resets available: 1';
+  const fable = 'Fable resets available: 2';
 
   try {
     useUIStore.setState({ workStatusExpandedSections: {} });
     useQuotaStore.setState({ savedDropdownProviderIds: ['claude', 'codex'], displayMode: 'usage' });
-    seedScope({ results: [usageAnswer('claude', 'Claude'), usageAnswer('codex', 'Codex')] });
-    await act(async () => root.render(<I18nProvider><WorkStatusUsageSection visible directory={null} /></I18nProvider>));
+    seedScope({ results: [claudeWithWeekly, usageAnswer('codex', 'Codex')] });
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection visible directory={null} />)));
     expect(requests.filter((path) => path.endsWith('/limit-resets'))).toEqual([]);
 
     await act(async () => useUIStore.setState({ workStatusExpandedSections: { usage: true } }));
-    for (let turn = 0; turn < 50 && rowsOf('Claude').length < 3; turn += 1) await act(async () => { await Promise.resolve(); });
+    for (let turn = 0; turn < 50 && spendButtons().length === 0; turn += 1) await act(async () => { await Promise.resolve(); });
 
     expect(requests.filter((path) => path.endsWith('/limit-resets')).sort()).toEqual(['/api/quota/claude/limit-resets', '/api/quota/codex/limit-resets']);
-    expect(rowsOf('Claude')).toEqual(['5-Hour42%', 'Weekly resets available1', 'Fable resets availableuntil Mar 92']);
-    expect(rowsOf('Codex')).toEqual(['5-Hour42%']);
+    // Each reset sits on the limit it refills; the count and date live in the icon's tooltip.
+    expect(rowsOf('Claude')).toEqual([['5-Hour42%'], ['Weekly42%', weekly], ['Fable · Weekly42%', fable]]);
+    expect(rowsOf('Codex')).toEqual([['5-Hour42%']]);
     expect(spendButtons().length).toBe(1);
 
     await act(async () => spendButtons()[0]?.click());
@@ -344,11 +390,11 @@ test('the reset list is read only while the usage section is looked at, an unrea
 
     await act(async () => spendButtons()[0]?.click());
     await chooseInDialog('Use reset');
-    for (let turn = 0; turn < 50 && rowsOf('Claude').length > 2; turn += 1) await act(async () => { await Promise.resolve(); });
+    for (let turn = 0; turn < 50 && spendButtons().length > 0; turn += 1) await act(async () => { await Promise.resolve(); });
     const spend = { path: '/api/quota/claude/limit-reset/use', body: '{"kind":"weekly","account":"the-account-the-list-was-read-with"}' };
     expect(spent).toEqual([spend, spend, spend]);
     expect(succeeded.mock.calls).toEqual([['Limit reset used']]);
-    expect(rowsOf('Claude')).toEqual(['5-Hour42%', 'Fable resets availableuntil Mar 92']);
+    expect(rowsOf('Claude')).toEqual([['5-Hour42%'], ['Weekly42%'], ['Fable · Weekly42%', fable]]);
     expect(spendButtons().length).toBe(0);
   } finally {
     await close();
@@ -388,7 +434,7 @@ test('a session on a paired machine reads and spends that machine\'s limit reset
       displayMode: 'usage',
       scopes: { ...state.scopes, [quotaScopeKey(MACHINE)]: { ...quotaScopeOf(state, MACHINE), results: [usageAnswer('claude', 'Claude')] } },
     }));
-    await act(async () => root.render(<I18nProvider><WorkStatusUsageSection visible directory={`/nodes/${MACHINE}/Users/me/project`} /></I18nProvider>));
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection visible directory={`/nodes/${MACHINE}/Users/me/project`} />)));
     for (let turn = 0; turn < 50 && spendButtonsIn(container).length === 0; turn += 1) await act(async () => { await Promise.resolve(); });
 
     await act(async () => spendButtonsIn(container)[0]?.click());
@@ -429,7 +475,7 @@ test('initial visible usage waits for readiness, then runs ahead of queued backg
   });
   try {
     useConfigStore.setState({ isInitialized: false });
-    await act(async () => root.render(<I18nProvider><WorkStatusUsageSection directory={null} /></I18nProvider>));
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection directory={null} />)));
     expect(load.mock.calls.length).toBe(0);
     await act(async () => useConfigStore.setState({ isInitialized: true }));
     expect(load.mock.calls.length).toBe(0);
@@ -449,5 +495,161 @@ test('initial visible usage waits for readiness, then runs ahead of queued backg
     if (locationDescriptor) Object.defineProperty(window, 'location', locationDescriptor);
     else Reflect.deleteProperty(window, 'location');
     dom.restore();
+  }
+});
+
+test('Reconnect on a local account opens Providers on this computer, not the machine Settings last targeted', async () => {
+  const { dom, root, container, close } = mountUsage();
+  const WorkStatusUsageSection = await loadUsageSection();
+  const { selectSettingsTarget, settingsTarget } = await import('@/lib/settings/machine-target');
+  const previousUI = useUIStore.getState();
+  const previousQuota = useQuotaStore.getState();
+  const requests: string[] = [];
+  const network = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = new URL(input instanceof Request ? input.url : input.toString(), dom.location.href);
+    requests.push(url.pathname);
+    if (url.pathname === '/api/quota/accounts/readable') return Response.json({ readable: { codex: 2 } });
+    if (url.pathname === '/api/quota/accounts/usage') {
+      return Response.json({ accounts: [{ providerId: 'codex', id: 'acc-1', integrationId: 'openai', label: 'Work', status: 'expired', reading: null }] });
+    }
+    throw new Error(`Unexpected request: ${url.pathname}`);
+  });
+  try {
+    selectSettingsTarget('opencode', 'a1b2c3d4e5f6', null);
+    useUIStore.setState({ workStatusExpandedSections: { usage: true }, isSettingsDialogOpen: false });
+    useQuotaStore.setState({ savedDropdownProviderIds: ['codex'] });
+    seedScope({ loadedRuntimeKey: 'test', results: [] });
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection directory="/work/app" />)));
+    for (let turn = 0; turn < 50 && !container.querySelector('button'); turn += 1) await act(async () => { await Promise.resolve(); });
+    const toggle = container.querySelector<HTMLButtonElement>('button');
+    if (toggle?.textContent !== 'Show all accounts') throw new Error('Missing account toggle');
+    await act(async () => toggle.click());
+    const reconnect = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.getAttribute('aria-label')?.startsWith('Login expired.'));
+    if (!reconnect) throw new Error(`Missing reconnect row: ${container.textContent}`);
+    await act(async () => reconnect.click());
+    expect(settingsTarget('opencode').machine).toBeNull();
+    expect(useUIStore.getState().isSettingsDialogOpen).toBe(true);
+    expect(useUIStore.getState().settingsProvidersOpenRequested).toBe('openai');
+    expect(requests).toEqual(['/api/quota/accounts/readable', '/api/quota/accounts/usage']);
+  } finally {
+    await close();
+    network.mockRestore();
+    selectSettingsTarget('opencode', null, null);
+    useUIStore.setState(previousUI);
+    useQuotaStore.setState(previousQuota);
+  }
+});
+
+test('the account view is offered only with several readable logins, and keeps the compact reading of a provider it cannot read per login', async () => {
+  const { dom, root, container, close } = mountUsage();
+  const WorkStatusUsageSection = await loadUsageSection();
+  const { notifyCredentialChanged } = await import('@/lib/opencode/integration-catalog');
+  const previousUI = useUIStore.getState();
+  const previousQuota = useQuotaStore.getState();
+  const load = spyOn(useQuotaStore.getState(), 'ensureLoadedForRuntime').mockImplementation(async () => {});
+  let codexLogins = 1;
+  const freshReading = { fetchedAt: Date.now(), planLabel: 'pro', usage: { windows: { weekly: usageWindow } } };
+  const network = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const path = new URL(input instanceof Request ? input.url : input.toString(), dom.location.href).pathname;
+    if (path === '/api/quota/accounts/readable') return Response.json({ readable: { codex: codexLogins } });
+    if (path === '/api/quota/accounts/usage') {
+      return Response.json({ accounts: [
+        { providerId: 'claude', id: 'agent', integrationId: 'claude-agent', label: 'Claude Agent', status: 'unsupported', reading: null },
+        { providerId: 'codex', id: 'a', integrationId: 'openai', label: 'Personal', status: 'fresh', reading: freshReading },
+        { providerId: 'codex', id: 'b', integrationId: 'openai', label: 'Work', status: 'fresh', reading: freshReading },
+      ] });
+    }
+    if (path.endsWith('/limit-resets')) return Response.json({ account: 'x', limitResets: [] });
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  const toggle = () => container.querySelector<HTMLButtonElement>('button[aria-label="Show all accounts"]');
+  const settle = async () => {
+    for (let turn = 0; turn < 20; turn += 1) await act(async () => { await Promise.resolve(); });
+  };
+  try {
+    useUIStore.setState({ workStatusExpandedSections: { usage: true } });
+    useQuotaStore.setState({ savedDropdownProviderIds: ['claude', 'codex'], displayMode: 'usage' });
+    seedScope({ loadedRuntimeKey: 'test', results: [usageAnswer('claude', 'Claude'), usageAnswer('codex', 'Codex')] });
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection visible directory={null} />)));
+    await settle();
+    expect(toggle()).toBeNull();
+
+    codexLogins = 2;
+    await act(async () => notifyCredentialChanged());
+    await settle();
+    await act(async () => toggle()?.click());
+    await settle();
+    expect(toggle()?.getAttribute('aria-pressed')).toBe('true');
+    expect(rowsUnder(container, 'Claude')).toEqual(['5-Hour42%']);
+    expect(rowsUnder(container, 'Codex')).toEqual(['Personal·pro', 'Weekly42%', 'Work·pro', 'Weekly42%']);
+    expect(container.textContent).not.toContain('Account usage unavailable');
+  } finally {
+    await close();
+    load.mockRestore();
+    network.mockRestore();
+    useUIStore.setState(previousUI);
+    useQuotaStore.setState(previousQuota);
+  }
+});
+
+test('a paired machine session offers no account view, since that machine refuses the account read', async () => {
+  const { root, container, close } = mountUsage();
+  const WorkStatusUsageSection = await loadUsageSection();
+  const previousQuota = useQuotaStore.getState();
+  const machine = 'a1b2c3d4e5f6';
+  try {
+    useQuotaStore.setState((state) => ({
+      savedDropdownProviderIds: ['codex'],
+      scopes: { ...state.scopes, [quotaScopeKey(machine)]: { ...quotaScopeOf(state, machine), loadedRuntimeKey: 'test', results: [] } },
+    }));
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection directory={`/nodes/${machine}/home/me/app`} />)));
+    expect(container.textContent).not.toContain('Show all accounts');
+  } finally {
+    await close();
+    useQuotaStore.setState(previousQuota);
+  }
+});
+
+test("picking relative reset times turns the row's clock time into a countdown", async () => {
+  const { root, container, close } = mountUsage();
+  const WorkStatusUsageSection = await loadUsageSection();
+  const previousQuota = useQuotaStore.getState();
+  const previousUI = useUIStore.getState();
+  const previousProvider = useConfigStore.getState().currentProviderId;
+  const load = spyOn(useQuotaStore.getState(), 'ensureLoadedForRuntime').mockImplementation(async () => {});
+  try {
+    useUIStore.setState({ workStatusExpandedSections: { usage: true } });
+    useConfigStore.setState({ currentProviderId: 'openai' });
+    useQuotaStore.setState({ savedDropdownProviderIds: ['codex'], displayMode: 'usage', resetDisplay: 'absolute' });
+    seedScope({
+      results: [{
+        providerId: 'codex',
+        providerName: 'Codex',
+        ok: true,
+        configured: true,
+        fetchedAt: 0,
+        usage: { windows: { '5h': {
+          usedPercent: 40,
+          remainingPercent: 60,
+          windowSeconds: 5 * 60 * 60,
+          resetAfterSeconds: null,
+          resetAt: Date.now() + (2 * 60 + 30) * 60_000,
+          resetAtFormatted: null,
+          resetAfterFormatted: null,
+        } } },
+      }],
+    });
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection directory={null} />)));
+    expect(container.textContent ?? '').not.toContain('in 2h');
+
+    await act(async () => useQuotaStore.getState().setResetDisplay('relative'));
+    expect(/in 2h (29|30)m/.test(container.textContent ?? '')).toBe(true);
+  } finally {
+    await close();
+    load.mockRestore();
+    useUIStore.setState(previousUI);
+    useQuotaStore.setState(previousQuota);
+    useConfigStore.setState({ currentProviderId: previousProvider });
   }
 });

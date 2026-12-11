@@ -1,0 +1,101 @@
+---
+title: Percorrido polos cambios
+description: Le un diff na orde na que ten sentido, non por orde alfabética.
+---
+
+# Percorrido polos cambios
+
+Un diff ordénase pola ruta dos ficheiros, que case nunca é a orde na que o cambio ten sentido. O percorrido reordénao: as edicións relacionadas agrúpanse en **paradas**, cada parada explica que fai agora o código de forma diferente, e as paradas van nunha orde na que cada unha se apoia na anterior.
+
+Explica e ordena. Non xulga o teu código nin dita veredictos: para iso está a [revisión](/gl/git/).
+
+Ábreo dende a icona **Percorrido** da barra de paneis, ou co botón **Percorrido con IA** nos paneis Cambios e Pull request. As dúas cousas só abren o panel; non se xera nada ata que premes **Xerar o percorrido**.
+
+## Como se marca unha parada
+
+Cada parada di de que trata, explícao nunha ou dúas frases e despois amosa exactamente o código que describe. Algunhas paradas levan unha pequena etiqueta ao lado do título:
+
+| Etiqueta | Que significa |
+| --- | --- |
+| **Cambio clave** | Esta parada move o resto do cambio, ou leva a maior parte do seu risco. Merece unha lectura atenta, e antes que ningunha outra. |
+| **Contexto** | Un cambio de apoio, incluído para que o resto teña sentido. Podes lela por riba. |
+| *(sen etiqueta)* | Un paso normal na orde de lectura. |
+
+A etiqueta trata de **onde poñer a túa atención**, non da calidade do código. Unha parada nunca se marca porque se atopase algo mal nela: o percorrido non informa de achados, nin de gravidades, nin de veredictos. Se queres que se xulgue o código, para iso está a acción **Revisar** en [Fluxos de Git](/gl/git/).
+
+As únicas marcas que si avisan dun problema son **Desactualizado** e **Cambios que a revisión omitiu**, e as dúas tratan de que o propio percorrido quedou desfasado, non do teu código: mira máis abaixo.
+
+## Observacións
+
+Algunhas paradas levan unha **observación**: algo que aceptas ao aceptar o cambio e que só coa explicación poderías pasar por alto. A maioría das paradas non teñen ningunha.
+
+| Tipo | Que sinala |
+| --- | --- |
+| **Decisión** | Unha decisión de produto ou de deseño tomada aquí que podería ter ido por outro lado |
+| **Custo** | Algo que o proxecto terá que manter dende agora, como código noutra linguaxe ou unha dependencia nova |
+| **Limitación** | Algo que os usuarios aínda non poden facer, ou que verán fallar, despois do cambio |
+| **Diferenza** | Dúas versións da mesma cousa que se comportan de forma distinta, por exemplo en dúas plataformas |
+| **Sen proba** | A promesa principal do cambio non ten proba |
+
+As observacións din feitos sobre o cambio e non din nada de se o código está ben. Buscar erros é o que fai **Revisar**. O motivo polo que existe un cambio dedúcese do propio código, dos seus textos, documentación e probas, así que unha descrición de pull request desfasada non o confunde.
+
+## Que pode revisar
+
+| Ámbito | Que abrangue |
+| --- | --- |
+| Todo sen confirmar | Todo o que aínda non está confirmado: preparado, sen preparar e ficheiros novos |
+| Preparados | Só o que entraría nun commit agora mesmo |
+| Sen preparar | A árbore de traballo e os ficheiros novos |
+| Esta rama | Cada commit desta rama que non está na súa base |
+| Pull request | O cambio tal como está no seu servidor (GitHub, GitLab, Gitea, Forgejo, ou o último patchset de Gerrit) |
+
+**Esta rama** non son "os commits sen enviar": é todo o que a rama engade á súa base, enviado ou non. Así que despois de facer commit pero antes de facer push, esta e a pull request difiren a propósito: unha amosa o que fixeches, a outra o que ven agora os revisores.
+
+Cada ámbito gárdase por separado, así que cambiar entre eles nunca perde nada.
+
+## Escoller o modelo
+
+Os percorridos usan por defecto o teu modelo pequeno. Escolle outro en **Axustes → Sesións → Modelo do percorrido polos cambios**, ou para unha soa revisión na cabeceira do panel: útil cando un cambio é o bastante arriscado para merecer un modelo máis potente.
+
+O selector só ofrece modelos que poden devolver saída estruturada, porque sen ela non se pode montar o percorrido. Se un modelo é pequeno de máis para o diff, a xeración rexéitase cunha explicación en vez de recortar a entrada en silencio: un percorrido escrito sobre medio diff soa seguro e está mal.
+
+Ao volver abrir un panel amósase o modelo que produciu o que estás a ver, así que **Volver xerar** repite co mesmo salvo que o cambies.
+
+## Escoller o idioma
+
+Os percorridos escríbense por defecto no idioma da túa interface. O selector de idioma da cabeceira do panel parte de aí, e podes escoller calquera outro idioma ao que estea traducido OpenChamber para unha soa revisión: unha explicación guiada só é útil nun idioma que les con comodidade.
+
+Só se traduce a prosa. Os identificadores, as rutas de ficheiros e os nomes de API quedan exactamente como aparecen no teu código, así que o que nomea unha parada segue sendo algo que podes buscar.
+
+Cando aínda non se xerou nada no idioma que escolliches, o panel segue amosando o percorrido que ten e avísao, en vez de quedar baleiro. Preme **Xerar o percorrido** para obter un no idioma novo.
+
+## Custo e caché
+
+Nada se xera só. A xeración só comeza cando ti o pides, e volver xerar tamén é manual.
+
+Os resultados gárdanse na caché segundo o contido exacto do diff. Volve deixar a árbore de traballo nun estado anterior e o percorrido anterior volve de balde, sen chamar ao modelo. O idioma e o modelo forman parte desa clave, así que cada combinación gárdase por separado: unha vez que un diff ten percorrido en dous idiomas, cambiar entre eles é instantáneo e non custa nada.
+
+A xeración execútase no servidor de OpenChamber, non na lapela do navegador. Recarga a páxina ou pecha o panel e segue adiante; volve e o resultado está agardando. Premer **Cancelar** é o único que a detén.
+
+## Honestidade sobre o que quedou desfasado
+
+Cada parada está ancorada ao contido exacto do código que describe, así que o panel pode avisarte cando ese código cambiou:
+
+- **Pasos desactualizados**: o código que describía unha parada cambiou ou desapareceu. O percorrido segue á vista, marcado, para que decidas se o volves xerar.
+- **Cambios que a revisión omitiu**: cambios do diff actual que ningunha parada describe. Iso inclúe edicións feitas despois de xerar, cambios que o percorrido considerou rutineiros, e os ficheiros de bloqueo e outros ficheiros xerados, que quedan fóra da entrada do modelo a propósito. Todos aparecen ao final, así que nada desaparece en silencio. Un ficheiro que o percorrido deixou fóra leva unha nota dunha liña sobre o que cambiou nel, como "Traducións dos textos novos".
+
+Volver xerar reescribe en vez de parchear: o percorrido anterior vai ao modelo como contexto para que as partes correctas sobrevivan, e todo se volve ancorar ao código actual. Volver xerar con outro modelo ou noutro idioma empeza de cero, así que obtés a lectura propia dese modelo.
+
+## Notas
+
+- Comenta calquera liña do percorrido igual que na vista de diff; os comentarios engádense ao editor do chat. Para comentar un ficheiro enteiro, usa a icona de comentario da súa cabeceira; o comentario indica a pull request, o commit ou a rama de onde vén.
+- Dispoñible no escritorio, na tableta e no teléfono. No teléfono, toca a icona **Percorrido con IA** na parte superior de Cambios; cobre o que amose a lista. Non está dispoñible na extensión de VS Code.
+- Garda o percorrido que tes na pantalla como ficheiro para lelo sen conexión ou compartilo: a icona de descarga da cabeceira do panel (en **Máis** cando o panel é estreito, ou na folla de opcións no teléfono) ofrece **Exportar como Markdown** e **Exportar como HTML**. O ficheiro contén cada paso coa súa explicación, observacións, avisos e código, ademais dos cambios que o percorrido deixou fóra. Exportar non chama ao modelo. O ficheiro HTML é unha soa páxina sen scripts nin recursos externos.
+- Revisar unha pull request precisa unha conta conectada no servidor do repositorio. Mira [Servidores Git](/gl/github/).
+- Engade as túas propias preferencias de ton e énfase en **Axustes → Prompts máxicos → Percorrido polos cambios**.
+
+## Relacionado
+
+- [Fluxos de Git](/gl/git/): o panel Cambios do que le, e a acción Revisar, que si xulga o código
+- [Servidores Git](/gl/github/): conecta un servidor para revisar pull requests
+- [Provedores, modelos e axentes](/gl/providers/): de onde vén o modelo pequeno

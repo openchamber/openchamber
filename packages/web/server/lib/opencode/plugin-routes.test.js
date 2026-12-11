@@ -203,7 +203,7 @@ describe('opencode plugin routes', () => {
       .query({ spec: tmpFile })
       .expect(200);
 
-    expect(response.body.results).toEqual([{ kind: 'path-ok', spec: tmpFile, absolutePath: fs.realpathSync(tmpFile) }]);
+    expect(response.body.results).toEqual([{ kind: 'path-ok', spec: tmpFile, absolutePath: tmpFile }]);
   });
 
   test('GET /registry resolves a relative path from its config file', async () => {

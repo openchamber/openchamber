@@ -242,7 +242,8 @@ The app icon's long-press menu is declared natively on each shell: static `UIApp
 
 ## Invariants
 
-- No `openchamber://` link, notification tap or intent another app can send starts or confirms a recording. Only the Dictate quick action does, through the native `ShortcutRequests` channel.
+- No `openchamber://` link, notification tap or intent another app can send starts or confirms a recording. Only the Dictate quick action does, through the native `ShortcutRequests` channel. On Android the digital-assistant gesture reaches the same channel through the Dictate alias.
+- The assistant gesture does nothing while the keyguard is up: the activity would open behind it and record to nobody.
 - A Dictate request is delivered once: a restored or Recents-relaunched Android activity, and Capacitor's replay of the launch intent into `onNewIntent`, do not deliver it again.
 
 ## Decisions
@@ -250,6 +251,18 @@ The app icon's long-press menu is declared natively on each shell: static `UIApp
 ### Why Dictate goes through the ShortcutRequests plugin and not a link
 
 Any app or web page can open an `openchamber://` link, and a link that starts the microphone would let it record the user, so Dictate carries no link. iOS delivers a quick action only from SpringBoard: `SceneDelegate` recognizes the Dictate item by its type and puts it in the `ShortcutRequests` inbox (`ShortcutRequests.swift`), the channel Siri and Shortcuts requests already use. On Android the shortcut targets the unexported `DictateShortcut` activity alias of `MainActivity`; another app cannot start an unexported component, while the launcher starts shortcuts as this app and may. `MainActivity` checks the intent's component (`DictateShortcut.java`) and hands the request to `ShortcutRequestsPlugin.java`. The page (`packages/ui/src/lib/nativeShortcutRequests.ts`) brings chat to the front and opens a new draft whose composer starts recording.
+
+### Why the Android assistant gesture is a voice-interaction service and not an `ACTION_ASSIST` activity
+
+Pressing and holding the power button starts the digital assistant the user picked, and OpenChamber can be that assistant. An app becomes selectable either with an exported activity that handles `ACTION_ASSIST` or with a `VoiceInteractionService`. Any installed app can start an exported activity with any action, so an `ACTION_ASSIST` filter on `MainActivity` would let another app start the microphone. The service and its session service require `BIND_VOICE_INTERACTION`, which only the system holds, so only the gesture reaches `AssistantDictateSessionService`. The session shows no UI: it starts the unexported Dictate alias from inside the app and finishes, so the gesture and the quick action are one path. Android refuses voice-interaction metadata without a recognition service, so `AssistantRecognitionService` exists and refuses every request; transcription happens on the OpenChamber server. Its `selectableAsDefault="false"` keeps the system from falling back to it as the phone's speech recognizer.
+
+### Why the assistant needs Android 12
+
+Up to Android 11, choosing an assistant also made its recognition service the phone's default speech recognizer, and every app that asks the platform for speech recognition would get OpenChamber's refusal. Android 12 stopped doing that, so the three assistant services are enabled from API 31 only (`values-v31/bools.xml`).
+
+### Why the service turns off assist context
+
+By default every press has the system capture the foreground app's view text and a screenshot and deliver them to the assistant. The session only opens the app, so `AssistantDictateService.onReady` disables both and no other app's content crosses into this process.
 
 ### Why the Android title lives in `values-*/strings.xml`
 

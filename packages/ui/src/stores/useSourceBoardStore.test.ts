@@ -63,11 +63,11 @@ describe('source board choice', () => {
   test('focusing a tracker item opens its tab on every container', () => {
     useSourceBoardStore.setState({ choices: {}, trackerFocus: null });
     useSourceBoardStore.getState().update({ trackerContainerByProvider: { linear: 't1' } });
-    useSourceBoardStore.getState().focusTrackerItem('linear', 'ENG-12');
+    useSourceBoardStore.getState().focusTrackerItem('linear', 'ENG-12', 'https://linear.app', 'https://linear.app/oc/issue/ENG-12');
     const choice = Object.values(useSourceBoardStore.getState().choices)[0];
     expect(choice?.tab).toBe('tracker:linear');
     expect(choice?.trackerContainerByProvider).toEqual({ linear: null });
-    expect(useSourceBoardStore.getState().trackerFocus).toEqual({ provider: 'linear', identifier: 'ENG-12' });
+    expect(useSourceBoardStore.getState().trackerFocus).toEqual({ provider: 'linear', identifier: 'ENG-12', instance: 'https://linear.app', url: 'https://linear.app/oc/issue/ENG-12' });
   });
 
   test('keeps the readable parts of stored data and drops the rest', () => {

@@ -9,13 +9,13 @@ import { dropdownMenuPopupClass } from '@/components/ui/dropdown-menu.styles';
 import { GlassRedrawGuard } from '@/components/ui/glass-redraw-guard';
 import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
 import { useI18n, type I18nKey } from '@/lib/i18n';
-import { answeredQuestionKey, getLeadDigest, type LeadReply } from '@/lib/sessionLead';
+import { answeredQuestionKey, getLeadDigest, type LeadQuestion, type LeadReply } from '@/lib/sessionLead';
 import { cn } from '@/lib/utils';
 import { useSession } from '@/sync/live-session-hooks';
 import { dismissLeadSuggestions, sendLeadReply } from '@/sync/session-lead';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { EMPTY_DIGEST_DRAFT, keepDigestItems, sendsOnLastChoice, type DigestDraft } from './leadDigestDraft';
-import { LeadQuestionCard } from './LeadQuestionCard';
+import { EMPTY_DIGEST_DRAFT, isDecided, keepDigestItems, sendsOnLastChoice, type DigestDraft, type QuestionDraft } from './leadDigestDraft';
+import { AnsweredQuestionCard, LeadQuestionCard } from './LeadQuestionCard';
 import { useLeadReplies } from './leadReplies';
 import { LeadTrackRow } from './LeadTrackRow';
 import { countTrackStates, useLeadChildren, type LeadChild, type TrackState } from './leadTracks';
@@ -51,6 +51,7 @@ const ItemText: React.FC<{ text: string }> = ({ text }) => (
 );
 
 type Draft = Pick<DigestDraft, 'answers' | 'suggestions'>;
+type SentCard = { item: LeadQuestion; draft: QuestionDraft };
 
 const withEntry = <V,>(map: ReadonlyMap<string, V>, key: string, value: V | undefined): Map<string, V> => {
   const next = new Map(map);
@@ -102,7 +103,23 @@ export const LeadDigestRow: React.FC<{ sessionId: string | null; directory: stri
   const [open, setOpen] = React.useState(false);
   const [sending, setSending] = React.useState(false);
   const [stored, setStored] = React.useState<DigestDraft>(EMPTY_DIGEST_DRAFT);
+  const [sentCards, setSentCards] = React.useState<readonly SentCard[]>([]);
   const sendingRef = React.useRef(false);
+  const openRef = React.useRef(false);
+  const changeOpen = (next: boolean, details: Popover.Root.ChangeEventDetails) => {
+    if (!next && (details.reason === 'outside-press' || details.reason === 'focus-out')) return;
+    if (!next) {
+      close();
+      return;
+    }
+    openRef.current = true;
+    setOpen(true);
+  };
+  const close = () => {
+    openRef.current = false;
+    setOpen(false);
+    setSentCards([]);
+  };
   if (!digest || !sessionId || !directory) return null;
 
   const current = sending ? stored : keepDigestItems(stored, digest.questions, digest.suggestions);
@@ -136,10 +153,12 @@ export const LeadDigestRow: React.FC<{ sessionId: string | null; directory: stri
   const reply = replyOf(draft);
   const staged = reply.answers.length + reply.suggestions.length;
 
-  const send = (toSend: LeadReply) => {
+  const send = (next: Draft) => {
+    const toSend = replyOf(next);
     if (sendingRef.current || toSend.answers.length + toSend.suggestions.length === 0) return;
     const finishes = toSend.answers.length === openQuestions.length && toSend.suggestions.length === openSuggestions.length;
-    const answeredKeys = openQuestions.filter((item) => toSend.answers.some(({ id }) => id === item.id)).map(answeredQuestionKey);
+    const answeredCards = openQuestions.filter((item) => toSend.answers.some(({ id }) => id === item.id));
+    const answeredKeys = answeredCards.map(answeredQuestionKey);
     sendingRef.current = true;
     setSending(true);
     void sendLeadReply(sessionId, directory, toSend).then(() => {
@@ -148,7 +167,11 @@ export const LeadDigestRow: React.FC<{ sessionId: string | null; directory: stri
         sentAnswers: new Set([...latest.sentAnswers, ...answeredKeys]),
         sentSuggestions: new Map([...latest.sentSuggestions, ...toSend.suggestions.map(({ item, accepted }) => [item, accepted] as const)]),
       }));
-      if (finishes) setOpen(false);
+      if (openRef.current) setSentCards((latest) => [...latest, ...answeredCards.map((item) => {
+        const answer = next.answers.get(answeredQuestionKey(item));
+        return { item, draft: { note: answer?.note ?? '', pick: answer?.pick, noteOnly: answer?.pick === undefined } };
+      })]);
+      if (finishes) close();
       const declined = toSend.suggestions.filter((entry) => !entry.accepted).map((entry) => entry.item);
       if (declined.length > 0) {
         void dismissLeadSuggestions(sessionId, directory, declined).catch(() => toast.error(t('chat.leadDigest.dismissFailed')));
@@ -160,11 +183,19 @@ export const LeadDigestRow: React.FC<{ sessionId: string | null; directory: stri
   };
   const decide = (next: Draft) => {
     setDraft(next);
-    if (sendsOnLastChoice(next, openQuestions.map(answeredQuestionKey), openSuggestions)) send(replyOf(next));
+    if (sendsOnLastChoice(next, openQuestions.map(answeredQuestionKey), openSuggestions)) send(next);
   };
   const pick = (key: string, option: string) => {
     const previous = draft.answers.get(key);
-    decide({ ...draft, answers: withEntry(draft.answers, key, { ...previous, note: previous?.note ?? '', pick: previous?.pick === option ? undefined : option }) });
+    decide({ ...draft, answers: withEntry(draft.answers, key, { note: previous?.note ?? '', pick: option }) });
+  };
+  const answerWithNote = (key: string) => {
+    const note = draft.answers.get(key)?.note ?? '';
+    if (note.trim()) decide({ ...draft, answers: withEntry(draft.answers, key, { note, noteOnly: true }) });
+  };
+  const reopen = (key: string) => {
+    const note = draft.answers.get(key)?.note ?? '';
+    setDraft({ ...draft, answers: withEntry(draft.answers, key, { note, noteOpen: note !== '' }) });
   };
   const writeNote = (key: string, change: { note?: string; noteOpen?: boolean }) => setDraft({
     ...draft,
@@ -175,7 +206,7 @@ export const LeadDigestRow: React.FC<{ sessionId: string | null; directory: stri
     suggestions: withEntry(draft.suggestions, item, draft.suggestions.get(item) === accepted ? undefined : accepted),
   });
   const openChild = (child: LeadChild) => {
-    setOpen(false);
+    close();
     useSessionUIStore.getState().setCurrentSession(child.session.id, child.session.directory ?? null);
   };
 
@@ -187,7 +218,7 @@ export const LeadDigestRow: React.FC<{ sessionId: string | null; directory: stri
   const firstLine = firstTrack ? [firstTrack.title, firstTrack.line].filter(Boolean).join(': ') : undefined;
   const summary = stateSummary || (firstLine ?? news[0]?.text ?? openQuestions[0]?.title ?? digest.suggestions[0] ?? '').replace(/`/g, '');
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
+    <Popover.Root open={open} onOpenChange={changeOpen}>
       <Popover.Trigger
         data-lead-digest=""
         className="group/digest relative z-20 flex h-7 w-full min-w-0 shrink-0 items-center gap-1.5 px-4 text-start typography-meta text-muted-foreground hover:text-foreground focus-visible:outline-none"
@@ -210,12 +241,16 @@ export const LeadDigestRow: React.FC<{ sessionId: string | null; directory: stri
             className={cn(dropdownMenuPopupClass, 'data-[starting-style]:scale-[0.98] data-[ending-style]:scale-[0.98] [&:not([data-ending-style])]:duration-150 flex max-h-[min(60vh,var(--available-height))] w-[calc(var(--anchor-width)-1.5rem)] flex-col focus-visible:outline-none')}
           >
             <div className="min-h-0 space-y-3 overflow-y-auto px-4 py-3">
-              {openQuestions.length > 0 ? (
+              {openQuestions.length + sentCards.length > 0 ? (
                 <section className="flex flex-col gap-1.5">
-                  <SectionTitle waiting>{t('chat.leadDigest.needsYou')}</SectionTitle>
+                  <SectionTitle waiting={openQuestions.length > 0}>{t('chat.leadDigest.needsYou')}</SectionTitle>
                   <ul className="flex flex-col gap-2">
                     {openQuestions.map((item) => {
                       const key = answeredQuestionKey(item);
+                      const answer = draft.answers.get(key);
+                      if (answer && isDecided(answer)) {
+                        return <AnsweredQuestionCard key={key} item={item} draft={answer} disabled={sending} onChange={() => reopen(key)} />;
+                      }
                       return (
                         <LeadQuestionCard
                           key={key}
@@ -227,10 +262,13 @@ export const LeadDigestRow: React.FC<{ sessionId: string | null; directory: stri
                           onPick={(option) => pick(key, option)}
                           onNote={(note) => writeNote(key, { note })}
                           onOpenNote={() => writeNote(key, { noteOpen: true })}
-                          onAnswerWithNote={() => send(reply)}
+                          onAnswerWithNote={() => answerWithNote(key)}
                         />
                       );
                     })}
+                    {sentCards.map(({ item, draft: answer }) => (
+                      <AnsweredQuestionCard key={answeredQuestionKey(item)} item={item} draft={answer} disabled />
+                    ))}
                   </ul>
                 </section>
               ) : null}
@@ -280,7 +318,7 @@ export const LeadDigestRow: React.FC<{ sessionId: string | null; directory: stri
             </div>
             {openQuestions.length + openSuggestions.length > 0 ? (
               <div className="flex shrink-0 justify-end border-t border-[var(--interactive-border)] px-4 py-2">
-                <Button size="xs" disabled={staged === 0 || sending} onClick={() => send(reply)}>
+                <Button size="xs" disabled={staged === 0 || sending} onClick={() => send(draft)}>
                   {t('chat.leadDigest.send')}
                 </Button>
               </div>

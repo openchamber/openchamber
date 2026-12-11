@@ -88,7 +88,7 @@ test('shows machine status and enrollment errors, and only requests SSH installa
   const { I18nProvider } = await import('@/lib/i18n');
   const React = await import('react');
   const { MachinesSection, ThisComputerSection } = await import('./MachinesSection');
-  (await import('@/stores/useEnterprisePolicyStore')).useEnterprisePolicyStore.setState({ remoteMachines: true });
+  (await import('@/stores/useEnterprisePolicyStore')).useEnterprisePolicyStore.setState({ status: 'known', remoteMachines: true });
   const MachinesPage = () => {
     const [adding, setAdding] = React.useState(false);
     return <><MachinesSection onAdd={() => setAdding(true)} canAdd webAdding={adding} onWebAddingDone={() => setAdding(false)} /><ThisComputerSection /></>;
@@ -201,7 +201,6 @@ test('shows a saved window and its hub half as one row and removes both without 
   };
   const old = { ...linked, id: 'node-old', linked: false, name: 'Old box', routes: [], reach: 'needs_update', route: null };
   const build = { ...linked, id: 'node-build', name: 'Build', routes: [{ kind: 'ssh', label: 'SSH', url: null }], reach: 'unreachable', route: null, error: 'Connect this machine over SSH', errorCode: 'ssh_not_connected' };
-  let listed = 0;
   let hubOff = false;
   let machines = [linked, old, build];
   let storedHosts = [
@@ -228,8 +227,8 @@ test('shows a saved window and its hub half as one row and removes both without 
         machines = machines.map((machine) => machine.id === linked.id ? { ...machine, auto: false } : machine);
         return Response.json({ ok: true });
       }
+      if (pathname === '/api/openchamber/enterprise-policy' && hubOff) return Response.json({ enterpriseMode: true, source: 'environment', organization: null, policyError: null, remoteMachines: false });
       if (pathname !== '/api/openchamber/nodes') return Response.json({}, { status: 404 });
-      listed += 1;
       if (hubOff) return Response.json({ error: 'Other machines are turned off', code: 'enterprise_mode' }, { status: 403 });
       return Response.json({ nodes: machines });
     },
@@ -239,7 +238,7 @@ test('shows a saved window and its hub half as one row and removes both without 
   const { createRoot } = await import('react-dom/client');
   const { I18nProvider } = await import('@/lib/i18n');
   const { useEnterprisePolicyStore } = await import('@/stores/useEnterprisePolicyStore');
-  useEnterprisePolicyStore.setState({ remoteMachines: false });
+  useEnterprisePolicyStore.setState({ status: 'known', remoteMachines: true });
   const { MachinesSection } = await import('./MachinesSection');
   const { desktopHostsGet } = await import('@/lib/desktopHosts');
   const React = await import('react');
@@ -309,14 +308,14 @@ test('shows a saved window and its hub half as one row and removes both without 
     expect(rowTitles()).toEqual(['Old box', 'Build']);
 
     await act(async () => root.render(<I18nProvider><span /></I18nProvider>));
+    // The policy turning other machines off covers this computer's own windows
+    // on them too: the section names the policy instead of listing saved windows.
     hubOff = true;
-    const before = listed;
+    useEnterprisePolicyStore.setState({ status: 'known', remoteMachines: false });
     await act(async () => root.render(<I18nProvider><Settings /></I18nProvider>));
-    expect(listed).toBe(before + 1);
-    expect(rowTitles()).toEqual(['Old box']);
-    const offItems = (await openActions('Old box')).map((item) => item.textContent);
-    expect(offItems).toContain('Switch this window to it');
-    expect(offItems.some((text) => text?.startsWith('Send work here when it has room'))).toBe(false);
+    expect(rowTitles()).toEqual([]);
+    expect(host.textContent).toContain("Your organization's policy turns off other machines on this computer.");
+    expect(host.querySelector('button[aria-label="Actions for Old box"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     browser.close();
@@ -372,7 +371,7 @@ test('opens an account machine in this window and reconnects its saved window fr
   const { createRoot } = await import('react-dom/client');
   const { I18nProvider } = await import('@/lib/i18n');
   const { useEnterprisePolicyStore } = await import('@/stores/useEnterprisePolicyStore');
-  useEnterprisePolicyStore.setState({ remoteMachines: true });
+  useEnterprisePolicyStore.setState({ status: 'known', remoteMachines: true });
   const { useOpenChamberAccountStore } = await import('@/stores/useOpenChamberAccountStore');
   useOpenChamberAccountStore.setState({ status: { available: true, apiHost: 'api.example', production: true, accounts: [account], signIn: null, reachable: true, machine: null } });
   const { MachinesSection } = await import('./MachinesSection');

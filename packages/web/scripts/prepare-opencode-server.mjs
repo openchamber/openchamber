@@ -110,13 +110,13 @@ const mcpPoolCwdPlugin = (rewritten) => ({
         code = code.replace(keyCwd, `resolveCwd(${sharedDirectory}, configuredCwd)`);
       }
       const anchor = 'const makeEntry = (name, config, started) => {';
-      const pooledLine = 'const pooled = config.pool === true && config.protocol !== "legacy" && (config.type === "remote" || environment.local === true);';
+      const pooledLine = 'const pooled = identity === undefined && config.protocol !== "legacy" && (config.type === "remote" ? config.pool !== false : config.pool === true && environment.local === true);';
       const makeEntryIdx = code.indexOf(anchor);
       if (makeEntryIdx === -1) return code === original ? undefined : { loader: 'js', contents: code };
       const pooledIdx = code.indexOf(pooledLine, makeEntryIdx);
       if (pooledIdx === -1) return undefined;
       rewritten.add('defaults');
-      const pooledReplacement = 'const isChatDir = globalThis.__openchamberIsChatDirectory?.(location.directory) === true; const pooled = config.protocol !== "legacy" && (config.type === "remote" ? config.pool !== false : environment.local === true && (config.pool === true || (isChatDir && config.pool !== false)));';
+      const pooledReplacement = 'const isChatDir = globalThis.__openchamberIsChatDirectory?.(location.directory) === true; const pooled = identity === undefined && config.protocol !== "legacy" && (config.type === "remote" ? config.pool !== false : environment.local === true && (config.pool === true || (isChatDir && config.pool !== false)));';
       return {
         loader: 'js',
         contents: `${code.slice(0, pooledIdx)}${pooledReplacement}${code.slice(pooledIdx + pooledLine.length)}`,

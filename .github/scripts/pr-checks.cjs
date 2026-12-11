@@ -3,12 +3,12 @@
 // load this file from the base checkout, never from the PR head; stale loads it
 // for the team label only.
 //
-// - The contribution gate: a PR from outside the team needs a linked issue
-//   that is a bug report or a feature request the maintainer marked `accepted`.
-//   An issue labeled `in-house` is built by the core team (the chambermakers,
-//   who hold maintain or admin on the repository): a PR from anyone else that
-//   links one is closed whatever else it links, triage collaborators, trusted
-//   contributors and docs-only changes included.
+// - In-house issues: an issue labeled `in-house` is built by the core team (the
+//   chambermakers, who hold maintain or admin on the repository), so a PR from
+//   anyone else that links one is closed, triage collaborators, trusted
+//   contributors and docs-only changes included. No other link is required: a
+//   PR with no issue, or one linking a feature request that is not `accepted`
+//   yet, stays open and is judged in triage.
 // - Visual evidence: screenshots belong in the PR description, never in the
 //   branch, and a PR that changes UI shows one.
 //
@@ -17,16 +17,14 @@
 // waives that check for the PR for good; pr-intake retires the marker itself
 // when a check passes, so it can apply again later.
 
-const fs = require("node:fs");
-const path = require("node:path");
-
-const GATE_LABEL = {
-  name: "needs-accepted-issue",
-  color: "c5def5",
-  description: "Closed: no linked bug report or accepted feature request. Reopens when one is linked.",
+const IN_HOUSE_GATE = {
+  label: {
+    name: "links-in-house-issue",
+    color: "c5def5",
+    description: "Closed: links an issue the team builds itself. Reopens if that issue is handed to contributors.",
+  },
+  marker: "<!-- pr-intake:links-in-house-issue -->",
 };
-
-const GATE_MARKER = "<!-- pr-intake:needs-accepted-issue -->";
 
 const TEAM_LABEL = {
   name: "team",
@@ -63,10 +61,8 @@ const UNPROVEN_RUNTIME = {
   marker: "<!-- pr-intake:needs-live-run -->",
 };
 
-// PRs opened before the gate existed keep the rules they were opened under.
-const GATE_CUTOVER = "2026-10-28T14:00:00Z";
-
-const PASSING_ISSUE_LABELS = ["bug", "accepted"];
+// PRs opened before the rule existed keep the rules they were opened under.
+const IN_HOUSE_CUTOVER = "2026-10-28T14:00:00Z";
 
 const IN_HOUSE_LABEL = {
   name: "in-house",
@@ -148,32 +144,6 @@ const stripComments = (text) => {
   return out;
 };
 
-const readTrustedContributors = (workspace) => {
-  try {
-    return fs
-      .readFileSync(path.join(workspace, ".github", "trusted-contributors"), "utf8")
-      .split("\n")
-      .map((line) => line.replace(/#.*/, "").trim().toLowerCase())
-      .filter(Boolean);
-  } catch (error) {
-    if (error.code === "ENOENT") return [];
-    throw error;
-  }
-};
-
-// `author_association` reports MEMBER only when the caller can see the author's
-// org membership, and an app token cannot see private members, so a maintainer
-// with hidden membership reads as CONTRIBUTOR. The permission level is asked
-// instead: it answers "read" for every GitHub user on a public repository, so
-// Triage and up tells the team apart. The collaborator check is not used: the
-// app token gets 404 there for maintainers whose access comes through the
-// organization.
-const hasRepoAccess = async ({ github, owner, repo, pr }) => {
-  if (["OWNER", "MEMBER", "COLLABORATOR"].includes(pr.author_association)) return true;
-  const { data } = await github.rest.repos.getCollaboratorPermissionLevel({ owner, repo, username: pr.user.login });
-  return ["admin", "maintain", "write", "triage"].includes(data.role_name ?? data.permission);
-};
-
 // `role_name` tells maintain from write, which `permission` reports alike. An
 // account that no longer exists has no role.
 const isMaintainer = async ({ github, owner, repo, username }) => {
@@ -226,34 +196,17 @@ const linkedIssues = async ({ github, owner, repo, pr }) => {
   return issues;
 };
 
-// Returns { exempt } when the gate does not apply to this PR, otherwise
-// { passes, issues } with the linked issues and their labels.
-// { passes: false, issues, inHouse } when a linked issue is one the team builds.
-const evaluateContributionGate = async ({ github, owner, repo, pr, files, workspace }) => {
-  if (pr.created_at < GATE_CUTOVER) return { exempt: "opened before the gate" };
-  if (pr.draft) return { exempt: "draft" };
-  if (pr.user.type === "Bot") return { exempt: "bot" };
-
-  const issues = await linkedIssues({ github, owner, repo, pr });
-  const inHouse = issues.filter((issue) => issue.labels.includes(IN_HOUSE_LABEL.name)).map((issue) => issue.number);
+// The in-house issues a PR links when its author is not on the core team;
+// empty when the PR may go ahead.
+const linkedInHouseIssues = async ({ github, owner, repo, pr }) => {
+  if (pr.created_at < IN_HOUSE_CUTOVER || pr.draft || pr.user.type === "Bot") return [];
+  const inHouse = (await linkedIssues({ github, owner, repo, pr }))
+    .filter((issue) => issue.labels.includes(IN_HOUSE_LABEL.name))
+    .map((issue) => issue.number);
   // Team membership needs an org permission the app token lacks; the core
   // team is exactly the maintain/admin role on this repository.
-  if (inHouse.length > 0 && !(await isMaintainer({ github, owner, repo, username: pr.user.login }))) {
-    return { passes: false, issues, inHouse };
-  }
-
-  if (await hasRepoAccess({ github, owner, repo, pr })) return { exempt: "collaborator" };
-
-  if (readTrustedContributors(workspace).includes(pr.user.login.toLowerCase())) return { exempt: "trusted contributor" };
-
-  // A rename counts by both names, so moving code into a test path is not a test change.
-  const paths = files.flatMap(({ filename, previous_filename }) => (previous_filename ? [filename, previous_filename] : [filename]));
-  if (paths.length > 0 && paths.every((file) => isDocsFile(file) || isTestFile(file))) {
-    return { exempt: "docs or tests only" };
-  }
-
-  const passes = issues.some((issue) => issue.labels.some((label) => PASSING_ISSUE_LABELS.includes(label)));
-  return { passes, issues };
+  if (inHouse.length === 0 || (await isMaintainer({ github, owner, repo, username: pr.user.login }))) return [];
+  return inHouse;
 };
 
 const listPullFiles = ({ github, owner, repo, pr }) =>
@@ -371,18 +324,16 @@ const isWaived = async ({ github, owner, repo, pr, label, marker }) => {
 
 module.exports = {
   COMMITTED_MEDIA,
-  GATE_LABEL,
-  GATE_MARKER,
-  IN_HOUSE_LABEL,
+  IN_HOUSE_GATE,
   MISSING_SCREENSHOTS,
   TEAM_LABEL,
   UNPROVEN_RUNTIME,
-  evaluateContributionGate,
   evaluateRuntimeProof,
   evaluateVisualEvidence,
   hasMarkerComment,
   isMaintainer,
   isWaived,
+  linkedInHouseIssues,
   linkedIssueNumbers,
   listPullFiles,
 };

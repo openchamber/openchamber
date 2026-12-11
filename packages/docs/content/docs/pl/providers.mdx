@@ -9,11 +9,24 @@ Zanim OpenChamber cokolwiek zrobi, potrzebuje co najmniej jednego połączonego 
 
 ## Połącz dostawcę
 
-1. Otwórz **Settings → Providers**.
-2. Otwórz menu **Add provider** i wybierz dostawcę, który nie jest jeszcze połączony.
+1. Otwórz **Ustawienia → Dostawcy**.
+2. Otwórz **Połącz dostawcę** i wybierz dostawcę, który nie jest jeszcze połączony, albo wybierz **Niestandardowy dostawca** dla endpointu zgodnego z OpenAI.
 3. Zaloguj się na jeden z dwóch sposobów, zależnie od dostawcy:
    - **Klucz API** — wklej swój klucz i zapisz.
    - **Logowanie (device flow)** — OpenChamber pokazuje link i krótki kod. Otwórz link, wpisz kod i zatwierdź. OpenChamber sam dokończy łączenie.
+
+### Dostawcy niestandardowi
+
+Dla bramek, uczelnianych LLM-ów, Ollamy, LiteLLM i podobnych API zgodnych z OpenAI:
+
+1. Wybierz **Niestandardowy dostawca** na liście dostawców.
+2. Wpisz identyfikator dostawcy, nazwę wyświetlaną, bazowy URL (`http://` lub `https://`), klucz API (albo `{env:VAR_NAME}`) i co najmniej jeden identyfikator lub nazwę modelu.
+3. Opcjonalnie podaj poziomy rozumowania modelu (na przykład `low, medium, high`). Każdy poziom pojawia się w wyborze wariantu modelu w czacie, tak samo jak dla wbudowanych dostawców.
+4. Opcjonalnie dodaj nagłówki żądań. Dla bramki, która wymaga wzajemnego TLS, dodaj w sekcji **Certyfikat klienta** ścieżki jej certyfikatu klienta i klucza prywatnego (OpenCode 2.3.0 lub nowszy); zaszyfrowany klucz potrzebuje też hasła, najlepiej jako `{env:VAR_NAME}`.
+5. Zapisz — OpenChamber zapisuje blok dostawcy w konfiguracji OpenCode i przechowuje klucz w danych logowania OpenCode (klucze wpisane wprost) albo zapisuje odwołanie `{env:VAR}`.
+6. Aby zmienić istniejącego dostawcę niestandardowego, otwórz go i wybierz **Edytuj**.
+
+Dostawcy niestandardowi potrzebują klucza API albo `{env:VAR_NAME}`, zanim pokażą się jako w pełni połączeni. Bez danych logowania modele mogą się pojawić, ale wywołania w czacie się nie powiodą.
 
 Gdy dostawca pokazuje się jako połączony, jego modele stają się dostępne w czacie.
 
@@ -30,14 +43,14 @@ Model wybierasz tam, gdzie pracujesz:
 
 Agent to nazwana konfiguracja — model, osobowość i to, co wolno mu robić.
 
-1. Otwórz **Settings → Agents**.
+1. Otwórz **Ustawienia → Agenci**.
 2. Wybierz agenta lub utwórz nowego.
 3. Edytuj dowolne z poniższych:
-   - **description** — do czego służy agent
+   - **opis** — do czego służy agent
    - **model** — jego domyślny model
-   - **temperature** — jak kreatywne są jego odpowiedzi
+   - **temperatura** — jak kreatywne są jego odpowiedzi
    - **prompt** — stałe instrukcje, których zawsze przestrzega
-   - **tool rules** — których narzędzi może używać
+   - **reguły narzędzi** — których narzędzi może używać
 
 ## Gdzie są przechowywane Twoje logowania
 

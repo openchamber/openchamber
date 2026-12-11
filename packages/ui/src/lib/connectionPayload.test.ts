@@ -6,6 +6,8 @@ import {
   encodePairingConnectionPayload,
   parsePairingConnectionPayload,
   parsePairingConnectionPayloadString,
+  pairingLinkHeaderRefusal,
+  type PairingEndpointCandidate,
 } from './connectionPayload';
 
 const hostEncPubJwk = { kty: 'EC', crv: 'P-256', x: 'eHhY', y: 'eVlZ' } as const;
@@ -288,5 +290,78 @@ describe('compact v3 pairing payloads', () => {
     expect(parsePairingConnectionPayload(`${v3}&i=dup`)).toBeNull();
     expect(parsePairingConnectionPayloadString(`${v3}&v=3`)).toBeNull();
     expect(parsePairingConnectionPayloadString(`${v3}&e=zzzzzzzzzzzz`)).toBeNull();
+  });
+});
+
+describe('pairing payload headers', () => {
+  type RawHeaders = Record<string, string | number> | string[];
+  const rawLink = (headers: RawHeaders | undefined, candidates: PairingEndpointCandidate[] = [{ type: 'tunnel', url: 'https://chamber.example.com' }]) => (
+    `openchamber://connect?v=2&p=${Buffer.from(JSON.stringify({ v: 2, pairingId: 'pair_1', secret: 's', candidates, headers })).toString('base64url')}`
+  );
+
+  test('round-trips a headers map and keeps it out of the compact form', () => {
+    const payload = buildPairingConnectionPayload({
+      pairingId: 'pair_1',
+      secret: 'one-time-secret',
+      headers: { 'CF-Access-Client-Id': 'id.access', 'CF-Access-Client-Secret': 'value' },
+      candidates: [{ type: 'tunnel', url: 'https://chamber.example.com' }],
+    });
+    expect(parsePairingConnectionPayload(encodePairingConnectionPayload(payload))?.headers).toEqual(payload.headers);
+    const compact = encodeCompactPairingConnectionPayload(payload);
+    expect(compact.startsWith('openchamber://connect?v=2&p=')).toBe(true);
+    expect(parsePairingConnectionPayload(compact)?.headers).toEqual(payload.headers);
+  });
+
+  test('accepts plain http only to a private address', () => {
+    for (const url of ['http://192.168.1.20:4096', 'http://10.0.0.5', 'http://localhost:3000', 'http://studio.local', 'http://100.101.102.103']) {
+      expect(parsePairingConnectionPayload(rawLink({ 'X-Token': 'v' }, [{ type: 'lan', url }]))?.headers).toEqual({ 'X-Token': 'v' });
+    }
+    const insecure = rawLink({ 'X-Token': 'v' }, [{ type: 'tunnel', url: 'http://chamber.example.com' }]);
+    expect(parsePairingConnectionPayload(insecure)).toBeNull();
+    expect(pairingLinkHeaderRefusal(insecure)).toBe('insecure-origin');
+  });
+
+  test('refuses forbidden header names in any case', () => {
+    const forbidden = ['Host', 'cookie', 'ORIGIN', 'Referer', 'content-length', 'Transfer-Encoding', 'connection', 'Upgrade',
+      'authorization', 'Content-Type', 'accept', 'Sec-Fetch-Site', 'sec-websocket-key', 'Proxy-Authorization', 'proxy-connection'];
+    for (const name of forbidden) {
+      const link = rawLink({ [name]: 'v' });
+      expect(parsePairingConnectionPayload(link)).toBeNull();
+      expect(pairingLinkHeaderRefusal(link)).toBe('invalid-headers');
+    }
+  });
+
+  test('refuses malformed, duplicate, oversized or CR/LF headers', () => {
+    const badMaps: RawHeaders[] = [
+      { 'Bad Name': 'x' },
+      { 'X-Empty': '   ' },
+      { 'X-CRLF': 'a\r\nb' },
+      { 'X-LF\n': 'a' },
+      { '': 'x' },
+      { 'X-Token': 'a', 'x-token': 'b' },
+      { 'X-Number': 1 },
+      ['X-Array'],
+      Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`X-H${i}`, 'v'])),
+    ];
+    for (const headers of badMaps) {
+      expect(parsePairingConnectionPayload(rawLink(headers))).toBeNull();
+    }
+    expect(Object.keys(parsePairingConnectionPayload(rawLink(Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`X-H${i}`, 'v']))))?.headers ?? {})).toHaveLength(16);
+  });
+
+  test('refuses headers with a relay leg or a second address', () => {
+    const relay: PairingEndpointCandidate = { type: 'relay', relayUrl: 'wss://relay.example/ws', serverId: 'srv', hostEncPubJwk };
+    const routeSets: PairingEndpointCandidate[][] = [
+      [relay],
+      [{ type: 'tunnel', url: 'https://chamber.example.com' }, relay],
+      [{ type: 'tunnel', url: 'https://chamber.example.com' }, { type: 'lan', url: 'http://192.168.1.20:4096' }],
+    ];
+    for (const candidates of routeSets) {
+      const link = rawLink({ 'X-Token': 'v' }, candidates);
+      expect(parsePairingConnectionPayload(link)).toBeNull();
+      expect(pairingLinkHeaderRefusal(link)).toBe('single-address');
+    }
+    expect(parsePairingConnectionPayload(rawLink(undefined, [relay]))).not.toBeNull();
+    expect(pairingLinkHeaderRefusal(rawLink(undefined))).toBeNull();
   });
 });

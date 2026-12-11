@@ -19,7 +19,7 @@ test('a computer gets a copyable link and a phone gets a QR code in the same dia
   const { I18nProvider } = await import('@/lib/i18n');
   const { ConnectComputerDialog } = await import('./ConnectComputerDialog');
   const { useEnterprisePolicyStore } = await import('@/stores/useEnterprisePolicyStore');
-  useEnterprisePolicyStore.setState({ remoteMachines: true });
+  useEnterprisePolicyStore.setState({ status: 'known', remoteMachines: true });
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);

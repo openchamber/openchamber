@@ -41,7 +41,7 @@ import { selectBlockingBadgeSessions } from './sessionNodeItemUtils';
 import { areSessionNodeItemPropsEqual } from './sessionNodeItemMemo';
 import type { SessionNodeItemProps } from './sessionNodeItemProps';
 import { resolveSessionRowActionLayout, resolveSessionRowLines } from './sessionRowLayout';
-import { DoneHintMark, HubOwnedMark, PendingRequestBadges, PinnedMark, SessionActionSpinner, SessionGoalMark } from './sessionRowMarks';
+import { DoneHintMark, FolderGoneMark, HubOwnedMark, PendingRequestBadges, PinnedMark, SessionActionSpinner, SessionGoalMark } from './sessionRowMarks';
 import { operatorChildRemoteOwner } from '@/lib/sessionOperatorChild';
 import { sessionDetailedRowPaddingLeft, sessionTreeRowPaddingLeft } from './sessionTreeGeometry';
 import { useScrollDismissedTooltip } from './useScrollDismissedTooltip';
@@ -348,6 +348,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
       pinnedMarker={<>
         {isPinnedSession && !isSessionActionPending && !hidePinnedMarker ? <PinnedMark /> : null}
         {remoteOwner ? <HubOwnedMark hub={remoteOwner.hubLabel} /> : null}
+        {archivedBucket ? null : <FolderGoneMark directory={session.directory} />}
       </>}
       timeSlot={showActivityDuration && !waitingOnUser
         ? <SessionActivityDuration sessionId={session.id} running={isStreaming} className="typography-micro" />

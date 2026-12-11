@@ -36,7 +36,7 @@ macOS、Windows、Linux の `.deb` と `.rpm` 版では、サーバーが独立�
 - **ログイン時に OpenChamber を起動** もオンの場合、ログイン時にはウインドウもトレイアイコンもなく、サーバーだけが起動します。macOS ではシステム設定のログイン項目にバックグラウンド項目として表示されます。
 - アクティビティモニタやタスクマネージャーでは **OpenChamber Server** と表示され、**OpenCode** と **OpenChamber Git** も並びます。
 
-AppImage ではアプリを終了するとサーバーも止まります。管理者は全員のバックグラウンドサーバーをオフにできます。[セキュリティ](/ja/security/)を参照してください。
+AppImage ではアプリを終了するとサーバーも止まります。管理者は全員のバックグラウンドサーバーをオフにできます。[セキュリティ](/ja/security/#デスクトップのサーバーをバックグラウンドで動かさない)を参照してください。
 
 ## Web + PWA
 
@@ -55,4 +55,33 @@ CLI が表示した URL（通常は `http://localhost:3000`）を開きます。
 
 ## モバイル
 
-iPhone アプリは TestFlight から、Android アプリは最新リリースからインストールし、コンピューターとペアリングします。手順は [モバイルアプリと PWA](/ja/mobile/) にあります。
+iPhone アプリは TestFlight から、Android アプリは最新リリースからインストールし、コンピューターとペアリングします。手順は [モバイルアプリと PWA](/ja/mobile/) で説明しています。
+
+## Docker
+
+リリースごとに、Web アプリが Linux x86_64 と ARM64 向けのコンテナイメージ `ghcr.io/openchamber/openchamber` として公開されます。OpenCode を含み、root 以外のユーザーで動きます。コンテナはコンテナの外からの接続を待ち受けるため、UI パスワードが必要です。
+
+```bash
+docker run -d --name openchamber -p 127.0.0.1:3000:3000 \
+  -e OPENCHAMBER_UI_PASSWORD=be-creative-here \
+  -v openchamber-config:/home/openchamber/.config \
+  -v openchamber-data:/home/openchamber/.local \
+  -v openchamber-ssh:/home/openchamber/.ssh \
+  -v openchamber-workspaces:/home/openchamber/workspaces \
+  ghcr.io/openchamber/openchamber:latest
+```
+
+`http://localhost:3000` を開きます。ボリュームがあるので、コンテナを入れ替えても設定、セッション、SSH キー、プロジェクトは残ります。プロジェクトは `/home/openchamber/workspaces` にクローンしてください。`latest` は最新のリリースです。特定のリリースに固定するには、`:2.8.0` のようにバージョンをタグに指定します。
+
+## Nix
+
+NixOS や Nix を入れた Linux では、OpenChamber リポジトリの flake で同じアプリをビルドできます。
+
+```bash
+nix run github:openchamber/openchamber        # web server on http://localhost:3000
+nix run github:openchamber/openchamber#gui    # desktop app
+```
+
+flake は `packages.openchamber` と `packages.openchamber-desktop`、さらに `host`、`port`、`openFirewall`、`uiPasswordFile` を持つ systemd モジュール `nixosModules.openchamber` も提供します。パスワードファイルは systemd の `LoadCredential` で読み込まれるので、root 所有の 0400 のシークレットでも既定の動的ユーザーで使えます。
+
+更新は flake を通して行います。パッケージ版の OpenCode CLI ではアプリ内のアップデーターが無効になっています。Nix ストアのパスは自分自身を更新できないためです。更新するには flake を取得し直して再ビルドしてください。

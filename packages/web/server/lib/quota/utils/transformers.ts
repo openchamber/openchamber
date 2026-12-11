@@ -21,6 +21,9 @@ export const toNumber = z.unknown().transform((value) => {
   return null;
 }).parse;
 
+export const reportedNumber = z.unknown().refine((value) =>
+  !(isString(value) && value.trim() === '') && toNumber(value) !== null);
+
 export const toTimestamp = z.unknown().transform((value) => {
   if (!value) return null;
   if (isNumber(value)) {

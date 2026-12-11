@@ -77,6 +77,7 @@ export type PlannerOptions = {
     secret?: string | undefined;
   } | null>) | undefined;
   sourceControlProviders?: typeof sourceControlProviderDescriptors | undefined;
+  listConfirmedHttpOrigins?: (() => Promise<readonly string[]>) | undefined;
   contributorProvenance?: { read(directory: string): Promise<ContributorAuthority> } | undefined;
   resolveRef?: (directory: string, ref: string) => Promise<string>;
   resolveSymbolicRef?: (directory: string) => Promise<string | null>;

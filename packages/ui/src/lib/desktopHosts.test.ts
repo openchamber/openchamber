@@ -79,6 +79,56 @@ describe('importDesktopHostPairing', () => {
   test('rejects malformed pairing links before changing hosts', async () => {
     await expect(importDesktopHostPairing('not-a-connect-link', [])).rejects.toThrow('invalid-connect-link');
   });
+
+  const headerLink = (url: string, headers?: Record<string, string>) => `openchamber://connect?v=2&p=${Buffer.from(JSON.stringify({
+    v: 2, pairingId: 'pair_1', secret: 'secret_1', label: 'Proxied', candidates: [{ type: 'lan', url }], headers,
+  })).toString('base64url')}`;
+  const installIdBridge = (cmd: string) => (cmd === 'desktop_install_id_get' ? 'install-1' : null);
+
+  test('sends the link headers with the redeem, keeps its own JSON headers, and stores them on the host', async () => {
+    const seen: Array<Record<string, string | string[] | undefined>> = [];
+    const host = await serveTestHttp((request, response) => {
+      seen.push(request.headers);
+      response.setHeader('Content-Type', 'application/json');
+      response.end(JSON.stringify({ clientToken: 'issued-token' }));
+    });
+    try {
+      const url = host.url.toString().replace(/\/$/, '');
+      const imported = await withDesktopBridge(installIdBridge, () => importDesktopHostPairing(headerLink(url, { 'x-proxy-token': 'tok-1', 'CF-Access-Client-Id': 'id-1' }), []));
+      expect(seen).toHaveLength(1);
+      expect(seen[0]).toMatchObject({ 'x-proxy-token': 'tok-1', 'cf-access-client-id': 'id-1', 'content-type': 'application/json', accept: 'application/json' });
+      expect(imported.hosts[0]).toMatchObject({ url, clientToken: 'issued-token', requestHeaders: { 'x-proxy-token': 'tok-1', 'CF-Access-Client-Id': 'id-1' } });
+      expect(imported.hosts[0].relay).toBeUndefined();
+
+      const again = await withDesktopBridge(installIdBridge, () => importDesktopHostPairing(headerLink(url), imported.hosts));
+      expect(again.hosts).toHaveLength(1);
+      expect(again.hosts[0].requestHeaders).toEqual({ 'x-proxy-token': 'tok-1', 'CF-Access-Client-Id': 'id-1' });
+      expect(seen[1]?.['x-proxy-token']).toBeUndefined();
+    } finally {
+      host.close();
+    }
+  });
+
+  test('never follows a redirect with the link headers and saves nothing', async () => {
+    const elsewhere: string[] = [];
+    const other = await serveTestHttp((request, response) => {
+      elsewhere.push(String(request.headers['x-proxy-token'] ?? ''));
+      response.end(JSON.stringify({ clientToken: 'stolen' }));
+    });
+    const host = await serveTestHttp((_request, response) => {
+      response.statusCode = 307;
+      response.setHeader('Location', new URL('/api/client-auth/pairing/redeem', other.url).toString());
+      response.end();
+    });
+    try {
+      const url = host.url.toString().replace(/\/$/, '');
+      await expect(withDesktopBridge(installIdBridge, () => importDesktopHostPairing(headerLink(url, { 'X-Proxy-Token': 'tok-1' }), []))).rejects.toThrow('pairing-redeem-failed');
+      expect(elsewhere).toEqual([]);
+    } finally {
+      host.close();
+      other.close();
+    }
+  });
 });
 
 const granted = { grant: 'oc_grant_abc', proof: { deviceId: 'dev_1', nonce: 'AAAAAAAAAAAAAAAAAAAAAA', at: 1, sig: 'A'.repeat(86) } };
