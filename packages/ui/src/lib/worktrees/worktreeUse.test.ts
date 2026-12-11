@@ -3,7 +3,9 @@ import type { Session } from '@/lib/opencode/model';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { ChildStoreManager } from '@/sync/child-store';
-import { activeSessionsInWorktreeNow, archiveWorktreeSessionsThenRemove, readSessionsInWorktree, subscribeSessionsInWorktree, withSessionsNowInWorktree } from './worktreeUse';
+import { useExtensionWaitsStore } from '@/sync/extension-waits';
+import { setSessionParentResolver, useGlobalSessionStatusStore } from '@/sync/global-session-status';
+import { activeSessionsInWorktreeNow, archiveWorktreeSessionsThenRemove, readSessionsInWorktree, subscribeSessionsInWorktree, withSessionsNowInWorktree, worktreeHasWorkInProgress } from './worktreeUse';
 
 const session = (id: string, directory: string): Session => ({
   id,
@@ -104,6 +106,53 @@ describe('worktree containment on Windows paths', () => {
     ]).map((entry) => entry.id);
 
     expect(ids).toEqual(['ses_root', 'ses_sub']);
+  });
+});
+
+describe('worktreeHasWorkInProgress', () => {
+  const idle = session('ses_parent', '/repo-feature');
+  const settle = () => {
+    useGlobalSessionStatusStore.setState({ activeSessionIds: new Set() });
+    useExtensionWaitsStore.setState({ bySession: new Map() });
+    setSessionParentResolver(() => undefined);
+  };
+
+  test('an idle session with nothing running for it leaves the worktree free to clean up', () => {
+    settle();
+    expect(worktreeHasWorkInProgress([idle])).toBe(false);
+    expect(worktreeHasWorkInProgress([])).toBe(false);
+  });
+
+  test('a lead holds its worktree even with nothing running', () => {
+    settle();
+    expect(worktreeHasWorkInProgress([{ ...idle, metadata: { openchamber: { lead: { at: 1 } } } }])).toBe(true);
+  });
+
+  test('an idle session holds it while its child in another folder still runs, and lets go once the child stops', () => {
+    try {
+      settle();
+      setSessionParentResolver((id) => (id === 'ses_worker' ? 'ses_parent' : undefined));
+      useGlobalSessionStatusStore.setState({ activeSessionIds: new Set(['ses_worker']) });
+      expect(worktreeHasWorkInProgress([idle])).toBe(true);
+
+      useGlobalSessionStatusStore.setState({ activeSessionIds: new Set() });
+      expect(worktreeHasWorkInProgress([idle])).toBe(false);
+    } finally {
+      settle();
+    }
+  });
+
+  test('an idle session holds it while it has an open wait', () => {
+    try {
+      settle();
+      useExtensionWaitsStore.setState({ bySession: new Map([['ses_parent', [{
+        waitId: 'w1', sessionID: 'ses_parent', directory: '/repo-feature', source: 'timer', extension: 'OpenChamber',
+        title: 'Timer', label: null, startedAt: 1, status: 'waiting' as const,
+      }]]]) });
+      expect(worktreeHasWorkInProgress([idle])).toBe(true);
+    } finally {
+      settle();
+    }
   });
 });
 

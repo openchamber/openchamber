@@ -6,6 +6,8 @@ import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/
 import { useBackgroundShellsStore } from '@/sync/background-shells';
 import type { ChildStoreManager } from '@/sync/child-store';
 import { aggregateLiveSessions } from '@/sync/live-aggregate';
+import { hasBackgroundWork, useGlobalSessionStatusStore } from '@/sync/global-session-status';
+import { isLeadSession } from '@/lib/sessionLead';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { holdChildrenInDirectory } from '@/sync/session-children-window';
 import { areChildSessionsWindowed } from '@/stores/childSessionsWindow';
@@ -98,6 +100,13 @@ export const subscribeSessionsInWorktree = (childStores: ChildStoreManager, noti
     stopLive();
     stopGlobal();
   };
+};
+
+export const worktreeHasWorkInProgress = (sessions: readonly Session[]): boolean => {
+  const { activeSessionIds } = useGlobalSessionStatusStore.getState();
+  return sessions.some((session) => (
+    isLeadSession(session) || activeSessionIds.has(session.id) || hasBackgroundWork(session.id, activeSessionIds)
+  ));
 };
 
 export type WorktreeUse = 'free' | 'busy' | 'inUse' | 'unknown';
