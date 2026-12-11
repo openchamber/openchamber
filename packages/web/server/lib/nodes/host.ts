@@ -55,6 +55,7 @@ const projectSchema = z.object({
   name: z.string(),
   identity: z.string().nullable(),
   identityUnread: z.boolean().optional(),
+  worktreesUnread: z.boolean().optional(),
   defaultBranch: z.string().nullable(),
   worktrees: z.array(z.object({ directory: z.string(), branch: z.string().nullable(), title: z.string().optional(), pinnedAt: z.number().optional(), pinList: z.string().optional() })),
 });
@@ -258,9 +259,14 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     return { connection, status, reach: 'online' as const };
   };
 
-  const readProjects = async (connection: RouteConnection, token: string) => {
+  const readProjects = async (connection: RouteConnection, token: string, previous: NodeProjectEntry[] | null) => {
     const answer = await sendToNode(connection, { path: '/api/openchamber/node/projects', headers: { authorization: `Bearer ${token}` }, timeoutMs: PROJECTS_TIMEOUT_MS });
-    return answer.status === 200 ? parseJsonAnswer(answer, projectsSchema)?.projects ?? null : null;
+    if (answer.status !== 200) return null;
+    return parseJsonAnswer(answer, projectsSchema)?.projects.map((project) => {
+      if (!project.worktreesUnread) return project;
+      const last = previous?.find((entry) => entry.directory === project.directory && entry.projectId === project.projectId);
+      return { ...project, worktrees: last?.worktrees ?? [] };
+    }) ?? null;
   };
 
   const isLive = (nodeId: string, state: NodeState) => !closed && states.get(nodeId) === state;
@@ -314,7 +320,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       state.checkedAt = now();
       if (verified || `${state.reach}:${state.route}` !== before) changed(nodeId, true);
       if (!state.readingProjects && result.status && token && now() - state.projectsReadAt >= PROJECTS_MAX_AGE_MS) {
-        state.readingProjects = readProjects(result.connection, token).then((projects) => {
+        state.readingProjects = readProjects(result.connection, token, state.projects).then((projects) => {
           if (isLive(nodeId, state) && projects && JSON.stringify(state.projects) !== JSON.stringify(projects)) {
             state.projects = projects;
             changed(nodeId, true);
