@@ -1,3 +1,31 @@
+## [2.10.0] - 2026-12-11
+
+### New
+
+- **Share one OpenCode between windows.** Turn on `openchamber.useSharedOpenCodeService` in VS Code settings and reload to share it with Desktop and other VS Code windows (thanks to @catan271).
+- Languages: OpenChamber speaks Italian and Galician (thanks to @DeoEsor, @B1NAR10).
+- Chat: search your prompts in the prompt navigator once a session has more than 20 (thanks to @svileng).
+- Themes: OpenChamber Low Contrast, light and dark.
+
+### Improvements
+
+- **Chat: keep reading and writing when the connection drops.** The open chat stays on screen with one line about the connection, and your draft waits until you send it (thanks to @sergiopadure).
+- Composer: the thinking level has its own menu beside the model again, and replies show the level after the model name.
+- Chat: Show N earlier opens all steps of a running group, and you can close the group while the agent works.
+- Archive: archiving a session stops the background commands it started (thanks to @yulia-ivashko).
+- Chat: addresses without `https://`, such as `localhost:5173`, are links (thanks to @deatheros).
+
+### Fixes
+
+- Chat: a queued message is sent once when two editor tabs are open (thanks to @IbrahimKhan12).
+- Connection: password-protected OpenCode services connect again when the OpenCode CLI starts slowly (thanks to @yulia-ivashko).
+- Chat: a file dropped from the Explorer on Windows is added once (thanks to @yulia-ivashko).
+- Chat: a sent prompt stays above its reply, and sending one mid-turn no longer makes the chat jump (thanks to @IbrahimKhan12).
+- Chat: queueing a follow-up keeps your reading position (thanks to @mv2sa).
+- Composer: `#3` followed by Enter sends your message and no longer opens the snippet dialog.
+- Composer: capitalized slash commands such as `/Init` work (thanks to @mv2sa).
+- Settings: an agent's temperature, Top P and max steps are saved (thanks to @audioscavenger).
+
 ## [2.9.1] - 2026-12-08
 
 ### New
