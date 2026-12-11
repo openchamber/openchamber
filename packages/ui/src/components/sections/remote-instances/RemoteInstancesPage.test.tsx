@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import type { DesktopHost, HostProbeResult } from '@/lib/desktopHosts';
+import type { Machine } from '@/lib/locations/nodes-api';
 
 const dom = new Window({ url: 'http://localhost/' });
 Object.assign(globalThis, {
@@ -25,7 +26,7 @@ mock.module('@/stores/useUIStore', () => ({
   useUIStore: Object.assign((select: (state: unknown) => unknown) => select(uiState), { getState: () => uiState, subscribe: () => () => {} }),
 }));
 mock.module('@/hooks/useRuntimeAPIs', () => ({ useRuntimeAPIs: () => ({}) }));
-mock.module('@/components/ui', () => ({ toast: { error() {} } }));
+mock.module('@/components/ui', () => ({ toast: { error() {}, warning() {} } }));
 
 const desktop = await import('@/lib/desktop');
 mock.module('@/lib/desktop', () => ({ ...desktop, isDesktopShell: () => true, isElectronShell: () => true }));
@@ -35,6 +36,8 @@ const baseHost: DesktopHost = {
   relay: { serverId: 'server-1', relayUrl: 'wss://relay.example/ws', hostEncPubJwk: { kty: 'EC', crv: 'P-256', x: 'x' } },
 };
 let host: DesktopHost;
+let otherHosts: DesktopHost[];
+let defaultHostId: string;
 let saved: DesktopHost[];
 let directStatus: HostProbeResult['status'];
 let directOptions: unknown[];
@@ -42,10 +45,11 @@ let relayCalls: number;
 const hosts = await import('@/lib/desktopHosts');
 mock.module('@/lib/desktopHosts', () => ({
   ...hosts,
-  desktopHostsGet: async () => ({ hosts: [host], defaultHostId: 'local' }),
+  desktopHostsGet: async () => ({ hosts: [host, ...otherHosts], defaultHostId }),
   desktopHostsSet: async (config: { hosts: DesktopHost[] }) => { saved = config.hosts; },
   desktopHostsPatch: async ({ upsert = [], remove = [], defaultHostId = 'local' }: { upsert?: DesktopHost[]; remove?: string[]; defaultHostId?: string | null }) => {
-    saved = [host].filter((entry) => !remove.includes(entry.id)).map((entry) => upsert.find((changed) => changed.id === entry.id) ?? entry);
+    saved = [host, ...otherHosts].filter((entry) => !remove.includes(entry.id)).map((entry) => upsert.find((changed) => changed.id === entry.id) ?? entry);
+    otherHosts = saved.filter((entry) => entry.id !== host.id);
     return { hosts: saved, defaultHostId };
   },
   desktopHostProbe: async (_url: string, options: unknown) => {
@@ -58,11 +62,14 @@ mock.module('@/lib/desktopHosts', () => ({
 const { I18nProvider } = await import('@/lib/i18n');
 const { useEnterprisePolicyStore } = await import('@/stores/useEnterprisePolicyStore');
 const { RemoteInstancesPage } = await import('./RemoteInstancesPage');
+const { switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
 const { createRoot } = await import('react-dom/client');
 let root: Root;
 beforeEach(() => {
   useEnterprisePolicyStore.setState({ status: 'known', remoteMachines: true });
   host = { ...baseHost };
+  otherHosts = [];
+  defaultHostId = 'local';
   saved = [];
   directStatus = 'wrong-service';
   directOptions = [];
@@ -71,9 +78,13 @@ beforeEach(() => {
   document.body.append(container);
   root = createRoot(container);
 });
+const realFetch = globalThis.fetch;
 afterEach(async () => {
   await act(async () => root.unmount());
   document.body.replaceChildren();
+  globalThis.fetch = realFetch;
+  Reflect.deleteProperty(window, '__OPENCHAMBER_LOCAL_ORIGIN__');
+  switchRuntimeEndpoint({ apiBaseUrl: '' });
 });
 
 const render = async () => {
@@ -112,3 +123,97 @@ for (const status of ['wrong-service', 'incompatible'] as const) {
     expect(document.body.textContent).not.toContain(status === 'wrong-service' ? 'Wrong service' : 'Incompatible');
   });
 }
+
+const machine = (id: string, name: string, serverId: string): Machine => ({
+  id, linked: true, removal: null, name, serverId, source: 'pairing',
+  routes: [{ kind: 'direct', label: '169.254.0.20:3000', url: 'http://169.254.0.20:3000' }], auto: true, addedAt: '', lastSeenAt: null, last: null,
+  reach: 'online', route: 'direct', error: null, errorCode: null, slots: { total: 4, busy: 0, free: 4 }, projects: null, satellite: [], checkedAt: null,
+});
+const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]')];
+const openMenu = async (name: string) => {
+  await act(async () => document.querySelector<HTMLButtonElement>(`button[aria-label="Actions for ${name}"]`)!.click());
+  return menuItems();
+};
+
+test("on this computer's server keeps a saved connection's menu open when its machine arrives", async () => {
+  Object.assign(window, { __OPENCHAMBER_LOCAL_ORIGIN__: 'http://localhost' });
+  let arrive = () => {};
+  const arrived = new Promise<void>((resolve) => { arrive = resolve; });
+  const answer = async (input: RequestInfo | URL) => {
+    if (!String(input).endsWith('/api/openchamber/nodes')) return Response.json({}, { status: 404 });
+    await arrived;
+    return Response.json({ nodes: [machine('node-1', 'Workshop', 'server-2')] });
+  };
+  Object.assign(globalThis, { fetch: answer });
+  directStatus = 'ok';
+  host = { id: 'workshop', label: 'Workshop', url: 'http://192.0.2.20:3000/', nodeId: 'node-1', serverId: 'server-2' };
+
+  await render();
+  const texts = (await openMenu('Workshop')).map((item) => item.textContent);
+  expect(texts).toContain('Edit connection');
+  expect(texts).not.toContain('Rename');
+  await act(async () => arrive());
+  expect(menuItems().map((item) => item.textContent)).toContain('Rename');
+});
+
+test("on another computer's server lists each computer once, marks that server, and removes from one list at a time", async () => {
+  let machines = [machine('there-1', 'Lab', 'server-3'), machine('there-2', 'Workshop', 'server-2')];
+  const answer = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const { pathname } = new URL(input instanceof Request ? input.url : input, 'http://localhost/');
+    if (pathname.startsWith('/studio/api/openchamber/nodes/') && init?.method === 'DELETE') {
+      machines = machines.filter(({ id }) => !pathname.endsWith(id));
+      return Response.json({ removed: true, revoked: true });
+    }
+    if (pathname === '/studio/api/openchamber/nodes') return Response.json({ nodes: machines });
+    return Response.json({}, { status: 404 });
+  };
+  Object.assign(globalThis, { fetch: answer });
+  directStatus = 'ok';
+  // Another server answers at the root of the paired one's address, and its id here is another machine's id there.
+  host = { id: 'root', label: 'Root', url: 'http://192.0.2.10:3000/', nodeId: 'there-1', serverId: 'server-0' };
+  otherHosts = [
+    { id: 'paired', label: 'Studio', url: 'http://192.0.2.10:3000/studio/', nodeId: 'here-1', serverId: 'server-1' },
+    // The same id in both lists, as after copying one computer's data to the other.
+    { id: 'workshop', label: 'Workshop', url: 'http://192.0.2.20:3000/', nodeId: 'there-2', serverId: 'server-2' },
+    { id: 'lab', label: 'Lab', url: 'http://192.0.2.30:3000/', nodeId: 'here-3', serverId: 'server-3' },
+    { id: 'new', label: 'New box', url: 'http://192.0.2.40:3000/', nodeId: 'here-4' },
+  ];
+  switchRuntimeEndpoint({ apiBaseUrl: 'http://192.0.2.10:3000/studio', runtimeKey: 'host:paired' });
+  const rows = () => [...document.querySelectorAll('[data-settings-item="machines.list"] .oc-tile:has(button[aria-label^="Actions for"])')]
+    .map((row) => row.querySelector('[title]')!.textContent + ['Current', 'Default'].filter((mark) => row.textContent!.includes(mark)).map((mark) => ` · ${mark}`).join(''));
+  const remove = async (items: HTMLElement[], action: string) => {
+    await act(async () => items.find((item) => item.textContent === action)!.click());
+    const question = document.querySelector('[role="dialog"]')!.textContent;
+    await act(async () => document.querySelector<HTMLButtonElement>('[role="dialog"] button[type="submit"]')!.click());
+    return question;
+  };
+  const lists = () => ({ server: machines.map(({ name }) => name), saved: [host, ...otherHosts].map(({ label }) => label) });
+
+  await render();
+  expect(rows()).toEqual(['Lab', 'Workshop', 'Root', 'Studio · Current', 'New box']);
+
+  const workshopItems = await openMenu('Workshop');
+  const texts = workshopItems.map((item) => item.textContent);
+  for (const action of ['Switch this window to it', 'Open in its own window', 'Open at start', 'Edit connection', 'Rename', 'Agents at once…', 'Remove connection', 'Remove from Studio']) {
+    expect(texts).toContain(action);
+  }
+  expect(texts).not.toContain('Remove');
+  expect(texts.join()).not.toContain("can't open");
+  expect(await remove(workshopItems, 'Remove connection')).toContain("This desktop app forgets how to connect to it. Workshop stays in Studio's list.");
+  expect(lists()).toEqual({ server: ['Lab', 'Workshop'], saved: ['Root', 'Studio', 'Lab', 'New box'] });
+  expect(rows()).toEqual(['Lab', 'Workshop', 'Root', 'Studio · Current', 'New box']);
+
+  // Meanwhile this computer learns which server the new connection reaches, and another window picks what opens at start; the next read of the machines picks both up.
+  defaultHostId = 'paired';
+  otherHosts = otherHosts.map((entry) => (entry.id === 'new' ? { ...entry, serverId: 'server-2' } : entry));
+  expect(await remove(await openMenu('Lab'), 'Remove from Studio')).toContain('Remove Lab from Studio?');
+  expect(lists()).toEqual({ server: ['Workshop'], saved: ['Root', 'Studio', 'Lab', 'New box'] });
+  expect(rows()).toEqual(['Workshop', 'Root', 'Studio · Current · Default', 'Lab']);
+
+  await remove(await openMenu('Lab'), 'Remove');
+  expect(lists()).toEqual({ server: ['Workshop'], saved: ['Root', 'Studio', 'New box'] });
+
+  await remove(await openMenu('Studio'), 'Remove');
+  expect(rows()).toEqual(['Workshop', 'Root']);
+  expect((await openMenu('Workshop')).at(-1)!.textContent).toBe('Remove from http://192.0.2.10:3000/studio');
+});

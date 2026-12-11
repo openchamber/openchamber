@@ -35,6 +35,7 @@ import { useAccountWindows } from './useAccountWindows';
 export interface DesktopWindows {
   hosts: DesktopHost[];
   loading: boolean;
+  otherServerName?: string | undefined;
   refresh: () => void;
   controlsFor: (host: DesktopHost) => MachineWindowControls;
   connectAccountMachine: MachineConnector;
@@ -154,10 +155,15 @@ export function MachinesSection({ windows, onAdd, canAdd, onConnectPhone, webAdd
   }
   const accountStatusKnown = accountsAvailable && lists.every(({ state }) => state.status === 'ready');
   const accountStatusLoading = accountsAvailable && lists.some(({ state }) => state.status === 'loading');
-  const rows = joinMachineRows(hubOff ? [] : machines ?? [], windows?.hosts ?? []);
-  const listedServerIds = new Set(rows.map(({ machine, hosts }) => machine?.serverId || hosts[0]?.relay?.serverId));
+  const rows = joinMachineRows(hubOff ? [] : machines ?? [], windows?.hosts ?? [], windows?.otherServerName === undefined);
+  const listedServerIds = new Set(rows.map((row) => row.serverId));
   const accountTargetVerified = accountFor !== null && machines?.find((machine) => machine.id === accountFor.machine.id)?.reach !== 'refused';
-  const pendingAccountMachines = accountMachines.machines.filter((machine) => machine.serverId && machine.nodeId === null && !listedServerIds.has(machine.serverId));
+  const accountLinks = accountMachines.machines.filter((machine) => machine.serverId && machine.nodeId === null).map((machine) => ({
+    machine,
+    busy: accountMachines.connecting === machine.serverId,
+    onConnect: () => { if (machine.serverId) void accountMachines.connect(machine.serverId); },
+  }));
+  const pendingAccountMachines = accountLinks.filter(({ machine }) => !listedServerIds.has(machine.serverId ?? undefined));
   const managedServerIds = new Set(accountMachines.machines.map((machine) => machine.serverId));
   const accountOnlyComputers = [...listedAccountComputers].filter(([serverId]) => !listedServerIds.has(serverId) && !managedServerIds.has(serverId));
   const failureText = error && !hubOff ? machineRequestErrorText(t, error, 'settings.machines.loadFailed') : null;
@@ -199,30 +205,30 @@ export function MachinesSection({ windows, onAdd, canAdd, onConnectPhone, webAdd
         <div className="grid grid-cols-1 gap-3 @3xl:grid-cols-2">
           {rows.map((row) => {
             const hubMachine = row.machine?.linked ? row.machine : null;
-            const serverId = row.machine?.serverId || row.hosts[0]?.relay?.serverId;
+            const { serverId } = row;
             const account = serverId ? accountDevices.get(serverId) : undefined;
             return (
               <MachineRow
                 key={row.key}
                 machine={row.machine}
                 controls={windows ? row.hosts.map(windows.controlsFor) : []}
+                listedOnOtherServer={row.machine && row.hosts.length > 0 ? windows?.otherServerName : undefined}
                 onChange={applyChange}
                 onPairAgain={onAdd}
                 account={account ?? (accountStatusKnown && serverId ? null : undefined)}
                 accountPending={Boolean(serverId) && accountStatusLoading}
                 onSetUpAccount={hasAccount && hubMachine && hubMachine.reach === 'online' ? () => setAccountFor({ machine: hubMachine, autoStart: false }) : undefined}
                 accountWindow={accountWindowFor(serverId)}
+                accountLink={row.machine ? undefined : accountLinks.find(({ machine }) => machine.serverId === serverId)}
               />
             );
           })}
-          {pendingAccountMachines.map((machine) => (
+          {pendingAccountMachines.map((link) => (
             <AccountMachineRow
-              key={machine.deviceId}
-              machine={machine}
-              busy={accountMachines.connecting === machine.serverId}
-              onConnect={() => { if (machine.serverId) void accountMachines.connect(machine.serverId); }}
-              accountWindow={accountWindowFor(machine.serverId)}
-              account={machine.serverId ? accountDevices.get(machine.serverId) : undefined}
+              key={link.machine.deviceId}
+              {...link}
+              accountWindow={accountWindowFor(link.machine.serverId)}
+              account={link.machine.serverId ? accountDevices.get(link.machine.serverId) : undefined}
             />
           ))}
           {accountOnlyComputers.map(([serverId, device]) => (

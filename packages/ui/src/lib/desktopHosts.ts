@@ -507,7 +507,7 @@ export const desktopHostsPatch = async ({ upsert = [], remove = [], defaultHostI
   const hosts = [...added, ...current.hosts.filter((host) => !remove.includes(host.id)).map((host) => changed.get(host.id) ?? host)];
   const next = { ...current, hosts, defaultHostId: defaultHostId === undefined ? current.defaultHostId : defaultHostId, initialHostChoiceCompleted: true };
   await desktopHostsSet(next);
-  return next;
+  return desktopHostsGet();
 };
 
 export const desktopLocalClientTokenGet = async (): Promise<string> => {
