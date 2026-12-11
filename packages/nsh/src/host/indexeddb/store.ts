@@ -147,7 +147,8 @@ export class Store {
     if (key === null) {
       if (data.generator > MAX_GENERATED) throw domError("ConstraintError", "The key generator is exhausted.");
       key = data.generator;
-      this.#tx.record(setGenerator(data, data.generator + 1), { t: "generator", store: data.name, next: data.generator + 1 });
+      const next = key + 1;
+      this.#tx.record(setGenerator(data, next), { t: "generator", store: data.name, next });
       if (data.keyPath !== null && isString(data.keyPath)) {
         const plain = revive(stored);
         inject(plain, data.keyPath, key);
