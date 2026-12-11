@@ -10,7 +10,7 @@ import type { ChipIcon } from "./chipIcons";
 
 export type ChipStyle = { fontSize: number; light: boolean; pressable: (chip: Chip) => boolean };
 
-export const CHIPS_LIKE_REACT = platform.os === "macos" || platform.os === "linux";
+export const CHIPS_LIKE_REACT = platform.os === "macos" || platform.os === "linux" || platform.os === "windows";
 
 const IMAGE_EXTENSIONS = /\.(png|jpe?g|gif|webp|heic|avif|bmp|svg|tiff?)$/i;
 

@@ -2453,17 +2453,17 @@
       ],
       "cases": 11
     },
-    "lib/fileTypeIconName.ts": {
-      "tests": [
-        "../../nsh/tools/shared-ts/cases/lib/fileTypeIconName.cases.js"
-      ],
-      "cases": 3
-    },
     "lib/fileTypeIconIds.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/fileTypeIconIds.cases.js"
       ],
       "cases": 4
+    },
+    "lib/fileTypeIconName.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/fileTypeIconName.cases.js"
+      ],
+      "cases": 3
     },
     "lib/filesystemHomeInfo.ts": {
       "tests": [

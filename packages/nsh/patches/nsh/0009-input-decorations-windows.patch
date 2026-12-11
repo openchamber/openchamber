@@ -1,0 +1,1815 @@
+diff --git a/crates/nsh-platform-windows/src/agent.rs b/crates/nsh-platform-windows/src/agent.rs
+index 1770242..74881d2 100644
+--- a/crates/nsh-platform-windows/src/agent.rs
++++ b/crates/nsh-platform-windows/src/agent.rs
+@@ -413,6 +413,12 @@ impl Native for WindowsNative {
+             .unwrap_or_else(|| Err(self.gone()))
+     }
+ 
++    fn compose(&self, text: &str) -> Result<(), String> {
++        let text = text.to_owned();
++        self.in_focused(move |s| crate::text_input::compose_focused(s, &text))
++            .unwrap_or_else(|| Err(self.gone()))
++    }
++
+     fn mouse(&self) -> bool {
+         true
+     }
+diff --git a/crates/nsh-platform-windows/src/decor.rs b/crates/nsh-platform-windows/src/decor.rs
+index 9a20a95..5466922 100644
+--- a/crates/nsh-platform-windows/src/decor.rs
++++ b/crates/nsh-platform-windows/src/decor.rs
+@@ -1237,7 +1237,7 @@ thread_local! {
+ /// The stroke style of a dashed or dotted line (`None` for solid lines,
+ /// which need none). Dashes are as long as three widths, as the gaps
+ /// between them; dots are round, two widths apart.
+-fn stroke_style(gfx: &Gfx, style: BorderStyle) -> Option<ID2D1StrokeStyle> {
++pub(crate) fn stroke_style(gfx: &Gfx, style: BorderStyle) -> Option<ID2D1StrokeStyle> {
+     if style == BorderStyle::Solid {
+         return None;
+     }
+diff --git a/crates/nsh-platform-windows/src/image.rs b/crates/nsh-platform-windows/src/image.rs
+index 0227bf3..c037884 100644
+--- a/crates/nsh-platform-windows/src/image.rs
++++ b/crates/nsh-platform-windows/src/image.rs
+@@ -244,7 +244,6 @@ impl Frame {
+     }
+ 
+     /// A frame of premultiplied BGRA pixels, rows packed.
+-    #[cfg(test)]
+     pub(crate) fn from_bgra(width: u32, height: u32, data: Vec<u8>) -> Arc<Frame> {
+         Frame::new(Pixels {
+             width,
+diff --git a/crates/nsh-platform-windows/src/input.rs b/crates/nsh-platform-windows/src/input.rs
+index e57039c..1254030 100644
+--- a/crates/nsh-platform-windows/src/input.rs
++++ b/crates/nsh-platform-windows/src/input.rs
+@@ -1169,6 +1169,12 @@ pub(crate) fn cursor(surface: &Rc<Surface>, x: f32, y: f32) -> Cursor {
+     if over_link(&hit.view, x, y) {
+         return Cursor::Hand;
+     }
++    if hit.view.kind() == ViewKind::Input {
++        let (lx, ly) = local(&hit.view, x, y);
++        if crate::text_input::pointing(&hit.view, lx, ly) {
++            return Cursor::Hand;
++        }
++    }
+     let mut view = Some(hit.view);
+     while let Some(v) = view {
+         if let Some(c) = view_cursor(&v.state()) {
+@@ -1475,6 +1481,7 @@ pub(crate) fn pointer(surface: &Rc<Surface>, event: PointerEvent) {
+             set_hovered(surface, Vec::new(), at, event.modifiers, None);
+             hover_link(surface, None, at, event.modifiers, None);
+             set_hover_item(surface, None, (x, y), event.modifiers);
++            crate::text_input::hovered(surface, None);
+         }
+     }
+ }
+@@ -2975,6 +2982,19 @@ fn hover(surface: &Rc<Surface>, x: f32, y: f32, modifiers: Modifiers, button: Op
+         };
+         set_hovered(surface, views, (x, y), modifiers, button);
+     }
++    if !pressed {
++        // An input is no hosted item to the pointer: its decorations hear
++        // the mouse here.
++        let field = hit
++            .as_ref()
++            .filter(|h| h.item.is_none() && h.view.kind() == ViewKind::Input)
++            .map(|h| &h.view);
++        let over = field.map(|view| {
++            let (lx, ly) = local(view, x, y);
++            (view, lx, ly)
++        });
++        crate::text_input::hovered(surface, over);
++    }
+     // The same pick says which link of a text the mouse is over.
+     let link = hit
+         .as_ref()
+diff --git a/crates/nsh-platform-windows/src/mount.rs b/crates/nsh-platform-windows/src/mount.rs
+index 5cd070d..ee05765 100644
+--- a/crates/nsh-platform-windows/src/mount.rs
++++ b/crates/nsh-platform-windows/src/mount.rs
+@@ -411,9 +411,11 @@ impl Mounter {
+                     crate::text_input::config(surface, view, config);
+                 }
+             }
+-            // Not drawn on this platform yet: the text shows undecorated.
+-            // docs/dev/input-decorations.md says how it will be.
+-            MountItem::InputDecorations { .. } => {}
++            MountItem::InputDecorations { id, decorations } => {
++                if let Some(view) = &self.get(*id) {
++                    crate::text_input::decorations(view, decorations.clone());
++                }
++            }
+             MountItem::InputValue { id, text, count } => {
+                 if let Some(view) = &self.get(*id)
+                     && crate::text_input::value(view, text, *count)
+diff --git a/crates/nsh-platform-windows/src/richedit.rs b/crates/nsh-platform-windows/src/richedit.rs
+index 1edd4d9..075d4bf 100644
+--- a/crates/nsh-platform-windows/src/richedit.rs
++++ b/crates/nsh-platform-windows/src/richedit.rs
+@@ -701,6 +701,85 @@ impl Editor {
+         }
+     }
+ 
++    /// RichEdit's object model of its text.
++    pub(crate) fn document(&self) -> Option<windows::Win32::UI::Controls::RichEdit::ITextDocument> {
++        self.services.cast().ok()
++    }
++
++    /// Runs `f`, which changes formats but no text: the field need not hear
++    /// what RichEdit notes of it, now or from its timer, where it would set
++    /// them again. It draws the field again by itself.
++    pub(crate) fn quietly(&self, f: impl FnOnce()) {
++        let _drawing = self.drawing();
++        let notes = self.host().notes.get();
++        f();
++        self.host().notes.set(notes);
++    }
++
++    /// Selects `start` to `end`, the caret at the end it is at now.
++    pub(crate) fn reselect(&self, start: u32, end: u32) {
++        use windows::Win32::UI::Controls::RichEdit::tomSelStartActive;
++        let Some(doc) = self.document() else {
++            return;
++        };
++        // SAFETY: calls on RichEdit's live object model.
++        unsafe {
++            let Ok(selection) = doc.GetSelection() else {
++                return;
++            };
++            let at_start = selection
++                .GetFlags()
++                .is_ok_and(|flags| flags & tomSelStartActive.0 != 0);
++            let (start, end) = (start as i32, end as i32);
++            // The anchor, then the caret.
++            let _ = if at_start {
++                selection.SetRange(end, start)
++            } else {
++                selection.SetRange(start, end)
++            };
++        }
++    }
++
++    /// Where the character at `at` starts, on its line's baseline, in client
++    /// pixels.
++    pub(crate) fn baseline(&self, at: u32) -> Option<POINT> {
++        use windows::Win32::UI::Controls::RichEdit::tomStart;
++        self.baseline_at(at, tomStart.0)
++    }
++
++    /// Where the character at `at` ends, likewise.
++    pub(crate) fn baseline_after(&self, at: u32) -> Option<POINT> {
++        use windows::Win32::UI::Controls::RichEdit::tomEnd;
++        self.baseline_at(at, tomEnd.0)
++    }
++
++    fn baseline_at(&self, at: u32, edge: i32) -> Option<POINT> {
++        use windows::Win32::{
++            Graphics::Gdi::TA_BASELINE,
++            UI::Controls::RichEdit::{tomAllowOffClient, tomClientCoord, tomConstants},
++        };
++        let doc = self.document()?;
++        let what = edge | TA_BASELINE.0 as i32 | tomAllowOffClient.0;
++        let mut p = POINT::default();
++        // SAFETY: calls on RichEdit's live object model, with out values
++        // that outlive them.
++        unsafe {
++            let range = doc.Range(at as i32, at as i32 + 1).ok()?;
++            if range
++                .GetPoint(tomConstants(what | tomClientCoord.0), &mut p.x, &mut p.y)
++                .is_ok()
++            {
++                return Some(p);
++            }
++            range
++                .GetPoint(tomConstants(what), &mut p.x, &mut p.y)
++                .ok()?;
++            tx_screen_to_client(self.host.cast_mut().cast(), &mut p)
++                .as_bool()
++                .then_some(p)
++        }
++    }
++
+     /// Sets `CFM_LCID` on only the UTF-16 range `start..end` via TOM without
+     /// touching selection, keyboard layout, or the user's undo stack.
+     pub(crate) fn set_range_lcid(&self, start: u32, end: u32, lcid: u32) {
+diff --git a/crates/nsh-platform-windows/src/text_input.rs b/crates/nsh-platform-windows/src/text_input.rs
+index d0da5e7..153c783 100644
+--- a/crates/nsh-platform-windows/src/text_input.rs
++++ b/crates/nsh-platform-windows/src/text_input.rs
+@@ -160,6 +160,10 @@ use crate::{
+     view::{Hosted, ItemPointer, NshView, WeakView},
+ };
+ 
++mod decorations;
++
++pub(crate) use decorations::{decorations, hovered, pointing};
++
+ /// `EM_SETSEL`.
+ const EM_SETSEL: u32 = 0x00B1;
+ /// `EM_CANUNDO`.
+@@ -302,6 +306,8 @@ pub(crate) struct InputState {
+     /// What RichEdit drew last (in the content box's points), reused across
+     /// unchanged frames and shown again when it cannot draw.
+     drawn: RefCell<Option<CachedDrawn>>,
++    /// The decorations of its text.
++    decor: decorations::Decor,
+     /// Bounded retry count when `record()` fails outside an IME composition.
+     record_retries: Cell<u8>,
+     /// Number of times `record()` re-recorded RichEdit into a command list.
+@@ -420,6 +426,7 @@ impl InputState {
+                 pending_inserted: Cell::new(None),
+                 placeholder: RefCell::new(None),
+                 drawn: RefCell::new(None),
++                decor: decorations::Decor::default(),
+                 record_retries: Cell::new(0),
+                 #[cfg(test)]
+                 record_count: Cell::new(0),
+@@ -630,11 +637,30 @@ impl InputState {
+         {
+             return Some(f.clone());
+         }
++        let config = self.config.borrow();
++        let s = &config.style;
++        let format = self.make_format(s.font_size.0, s.font_weight)?;
++        if config.multiline && s.line_height.0 > 0.0 {
++            // SAFETY: a COM call on the new format.
++            let _ = unsafe {
++                format.SetLineSpacing(
++                    DWRITE_LINE_SPACING_METHOD_UNIFORM,
++                    s.line_height.0,
++                    s.line_height.0 * 0.8,
++                )
++            };
++        }
++        *self.format.borrow_mut() = Some((generation, format.clone()));
++        Some(format)
++    }
++
++    /// The config's font, `size` points tall, of `weight`.
++    fn make_format(&self, size: f32, weight: u16) -> Option<IDWriteTextFormat> {
+         let config = self.config.borrow();
+         let s = &config.style;
+         let resolved = crate::text::resolve_family(
+             s.font_family.map(|f| f.name()).as_deref(),
+-            s.font_weight,
++            weight,
+             s.italic,
+         );
+         let locale_name = config
+@@ -647,14 +673,14 @@ impl InputState {
+                 .CreateTextFormat(
+                     &resolved.name,
+                     resolved.collection.as_ref(),
+-                    DWRITE_FONT_WEIGHT(s.font_weight as i32),
++                    DWRITE_FONT_WEIGHT(i32::from(weight)),
+                     if s.italic {
+                         DWRITE_FONT_STYLE_ITALIC
+                     } else {
+                         DWRITE_FONT_STYLE_NORMAL
+                     },
+                     DWRITE_FONT_STRETCH_NORMAL,
+-                    s.font_size.0.max(1.0),
++                    size.max(1.0),
+                     &locale_name,
+                 )
+                 .ok()?
+@@ -665,17 +691,6 @@ impl InputState {
+             // SAFETY: COM call on the new format with a live fallback object.
+             let _ = unsafe { format1.SetFontFallback(fallback) };
+         }
+-        if config.multiline && s.line_height.0 > 0.0 {
+-            // SAFETY: a COM call on the new format.
+-            let _ = unsafe {
+-                format.SetLineSpacing(
+-                    DWRITE_LINE_SPACING_METHOD_UNIFORM,
+-                    s.line_height.0,
+-                    s.line_height.0 * 0.8,
+-                )
+-            };
+-        }
+-        *self.format.borrow_mut() = Some((generation, format.clone()));
+         Some(format)
+     }
+ 
+@@ -1007,6 +1022,7 @@ impl InputState {
+         // Swap only after the replacement is fully populated so any failure
+         // above keeps the previous editor, its text, and its selection intact.
+         *self.editor.borrow_mut() = Some(new_editor);
++        self.decor.reformatted();
+     }
+ 
+     fn resolve_font(&self) -> (u64, crate::text::ResolvedFamily) {
+@@ -1170,6 +1186,7 @@ impl InputState {
+             e.send(EM_SETLANGOPTIONS, 0, want as isize);
+         }
+         self.update_client_on(e);
++        self.decor.reformatted();
+     }
+ 
+     fn limit_of(&self, e: &Editor) -> u32 {
+@@ -1417,6 +1434,7 @@ impl Hosted for InputState {
+             self.apply_formats_to(e, &resolved, generation);
+         }
+         self.update_client_on(e);
++        self.fit_decorations();
+         let bounds = self.client();
+         let secure = self.config.borrow().secure;
+         let key = DrawnKey {
+@@ -1460,6 +1478,7 @@ impl Hosted for InputState {
+                 self.record_retries.set(self.record_retries.get() + 1);
+                 view.changed();
+             }
++            self.place_decorations();
+         } else {
+             self.record_retries.set(0);
+         }
+@@ -1475,6 +1494,7 @@ impl Hosted for InputState {
+         // Every change of the scroll, the text or the size draws again, so
+         // a built-in bar hears of each here.
+         self.report_scroll_on(e);
++        self.draw_fills(cx);
+         let config = self.config.borrow();
+         let color = self.anim_color.get().unwrap_or(config.style.color);
+         let empty = e.is_empty();
+@@ -1531,6 +1551,7 @@ impl Hosted for InputState {
+             }
+         }
+ 
++        self.draw_labels(cx);
+         let caret = e.caret();
+         let caret_shown = self.focused.get()
+             && self.active.get()
+@@ -2298,6 +2319,8 @@ fn process(surface: &Surface, view: &NshView, input: &InputState) -> bool {
+         }
+     }
+     input.record_retries.set(0);
++    input.follow_decorations();
++    input.leave_decoration(surface, view);
+     if notes.changed || notes.composition_end {
+         input.with_editor(Editor::invalidate_empty);
+         input.follow_limit();
+@@ -2411,6 +2434,9 @@ pub(crate) fn config(surface: &Rc<Surface>, view: &NshView, config: &InputConfig
+         input.scale.set(surface.scale());
+     }
+     input.apply_formats();
++    if !input.is_composing() {
++        input.decorate();
++    }
+     if editable_changed && input.focused.get() {
+         update_ime(surface);
+     }
+@@ -2511,6 +2537,7 @@ fn set_value(view: &NshView, input: &InputState, text: &str, count: u32) {
+         let len = text.encode_utf16().count() as u32;
+         input.with_editor(|e| e.set_range_lcid(0, len, lcid));
+     }
++    input.decor.reformatted();
+     input.send(EM_SETSEL, usize::MAX >> 1, -1);
+     input.programmatic.set(false);
+     input.reported_text.replace(input.text());
+@@ -2715,6 +2742,7 @@ pub(crate) fn pointer(surface: &Rc<Surface>, view: &NshView, event: &ItemPointer
+         );
+     }
+     input.follow(view);
++    input.press_decoration(surface, view, event);
+     let content = content_rect(view, &input);
+     let (ox, oy) = input.origin.get();
+     let s = input.scale.get().max(0.01);
+@@ -2799,6 +2827,10 @@ pub(crate) fn wheel(view: &NshView, dy: f32) -> bool {
+     input.with_editor(Editor::mark_visual_dirty);
+     view.changed();
+     input.report_scroll();
++    // Its decorations scroll from under the mouse.
++    if let Some(surface) = surface_of(view) {
++        hovered(&surface, None);
++    }
+     if input.focused.get()
+         && let Some(surface) = surface_of(view)
+     {
+@@ -2846,6 +2878,10 @@ pub(crate) fn scroll_to(view: &NshView, y: Points) {
+     input.with_editor(Editor::mark_visual_dirty);
+     view.changed();
+     input.report_scroll();
++    // Its decorations scroll from under the mouse.
++    if let Some(surface) = surface_of(view) {
++        hovered(&surface, None);
++    }
+     if input.focused.get()
+         && let Some(surface) = surface_of(view)
+     {
+@@ -3108,7 +3144,7 @@ pub(crate) fn key(surface: &Rc<Surface>, event: &KeyEvent) -> bool {
+                 return true;
+             }
+             let empty = input.units().is_empty();
+-            send_key(&input, vk, m);
++            send_key(&input, vk, input.widen_deletion(vk, m));
+             // Backspace in an empty field deletes nothing but is still a
+             // key press; Shift+Delete cuts, which is no key press.
+             let changed = process(surface, &view, &input);
+@@ -3256,6 +3292,48 @@ pub(crate) fn paste_focused(
+     Ok(())
+ }
+ 
++/// The test agent's composition in the focused input: the window's input
++/// method composes `text` in place of what it composed, or with none drops
++/// it.
++#[cfg(feature = "dev")]
++pub(crate) fn compose_focused(surface: &Surface, text: &str) -> Result<(), String> {
++    use windows::Win32::UI::Input::Ime::{ImmSetCompositionStringW, SCS_SETSTR};
++    let view = focused(surface).ok_or("no focused input to compose in")?;
++    let input = input_of(&view).ok_or("the focused view is no input")?;
++    let hwnd = surface.hwnd();
++    let units: Vec<u16> = text.encode_utf16().collect();
++    // SAFETY: the context is released after use; the text outlives the call.
++    let composed = unsafe {
++        let himc = ImmGetContext(hwnd);
++        if himc.is_invalid() {
++            return Err("the window has no input method context".into());
++        }
++        let composed = if units.is_empty() {
++            ImmNotifyIME(himc, NI_COMPOSITIONSTR, CPS_CANCEL, 0)
++        } else {
++            ImmSetCompositionStringW(
++                himc,
++                SCS_SETSTR,
++                Some(units.as_ptr().cast()),
++                (units.len() * 2) as u32,
++                None,
++                0,
++            )
++        };
++        let _ = ImmReleaseContext(hwnd, himc);
++        composed.as_bool()
++    };
++    if !composed {
++        return Err(
++            "no input method composes: choose one that does (Microsoft Pinyin, Microsoft IME) \
++             for the test's window"
++                .into(),
++        );
++    }
++    process(surface, &view, &input);
++    Ok(())
++}
++
+ /// Re-evaluates whether the caret blink timer should run (called when a
+ /// surface hides, minimizes, or returns on screen).
+ pub(crate) fn update_blink() {
+diff --git a/crates/nsh-platform-windows/src/text_input/decorations.rs b/crates/nsh-platform-windows/src/text_input/decorations.rs
+new file mode 100644
+index 0000000..d99204b
+--- /dev/null
++++ b/crates/nsh-platform-windows/src/text_input/decorations.rs
+@@ -0,0 +1,928 @@
++//! The decorations of an input's text ([`nsh_core::InputDecoration`])
++//! around RichEdit, which keeps the text, its undo and its input methods.
++//!
++//! - Styles are character formats RichEdit keeps beside the text, set
++//!   through its object model (TOM) without selecting anything or adding to
++//!   the undo history ([`InputState::decorate`]).
++//! - Fills (a chip's pill, inline code) are drawn by the field under the
++//!   text, labels and icons over it. The text's drawing is transparent, and
++//!   a label over it stays in sight where the selection is opaque.
++//! - A chip's own text is next to no points tall; the spacing after its last
++//!   character makes the room of the label drawn in its place. RichEdit's
++//!   hidden text would leave nothing to space.
++//! - Atomic ranges: the caret steps over them, a selection that cuts one
++//!   takes all of it, and so does Backspace or Delete beside one.
++//!
++//! RichEdit gives typed text the format of the text before the caret, which
++//! beside a chip is next to nothing: what an edit put in is formatted as the
++//! input's text again, and so is the caret. Nothing is formatted while an
++//! input method composes: that may end the composition.
++
++use std::{collections::HashMap, sync::Arc};
++
++use nsh_core::{
++    InputDecoration,
++    input_decorations::{
++        self, ChipFit, DecorPointer, DecorState, FontBox, fill_vertical, fit_chip, has_fill,
++        icon_raster, runs, takes_no_room,
++    },
++};
++use windows::{
++    Win32::{
++        Graphics::{
++            Direct2D::{D2D1_INTERPOLATION_MODE_LINEAR, D2D1_ROUNDED_RECT},
++            DirectWrite::DWRITE_FONT_METRICS,
++        },
++        UI::Controls::RichEdit::{
++            EM_EXLINEFROMCHAR, ITextDocument, ITextFont, tomFalse, tomNone, tomSingle, tomTrue,
++        },
++    },
++    core::BOOL,
++};
++
++use super::*;
++use crate::image::Frame;
++
++#[cfg(test)]
++mod tests;
++
++/// `EM_LINEINDEX`.
++const EM_LINEINDEX: u32 = 0x00BB;
++
++/// The sizes of text that takes no room, in points, the first preferred: GDI
++/// may take one under a pixel for its default size, which shows in the room
++/// the text takes ([`InputState::shrink`]).
++const NO_ROOM: [f32; 3] = [0.05, 0.5, 1.0];
++
++/// The decorations of an input's text.
++#[derive(Default)]
++pub(crate) struct Decor {
++    state: RefCell<DecorState>,
++    pointer: RefCell<DecorPointer>,
++    /// JS's list that came while an input method composed, for when it is
++    /// done.
++    waiting: RefCell<Option<Arc<[InputDecoration]>>>,
++    /// A list was ever set: without one the input's text is left alone.
++    used: Cell<bool>,
++    /// The text the list is of.
++    text: RefCell<Vec<u16>>,
++    /// The selection, off the atomic ranges.
++    selection: Cell<(u32, u32)>,
++    /// The ranges of the text whose format may not be the input's.
++    touched: RefCell<Vec<(u32, u32)>>,
++    /// The text's formats are not the list's yet.
++    dirty: Cell<bool>,
++    /// What the chips were fitted to: the field's width and scale.
++    fitted: Cell<(u32, u32)>,
++    /// What is drawn, where the text was drawn last.
++    pieces: RefCell<Vec<Piece>>,
++    /// The how manieth in a row the press in progress is.
++    clicks: Cell<u32>,
++    icons: RefCell<HashMap<(Arc<str>, Option<u32>, u32), Option<Arc<Frame>>>>,
++}
++
++/// A piece of a decoration on one line, in the content box's points.
++struct Piece {
++    /// The decoration's index in the list.
++    index: usize,
++    x: f32,
++    y: f32,
++    width: f32,
++    height: f32,
++    /// The decoration's first piece, where its icon goes.
++    first: bool,
++    /// A chip's label.
++    label: Option<IDWriteTextLayout>,
++}
++
++/// A decoration the pointer is on, and the box of its fill in the view.
++struct Hit {
++    decoration: InputDecoration,
++    fill: Bounds<Points>,
++}
++
++impl Decor {
++    fn list(&self) -> Arc<[InputDecoration]> {
++        self.state.borrow().list().clone()
++    }
++
++    /// JS's list, of the text `text`.
++    fn set(&self, list: Arc<[InputDecoration]>, text: Vec<u16>) {
++        self.used.set(self.used.get() || !list.is_empty());
++        *self.text.borrow_mut() = text;
++        self.state.borrow_mut().set(list);
++        self.dirty.set(true);
++    }
++
++    /// The text is `text` now, the caret at `caret`: the decorations after
++    /// what changed move with their text.
++    fn text_is(&self, text: Vec<u16>, caret: u32) {
++        let Some((start, removed, inserted)) = edit(&self.text.borrow(), &text, caret as usize)
++        else {
++            return;
++        };
++        *self.text.borrow_mut() = text;
++        self.state.borrow_mut().edited(start, removed, inserted);
++        let mut touched = self.touched.borrow_mut();
++        let (end, new_end) = (start + removed, start + inserted);
++        let shift = |at: u32| at - removed + inserted;
++        for range in touched.iter_mut() {
++            if range.0 >= end {
++                *range = (shift(range.0), shift(range.1));
++            } else if range.1 > start {
++                let to = if range.1 >= end {
++                    shift(range.1)
++                } else {
++                    new_end
++                };
++                *range = (range.0.min(start), to.max(new_end));
++            }
++        }
++        touched.push((start, new_end));
++        self.dirty.set(true);
++    }
++
++    /// RichEdit's formats are anything now: new text, a new font, a new
++    /// control.
++    pub(super) fn reformatted(&self) {
++        if self.used.get() {
++            *self.touched.borrow_mut() = vec![(0, i32::MAX as u32)];
++            self.dirty.set(true);
++        }
++    }
++
++    /// Whether the decoration the mouse was over left.
++    fn left(&self) -> bool {
++        let list = self.list();
++        self.pointer.borrow_mut().retain(&list)
++    }
++}
++
++/// The edit that made `new` of `old`, after which the caret is at `caret`:
++/// where it starts and the units it removed and inserted. The caret tells
++/// which of several equal letters was typed.
++fn edit(old: &[u16], new: &[u16], caret: usize) -> Option<(u32, u32, u32)> {
++    if old == new {
++        return None;
++    }
++    let shorter = old.len().min(new.len());
++    let same_end = |from: usize, most: usize| {
++        (from..most)
++            .take_while(|i| old[old.len() - 1 - i] == new[new.len() - 1 - i])
++            .count()
++            + from
++    };
++    let after_caret = new.len().saturating_sub(caret).min(shorter);
++    let end = same_end(0, after_caret);
++    let start = old
++        .iter()
++        .zip(new)
++        .take(shorter - end)
++        .take_while(|(a, b)| a == b)
++        .count();
++    let end = same_end(end, shorter - start);
++    Some((
++        start as u32,
++        (old.len() - start - end) as u32,
++        (new.len() - start - end) as u32,
++    ))
++}
++
++/// Calls `set` with the font of the characters `start` to `end`.
++fn font(doc: &ITextDocument, start: u32, end: u32, set: impl FnOnce(&ITextFont)) {
++    let at = |at: u32| at.min(i32::MAX as u32) as i32;
++    // SAFETY: calls on RichEdit's live object model; it clamps the range to
++    // its text.
++    if let Ok(range) = unsafe { doc.Range(at(start), at(end)) }
++        && let Ok(font) = unsafe { range.GetFont() }
++    {
++        set(&font);
++    }
++}
++
++/// The input's own character format.
++#[derive(Clone, Copy)]
++struct Plain {
++    /// Points.
++    size: f32,
++    weight: i32,
++    italic: bool,
++    color: i32,
++    /// Points.
++    spacing: f32,
++}
++
++impl Plain {
++    fn of(e: &Editor) -> Plain {
++        let format = e.props().char_format;
++        Plain {
++            size: format.Base.yHeight as f32 / 20.0,
++            weight: i32::from(format.wWeight),
++            italic: format.Base.dwEffects == CFE_ITALIC,
++            color: format.Base.crTextColor.0 as i32,
++            spacing: f32::from(format.sSpacing) / 20.0,
++        }
++    }
++
++    fn set(&self, font: &ITextFont) {
++        // SAFETY: calls on a live font of RichEdit's object model.
++        unsafe {
++            let _ = font.SetSize(self.size);
++            let _ = font.SetWeight(self.weight);
++            let _ = font.SetItalic(if self.italic { tomTrue.0 } else { tomFalse.0 });
++            let _ = font.SetUnderline(tomNone.0);
++            let _ = font.SetStrikeThrough(tomFalse.0);
++            let _ = font.SetForeColor(self.color);
++            let _ = font.SetSpacing(self.spacing);
++        }
++    }
++
++    /// Whether `font` is it already, as far as a decoration sets it.
++    fn is(&self, font: &ITextFont) -> bool {
++        // SAFETY: as above.
++        unsafe {
++            font.GetSize()
++                .is_ok_and(|size| (size - self.size).abs() < 0.1)
++                && font.GetWeight().is_ok_and(|weight| weight == self.weight)
++                && font.GetForeColor().is_ok_and(|color| color == self.color)
++        }
++    }
++}
++
++impl InputState {
++    /// After RichEdit's text or selection may have changed.
++    pub(super) fn follow_decorations(&self) {
++        if !self.decor.used.get() && self.decor.waiting.borrow().is_none() {
++            return;
++        }
++        let caret = self.selection().1;
++        let text = self.units();
++        self.decor.text_is(text.clone(), caret);
++        if self.is_composing() {
++            return;
++        }
++        let waiting = self.decor.waiting.borrow_mut().take();
++        if let Some(list) = waiting {
++            self.decor.set(list, text);
++        }
++        self.decorate();
++        if !self.dragging.get() {
++            self.snap();
++        }
++        self.plain_caret();
++    }
++
++    /// The field is drawn at this width and scale: its chips fit them.
++    pub(super) fn fit_decorations(&self) {
++        let fits = (self.size.get().0.to_bits(), self.scale.get().to_bits());
++        if self.decor.fitted.replace(fits) != fits {
++            self.decor.reformatted();
++        }
++        if !self.is_composing() {
++            self.decorate();
++        }
++    }
++
++    /// Gives the text the formats of its decorations.
++    pub(super) fn decorate(&self) {
++        let width = self.size.get().0;
++        if !self.decor.dirty.get() || width <= 0.0 || self.scale.get() <= 0.0 {
++            return;
++        }
++        if !self.multiline() {
++            return;
++        }
++        self.with_editor(|e| {
++            let Some(doc) = e.document() else {
++                return;
++            };
++            self.decor.dirty.set(false);
++            let list = self.decor.list();
++            let plain = Plain::of(e);
++            let touched = self.decor.touched.take();
++            e.quietly(|| {
++                e.without_undo(|| {
++                    for (start, end) in touched {
++                        font(&doc, start, end, |font| plain.set(font));
++                    }
++                    self.style(e, &doc, &list, plain);
++                });
++            });
++            let mut touched = self.decor.touched.borrow_mut();
++            touched.extend(list.iter().map(|d| (d.start, d.end)));
++            e.mark_visual_dirty();
++        });
++    }
++
++    fn style(&self, e: &Editor, doc: &ITextDocument, list: &[InputDecoration], plain: Plain) {
++        for run in runs(list) {
++            font(doc, run.start, run.end, |font| {
++                // SAFETY: calls on a live font of RichEdit's object model.
++                unsafe {
++                    if let Some(color) = run.color {
++                        let _ = font.SetForeColor(colorref(color).0 as i32);
++                    }
++                    if let Some(weight) = run.weight {
++                        let _ = font.SetWeight(i32::from(weight));
++                    }
++                    if run.no_room {
++                        let _ = font.SetSize(NO_ROOM[0]);
++                    } else if run.font_scale > 0.0 {
++                        let _ = font.SetSize(plain.size * run.font_scale);
++                    }
++                    if run.italic {
++                        let _ = font.SetItalic(tomTrue.0);
++                    }
++                    if run.underline {
++                        let _ = font.SetUnderline(tomSingle.0);
++                    }
++                    if run.strikethrough {
++                        let _ = font.SetStrikeThrough(tomTrue.0);
++                    }
++                }
++            });
++        }
++        for d in list.iter().filter(|d| d.end > d.start) {
++            let room = match &d.label {
++                Some(label) => {
++                    let Some((chip, _)) = self.fit_label(d, label) else {
++                        continue;
++                    };
++                    (chip.room - self.shrink(e, doc, d, chip.room)).max(0.0)
++                }
++                None => d.space_after,
++            };
++            if room != 0.0 {
++                let after = plain.spacing * f32::from(u8::from(!takes_no_room(d)));
++                font(doc, d.end - 1, d.end, |font| {
++                    // SAFETY: as above.
++                    let _ = unsafe { font.SetSpacing(after + room * self.font_points()) };
++                });
++            }
++        }
++    }
++
++    /// Makes the text of `d` as small as it gets: the room it takes, in
++    /// points of the view, where a label `room` wide is to be.
++    fn shrink(&self, e: &Editor, doc: &ITextDocument, d: &InputDecoration, room: f32) -> f32 {
++        let mut taken = 0.0;
++        for size in NO_ROOM {
++            font(doc, d.start, d.end, |font| {
++                // SAFETY: as in `style`.
++                let _ = unsafe { font.SetSize(size) };
++            });
++            taken = match (e.baseline(d.start), e.baseline_after(d.end - 1)) {
++                (Some(from), Some(to)) if from.y == to.y => {
++                    (to.x - from.x) as f32 / self.scale.get()
++                }
++                _ => 0.0,
++            };
++            if taken <= room / 2.0 {
++                break;
++            }
++        }
++        taken
++    }
++
++    /// RichEdit's points in one of the view's.
++    fn font_points(&self) -> f32 {
++        let dpi = Surface::by_key(self.surface).map_or(96.0, |s| richedit::dpi(s.hwnd()));
++        self.scale.get() * 72.0 / dpi
++    }
++
++    /// The format of the label of `d`.
++    fn label_format(&self, d: &InputDecoration) -> Option<IDWriteTextFormat> {
++        let style = self.config.borrow().style;
++        let scale = if d.font_scale > 0.0 {
++            d.font_scale
++        } else {
++            1.0
++        };
++        self.make_format(
++            style.font_size.0 * scale,
++            d.weight.unwrap_or(style.font_weight),
++        )
++    }
++
++    /// The label of `d` as it fits the field, and its format.
++    fn fit_label<'a>(
++        &self,
++        d: &InputDecoration,
++        label: &'a str,
++    ) -> Option<(ChipFit<'a>, IDWriteTextFormat)> {
++        let format = self.label_format(d)?;
++        let zero = if d.max_width > 0.0 {
++            width(&self.format()?, "0")
++        } else {
++            0.0
++        };
++        let chip = fit_chip(d, label, self.size.get().0, zero, |text| {
++            width(&format, text)
++        });
++        Some((chip, format))
++    }
++
++    /// Finds where the decorations are in the text as it is drawn.
++    pub(super) fn place_decorations(&self) {
++        let list = self.decor.list();
++        let drawn = |d: &InputDecoration| has_fill(d) || d.label.is_some() || d.key.is_some();
++        if !self.multiline() || !list.iter().any(drawn) {
++            self.decor.pieces.borrow_mut().clear();
++            return;
++        }
++        let Some(format) = self.format() else {
++            return;
++        };
++        let metrics = font_box(&format, self.config.borrow().style.font_size.0);
++        let len = self.decor.text.borrow().len() as u32;
++        let pieces = self.with_editor(|e| {
++            let mut pieces = Vec::new();
++            for (index, d) in list.iter().enumerate() {
++                if !drawn(d) || d.start >= d.end || d.end > len {
++                    continue;
++                }
++                self.place(e, index, d, metrics, &mut pieces);
++            }
++            pieces
++        });
++        *self.decor.pieces.borrow_mut() = pieces.unwrap_or_default();
++    }
++
++    fn place(
++        &self,
++        e: &Editor,
++        index: usize,
++        d: &InputDecoration,
++        metrics: FontBox,
++        pieces: &mut Vec<Piece>,
++    ) {
++        let (ox, oy) = self.origin.get();
++        let s = self.scale.get().max(0.01);
++        let point =
++            |p: windows::Win32::Foundation::POINT| ((p.x - ox) as f32 / s, (p.y - oy) as f32 / s);
++        let vertical = |baseline: f32| fill_vertical(d.height, baseline, metrics);
++        if let Some(label) = &d.label {
++            let Some((chip, format)) = self.fit_label(d, label) else {
++                return;
++            };
++            // Where a line ends inside it, its room goes with its last
++            // character.
++            let last = e.baseline(d.end - 1);
++            let Some(at) = e
++                .baseline(d.start)
++                .filter(|at| last.is_none_or(|last| last.y == at.y))
++                .or(last)
++            else {
++                return;
++            };
++            let (x, baseline) = point(at);
++            let (y, height) = vertical(baseline);
++            pieces.push(Piece {
++                index,
++                x: x + d.margin,
++                y,
++                width: chip.fill,
++                height,
++                first: true,
++                label: layout(&format, &chip.label),
++            });
++            return;
++        }
++        let mut from = d.start;
++        while from < d.end {
++            let line = e.send(EM_EXLINEFROMCHAR, 0, from as isize).0.0;
++            let next = e.send(EM_LINEINDEX, (line + 1) as usize, 0).0.0;
++            let to = u32::try_from(next)
++                .ok()
++                .filter(|&next| next > from)
++                .map_or(d.end, |next| next.min(d.end));
++            // Not the line break.
++            let shown = if self.decor.text.borrow()[to as usize - 1] == u16::from(b'\n') {
++                to - 1
++            } else {
++                to
++            };
++            if shown > from
++                && let Some(at) = e.baseline(from)
++            {
++                let (x, baseline) = point(at);
++                let end = e
++                    .baseline_after(shown - 1)
++                    .filter(|end| end.y == at.y)
++                    .or_else(|| e.baseline(shown - 1));
++                let (y, height) = vertical(baseline);
++                let (x, width) = if d.block {
++                    (0.0, self.size.get().0)
++                } else {
++                    (x, end.map_or(0.0, |end| point(end).0 - x))
++                };
++                pieces.push(Piece {
++                    index,
++                    x,
++                    y,
++                    width,
++                    height,
++                    first: from == d.start,
++                    label: None,
++                });
++            }
++            from = to;
++        }
++    }
++
++    /// Draws the fills, to draw the text over.
++    pub(super) fn draw_fills(&self, cx: &DrawCx<'_>) {
++        let list = self.decor.list();
++        for piece in &*self.decor.pieces.borrow() {
++            let Some(d) = list.get(piece.index) else {
++                continue;
++            };
++            let radius = d.radius.min(piece.height / 2.0);
++            let rounded = |inset: f32| D2D1_ROUNDED_RECT {
++                rect: rect_f(
++                    piece.x + inset,
++                    piece.y + inset,
++                    (piece.width - 2.0 * inset).max(0.0),
++                    (piece.height - 2.0 * inset).max(0.0),
++                ),
++                radiusX: (radius - inset).max(0.0),
++                radiusY: (radius - inset).max(0.0),
++            };
++            // SAFETY: COM calls between BeginDraw and EndDraw.
++            unsafe {
++                if let Some(color) = d.background {
++                    cx.dc.FillRoundedRectangle(&rounded(0.0), cx.solid(color));
++                }
++                if let Some(color) = d.border {
++                    let dashes = d
++                        .border_dashed
++                        .then(|| crate::decor::stroke_style(cx.gfx, nsh_core::BorderStyle::Dashed))
++                        .flatten();
++                    cx.dc.DrawRoundedRectangle(
++                        &rounded(0.5),
++                        cx.solid(color),
++                        1.0,
++                        dashes.as_ref(),
++                    );
++                }
++            }
++        }
++    }
++
++    /// Draws the labels and icons of the chips, over the text.
++    pub(super) fn draw_labels(&self, cx: &DrawCx<'_>) {
++        let list = self.decor.list();
++        let text_color = self.config.borrow().style.color;
++        for piece in &*self.decor.pieces.borrow() {
++            let Some(d) = list.get(piece.index) else {
++                continue;
++            };
++            if let Some(label) = &piece.label {
++                let height = metrics(label).height;
++                // SAFETY: a COM call between BeginDraw and EndDraw.
++                unsafe {
++                    cx.dc.DrawTextLayout(
++                        Vector2 {
++                            X: piece.x + d.label_inset,
++                            Y: piece.y + (piece.height - height) / 2.0,
++                        },
++                        label,
++                        cx.solid(d.color.unwrap_or(text_color)),
++                        D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
++                    );
++                }
++            }
++            if piece.first {
++                self.draw_icon(cx, d, piece);
++            }
++        }
++    }
++
++    fn draw_icon(&self, cx: &DrawCx<'_>, d: &InputDecoration, piece: &Piece) {
++        let Some(svg) = &d.icon else {
++            return;
++        };
++        let tint = d.icon_color.or(d.color).filter(|_| !d.icon_original);
++        if tint.is_none() && !d.icon_original {
++            return;
++        }
++        let side = if d.icon_size > 0.0 {
++            d.icon_size
++        } else {
++            piece.height * 0.8
++        };
++        let pixels = (side * cx.scale).ceil() as u32;
++        let icon = self
++            .decor
++            .icons
++            .borrow_mut()
++            .entry((svg.clone(), tint.map(|t| t.0), pixels))
++            .or_insert_with(|| icon(svg, tint, pixels))
++            .clone();
++        let Some(icon) = icon else {
++            return;
++        };
++        let Some(bitmap) = icon.bitmap(cx.dc) else {
++            return;
++        };
++        // Its longer side is `side`; it is centered in its square.
++        let (w, h) = icon.size();
++        let scale = side / w.max(h).max(1) as f32;
++        let (w, h) = (w as f32 * scale, h as f32 * scale);
++        let at = rect_f(
++            piece.x + d.icon_inset + (side - w) / 2.0,
++            piece.y + (piece.height - h) / 2.0,
++            w,
++            h,
++        );
++        // SAFETY: a COM call between BeginDraw and EndDraw.
++        unsafe {
++            cx.dc.DrawBitmap(
++                &bitmap,
++                Some(&at),
++                1.0,
++                D2D1_INTERPOLATION_MODE_LINEAR,
++                None,
++                None,
++            );
++        }
++    }
++
++    /// Moves the selection off the atomic ranges it cuts.
++    fn snap(&self) {
++        let proposed = self.selection();
++        let old = self.decor.selection.replace(proposed);
++        let state = self.decor.state.borrow();
++        if !state.has_atomic() {
++            return;
++        }
++        let (start, end) = state.snap_selection(old, proposed);
++        drop(state);
++        if (start, end) != proposed {
++            self.decor.selection.set((start, end));
++            self.with_editor(|e| e.reselect(start, end));
++        }
++    }
++
++    /// What is typed at the caret looks as the input's text, not as the
++    /// decoration before it.
++    fn plain_caret(&self) {
++        if self.decor.list().is_empty() {
++            return;
++        }
++        let (start, end) = self.selection();
++        if start != end {
++            return;
++        }
++        self.with_editor(|e| {
++            let Some(doc) = e.document() else {
++                return;
++            };
++            // SAFETY: calls on RichEdit's live object model.
++            let Ok(font) = (unsafe { doc.GetSelection().and_then(|s| s.GetFont()) }) else {
++                return;
++            };
++            let plain = Plain::of(e);
++            if !plain.is(&font) {
++                e.quietly(|| e.without_undo(|| plain.set(&font)));
++            }
++        });
++    }
++
++    /// Backspace or Delete (`vk`) is about to delete: what it reaches into
++    /// of an atomic range it takes all of, selected here. The modifiers to
++    /// send it with.
++    pub(super) fn widen_deletion(&self, vk: u16, modifiers: Modifiers) -> Modifiers {
++        let (start, end) = self.selection();
++        if start != end || self.is_composing() || !self.decor.state.borrow().has_atomic() {
++            return modifiers;
++        }
++        let back = vk == VK_BACK.0;
++        if modifiers.ctrl && !modifiers.shift && !modifiers.alt {
++            // The word, as RichEdit selects it.
++            let arrow = if back { VK_LEFT.0 } else { VK_RIGHT.0 };
++            let select = Modifiers {
++                shift: true,
++                ..modifiers
++            };
++            send_key(self, arrow, select);
++            self.snap();
++            return if self.selection().0 == self.selection().1 {
++                modifiers
++            } else {
++                Modifiers::default()
++            };
++        }
++        let chip = self.decor.list().iter().find_map(|d| {
++            let beside = if back { d.end } else { d.start };
++            (d.atomic && beside == start).then_some((d.start, d.end))
++        });
++        if let Some((start, end)) = chip
++            && !modifiers.shift
++        {
++            self.with_editor(|e| e.reselect(start, end));
++        }
++        modifiers
++    }
++
++    /// The decoration with a key at (`x`, `y`) in `view`, the last drawn on
++    /// top.
++    fn decoration_at(&self, view: &NshView, x: f32, y: f32) -> Option<Hit> {
++        let content = content_rect(view, self);
++        let (px, py) = (x - content.origin.x.0, y - content.origin.y.0);
++        let list = self.decor.list();
++        self.decor.pieces.borrow().iter().rev().find_map(|p| {
++            let d = list.get(p.index).filter(|d| d.key.is_some())?;
++            let inside = px >= p.x && px < p.x + p.width && py >= p.y && py < p.y + p.height;
++            inside.then(|| Hit {
++                decoration: d.clone(),
++                fill: Bounds {
++                    origin: Point::new(
++                        content.origin.x + Points(p.x),
++                        content.origin.y + Points(p.y),
++                    ),
++                    size: Size::new(Points(p.width), Points(p.height)),
++                },
++            })
++        })
++    }
++
++    /// The mouse is at `at` in `view`, or left it: `onDecorationHover`.
++    fn hover_decoration(&self, surface: &Surface, view: &NshView, at: Option<(f32, f32)>) {
++        let over = at.and_then(|(x, y)| self.decoration_at(view, x, y));
++        let key = over.as_ref().and_then(|hit| hit.decoration.key.clone());
++        if self.decor.pointer.borrow_mut().hover(key) {
++            hover_event(surface, view, over.as_ref());
++        }
++    }
++
++    /// A press in `view` goes to RichEdit too: `onDecorationPress` when it
++    /// ends on the decoration it began on.
++    pub(super) fn press_decoration(&self, surface: &Surface, view: &NshView, event: &ItemPointer) {
++        let pointer = &self.decor.pointer;
++        match event.kind {
++            PointerKind::Down => {
++                self.decor.clicks.set(event.clicks.max(1));
++                let over = self.decoration_at(view, event.x, event.y);
++                let key = over.and_then(|hit| hit.decoration.key);
++                pointer.borrow_mut().press(key);
++            }
++            PointerKind::Up => {
++                let over = self.decoration_at(view, event.x, event.y);
++                let key = over.as_ref().and_then(|hit| hit.decoration.key.clone());
++                if pointer.borrow_mut().release(key.as_ref())
++                    && let Some(hit) = over
++                {
++                    send(surface, view, EventKind::DecorationPress, || {
++                        input_decorations::press_payload(
++                            &hit.decoration,
++                            hit.fill,
++                            self.decor.clicks.get(),
++                            event.modifiers.core(),
++                        )
++                    });
++                }
++            }
++            PointerKind::Cancel => pointer.borrow_mut().cancel(),
++            PointerKind::Move | PointerKind::Leave => {}
++        }
++    }
++
++    /// The decorations changed: the mouse may be over none of them now.
++    pub(super) fn leave_decoration(&self, surface: &Surface, view: &NshView) {
++        if self.decor.left() {
++            hover_event(surface, view, None);
++        }
++    }
++}
++
++fn hover_event(surface: &Surface, view: &NshView, over: Option<&Hit>) {
++    send(surface, view, EventKind::DecorationHover, || {
++        input_decorations::hover_payload(over.map(|hit| (&hit.decoration, hit.fill)))
++    });
++}
++
++/// `decorations`: how the ranges of the input's text look. A single line
++/// shows its text undecorated.
++pub(crate) fn decorations(view: &NshView, list: Arc<[InputDecoration]>) {
++    let Some(input) = input_of(view) else {
++        return;
++    };
++    if input.is_composing() {
++        input.decor.waiting.replace(Some(list));
++        return;
++    }
++    input.decor.waiting.take();
++    input.decor.set(list, input.units());
++    input.decorate();
++    input.plain_caret();
++    if let Some(surface) = surface_of(view) {
++        input.leave_decoration(&surface, view);
++    }
++    view.changed();
++}
++
++thread_local! {
++    /// The input the mouse is over.
++    static HOVERED: RefCell<Option<WeakView>> = const { RefCell::new(None) };
++}
++
++/// The mouse is over the input `over`, at a point of it, or over none.
++pub(crate) fn hovered(surface: &Surface, over: Option<(&NshView, f32, f32)>) {
++    let old = HOVERED
++        .take()
++        .and_then(|view| view.upgrade())
++        .filter(|old| over.is_none_or(|(view, ..)| view != old));
++    if let Some(old) = old
++        && let Some(input) = input_of(&old)
++    {
++        input.hover_decoration(surface, &old, None);
++    }
++    if let Some((view, x, y)) = over
++        && let Some(input) = input_of(view)
++    {
++        input.hover_decoration(surface, view, Some((x, y)));
++        HOVERED.set(Some(view.downgrade()));
++    }
++}
++
++/// Whether the mouse at (`x`, `y`) in the input `view` is on a decoration
++/// that shows the pointing hand.
++pub(crate) fn pointing(view: &NshView, x: f32, y: f32) -> bool {
++    input_of(view)
++        .and_then(|input| input.decoration_at(view, x, y))
++        .is_some_and(|hit| hit.decoration.pointer)
++}
++
++/// `text` on one line.
++fn layout(format: &IDWriteTextFormat, text: &str) -> Option<IDWriteTextLayout> {
++    let units: Vec<u16> = text.encode_utf16().collect();
++    // SAFETY: COM calls with a live format.
++    unsafe {
++        let layout = crate::gfx::dwrite()
++            .CreateTextLayout(&units, format, 1.0e6, 1.0e6)
++            .ok()?;
++        let _ = layout.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
++        Some(layout)
++    }
++}
++
++fn width(format: &IDWriteTextFormat, text: &str) -> f32 {
++    layout(format, text).map_or(0.0, |l| metrics(&l).widthIncludingTrailingWhitespace)
++}
++
++/// The box of a `size` points tall font of `format`.
++fn font_box(format: &IDWriteTextFormat, size: f32) -> FontBox {
++    // SAFETY: COM calls on a live format, with out values that outlive them.
++    let metrics = unsafe {
++        (|| {
++            let collection = format.GetFontCollection().ok()?;
++            let mut name = vec![0_u16; format.GetFontFamilyNameLength() as usize + 1];
++            format.GetFontFamilyName(&mut name).ok()?;
++            let (mut index, mut exists) = (0, BOOL(0));
++            collection
++                .FindFamilyName(
++                    windows::core::PCWSTR(name.as_ptr()),
++                    &mut index,
++                    &mut exists,
++                )
++                .ok()?;
++            if !exists.as_bool() {
++                return None;
++            }
++            let font = collection
++                .GetFontFamily(index)
++                .ok()?
++                .GetFirstMatchingFont(
++                    format.GetFontWeight(),
++                    format.GetFontStretch(),
++                    format.GetFontStyle(),
++                )
++                .ok()?;
++            let mut metrics = DWRITE_FONT_METRICS::default();
++            font.GetMetrics(&mut metrics);
++            Some(metrics)
++        })()
++    };
++    // Segoe UI's, for a font DirectWrite does not know.
++    let of = |value: Option<u16>, default: f32| match (value, &metrics) {
++        (Some(value), Some(m)) if value > 0 => {
++            f32::from(value) / f32::from(m.designUnitsPerEm.max(1)) * size
++        }
++        _ => default * size,
++    };
++    FontBox {
++        ascent: of(metrics.map(|m| m.ascent), 1.08),
++        descent: of(metrics.map(|m| m.descent), 0.25),
++        x_height: of(metrics.map(|m| m.xHeight), 0.5),
++    }
++}
++
++/// The icon of `svg`, `pixels` on its longer side.
++fn icon(svg: &str, tint: Option<Color>, pixels: u32) -> Option<Arc<Frame>> {
++    let mut raster = icon_raster(svg, tint, pixels)?;
++    for pixel in raster.pixels.chunks_exact_mut(4) {
++        pixel.swap(0, 2);
++    }
++    Some(Frame::from_bgra(raster.width, raster.height, raster.pixels))
++}
+diff --git a/crates/nsh-platform-windows/src/text_input/decorations/tests.rs b/crates/nsh-platform-windows/src/text_input/decorations/tests.rs
+new file mode 100644
+index 0000000..df529c0
+--- /dev/null
++++ b/crates/nsh-platform-windows/src/text_input/decorations/tests.rs
+@@ -0,0 +1,417 @@
++use nsh_core::{EventPayload, ROOT_ID, ViewKind};
++
++use super::*;
++
++/// A multiline input, 400 points wide.
++struct Field {
++    surface: Rc<Surface>,
++    view: NshView,
++    input: Rc<InputState>,
++}
++
++impl Field {
++    /// With `text` in it, as JS's, decorated as `list`.
++    fn new(text: &str, list: &[InputDecoration]) -> Field {
++        let surface = Surface::new(Default::default());
++        surface.resized((800, 600), 1.0);
++        let view = NshView::new(5, ViewKind::Input);
++        assert_ne!(view.id(), ROOT_ID);
++        view.state_mut().frame = Bounds::new(
++            Point::new(Points(20.0), Points(30.0)),
++            Size::new(Points(400.0), Points(120.0)),
++        );
++        view.insert_before(&surface.root, None);
++        create(&surface, &view);
++        let mut config = InputConfig {
++            multiline: true,
++            ..Default::default()
++        };
++        config.style.font_size = Points(14.0);
++        config.style.line_height = Points(26.0);
++        super::super::config(&surface, &view, &config);
++        content(
++            &view,
++            Bounds::new(Point::default(), Size::new(Points(400.0), Points(120.0))),
++        );
++        let input = input_of(&view).expect("an input");
++        value(&view, text, 0);
++        decorations(&view, list.into());
++        Field {
++            surface,
++            view,
++            input,
++        }
++    }
++
++    fn process(&self) {
++        process(&self.surface, &self.view, &self.input);
++    }
++
++    fn select(&self, start: u32, end: u32) {
++        self.input.with_editor(|e| e.reselect(start, end));
++        self.process();
++    }
++
++    /// Types `c` at the caret, as the window's `WM_CHAR` does.
++    fn types(&self, c: char) {
++        self.input.send(WM_CHAR, c as usize, 1);
++        self.process();
++    }
++
++    /// Presses `vk`.
++    fn deletes(&self, vk: u16, modifiers: Modifiers) {
++        let modifiers = self.input.widen_deletion(vk, modifiers);
++        send_key(&self.input, vk, modifiers);
++        self.process();
++    }
++
++    fn font<R>(&self, at: u32, get: impl FnOnce(&ITextFont) -> windows::core::Result<R>) -> R {
++        let editor = self.input.editor.borrow();
++        let doc = editor
++            .as_ref()
++            .and_then(Editor::document)
++            .expect("RichEdit's object model");
++        let mut got = None;
++        font(&doc, at, at + 1, |font| got = get(font).ok());
++        got.expect("the font")
++    }
++
++    fn size(&self, at: u32) -> f32 {
++        // SAFETY: a call on a live font.
++        self.font(at, |font| unsafe { font.GetSize() })
++    }
++
++    fn weight(&self, at: u32) -> i32 {
++        // SAFETY: as above.
++        self.font(at, |font| unsafe { font.GetWeight() })
++    }
++
++    /// Where the text before `at` ends, in points of the content box.
++    fn x(&self, at: u32) -> f32 {
++        let at = self
++            .input
++            .with_editor(|e| e.baseline(at))
++            .flatten()
++            .expect("a point");
++        (at.x - self.input.origin.get().0) as f32 / self.input.scale.get()
++    }
++
++    /// The middle of the decoration `index`, in the view.
++    fn middle(&self, index: usize) -> (f32, f32) {
++        self.input.place_decorations();
++        let pieces = self.input.decor.pieces.borrow();
++        let piece = pieces
++            .iter()
++            .find(|piece| piece.index == index)
++            .expect("the decoration is drawn");
++        (piece.x + piece.width / 2.0, piece.y + piece.height / 2.0)
++    }
++
++    fn pointer(&self, kind: PointerKind, (x, y): (f32, f32), clicks: u32) {
++        let event = ItemPointer {
++            kind,
++            x,
++            y,
++            clicks,
++            modifiers: Modifiers::default(),
++            button: 0,
++            pointer: 1,
++            touch: false,
++            pen: false,
++        };
++        pointer(&self.surface, &self.view, &event);
++    }
++
++    /// The keys of the events of `kind` sent since last asked.
++    fn keys(&self, kind: EventKind) -> Vec<(Option<String>, Option<f64>)> {
++        self.surface
++            .take_events()
++            .into_iter()
++            .filter(|(_, k, _)| *k == kind)
++            .map(|(_, _, payload)| {
++                let EventPayload::Map(fields) = payload else {
++                    panic!("{payload:?}");
++                };
++                let field = |name: &str| {
++                    fields
++                        .iter()
++                        .find(|(n, _)| *n == name)
++                        .map(|(_, value)| value.clone())
++                };
++                let key = match field("key") {
++                    Some(PayloadValue::Str(key)) => Some(key),
++                    _ => None,
++                };
++                let clicks = match field("clicks") {
++                    Some(PayloadValue::Number(clicks)) => Some(clicks),
++                    _ => None,
++                };
++                (key, clicks)
++            })
++            .collect()
++    }
++}
++
++impl Drop for Field {
++    fn drop(&mut self) {
++        destroyed(&self.surface);
++    }
++}
++
++fn range(start: u32, end: u32, style: impl FnOnce(&mut InputDecoration)) -> InputDecoration {
++    let mut d = InputDecoration::default();
++    d.start = start;
++    d.end = end;
++    style(&mut d);
++    d
++}
++
++fn bold(start: u32, end: u32) -> InputDecoration {
++    range(start, end, |d| d.weight = Some(700))
++}
++
++/// A chip as the composer's, named `label`.
++fn chip(start: u32, end: u32, label: &str) -> InputDecoration {
++    range(start, end, |d| {
++        d.key = Some(Arc::from(format!("chip:{start}")));
++        d.pointer = true;
++        d.atomic = true;
++        d.label = Some(label.into());
++        d.label_inset = 24.5;
++        d.space_after = 7.0;
++        d.margin = 1.0;
++        d.max_width = 288.0;
++        d.font_scale = 0.875;
++        d.height = 16.0;
++        d.background = Some(Color(0xff00_00ff));
++    })
++}
++
++/// A file mention, and the characters in it.
++const FILE: &str = "@src/api/retry.ts";
++const FILE_LEN: u32 = 17;
++
++fn units(text: &str) -> Vec<u16> {
++    text.encode_utf16().collect()
++}
++
++#[test]
++fn an_edit_is_found_by_the_caret() {
++    let of = |old: &str, new: &str, caret| edit(&units(old), &units(new), caret);
++    assert_eq!(of("abc", "abc", 1), None);
++    assert_eq!(of("abc", "abXc", 3), Some((2, 0, 1)));
++    // One more of the same letter: where the caret is.
++    assert_eq!(of("aaa", "aaaa", 1), Some((0, 0, 1)));
++    assert_eq!(of("aaa", "aaaa", 4), Some((3, 0, 1)));
++    // Backspace and Delete.
++    assert_eq!(of("abc", "ac", 1), Some((1, 1, 0)));
++    assert_eq!(of("aaa", "aa", 0), Some((0, 1, 0)));
++    // A selection typed over, and everything.
++    assert_eq!(of("see abc", "see X", 5), Some((4, 3, 1)));
++    assert_eq!(of("abc", "", 0), Some((0, 3, 0)));
++    // JS's value, whose caret goes to the end.
++    assert_eq!(of("one two", "one big two", 11), Some((4, 0, 4)));
++}
++
++#[test]
++fn decorations_are_no_text_and_no_edit() {
++    let f = Field::new("", &[]);
++    for c in "see it".chars() {
++        f.types(c);
++    }
++    decorations(&f.view, [chip(4, 6, "retry.ts"), bold(0, 3)].into());
++    assert!(f.size(4) < 2.0, "the chip's text takes no room");
++    assert_eq!(f.weight(0), 700);
++    assert_eq!(f.input.text(), "see it");
++    f.input.send(EM_UNDO, 0, 0);
++    f.process();
++    assert!(f.input.text().len() < 6, "what was typed is the last edit");
++}
++
++#[test]
++fn a_new_list_takes_the_old_ones_styles_off() {
++    let f = Field::new("see it now", &[chip(4, 6, "retry.ts"), bold(0, 3)]);
++    let plain = f.size(8);
++    decorations(&f.view, [bold(7, 10)].into());
++    assert_eq!(f.weight(0), f.weight(4));
++    assert_eq!(f.weight(8), 700);
++    assert!((f.size(4) - plain).abs() < 0.1);
++}
++
++#[test]
++fn text_typed_beside_a_chip_is_plain() {
++    let text = format!("see {FILE}");
++    let f = Field::new(&text, &[chip(4, 4 + FILE_LEN, "retry.ts")]);
++    let plain = f.size(0);
++    f.select(4 + FILE_LEN, 4 + FILE_LEN);
++    f.types('x');
++    assert_eq!(f.input.text(), format!("{text}x"));
++    assert!((f.size(4 + FILE_LEN) - plain).abs() < 0.1);
++    assert!(f.size(3 + FILE_LEN) < 2.0, "the chip stays one");
++}
++
++#[test]
++fn typing_moves_the_decorations_after_it() {
++    let f = Field::new("a b c", &[bold(2, 3)]);
++    f.select(0, 0);
++    f.types('x');
++    let list = f.input.decor.list();
++    assert_eq!((list[0].start, list[0].end), (3, 4));
++    assert_eq!(f.weight(3), 700);
++    assert_ne!(f.weight(0), 700);
++}
++
++#[test]
++fn a_chip_takes_the_room_of_its_label() {
++    for (before, after) in [("see ", " now"), ("", " now")] {
++        let start = before.len() as u32;
++        let end = start + FILE_LEN;
++        let d = chip(start, end, "retry.ts");
++        let f = Field::new(&format!("{before}{FILE}{after}"), &[d.clone()]);
++        let (fit, _) = f.input.fit_label(&d, "retry.ts").expect("a label");
++        let taken = f.x(end) - f.x(start);
++        assert!((taken - fit.room).abs() <= 1.5, "{taken} of {}", fit.room);
++        let (x, _) = f.middle(0);
++        let middle = f.x(start) + fit.room / 2.0;
++        assert!((x - middle).abs() <= 1.5, "{x} of {middle}");
++    }
++}
++
++#[test]
++fn a_chip_leaves_its_line_as_tall_as_it_was() {
++    let f = Field::new(&format!("{FILE} a\nb"), &[]);
++    let y = |at: u32| f.input.with_editor(|e| e.position(at).y);
++    let below = FILE_LEN + 3;
++    let before = y(below);
++    decorations(&f.view, [chip(0, FILE_LEN, "retry.ts")].into());
++    assert_eq!(y(below), before);
++}
++
++#[test]
++fn a_fill_goes_on_each_line_its_text_is_on() {
++    let f = Field::new(
++        "one\ntwo",
++        &[range(0, 7, |d| d.background = Some(Color(0xff00_00ff)))],
++    );
++    f.input.place_decorations();
++    let pieces = f.input.decor.pieces.borrow();
++    assert_eq!(pieces.len(), 2);
++    assert!((pieces[1].y - pieces[0].y - 26.0).abs() <= 1.0);
++    assert!(pieces.iter().all(|p| p.width > 5.0 && p.width < 60.0));
++}
++
++#[test]
++fn the_caret_steps_over_a_chip() {
++    let f = Field::new(
++        &format!("see {FILE} now"),
++        &[chip(4, 4 + FILE_LEN, "retry.ts")],
++    );
++    let (start, end) = (4, 4 + FILE_LEN);
++    f.select(start, start);
++    send_key(&f.input, VK_RIGHT.0, Modifiers::default());
++    f.process();
++    assert_eq!(f.input.selection(), (end, end));
++    send_key(&f.input, VK_LEFT.0, Modifiers::default());
++    f.process();
++    assert_eq!(f.input.selection(), (start, start));
++    f.select(2, 8);
++    assert_eq!(f.input.selection(), (2, end), "a selection takes all of it");
++}
++
++#[test]
++fn deleting_into_a_chip_takes_all_of_it_and_one_undo_brings_it_back() {
++    let text = format!("see {FILE} now");
++    let end = 4 + FILE_LEN;
++    let word = Modifiers {
++        ctrl: true,
++        ..Modifiers::default()
++    };
++    for (vk, caret, modifiers) in [
++        (VK_BACK.0, end, Modifiers::default()),
++        (VK_BACK.0, end, word),
++        (VK_DELETE.0, 4, Modifiers::default()),
++    ] {
++        let f = Field::new(&text, &[chip(4, end, "retry.ts")]);
++        f.select(caret, caret);
++        f.deletes(vk, modifiers);
++        let left = f.input.text();
++        assert!(!left.contains("retry") && !left.contains("@src"), "{left}");
++        assert!(left.starts_with("see") && left.ends_with("now"), "{left}");
++        f.input.send(EM_UNDO, 0, 0);
++        f.process();
++        assert_eq!(f.input.text(), text);
++    }
++}
++
++#[test]
++fn a_list_that_comes_while_composing_waits() {
++    let f = Field::new("see you ", &[]);
++    f.select(8, 8);
++    f.input.with_editor(Editor::start_composition);
++    replace_selection(&f.input, "ni");
++    f.process();
++    decorations(&f.view, [bold(0, 3)].into());
++    assert_ne!(f.weight(0), 700, "the text is left alone");
++    f.input.send(EM_SETSEL, 8, 10);
++    replace_selection(&f.input, "你好");
++    f.input.with_editor(Editor::end_composition);
++    f.process();
++    assert_eq!(f.input.text(), "see you 你好");
++    assert_eq!(f.weight(0), 700, "it applies once committed");
++    assert_ne!(f.weight(8), 700, "what was committed is plain");
++}
++
++#[test]
++fn a_press_on_a_chip_names_it() {
++    let f = Field::new(
++        &format!("see {FILE} now"),
++        &[chip(4, 4 + FILE_LEN, "retry.ts")],
++    );
++    f.view
++        .state_mut()
++        .events
++        .set(EventKind::DecorationPress, true);
++    f.surface.record_events();
++    let on = f.middle(0);
++    let press = |from, to, clicks| {
++        f.pointer(PointerKind::Down, from, clicks);
++        f.pointer(PointerKind::Up, to, 0);
++        f.keys(EventKind::DecorationPress)
++    };
++    let named = |clicks| (Some("chip:4".to_owned()), Some(clicks));
++    assert_eq!(press(on, on, 1), [named(1.0)]);
++    assert_eq!(press(on, on, 2), [named(2.0)]);
++    let beside = (2.0, on.1);
++    assert!(press(on, beside, 1).is_empty());
++    assert!(press(beside, on, 1).is_empty());
++    let (start, end) = f.input.selection();
++    assert!(start <= 4 && end >= start, "{start} to {end}");
++}
++
++#[test]
++fn the_mouse_over_a_chip_is_told_once() {
++    let f = Field::new(
++        &format!("see {FILE} now"),
++        &[chip(4, 4 + FILE_LEN, "retry.ts")],
++    );
++    f.view
++        .state_mut()
++        .events
++        .set(EventKind::DecorationHover, true);
++    f.surface.record_events();
++    let (x, y) = f.middle(0);
++    let over = |x: f32| {
++        hovered(&f.surface, Some((&f.view, x, y)));
++        f.keys(EventKind::DecorationHover)
++    };
++    assert_eq!(over(x), [(Some("chip:4".to_owned()), None)]);
++    assert!(over(x + 1.0).is_empty(), "still over it");
++    assert!(pointing(&f.view, x, y));
++    assert!(!pointing(&f.view, 2.0, y));
++    assert_eq!(over(2.0), [(None, None)]);
++    // A chip that goes from under it is left too.
++    over(x);
++    decorations(&f.view, [].into());
++    assert_eq!(f.keys(EventKind::DecorationHover), [(None, None)]);
++    hovered(&f.surface, None);
++}
