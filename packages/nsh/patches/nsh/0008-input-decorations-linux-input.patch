@@ -236,7 +236,7 @@ index 0000000..29383da
 +    }
 +}
 diff --git a/crates/nsh-platform-linux/src/text_decorations.rs b/crates/nsh-platform-linux/src/text_decorations.rs
-index c57048f..de85633 100644
+index c57048f..c245156 100644
 --- a/crates/nsh-platform-linux/src/text_decorations.rs
 +++ b/crates/nsh-platform-linux/src/text_decorations.rs
 @@ -8,11 +8,13 @@
@@ -289,7 +289,7 @@ index c57048f..de85633 100644
  }
  
  impl Look {
-@@ -146,6 +156,27 @@ impl Look {
+@@ -146,6 +156,25 @@ impl Look {
          }
      }
  
@@ -301,15 +301,13 @@ index c57048f..de85633 100644
 +        let text = font_box(view, font);
 +        let own = font_box(view, &keeper_font(font));
 +        let height = |font: FontBox| font.ascent + font.descent;
-+        // A line's height grows around the middle of its text.
-+        let middle = |font: FontBox| font.ascent - height(font) / 2.0;
 +        Look {
 +            unseen: true,
 +            chip: true,
 +            spacing,
 +            scale: KEEPER_SCALE as f32,
 +            line_height: (height(text) / height(own).max(0.1)).min(10.0),
-+            rise: pango_units(middle(text) - middle(own)),
++            rise: keeper_rise(text, own),
 +            ..Look::default()
 +        }
 +    }
@@ -317,7 +315,7 @@ index c57048f..de85633 100644
      fn tag(&self) -> gtk::TextTag {
          let tag = gtk::TextTag::new(None);
          if self.unseen {
-@@ -177,6 +208,12 @@ impl Look {
+@@ -177,6 +206,12 @@ impl Look {
          if self.spacing != 0 {
              tag.set_letter_spacing(self.spacing);
          }
@@ -330,7 +328,7 @@ index c57048f..de85633 100644
          tag
      }
  }
-@@ -196,7 +233,11 @@ impl Chars {
+@@ -196,7 +231,11 @@ impl Chars {
              let mut at = 0;
              let mut units: Vec<u32> = text
                  .chars()
@@ -343,7 +341,7 @@ index c57048f..de85633 100644
                  .collect();
              units.push(at);
              units
-@@ -263,6 +304,8 @@ pub(crate) struct Decor {
+@@ -263,6 +302,8 @@ pub(crate) struct Decor {
      tags: RefCell<Vec<(Look, gtk::TextTag)>>,
      /// The list's ranges in characters, for the list of that generation.
      ranges: RefCell<Option<(u64, Rc<Vec<(i32, i32)>>)>>,
@@ -352,7 +350,7 @@ index c57048f..de85633 100644
      edit: Cell<Option<Edit>>,
      /// The chips a composition beside them shows as their own text.
      lifted: RefCell<Vec<(u32, u32)>>,
-@@ -274,6 +317,8 @@ pub(crate) struct Decor {
+@@ -274,6 +315,8 @@ pub(crate) struct Decor {
      restoring: Cell<bool>,
      icons: RefCell<HashMap<IconKey, Option<gdk::Texture>>>,
      pointer: RefCell<DecorPointer>,
@@ -361,7 +359,7 @@ index c57048f..de85633 100644
      /// The pointing hand shows.
      pointing: Cell<bool>,
      /// The last press: the decoration, when (milliseconds) and the how
-@@ -288,6 +333,7 @@ impl Decor {
+@@ -288,6 +331,7 @@ impl Decor {
  
      /// JS's new list.
      pub(crate) fn set(&self, list: Arc<[InputDecoration]>) {
@@ -369,7 +367,7 @@ index c57048f..de85633 100644
          self.state.borrow_mut().set(list);
      }
  
-@@ -314,6 +360,9 @@ impl Decor {
+@@ -314,6 +358,9 @@ impl Decor {
      pub(crate) fn editor_replaced(&self) {
          self.tags.borrow_mut().clear();
          self.edit.set(None);
@@ -379,7 +377,7 @@ index c57048f..de85633 100644
          self.pointing.set(false);
      }
  
-@@ -343,7 +392,7 @@ impl Decor {
+@@ -343,7 +390,7 @@ impl Decor {
          if list.is_empty() {
              return;
          }
@@ -388,7 +386,7 @@ index c57048f..de85633 100644
          let ranges = self.char_ranges(&buffer);
          // The character of each chip that keeps its room, and how.
          let rooms: Vec<(i32, i32)> = list
-@@ -366,16 +415,10 @@ impl Decor {
+@@ -366,16 +413,10 @@ impl Decor {
              self.tag(&buffer, &look, from, to);
          }
          for (at, spacing) in rooms {
@@ -408,7 +406,7 @@ index c57048f..de85633 100644
                  let look = Look {
                      spacing: pango_units(d.space_after),
                      ..Look::default()
-@@ -385,6 +428,22 @@ impl Decor {
+@@ -385,6 +426,22 @@ impl Decor {
          }
      }
  
@@ -431,7 +429,15 @@ index c57048f..de85633 100644
      /// The character of chip `d` (the characters `start` to `end`) that
      /// keeps its room, and its letter spacing.
      fn room(
-@@ -404,7 +463,7 @@ impl Decor {
+@@ -397,14 +454,14 @@ impl Decor {
+         end: i32,
+     ) -> (i32, i32) {
+         let buffer = view.buffer();
+-        let at = if end - start > 1 { start + 1 } else { start };
++        let at = keeper_at(start, end);
+         let text = |from: i32, to: i32| {
+             let (from, to) = (buffer.iter_at_offset(from), buffer.iter_at_offset(to));
+             buffer.text(&from, &to, true)
          };
          let mut small = font.clone();
          small.set_size(NO_ROOM);
@@ -440,7 +446,7 @@ index c57048f..de85633 100644
              + width(view, &small, &text(start, at))
              + width(view, &small, &text(at + 1, end));
          let room = self.fit(view, font, d, label).room;
-@@ -467,7 +526,7 @@ impl Decor {
+@@ -467,7 +524,7 @@ impl Decor {
          {
              return ranges.clone();
          }
@@ -449,7 +455,7 @@ index c57048f..de85633 100644
          let ranges: Vec<_> = state
              .list()
              .iter()
-@@ -505,27 +564,28 @@ impl Decor {
+@@ -505,27 +562,28 @@ impl Decor {
  
      /// The user is about to insert `text` at `at`.
      pub(crate) fn inserting(&self, buffer: &gtk::TextBuffer, at: &gtk::TextIter, text: &str) {
@@ -491,7 +497,7 @@ index c57048f..de85633 100644
      }
  
      /// The edit noted last is not made after all.
-@@ -546,7 +606,9 @@ impl Decor {
+@@ -546,7 +604,9 @@ impl Decor {
              let end = buffer.iter_at_offset(edit.at + edit.chars);
              self.untag(buffer, &start, &end);
          }
@@ -502,7 +508,7 @@ index c57048f..de85633 100644
      }
  
      /// The selection of `buffer` changed: it moves off the atomic ranges it
-@@ -555,7 +617,7 @@ impl Decor {
+@@ -555,7 +615,7 @@ impl Decor {
          if self.snapping.get() || !self.state.borrow().has_atomic() {
              return;
          }
@@ -511,7 +517,7 @@ index c57048f..de85633 100644
          let proposed = selection(buffer, &chars);
          let old = self.selection.replace(proposed);
          let (start, end) = self.state.borrow().snap_selection(old, proposed);
-@@ -634,7 +696,7 @@ impl Decor {
+@@ -634,7 +694,7 @@ impl Decor {
          if !state.has_atomic() {
              return None;
          }
@@ -520,7 +526,37 @@ index c57048f..de85633 100644
          let (start, end) = state.atomic_edit(chars.unit(from.offset()), chars.unit(to.offset()))?;
          Some((
              buffer.iter_at_offset(chars.at(start)),
-@@ -833,27 +895,27 @@ impl Decor {
+@@ -666,6 +726,7 @@ impl Decor {
+         let to = to.offset();
+         let ranges = self.char_ranges(&buffer);
+         let lifted = self.lifted.borrow();
++        let mut keeper_ascent = None;
+         for (d, &(start, end)) in list.iter().zip(ranges.iter()) {
+             if end <= from
+                 || start >= to
+@@ -680,10 +741,18 @@ impl Decor {
+                 fill_vertical(d.height, baseline, metrics)
+             };
+             if let Some(label) = d.label.as_deref() {
+-                let line = view.iter_location(&buffer.iter_at_offset(start));
++                let first = view.iter_location(&buffer.iter_at_offset(start));
++                // GTK gives a character's run box, not the line's. The
++                // first character is almost zero-sized in a longer chip.
++                let keeper = view.iter_location(&buffer.iter_at_offset(keeper_at(start, end)));
++                let ascent = *keeper_ascent.get_or_insert_with(|| {
++                    let own = font_box(view, &keeper_font(&font));
++                    own.ascent + keeper_rise(metrics, own) as f32 / pango::SCALE as f32
++                });
++                let baseline = keeper.y() as f32 + ascent;
+                 let chip = self.fit(view, &font, d, label);
+-                let (top, height) = place(&line);
+-                let rect = graphene::Rect::new(line.x() as f32 + d.margin, top, chip.fill, height);
++                let (top, height) = fill_vertical(d.height, baseline, metrics);
++                let rect = graphene::Rect::new(first.x() as f32 + d.margin, top, chip.fill, height);
+                 out.push(Piece {
+                     decoration: d,
+                     rect,
+@@ -833,27 +902,27 @@ impl Decor {
              })
      }
  
@@ -558,7 +594,7 @@ index c57048f..de85633 100644
      }
  
      /// The main button or a finger went down at `at` in `view`; any other
-@@ -861,9 +923,19 @@ impl Decor {
+@@ -861,9 +930,19 @@ impl Decor {
      pub(crate) fn press(&self, view: &gtk::TextView, at: Option<(f64, f64)>) {
          let over = at.and_then(|at| self.at(view, at));
          let key = over.and_then(|hit| hit.decoration.key);
@@ -578,7 +614,7 @@ index c57048f..de85633 100644
      /// It came up at `at`, at `time` (milliseconds): the decoration that
      /// presses, and the how manieth time in a row.
      pub(crate) fn release(
-@@ -872,6 +944,10 @@ impl Decor {
+@@ -872,6 +951,10 @@ impl Decor {
          at: Option<(f64, f64)>,
          time: u32,
      ) -> Option<(Hit, u32)> {
@@ -589,7 +625,7 @@ index c57048f..de85633 100644
          let over = at.and_then(|at| self.at(view, at));
          let key = over.as_ref().and_then(|hit| hit.decoration.key.clone());
          if !self.pointer.borrow_mut().release(key.as_ref()) {
-@@ -890,6 +966,7 @@ impl Decor {
+@@ -890,6 +973,7 @@ impl Decor {
  
      /// The press turned into something else.
      pub(crate) fn cancel_press(&self) {
@@ -597,7 +633,7 @@ index c57048f..de85633 100644
          self.pointer.borrow_mut().cancel();
      }
  }
-@@ -936,6 +1013,13 @@ fn font_box(view: &gtk::TextView, font: &pango::FontDescription) -> FontBox {
+@@ -936,6 +1020,23 @@ fn font_box(view: &gtk::TextView, font: &pango::FontDescription) -> FontBox {
      }
  }
  
@@ -608,11 +644,21 @@ index c57048f..de85633 100644
 +    font
 +}
 +
++fn keeper_at(start: i32, end: i32) -> i32 {
++    if end - start > 1 { start + 1 } else { start }
++}
++
++/// Aligns the middle of the keeper's logical box with the input font's box.
++fn keeper_rise(text: FontBox, own: FontBox) -> i32 {
++    let middle = |font: FontBox| (font.ascent - font.descent) / 2.0;
++    pango_units(middle(text) - middle(own))
++}
++
  /// The font of the label of `d` in an input of `font`.
  fn label_font(font: &pango::FontDescription, d: &InputDecoration) -> pango::FontDescription {
      let mut font = font.clone();
 diff --git a/crates/nsh-platform-linux/src/text_decorations/tests.rs b/crates/nsh-platform-linux/src/text_decorations/tests.rs
-index df6ced6..69537c6 100644
+index df6ced6..6e7da4a 100644
 --- a/crates/nsh-platform-linux/src/text_decorations/tests.rs
 +++ b/crates/nsh-platform-linux/src/text_decorations/tests.rs
 @@ -1,119 +1,21 @@
@@ -774,7 +820,7 @@ index df6ced6..69537c6 100644
          c.buffer().undo();
          assert_eq!(c.value(), "", "what was typed is the last edit");
          c.close();
-@@ -352,20 +258,53 @@ fn a_chip_takes_the_room_of_its_label() {
+@@ -352,20 +258,88 @@ fn a_chip_takes_the_room_of_its_label() {
  #[test]
  fn a_chip_leaves_its_line_as_tall_as_it_was() {
      run(|| {
@@ -811,37 +857,70 @@ index df6ced6..69537c6 100644
 +fn a_selected_chip_shows_nothing_of_its_text() {
 +    run(|| {
 +        let text = format!("see {FILE}");
-+        // No label to draw: nothing in the chip is the text's green.
++        // An empty label leaves the original glyphs as the only possible green.
 +        let c = Composer::new(&text, &[chip(4, 4 + FILE_LEN, "")]);
++        crate::text_input::focus(&c.view);
 +        c.text.set_cursor_visible(false);
 +        let buffer = c.buffer();
 +        buffer.select_range(&buffer.start_iter(), &buffer.end_iter());
-+        let fill = c.fills()[0];
 +        let green = |rect: &graphene::Rect| {
 +            let pixels = pixels(&c, rect);
-+            pixels
-+                .as_chunks::<4>()
-+                .0
++            let (rgba, _) = pixels.as_chunks::<4>();
++            let count = rgba
 +                .iter()
 +                .filter(|p| p[1] > 60 && p[1] > p[0] && p[1] > p[2])
-+                .count()
++                .count();
++            let strongest = rgba
++                .iter()
++                .max_by_key(|p| i16::from(p[1]) - i16::from(p[0].max(p[2])))
++                .copied();
++            (count, strongest)
          };
 -        assert!(wait_until(|| height(0) > 0 && height(1) > 0));
 -        let plain = height(0);
 -        c.decorate(&[chip(0, FILE_LEN, "retry.ts")]);
--        assert!(
++        let line = || c.text.line_yrange(&buffer.start_iter());
++        assert!(wait_until(|| line().1 > 0), "line box: {:?}", line());
++        let (top, height) = line();
++        let plain = c.text.iter_location(&buffer.start_iter());
++        let see = graphene::Rect::new(
++            plain.x() as f32, top as f32, c.x(3) - plain.x() as f32, height as f32,
++        );
++        let chip = graphene::Rect::new(
++            c.x(4), top as f32, c.x(4 + FILE_LEN as i32) - c.x(4), height as f32,
++        );
++        let space = ((c.x(3) + c.x(4)) / 2.0, top as f32 + height as f32 / 2.0);
++        let selection_color = || pixel(&c, space.0, space.1);
++        let selection = || buffer.selection_bounds().map(|(a, b)| (a.offset(), b.offset()));
+         assert!(
 -            wait_until(|| height(0) == plain),
 -            "{} from {plain}",
 -            height(0)
--        );
++            wait_until(|| {
++                let [r, g, b, _] = selection_color();
++                b > 50 && b > r && b > g && green(&see).0 > 0
++            }),
++            "selected text must be visible: selection {:?}, RGBA {:?} at {space:?}, green {:?} in {see:?}, fill {:?}",
++            selection(), selection_color(), green(&see), c.fills()
++        );
++        let fill = c.fills()[0];
++        let font = c.decor().font.borrow().clone().expect("a font");
++        let metrics = font_box(&c.text, &font);
++        let (want_y, _) = fill_vertical(16.0, plain.y() as f32 + metrics.ascent, metrics);
++        assert!(
++            (fill.y() - want_y).abs() <= 1.5,
++            "chip fill {fill:?}, expected top {want_y}, adjacent glyph {plain:?}, line {top}+{height}"
++        );
++        assert_eq!(
++            green(&chip).0, 0,
++            "chip text showed: green {:?} in {chip:?}, fill {fill:?}, selection {:?}, selection RGBA {:?}",
++            green(&chip), selection(), selection_color()
+         );
 -        assert_eq!(height(1), plain);
-+        let see = graphene::Rect::new(0.0, fill.y(), fill.x() - 4.0, fill.height());
-+        assert!(wait_until(|| green(&see) > 0), "the text beside it shows");
-+        assert_eq!(green(&fill), 0);
          c.close();
      });
  }
-@@ -460,31 +399,45 @@ fn an_undo_takes_back_what_was_typed_and_no_more() {
+@@ -460,31 +434,45 @@ fn an_undo_takes_back_what_was_typed_and_no_more() {
      });
  }
  
@@ -900,7 +979,46 @@ index df6ced6..69537c6 100644
  }
  
  #[test]
-@@ -596,31 +549,199 @@ fn a_press_on_a_chip_names_it() {
+@@ -514,19 +502,33 @@ fn fills_are_drawn_where_the_text_is() {
+ #[test]
+ fn the_fills_of_a_code_block_hug_their_lines() {
+     run(|| {
+-        // As the composer sends a fence: a range for every line.
++        // The opening, code and closing each have a range.
+         let c = Composer::new(
+             "```\nlet a = 1;\n```",
+             &[filled(0, 3), filled(4, 14), filled(15, 18)],
+         );
++        // GTK validates paragraph tops in an idle, after set_text.
++        let boxes = || [0, 1, 2].map(|index| {
++            let at = c.buffer().iter_at_line(index).expect("a line");
++            c.text.line_yrange(&at)
++        });
++        assert!(
++            wait_until(|| {
++                let boxes = boxes();
++                boxes.iter().all(|&(_, height)| height > 0)
++                    && boxes.windows(2).all(|pair| pair[0].0 < pair[1].0)
++            }),
++            "layout did not settle: lines {:?}, fills {:?}", boxes(), c.fills()
++        );
+         let fills = c.fills();
+-        assert_eq!(fills.len(), 3);
+-        assert!(fills[1].width() > 2.0 * fills[0].width());
+-        assert!(fills[1].width() < 200.0, "not the input's width");
++        assert_eq!(fills.len(), 3, "fills {fills:?}, lines {:?}", boxes());
++        assert!(fills[1].width() > 2.0 * fills[0].width(), "fills {fills:?}");
++        assert!(fills[1].width() < 200.0, "not the input's width: {fills:?}");
+         for pair in fills.windows(2) {
+             assert!(
+                 pair[0].y() + pair[0].height() < pair[1].y(),
+-                "the page shows between the lines"
++                "the page shows between the lines: fills {fills:?}, line boxes {:?}",
++                boxes()
+             );
+         }
+         c.close();
+@@ -596,31 +598,218 @@ fn a_press_on_a_chip_names_it() {
  
  #[test]
  fn the_mouse_over_a_chip_is_told_once() {
@@ -976,6 +1094,8 @@ index df6ced6..69537c6 100644
 +#[cfg(feature = "dev")]
 +#[test]
 +fn a_real_mouse_hovers_and_presses_a_chip() {
++    use std::time::Duration;
++
 +    use nsh_core::{EventKind, EventMask, EventPayload, PayloadValue};
 +
 +    use crate::{surface::tests::SENT, xtest::Xtest};
@@ -1054,18 +1174,35 @@ index df6ced6..69537c6 100644
 +                wait_until(|| key(EventKind::DecorationHover) == [named.clone(), named.clone()]),
 +                "an edit can move the anchor without moving the mouse"
 +            );
-+            // A selection drag can return to its starting chip before release.
++            // GTK's second quick click selects words. Start a fresh
++            // character-selection gesture, with no selection to drag out.
++            let click_ms = c.text.settings().gtk_double_click_time().max(0) as u64;
++            let fresh = Rc::new(Cell::new(false));
++            let elapsed = fresh.clone();
++            glib::timeout_add_local_once(Duration::from_millis(click_ms + 1), move || elapsed.set(true));
++            assert!(wait_until(|| fresh.get()), "GTK double-click timeout {click_ms} ms");
++            c.place(4 + FILE_LEN as i32 + 2);
++            let on = middle(&c, &c.fills()[0]);
++            let beside = (f64::from(c.x(1)), on.1);
++            to(on);
 +            x.button(1, true).expect("XTest presses");
 +            to(beside);
-+            assert!(
-+                wait_until(|| c.buffer().selection_bounds().is_some_and(|(from, _)| from.offset() == 0)),
-+                "the drag extended the selection"
-+            );
++            let selection = || c.buffer().selection_bounds().map(|(a, b)| (a.offset(), b.offset()));
++            let extended = wait_until(|| selection().is_some_and(|(from, end)| from < 4 && end >= 4));
++            let at_beside = selection();
 +            to(on);
 +            x.button(1, false).expect("XTest releases");
 +            to(beside);
-+            assert!(wait_until(|| cursor().as_deref() == Some("text")));
-+            assert_eq!(key(EventKind::DecorationPress).len(), 1);
++            let away = wait_until(|| cursor().as_deref() == Some("text"));
++            assert!(
++                extended && away,
++                "drag {on:?} to {beside:?} and back: selection {at_beside:?}, after {:?}, cursor {:?}, fills {:?}, threshold {}",
++                selection(), cursor(), c.fills(), c.text.settings().gtk_dnd_drag_threshold()
++            );
++            assert_eq!(
++                key(EventKind::DecorationPress).len(), 1,
++                "the returning drag {on:?} to {beside:?} selected {at_beside:?}, now {:?}", selection()
++            );
 +            to(on);
 +            assert!(wait_until(|| cursor().as_deref() == Some("pointer")));
 +            // One let go of beside the chip presses none.
@@ -1111,7 +1248,7 @@ index df6ced6..69537c6 100644
          c.close();
      });
  }
-@@ -629,7 +750,7 @@ fn the_mouse_over_a_chip_is_told_once() {
+@@ -629,7 +818,7 @@ fn the_mouse_over_a_chip_is_told_once() {
  fn a_list_that_comes_while_composing_waits_for_the_commit() {
      run(|| {
          let c = Composer::new("see you ", &[]);
@@ -1120,7 +1257,7 @@ index df6ced6..69537c6 100644
          c.place(8);
          // Pinyin.
          for text in ["n", "ni", "ni h", "ni hao"] {
-@@ -650,7 +771,7 @@ fn a_list_that_comes_while_composing_waits_for_the_commit() {
+@@ -650,7 +839,7 @@ fn a_list_that_comes_while_composing_waits_for_the_commit() {
  fn a_list_that_comes_while_composing_waits_for_the_cancel() {
      run(|| {
          let c = Composer::new("see you ", &[]);
@@ -1129,7 +1266,7 @@ index df6ced6..69537c6 100644
          c.place(8);
          im.compose("ni");
          c.decorate(&[bold(0, 3)]);
-@@ -669,7 +790,7 @@ fn what_is_composed_beside_a_chip_shows() {
+@@ -669,7 +858,7 @@ fn what_is_composed_beside_a_chip_shows() {
      run(|| {
          for caret in [0, FILE_LEN as i32] {
              let c = Composer::new(FILE, &[chip(0, FILE_LEN, "retry.ts")]);
@@ -1138,7 +1275,7 @@ index df6ced6..69537c6 100644
              c.place(caret);
              assert_eq!(c.fills().len(), 1);
              im.compose("にほんご");
-@@ -706,7 +827,7 @@ fn what_is_composed_beside_a_chip_shows() {
+@@ -706,7 +895,7 @@ fn what_is_composed_beside_a_chip_shows() {
  fn kana_commits_beside_a_chip() {
      run(|| {
          let c = Composer::new(FILE, &[chip(0, FILE_LEN, "retry.ts")]);
@@ -1147,7 +1284,7 @@ index df6ced6..69537c6 100644
          let range = || {
              let list = c.decor().list();
              (list[0].start, list[0].end)
-@@ -740,7 +861,7 @@ fn kana_commits_beside_a_chip() {
+@@ -740,7 +929,7 @@ fn kana_commits_beside_a_chip() {
  fn deleting_what_is_composed_leaves_the_chip() {
      run(|| {
          let c = Composer::new(FILE, &[chip(0, FILE_LEN, "retry.ts")]);

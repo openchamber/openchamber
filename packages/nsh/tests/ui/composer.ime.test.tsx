@@ -104,8 +104,15 @@ describe("Composer with input methods", () => {
     if (!app) return;
     await compose(app, [mark("かんじ")]);
     await app.paste(INPUT, { files: ["tests/fixtures/shot.png"] });
-    await app.waitUntil(() => app.value(INPUT) === "かんじ [image.png] ");
-    expect(app.shows("id:attachment-image.png")).toBe(true);
+    // AppKit receives image data without a filename. The other test agents pass the fixture name.
+    const filename = onMac(app) ? "image.png" : "shot.png";
+    const expected = `かんじ [${filename}] `;
+    await app.waitUntil(() => app.value(INPUT) === expected).catch(() => {
+      throw new Error(
+        `Expected ${JSON.stringify(expected)}, got ${JSON.stringify(app.value(INPUT))}; compositions: ${JSON.stringify(compositions(app))}`,
+      );
+    });
+    expect(app.shows(`id:attachment-${filename}`)).toBe(true);
   });
 
   test("Send right after a paste during a composition sends the paste too", async () => {
@@ -138,7 +145,7 @@ describe("Composer with input methods", () => {
     await app.waitUntil(() => app.value(INPUT) === "café");
   });
 
-  test("the accent menu of a held key replaces the letter", async () => {
+  test("macOS: the accent menu of a held key replaces the letter", async () => {
     const app = await openNative();
     if (!app || !onMac(app)) return;
     await app.type(INPUT, "nai");
@@ -184,9 +191,10 @@ describe("Composer with input methods", () => {
     expect(app.value(INPUT)).toBe("x");
   });
 
-  test("selecting transcript text keeps the composer typing", async () => {
+  test("macOS: selecting transcript text keeps the composer typing", async () => {
     const app = await openNative();
-    if (!app) return;
+    // GTK moves focus to the selected area so its copy and selection keys reach it.
+    if (!app || !onMac(app)) return;
     await app.type(INPUT, "draft");
     await app.drag("id:line-1", { x: 160, y: 0 });
     await app.keyboard.press("y");
