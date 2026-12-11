@@ -18,7 +18,10 @@ const idBytes = (id: string) => {
   return out;
 };
 const lengthOf = (log: Log) => log.frames.reduce((sum, frame) => sum + 12 + frame.length, 16);
-const listOf = (bytes: unknown) => (Array.isArray(bytes) ? (bytes as number[]) : Object.values(bytes as Record<string, number>));
+// What a stand-in gets for a Uint8Array argument: the bridge's JSON, an object with numeric keys (or an array).
+type Payload = readonly number[] | Readonly<Record<string, number>>;
+
+const listOf = (bytes: Payload) => Object.values(bytes);
 
 let ids = 0;
 const nextId = () => (++ids).toString(16).padStart(16, "0");
@@ -44,7 +47,7 @@ function disk(options: { refuse?: string } = {}) {
       }
       return [tail ? 0 : 1, ...idBytes(log.id), ...u64(end), ...body];
     },
-    "IdbFiles.append": (name: string, file: string, offset: number, payload: unknown) => {
+    "IdbFiles.append": (name: string, file: string, offset: number, payload: Payload) => {
       if (name === options.refuse) throw nativeError("ERR_IDB_WRITE", "writing an IndexedDB transaction: No space left on device");
       const log = logs.get(name);
       if (!log) {
@@ -59,7 +62,7 @@ function disk(options: { refuse?: string } = {}) {
       appends.push(name);
       return { file: log.id, end: lengthOf(log) };
     },
-    "IdbFiles.replace": (name: string, file: string, offset: number, payload: unknown) => {
+    "IdbFiles.replace": (name: string, file: string, offset: number, payload: Payload) => {
       const log = logs.get(name);
       if (!log || log.id !== file || lengthOf(log) !== offset) throw nativeError("ERR_IDB_STALE");
       const replaced = { id: nextId(), frames: [listOf(payload)] };
@@ -138,7 +141,7 @@ test("a transaction another VM's commit overtook aborts instead of writing over 
   // Before the fourth, another VM appends the second frame again (k=other) to the same log.
   let appends = 0;
   let other: number[] = [];
-  const append = (name: string, file: string, offset: number, payload: unknown) => {
+  const append = (name: string, file: string, offset: number, payload: Payload) => {
     appends += 1;
     if (appends === 2) other = listOf(payload);
     if (appends === 4) logs.get(name)?.frames.push(other);
@@ -158,7 +161,7 @@ test("a write queued while another VM compacted the file lands in the reread dat
   // The app's appends to "compacted": 1 the upgrade, 2 put k1. After the second, another VM
   // compacts: the same frames under a new file id, so this VM's next transaction rereads it whole.
   let appends = 0;
-  const append = (name: string, file: string, offset: number, payload: unknown) => {
+  const append = (name: string, file: string, offset: number, payload: Payload) => {
     const position = files["IdbFiles.append"](name, file, offset, payload);
     appends += 1;
     const log = logs.get(name);
@@ -182,7 +185,7 @@ test("a failed write the disk may still hold is never reported as a clean abort,
   // "uncertain": the second append lands in the log, then fails and cannot be undone
   // (ERR_IDB_UNCERTAIN). "unsynced": the file is created, then its directory sync fails.
   const calls: string[] = [];
-  const append = (name: string, file: string, offset: number, payload: unknown) => {
+  const append = (name: string, file: string, offset: number, payload: Payload) => {
     calls.push(name);
     const position = files["IdbFiles.append"](name, file, offset, payload);
     if (name === "uncertain" && calls.filter((call) => call === name).length === 2) throw nativeError("ERR_IDB_UNCERTAIN");

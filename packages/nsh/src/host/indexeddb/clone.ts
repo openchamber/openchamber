@@ -1,14 +1,22 @@
-// Structured clone for the host IndexedDB: a value is serialized when it is stored, as a
-// browser's store does, so later changes to the caller's object never reach the
-// database, a read gives a fresh copy, and the same bytes go to disk.
-//
-// Kept: undefined, null, booleans, numbers, bigints, strings, Date, RegExp (source and
-// flags), ArrayBuffer, DataView and the typed arrays (copies of their bytes), arrays (with
-// their own enumerable properties), plain objects, Map, Set, Error (name and message),
-// Blob and File, and shared or cyclic references. A function, a symbol or a platform
-// object (a CryptoKey, a Promise, a WeakMap) throws DataCloneError, as in a browser;
-// nothing is dropped silently. Blobs are immutable, so the clone holds the Blob itself;
-// its bytes are read when a transaction is written to disk.
+export type Cloneable =
+  | undefined
+  | null
+  | boolean
+  | number
+  | bigint
+  | string
+  | Date
+  | RegExp
+  | ArrayBuffer
+  | ArrayBufferView
+  | Blob
+  | Error
+  | readonly Cloneable[]
+  | ReadonlyMap<Cloneable, Cloneable>
+  | ReadonlySet<Cloneable>
+  | CloneableRecord;
+
+export type CloneableRecord = { readonly [key: string]: Cloneable };
 
 export type Clone = { readonly bytes: Uint8Array; readonly blobs: readonly Blob[] };
 
@@ -36,6 +44,31 @@ const Tag = {
 
 const TYPED = [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array] as const;
 
+function typedView(kind: number, buffer: ArrayBuffer): ArrayBufferView {
+  switch (kind) {
+    case 0: return new Int8Array(buffer);
+    case 1: return new Uint8Array(buffer);
+    case 2: return new Uint8ClampedArray(buffer);
+    case 3: return new Int16Array(buffer);
+    case 4: return new Uint16Array(buffer);
+    case 5: return new Int32Array(buffer);
+    case 6: return new Uint32Array(buffer);
+    case 7: return new Float32Array(buffer);
+    case 8: return new Float64Array(buffer);
+    case 9: return new BigInt64Array(buffer);
+    case 10: return new BigUint64Array(buffer);
+    default: throw new RangeError("IndexedDB data holds an unknown typed array");
+  }
+}
+
+const isPrimitive = (value: Cloneable): boolean => Object(value) !== value;
+
+export const isString = (value: Cloneable): value is string => isPrimitive(value) && Object(value) instanceof String;
+
+export const isNumber = (value: Cloneable): value is number => isPrimitive(value) && Object(value) instanceof Number;
+
+const isBigInt = (value: Cloneable): value is bigint => isPrimitive(value) && Object(value) instanceof BigInt;
+
 const utf8 = new TextEncoder();
 const text = new TextDecoder();
 
@@ -59,7 +92,6 @@ export class Writer {
   }
 
   u8(value: number): void {
-    // Reserve first: it may replace #buffer and #view, which must be read after it.
     const at = this.#reserve(1);
     this.#view.setUint8(at, value);
   }
@@ -122,7 +154,7 @@ export class Reader {
     return this.#view.getFloat64(this.#take(8), true);
   }
 
-  bytes(): Uint8Array {
+  bytes(): Uint8Array<ArrayBuffer> {
     const length = this.u32();
     const at = this.#take(length);
     return this.#bytes.slice(at, at + length);
@@ -135,33 +167,17 @@ export class Reader {
 
 const cloneError = (what: string) => new DOMException(`${what} could not be cloned.`, "DataCloneError");
 
-const viewBytes = (view: ArrayBufferView) => new Uint8Array(view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength) as ArrayBuffer);
+const viewBytes = (view: ArrayBufferView) => new Uint8Array(view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength));
 
-function writeEntries(writer: Writer, source: object, memo: Map<object, number>, blobs: Blob[] | null) {
-  const keys = Object.keys(source);
-  writer.u32(keys.length);
-  for (const key of keys) {
+function writeEntries(writer: Writer, entries: readonly (readonly [string, Cloneable])[], memo: Map<object, number>, blobs: Blob[] | null) {
+  writer.u32(entries.length);
+  for (const [key, entry] of entries) {
     writer.string(key);
-    writeValue(writer, (source as Record<string, unknown>)[key], memo, blobs);
+    writeValue(writer, entry, memo, blobs);
   }
 }
 
-/** Writes `value` in the clone format. `blobs` collects Blobs; null refuses them (keys). */
-export function writeValue(writer: Writer, value: unknown, memo = new Map<object, number>(), blobs: Blob[] | null = null): void {
-  switch (typeof value) {
-    case "undefined": writer.u8(Tag.undefined); return;
-    case "boolean": writer.u8(value ? Tag.true : Tag.false); return;
-    case "number": writer.u8(Tag.number); writer.f64(value); return;
-    case "string": writer.u8(Tag.string); writer.string(value); return;
-    case "bigint": writer.u8(Tag.bigint); writer.string(value.toString()); return;
-    case "symbol": throw cloneError("A symbol");
-    case "function": throw cloneError("A function");
-  }
-  if (value === null) {
-    writer.u8(Tag.null);
-    return;
-  }
-  const object = value as object;
+function writeObject(writer: Writer, object: Exclude<Cloneable, undefined | null | boolean | number | bigint | string>, memo: Map<object, number>, blobs: Blob[] | null) {
   const seen = memo.get(object);
   if (seen !== undefined) {
     writer.u8(Tag.reference);
@@ -195,7 +211,7 @@ export function writeValue(writer: Writer, value: unknown, memo = new Map<object
   } else if (Array.isArray(object)) {
     writer.u8(Tag.array);
     writer.u32(object.length);
-    writeEntries(writer, object, memo, blobs);
+    writeEntries(writer, Object.entries(object), memo, blobs);
   } else if (object instanceof Map) {
     writer.u8(Tag.map);
     writer.u32(object.size);
@@ -211,26 +227,127 @@ export function writeValue(writer: Writer, value: unknown, memo = new Map<object
     writer.u8(Tag.error);
     writer.string(object.name);
     writer.string(object.message);
+  } else if (object instanceof Function) {
+    throw cloneError("A function");
   } else if (Object.prototype.toString.call(object) === "[object Object]") {
     writer.u8(Tag.object);
-    writeEntries(writer, object, memo, blobs);
+    writeEntries(writer, Object.entries(object), memo, blobs);
   } else {
     throw cloneError(Object.prototype.toString.call(object).slice(8, -1));
   }
 }
 
-const ERRORS: Record<string, ErrorConstructor> = { Error, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError };
-
-function readEntries(reader: Reader, target: Record<string, unknown>, memo: unknown[], blobs: readonly Blob[]) {
-  const count = reader.u32();
-  for (let i = 0; i < count; i++) {
-    const key = reader.string();
-    target[key] = readValue(reader, memo, blobs);
+export function writeValue(writer: Writer, value: Cloneable, memo = new Map<object, number>(), blobs: Blob[] | null = null): void {
+  if (value === undefined) writer.u8(Tag.undefined);
+  else if (value === null) writer.u8(Tag.null);
+  else if (value === true) writer.u8(Tag.true);
+  else if (value === false) writer.u8(Tag.false);
+  else if (isNumber(value)) {
+    writer.u8(Tag.number);
+    writer.f64(value);
+  } else if (isString(value)) {
+    writer.u8(Tag.string);
+    writer.string(value);
+  } else if (isBigInt(value)) {
+    writer.u8(Tag.bigint);
+    writer.string(value.toString());
+  } else if (isPrimitive(value)) {
+    throw cloneError("A symbol");
+  } else {
+    writeObject(writer, value, memo, blobs);
   }
 }
 
-/** Reads one value `writeValue` wrote. */
-export function readValue(reader: Reader, memo: unknown[] = [], blobs: readonly Blob[] = []): unknown {
+const ERRORS = new Map<string, ErrorConstructor>([
+  ["Error", Error],
+  ["EvalError", EvalError],
+  ["RangeError", RangeError],
+  ["ReferenceError", ReferenceError],
+  ["SyntaxError", SyntaxError],
+  ["TypeError", TypeError],
+  ["URIError", URIError],
+]);
+
+function readEntries(reader: Reader, memo: Cloneable[], blobs: readonly Blob[]): [string, Cloneable][] {
+  const count = reader.u32();
+  const entries: [string, Cloneable][] = [];
+  for (let i = 0; i < count; i++) {
+    const key = reader.string();
+    entries.push([key, readValue(reader, memo, blobs)]);
+  }
+  return entries;
+}
+
+function readShared(reader: Reader, tag: number, memo: Cloneable[], blobs: readonly Blob[]): Cloneable {
+  const slot = memo.push(null) - 1;
+  const value = readLeaf(reader, tag, blobs);
+  memo[slot] = value;
+  return value;
+}
+
+function readLeaf(reader: Reader, tag: number, blobs: readonly Blob[]): Cloneable {
+  switch (tag) {
+    case Tag.date: return new Date(reader.f64());
+    case Tag.regexp: return new RegExp(reader.string(), reader.string());
+    case Tag.buffer: return reader.bytes().buffer;
+    case Tag.dataView: return new DataView(reader.bytes().buffer);
+    case Tag.view: {
+      const kind = reader.u8();
+      return typedView(kind, reader.bytes().buffer);
+    }
+    case Tag.blob: {
+      const value = blobs[reader.u32()];
+      if (!value) throw new RangeError("IndexedDB data refers to a Blob it does not hold");
+      return value;
+    }
+    case Tag.error: {
+      const name = reader.string();
+      const message = reader.string();
+      const Known = ERRORS.get(name);
+      const value = new (Known ?? Error)(message);
+      if (!Known) value.name = name;
+      return value;
+    }
+    default: throw new RangeError(`IndexedDB data holds an unknown tag ${tag}`);
+  }
+}
+
+function readContainer(reader: Reader, tag: number, memo: Cloneable[], blobs: readonly Blob[]): Cloneable {
+  switch (tag) {
+    case Tag.array: {
+      const value = new Array<Cloneable>(reader.u32());
+      memo.push(value);
+      for (const [key, entry] of readEntries(reader, memo, blobs)) Object.assign(value, { [key]: entry });
+      return value;
+    }
+    case Tag.object: {
+      const value: { [key: string]: Cloneable } = {};
+      memo.push(value);
+      for (const [key, entry] of readEntries(reader, memo, blobs)) value[key] = entry;
+      return value;
+    }
+    case Tag.map: {
+      const value = new Map<Cloneable, Cloneable>();
+      memo.push(value);
+      const count = reader.u32();
+      for (let i = 0; i < count; i++) {
+        const key = readValue(reader, memo, blobs);
+        value.set(key, readValue(reader, memo, blobs));
+      }
+      return value;
+    }
+    case Tag.set: {
+      const value = new Set<Cloneable>();
+      memo.push(value);
+      const count = reader.u32();
+      for (let i = 0; i < count; i++) value.add(readValue(reader, memo, blobs));
+      return value;
+    }
+    default: return readShared(reader, tag, memo, blobs);
+  }
+}
+
+export function readValue(reader: Reader, memo: Cloneable[] = [], blobs: readonly Blob[] = []): Cloneable {
   const tag = reader.u8();
   switch (tag) {
     case Tag.undefined: return undefined;
@@ -245,95 +362,19 @@ export function readValue(reader: Reader, memo: unknown[] = [], blobs: readonly 
       if (at >= memo.length) throw new RangeError("IndexedDB data refers to a value it does not hold");
       return memo[at];
     }
+    default: return readContainer(reader, tag, memo, blobs);
   }
-  const remember = <T>(value: T): T => {
-    memo.push(value);
-    return value;
-  };
-  switch (tag) {
-    case Tag.date: return remember(new Date(reader.f64()));
-    case Tag.regexp: {
-      const slot = memo.push(null) - 1;
-      const value = new RegExp(reader.string(), reader.string());
-      memo[slot] = value;
-      return value;
-    }
-    case Tag.buffer: {
-      const slot = memo.push(null) - 1;
-      const value = reader.bytes().buffer;
-      memo[slot] = value;
-      return value;
-    }
-    case Tag.dataView: {
-      const slot = memo.push(null) - 1;
-      const value = new DataView(reader.bytes().buffer);
-      memo[slot] = value;
-      return value;
-    }
-    case Tag.view: {
-      const slot = memo.push(null) - 1;
-      const Typed = TYPED[reader.u8()];
-      if (!Typed) throw new RangeError("IndexedDB data holds an unknown typed array");
-      const value = new Typed(reader.bytes().buffer);
-      memo[slot] = value;
-      return value;
-    }
-    case Tag.blob: {
-      const slot = memo.push(null) - 1;
-      const value = blobs[reader.u32()];
-      if (!value) throw new RangeError("IndexedDB data refers to a Blob it does not hold");
-      memo[slot] = value;
-      return value;
-    }
-    case Tag.array: {
-      const value = remember(new Array<unknown>(reader.u32()));
-      readEntries(reader, value as unknown as Record<string, unknown>, memo, blobs);
-      return value;
-    }
-    case Tag.object: {
-      const value = remember({} as Record<string, unknown>);
-      readEntries(reader, value, memo, blobs);
-      return value;
-    }
-    case Tag.map: {
-      const value = remember(new Map<unknown, unknown>());
-      const count = reader.u32();
-      for (let i = 0; i < count; i++) {
-        const key = readValue(reader, memo, blobs);
-        value.set(key, readValue(reader, memo, blobs));
-      }
-      return value;
-    }
-    case Tag.set: {
-      const value = remember(new Set<unknown>());
-      const count = reader.u32();
-      for (let i = 0; i < count; i++) value.add(readValue(reader, memo, blobs));
-      return value;
-    }
-    case Tag.error: {
-      const slot = memo.push(null) - 1;
-      const name = reader.string();
-      const value = new (ERRORS[name] ?? Error)(reader.string());
-      if (!(name in ERRORS)) value.name = name;
-      memo[slot] = value;
-      return value;
-    }
-  }
-  throw new RangeError(`IndexedDB data holds an unknown tag ${tag}`);
 }
 
-/** Serializes `value`; throws DataCloneError for what cannot be cloned. */
-export function clone(value: unknown): Clone {
+export function clone(value: Cloneable): Clone {
   const writer = new Writer();
   const blobs: Blob[] = [];
   writeValue(writer, value, new Map(), blobs);
   return { bytes: writer.finish(), blobs };
 }
 
-/** A fresh copy of a cloned value. */
-export function revive(stored: Clone): unknown {
+export function revive(stored: Clone): Cloneable {
   return readValue(new Reader(stored.bytes), [], stored.blobs);
 }
 
-/** What a clone takes in memory and on disk, roughly. */
 export const cloneSize = (stored: Clone): number => stored.bytes.length + stored.blobs.reduce((sum, blob) => sum + blob.size, 0);

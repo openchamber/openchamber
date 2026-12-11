@@ -1,7 +1,4 @@
-// IndexedDB keys, key paths and key ranges for the host IndexedDB, as the spec defines
-// them: a key is a number (not NaN), a date (a valid one), a string, binary (an
-// ArrayBuffer or a view's bytes) or an array of keys, and keys order number < date <
-// string < binary < array, strings by code unit.
+import { type Cloneable, isNumber, isString } from "./clone";
 
 export class DateKey {
   constructor(readonly time: number) {}
@@ -12,33 +9,30 @@ export class BinaryKey {
 }
 
 export type Key = number | string | DateKey | BinaryKey | Key[];
-export type KeyPath = string | string[];
+export type KeyPath = string | readonly string[];
+export type KeyInput = number | string | Date | ArrayBuffer | ArrayBufferView | readonly KeyInput[];
+export type KeyOutput = number | string | Date | ArrayBuffer | KeyOutput[];
+
+export const isNumberKey = (key: Key): key is number => Object(key) instanceof Number;
+const isStringKey = (key: Key): key is string => Object(key) instanceof String;
 
 const rank = (key: Key): number => {
-  if (typeof key === "number") return 0;
+  if (isNumberKey(key)) return 0;
   if (key instanceof DateKey) return 1;
-  if (typeof key === "string") return 2;
+  if (isStringKey(key)) return 2;
   if (key instanceof BinaryKey) return 3;
   return 4;
 };
 
 const sign = (a: number | string, b: number | string) => (a < b ? -1 : a > b ? 1 : 0);
 
-export function compare(a: Key, b: Key): number {
-  const ra = rank(a);
-  const rb = rank(b);
-  if (ra !== rb) return ra < rb ? -1 : 1;
-  if (typeof a === "number" || typeof a === "string") return sign(a, b as typeof a);
-  if (a instanceof DateKey) return sign(a.time, (b as DateKey).time);
-  if (a instanceof BinaryKey) {
-    const x = a.bytes;
-    const y = (b as BinaryKey).bytes;
-    const length = Math.min(x.length, y.length);
-    for (let i = 0; i < length; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
-    return sign(x.length, y.length);
-  }
-  const x = a as Key[];
-  const y = b as Key[];
+function compareBytes(x: Uint8Array, y: Uint8Array): number {
+  const length = Math.min(x.length, y.length);
+  for (let i = 0; i < length; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
+  return sign(x.length, y.length);
+}
+
+function compareLists(x: readonly Key[], y: readonly Key[]): number {
   const length = Math.min(x.length, y.length);
   for (let i = 0; i < length; i++) {
     const c = compare(x[i], y[i]);
@@ -47,40 +41,50 @@ export function compare(a: Key, b: Key): number {
   return sign(x.length, y.length);
 }
 
-/** The key a value is, or null when it is no valid key. */
-export function toKey(value: unknown, seen: Set<object> = new Set()): Key | null {
-  if (typeof value === "number") return Number.isNaN(value) ? null : value;
-  if (typeof value === "string") return value;
+export function compare(a: Key, b: Key): number {
+  const ra = rank(a);
+  const rb = rank(b);
+  if (ra !== rb) return ra < rb ? -1 : 1;
+  if (isNumberKey(a) && isNumberKey(b)) return sign(a, b);
+  if (isStringKey(a) && isStringKey(b)) return sign(a, b);
+  if (a instanceof DateKey && b instanceof DateKey) return sign(a.time, b.time);
+  if (a instanceof BinaryKey && b instanceof BinaryKey) return compareBytes(a.bytes, b.bytes);
+  if (Array.isArray(a) && Array.isArray(b)) return compareLists(a, b);
+  return 0;
+}
+
+const copyBytes = (view: ArrayBufferView) => new Uint8Array(view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength));
+
+export function toKey(value: Cloneable, seen: Set<object> = new Set()): Key | null {
+  if (isNumber(value)) return Number.isNaN(value) ? null : value;
+  if (isString(value)) return value;
   if (value instanceof Date) {
     const time = value.getTime();
     return Number.isNaN(time) ? null : new DateKey(time);
   }
   if (value instanceof ArrayBuffer) return new BinaryKey(new Uint8Array(value.slice(0)));
-  if (ArrayBuffer.isView(value)) return new BinaryKey(new Uint8Array(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength) as ArrayBuffer));
-  if (Array.isArray(value)) {
-    if (seen.has(value)) return null;
-    seen.add(value);
-    const keys: Key[] = [];
-    for (let i = 0; i < value.length; i++) {
-      if (!Object.prototype.hasOwnProperty.call(value, i)) return null;
-      const key = toKey(value[i], seen);
-      if (key === null) return null;
-      keys.push(key);
-    }
-    return keys;
+  if (ArrayBuffer.isView(value)) return new BinaryKey(copyBytes(value));
+  if (!Array.isArray(value)) return null;
+  if (seen.has(value)) return null;
+  seen.add(value);
+  const keys: Key[] = [];
+  for (let i = 0; i < value.length; i++) {
+    if (!Object.prototype.hasOwnProperty.call(value, i)) return null;
+    const key = toKey(value[i], seen);
+    if (key === null) return null;
+    keys.push(key);
   }
-  return null;
+  return keys;
 }
 
-/** A key as callers see it: a Date, an ArrayBuffer or an array for the compound kinds. */
-export function fromKey(key: Key): unknown {
-  if (typeof key === "number" || typeof key === "string") return key;
+export function fromKey(key: Key): KeyOutput {
   if (key instanceof DateKey) return new Date(key.time);
   if (key instanceof BinaryKey) return key.bytes.slice().buffer;
-  return key.map(fromKey);
+  if (Array.isArray(key)) return key.map(fromKey);
+  return key;
 }
 
-export function requireKey(value: unknown): Key {
+export function requireKey(value: Cloneable): Key {
   const key = toKey(value);
   if (key === null) throw new DOMException("The value is not a valid key.", "DataError");
   return key;
@@ -90,41 +94,61 @@ const IDENTIFIER = /^[\p{ID_Start}$_][\p{ID_Continue}$‌‍]*$/u;
 
 const validPath = (path: string) => path === "" || path.split(".").every((part) => IDENTIFIER.test(part));
 
-export function validKeyPath(path: unknown): path is KeyPath {
-  if (typeof path === "string") return validPath(path);
-  return Array.isArray(path) && path.length > 0 && path.every((part) => typeof part === "string" && validPath(part));
+export function validKeyPath(path: KeyPath): boolean {
+  if (isString(path)) return validPath(path);
+  return path.length > 0 && path.every(validPath);
 }
 
-/** The key path a caller passes, as stored: a string, or a copy of a list of strings. */
-export function readKeyPath(path: unknown): KeyPath {
-  const value = Array.isArray(path) ? path.map(String) : String(path);
+export function readKeyPath(path: KeyPath): KeyPath {
+  const value = isString(path) ? String(path) : path.map(String);
   if (!validKeyPath(value)) throw new DOMException("The key path is not valid.", "SyntaxError");
   return value;
 }
 
+export function decodeKeyPath(value: Cloneable): KeyPath | null {
+  if (value === null) return null;
+  if (isString(value)) return value;
+  if (Array.isArray(value)) {
+    const parts = value.filter(isString);
+    if (parts.length === value.length) return parts;
+  }
+  throw new RangeError("IndexedDB data holds a key path that is not one");
+}
+
 const MISSING = Symbol("missing");
 
-function evaluate(value: unknown, path: string): unknown {
+const isObject = (value: Cloneable): boolean => Object(value) === value;
+
+function ownValue(owner: Cloneable, name: string): Cloneable | typeof MISSING {
+  if (!isObject(owner)) return MISSING;
+  const descriptor = Object.getOwnPropertyDescriptor(owner, name);
+  if (!descriptor) return MISSING;
+  return descriptor.get ? descriptor.get.call(owner) : descriptor.value;
+}
+
+function step(current: Cloneable, part: string): Cloneable | typeof MISSING {
+  if (isString(current) && part === "length") return current.length;
+  if (Array.isArray(current) && part === "length") return current.length;
+  if (current instanceof File && part === "name") return current.name;
+  if (current instanceof File && part === "lastModified") return current.lastModified;
+  if (current instanceof Blob && part === "size") return current.size;
+  if (current instanceof Blob && part === "type") return current.type;
+  return ownValue(current, part);
+}
+
+function evaluate(value: Cloneable, path: string): Cloneable | typeof MISSING {
   if (path === "") return value;
-  let current: unknown = value;
+  let current: Cloneable = value;
   for (const part of path.split(".")) {
-    if (typeof current === "string" && part === "length") current = current.length;
-    else if (Array.isArray(current) && part === "length") current = current.length;
-    else if (current instanceof Blob && (part === "size" || part === "type")) current = current[part];
-    else if (current instanceof File && (part === "name" || part === "lastModified")) current = part === "name" ? current.name : current.lastModified;
-    else if (current !== null && typeof current === "object" && Object.prototype.hasOwnProperty.call(current, part)) current = (current as Record<string, unknown>)[part];
-    else return MISSING;
+    const next = step(current, part);
+    if (next === MISSING) return MISSING;
+    current = next;
   }
   return current;
 }
 
-/**
- * The key `path` gives in `value`: the key, `undefined` when the path does not reach a
- * value, or `null` when it reaches one that is no valid key. With `multiEntry`, an array
- * gives its valid keys, once each, as an array of keys.
- */
-export function extractKey(value: unknown, path: KeyPath, multiEntry = false): Key | null | undefined {
-  if (Array.isArray(path)) {
+export function extractKey(value: Cloneable, path: KeyPath, multiEntry = false): Key | null | undefined {
+  if (!isString(path)) {
     const keys: Key[] = [];
     for (const part of path) {
       const found = evaluate(value, part);
@@ -148,30 +172,40 @@ export function extractKey(value: unknown, path: KeyPath, multiEntry = false): K
   return toKey(found);
 }
 
-/** Whether a generated key could be set at `path` in `value` (the spec's injection check). */
-export function canInject(value: unknown, path: string): boolean {
+export function canInject(value: Cloneable, path: string): boolean {
   const parts = path.split(".");
-  let current: unknown = value;
+  let current: Cloneable = value;
   for (const part of parts.slice(0, -1)) {
-    if (current === null || typeof current !== "object") return false;
-    if (!Object.prototype.hasOwnProperty.call(current, part)) return true;
-    current = (current as Record<string, unknown>)[part];
+    if (!isObject(current)) return false;
+    const next = ownValue(current, part);
+    if (next === MISSING) return true;
+    current = next;
   }
-  return current !== null && typeof current === "object";
+  return isObject(current);
 }
 
-/** Sets a generated key at `path` in `value`, making the objects on the way. */
-export function inject(value: unknown, path: string, key: unknown): void {
+const define = (owner: Cloneable, name: string, value: Cloneable) =>
+  Object.defineProperty(owner, name, { value, writable: true, enumerable: true, configurable: true });
+
+export function inject(value: Cloneable, path: string, key: KeyOutput): void {
   const parts = path.split(".");
-  let current = value as Record<string, unknown>;
+  let current: Cloneable = value;
   for (const part of parts.slice(0, -1)) {
-    if (!Object.prototype.hasOwnProperty.call(current, part)) current[part] = {};
-    current = current[part] as Record<string, unknown>;
+    const next = ownValue(current, part);
+    if (next === MISSING) {
+      const made = {};
+      define(current, part, made);
+      current = made;
+    } else {
+      current = next;
+    }
   }
-  current[parts[parts.length - 1]] = key;
+  define(current, parts[parts.length - 1], key);
 }
 
 export type Bounds = { lower?: Key; upper?: Key; lowerOpen: boolean; upperOpen: boolean };
+
+export const everything: Bounds = { lowerOpen: true, upperOpen: true };
 
 const bounds = new WeakMap<KeyRange, Bounds>();
 
@@ -180,12 +214,12 @@ export class KeyRange {
     bounds.set(this, range);
   }
 
-  get lower(): unknown {
+  get lower(): KeyOutput | undefined {
     const lower = bounds.get(this)?.lower;
     return lower === undefined ? undefined : fromKey(lower);
   }
 
-  get upper(): unknown {
+  get upper(): KeyOutput | undefined {
     const upper = bounds.get(this)?.upper;
     return upper === undefined ? undefined : fromKey(upper);
   }
@@ -198,24 +232,24 @@ export class KeyRange {
     return bounds.get(this)?.upperOpen ?? false;
   }
 
-  includes(value: unknown): boolean {
+  includes(value: KeyInput): boolean {
     return inRange(bounds.get(this) ?? everything, requireKey(value));
   }
 
-  static only(value: unknown): KeyRange {
+  static only(value: KeyInput): KeyRange {
     const key = requireKey(value);
     return new KeyRange({ lower: key, upper: key, lowerOpen: false, upperOpen: false });
   }
 
-  static lowerBound(value: unknown, open = false): KeyRange {
+  static lowerBound(value: KeyInput, open = false): KeyRange {
     return new KeyRange({ lower: requireKey(value), lowerOpen: Boolean(open), upperOpen: true });
   }
 
-  static upperBound(value: unknown, open = false): KeyRange {
+  static upperBound(value: KeyInput, open = false): KeyRange {
     return new KeyRange({ upper: requireKey(value), lowerOpen: true, upperOpen: Boolean(open) });
   }
 
-  static bound(lower: unknown, upper: unknown, lowerOpen = false, upperOpen = false): KeyRange {
+  static bound(lower: KeyInput, upper: KeyInput, lowerOpen = false, upperOpen = false): KeyRange {
     const low = requireKey(lower);
     const high = requireKey(upper);
     const order = compare(low, high);
@@ -224,10 +258,9 @@ export class KeyRange {
   }
 }
 
-export const everything: Bounds = { lowerOpen: true, upperOpen: true };
+export type KeyQuery = KeyInput | KeyRange | null | undefined;
 
-/** The bounds a query (a key range, a key, or nothing when `optional`) selects. */
-export function rangeOf(query: unknown, optional: boolean): Bounds {
+export function rangeOf(query: KeyQuery, optional: boolean): Bounds {
   if (query instanceof KeyRange) return bounds.get(query) ?? everything;
   if (query === undefined || query === null) {
     if (optional) return everything;

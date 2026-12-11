@@ -1,24 +1,3 @@
-// FileReader (File API, https://w3c.github.io/FileAPI/#APIASynch) on NSH's native Blob, which
-// NSH 0.9.0 lacks. packages/ui reads blobs only with readAsDataURL and onload/onerror
-// (lib/opencode/client.ts, history-image.ts, customProviderLogos.ts, fontLoader.ts,
-// browser/uploads.ts, stores/useProjectsStore.ts, useSessionDraftsStore.ts, sync/input-store.ts,
-// markdownImageAssets.ts, officeDocument.ts); the rest follows the spec so a caller written
-// for a browser reads the same here.
-//
-// The reader is NSH's native EventTarget, so addEventListener and the on* handlers share one
-// listener list in registration order, as in a browser. A read takes the blob's bytes in one
-// chunk (Blob.arrayBuffer): each event is its own task, in the spec's order: loadstart,
-// progress (one, skipped for an empty blob), then load or error, then loadend unless a handler
-// started another read. Events are ProgressEvents with lengthComputable true, loaded and total
-// in bytes, as Chromium fires them; they are untrusted (isTrusted false), since only the
-// runtime makes trusted events. abort() sets error to an AbortError and fires abort and loadend
-// at once, as Chromium and Firefox do; a failed read sets a NotReadableError.
-//
-// readAsText decodes with NSH's TextDecoder: the label, else the blob type's charset, else
-// UTF-8, with a byte-order mark winning over both. NSH decodes UTF-8, UTF-16LE/BE and
-// windows-1252 (latin1 and ASCII labels); a label it does not know decodes as UTF-8, where a
-// browser would decode e.g. Shift_JIS.
-
 const EMPTY = 0;
 const LOADING = 1;
 const DONE = 2;
@@ -42,7 +21,7 @@ class HostProgressEvent<T extends EventTarget = EventTarget> extends Event {
 }
 
 type ReadKind = "arrayBuffer" | "binaryString" | "dataURL" | "text";
-type Handler = ((this: HostFileReader, event: HostProgressEvent<HostFileReader>) => unknown) | null;
+type Handler = ((this: HostFileReader, event: HostProgressEvent<HostFileReader>) => void) | null;
 type HandlerSlot = { value: NonNullable<Handler>; listener: (event: Event) => void };
 
 const binaryString = (bytes: Uint8Array): string => {
@@ -51,7 +30,6 @@ const binaryString = (bytes: Uint8Array): string => {
   return binary;
 };
 
-// The encoding a label names, as TextDecoder knows it; null for one it does not.
 const encodingOf = (label: string | null | undefined): string | null => {
   if (label === null || label === undefined) return null;
   try {
@@ -61,7 +39,6 @@ const encodingOf = (label: string | null | undefined): string | null => {
   }
 };
 
-// The charset parameter of a MIME type, quotes removed.
 const charsetOf = (type: string): string | null => {
   for (const parameter of type.split(";").slice(1)) {
     const equals = parameter.indexOf("=");
@@ -114,7 +91,6 @@ class HostFileReader extends EventTarget {
   #error: DOMException | null = null;
   #loaded = 0;
   #total = 0;
-  // Each read's number; a queued task of an older read (aborted or replaced) does nothing.
   #read = 0;
   readonly #handlers = new Map<string, HandlerSlot>();
 
@@ -183,7 +159,6 @@ class HostFileReader extends EventTarget {
     this.#read += 1;
     const read = this.#read;
     const type = blob.type;
-    // A task of this read: runs only while this read is still the reader's.
     const task = (run: () => void) => {
       setTimeout(() => {
         if (this.#read === read) run();
@@ -232,11 +207,9 @@ class HostFileReader extends EventTarget {
     return this.#handlers.get(type)?.value ?? null;
   }
 
-  // An on* handler is one listener, added where it was first set and removed when set to null,
-  // as the DOM's event handler attributes are.
   #setHandler(type: string, value: Handler): void {
     const slot = this.#handlers.get(type);
-    if (typeof value !== "function") {
+    if (!(value instanceof Function)) {
       if (slot) this.removeEventListener(type, slot.listener);
       this.#handlers.delete(type);
       return;

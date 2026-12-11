@@ -20,8 +20,12 @@ const read = (db: IDBDatabase, key: string) => new Promise<string>((resolve) => 
 async function exercise() {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open("compacted", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("kv");
-    request.onsuccess = () => resolve(request.result);
+    request.onupgradeneeded = () => request.result?.createObjectStore("kv");
+    request.onsuccess = () => {
+      const opened = request.result;
+      if (opened) resolve(opened);
+      else reject(new Error("open succeeded without a connection"));
+    };
     request.onerror = () => reject(request.error);
   });
   if (host.params.phase === "write") {

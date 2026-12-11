@@ -7,7 +7,6 @@ import { expect, test } from "nsh/test";
 
 const bytesOf = (...values: number[]) => new Uint8Array(values);
 const loadend = (reader: FileReader) => new Promise<void>((resolve) => reader.addEventListener("loadend", () => resolve(), { once: true }));
-const later = () => new Promise<void>((resolve) => setTimeout(resolve, 20));
 
 type Seen = { type: string; readyState: number; loaded: number; total: number; lengthComputable: boolean };
 
@@ -29,8 +28,15 @@ const read = async (blob: Blob, start: (reader: FileReader, blob: Blob) => void)
   return reader;
 };
 
+// A read of the same size started now, awaited to its end. A read's steps are tasks queued
+// in order (the blob's bytes, loadstart, progress, load), so once this one has ended, every
+// task an earlier read queued has run: what that read would still fire has fired.
+const drained = async () => {
+  await read(new Blob(["TEST"]), (reader, blob) => reader.readAsText(blob));
+};
+
 test("FileReader and ProgressEvent are globals with the spec's constants", () => {
-  expect(typeof FileReader).toBe("function");
+  expect(FileReader instanceof Function).toBe(true);
   expect(FileReader.name).toBe("FileReader");
   expect([FileReader.EMPTY, FileReader.LOADING, FileReader.DONE]).toEqual([0, 1, 2]);
   const reader = new FileReader();
@@ -116,13 +122,13 @@ test("reading while a read is loading throws InvalidStateError and leaves that r
   const reader = new FileReader();
   const done = loadend(reader);
   reader.readAsText(new Blob(["first"]));
-  let failure: unknown = null;
+  let failure: string | null = null;
   try {
     reader.readAsText(new Blob(["second"]));
   } catch (error) {
-    failure = error;
+    failure = error instanceof DOMException ? error.name : String(error);
   }
-  expect(failure instanceof DOMException ? failure.name : failure).toBe("InvalidStateError");
+  expect(failure).toBe("InvalidStateError");
   await done;
   expect(reader.result).toBe("first");
 });
@@ -130,6 +136,7 @@ test("reading while a read is loading throws InvalidStateError and leaves that r
 test("a reader reads again once done, and a read started in onload suppresses the first read's loadend", async () => {
   const reader = new FileReader();
   const seen = record(reader);
+  const ended = loadend(reader);
   const second = new Promise<void>((resolve) => {
     let loads = 0;
     reader.onload = () => {
@@ -140,7 +147,7 @@ test("a reader reads again once done, and a read started in onload suppresses th
   });
   reader.readAsText(new Blob(["one"]));
   await second;
-  await later();
+  await ended;
   expect(reader.result).toBe("two");
   expect(seen.map(({ type }) => type)).toEqual(["loadstart", "progress", "load", "loadstart", "progress", "load", "loadend"]);
 });
@@ -154,7 +161,7 @@ test("abort while loading fires abort and loadend at once, sets AbortError, and 
   expect(reader.readyState).toBe(FileReader.DONE);
   expect(reader.result).toBe(null);
   expect(reader.error?.name).toBe("AbortError");
-  await later();
+  await drained();
   expect(seen.map(({ type }) => type)).toEqual(["abort", "loadend"]);
 });
 
@@ -162,8 +169,10 @@ test("abort from loadstart stops the read before progress and load", async () =>
   const reader = new FileReader();
   const seen = record(reader);
   reader.onloadstart = () => reader.abort();
+  const ended = loadend(reader);
   reader.readAsText(new Blob(["TEST"]));
-  await later();
+  await ended;
+  await drained();
   expect(seen.map(({ type }) => type)).toEqual(["loadstart", "abort", "loadend"]);
   expect(reader.result).toBe(null);
 });
@@ -197,8 +206,9 @@ test("a blob that cannot be read fires error and loadend with NotReadableError, 
 
 test("a read of something other than a Blob throws TypeError", () => {
   const reader = new FileReader();
-  // SAFETY: the call checks its argument at run time; the test hands it a string on purpose.
-  expect(() => reader.readAsText("text" as unknown as Blob)).toThrow(TypeError);
+  // SAFETY: the call checks its argument at run time; the test hands it a plain object on purpose.
+  const notBlob = {} as Blob;
+  expect(() => reader.readAsText(notBlob)).toThrow(TypeError);
   expect(reader.readyState).toBe(FileReader.EMPTY);
 });
 
@@ -261,7 +271,8 @@ test("lib/customProviderLogos.ts: the data URL's type is replaced with the check
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === "string") resolve(reader.result.replace(/^data:[^;,]*;/i, "data:image/svg+xml;"));
+      const result = reader.result;
+      if (result !== null && !(result instanceof ArrayBuffer)) resolve(result.replace(/^data:[^;,]*;/i, "data:image/svg+xml;"));
       else reject(new Error("Could not read the file"));
     };
     reader.onerror = () => reject(reader.error ?? new Error("Could not read the file"));
@@ -276,7 +287,8 @@ test("stores/useProjectsStore.ts, useSessionDraftsStore.ts and lib/fontLoader.ts
     const reader = new FileReader();
     reader.onerror = () => reject(new Error("Failed to read icon file"));
     reader.onload = () => {
-      const result = typeof reader.result === "string" ? reader.result : "";
+      const data = reader.result;
+      const result = data !== null && !(data instanceof ArrayBuffer) ? data : "";
       if (!result) {
         reject(new Error("Failed to read icon file"));
         return;
@@ -326,7 +338,8 @@ test("sync/input-store.ts, markdownImageAssets.ts and officeDocument.ts: a large
   const url = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === "string") resolve(reader.result);
+      const result = reader.result;
+      if (result !== null && !(result instanceof ArrayBuffer)) resolve(result);
       else reject(new Error("Unable to encode image"));
     };
     reader.onerror = () => reject(reader.error ?? new Error("Unable to encode image"));

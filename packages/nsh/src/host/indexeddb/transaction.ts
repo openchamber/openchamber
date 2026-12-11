@@ -1,85 +1,118 @@
-// Requests and transactions of the host IndexedDB (src/host/indexeddb.ts).
-//
-// A transaction's requests run in the order they were made, one per task: a request's
-// success or error event fires, then the next request runs in a later task, so requests
-// made in the event's handler, or in the promise reactions it starts (`await` of a
-// request inside a transaction), join the same transaction as in a browser. The
-// transaction is active while its creating task, or a request's event, has not handed
-// back to the event loop; a request made after that throws TransactionInactiveError.
-// Once no request is left and the transaction is inactive, it commits: a read-write or
-// version-change transaction's changes are written to disk (backing.ts) before
-// `complete` fires. An error event nobody cancels, a throwing handler, `abort()` or a
-// failed write roll every change back and fire `abort`.
-
 import { type Backing, nativeCode, type Op, type Scheduled, type StoreData, type Undo } from "./backing";
-import { defineHandlers, dispatch, type Handler, IdbEvent, IdbTarget } from "./events";
+import type { Cloneable } from "./clone";
+import { dispatch, type Handler, handlerOf, IdbEvent, IdbTarget, setHandler } from "./events";
+import { type Cursor, type Index, Store } from "./store";
 
 export const domError = (name: string, message: string) => new DOMException(message, name);
 
 type Mode = "readonly" | "readwrite" | "versionchange";
 
-/** The connection a transaction belongs to (the Database class). */
 export type Owner = IdbTarget & {
   readonly name: string;
   readonly backing: Backing;
 };
 
-const settled = new WeakMap<Request, { done: boolean; result: unknown; error: DOMException | null }>();
+export type RequestSource = Store | Index | Cursor | null;
 
-// `any` as lib.dom's IDBRequest has it: packages/ui writes `IDBRequest` bare and reads `result` as its own type.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export class Request<T = any> extends IdbTarget {
-  declare onsuccess: Handler;
-  declare onerror: Handler;
-  readonly source: unknown;
+export class NameList extends Array<string> {
+  contains(name: string): boolean {
+    return this.includes(name);
+  }
+
+  item(index: number): string | null {
+    return this[index] ?? null;
+  }
+}
+
+export function listOf(names: Iterable<string>): NameList {
+  const list = new NameList();
+  list.push(...[...names].sort());
+  return list;
+}
+
+export class BaseRequest extends IdbTarget {
+  readonly source: RequestSource;
   transaction: Transaction | null;
+  #done = false;
+  #error: DOMException | null = null;
 
-  constructor(source: unknown, transaction: Transaction | null) {
+  constructor(source: RequestSource, transaction: Transaction | null) {
     super();
     this.source = source;
     this.transaction = transaction;
-    settled.set(this, { done: false, result: undefined, error: null });
+  }
+
+  get onsuccess(): Handler {
+    return handlerOf(this, "success");
+  }
+
+  set onsuccess(handler: Handler) {
+    setHandler(this, "success", handler);
+  }
+
+  get onerror(): Handler {
+    return handlerOf(this, "error");
+  }
+
+  set onerror(handler: Handler) {
+    setHandler(this, "error", handler);
   }
 
   get readyState(): "pending" | "done" {
-    return settled.get(this)?.done ? "done" : "pending";
-  }
-
-  get result(): T {
-    const state = settled.get(this);
-    if (!state?.done) throw domError("InvalidStateError", "The request has not finished.");
-    return state.result as T;
+    return this.#done ? "done" : "pending";
   }
 
   get error(): DOMException | null {
-    const state = settled.get(this);
-    if (!state?.done) throw domError("InvalidStateError", "The request has not finished.");
-    return state.error;
+    if (!this.#done) throw domError("InvalidStateError", "The request has not finished.");
+    return this.#error;
+  }
+
+  protected get done(): boolean {
+    return this.#done;
+  }
+
+  protected finishWith(error: DOMException | null): void {
+    this.#done = true;
+    this.#error = error;
+  }
+
+  fail(error: DOMException): void {
+    this.forget();
+    this.finishWith(error);
+  }
+
+  reopen(): void {
+    this.forget();
+    this.#done = false;
+    this.#error = null;
+  }
+
+  protected forget(): void {}
+}
+
+export class Request<T = Cloneable> extends BaseRequest {
+  #result: T | undefined = undefined;
+
+  get result(): T | undefined {
+    if (!this.done) throw domError("InvalidStateError", "The request has not finished.");
+    return this.#result;
+  }
+
+  settle(result: T): void {
+    this.#result = result;
+    this.finishWith(null);
+  }
+
+  protected forget(): void {
+    this.#result = undefined;
   }
 }
 
-defineHandlers(Request, ["success", "error"]);
+const asDomError = (cause: unknown) => (cause instanceof DOMException ? cause : domError("UnknownError", cause instanceof Error ? cause.message : String(cause)));
 
-export function settle(request: Request, result: unknown): void {
-  settled.set(request, { done: true, result, error: null });
-}
-
-export function fail(request: Request, error: DOMException): void {
-  settled.set(request, { done: true, result: undefined, error });
-}
-
-export function reopen(request: Request): void {
-  settled.set(request, { done: false, result: undefined, error: null });
-}
-
-const asDomError = (error: unknown) => (error instanceof DOMException ? error : domError("UnknownError", error instanceof Error ? error.message : String(error)));
-
-type Queued = { request: Request; op: () => unknown };
+type Queued = { request: BaseRequest; run: () => void };
 
 export class Transaction extends IdbTarget implements Scheduled {
-  declare oncomplete: Handler;
-  declare onerror: Handler;
-  declare onabort: Handler;
   readonly mode: Mode;
   readonly durability = "default";
   readonly scope: ReadonlySet<string>;
@@ -91,10 +124,8 @@ export class Transaction extends IdbTarget implements Scheduled {
   #undo: Undo[] = [];
   #redo: Op[] = [];
   #error: DOMException | null = null;
-  #stores = new Map<string, unknown>();
-  /** Runs once the transaction starts (the open request's upgradeneeded). */
+  #stores = new Map<string, Store>();
   onStart: (() => void) | null = null;
-  /** Hears how the transaction ended, after its last event. */
   onFinish: ((outcome: "complete" | "abort") => void) | null = null;
 
   constructor(owner: Owner, mode: Mode, scope: ReadonlySet<string>) {
@@ -105,6 +136,30 @@ export class Transaction extends IdbTarget implements Scheduled {
     this.#tick();
   }
 
+  get oncomplete(): Handler {
+    return handlerOf(this, "complete");
+  }
+
+  set oncomplete(handler: Handler) {
+    setHandler(this, "complete", handler);
+  }
+
+  get onerror(): Handler {
+    return handlerOf(this, "error");
+  }
+
+  set onerror(handler: Handler) {
+    setHandler(this, "error", handler);
+  }
+
+  get onabort(): Handler {
+    return handlerOf(this, "abort");
+  }
+
+  set onabort(handler: Handler) {
+    setHandler(this, "abort", handler);
+  }
+
   get db(): Owner {
     return this.#owner;
   }
@@ -113,7 +168,7 @@ export class Transaction extends IdbTarget implements Scheduled {
     return this.#error;
   }
 
-  get objectStoreNames(): string[] {
+  get objectStoreNames(): NameList {
     return listOf(this.mode === "versionchange" ? this.#owner.backing.stores.keys() : this.scope);
   }
 
@@ -125,15 +180,15 @@ export class Transaction extends IdbTarget implements Scheduled {
     return this.#owner.backing;
   }
 
-  /** The store `name` as this transaction holds it (`make` builds the object once). */
-  storeObject<S>(name: string, make: () => S): S {
+  objectStore(name: string): Store {
+    const storeName = String(name);
     if (this.#state === "finished") throw domError("InvalidStateError", "The transaction has finished.");
-    if (this.mode !== "versionchange" && !this.scope.has(name)) throw domError("NotFoundError", `The object store "${name}" is not in this transaction's scope.`);
-    if (!this.#owner.backing.stores.has(name)) throw domError("NotFoundError", `There is no object store "${name}".`);
-    const known = this.#stores.get(name);
-    if (known) return known as S;
-    const made = make();
-    this.#stores.set(name, made);
+    if (this.mode !== "versionchange" && !this.scope.has(storeName)) throw domError("NotFoundError", `The object store "${storeName}" is not in this transaction's scope.`);
+    if (!this.#owner.backing.stores.has(storeName)) throw domError("NotFoundError", `There is no object store "${storeName}".`);
+    const known = this.#stores.get(storeName);
+    if (known) return known;
+    const made = new Store(this, storeName);
+    this.#stores.set(storeName, made);
     return made;
   }
 
@@ -141,21 +196,18 @@ export class Transaction extends IdbTarget implements Scheduled {
     this.#stores.delete(name);
   }
 
-  /** Throws what a request or change made now would fail with. */
   check(write: boolean): void {
     if (this.#state !== "pending" && this.#state !== "running") throw domError("TransactionInactiveError", "The transaction has finished.");
     if (!this.#active) throw domError("TransactionInactiveError", "The transaction is not active.");
     if (write && this.mode === "readonly") throw domError("ReadOnlyError", "The transaction is read-only.");
   }
 
-  /** Queues a request whose operation runs when its turn comes. */
-  request<T>(source: unknown, op: () => T, request: Request<T> = new Request<T>(source, this)): Request<T> {
-    this.#queue.push({ request, op });
+  request<T>(source: RequestSource, op: () => T, request: Request<T> = new Request<T>(source, this)): Request<T> {
+    this.#queue.push({ request, run: () => request.settle(op()) });
     if (this.#state === "running") this.#tick();
     return request;
   }
 
-  /** Records one change: how to undo it, and the operation that writes it to disk. */
   record(undo: Undo, op?: Op): void {
     this.#undo.push(undo);
     if (op) this.#redo.push(op);
@@ -177,7 +229,6 @@ export class Transaction extends IdbTarget implements Scheduled {
     this.#tick();
   }
 
-  /** In a later task: the transaction goes inactive, then runs its next request or commits. */
   #tick(): void {
     if (this.#ticking) return;
     this.#ticking = true;
@@ -195,22 +246,21 @@ export class Transaction extends IdbTarget implements Scheduled {
       void this.#commit();
       return;
     }
-    const { request, op } = next;
-    let result: unknown;
+    const { request, run } = next;
     try {
-      result = op();
-    } catch (error) {
-      fail(request, asDomError(error));
+      run();
+    } catch (cause) {
+      const error = asDomError(cause);
+      request.fail(error);
       this.#active = true;
       const event = new IdbEvent("error", { bubbles: true, cancelable: true });
-      const { threw } = dispatch(event, [request, this, this.#owner]);
-      if (this.#state === "running" && (threw || !event.defaultPrevented)) this.abortWith(threw ? domError("AbortError", "An error handler threw.") : request.error);
+      const threw = dispatch(event, [request, this, this.#owner]);
+      if (this.#state === "running" && (threw || !event.defaultPrevented)) this.abortWith(threw ? domError("AbortError", "An error handler threw.") : error);
       this.#tick();
       return;
     }
-    settle(request, result);
     this.#active = true;
-    const { threw } = dispatch(new IdbEvent("success"), [request]);
+    const threw = dispatch(new IdbEvent("success"), [request]);
     if (threw && this.#state === "running") this.abortWith(domError("AbortError", "A success handler threw."));
     this.#tick();
   }
@@ -220,9 +270,9 @@ export class Transaction extends IdbTarget implements Scheduled {
     if (this.#redo.length > 0) {
       try {
         await this.#owner.backing.append(this.#redo);
-      } catch (error) {
-        const code = nativeCode(error);
-        const message = error instanceof Error ? error.message : String(error);
+      } catch (cause) {
+        const code = nativeCode(cause);
+        const message = cause instanceof Error ? cause.message : String(cause);
         const reason = code === "ERR_IDB_STALE" ? "another window changed the database; try again" : code === "ERR_IDB_UNCERTAIN" ? `its outcome is unknown, the database must be reopened (${message})` : message;
         this.abortWith(domError("UnknownError", `The transaction could not be saved: ${reason}`));
         return;
@@ -242,7 +292,6 @@ export class Transaction extends IdbTarget implements Scheduled {
     this.abortWith(null);
   }
 
-  /** Rolls every change back now; the error and abort events fire in a later task. */
   abortWith(error: DOMException | null): void {
     if (this.#state === "finished") return;
     for (const undo of this.#undo.reverse()) undo();
@@ -254,7 +303,7 @@ export class Transaction extends IdbTarget implements Scheduled {
     this.#owner.backing.finish(this);
     setTimeout(() => {
       for (const { request } of pending) {
-        fail(request, domError("AbortError", "The transaction was aborted."));
+        request.fail(domError("AbortError", "The transaction was aborted."));
         dispatch(new IdbEvent("error", { bubbles: true, cancelable: true }), [request, this, this.#owner]);
       }
       dispatch(new IdbEvent("abort", { bubbles: true }), [this, this.#owner]);
@@ -266,14 +315,4 @@ export class Transaction extends IdbTarget implements Scheduled {
     if (this.#state !== "running" && this.#state !== "pending") throw domError("InvalidStateError", "The transaction has finished.");
     this.#active = false;
   }
-}
-
-defineHandlers(Transaction, ["complete", "error", "abort"]);
-
-/** A DOMStringList: a sorted array of names with `contains` and `item`. */
-export function listOf(names: Iterable<string>): string[] & { contains(name: string): boolean; item(index: number): string | null } {
-  const list = [...names].sort() as string[] & { contains(name: string): boolean; item(index: number): string | null };
-  Object.defineProperty(list, "contains", { value: (name: string) => list.includes(name) });
-  Object.defineProperty(list, "item", { value: (index: number) => list[index] ?? null });
-  return list;
 }

@@ -26,8 +26,12 @@ async function put(db: IDBDatabase, key: string, value: string) {
 async function exercise() {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open("race", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("kv");
-    request.onsuccess = () => resolve(request.result);
+    request.onupgradeneeded = () => request.result?.createObjectStore("kv");
+    request.onsuccess = () => {
+      const opened = request.result;
+      if (opened) resolve(opened);
+      else reject(new Error("open succeeded without a connection"));
+    };
     request.onerror = () => reject(request.error);
   });
   await put(db, "k", "other");

@@ -13,8 +13,12 @@ const finished = (transaction: IDBTransaction) => new Promise<string>((resolve) 
 
 const openDb = (name: string, version?: number) => new Promise<IDBDatabase>((resolve, reject) => {
   const request = indexedDB.open(name, version);
-  request.onupgradeneeded = () => request.result.createObjectStore("kv");
-  request.onsuccess = () => resolve(request.result);
+  request.onupgradeneeded = () => request.result?.createObjectStore("kv");
+  request.onsuccess = () => {
+    const opened = request.result;
+    if (opened) resolve(opened);
+    else reject(new Error("open succeeded without a connection"));
+  };
   request.onerror = () => reject(request.error);
 });
 

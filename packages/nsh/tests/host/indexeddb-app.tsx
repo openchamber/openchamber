@@ -6,6 +6,8 @@ import { readCachedCatalog, writeCachedCatalog } from "@/stores/configCatalogCac
 import { readCachedTranscript, writeCachedTranscript } from "@/sync/transcript-cache";
 import { runDeviceGuestStorage } from "@/lib/guests/device-storage";
 
+import type { Cloneable, CloneableRecord } from "../../src/host/indexeddb/clone";
+
 // The host IndexedDB, driven the way packages/ui's callers drive it. `phase` "first" writes,
 // "second" is the same disk after a restart (a new VM); the test reads the results from
 // Storage. Every step catches its own failure, so one broken step shows as its own result.
@@ -15,9 +17,7 @@ async function step(name: string, run: () => Promise<string>) {
   await Storage.setItem(name, result);
 }
 
-const wait = (ms = 0) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-const requestDone = <T,>(request: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
+const requestDone = <T,>(request: IDBRequest<T>) => new Promise<T | undefined>((resolve, reject) => {
   request.onsuccess = () => resolve(request.result);
   request.onerror = () => reject(request.error);
 });
@@ -27,18 +27,35 @@ const finished = (transaction: IDBTransaction) => new Promise<string>((resolve) 
   transaction.onabort = () => resolve(`abort ${transaction.error?.name ?? "null"}`);
 });
 
-function openDb(name: string, version?: number, upgrade?: (db: IDBDatabase, oldVersion: number) => void, log: string[] = []) {
+// A stored value read back as a plain object, or a failed step when it is not one.
+const isRecord = (value: Cloneable | undefined): value is CloneableRecord =>
+  value !== null && value !== undefined && Object.prototype.toString.call(value) === "[object Object]";
+
+const recordOf = (value: Cloneable | undefined): CloneableRecord => {
+  if (!isRecord(value)) throw new Error(`not a record: ${String(value)}`);
+  return value;
+};
+
+const nameOf = (error: Error | DOMException | string) => (error instanceof DOMException || error instanceof Error ? error.name : error);
+
+function openDb(name: string, version?: number, upgrade?: (db: IDBDatabase, oldVersion: number) => void, log: string[] = [], blocked?: () => void) {
   return new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(name, version);
     request.onupgradeneeded = (event) => {
-      const { oldVersion, newVersion } = event as IDBVersionChangeEvent;
-      log.push(`upgradeneeded ${oldVersion}->${newVersion}`);
-      upgrade?.(request.result, oldVersion);
+      if (!(event instanceof IDBVersionChangeEvent)) return;
+      log.push(`upgradeneeded ${event.oldVersion}->${event.newVersion}`);
+      const db = request.result;
+      if (db) upgrade?.(db, event.oldVersion);
     };
-    request.onblocked = () => log.push("blocked");
+    request.onblocked = () => {
+      log.push("blocked");
+      blocked?.();
+    };
     request.onsuccess = () => {
       log.push("success");
-      resolve(request.result);
+      const db = request.result;
+      if (db) resolve(db);
+      else reject(new Error("open succeeded without a connection"));
     };
     request.onerror = () => {
       log.push(`error ${request.error?.name}`);
@@ -47,11 +64,11 @@ function openDb(name: string, version?: number, upgrade?: (db: IDBDatabase, oldV
   });
 }
 
-/** phonePagesNative.ts's inStore, as written there. */
-const inStore = async <Result,>(db: IDBDatabase, mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest): Promise<Result> => {
+// phonePagesNative.ts's inStore, as written there, with its result typed as the store gives it.
+const inStore = async (db: IDBDatabase, mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest): Promise<Cloneable | undefined> => {
   const transaction = db.transaction("kv", mode);
   const request = work(transaction.objectStore("kv"));
-  return new Promise<Result>((resolve, reject) => {
+  return new Promise<Cloneable | undefined>((resolve, reject) => {
     const failed = () => reject(transaction.error ?? request.error ?? new Error("The page store request failed"));
     transaction.oncomplete = () => resolve(request.result);
     transaction.onabort = failed;
@@ -72,6 +89,12 @@ const transcript = [{
   parts: [{ id: "p1", sessionID: "s1", messageID: "m1", type: "text", text: "hello" }],
 }];
 
+function describeLarge(value: Cloneable | undefined): string {
+  const { text, numbers } = recordOf(value);
+  const length = text instanceof Object || text === undefined || text === null ? -1 : String(text).length;
+  return Array.isArray(numbers) ? `${length} ${numbers.length} ${String(numbers[299])}` : `${length} no numbers`;
+}
+
 async function first() {
   const log: string[] = [];
   const db = await openDb("t1", 1, upgradeV1, log);
@@ -79,7 +102,7 @@ async function first() {
 
   await step("bytes", async () => {
     await inStore(db, "readwrite", (store) => store.put(new Uint8Array([1, 2, 3]), "a"));
-    const value = await inStore<unknown>(db, "readonly", (store) => store.get("a"));
+    const value = await inStore(db, "readonly", (store) => store.get("a"));
     return value instanceof Uint8Array ? `Uint8Array ${[...value].join(",")}` : `not bytes: ${String(value)}`;
   });
 
@@ -87,26 +110,38 @@ async function first() {
     const holes: number[] = [];
     holes[0] = 1;
     holes[2] = 3;
-    const original = { id: "c", savedAt: 9, when: new Date(0), map: new Map([["k", 1]]), set: new Set(["s"]), holes, shared: null as unknown };
     const inner = { x: 1 };
-    original.shared = [inner, inner];
+    const original = { id: "c", savedAt: 9, when: new Date(0), map: new Map([["k", 1]]), set: new Set(["s"]), holes, shared: [inner, inner] };
     const tx = db.transaction("items", "readwrite");
     tx.objectStore("items").put(original);
     original.savedAt = 10;
     inner.x = 2;
     await finished(tx);
-    const read = await requestDone(db.transaction("items").objectStore("items").get("c")) as typeof original;
-    const shared = read.shared as Array<{ x: number }>;
-    return [read === original, read.savedAt, read.when instanceof Date && read.when.getTime(), read.map.get("k"), read.set.has("s"), 1 in read.holes, read.holes.length, shared[0] === shared[1], shared[0].x].join(" ");
+    const read = recordOf(await requestDone(db.transaction("items").objectStore("items").get("c")));
+    const { when, map, set, holes: readHoles, shared } = read;
+    const sharedPair = Array.isArray(shared) ? shared : [];
+    return [
+      Object.is(read, original),
+      read.savedAt,
+      when instanceof Date && when.getTime(),
+      map instanceof Map && map.get("k"),
+      set instanceof Set && set.has("s"),
+      Array.isArray(readHoles) && 1 in readHoles,
+      Array.isArray(readHoles) ? readHoles.length : -1,
+      sharedPair.length === 2 && sharedPair[0] === sharedPair[1],
+      recordOf(sharedPair[0]).x,
+    ].join(" ");
   });
 
   await step("dataClone", async () => {
     const tx = db.transaction("kv", "readwrite");
+    // A value with a function in it, which the store's type cannot describe: the host must refuse it at run time.
+    const withFunction = Object.defineProperty({ run: null }, "run", { value: () => undefined, enumerable: true });
     try {
-      tx.objectStore("kv").put({ run() {} }, "f");
+      tx.objectStore("kv").put(withFunction, "f");
       return "stored";
     } catch (error) {
-      return (error as DOMException).name;
+      return error instanceof DOMException ? error.name : String(error);
     } finally {
       await finished(tx);
     }
@@ -126,7 +161,7 @@ async function first() {
     };
     const outcome = await finished(tx);
     const keys = await requestDone(db.transaction("items").objectStore("items").getAllKeys());
-    return `${outcome} ${keys.join(",")}`;
+    return `${outcome} ${(keys ?? []).join(",")}`;
   });
 
   await step("prune", async () => {
@@ -136,7 +171,7 @@ async function first() {
     const done = finished(tx);
     const countRequest = store.count();
     countRequest.onsuccess = () => {
-      let excess = countRequest.result - 2;
+      let excess = (countRequest.result ?? 0) - 2;
       if (excess <= 0) return;
       const cursorRequest = store.index("savedAt").openKeyCursor();
       cursorRequest.onsuccess = () => {
@@ -148,7 +183,7 @@ async function first() {
       };
     };
     const outcome = await done;
-    return `${outcome} ${(await requestDone(db.transaction("items").objectStore("items").getAllKeys())).join(",")}`;
+    return `${outcome} ${((await requestDone(db.transaction("items").objectStore("items").getAllKeys())) ?? []).join(",")}`;
   });
 
   await step("ranges", async () => {
@@ -160,7 +195,7 @@ async function first() {
     const all = await requestDone(read.getAllKeys());
     const bound = await requestDone(read.getAll(IDBKeyRange.bound("b", "d", false, true)));
     const counted = await requestDone(read.count("c"));
-    const back: unknown[] = [];
+    const back: string[] = [];
     await new Promise<void>((resolve) => {
       const cursor = read.openCursor(null, "prev");
       cursor.onsuccess = () => {
@@ -170,7 +205,7 @@ async function first() {
         at.continue();
       };
     });
-    return `${all.join(",")} | ${bound.join(",")} | ${counted} | ${back.join(",")}`;
+    return `${(all ?? []).join(",")} | ${(bound ?? []).join(",")} | ${String(counted)} | ${back.join(",")}`;
   });
 
   await step("abort", async () => {
@@ -216,7 +251,7 @@ async function first() {
     const before = await requestDone(kv.get("c"));
     const items = tx.objectStore("items");
     const count = await requestDone(items.count());
-    kv.put(`${String(before)}+${count}`, "c");
+    kv.put(`${String(before)}+${String(count)}`, "c");
     items.put({ id: "after", savedAt: 100 });
     return `${await done} ${String(await requestDone(db.transaction("kv").objectStore("kv").get("c")))}`;
   });
@@ -232,7 +267,7 @@ async function first() {
       store.get("a");
       return "accepted";
     } catch (error) {
-      return (error as DOMException).name;
+      return error instanceof DOMException ? error.name : String(error);
     }
   });
 
@@ -243,7 +278,7 @@ async function first() {
       tx.objectStore("kv");
       return "accepted";
     } catch (error) {
-      return (error as DOMException).name;
+      return error instanceof DOMException ? error.name : String(error);
     }
   });
 
@@ -253,7 +288,7 @@ async function first() {
       tx.objectStore("kv").put("no", "ro");
       return "accepted";
     } catch (error) {
-      return (error as DOMException).name;
+      return error instanceof DOMException ? error.name : String(error);
     }
   });
 
@@ -261,8 +296,8 @@ async function first() {
     // annotationScreenshotStore.ts keeps a Blob, windowAttachmentDrafts.ts a File.
     const file = new File([new TextEncoder().encode("shot")], "s.png", { type: "image/png", lastModified: 7 });
     await inStore(db, "readwrite", (store) => store.put({ file, note: "n" }, "blob"));
-    const read = await inStore<{ file: File }>(db, "readonly", (store) => store.get("blob"));
-    return `${read.file instanceof File} ${read.file.name} ${read.file.type} ${await read.file.text()}`;
+    const read = recordOf(await inStore(db, "readonly", (store) => store.get("blob")));
+    return read.file instanceof File ? `true ${read.file.name} ${read.file.type} ${await read.file.text()}` : `false ${String(read.file)}`;
   });
 
   await step("autoIncrement", async () => {
@@ -270,14 +305,14 @@ async function first() {
     const first = tx.objectStore("auto").add({ name: "one" });
     const second = tx.objectStore("auto").add({ name: "two" });
     await finished(tx);
-    const read = await requestDone(db.transaction("auto").objectStore("auto").get(2)) as { id: number; name: string };
-    return `${String(first.result)} ${String(second.result)} ${read.id} ${read.name}`;
+    const read = recordOf(await requestDone(db.transaction("auto").objectStore("auto").get(2)));
+    return `${String(first.result)} ${String(second.result)} ${String(read.id)} ${String(read.name)}`;
   });
 
   await step("writeFails", async () => {
     // The stand-in disk refuses appends to "t-fail": the transaction aborts and nothing stays in memory.
     const log: string[] = [];
-    const outcome = await openDb("t-fail", 1, (fresh) => fresh.createObjectStore("kv"), log).then(() => "opened", (error: DOMException) => error.name);
+    const outcome = await openDb("t-fail", 1, (fresh) => fresh.createObjectStore("kv"), log).then(() => "opened", nameOf);
     return `${outcome} ${log.join(",")}`;
   });
 
@@ -285,16 +320,21 @@ async function first() {
     const steps: string[] = [];
     // device-storage.ts and browserKeys.ts listen for blocked: a connection still open holds an upgrade until it closes.
     const upgradeLog: string[] = [];
-    const upgraded = openDb("t1", 2, (fresh, old) => { if (old === 1) fresh.createObjectStore("added"); }, upgradeLog);
-    await wait(10);
+    let signalBlocked = () => {};
+    const blocked = new Promise<void>((resolve) => {
+      signalBlocked = () => resolve();
+    });
+    const upgraded = openDb("t1", 2, (fresh, old) => { if (old === 1) fresh.createObjectStore("added"); }, upgradeLog, () => signalBlocked());
+    await blocked;
     steps.push(upgradeLog.join(","));
     db.close();
     const db2 = await upgraded;
     steps.push(`${upgradeLog.join(",")} v${db2.version} ${db2.objectStoreNames.contains("added")}`);
     db2.onversionchange = () => db2.close();
-    const lower = await openDb("t1", 1).then(() => "opened", (error: DOMException) => error.name);
+    const lower = await openDb("t1", 1).then(() => "opened", nameOf);
     steps.push(lower);
-    const aborted = await openDb("t1", 3, () => { throw new Error("upgrade fails"); }).then(() => "opened", (error: DOMException) => error.name);
+    // The throw is on purpose: the host reports it and fails the open with AbortError.
+    const aborted = await openDb("t1", 3, () => { throw new Error("upgrade fails"); }).then(() => "opened", nameOf);
     steps.push(aborted);
     const current = await openDb("t1");
     steps.push(`v${current.version}`);
@@ -323,6 +363,7 @@ async function first() {
   });
 
   await step("transcriptCache", async () => {
+    // SAFETY: transcript-cache.ts stores the records and reads them back through its own schema (cachedMessageFields, cachedPartFields), which needs only the fields this literal has; a full Message and Part are not needed to drive its IndexedDB use.
     await writeCachedTranscript("runtime-a", "s1", transcript as never);
     return JSON.stringify(await readCachedTranscript("runtime-a", "s1"));
   });
@@ -331,8 +372,7 @@ async function first() {
     // A value and a frame past the encoder's first 256-byte buffer.
     const large = await openDb("t-large", 1, (fresh) => fresh.createObjectStore("kv"));
     await inStore(large, "readwrite", (store) => store.put({ text: "x".repeat(1000), numbers: Array.from({ length: 300 }, (_, i) => i) }, "big"));
-    const read = await inStore<{ text: string; numbers: number[] }>(large, "readonly", (store) => store.get("big"));
-    return `${read.text.length} ${read.numbers.length} ${read.numbers[299]}`;
+    return describeLarge(await inStore(large, "readonly", (store) => store.get("big")));
   });
 
   await step("deviceStorage", async () => {
@@ -341,7 +381,7 @@ async function first() {
     const keys = await runDeviceGuestStorage(identity, { op: "keys" }, () => true);
     const refused = await runDeviceGuestStorage(identity, { op: "set", key: "late", value: 1 }, () => false).then(() => "stored", (error: Error) => error.message);
     const after = await runDeviceGuestStorage(identity, { op: "keys" }, () => true);
-    return [set, get, keys, refused, after].map((value) => (typeof value === "string" ? value : JSON.stringify(value))).join(" | ");
+    return [JSON.stringify(set), JSON.stringify(get), JSON.stringify(keys), refused, JSON.stringify(after)].join(" | ");
   });
 }
 
@@ -350,7 +390,7 @@ async function second() {
   const db = await openDb("t1", undefined, undefined, log);
   await step("reopen", async () => `${log.join(",")} v${db.version} ${[...db.objectStoreNames].join("|")}`);
   await step("bytes", async () => {
-    const value = await inStore<unknown>(db, "readonly", (store) => store.get("a"));
+    const value = await inStore(db, "readonly", (store) => store.get("a"));
     return value instanceof Uint8Array ? `Uint8Array ${[...value].join(",")}` : `not bytes: ${String(value)}`;
   });
   await step("kept", async () => {
@@ -358,11 +398,11 @@ async function second() {
     const keys = await requestDone(kv.getAllKeys());
     const c = await requestDone(kv.get("c"));
     const items = await requestDone(db.transaction("items").objectStore("items").index("savedAt").getAllKeys());
-    return `${keys.join(",")} | ${String(c)} | ${items.join(",")}`;
+    return `${(keys ?? []).join(",")} | ${String(c)} | ${(items ?? []).join(",")}`;
   });
   await step("blob", async () => {
-    const read = await inStore<{ file: File }>(db, "readonly", (store) => store.get("blob"));
-    return `${read.file instanceof File} ${read.file.name} ${read.file.type} ${read.file.lastModified} ${await read.file.text()}`;
+    const read = recordOf(await inStore(db, "readonly", (store) => store.get("blob")));
+    return read.file instanceof File ? `true ${read.file.name} ${read.file.type} ${read.file.lastModified} ${await read.file.text()}` : `false ${String(read.file)}`;
   });
   await step("autoIncrement", async () => {
     const tx = db.transaction("auto", "readwrite");
@@ -372,8 +412,7 @@ async function second() {
   });
   await step("large", async () => {
     const large = await openDb("t-large");
-    const read = await inStore<{ text: string; numbers: number[] }>(large, "readonly", (store) => store.get("big"));
-    return `${read.text.length} ${read.numbers.length} ${read.numbers[299]}`;
+    return describeLarge(await inStore(large, "readonly", (store) => store.get("big")));
   });
   await step("failedNotKept", async () => (await indexedDB.databases()).map((entry) => `${entry.name}@${entry.version}`).sort().join(","));
   await step("catalogCache", async () => JSON.stringify(await readCachedCatalog("runtime-a", "dir-25")));
@@ -382,7 +421,7 @@ async function second() {
 }
 
 async function exercise() {
-  await Storage.setItem("installed", String(typeof globalThis.indexedDB === "object"));
+  await Storage.setItem("installed", String("indexedDB" in globalThis));
   if (host.params.phase === "second") await second();
   else if (host.params.phase === "first") await first();
   await Storage.setItem("done", "yes");

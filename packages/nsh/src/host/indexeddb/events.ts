@@ -1,10 +1,5 @@
-// The events of the host IndexedDB (src/host/indexeddb.ts). Requests, transactions and
-// connections are targets of their own here rather than NSH's EventTarget, because an
-// IndexedDB event travels a path the platform class does not model: a request's error
-// goes on to its transaction and then its connection, where any of them may cancel it.
-
-export type Handler = ((event: IdbEvent) => unknown) | null;
-type Listener = ((event: IdbEvent) => unknown) | { handleEvent(event: IdbEvent): unknown };
+export type Handler = ((event: IdbEvent) => void) | null;
+type Listener = ((event: IdbEvent) => void) | { handleEvent(event: IdbEvent): void };
 
 type Flags = { target: IdbTarget | null; current: IdbTarget | null; canceled: boolean; stopped: boolean; stoppedNow: boolean };
 
@@ -77,7 +72,7 @@ export class VersionChangeEvent extends IdbEvent {
 }
 
 const listeners = new WeakMap<IdbTarget, Map<string, Listener[]>>();
-const handlers = new WeakMap<IdbTarget, Map<string, Handler>>();
+const handlers = new WeakMap<IdbTarget, Map<string, NonNullable<Handler>>>();
 
 export class IdbTarget {
   constructor() {
@@ -107,29 +102,18 @@ export class IdbTarget {
   }
 }
 
-/** Defines `on<type>` handler properties on a target class's prototype. */
-export function defineHandlers(target: { prototype: IdbTarget }, types: readonly string[]): void {
-  for (const type of types) {
-    Object.defineProperty(target.prototype, `on${type}`, {
-      configurable: true,
-      enumerable: true,
-      get(this: IdbTarget) {
-        return handlers.get(this)?.get(type) ?? null;
-      },
-      set(this: IdbTarget, handler: unknown) {
-        handlers.get(this)?.set(type, typeof handler === "function" ? (handler as Handler) : null);
-      },
-    });
-  }
+export function handlerOf(target: IdbTarget, type: string): Handler {
+  return handlers.get(target)?.get(type) ?? null;
 }
 
-/**
- * Dispatches `event` along `path` (the target first, then the parents it bubbles to when
- * it bubbles): the `on<type>` handler, then the listeners, of each. A throwing handler is
- * reported and the others still run; `threw` says whether any threw, which aborts the
- * transaction for success and error events.
- */
-export function dispatch(event: IdbEvent, path: readonly IdbTarget[]): { threw: boolean } {
+export function setHandler(target: IdbTarget, type: string, handler: Handler): void {
+  const own = handlers.get(target);
+  if (!own) return;
+  if (handler instanceof Function) own.set(type, handler);
+  else own.delete(type);
+}
+
+export function dispatch(event: IdbEvent, path: readonly IdbTarget[]): boolean {
   const state = flagsOf(event);
   state.target = path[0] ?? null;
   let threw = false;
@@ -137,12 +121,12 @@ export function dispatch(event: IdbEvent, path: readonly IdbTarget[]): { threw: 
   for (const target of targets) {
     if (state.stopped) break;
     state.current = target;
-    const handler = handlers.get(target)?.get(event.type) ?? null;
+    const handler = handlers.get(target)?.get(event.type);
     const heard: Listener[] = [...(handler ? [handler] : []), ...(listeners.get(target)?.get(event.type) ?? [])];
     for (const listener of heard) {
       if (state.stoppedNow) break;
       try {
-        if (typeof listener === "function") listener.call(target, event);
+        if (listener instanceof Function) listener.call(target, event);
         else listener.handleEvent(event);
       } catch (error) {
         threw = true;
@@ -151,5 +135,5 @@ export function dispatch(event: IdbEvent, path: readonly IdbTarget[]): { threw: 
     }
   }
   state.current = null;
-  return { threw };
+  return threw;
 }

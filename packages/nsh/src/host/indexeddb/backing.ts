@@ -1,41 +1,12 @@
-// The databases of the host IndexedDB in memory, and their durable copy on disk through
-// openchamber-native's IdbFiles (ext/openchamber-native/src/idb_files.rs).
-//
-// Each database lives in memory once per VM (`backingFor`), its records sorted by key,
-// each index sorted by (index key, primary key). Every committed read-write or
-// version-change transaction becomes one frame of operations (`Op`) that IdbFiles appends
-// and syncs before the transaction reports complete; a failed write aborts the
-// transaction and rolls its changes back, so nothing reports success that is not on
-// disk. Opening a database replays its frames. When the file has grown to twice the
-// data it holds, a snapshot of the committed state replaces it.
-//
-// Several VMs (windows) may hold the same database. Before transactions start on an idle
-// database, the frames other VMs appended since are read and applied; a commit names the
-// file position it last saw, and IdbFiles refuses it (ERR_IDB_STALE) when another VM
-// wrote in between: that transaction aborts with UnknownError and the next transaction
-// rereads the file. A transaction that started before another VM's commit can read data
-// that commit replaced; it can never write over it.
-//
-// A failed append that IdbFiles could not cut back off the file (ERR_IDB_UNCERTAIN) may
-// still be in it, so the next read could replay a transaction reported as aborted. The
-// database then refuses every further write in this VM, and the next open of its name
-// reads the file anew, so what callers see again matches the disk.
-
 import * as native from "openchamber-native";
 
-import { type Clone, cloneSize, Reader, readValue, revive, Writer, writeValue } from "./clone";
-import { compare, extractKey, fromKey, type Key, type KeyPath, requireKey } from "./keys";
+import { type Clone, type Cloneable, cloneSize, isString, Reader, readValue, revive, Writer, writeValue } from "./clone";
+import { compare, decodeKeyPath, extractKey, fromKey, type Key, type KeyPath, requireKey } from "./keys";
 
 type Position = { file: string; end: number; durable?: boolean };
 
-/** IdbFiles could not undo a failed append: the file may hold it (idb_files.rs). */
 const UNCERTAIN = "ERR_IDB_UNCERTAIN";
 
-/**
- * The code of a native rejection (`ERR_IDB_STALE`, ...). A native module's error carries it
- * as `code`; a stand-in's error crosses the test bridge with its message only, which names
- * the code, so the code is read from there when `code` is missing.
- */
 export function nativeCode(cause: unknown): string | null {
   if (!(cause instanceof Error)) return null;
   if ("code" in cause && cause.code !== undefined && cause.code !== null) return String(cause.code);
@@ -46,26 +17,29 @@ const warnUnsynced = (name: string, position: Position) => {
   if (position.durable === false) console.error(`IndexedDB wrote "${name}" but could not sync its directory: the write may not survive a power loss`);
 };
 
+type NativeBytes = Uint8Array | readonly number[] | Readonly<Record<string, number>>;
+
 export type Files = {
-  read(name: string, file: string, offset: number): Promise<unknown>;
+  read(name: string, file: string, offset: number): Promise<NativeBytes>;
   append(name: string, file: string, offset: number, payload: Uint8Array): Promise<Position>;
   replace(name: string, file: string, offset: number, payload: Uint8Array): Promise<Position>;
   remove(name: string): Promise<boolean>;
   names(): Promise<string[]>;
 };
 
-const exported = (native as unknown as { IdbFiles?: Partial<Files> }).IdbFiles;
+function nativeFiles(source: Partial<Files> | undefined): Files | undefined {
+  if (!source) return undefined;
+  const { read, append, replace, remove, names } = source;
+  if (!read || !append || !replace || !remove || !names) return undefined;
+  return { read: read.bind(source), append: append.bind(source), replace: replace.bind(source), remove: remove.bind(source), names: names.bind(source) };
+}
 
-/** openchamber-native's IdbFiles, when this build has it. */
-export const files: Files | undefined = exported && (["read", "append", "replace", "remove", "names"] as const).every((name) => typeof exported[name] === "function") ? (exported as Files) : undefined;
+const exported: Partial<Files> | undefined = native.IdbFiles;
 
-/** Bytes from a native answer: a Uint8Array, or the JSON form a test stand-in gives. */
-export function bytesOf(value: unknown): Uint8Array {
-  if (value instanceof Uint8Array) return value;
-  if (value instanceof ArrayBuffer) return new Uint8Array(value);
-  if (Array.isArray(value)) return Uint8Array.from(value as number[]);
-  if (value && typeof value === "object") return Uint8Array.from(Object.values(value as Record<string, number>));
-  throw new TypeError("IdbFiles answered without bytes");
+export const files = nativeFiles(exported);
+
+export function bytesOf(value: NativeBytes): Uint8Array {
+  return value instanceof Uint8Array ? value : Uint8Array.from(Object.values(value));
 }
 
 export type Entry = { readonly key: Key; readonly value: Clone; readonly index: Map<string, Key[]> };
@@ -94,7 +68,6 @@ export type Op =
 
 export type Undo = () => void;
 
-/** The smallest index whose item `before` is false for (`before` is true, then false). */
 export function firstNotBefore<T>(list: readonly T[], before: (item: T) => boolean): number {
   let low = 0;
   let high = list.length;
@@ -108,7 +81,9 @@ export function firstNotBefore<T>(list: readonly T[], before: (item: T) => boole
 
 const indexOrder = (entry: IndexEntry, key: Key, primary: Key) => compare(entry.key, key) || compare(entry.primary, primary);
 
-export function findRecord(store: StoreData, key: Key): { at: number; entry: Entry | undefined } {
+export type Found = { at: number; entry: Entry | undefined };
+
+export function findRecord(store: StoreData, key: Key): Found {
   const at = firstNotBefore(store.records, (entry) => compare(entry.key, key) < 0);
   const entry = store.records[at];
   return { at, entry: entry && compare(entry.key, key) === 0 ? entry : undefined };
@@ -133,13 +108,12 @@ function removeIndexEntries(store: StoreData, entry: Entry) {
   }
 }
 
-function keysFor(index: Pick<IndexData, "keyPath" | "multiEntry">, value: unknown): Key[] {
+function keysFor(index: Pick<IndexData, "keyPath" | "multiEntry">, value: Cloneable): Key[] {
   const key = extractKey(value, index.keyPath, index.multiEntry);
   if (key === null || key === undefined) return [];
-  return index.multiEntry && Array.isArray(key) && !Array.isArray(index.keyPath) ? key : [key];
+  return index.multiEntry && Array.isArray(key) && isString(index.keyPath) ? key : [key];
 }
 
-/** Each index's keys for a stored value. */
 export function indexKeysFor(store: StoreData, value: Clone): Map<string, Key[]> {
   const keys = new Map<string, Key[]>();
   if (store.indexes.size === 0) return keys;
@@ -148,7 +122,6 @@ export function indexKeysFor(store: StoreData, value: Clone): Map<string, Key[]>
   return keys;
 }
 
-/** The name of a unique index `key`'s entry would collide in, or null. */
 export function uniqueConflict(store: StoreData, key: Key, keys: Map<string, Key[]>): string | null {
   for (const index of store.indexes.values()) {
     if (!index.unique) continue;
@@ -213,8 +186,9 @@ export function setGenerator(store: StoreData, next: number): Undo {
   };
 }
 
-/** Adds an index over the store's records; `conflict` when a unique one finds a duplicate. */
-export function createIndex(store: StoreData, name: string, keyPath: KeyPath, unique: boolean, multiEntry: boolean): { undo: Undo; conflict: boolean } {
+export type IndexMade = { undo: Undo; conflict: boolean };
+
+export function createIndex(store: StoreData, name: string, keyPath: KeyPath, unique: boolean, multiEntry: boolean): IndexMade {
   const index: IndexData = { name, keyPath, unique, multiEntry, entries: [] };
   let conflict = false;
   for (const entry of store.records) {
@@ -257,6 +231,12 @@ const OpTag = { reset: 0, version: 1, createStore: 2, deleteStore: 3, createInde
 const writeKey = (writer: Writer, key: Key) => writeValue(writer, fromKey(key));
 const readKey = (reader: Reader) => requireKey(readValue(reader));
 
+function readKeyPath(reader: Reader): KeyPath {
+  const path = decodeKeyPath(readValue(reader));
+  if (path === null) throw new RangeError("An IndexedDB frame holds an index without a key path");
+  return path;
+}
+
 async function writeClone(writer: Writer, value: Clone) {
   writer.bytes(value.bytes);
   writer.u32(value.blobs.length);
@@ -285,7 +265,6 @@ function readClone(reader: Reader): Clone {
   return { bytes, blobs };
 }
 
-/** One frame's bytes; reads the Blobs' bytes, hence async. */
 export async function encodeFrame(ops: readonly Op[]): Promise<Uint8Array> {
   const writer = new Writer();
   writer.u32(ops.length);
@@ -316,12 +295,12 @@ export function decodeFrame(bytes: Uint8Array): Op[] {
     switch (tag) {
       case OpTag.reset: ops.push({ t: "reset" }); break;
       case OpTag.version: ops.push({ t: "version", version: reader.f64() }); break;
-      case OpTag.createStore: ops.push({ t: "createStore", name: reader.string(), keyPath: readValue(reader) as KeyPath | null, autoIncrement: reader.u8() === 1 }); break;
+      case OpTag.createStore: ops.push({ t: "createStore", name: reader.string(), keyPath: decodeKeyPath(readValue(reader)), autoIncrement: reader.u8() === 1 }); break;
       case OpTag.deleteStore: ops.push({ t: "deleteStore", name: reader.string() }); break;
       case OpTag.createIndex: {
         const store = reader.string();
         const name = reader.string();
-        const keyPath = readValue(reader) as KeyPath;
+        const keyPath = readKeyPath(reader);
         const options = reader.u8();
         ops.push({ t: "createIndex", store, name, keyPath, unique: (options & 1) !== 0, multiEntry: (options & 2) !== 0 });
         break;
@@ -337,14 +316,12 @@ export function decodeFrame(bytes: Uint8Array): Op[] {
   return ops;
 }
 
-/** What the scheduler needs of a transaction. */
 export type Scheduled = {
   readonly mode: "readonly" | "readwrite" | "versionchange";
   readonly scope: ReadonlySet<string>;
   start(): void;
 };
 
-/** Whether two transactions may not run at once. */
 const conflicts = (a: Scheduled, b: Scheduled) => {
   if (a.mode === "versionchange" || b.mode === "versionchange") return true;
   if (a.mode === "readonly" && b.mode === "readonly") return false;
@@ -352,10 +329,8 @@ const conflicts = (a: Scheduled, b: Scheduled) => {
   return false;
 };
 
-/** A connection as the database sees it. */
 export type Connected = { readonly closed: boolean };
 
-/** Compaction waits until the file is at least this big. */
 const COMPACT_FROM = 1024 * 1024;
 
 const hex = (bytes: Uint8Array) => [...bytes].reverse().map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -368,27 +343,24 @@ export class Backing {
   readonly connections = new Set<Connected>();
   readonly #queue: Scheduled[] = [];
   readonly running = new Set<Scheduled>();
-  #disk: Promise<unknown> = Promise.resolve();
-  #opens: Promise<unknown> = Promise.resolve();
+  #disk: Promise<void> = Promise.resolve();
+  #opens: Promise<void> = Promise.resolve();
   #pumping = false;
   #pumpAgain = false;
   #closeWaiters = new Set<() => void>();
-  /** Why this copy no longer writes: the file's state after a failed append is unknown. */
   #poisoned: string | null = null;
 
   constructor(readonly name: string) {}
 
-  /** Runs disk work after the database's earlier disk work. */
   #serial<T>(work: () => Promise<T>): Promise<T> {
     const next = this.#disk.then(work, work);
-    this.#disk = next.catch(() => undefined);
+    this.#disk = next.then(() => undefined, () => undefined);
     return next;
   }
 
-  /** Runs opens and deletes of this database one at a time. */
   exclusive<T>(work: () => Promise<T>): Promise<T> {
     const next = this.#opens.then(work, work);
-    this.#opens = next.catch(() => undefined);
+    this.#opens = next.then(() => undefined, () => undefined);
     return next;
   }
 
@@ -420,7 +392,6 @@ export class Backing {
     }
   }
 
-  /** Applies IdbFiles.read's answer (idb_files.rs `read_at`). */
   #take(answer: Uint8Array) {
     const view = new DataView(answer.buffer, answer.byteOffset, answer.byteLength);
     const whole = view.getUint8(0) === 1;
@@ -439,7 +410,6 @@ export class Backing {
     this.end = end;
   }
 
-  /** Reads the whole file. */
   load(): Promise<void> {
     return this.#serial(async () => {
       if (!files) throw new Error("IndexedDB has no native store in this build");
@@ -447,7 +417,6 @@ export class Backing {
     });
   }
 
-  /** Reads what other VMs wrote since, while nothing here runs. */
   refresh(): Promise<void> {
     return this.#serial(async () => {
       if (!files || this.running.size > 0) return;
@@ -455,7 +424,6 @@ export class Backing {
     });
   }
 
-  /** Writes one committed transaction; rejects when it is not on disk. */
   append(ops: readonly Op[]): Promise<void> {
     return this.#serial(async () => {
       if (!files) throw new Error("IndexedDB has no native store in this build");
@@ -463,12 +431,12 @@ export class Backing {
       let position: Position;
       try {
         position = await files.append(this.name, this.file, this.end, await encodeFrame(ops));
-      } catch (error) {
-        if (nativeCode(error) === UNCERTAIN) {
+      } catch (cause) {
+        if (nativeCode(cause) === UNCERTAIN) {
           this.#poisoned = `the database "${this.name}" may hold a write that failed; reopen it`;
           forget(this);
         }
-        throw error;
+        throw cause;
       }
       warnUnsynced(this.name, position);
       this.file = position.file;
@@ -476,7 +444,6 @@ export class Backing {
     });
   }
 
-  /** Removes the file and forgets the data. */
   remove(): Promise<void> {
     return this.#serial(async () => {
       if (!files) throw new Error("IndexedDB has no native store in this build");
@@ -488,14 +455,12 @@ export class Backing {
     });
   }
 
-  /** Replaces the file with a snapshot once it holds mostly replaced data. */
   compact(): Promise<void> {
     return this.#serial(async () => {
       if (!files || this.#poisoned || this.running.size > 0 || this.end < COMPACT_FROM) return;
       let live = 0;
       for (const store of this.stores.values()) for (const entry of store.records) live += cloneSize(entry.value);
       if (this.end < live * 2) return;
-      // Captured now, while no transaction holds uncommitted changes.
       const ops: Op[] = [{ t: "reset" }, { t: "version", version: this.version }];
       for (const store of this.stores.values()) {
         ops.push({ t: "createStore", name: store.name, keyPath: store.keyPath, autoIncrement: store.autoIncrement });
@@ -513,7 +478,6 @@ export class Backing {
           this.end = position.end;
         }
       } catch (error) {
-        // The log stays as it was and stays valid; compaction is tried again later.
         console.error(`IndexedDB could not compact "${this.name}"`, error);
       }
     });
@@ -524,7 +488,6 @@ export class Backing {
     void this.#pump();
   }
 
-  /** A transaction ended (committed, aborted, or never started). */
   finish(transaction: Scheduled): void {
     this.running.delete(transaction);
     const at = this.#queue.indexOf(transaction);
@@ -562,7 +525,6 @@ export class Backing {
     }
   }
 
-  /** Resolves once every connection in `others` has closed. */
   untilClosed(others: readonly Connected[]): Promise<void> {
     return new Promise((resolve) => {
       const check = () => {
@@ -585,14 +547,12 @@ export class Backing {
 const backings = new Map<string, Promise<Backing>>();
 const owners = new Map<string, Backing>();
 
-/** Drops `backing` from the cache, so the next open of its name reads the file anew. */
 function forget(backing: Backing) {
   if (owners.get(backing.name) !== backing) return;
   owners.delete(backing.name);
   backings.delete(backing.name);
 }
 
-/** The database `name` in this VM, read from disk the first time. */
 export function backingFor(name: string): Promise<Backing> {
   const known = backings.get(name);
   if (known) return known;
