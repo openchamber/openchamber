@@ -63,7 +63,7 @@ import {
   toModelRef,
 } from "./model"
 import { ascendingId } from "./ids"
-import { matchSkillMentions, type SkillAttachmentRef } from "./skill-mentions"
+import { matchSkillMentions, type SkillAttachmentRef, type SkillMentions } from "./skill-mentions"
 import { runningShellFromWire, shellCancellationNote, type RunningShell, type ShellToStop } from "./background-shell"
 import { runningImageJobFromWire, type RunningImageJob } from "./background-image"
 import { writeTempFiles, type TempFileResult, type TempFileSource } from "./temp-files"
@@ -183,10 +183,7 @@ export function normalizeOpencodeError(operation: string, error: unknown): Openc
   return new OpencodeApiError(operation, String(error), { cause: error })
 }
 
-export type SkillMentions = {
-  names: readonly string[]
-  instructionFor: (names: readonly string[]) => string | null
-}
+export type { SkillMentions } from "./skill-mentions"
 
 const isSkillNotFound = (error: OpencodeApiError): boolean =>
   error.tag === "InvalidRequestError" && error.detail.startsWith("Skill not found")
@@ -1215,7 +1212,7 @@ class OpencodeService {
     delivery?: SessionInboxDelivery
     directory?: string | null
     skills?: SkillMentions
-    beforeSend?: () => void
+    beforeSend?: () => void | Promise<void>
     commitRevert?: () => Promise<void>
   }): Promise<string> {
     const { assertCanSend, isCurrent } = captureSendRuntime(params.runtimeKey)
@@ -1258,9 +1255,9 @@ class OpencodeService {
         }),
       )
     }
-    const prompt = (skills: readonly SkillAttachmentRef[]) => {
+    const prompt = async (skills: readonly SkillAttachmentRef[]) => {
       assertCanSend()
-      params.beforeSend?.()
+      await params.beforeSend?.()
       return resendWhileUndelivered(params.id, () => call("session.prompt", () =>
         this.clientFor(params.directory).session.prompt({
           sessionID: params.id,
@@ -1284,13 +1281,14 @@ class OpencodeService {
         for (const item of context) {
           await admitSynthetic(item)
         }
-        if (unresolvedInstruction) await admitSynthetic({ text: unresolvedInstruction })
+        if (unresolvedInstruction) await admitSynthetic({ id: params.skills?.instructionId?.(skills.unresolved), text: unresolvedInstruction })
         try {
           await prompt(skills.attached)
         } catch (error) {
           if (skills.attached.length === 0 || !(error instanceof OpencodeApiError) || !isSkillNotFound(error)) throw error
-          const instruction = params.skills?.instructionFor(skills.attached.map((skill) => skill.name)) ?? null
-          if (instruction) await admitSynthetic({ text: instruction })
+          const missing = skills.attached.map((skill) => skill.name)
+          const instruction = params.skills?.instructionFor(missing) ?? null
+          if (instruction) await admitSynthetic({ id: params.skills?.instructionId?.(missing), text: instruction })
           await prompt([])
         }
       })
@@ -1317,7 +1315,7 @@ class OpencodeService {
     context?: SyntheticContextInput[]
     delivery?: SessionInboxDelivery
     directory?: string | null
-    beforeSend?: () => void
+    beforeSend?: () => void | Promise<void>
     commitRevert?: () => Promise<void>
   }): Promise<void> {
     const { assertCanSend, isCurrent } = captureSendRuntime(params.runtimeKey)
@@ -1345,7 +1343,7 @@ class OpencodeService {
         )
       }
       assertCanSend()
-      params.beforeSend?.()
+      await params.beforeSend?.()
       await call("session.command", () =>
         this.clientFor(params.directory).session.command({
           sessionID: params.id,

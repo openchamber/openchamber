@@ -133,6 +133,8 @@ const { rememberEffort } = await import('@/lib/modelEfforts');
 const { useSelectionStore } = await import('@/sync/selection-store');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { useMessageQueueStore, getMessageQueueKey } = await import('@/stores/messageQueueStore');
+const { isQueuedDelivered } = await import('@/stores/messageQueuePanels');
+const { registerRuntimeAPIs } = await import('@/contexts/runtimeAPIRegistry');
 const { useSessionGoalArmStore } = await import('@/stores/useSessionGoalArmStore');
 const { createContextPart } = await import('@/lib/messages/contextParts');
 const { readLinkedReferences } = await import('../composer/linkedReferenceDrafts');
@@ -346,6 +348,63 @@ test('the queued row Send preserves the newer remembered effort', async () => {
     });
   } finally {
     useMessageQueueStore.setState({ queuedMessages: {} });
+    take.mockRestore();
+    send.mockRestore();
+  }
+});
+
+test('in VS Code, a queued row Send marks the row delivered once OpenCode confirms it as a prompt; a failed Send, an Edit or a shell run marks nothing, and a failed mark leaves the send alone', async () => {
+  registerRuntimeAPIs({ ...runtimeAPIs, runtime: { ...runtimeAPIs.runtime, isVSCode: true } });
+  const locks = Object.getOwnPropertyDescriptor(browser.navigator, 'locks');
+  let lockFails = false;
+  Object.defineProperty(browser.navigator, 'locks', { configurable: true, value: {
+    query: async () => ({ held: [], pending: [] }),
+    request: async <T,>(_name: string, run: () => T) => {
+      if (lockFails) throw new Error('lock refused');
+      return run();
+    },
+  } });
+  const row = (id: string) => ({ id, content: id, text: id, createdAt: 1, sendConfig: { providerID: 'provider', modelID: 'model' } });
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
+  const take = spyOn(useMessageQueueStore.getState(), 'takeForSend');
+  const shell = spyOn(opencodeClient, 'shellSession').mockResolvedValue('msg_shell');
+  try {
+    await withComposer(async ({ sessionId, container, view, key: pressKey }) => {
+      const key = getMessageQueueKey({ runtimeKey: getRuntimeKey(), directory: DIRECTORY, sessionId });
+      const press = async (queued: ReturnType<typeof row>, action: 'send' | 'edit') => {
+        take.mockResolvedValueOnce([queued]);
+        await act(async () => useMessageQueueStore.setState({ queuedMessages: { [key]: [queued] } }));
+        const group = container.querySelector('[role="group"][aria-label="Queued messages"]');
+        const button = Array.from(group?.querySelectorAll('button') ?? []).find((candidate) => candidate.textContent?.trim() === action);
+        await act(async () => button?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+        await settle();
+      };
+      await press(row('queued-confirmed'), 'send');
+      send.mockRejectedValueOnce(new Error('session.prompt failed: unexpected status'));
+      await press(row('queued-rejected'), 'send');
+      await press(row('queued-edited'), 'edit');
+      expect(['queued-confirmed', 'queued-rejected', 'queued-edited'].map(isQueuedDelivered)).toEqual([true, false, false]);
+
+      await act(async () => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '' } }));
+      await pressKey('!');
+      await press(row('queued-shell'), 'send');
+      await pressKey('Escape');
+      expect([shell.mock.calls.length, isQueuedDelivered('queued-shell')]).toEqual([1, false]);
+
+      await act(async () => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '' } }));
+      lockFails = true;
+      await press(row('queued-unmarked'), 'send');
+
+      expect(send.mock.calls.length).toBe(3);
+      expect([isQueuedDelivered('queued-unmarked'), view.state.doc.toString()]).toEqual([false, '']);
+    });
+  } finally {
+    useMessageQueueStore.setState({ queuedMessages: {} });
+    localStorage.removeItem('openchamber.queuedDeliveries.v1');
+    if (locks) Object.defineProperty(browser.navigator, 'locks', locks);
+    else Reflect.deleteProperty(browser.navigator, 'locks');
+    registerRuntimeAPIs(null);
+    shell.mockRestore();
     take.mockRestore();
     send.mockRestore();
   }

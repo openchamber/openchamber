@@ -7,6 +7,7 @@ import { createDeferredSafeJSONStorage } from './utils/safeStorage';
 import type { AttachedFile } from './types/sessionTypes';
 import { toAttachedFile, toServerAttachment, type ServerQueueAttachmentInput } from './messageQueueAttachments';
 import { copyQueuedMentions, type QueuedMentions } from './messageQueueMentions';
+import { isQueuedDelivered, mergeStoredQueue, retireQueuedRows } from './messageQueuePanels';
 import { broadcastOwner, readOwnerSnapshot, requestJson, serverEnqueueResponseSchema, serverSendConfigSchema, serverSessionResponseSchema, serverSessionSchema, serverTakeAllResponseSchema, serverTakeResponseSchema, sessionPath, type ScheduledQueueTask, type ServerQueueItem, type ServerQueueSession, type ServerQueueSnapshot } from './messageQueueServer';
 import type { ContextPartMetadata } from '@/lib/messages/contextParts';
 import { updateDesktopSettings } from '@/lib/persistence';
@@ -281,7 +282,7 @@ let flushedQueues: Record<string, QueuedMessage[]> = {};
 const clearedQueueKeys = new Set<string>();
 
 const readStoredQueues = (stored: string | null): Record<string, QueuedMessage[]> | null => {
-    if (stored === null) return {};
+    if (stored === null) return null;
     let json: unknown;
     try {
         json = JSON.parse(stored);
@@ -315,9 +316,7 @@ const mergeQueuesWithStored = (
     }
     for (const key of new Set([...Object.keys(previous), ...Object.keys(ours)])) {
         if (ours[key] === previous[key]) continue;
-        const queue = ours[key];
-        if (queue) queuedMessages[key] = queue;
-        else delete queuedMessages[key];
+        mergeStoredQueue(queuedMessages, key, previous[key], ours[key]);
     }
     return { ...pending, state: { ...pending.state, queuedMessages } };
 };
@@ -564,6 +563,7 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                             set((state) => removeMessageLocally(state, localKey, itemId));
                             if (isServerOwnedMessageQueue()) void serverMutation(target, `${sessionPath(target.sessionId)}/items/${encodeURIComponent(itemId)}`, jsonInit('DELETE'));
                         };
+                        if (!isServerOwnedMessageQueue()) retireQueuedRows([messageId]);
                         if (!pending) return remove(messageId);
                         set((state) => removeMessageLocally(state, key, messageId));
                         removedEnqueues.add(queueRowKey(key, messageId));
@@ -663,7 +663,7 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                         const state = get();
                         const sending = state.sendingIds[key] ?? [];
                         const taken = (state.queuedMessages[key] ?? []).filter((message) => (
-                            (messageId ? message.id === messageId : true) && !sending.includes(message.id)
+                            (messageId ? message.id === messageId : true) && !sending.includes(message.id) && !isQueuedDelivered(message.id)
                         ));
                         if (taken.length === 0) return [];
                         const takenIds = new Set(taken.map((message) => message.id));

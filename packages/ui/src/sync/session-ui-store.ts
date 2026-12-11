@@ -27,9 +27,9 @@ import {
   expandSlashCommandGoalObjective,
   parseLeadingSlash,
   resolveGoalObjective,
-  resolveSlashInvocationForDirectory,
 } from "./slash-invocation"
 export { expandSlashCommandGoalObjective, resolveGoalObjective }
+import { resolveSlashRoute } from "./slash-route"
 import { getDeferredSafeStorage } from "@/stores/utils/safeStorage"
 import { markPendingUserSendAnimation } from "@/lib/userSendAnimation"
 import { prepareUserMessageResume } from "./user-message-resume"
@@ -122,7 +122,7 @@ import {
   useInputHistoryStore,
 } from '@/stores/useInputHistoryStore'
 
-export async function routeMessage(params: Pick<SendMessageOptions, "isCurrentRuntime" | "keepSessionModel" | "keepSessionAgent" | "shownModelFallback"> & {
+export async function routeMessage(params: Pick<SendMessageOptions, "isCurrentRuntime" | "keepSessionModel" | "keepSessionAgent" | "shownModelFallback" | "messageIds" | "slashRoute"> & {
   runtimeKey?: string
   sessionId: string
   directory?: string | null
@@ -140,7 +140,7 @@ export async function routeMessage(params: Pick<SendMessageOptions, "isCurrentRu
   skills?: SkillMentions
   metadata?: Metadata
   ready?: Promise<void>
-  beforeSend?: () => void
+  beforeSend?: () => void | Promise<void>
   onMessageMinted?: (messageId: string) => void
   markBusy?: boolean
 }): Promise<'command' | 'prompt' | 'shell'> {
@@ -163,7 +163,7 @@ export async function routeMessage(params: Pick<SendMessageOptions, "isCurrentRu
   if (params.inputMode === "shell") {
     await params.ready
     assertRuntimeCurrent()
-    params.beforeSend?.()
+    await params.beforeSend?.()
     await commitStagedRevert(params.sessionId, sendDirectory())
     await opencodeClient.shellSession({
       runtimeKey: params.runtimeKey,
@@ -179,42 +179,38 @@ export async function routeMessage(params: Pick<SendMessageOptions, "isCurrentRu
   let promptContent = params.content
   let skills = params.skills
   const parsedSlash = parseLeadingSlash(params.content)
-  if (parsedSlash) {
-    const resolved = await resolveSlashInvocationForDirectory(parsedSlash, requestDirectory)
-
-    if (resolved.kind === "command") {
-      await params.ready
-      assertRuntimeCurrent()
-      await waitForPendingRevert(params.sessionId, sendDirectory())
-      assertRuntimeCurrent()
-      params.appendSubmissions?.()
-      const commandContext = [
-        ...contextItems,
-        ...skillInstructionContext(),
-      ]
-      const revertStaged = getSyncSessions(sendDirectory()).some((session) => session.id === params.sessionId && session.revert)
-      await opencodeClient.sendCommand({
-        runtimeKey: params.runtimeKey,
-        id: params.sessionId,
-        resolveSelection: sendSelection,
-        command: resolved.command.name,
-        arguments: parsedSlash.argumentsText,
-        files: sendFiles,
-        context: commandContext.length > 0 ? commandContext : undefined,
-        delivery: params.delivery,
-        directory: sendDirectory(),
-        beforeSend: params.beforeSend,
-        commitRevert: revertStaged ? () => commitSessionRevert(params.sessionId, sendDirectory()) : undefined,
-      })
-      return 'command'
-    }
-
-    if (resolved.kind === "skill") {
-      promptContent = `/${resolved.skill.name}${parsedSlash.rest}`
-      skills = {
-        names: [...new Set([resolved.skill.name, ...(params.skills?.names ?? [])])],
-        instructionFor: params.skills?.instructionFor ?? buildSkillMentionInstruction,
-      }
+  const route = params.slashRoute ?? await resolveSlashRoute(params.content, requestDirectory)
+  if (parsedSlash && route.kind === "command") {
+    await params.ready
+    assertRuntimeCurrent()
+    await waitForPendingRevert(params.sessionId, sendDirectory())
+    assertRuntimeCurrent()
+    params.appendSubmissions?.()
+    const commandContext = [
+      ...contextItems,
+      ...skillInstructionContext(),
+    ]
+    const revertStaged = getSyncSessions(sendDirectory()).some((session) => session.id === params.sessionId && session.revert)
+    await opencodeClient.sendCommand({
+      runtimeKey: params.runtimeKey,
+      id: params.sessionId,
+      resolveSelection: sendSelection,
+      command: route.name,
+      arguments: parsedSlash.argumentsText,
+      files: sendFiles,
+      context: commandContext.length > 0 ? commandContext : undefined,
+      delivery: params.delivery,
+      directory: sendDirectory(),
+      beforeSend: params.beforeSend,
+      commitRevert: revertStaged ? () => commitSessionRevert(params.sessionId, sendDirectory()) : undefined,
+    })
+    return 'command'
+  }
+  if (parsedSlash && route.kind === "skill") {
+    promptContent = `/${route.name}${parsedSlash.rest}`
+    skills = {
+      names: [...new Set([route.name, ...(params.skills?.names ?? [])])],
+      instructionFor: params.skills?.instructionFor ?? buildSkillMentionInstruction,
     }
   }
 
@@ -226,7 +222,7 @@ export async function routeMessage(params: Pick<SendMessageOptions, "isCurrentRu
     files: sendFiles,
     context: contextItems,
     ready: params.ready,
-    markBusy: params.markBusy, steer: params.delivery === 'steer',
+    markBusy: params.markBusy, steer: params.delivery === 'steer', messageIds: params.messageIds,
     appendSubmissions: params.appendSubmissions,
     onOptimisticInsert: params.onMessageMinted,
     send: async (messageID, context, commitRevert) => {
@@ -244,7 +240,7 @@ export async function routeMessage(params: Pick<SendMessageOptions, "isCurrentRu
         delivery: params.delivery,
         messageId: messageID,
         directory: sendDirectory(),
-        skills,
+        skills: skills && { ...skills, instructionId: params.messageIds?.skillInstruction },
         beforeSend: params.beforeSend,
         commitRevert,
       }).then(() => {})
@@ -1872,7 +1868,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
             delivery: options?.delivery,
             skills: options?.skills,
             ready: creation,
-            beforeSend: () => { releaseGate(); options?.progress?.requestLeaving?.() },
+            beforeSend: () => { releaseGate(); return options?.progress?.requestLeaving?.() },
             onMessageMinted: options?.progress?.messageMinted,
             markBusy: false,
             additionalParts: draftParts?.map(({ attachments, ...part }) => ({
@@ -2004,7 +2000,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
         agentMentionName,
         variant,
         keepSessionModel: keep.model, keepSessionAgent: keep.agent,
-        shownModelFallback: options?.shownModelFallback,
+        shownModelFallback: options?.shownModelFallback, messageIds: options?.messageIds, slashRoute: options?.slashRoute,
         inputMode,
         files,
         appendSubmissions,
@@ -2014,7 +2010,10 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
         ready: knowledgeSync,
         beforeSend: options?.progress?.requestLeaving,
         onMessageMinted: options?.progress?.messageMinted,
-        additionalParts: promptParts(additionalParts, inputMode === "shell" ? null : targetSessionId, currentSessionDirectory, Date.now()),
+        additionalParts: promptParts(
+          additionalParts?.map((part, index) => ({ ...part, id: part.id ?? options?.messageIds?.context(index) })),
+          inputMode === "shell" ? null : targetSessionId, currentSessionDirectory, Date.now(), options?.messageIds?.context(additionalParts?.length ?? 0),
+        ),
       }).catch((error) => {
         const selection = useSelectionStore.getState()
         if (carriedPick && selection.getSessionAgentPick(carriedPick.sessionId) === null

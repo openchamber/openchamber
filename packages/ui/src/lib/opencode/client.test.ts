@@ -1000,6 +1000,28 @@ describe("sendMessage with inline skills", () => {
     expect(requests[4].body).toEqual({ id: "msg_1", text: "x" })
   })
 
+  test("each skill instruction goes out under the id its missing names give it", async () => {
+    responses.push(
+      json({ location: { directory: "/repo/app" }, data: [skillInfo("deploy")] }),
+      json({ id: "syn_1" }),
+      json({ _tag: "InvalidRequestError", message: "Skill not found: deploy", field: "skills" }, 400),
+      json({ id: "syn_2" }),
+      json({ id: "msg_1" }),
+    )
+    await opencodeClient.sendMessage({
+      id: "ses_1",
+      providerID: "openai",
+      text: "x",
+      messageId: "msg_1",
+      skills: { names: ["deploy", "ghost"], instructionFor, instructionId: (names: readonly string[]) => `msg_instruction_${names.join("_")}` },
+    })
+    const instructions = requests.filter((r) => r.url.pathname.endsWith("/synthetic")).map((r) => r.body)
+    expect(instructions).toMatchObject([
+      { id: "msg_instruction_ghost", text: "use: ghost" },
+      { id: "msg_instruction_deploy", text: "use: deploy" },
+    ])
+  })
+
   test("a skill removed while OpenCode was unreachable still falls back to the instruction", async () => {
     responses.push(
       json({ location: { directory: "/repo/app" }, data: [skillInfo("deploy")] }),

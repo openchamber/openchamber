@@ -3193,6 +3193,105 @@ describe('goal objective directory scoping', () => {
     expect(metadataWrites).toHaveLength(0);
     expect(useSessionGoalArmStore.getState().armed).toBe(true);
   });
+
+  test('a queued message goes to OpenCode under the message and context ids it was given, and a part that carries its own id keeps it', async () => {
+    const sent = [];
+    opencodeClient.sendMessage = async (params) => {
+      sent.push(params);
+      return params.messageId;
+    };
+    await useSessionUIStore.getState().sendMessage(
+      'queued with context',
+      'provider-a',
+      'model-a',
+      undefined,
+      undefined,
+      undefined,
+      [{ text: 'quoted code', synthetic: true }, { id: 'msg_captured_part', text: 'captured annotation', synthetic: true }],
+      undefined,
+      'normal',
+      {
+        target: { runtimeKey: getRuntimeKey(), sessionId: 'session-worktree', directory: '/repo/worktree' },
+        queuedGoal: null,
+        skills: { names: ['deploy'], instructionFor: (names) => `use: ${names.join(',')}` },
+        messageIds: { message: 'msg_queued_prompt', context: (index) => `msg_queued_context_${index}`, skillInstruction: (names) => `msg_queued_instruction_${names.join('_')}` },
+      },
+    );
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0].messageId).toBe('msg_queued_prompt');
+    expect(sent[0].context.map((item) => item.id)).toEqual(['msg_queued_context_0', 'msg_captured_part']);
+    expect(sent[0].skills.instructionId(['deploy'])).toBe('msg_queued_instruction_deploy');
+  });
+
+  test('a lead-return note added ahead of a queued message takes an id of its own after the message\'s context ids', async () => {
+    const sent = [];
+    opencodeClient.sendMessage = async (params) => {
+      sent.push(params);
+      return params.messageId;
+    };
+    const hour = 3_600_000;
+    const now = Date.now();
+    const childStores = new ChildStoreManager();
+    childStores.ensureChild('/repo/worktree', { bootstrap: false }).setState({
+      session: [{ id: 'session-worktree', directory: '/repo/worktree', metadata: { openchamber: { lead: { at: now - 4 * hour } } } }],
+      message: { 'session-worktree': [
+        { id: 'msg_user', sessionID: 'session-worktree', role: 'user', time: { created: now - 3 * hour } },
+        { id: 'msg_report', sessionID: 'session-worktree', role: 'synthetic', text: 'report', metadata: { source: 'openchamber-session' }, time: { created: now - 2 * hour } },
+        { id: 'msg_reply', sessionID: 'session-worktree', role: 'assistant', agent: 'build', providerID: 'provider-a', modelID: 'model-a', finish: 'stop', time: { created: now - 2 * hour + 1, completed: now - 2 * hour + 2 } },
+      ] },
+    });
+    setSyncRefs({}, childStores, '/repo/worktree');
+    try {
+      await useSessionUIStore.getState().sendMessage(
+        'queued with context', 'provider-a', 'model-a', undefined, undefined, undefined,
+        [{ text: 'quoted code', synthetic: true }],
+        undefined, 'normal',
+        {
+          target: { runtimeKey: getRuntimeKey(), sessionId: 'session-worktree', directory: '/repo/worktree' },
+          queuedGoal: null,
+          messageIds: { message: 'msg_queued_prompt', context: (index) => `msg_queued_context_${index}`, skillInstruction: () => 'msg_queued_instruction' },
+        },
+      );
+    } finally {
+      setSyncRefs({}, new ChildStoreManager(), '');
+    }
+
+    expect(sent[0].context.map(({ id }) => id)).toEqual(['msg_queued_context_1', 'msg_queued_context_0']);
+    expect(sent[0].context[1].text).toBe('quoted code');
+  });
+
+  test('a queued message goes out by the route it was claimed with, whatever the catalog says now', async () => {
+    const sent = [];
+    const commands = [];
+    opencodeClient.sendMessage = async (params) => {
+      sent.push(params);
+      return params.messageId;
+    };
+    opencodeClient.sendCommand = async (params) => {
+      commands.push(params);
+    };
+    const sendClaimed = (slashRoute) => useSessionUIStore.getState().sendMessage(
+      '/Inspect auth flow',
+      'provider-a',
+      'model-a',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'normal',
+      { target: { runtimeKey: getRuntimeKey(), sessionId: 'session-worktree', directory: '/repo/worktree' }, queuedGoal: null, slashRoute },
+    );
+
+    await sendClaimed({ kind: 'skill', name: 'inspect' });
+    expect(commands).toHaveLength(0);
+    expect(sent.map((params) => [params.text, params.skills.names])).toEqual([['/inspect auth flow', ['inspect']]]);
+
+    useCommandsStore.setState({ commands: [], commandsByDirectory: {} });
+    await sendClaimed({ kind: 'command', name: 'inspect' });
+    expect(commands.map((params) => [params.command, params.arguments])).toEqual([['inspect', 'auth flow']]);
+  });
 });
 
 describe('archiveSessions option forwarding', () => {

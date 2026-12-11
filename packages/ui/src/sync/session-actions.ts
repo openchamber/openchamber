@@ -8,7 +8,7 @@ import { Binary } from "./binary"
 import { dropSessionCaches } from "./session-cache"
 import { readForkMessages, updateSessionMetadataFromCurrent } from "./session-metadata-helpers"
 import { findLastCompletedTurnMessageId, forkAtTranscriptCut, readLastCompletedTurnCut, transcriptCutAfterMessage, transcriptCutForMessage } from "./transcript-cut"
-import { useSessionUIStore, type SentMessage } from "./session-ui-store"
+import { useSessionUIStore, type SendMessageOptions, type SentMessage } from "./session-ui-store"
 import { sessionReadDirectory } from "./session-read-directory"
 import { useSelectionStore } from "./selection-store"
 import {
@@ -1671,7 +1671,7 @@ export function markSessionStatus(sessionId: string, directory: string | null | 
   })
 }
 
-export async function optimisticSend(input: {
+export async function optimisticSend(input: Pick<SendMessageOptions, "messageIds"> & {
   runtimeKey?: string
   sessionId: string
   content: string
@@ -1739,7 +1739,7 @@ export async function optimisticSend(input: {
   }
 
   const context = (input.context ?? []).filter((item) => item.text.trim()).map((item) => ({ ...item, id: item.id ?? ascendingId("msg") }))
-  const messageID = ascendingId("msg")
+  const messageID = input.messageIds?.message ?? ascendingId("msg")
   const newContext = context.filter((item) => !messagesBeforeSend.some((message) => message.id === item.id))
   const optimisticIDs = [...newContext.map((item) => item.id), messageID]
 
