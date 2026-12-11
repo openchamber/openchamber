@@ -4,9 +4,6 @@ import { renderToString } from "react-dom/server";
 import * as m from "@/hooks/useHeldQueuedSendRestore";
 import { useHeldQueuedSendStore } from "@/stores/useHeldQueuedSendStore";
 
-// why: the restore runs in an effect, which renderToString never runs, and holding a send
-// before a render would read the store's server snapshot in Bun but live state in NSH. The
-// hold-and-take logic is covered by stores/useHeldQueuedSendStore.cases.js.
 const render = (hook, wrap = (node) => node) => {
   let out;
   const Probe = () => {

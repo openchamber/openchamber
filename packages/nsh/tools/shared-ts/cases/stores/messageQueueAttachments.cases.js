@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import * as m from "@/stores/messageQueueAttachments";
 
-// The File each composer file carries is recorded by its name, type and size. Bun gives a File
-// built from a string the type text/plain;charset=utf-8; browsers and NSH keep text/plain.
 const fileOf = (attached) => {
   const { file, ...rest } = attached;
   return { ...rest, file: { name: file.name, type: file.type.replace(/;charset=utf-8$/i, ""), size: file.size } };

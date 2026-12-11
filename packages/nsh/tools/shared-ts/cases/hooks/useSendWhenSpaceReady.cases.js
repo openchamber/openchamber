@@ -3,9 +3,6 @@ import React from "react";
 import { renderToString } from "react-dom/server";
 import * as m from "@/hooks/useSendWhenSpaceReady";
 
-// why: settling the pending send happens in an effect, which renderToString never runs; the
-// step it takes is lib/spaces/space-send's. The cases record what the returned reader sees
-// right after a render and that nothing settles during one.
 const render = (hook, wrap = (node) => node) => {
   let out;
   const Probe = () => {
@@ -32,7 +29,7 @@ describe("useSendWhenSpaceReady", () => {
     const settle = (p, send) => settled.push([p.spaceId, send]);
     const read = (args) => {
       const reader = render(() => m.useSendWhenSpaceReady(...args));
-      return typeof reader === "function" ? reader() : reader;
+      return reader instanceof Function ? reader() : reader;
     };
     expect([
       read([null, composer, null, settle]),

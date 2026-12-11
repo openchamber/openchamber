@@ -22,8 +22,6 @@ const inTranscript = (value) => (node) => React.createElement(m.ChatTranscriptDi
 const withActions = (value) => (node) => React.createElement(m.ChatColumnActionsContext.Provider, { value }, node);
 const column = { sessionId: "s1", directory: "/work/repo" };
 
-// The main column's live session and expanded flag come from persisted stores, so only their
-// shape is recorded; a column's own values are recorded whole.
 describe("chatColumnSession", () => {
   test("exports", () => {
     expect(Object.keys(m).sort());

@@ -3,9 +3,6 @@ import React from "react";
 import { renderToString } from "react-dom/server";
 import * as m from "@/lib/spaces/useComposerFollowsSpace";
 
-// why: the hook only follows a model in an effect, which renderToString never runs, and a
-// held offer needs a spaces-store write first, after which Bun's render reads the server
-// snapshot and NSH's the live state. The offer itself is covered by space-model-offer.cases.js.
 const render = (hook) => {
   let out;
   const Probe = () => {

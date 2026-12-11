@@ -4,9 +4,6 @@ import { renderToString } from "react-dom/server";
 import * as m from "@/sync/use-session-permission-mode";
 import { SyncRuntimeContext } from "@/sync/sync-runtime-context";
 
-// why: the live subscriptions only start when a client mounts the hook; renderToString takes
-// one snapshot, so the cases record that snapshot and the missing-provider error. A server
-// render never subscribes, so the provider's child stores are an empty object.
 const render = (hook, wrap = (node) => node) => {
   let out;
   const Probe = () => {

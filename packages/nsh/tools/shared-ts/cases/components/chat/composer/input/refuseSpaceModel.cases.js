@@ -31,7 +31,7 @@ const withJourney = (entries, run) => {
     resetSpaceModelAccess();
   }
 };
-// The refusal shows a toast; its text goes through t, which records it.
+
 const refuse = (provider, directory = DIR) => {
   const { t, calls } = translator();
   return [provider, m.refuseSpaceModel(t, { requestId: null, directory }, provider), calls];

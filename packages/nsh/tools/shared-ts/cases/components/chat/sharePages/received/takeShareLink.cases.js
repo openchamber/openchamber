@@ -2,8 +2,6 @@ import { describe, expect, test } from "bun:test";
 import * as m from "@/components/chat/sharePages/received/takeShareLink";
 import { switchRuntimeEndpoint } from "@/lib/runtime-switch";
 
-// Request URLs are parsed against a base, so the absolute URLs of packages/ui's runtime
-// switch and NSH's same-origin paths record the same path and query.
 const BASE = "http://route.invalid";
 
 const withRequests = async (respond, run) => {
@@ -20,7 +18,7 @@ const withRequests = async (respond, run) => {
       query: [...url.searchParams.entries()],
       method: (init?.method ?? "GET").toUpperCase(),
       contentType: headers.get("content-type"),
-      body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+      body: Object(init?.body) !== init?.body && Object(init?.body) instanceof String ? JSON.parse(init.body) : null,
     });
     return respond();
   };

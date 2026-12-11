@@ -4,9 +4,6 @@ import { renderToString } from "react-dom/server";
 import * as m from "@/components/chat/composer/state/usePendingComposerText";
 import { useInputStore } from "@/sync/input-store";
 
-// why: the hook only acts in an effect, which renderToString never runs, and a render after a
-// write to the input store reads the server snapshot in Bun but live state in NSH. The cases
-// record that a render consumes nothing and calls nobody.
 const render = (hook, wrap = (node) => node) => {
   let out;
   const Probe = () => {

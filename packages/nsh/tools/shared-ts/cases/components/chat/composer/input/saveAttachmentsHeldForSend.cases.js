@@ -2,9 +2,6 @@ import { describe, expect, test } from "bun:test";
 import * as m from "@/components/chat/composer/input/saveAttachmentsHeldForSend";
 import { useInputStore } from "@/sync/input-store";
 
-// why: saving a held file that is in the composer uploads it through the runtime's file
-// routes and replaces it with a prepared reference; these cases keep the composer empty,
-// so they record the outcome decisions without a save.
 const translator = () => {
   const calls = [];
   const t = (key, vars) => {

@@ -1,13 +1,5 @@
 import { describe, expect, test } from "bun:test";
 
-// The CompressionStream and DecompressionStream tunnel-client.ts gunzips
-// relay bodies through (and lib/terminalApi.ts its terminal snapshots): in
-// QuickJS the host install's (src/host/compression.ts), in Bun its own.
-// Compressed bytes may differ between implementations, so compression is
-// recorded by what decompresses back; the fixed vectors below are zlib's
-// output (level 6), decoded only. An error is recorded by its class alone,
-// since the messages are each runtime's own.
-
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const FORMATS = ["gzip", "deflate", "deflate-raw"];
@@ -70,7 +62,6 @@ const thrown = (make) => {
 
 const sameBytes = (a, b) => a.length === b.length && a.every((byte, index) => byte === b[index]);
 
-/** Bytes that compress well, and bytes that hardly compress (a fixed LCG). */
 const patterned = (length) => Uint8Array.from({ length }, (_, i) => (i * 7 + (i >> 9)) & 255);
 const noisy = (length) => {
   let state = 0x2545f491;
@@ -92,7 +83,10 @@ const VECTORS = {
 describe("the globals", () => {
   test("both are constructors with a readable and a writable", () => {
     const streams = [new CompressionStream("gzip"), new DecompressionStream("deflate")];
-    expect([typeof CompressionStream, typeof DecompressionStream]);
+    expect([
+      CompressionStream instanceof Function ? "function" : "not a function",
+      DecompressionStream instanceof Function ? "function" : "not a function",
+    ]);
     expect(streams.map((stream) => [stream.readable instanceof ReadableStream, stream.writable instanceof WritableStream]));
   });
   test("an unknown or missing format is a TypeError at construction", () => {
@@ -111,7 +105,6 @@ describe("round trips", () => {
       expect(await settle(compress(format, [encoder.encode(SAMPLE)]).then((packed) => decompress(format, [packed]))));
     });
     test(`${format}: several chunks of every BufferSource kind`, async () => {
-      // A copy of its own, so its buffer starts at the text.
       const source = encoder.encode(SAMPLE).slice();
       const backing = new Uint8Array(26);
       backing.set(source.subarray(60, 80), 3);
