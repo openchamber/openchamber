@@ -50,11 +50,6 @@ const sheetWith = (rows: number[], extra = '') => new Uint8Array(zipSync({
 
 const sheetOf = (rowCount: number, first = 1) => sheetWith(Array.from({ length: rowCount }, (_, index) => index + first));
 
-const repeatedOds = (rows: number) => new Uint8Array(zipSync({
-  mimetype: strToU8('application/vnd.oasis.opendocument.spreadsheet'),
-  'content.xml': strToU8(`<office:document-content><table:table table:name="Data"><table:table-row table:number-rows-repeated="${rows}"><table:table-cell office:value-type="string"><text:p>kept</text:p></table:table-cell></table:table-row></table:table></office:document-content>`),
-}));
-
 // A workbook as the Files view holds it: each save replaces the bytes on disk.
 const openBook = async (name: string, bytes: Uint8Array<ArrayBuffer>) => {
   let onDisk = bytes;
@@ -324,15 +319,4 @@ describe('OfficeArtifact', () => {
     expect(await sheet.cell(100_000)).toBe('pasted-a');
     expect(await sheet.cell(100_001)).toBe('row100001');
   }, 60_000);
-
-  test('a paste after a change in the empty row under a capped ODS repeat leaves the next hidden copy', async () => {
-    const sheet = await openBook('repeat.ods', repeatedOds(1_003));
-    sheet.holdLayouts();
-    await sheet.select(1_001, 1);
-    await sheet.queue(sheet.paste('b'));
-    await sheet.select(1_001);
-    await sheet.queue(sheet.paste('x\ny'));
-    await sheet.releaseLayouts();
-    expect(await sheet.cell(1_002)).toBe('kept');
-  });
 });

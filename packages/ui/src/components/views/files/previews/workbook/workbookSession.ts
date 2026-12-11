@@ -20,6 +20,19 @@ type SheetGrid = {
 
 const MAX_GRID_COLUMNS = 256;
 
+const isRead = (sheet: BookSheet, row: number): boolean => !sheet.unreadRows?.some(({ first, last }) => row >= first && row <= last);
+
+const readRows = (sheet: BookSheet, end: number): number[] => {
+  const rows: number[] = [];
+  let row = 1;
+  for (const { first, last } of sheet.unreadRows ?? []) {
+    for (; row < Math.min(first, end + 1); row += 1) rows.push(row);
+    row = last + 1;
+  }
+  for (; row <= end; row += 1) rows.push(row);
+  return rows;
+};
+
 const shownRows = (sheet: BookSheet, rowCap: number, editable: boolean): number[] => {
   const filled = new Set<number>();
   let lastRow = 0;
@@ -29,7 +42,7 @@ const shownRows = (sheet: BookSheet, rowCap: number, editable: boolean): number[
   }
   const spare = editable ? 1 : 0;
   return lastRow + spare <= rowCap
-    ? Array.from({ length: lastRow + spare }, (_, index) => index + 1)
+    ? readRows(sheet, lastRow + spare)
     : Array.from(filled).sort((left, right) => left - right).slice(0, rowCap);
 };
 
@@ -166,6 +179,7 @@ export class WorkbookSession {
   async edit(sheet: number, cells: CellInput[]): Promise<EditOutcome> {
     const book = this.document.sheets[sheet];
     const parsed = cells.flatMap(({ row, column, input }) => {
+      if (!isRead(book, row)) return [];
       const previous = book.cells.get(cellKey(row, column));
       const value = parseCellInput(input, previous, this.document.date1904);
       if (!value && !previous) return [];

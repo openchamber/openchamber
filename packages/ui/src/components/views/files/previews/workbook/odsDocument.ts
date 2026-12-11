@@ -56,16 +56,19 @@ const readCell = (element: string, row: number, column: number): BookCell | null
 };
 
 const readSheet = (table: string): BookSheet => {
-  const sheet: BookSheet = { name: odsSheetName(table), rowCount: 0, columnCount: 0, cells: new Map(), locked: new Set(), protected: /table:protected\s*=\s*"true"/.test(openTagOf(table)) };
+  const unreadRows: NonNullable<BookSheet['unreadRows']> = [];
+  const sheet: BookSheet = { name: odsSheetName(table), rowCount: 0, columnCount: 0, cells: new Map(), locked: new Set(), protected: /table:protected\s*=\s*"true"/.test(openTagOf(table)), unreadRows };
   let row = 1;
   for (const rowXml of elements(table, ROW)) {
     const rowRepeat = repeatCount(rowXml, 'table:number-rows-repeated');
     let column = 0;
+    let filled = false;
     for (const element of elements(rowXml, CELL)) {
       const columnRepeat = repeatCount(element, 'table:number-columns-repeated');
       const spanned = element.startsWith('<table:covered');
       const seed = readCell(element, row, column);
       if (seed) {
+        filled = true;
         sheet.rowCount = row + rowRepeat - 1;
         sheet.columnCount = Math.max(sheet.columnCount, column + columnRepeat);
       }
@@ -78,6 +81,7 @@ const readSheet = (table: string): BookSheet => {
       }
       column += columnRepeat;
     }
+    if (filled && rowRepeat > MAX_REPEAT) unreadRows.push({ first: row + MAX_REPEAT, last: row + rowRepeat - 1 });
     row += rowRepeat;
   }
   return sheet;
