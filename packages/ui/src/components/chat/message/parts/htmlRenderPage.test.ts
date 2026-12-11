@@ -763,6 +763,31 @@ describe('pictures in rendered pages', () => {
         pic?.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
         expect(page.reports.filter((report) => report?.kind === 'open-image')).toEqual([]);
     });
+
+    test('registers a direct click listener on initial and dynamically loaded images for Mobile WebKit taps', () => {
+        const page = mountPage(undefined, '<img id="init" src="data:image/png;base64,AA==" alt="Initial" />');
+        const { win } = page;
+        const registered: string[] = [];
+        const proto = win.HTMLImageElement.prototype;
+        const originalAdd = proto.addEventListener;
+        const addSpy: typeof originalAdd = function addSpy(this: typeof proto, type, listener, options) {
+            if (type === 'click') registered.push(this.id);
+            return originalAdd.call(this, type, listener, options);
+        };
+        proto.addEventListener = addSpy;
+        try {
+            win.document.dispatchEvent(new win.Event('DOMContentLoaded'));
+            const dynamicImg = win.document.createElement('img');
+            dynamicImg.id = 'dyn';
+            dynamicImg.setAttribute('src', 'data:image/png;base64,AA==');
+            win.document.body.append(dynamicImg);
+            dynamicImg.dispatchEvent(new win.Event('load'));
+            expect(registered).toContain('init');
+            expect(registered).toContain('dyn');
+        } finally {
+            proto.addEventListener = originalAdd;
+        }
+    });
 });
 
 describe('a page that waits for an answer', () => {

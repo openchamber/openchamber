@@ -286,6 +286,7 @@ export const ImagePreviewDialog: React.FC<ToolPreviewLifecycle & {
                                 variant="large"
                                 imgRef={imageRef}
                                 draggable={false}
+                                referrerPolicy="no-referrer"
                                 className={mobileImageSize ? 'shrink-0' : 'h-full w-full'}
                                 style={mobileImageSize ? { width: `${mobileImageSize.width}px`, height: `${mobileImageSize.height}px` } : undefined}
                                 imgClassName="block h-full w-full select-none object-contain"
@@ -454,6 +455,7 @@ export const ImagePreviewDialog: React.FC<ToolPreviewLifecycle & {
                                 variant="large"
                                 imgRef={imageRef}
                                 draggable={false}
+                                referrerPolicy="no-referrer"
                                 className={desktopZoomedSize ? 'shrink-0' : 'h-full w-full'}
                                 style={desktopZoomedSize ? { width: `${desktopZoomedSize.width}px`, height: `${desktopZoomedSize.height}px` } : undefined}
                                 imgClassName="block h-full w-full select-none object-contain"

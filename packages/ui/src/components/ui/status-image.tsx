@@ -21,9 +21,10 @@ export const StatusImage: React.FC<{
   imgStyle?: React.CSSProperties;
   imgRef?: React.Ref<HTMLImageElement>;
   draggable?: boolean;
+  referrerPolicy?: React.HTMLAttributeReferrerPolicy;
   lazy?: boolean;
   onLoad?: (image: HTMLImageElement) => void;
-}> = ({ src, blob, alt, variant, className, style, imgClassName, imgStyle, imgRef, draggable, lazy, onLoad }) => {
+}> = ({ src, blob, alt, variant, className, style, imgClassName, imgStyle, imgRef, draggable, referrerPolicy, lazy, onLoad }) => {
   const { t } = useI18n();
   const [attempt, setAttempt] = React.useState(0);
   const [settled, setSettled] = React.useState<{ key: string; status: ImageStatus } | null>(null);
@@ -44,7 +45,7 @@ export const StatusImage: React.FC<{
           src={imageUrl}
           alt={alt}
           draggable={draggable}
-          referrerPolicy="no-referrer"
+          referrerPolicy={referrerPolicy}
           loading={lazy ? 'lazy' : undefined}
           className={cn(imgClassName, status === 'loading' && 'invisible')}
           style={imgStyle}
