@@ -9,6 +9,8 @@ Now the row owns its presses, and reports them in order: the selection, the expa
 - `onSelectedChange` gives a `reason`: `"press"` or `"key"`.
 - `inert` on an item: a row to read, such as "Could not load" with a Retry button. Keys, typeahead and presses pass over it, it isn't dimmed, and its controls work.
 
+The pinned CLI types these two events without `reason`. TypeScript module augmentation cannot replace the handler prop types. Annotate the event parameter as `TreeSelectedChangeEvent` or `TreeActionEvent` to read `reason`, for example `onAction={(event: TreeActionEvent) => …}`.
+
 For Rust apps this changes two events: `TreeEvent::SelectedChange` and `TreeEvent::Action` have a second field, so their listeners get the event instead of the id.
 
 The accessible press is a press event without a pointer (`clickCount` 0). A backend that reports a tap without its click count would act on one tap; the platforms here all report it.

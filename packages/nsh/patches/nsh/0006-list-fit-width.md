@@ -2,7 +2,7 @@
 
 A list lays every row out at its own width, so names longer than a narrow sidebar are cut, and a horizontal scroll view around the list has nothing to scroll.
 
-`fitWidth` (Rust `ListLayout::fit_width`) makes a list as wide as its widest row, or as the view around it when that is wider, and every row as wide as the list, so a selected row's fill reaches the end. It is for a list with `viewport="parent"` in a horizontal scroll view inside the vertical one that scrolls the rows.
+`fitWidth` (Rust `ListLayout::fit_width`) makes a list as wide as its widest row, or as the view around it when that is wider, and every row as wide as the list, so a selected row's fill reaches the end. It is for a list with `viewport="parent"` in a horizontal `Scroll` inside the vertical one that scrolls the rows. The row content must not wrap.
 
 A cell is first laid out with no width limit to see how wide its row is, only when its content changed. The list keeps the width of each row it has rendered, also after the row scrolls away, through insertions and moves, and forgets it when the item goes. The widest is the width of the list's spacer. Lists without `fitWidth` do none of this.
 

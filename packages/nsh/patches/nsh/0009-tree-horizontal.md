@@ -1,6 +1,6 @@
 # base: Scroll a Tree sideways for long names
 
-With `horizontalScroll`, rows longer than a `Tree` scroll sideways instead of being cut. Left and Right still collapse and expand folders.
+With `horizontalScroll`, rows longer than a `Tree` scroll sideways instead of being cut. Row content must not wrap or shrink. `horizontalScroll` is read when the tree is made. Left and Right still collapse and expand folders.
 
 The rows' list (`fitWidth`) lies in a horizontal scroll view inside the tree's vertical one. Wheels already go by their axis, so nothing changes in the backends. That inner scroll view is as tall as all the rows, which would put its scroll bar under the last of them, so the tree draws a bar over its own bottom edge: as `scrollbarTheme.horizontal` says, else thin and grey. A theme set for the whole app with `Scrollbar.setTheme` doesn't reach this bar.
 

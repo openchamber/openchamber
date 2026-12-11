@@ -2,7 +2,7 @@
 
 `reveal` slides the rows after a folder to their new places, but the folder's own rows come and go at once. A web file tree usually unfolds them.
 
-With `expandDuration` (milliseconds), an edge runs down from the folder's row as it opens and back up as it closes. The folder's rows are cut at the edge and fade, and the rows below move with it, along CSS `ease-out`. It's off by default and read when the tree is made.
+With `expandDuration` (milliseconds), an edge runs down from the folder's row as it opens and back up as it closes. The folder's rows are cut at the edge and fade, and the rows below move with it, along CSS `ease-out`. `expandDuration` takes precedence over `reveal` when enabled. It defaults to `0` (instant) and is read when the tree is made.
 
 Each row moves by native animations of its own, so no row is made again and only rendered rows move, however many the folder has. A folder's items that load after it opens unfold when they come, within a second and a half.
 
