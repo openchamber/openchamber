@@ -87,6 +87,14 @@ test('fragment clicks scroll to decoded or literal IDs without browser navigatio
   }
 });
 
+test('an address written without a protocol reads left to right inside right-to-left text', async () => {
+  await act(() => root.render(<I18nProvider>
+    <MarkdownContent content={'افتح 127.0.0.1:3000/x أو [الوثائق](https://example.com/docs) الآن'} mode="static" />
+  </I18nProvider>));
+  expect(host.querySelector('a[href="http://127.0.0.1:3000/x"]')?.getAttribute('dir')).toBe('ltr');
+  expect(host.querySelector('a[href="https://example.com/docs"]')?.getAttribute('dir')).not.toBe('ltr');
+});
+
 test('desktop mail links open through the local bridge and never fall back to the browser', async () => {
   const opened: string[] = [];
   const browserOpened: string[] = [];
