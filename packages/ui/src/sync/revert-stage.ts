@@ -33,7 +33,7 @@ export function revertTurns(messages: readonly Message[], since: number): Revert
 
 const folderRemovalSchema = z.object({ needsConfirmation: z.array(z.string()).default([]), checkedAt: z.number().optional() })
 type FolderRemoval = z.infer<typeof folderRemovalSchema>
-type FolderRemovalBody = { files: string[]; turns?: RevertTurn[]; removeIgnored?: boolean }
+type FolderRemovalBody = { files: string[]; turns?: RevertTurn[]; removeIgnored?: string[] }
 
 async function postRevertedFolders(directory: string, body: FolderRemovalBody): Promise<FolderRemoval | null> {
   try {
@@ -62,7 +62,7 @@ async function removeRevertedFolders(staged: StagedRevert, directory: string, tu
   const confirmed = await requestRevertIgnoredConfirmation(result.needsConfirmation.map((folder) => (folder.startsWith(prefix) ? folder.slice(prefix.length).replace(/^[\\/]+/, "") : folder)))
   assertRuntime()
   const checkedTurns = turns.map(({ since, until }) => ({ since, until: until ?? result.checkedAt ?? null }))
-  if (confirmed) await postRevertedFolders(directory, { files: [], turns: checkedTurns, removeIgnored: true })
+  if (confirmed) await postRevertedFolders(directory, { files: [], turns: checkedTurns, removeIgnored: result.needsConfirmation })
 }
 
 export async function stageRevertRemovingFolders(

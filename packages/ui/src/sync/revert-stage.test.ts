@@ -85,7 +85,7 @@ describe("stageRevertRemovingFolders", () => {
     await asked(false)
     expect(folderRequests().map((call) => JSON.parse(call.body).removeIgnored)).toEqual([undefined])
     await asked(true)
-    expect(folderRequests().map((call) => JSON.parse(call.body).removeIgnored)).toEqual([undefined, undefined, true])
+    expect(folderRequests().map((call) => JSON.parse(call.body).removeIgnored)).toEqual([undefined, undefined, ["/repo/exports"]])
     expect(JSON.parse(folderRequests()[2].body).files).toEqual([])
     expect(JSON.parse(folderRequests()[2].body).turns).toEqual([{ since: 1, until: 5000 }])
   })

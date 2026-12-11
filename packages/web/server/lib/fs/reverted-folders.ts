@@ -16,7 +16,7 @@ type Turn = { since: number; until: number };
 export type RevertedFoldersInput = {
   directory: string;
   files: readonly string[];
-  removeIgnored?: boolean | undefined;
+  removeIgnored?: string[] | undefined;
   turns: readonly { since: number; until: number | null }[];
 };
 
@@ -24,7 +24,7 @@ export type RevertedFoldersResult = { removed: string[]; needsConfirmation: stri
 
 export const revertedFoldersBodySchema = z.object({
   files: z.array(z.string()),
-  removeIgnored: z.boolean().optional(),
+  removeIgnored: z.array(z.string()).optional(),
   turns: z.array(z.object({ since: z.number().finite(), until: z.number().finite().nullable() })).min(1),
 });
 
@@ -101,13 +101,14 @@ const removeIfMadeWithin = async (folder: string, turns: readonly Turn[], withFi
   }
 };
 
-export async function removeRevertedFolders({ directory, files, removeIgnored = false, turns: reverted }: RevertedFoldersInput, deps: FolderDeps): Promise<RevertedFoldersResult> {
+export async function removeRevertedFolders({ directory, files, removeIgnored = [], turns: reverted }: RevertedFoldersInput, deps: FolderDeps): Promise<RevertedFoldersResult> {
   const { path, fsPromises } = deps;
   const root = await findRepositoryRoot(directory, deps);
   if (!root || !reportsCreationTimes(await fsPromises.lstat(directory))) return { removed: [], needsConfirmation: [], checkedAt: Date.now() };
   const now = Date.now();
   const turns = reverted.map(({ since, until }) => ({ since, until: until ?? now }));
   const since = Math.min(...turns.map((turn) => turn.since));
+  const approved = new Set(removeIgnored.map((folder) => path.resolve(folder)));
   const removed: string[] = [];
   const needsConfirmation: string[] = [];
   const removeEmptyFolders = async (start: string, within: readonly Turn[]) => {
@@ -128,7 +129,7 @@ export async function removeRevertedFolders({ directory, files, removeIgnored = 
       if (!isStrictlyInside(folder, directory, path)) continue;
       if (!(await removeIfMadeWithin(folder, turns, false, deps))) {
         if (!ignoredFolders || !(await madeDuring(folder, turns, true, deps))) continue;
-        if (!removeIgnored) {
+        if (!approved.has(folder)) {
           needsConfirmation.push(folder);
           continue;
         }
