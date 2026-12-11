@@ -44,6 +44,7 @@ const SEARCH_TARGET_TABS = new Map<string, ChatSettingsTab>([
   ['chat.save-pasted-images', 'composer'],
   ['chat.keep-model-on-agent-switch', 'composer'],
   ['chat.spellcheck', 'composer'],
+  ['chat.snippet-picker', 'composer'],
   ['chat.input-history-scope', 'composer'],
   ['chat.input-history-limit', 'composer'],
   ['chat.session-assistance', 'assistance'],
