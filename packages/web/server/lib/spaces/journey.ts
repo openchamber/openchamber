@@ -3,21 +3,23 @@ import crypto from 'node:crypto';
 import fsPromises from 'node:fs/promises';
 import path from 'node:path';
 
-import { z } from 'zod';
+import type { z } from 'zod';
 
 import { SpaceError, spaceErrorProperty } from './errors.js';
 import { transferErrorProperty, transferValue } from './code-transfer.js';
 import { DEFAULT_IDLE_STOP, idleStopSchema } from './idle-stop.js';
+import { CREATE_REFUSALS, applyRequestSchema, createRequestSchema, grantRequestSchema, openDomainRequestSchema, setupRequestSchema } from './journey-requests.js';
 import { headerOfProvider, windowUpstreamOf } from './host-providers.js';
 import { createModelGrants, isProviderKnownByName, isSecretString } from './model-grants.js';
 import { permissionDefaultOf } from './space-permission-default.js';
 import { ROLE_GATEKEEPER, createSpaceId, hashProjectDirectory, spaceResourceName } from './labels.js';
-import { spaceProjectPath, spaceWindowUrl } from './layout.js';
+import { listedSpaceDirectory, spaceProjectPath, spaceWindowUrl } from './layout.js';
 import { LOGIN_PROVIDERS, buildStartConfig, loginEndOf, loginEnded, loginGrantOf } from './space-opencode.js';
-import { domainSchema, grantSchema, networkSchema, providerIdSchema, secretSourceSchema } from './space-records.js';
+import { networkSchema } from './space-records.js';
 import { createSpaceToken } from './space-server.js';
-import { createSpaceSetup, setupCommandsSchema } from './space-setup.js';
+import { createSpaceSetup } from './space-setup.js';
 import type { StoredLogin } from '../opencode/auth.js';
+import type { creationGrantsSchema } from './journey-requests.js';
 import type { createSpaceManager } from './manager.js';
 import type { createDockerPlace } from './places/docker.js';
 import type { createPlaceRegistry } from './places/registry.js';
@@ -93,71 +95,7 @@ export interface SpaceJourneyOptions<HostSecret, ArchivedChats> {
 
 const errorSummary = <Cause>(error: Cause) => spaceErrorProperty(error, 'code') ?? spaceErrorProperty(error, 'message') ?? error;
 
-const createRequestSchema = z.object({
-  placeId: z.string().min(1).optional(),
-  projectDirectory: z.string().min(1),
-  name: z.string().trim().min(1),
-  start: z.enum(['clean', 'uncommitted']).default('uncommitted'),
-  network: networkSchema.default({ mode: 'allowlist', domains: [] }),
-  setupCommands: setupCommandsSchema.default([]),
-  grants: z.lazy(() => creationGrantsSchema).default([]),
-});
 const withUpperDrive = (directory: string) => directory.replace(/^[a-z]:/, (drive) => drive.toUpperCase());
-
-type CreationRefusal = [string, string];
-interface CreationRefusals {
-  [field: string]: CreationRefusal | undefined;
-  [field: symbol]: CreationRefusal | undefined;
-  placeId: CreationRefusal;
-  projectDirectory: CreationRefusal;
-  name: CreationRefusal;
-  start: CreationRefusal;
-  network: CreationRefusal;
-  setupCommands: CreationRefusal;
-  grants: CreationRefusal;
-}
-const CREATE_REFUSALS: CreationRefusals = {
-  placeId: ['place_not_found', 'A space is made on one of the configured places.'],
-  projectDirectory: ['project_not_registered', 'A space is made for a project this OpenChamber knows. Add the project first, then create the space.'],
-  name: ['invalid_space_name', 'A space needs a name.'],
-  start: ['invalid_snapshot_mode', 'A space starts from a clean commit or with the uncommitted changes.'],
-  network: ['invalid_network', 'The network of a space is allowlist or open, with a list of domain names for the allowlist.'],
-  setupCommands: ['invalid_setup_commands', 'The setup commands are a list of at most 100 commands of at most 4000 characters each.'],
-  grants: ['invalid_grant_request', 'The model access of a new space is a list of model keys, the host\'s own logins and providers of your own.'],
-};
-const setupRequestSchema = z.object({ commands: setupCommandsSchema }).strict();
-const MAX_SECRET_LENGTH = 8192;
-const grantRequestSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('model'),
-    provider: grantSchema.options[0]['shape'].provider,
-    upstream: grantSchema.options[0]['shape'].upstream.optional(),
-    secret: z.discriminatedUnion('kind', [
-      z.object({ kind: z.literal('typed'), value: z.string().min(1).max(MAX_SECRET_LENGTH) }).strict(),
-      secretSourceSchema.options[0],
-      z.object({ kind: z.literal('stored') }).strict(),
-    ]),
-  }).strict(),
-  z.object({ kind: z.literal('domain'), upstream: grantSchema.options[1]['shape'].upstream }).strict(),
-  z.object({ kind: z.literal('login'), provider: providerIdSchema }).strict(),
-  z.object({ kind: z.literal('custom'), provider: providerIdSchema }).strict(),
-]);
-const MAX_CREATION_GRANTS = 16;
-export type GrantRequest = z.infer<typeof grantRequestSchema>;
-const creationGrantsSchema = z.array(z.discriminatedUnion('kind', [
-  grantRequestSchema.options[0],
-  grantRequestSchema.options[2],
-  grantRequestSchema.options[3],
-])).max(MAX_CREATION_GRANTS);
-
-const openDomainRequestSchema = z.object({
-  domain: z.string().trim().toLowerCase().pipe(domainSchema),
-}).strict();
-
-const applyRequestSchema = z.discriminatedUnion('as', [
-  z.object({ as: z.literal('branch'), branch: z.string(), removeAfterwards: z.boolean().default(false) }),
-  z.object({ as: z.literal('changes'), removeAfterwards: z.boolean().default(false) }),
-]);
 
 const REPAIR_BUSY_ATTEMPTS = 40;
 const REPAIR_BUSY_PAUSE_MS = 250;
@@ -273,7 +211,7 @@ export function createSpaceJourney<HostSecret, ArchivedChats>({
     entry.step = step;
     entry.state = step === 'failed' ? 'failed' : step === 'ready' ? 'running' : 'preparing';
     entry.failure = failure;
-    announce(entry.id, { type: 'openchamber:space-progress', properties: { spaceId: entry.id, step, failure, timestamp: now().getTime() } });
+    announce(entry.id, { type: 'openchamber:space-progress', properties: { spaceId: entry.id, step, directory: entry.directory, failure, timestamp: now().getTime() } });
   };
 
   const removeEverything = async (spaceId: string, repository: string | null) => {
@@ -368,7 +306,8 @@ export function createSpaceJourney<HostSecret, ArchivedChats>({
       await gatekeeper.setNetwork(entry.id, network);
       progress(entry, 'bringing_code');
       const arrived = await codeIn.bringCodeIn({ repository: projectDirectory, spaceId: entry.id, mode: start });
-      records.update(entry.id, { spacePath: arrived.spacePath, base: arrived.base });
+      records.update(entry.id, { spacePath: arrived.spacePath, projectPath: arrived.projectPath, base: arrived.base });
+      entry.directory = arrived.projectPath;
       entry.identityCopied = arrived.identityCopied;
       await deliverSettings(entry.id);
       if (grants.length > 0) {
@@ -679,7 +618,7 @@ export function createSpaceJourney<HostSecret, ArchivedChats>({
         placeId: space.placeId,
         machine: places.get(space.placeId)?.machine ?? null,
         projectDirectory,
-        directory: projectDirectory === null ? null : spaceProjectPath(space.id, projectDirectory),
+        directory: listedSpaceDirectory(space.id, projectDirectory, record),
         projectFolder: { path: projectPath, found: projectPath === null ? null : await folderExists(projectPath) },
         created: space.created,
         state: codeNeverArrived ? 'failed' : space.state,

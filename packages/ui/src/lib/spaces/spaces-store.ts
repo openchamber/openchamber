@@ -4,10 +4,9 @@ import { create } from 'zustand';
 import { z } from 'zod';
 
 import { useSessionDraftsStore } from '@/stores/useSessionDraftsStore';
-import { listSpaces, readSpaceCatalogProviders, readSpaceCustomProviders, spaceTaskTitleSchema, type SpaceTaskTitle, type SpaceCatalogProvider, type SpaceCustomProvider, type SpaceEntry, type SpaceFailure, type SpaceGrant } from './spaces-api';
+import { listSpaces, readSpaceCatalogProviders, readSpaceCustomProviders, spaceTaskTitleSchema, type SpaceTaskTitle, type SpaceCatalogProvider, type SpaceCustomProvider, type SpaceEntry, type SpaceFailure, type SpaceGrant, type SpaceProgress } from './spaces-api';
 import { spaceIdOfDirectory } from './space-route';
 import { normalizePath } from '@/lib/pathNormalization';
-import type { SpaceProgress } from '@/sync/event-pipeline';
 
 export type SpaceListState = 'complete' | 'partial' | 'stale' | 'unknown';
 
@@ -81,9 +80,37 @@ const EMPTY: ReadonlyMap<string, SpaceMark> = new Map();
 
 const progressAt = new Map<string, number>();
 
+const routedPath = (directory: string) => {
+  const folders: string[] = [];
+  for (const folder of directory.trim().replace(/\\/g, '/').split('/')) {
+    if (folder === '..') folders.pop();
+    else if (folder !== '' && folder !== '.') folders.push(folder);
+  }
+  return `/${folders.join('/')}`;
+};
+
+const routesIntoSpace = (directory: string, spaceId: string) => {
+  const routed = routedPath(directory);
+  return routed === `/spaces/${spaceId}` || routed.startsWith(`/spaces/${spaceId}/`);
+};
+
+const decodedOnce = (directory: string) => {
+  try {
+    return decodeURIComponent(directory);
+  } catch {
+    return directory;
+  }
+};
+
+const progressDirectory = (entry: SpaceEntry, { step, spaceId, directory }: SpaceProgress) => {
+  if (directory === undefined) return entry.directory;
+  if (spaceIdOfDirectory(directory) === spaceId && routesIntoSpace(directory, spaceId) && routesIntoSpace(decodedOnce(directory), spaceId)) return directory;
+  return step === 'ready' ? null : entry.directory;
+};
+
 const withProgress = (entry: SpaceEntry, progress: SpaceProgress & { step: Exclude<SpaceProgress['step'], 'removed'> }): SpaceEntry => (progress.step === 'failed'
   ? { ...entry, state: 'failed', failure: progress.failure }
-  : { ...entry, state: progress.step === 'ready' ? 'running' : 'preparing', step: progress.step === 'ready' ? null : progress.step, failure: null });
+  : { ...entry, directory: progressDirectory(entry, progress), state: progress.step === 'ready' ? 'running' : 'preparing', step: progress.step === 'ready' ? null : progress.step, failure: null });
 
 const withState = (spaces: ReadonlyMap<string, SpaceMark>, spaceId: string, state: SpaceListState): ReadonlyMap<string, SpaceMark> => {
   const current = spaces.get(spaceId);
@@ -316,7 +343,7 @@ export const useSpaceDirectoryStopped = (directory: string | null | undefined): 
 const mergeSidebarSpaces = (marks: ReadonlyMap<string, SpaceMark>, journey: ReadonlyMap<string, SpaceEntry> | null): SpaceMark[] => {
   const merged = Array.from(marks.values(), (mark) => {
     const entry = journey?.get(mark.id);
-    return entry ? { ...mark, taskTitle: entry.taskTitle ?? null } : mark;
+    return entry ? { ...mark, taskTitle: entry.taskTitle ?? null, directory: entry.directory ?? mark.directory } : mark;
   });
   for (const entry of journey?.values() ?? []) {
     if (marks.has(entry.id) || entry.projectDirectory === null || entry.directory === null) continue;
