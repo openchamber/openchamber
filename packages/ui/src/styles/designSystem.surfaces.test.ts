@@ -28,4 +28,11 @@ describe('surfaces pair their fill with its text', () => {
     expect(/\.oc-selected \{[^}]*linear-gradient[^}]*linear-gradient/.test(css)).toBe(false);
     expect(css).not.toContain('html:not(.dark) .oc-selected');
   });
+
+  test('the lead digest popover falls back to an opaque fill on iOS', () => {
+    const ios = css.match(/@supports \(-webkit-touch-callout: none\) \{\s*\.oc-lead-digest-popover \{([^}]*)\}/s)?.[1] ?? '';
+    expect(ios).toContain('background-color: var(--surface-elevated);');
+    expect(ios).toContain('-webkit-backdrop-filter: none;');
+    expect(ios).toContain('backdrop-filter: none;');
+  });
 });
