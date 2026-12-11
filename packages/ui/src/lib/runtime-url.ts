@@ -99,14 +99,24 @@ const buildHttpUrl = (baseUrl: string, path: string, query?: RuntimeUrlQuery): s
   return url.toString();
 };
 
-const withUrlAuth = (urlValue: string, token: string = getRuntimeUrlAuthTokenSync()): string => {
+const socketNeutralOrigin = (url: URL): string => {
+  if (url.protocol === 'ws:') return `http://${url.host}`;
+  if (url.protocol === 'wss:') return `https://${url.host}`;
+  return url.origin;
+};
+
+const withUrlAuth = (
+  urlValue: string,
+  token: string = getRuntimeUrlAuthTokenSync(),
+  runtimeOrigins?: () => ReadonlySet<string>,
+): string => {
   if (!token) return urlValue;
 
-  const url = ABSOLUTE_URL_PATTERN.test(urlValue)
-    ? new URL(urlValue)
-    : new URL(urlValue, 'http://openchamber.local');
+  const absolute = ABSOLUTE_URL_PATTERN.test(urlValue);
+  const url = absolute ? new URL(urlValue) : new URL(urlValue, 'http://openchamber.local');
+  if (absolute && runtimeOrigins && !runtimeOrigins().has(socketNeutralOrigin(url))) return urlValue;
   url.searchParams.set('oc_url_token', token);
-  if (ABSOLUTE_URL_PATTERN.test(urlValue)) return url.toString();
+  if (absolute) return url.toString();
   return `${url.pathname}${url.search}${url.hash}`;
 };
 
@@ -164,10 +174,27 @@ export const createRuntimeUrlResolver = (config: RuntimeUrlConfig = {}): Runtime
   const http = (path: string, query?: RuntimeUrlQuery): string => buildHttpUrl(apiBaseUrl(), path, query);
   const realtime = (path: string, query?: RuntimeUrlQuery): string => buildHttpUrl(realtimeBaseUrl(), path, query);
 
+  const runtimeOrigins = (): ReadonlySet<string> => {
+    const origins = new Set<string>();
+    const add = (value: string) => {
+      if (!ABSOLUTE_URL_PATTERN.test(value)) return;
+      try {
+        origins.add(socketNeutralOrigin(new URL(value)));
+      } catch {
+        void 0;
+      }
+    };
+    add(apiBaseUrl());
+    add(realtimeBaseUrl());
+    add(readInjectedLocalOrigin());
+    add(currentHref(config));
+    return origins;
+  };
+
   return {
     api: http,
-    authenticatedAsset: (path, query) => withUrlAuth(http(path, query)),
-    assetWithUrlToken: (path, token, query) => withUrlAuth(http(path, query), token),
+    authenticatedAsset: (path, query) => withUrlAuth(http(path, query), undefined, runtimeOrigins),
+    assetWithUrlToken: (path, token, query) => withUrlAuth(http(path, query), token, runtimeOrigins),
     auth: http,
     health: (query) => http('/health', query),
     rawFile: (path, options) => http('/api/fs/raw', {
