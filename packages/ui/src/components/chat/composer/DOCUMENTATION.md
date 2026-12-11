@@ -1002,7 +1002,7 @@ the row's head states the file and line it anchors to.
 |---|---|
 | `language/` | What the text *means*: `@` references, `/` and `#` tokens, markdown, and which picker a caret asks for |
 | `editor/` | The CodeMirror view that renders the language and owns the caret |
-| `state/` | Composer-local lifecycle state: ArrowUp/ArrowDown browsing, draft stash/restore, mobile shell, popup placement, draft targeting and the heading's request into the project picker |
+| `state/` | Composer-local lifecycle state: ArrowUp/ArrowDown browsing, draft stash/restore, mobile shell, popup placement, draft targeting |
 | `comment/` | Mobile comment mode: quoted-selection state, its scope ownership, and the shell that replaces the composer while a comment is written |
 | `submit/` | Turning what the user has into what gets sent. `guestCommands.ts` routes an extension's slash command (`contributes.commands`) before anything is sent: `/name args` never reaches the model, the extension resolves it into a chip |
 | `attachments/` | Files: paths, drop payloads |
@@ -1858,39 +1858,13 @@ command can leave the queue untouched and delivery can take only part of it.
   draft target UI is mounted.
   Keyboard selection returns focus to the current form's composer, including
   when the selected value is unchanged.
-  The project's name inside a new-session heading is the same entry with a
-  larger touch target: it asks `state/draftProjectPickerRequest.ts` for the
-  picker, and the surface that owns the popup or the mobile sheet answers
-  through `hooks/useDraftProjectPickerOwner.ts`, which also reports the
-  picker's open state back for the name's `aria-expanded`. The heading and
-  the `open_draft_project_picker` shortcut share one open, which seeds the
+  The `open_draft_project_picker` shortcut opens the same popup and seeds the
   active row from the committed project the way the trigger does, so Enter
-  without typing repeats it. On desktop the heading toggles: a second click
-  closes the popup. The popover counts a press or a focus move onto the
-  heading as inside (`isDraftProjectPickerRequestEvent` cancels the
-  `outside-press` and `focus-out` dismissals); otherwise pressing the heading
-  closes the popup on pointer down and its click opens it again with the
-  search cleared. The compact draft welcome renders the same name, so a
-  phone reaches the sheet from the heading too, and there the whole heading
-  line is the target: the project name alone is too small for a touch
-  screen. That includes a heading that names no project (a chat draft),
-  since the sheet is where the user picks one. Desktop keeps the name as the
-  target and the words around it stay plain text. Both headings take the
-  template from `useDraftHeading` and put the name at its `{project}`
-  placeholder, never at the first match in the finished sentence: a project
-  called `lead` would otherwise make the earlier word in "What will this
-  lead take on in lead?" the target. The request travels through a module listener rather than a
-  callback because that welcome renders the heading in another component
-  from the composer, and the owner is called from inside the tap's click
-  handler so the picker's state lands in the same batch as the tap, before
-  the mobile shell decides whether to fold the composer as the keyboard
-  hides. On a phone the composer's draft-target hook owns the request and
-  the sheet's state, since the desktop selectors are not mounted there;
-  desktop answers through the selectors. VS Code shows no draft target
-  selectors, so there the heading stays plain text. While the draft fades
-  out the heading stops being a target: the fading wrapper's
-  `pointer-events-none` keeps the mouse out but not the keyboard, so the
-  button is not rendered at all.
+  without typing repeats it. The project name inside a new-session heading
+  is plain text: the picker row right under it is the one way to switch
+  projects. Both headings take the template from `useDraftHeading` and put
+  the name at its `{project}` placeholder, never at the first match in the
+  finished sentence.
 - The draft target row (machine, project, worktree) shows each picker's label
   whole or folds it to its icon; it never truncates them together.
   `useFittingLabels` (`hooks/useFittingLabels.ts`) folds the machine label

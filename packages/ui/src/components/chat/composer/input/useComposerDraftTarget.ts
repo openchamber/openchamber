@@ -15,13 +15,12 @@ import { isSpaceCreationRequest } from '@/lib/spaces/space-creation-requests';
 import { spaceHostProjectOf } from '../state/machineTargetOptions';
 import { isDraftSendWaiting, subscribeDraftSendWaiting } from '@/lib/worktrees/pendingDraftWorktree';
 import { createWorktreeDraft } from '@/lib/worktreeSessionCreator';
-import { useDraftProjectPickerOwner } from '@/hooks/useDraftProjectPickerOwner';
 import type { ChatInputProps } from './chatInputProps';
 
 type Dependencies = {
     sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'newSessionDraftOpen' | 'newSessionDraft' | 'setNewSessionDraftTarget'>;
     runtime: Pick<ReturnType<typeof useComposerRuntime>, 'isVSCode'>;
-    mobilePanels: Pick<ReturnType<typeof useComposerMobilePanels>, 'mobileDraftPicker' | 'setMobileDraftPicker'>;
+    mobilePanels: Pick<ReturnType<typeof useComposerMobilePanels>, 'setMobileDraftPicker'>;
     preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile'>;
     expansion: Pick<ReturnType<typeof useComposerExpansion>, 'isDesktopExpanded'>;
     props: Pick<ChatInputProps, 'draftPresentationExiting'>;
@@ -32,7 +31,7 @@ export function useComposerDraftTarget({
 }: Dependencies) {
     const { newSessionDraftOpen, newSessionDraft, setNewSessionDraftTarget } = sessionScope;
     const { isVSCode } = runtime;
-    const { mobileDraftPicker, setMobileDraftPicker } = mobilePanels;
+    const { setMobileDraftPicker } = mobilePanels;
     const { isMobile } = preferences;
     const { isDesktopExpanded } = expansion;
     const { draftPresentationExiting } = props;
@@ -71,11 +70,6 @@ export function useComposerDraftTarget({
         }
         setMobileDraftPicker(picker);
     }, [refreshDraftTarget, setMobileDraftPicker]);
-
-    useDraftProjectPickerOwner(isMobile, mobileDraftPicker === 'project', () => {
-        if (!showDraftTargetSelectors || !selectedDraftProject) return;
-        setMobileDraftPicker('project');
-    });
 
     const isolatedSpacesEnabled = useUIStore((state) => state.isolatedSpacesEnabled);
 
