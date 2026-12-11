@@ -437,7 +437,6 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                         sessionStatusType={sessionStatusForCurrent.type}
                         active={active}
                         scrollToBottomOnSend={scrollToBottomOnSend}
-                        resumeToLatestInstant={resumeToLatestInstant}
                     />
                     </FormDockModeContext.Provider>
 

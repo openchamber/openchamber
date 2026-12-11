@@ -3,7 +3,6 @@ import type { PendingQueueItem, QueuedMessageSendConfig } from '@/stores/message
 export interface ChatInputProps {
     onOpenSettings?: () => void;
     scrollToBottom?: () => void;
-    scrollToLatest?: () => void;
     active?: boolean;
     draftPresentationExiting?: boolean;
 }

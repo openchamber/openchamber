@@ -148,7 +148,6 @@ export const ComposerSlot: React.FC<{
     sessionStatusType: string;
     active: boolean;
     scrollToBottomOnSend: () => void;
-    resumeToLatestInstant: () => void;
 }> = ({
     attachComposerSlot,
     floatingComposer,
@@ -172,7 +171,6 @@ export const ComposerSlot: React.FC<{
     sessionStatusType,
     active,
     scrollToBottomOnSend,
-    resumeToLatestInstant,
 }) => {
     const recordingSlot = React.useId();
     const { pinned } = useChatColumnActions();
@@ -231,7 +229,6 @@ export const ComposerSlot: React.FC<{
                             <ChatInput
                                 active={active}
                                 scrollToBottom={scrollToBottomOnSend}
-                                scrollToLatest={resumeToLatestInstant}
                                 draftPresentationExiting={draftPresentationExiting}
                             />
                         </div>
