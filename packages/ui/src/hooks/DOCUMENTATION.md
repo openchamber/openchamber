@@ -152,6 +152,7 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 
 - Shortcut handling is scoped by surface: VS Code, the phone shell and the desktop app each receive only the chords their UI can act on.
 - A completion key typed into an editable target is a deliberate sequence only when the prefix was armed from that same target. Otherwise it is typing and must not be swallowed.
+- `add_selection_to_chat` in a focused terminal attaches that terminal's selection, like its toolbar button. Without a selection the key goes to the shell, where Ctrl+L clears the screen.
 - Double Escape from a chat's composer stops that chat's run; the first press arms the prompt and the second within three seconds stops it. An Escape already prevented was spent by the composer itself.
 - The Shift flag follows `shiftKey` on every keyboard and pointer event rather than pairing Shift keydown with keyup, because a keyup can be swallowed. Window blur resets it.
 - The mouse's Back and Forward buttons (`MouseEvent.button` 3 and 4) walk session history like `session_history_back` and `session_history_forward`. A press is consumed only when it moved through history, so at either end the browser's own Back still works in the web app. The phone surface leaves Back to its own handler, which closes the open drawer or sheet first.
