@@ -26,7 +26,7 @@ pub(crate) enum Code {
 }
 
 /// Code longer than this is not colored.
-const MAX_LENGTH: usize = 20_000;
+pub(crate) const MAX_LENGTH: usize = 20_000;
 /// The blocks kept.
 const MAX_BLOCKS: usize = 8;
 

@@ -73,10 +73,10 @@ index 0000000..e5c94ba
 +}
 diff --git a/crates/nsh-core/src/input_decorations/mod.rs b/crates/nsh-core/src/input_decorations/mod.rs
 new file mode 100644
-index 0000000..fa49701
+index 0000000..47ef4ea
 --- /dev/null
 +++ b/crates/nsh-core/src/input_decorations/mod.rs
-@@ -0,0 +1,422 @@
+@@ -0,0 +1,415 @@
 +//! What the platforms share of drawing an input's decorations
 +//! ([`crate::InputDecoration`]): the list kept between JS's updates, the
 +//! caret and the edits around atomic ranges, the geometry of fills and
@@ -395,16 +395,15 @@ index 0000000..fa49701
 +/// went down on, by the decorations' keys. One without a key hears nothing.
 +#[derive(Debug, Default)]
 +pub struct DecorPointer {
-+    hovered: Option<Arc<str>>,
++    hovered: Option<(Arc<str>, Bounds<Points>)>,
 +    pressed: Option<Arc<str>>,
 +}
 +
 +impl DecorPointer {
-+    /// The pointer is over the decoration `key`, or over none: whether that
-+    /// changed.
-+    pub fn hover(&mut self, key: Option<Arc<str>>) -> bool {
-+        let changed = self.hovered != key;
-+        self.hovered = key;
++    /// Whether the decoration under the pointer or its bounds changed.
++    pub fn hover(&mut self, target: Option<(Arc<str>, Bounds<Points>)>) -> bool {
++        let changed = self.hovered != target;
++        self.hovered = target;
 +        changed
 +    }
 +
@@ -425,18 +424,12 @@ index 0000000..fa49701
 +        self.pressed = None;
 +    }
 +
-+    /// The decorations are `list` now: whether the one the pointer was over
-+    /// is gone, which its listener hears as leaving it.
-+    pub fn retain(&mut self, list: &[InputDecoration]) -> bool {
++    /// Drops a pending press when its decoration disappears.
++    pub fn retain_press(&mut self, list: &[InputDecoration]) {
 +        let has = |key: &Arc<str>| list.iter().any(|d| d.key.as_ref() == Some(key));
 +        if self.pressed.as_ref().is_some_and(|k| !has(k)) {
 +            self.pressed = None;
 +        }
-+        if self.hovered.as_ref().is_some_and(|k| !has(k)) {
-+            self.hovered = None;
-+            return true;
-+        }
-+        false
 +    }
 +}
 +
@@ -501,10 +494,10 @@ index 0000000..fa49701
 +}
 diff --git a/crates/nsh-core/src/input_decorations/tests.rs b/crates/nsh-core/src/input_decorations/tests.rs
 new file mode 100644
-index 0000000..983dd19
+index 0000000..c7805e3
 --- /dev/null
 +++ b/crates/nsh-core/src/input_decorations/tests.rs
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,280 @@
 +use serde_json::Value;
 +
 +use super::*;
@@ -719,15 +712,21 @@ index 0000000..983dd19
 +        ..range(0, 1)
 +    };
 +    let mut pointer = DecorPointer::default();
-+    assert!(pointer.hover(Some("a".into())));
-+    assert!(!pointer.hover(Some("a".into())), "still over it");
++    let target = |x| {
++        let mut bounds = Bounds::default();
++        bounds.origin.x = px(x);
++        Some(("a".into(), bounds))
++    };
++    assert!(pointer.hover(target(0.0)));
++    assert!(!pointer.hover(target(0.0)), "still over it");
++    assert!(pointer.hover(target(1.0)), "the bounds moved under the pointer");
 +    pointer.press(Some("a".into()));
-+    assert!(
-+        !pointer.retain(&[keyed("b"), keyed("a")]),
-+        "it is still there"
-+    );
-+    assert!(pointer.retain(&[keyed("b")]), "it went");
++    pointer.retain_press(&[keyed("b"), keyed("a")]);
++    assert!(pointer.release(Some(&"a".into())), "it is still there");
++    pointer.press(Some("a".into()));
++    pointer.retain_press(&[keyed("b")]);
 +    assert!(!pointer.release(Some(&"a".into())), "and its press with it");
++    assert!(pointer.hover(None), "it went");
 +    assert!(!pointer.hover(None), "already left");
 +}
 +
@@ -983,7 +982,7 @@ index 4e306a1..815c502 100644
      /**
       * Draws the SVG {@code bytes} for a view {@code maxPx} pixels on its longer side, with its shorter side that long
 diff --git a/crates/nsh-platform-macos/src/input.rs b/crates/nsh-platform-macos/src/input.rs
-index 192784d..f77cd5a 100644
+index 192784d..c7842f6 100644
 --- a/crates/nsh-platform-macos/src/input.rs
 +++ b/crates/nsh-platform-macos/src/input.rs
 @@ -789,6 +789,11 @@ fn set_cursor_at(surface: &Surface, root: &NshView, x: f32, y: f32, always: bool
@@ -1006,8 +1005,16 @@ index 192784d..f77cd5a 100644
      }
  }
  
+@@ -3835,6 +3841,7 @@ fn hosted_mouse(surface: &Rc<Surface>, raw: &NSEvent) {
+         }
+         NSEventType::LeftMouseDragged => {
+             if surface.input.hosted_left_down.get() {
++                crate::text_input::drag_decoration();
+                 surface.input.hosted_last.set(Some(MouseMark::of(raw)));
+                 enter(surface, window_root);
+                 surface.measure(true, || {
 diff --git a/crates/nsh-platform-macos/src/text_decorations.rs b/crates/nsh-platform-macos/src/text_decorations.rs
-index 2768a07..42e9a3f 100644
+index 2768a07..84390f0 100644
 --- a/crates/nsh-platform-macos/src/text_decorations.rs
 +++ b/crates/nsh-platform-macos/src/text_decorations.rs
 @@ -16,16 +16,12 @@
@@ -1038,7 +1045,7 @@ index 2768a07..42e9a3f 100644
  use block2::RcBlock;
 -use nsh_core::InputDecoration;
 +use nsh_core::{
-+    InputDecoration,
++    Bounds, InputDecoration, Points,
 +    input_decorations::{
 +        ChipFit, DecorPointer, DecorState, FontBox, fill_vertical, fit_chip, has_fill,
 +        takes_no_room,
@@ -1047,7 +1054,7 @@ index 2768a07..42e9a3f 100644
  use objc2::{
      AnyThread, ClassType, msg_send,
      rc::Retained,
-@@ -57,69 +59,68 @@ pub(crate) struct Base {
+@@ -57,69 +59,72 @@ pub(crate) struct Base {
      pub(crate) kern: Option<f64>,
  }
  
@@ -1070,6 +1077,7 @@ index 2768a07..42e9a3f 100644
 +    fitted: Cell<CGFloat>,
 +    /// What the mouse is over, and went down on.
 +    pointer: RefCell<DecorPointer>,
++    pointing: Cell<bool>,
  }
  
  impl Decor {
@@ -1125,9 +1133,13 @@ index 2768a07..42e9a3f 100644
 -            })
 -            .collect();
 -        *list = moved.into();
-+    /// The mouse is over the decoration `key`: whether that is news.
-+    pub(crate) fn hover(&self, key: Option<Arc<str>>) -> bool {
-+        self.pointer.borrow_mut().hover(key)
++    /// The decoration under the mouse or its bounds changed.
++    pub(crate) fn hover(&self, target: Option<(Arc<str>, Bounds<Points>)>) -> bool {
++        self.pointer.borrow_mut().hover(target)
++    }
++
++    pub(crate) fn point(&self, pointing: bool) -> bool {
++        self.pointing.replace(pointing)
 +    }
 +
 +    /// The mouse went down on `key`.
@@ -1140,21 +1152,20 @@ index 2768a07..42e9a3f 100644
 +        self.pointer.borrow_mut().release(key)
 +    }
 +
-+    /// Whether the decoration the mouse was over left with the last list.
-+    pub(crate) fn left(&self) -> bool {
-+        let list = self.list();
-+        self.pointer.borrow_mut().retain(&list)
++    pub(crate) fn cancel_press(&self) {
++        self.pointer.borrow_mut().cancel();
      }
  }
  
  /// Sets `list` as the input's decorations and shows them in `view`.
  pub(crate) fn set(view: &NSTextView, decor: &Decor, list: Arc<[InputDecoration]>, base: &Base) {
 -    *decor.list.borrow_mut() = list;
++    decor.pointer.borrow_mut().retain_press(&list);
 +    decor.state.borrow_mut().set(list);
      apply(view, decor, base);
  }
  
-@@ -127,11 +128,9 @@ pub(crate) fn set(view: &NSTextView, decor: &Decor, list: Arc<[InputDecoration]>
+@@ -127,11 +132,9 @@ pub(crate) fn set(view: &NSTextView, decor: &Decor, list: Arc<[InputDecoration]>
  /// list, a value from JS (which replaced the text's attributes) or the end
  /// of a composition.
  pub(crate) fn apply(view: &NSTextView, decor: &Decor, base: &Base) {
@@ -1167,7 +1178,7 @@ index 2768a07..42e9a3f 100644
      install_validator(view, decor);
      apply_fonts(view, decor, base);
      if let Some((manager, content)) = text_kit_2(view) {
-@@ -146,11 +145,22 @@ pub(crate) fn apply(view: &NSTextView, decor: &Decor, base: &Base) {
+@@ -146,11 +149,22 @@ pub(crate) fn apply(view: &NSTextView, decor: &Decor, base: &Base) {
  
  /// Applies a list that came during a composition, once it ended.
  pub(crate) fn composition_ended(view: &NSTextView, decor: &Decor, base: &Base) {
@@ -1191,7 +1202,7 @@ index 2768a07..42e9a3f 100644
  /// The text view's TextKit 2 layout manager and content manager; `None`
  /// for a view on TextKit 1 (never asked for its layout manager, which would
  /// switch it).
-@@ -211,14 +221,15 @@ fn install_validator(view: &NSTextView, decor: &Decor) {
+@@ -211,14 +225,15 @@ fn install_validator(view: &NSTextView, decor: &Decor) {
      let Some((manager, _)) = text_kit_2(view) else {
          return;
      };
@@ -1210,7 +1221,7 @@ index 2768a07..42e9a3f 100644
      });
      // SAFETY: the property copies the block; on the main thread.
      let _: () = unsafe { msg_send![&*manager, setRenderingAttributesValidator: &*block] };
-@@ -280,12 +291,6 @@ fn font_for(base: &NSFont, d: &InputDecoration) -> Option<Retained<NSFont>> {
+@@ -280,12 +295,6 @@ fn font_for(base: &NSFont, d: &InputDecoration) -> Option<Retained<NSFont>> {
      styled_font(base, d, takes_no_room(d))
  }
  
@@ -1223,7 +1234,7 @@ index 2768a07..42e9a3f 100644
  /// The font of a label drawn in place of a range.
  fn label_font(base: &NSFont, d: &InputDecoration) -> Retained<NSFont> {
      styled_font(base, d, false).unwrap_or_else(|| objc2::Message::retain(base))
-@@ -352,7 +357,8 @@ fn apply_fonts(view: &NSTextView, decor: &Decor, base: &Base) {
+@@ -352,23 +361,24 @@ fn apply_fonts(view: &NSTextView, decor: &Decor, base: &Base) {
          let (start, end) = (start.min(length), end.min(length));
          (end > start).then(|| NSRange::new(start, end - start))
      };
@@ -1233,7 +1244,13 @@ index 2768a07..42e9a3f 100644
      let mut fonts: Vec<(NSRange, Retained<NSFont>)> = Vec::new();
      let mut kerns: Vec<(NSRange, f64)> = Vec::new();
      for d in list.iter() {
-@@ -362,7 +368,7 @@ fn apply_fonts(view: &NSTextView, decor: &Decor, base: &Base) {
+-        if let Some(font) = font_for(&base.font, d)
+-            && let Some(range) = clamp(d.start as usize, d.end as usize)
+-        {
++        let Some(range) = clamp(d.start as usize, d.end as usize) else {
++            continue;
++        };
++        if let Some(font) = font_for(&base.font, d) {
              fonts.push((range, font));
          }
          let room = match &d.label {
@@ -1241,8 +1258,17 @@ index 2768a07..42e9a3f 100644
 +            Some(label) => f64::from(chip(view, d, label, &base.font).room),
              None => f64::from(d.space_after),
          };
-         if room != 0.0
-@@ -428,90 +434,67 @@ pub(crate) fn keep_typing_font(view: &NSTextView, base: &Base, decor: &Decor) {
+-        if room != 0.0
+-            && let Some(range) = clamp(d.end as usize - 1, d.end as usize)
+-        {
+-            kerns.push((range, base.kern.unwrap_or(0.0) + room));
++        if room != 0.0 {
++            let last = NSRange::new(range.location + range.length - 1, 1);
++            kerns.push((last, base.kern.unwrap_or(0.0) + room));
+         }
+     }
+     let old: Vec<NSRange> = decor.fonts.borrow_mut().drain(..).collect();
+@@ -428,90 +438,67 @@ pub(crate) fn keep_typing_font(view: &NSTextView, base: &Base, decor: &Decor) {
      }
  }
  
@@ -1378,7 +1404,7 @@ index 2768a07..42e9a3f 100644
          if let Some((from, to)) = visible
              && (d.end as usize <= from || d.start as usize >= to)
          {
-@@ -536,66 +519,130 @@ pub(crate) fn draw_fills(
+@@ -536,66 +523,130 @@ pub(crate) fn draw_fills(
                  msg_send![&*manager, enumerateTextSegmentsInRange: &*range, type: 0isize, options: 0usize, usingBlock: &*block]
              };
          }
@@ -1557,7 +1583,7 @@ index 2768a07..42e9a3f 100644
  /// The UTF-16 offsets TextKit 2's viewport lays out now, when it says.
  ///
  /// # Safety
-@@ -614,26 +661,32 @@ unsafe fn viewport_offsets(manager: &AnyObject, content: &AnyObject) -> Option<(
+@@ -614,26 +665,32 @@ unsafe fn viewport_offsets(manager: &AnyObject, content: &AnyObject) -> Option<(
  }
  
  thread_local! {
@@ -1600,7 +1626,7 @@ index 2768a07..42e9a3f 100644
      let size = image.size();
      let color = crate::text_input::ns_color(tint);
      let source = image.clone();
-@@ -655,8 +708,12 @@ fn label_width(label: &str, font: &NSFont) -> f64 {
+@@ -655,8 +712,12 @@ fn label_width(label: &str, font: &NSFont) -> f64 {
      size.width
  }
  
@@ -1616,7 +1642,7 @@ index 2768a07..42e9a3f 100644
  
  fn label_string(label: &str, font: &NSFont, color: Option<&NSColor>) -> Retained<objc2_foundation::NSAttributedString> {
 diff --git a/crates/nsh-platform-macos/src/text_input.rs b/crates/nsh-platform-macos/src/text_input.rs
-index 24a4124..4a74c01 100644
+index 24a4124..2c301fa 100644
 --- a/crates/nsh-platform-macos/src/text_input.rs
 +++ b/crates/nsh-platform-macos/src/text_input.rs
 @@ -78,7 +78,7 @@ use objc2::{
@@ -1628,7 +1654,25 @@ index 24a4124..4a74c01 100644
      NSEventPhase, NSEventType, NSFocusRingType, NSFont, NSFontAttributeName,
      NSForegroundColorAttributeName, NSGestureRecognizer, NSGestureRecognizerState,
      NSKernAttributeName, NSLineBreakMode, NSMutableParagraphStyle, NSParagraphStyle,
-@@ -1855,16 +1855,40 @@ define_text_view!(
+@@ -623,6 +623,9 @@ impl Ctx {
+             let shown = composing.then(|| input.editor.borrow().text());
+             let id = view.id();
+             surface.control(|c| c.input_composing(id, shown));
++            if !composing {
++                input.refresh_decoration_hover(&surface, &view);
++            }
+         }
+         self.send(EventKind::CompositionChange, || {
+             EventPayload::Map(vec![
+@@ -812,6 +815,7 @@ impl Ctx {
+         }
+         if !focused {
+             // Leaving the input ends its composition.
++            input.decor.cancel_press();
+             input.editing.set(false);
+             self.compose(&input, None);
+             // AppKit copies the field editor's text back as a plain string;
+@@ -1855,16 +1859,44 @@ define_text_view!(
          fn mouse_down(&self, event: &NSEvent) {
              let input = self.ivars().get().and_then(|cx| cx.input.upgrade());
              if let Some(input) = &input {
@@ -1636,11 +1680,15 @@ index 24a4124..4a74c01 100644
 +                let pressed = (!event.modifierFlags().contains(NSEventModifierFlags::Control))
 +                    .then(|| input.decoration_at(event))
 +                    .flatten();
-+                input.decor.press(pressed.and_then(|(d, _)| d.key));
++                let key = pressed.and_then(|(d, _)| d.key);
++                let tracking = key.as_ref().map(|_| Rc::downgrade(input));
++                let previous = DECOR_PRESS.replace(tracking);
++                input.decor.press(key);
                  input.track_press(event, || {
                      // SAFETY: NSTextView's own mouseDown handler on the main thread.
                      let _: () = unsafe { msg_send![super(self), mouseDown: event] };
                  });
++                DECOR_PRESS.set(previous);
 +                // AppKit tracked the press up to here: its last event is the
 +                // release.
 +                input.decoration_released(event);
@@ -1669,18 +1717,31 @@ index 24a4124..4a74c01 100644
          #[unsafe(method(becomeFirstResponder))]
          fn become_first_responder(&self) -> bool {
              // SAFETY: NSTextView's own method.
-@@ -3118,7 +3142,124 @@ define_class!(
+@@ -3104,7 +3136,14 @@ define_class!(
+         /// A caret stepping into an atomic decoration moves past it, and a
+         /// selection that cuts one takes all of it.
+         #[unsafe(method(textView:willChangeSelectionFromCharacterRange:toCharacterRange:))]
+-        fn will_change_selection(&self, _text_view: &NSTextView, old: NSRange, proposed: NSRange) -> NSRange {
++        fn will_change_selection(&self, text_view: &NSTextView, old: NSRange, proposed: NSRange) -> NSRange {
++            if old != proposed && DECOR_PRESS.with_borrow(Option::is_some)
++                && NSApplication::sharedApplication(text_view.mtm())
++                    .currentEvent()
++                    .is_some_and(|event| event.r#type() == NSEventType::LeftMouseDragged)
++            {
++                drag_decoration();
++            }
+             match self.ivars().input.upgrade() {
+                 Some(input) => crate::text_decorations::snap_selection(&input.decor, old, proposed),
+                 None => proposed,
+@@ -3118,7 +3157,152 @@ define_class!(
      }
  );
  
 +impl TextArea {
 +    fn point_at_decoration(&self, event: &NSEvent) {
-+        let input = self.ivars().get().and_then(|cx| cx.input.upgrade());
-+        if input
-+            .and_then(|input| input.decoration_at(event))
-+            .is_some_and(|(d, _)| d.pointer)
-+        {
-+            NSCursor::pointingHandCursor().set();
++        if let Some(input) = self.ivars().get().and_then(|cx| cx.input.upgrade()) {
++            let pointing = input.decoration_at(event).is_some_and(|(d, _)| d.pointer);
++            input.decoration_cursor(pointing);
 +        }
 +    }
 +}
@@ -1688,6 +1749,15 @@ index 24a4124..4a74c01 100644
 +thread_local! {
 +    /// The input the mouse is over (main thread).
 +    static POINTED: RefCell<Option<objc2::rc::Weak<NSView>>> = const { RefCell::new(None) };
++    /// The chip press AppKit is tracking in its mouseDown handler.
++    static DECOR_PRESS: RefCell<Option<Weak<InputState>>> = const { RefCell::new(None) };
++}
++
++/// AppKit can track a selection drag inside mouseDown, without calling mouseDragged.
++pub(crate) fn drag_decoration() {
++    if let Some(input) = DECOR_PRESS.with_borrow(|active| active.as_ref().and_then(Weak::upgrade)) {
++        input.decor.cancel_press();
++    }
 +}
 +
 +/// The mouse is over the editor hosted in input view `over`, at a point in
@@ -1720,7 +1790,8 @@ index 24a4124..4a74c01 100644
 +        (state.id, input)
 +    };
 +    let over = at.and_then(|at| input.decoration_under(at, &input.pad));
-+    if !input.decor.hover(over.as_ref().and_then(|(d, _)| d.key.clone())) {
++    let target = over.as_ref().and_then(|(d, bounds)| Some((d.key.clone()?, *bounds)));
++    if !input.decor.hover(target) {
 +        return;
 +    }
 +    let over = over.as_ref().map(|(d, bounds)| (d, *bounds));
@@ -1732,6 +1803,27 @@ index 24a4124..4a74c01 100644
 +}
 +
  impl InputState {
++    fn decoration_cursor(&self, pointing: bool) {
++        let was_pointing = self.decor.point(pointing);
++        if pointing {
++            NSCursor::pointingHandCursor().set();
++        } else if was_pointing {
++            NSCursor::IBeamCursor().set();
++        }
++    }
++
++    fn refresh_decoration_hover(&self, surface: &Surface, view: &NshView) {
++        let pointed = POINTED.with_borrow(|pointed| pointed.as_ref().and_then(|weak| weak.load()));
++        if !pointed.as_deref().is_some_and(|pointed| std::ptr::eq(pointed, view.ns())) {
++            return;
++        }
++        if let Some(window) = self.pad.window() {
++            let point = self.pad.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
++            self.decoration_cursor(self.decoration_under(point, &self.pad).is_some_and(|(d, _)| d.pointer));
++            hover_decoration(surface, view, Some(point));
++        }
++    }
++
 +    /// The decoration with a key at `at`, a point in `from`'s coordinates,
 +    /// and its fill in the input.
 +    fn decoration_under(
@@ -1794,7 +1886,7 @@ index 24a4124..4a74c01 100644
      /// The input's font and letter spacing, for its decorations.
      fn decor_base(&self) -> crate::text_decorations::Base {
          let config = self.config.borrow();
-@@ -4696,6 +4837,7 @@ fn place(view: &NshView, input: &InputState) {
+@@ -4696,6 +4880,7 @@ fn place(view: &NshView, input: &InputState) {
              if scroller.frame().size != before && editor.focused() {
                  reveal_caret_later(view);
              }
@@ -1802,18 +1894,14 @@ index 24a4124..4a74c01 100644
          }
      }
  }
-@@ -5177,6 +5319,15 @@ pub(crate) fn decorations(view: &NshView, list: std::sync::Arc<[nsh_core::InputD
+@@ -5177,6 +5362,11 @@ pub(crate) fn decorations(view: &NshView, list: std::sync::Arc<[nsh_core::InputD
          return;
      };
      crate::text_decorations::set(text, &input.decor, list, &input.decor_base());
-+    if input.decor.left()
++    if !text.hasMarkedText()
 +        && let Some((surface, ..)) = input.cx.get()
 +    {
-+        surface.event(
-+            view.id(),
-+            EventKind::DecorationHover,
-+            nsh_core::input_decorations::hover_payload(None),
-+        );
++        input.refresh_decoration_hover(&surface, view);
 +    }
  }
  

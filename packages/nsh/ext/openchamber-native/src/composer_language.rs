@@ -392,18 +392,33 @@ fn fence_info(line: &[u16]) -> String {
 
 /// The colors of the code `s[start..end]` between the marks of a fence of
 /// the language `info`.
-fn fence_code(s: &[u16], start: usize, end: usize, info: &str, out: &mut Vec<Range>) {
-    let Some(syntax) = code_fence::syntax(info) else {
-        return;
-    };
-    let code = string(s.get(start..end).unwrap_or_default());
-    if code.trim().is_empty() {
+fn fence_code(
+    s: &[u16], start: usize, end: usize, info: &str, budget: &mut FenceBudget, out: &mut Vec<Range>,
+) {
+    if start >= end {
         return;
     }
+    let Some(syntax) = code_fence::syntax(info) else {
+        out.push(Range { start, end, style: Style::CodeFence });
+        return;
+    };
     out.push(Range { start, end, style: Style::CodeText });
+    if budget.pieces == 0 || end - start > budget.bytes {
+        return;
+    }
+    let code = string(&s[start..end]);
+    if code.len() > budget.bytes {
+        return;
+    }
+    budget.bytes -= code.len();
+    let pieces = code_fence::read(syntax, &code);
+    if pieces.len() > budget.pieces {
+        return;
+    }
+    budget.pieces -= pieces.len();
     let units = |text: &str| text.encode_utf16().count();
     let (mut byte, mut unit) = (0, start);
-    for (piece, kind) in code_fence::read(syntax, &code) {
+    for (piece, kind) in pieces {
         let start = unit + units(&code[byte..piece.start]);
         let end = start + units(&code[piece.clone()]);
         out.push(Range { start, end, style: Style::Syntax(kind) });
@@ -411,19 +426,26 @@ fn fence_code(s: &[u16], start: usize, end: usize, info: &str, out: &mut Vec<Ran
     }
 }
 
+/// Bounds the syntax work and the ranges sent to the native input per draft.
+struct FenceBudget {
+    bytes: usize,
+    pieces: usize,
+}
+
 fn tokenize_markdown(s: &[u16], out: &mut Vec<Range>) {
     let mut line_start = 0;
     let mut fence: Option<(u16, usize)> = None;
     let mut body = (0, String::new());
+    let mut budget = FenceBudget { bytes: code_fence::MAX_LENGTH, pieces: 512 };
     while line_start <= s.len() {
         let line_end = find_unit(s, u(b'\n'), line_start).unwrap_or(s.len());
         let line = &s[line_start..line_end];
         let next = line_end + 1;
         if let Some(marker) = fence {
-            out.push(Range { start: line_start, end: line_end, style: Style::CodeFence });
             if fence_close(line, marker) {
                 fence = None;
-                fence_code(s, body.0, line_start - 1, &body.1, out);
+                fence_code(s, body.0, line_start - 1, &body.1, &mut budget, out);
+                out.push(Range { start: line_start, end: line_end, style: Style::CodeFence });
             }
         } else if let Some(marker) = fence_open(line) {
             fence = Some(marker);
@@ -435,7 +457,7 @@ fn tokenize_markdown(s: &[u16], out: &mut Vec<Range>) {
         line_start = next;
     }
     if fence.is_some() {
-        fence_code(s, body.0, s.len(), &body.1, out);
+        fence_code(s, body.0, s.len(), &body.1, &mut budget, out);
     }
 }
 
@@ -875,7 +897,9 @@ mod tests {
         assert!(s.contains(&("Title".to_owned(), "heading".to_owned())), "{s:?}");
         assert!(s.contains(&("-".to_owned(), "listMarker".to_owned())), "{s:?}");
         assert!(s.contains(&("quote".to_owned(), "blockquote".to_owned())), "{s:?}");
-        assert!(s.iter().any(|(t, st)| t.contains("let a") && st == "codeFence"), "{s:?}");
+        assert!(s.contains(&("```ts".to_owned(), "codeFence".to_owned())), "{s:?}");
+        assert!(s.contains(&("let".to_owned(), "syntaxKeyword".to_owned())), "{s:?}");
+        assert!(s.contains(&("`x`".to_owned(), "syntaxString".to_owned())), "{s:?}");
         assert!(s.contains(&("`y`".to_owned(), "code".to_owned())), "{s:?}");
     }
 
@@ -892,6 +916,15 @@ mod tests {
         let s = styles("```ts\n```", &c);
         assert!(s.iter().all(|(_, st)| st == "codeFence"), "{s:?}");
         assert!(styles("```ts", &c).iter().all(|(_, st)| st == "codeFence"));
+
+        let many = "```ts\nlet x = 1;\n```\n".repeat(250);
+        let spans = styles(&many, &c);
+        let syntax = spans.iter().filter(|(_, style)| style.starts_with("syntax")).count();
+        assert!((1..=512).contains(&syntax), "{syntax} syntax spans");
+        assert!(spans.contains(&("let x = 1;".to_owned(), "codeText".to_owned())));
+        let dense = format!("```ts\n{}```", "let x = 1;\n".repeat(1800));
+        let spans = styles(&dense, &c);
+        assert_eq!(spans.len(), 3, "a dense fence keeps its background and base color");
     }
 
     #[test]

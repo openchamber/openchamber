@@ -98,6 +98,10 @@ Patches `0005` to `0010` prepare nsh-base's `Tree` for our file trees: [kept row
 
 An input's `decorations` (the composer's chips and syntax colors) are patches of their own: [`0001`](patches/nsh/0001-input-decorations.md) adds the prop and draws it on macOS, [`0005`](patches/nsh/0005-input-decorations-core.md) holds the rules every platform shares, what makes a chip look as React's does, and the pointer over it (`onDecorationPress`, `onDecorationHover`), and [`0006`](patches/nsh/0006-input-decorations-linux.md) draws it all on Linux, where [`0008`](patches/nsh/0008-input-decorations-linux-input.md) lets the tests play an input method, and [`0009`](patches/nsh/0009-input-decorations-windows.md) on Windows. [`0007`](patches/nsh/0007-code-scopes.md) lets `ext/openchamber-native` read a fence's code with the syntaxes NSH's editors already load. `0005` patches `nsh-engine` too, so that crate is built from the patched tree.
 
+An edit can move a chip even when the mouse stays still. The desktop inputs hit-test the new decoration geometry and report a changed target or anchor so the tooltip follows it. Selection drags cancel the pending click, including when they return to the same chip. The tooltip's timer belongs to the mounted composer and is cleared when the draft is replaced or the editor blurs.
+
+Syntax coloring has a per-draft budget of 20,000 bytes and 512 syntax pieces. A fence that does not fit keeps its base style: the input still shows its code as code, without sending thousands of per-token decorations on each keystroke.
+
 ## A writer's worktree
 
 ```sh

@@ -236,7 +236,7 @@ index 0000000..29383da
 +    }
 +}
 diff --git a/crates/nsh-platform-linux/src/text_decorations.rs b/crates/nsh-platform-linux/src/text_decorations.rs
-index c57048f..232cf98 100644
+index c57048f..de85633 100644
 --- a/crates/nsh-platform-linux/src/text_decorations.rs
 +++ b/crates/nsh-platform-linux/src/text_decorations.rs
 @@ -8,11 +8,13 @@
@@ -258,6 +258,15 @@ index c57048f..232cf98 100644
  //! - Atomic ranges: the caret steps over them, a selection that cuts one
  //!   takes all of it, and an edit that reaches into one replaces all of it.
  //!
+@@ -35,7 +37,7 @@ use gtk4::{
+     subclass::prelude::ObjectSubclassIsExt,
+ };
+ use nsh_core::{
+-    Color, InputDecoration, ResolvedTextStyle,
++    Bounds, Color, InputDecoration, Points, ResolvedTextStyle,
+     input_decorations::{
+         ChipFit, DecorPointer, DecorState, FontBox, StyleRun, fill_vertical, fit_chip, has_fill,
+         icon_raster, runs, takes_no_room,
 @@ -48,6 +50,10 @@ mod tests;
  /// The size of text that takes no room, in Pango's units: a tenth of a
  /// point. Not zero, which Pango reads as unset.
@@ -321,7 +330,65 @@ index c57048f..232cf98 100644
          tag
      }
  }
-@@ -366,13 +403,7 @@ impl Decor {
+@@ -196,7 +233,11 @@ impl Chars {
+             let mut at = 0;
+             let mut units: Vec<u32> = text
+                 .chars()
+-                .map(|c| std::mem::replace(&mut at, at + c.len_utf16() as u32))
++                .map(|c| {
++                    let start = at;
++                    at += c.len_utf16() as u32;
++                    start
++                })
+                 .collect();
+             units.push(at);
+             units
+@@ -263,6 +304,8 @@ pub(crate) struct Decor {
+     tags: RefCell<Vec<(Look, gtk::TextTag)>>,
+     /// The list's ranges in characters, for the list of that generation.
+     ranges: RefCell<Option<(u64, Rc<Vec<(i32, i32)>>)>>,
++    /// Offset map for the current text, shared by edits, tags and selection.
++    chars: RefCell<Option<Rc<Chars>>>,
+     edit: Cell<Option<Edit>>,
+     /// The chips a composition beside them shows as their own text.
+     lifted: RefCell<Vec<(u32, u32)>>,
+@@ -274,6 +317,8 @@ pub(crate) struct Decor {
+     restoring: Cell<bool>,
+     icons: RefCell<HashMap<IconKey, Option<gdk::Texture>>>,
+     pointer: RefCell<DecorPointer>,
++    mouse: Cell<Option<(f64, f64)>>,
++    press_at: Cell<Option<(f64, f64)>>,
+     /// The pointing hand shows.
+     pointing: Cell<bool>,
+     /// The last press: the decoration, when (milliseconds) and the how
+@@ -288,6 +333,7 @@ impl Decor {
+ 
+     /// JS's new list.
+     pub(crate) fn set(&self, list: Arc<[InputDecoration]>) {
++        self.pointer.borrow_mut().retain_press(&list);
+         self.state.borrow_mut().set(list);
+     }
+ 
+@@ -314,6 +360,9 @@ impl Decor {
+     pub(crate) fn editor_replaced(&self) {
+         self.tags.borrow_mut().clear();
+         self.edit.set(None);
++        self.invalidate_chars();
++        self.mouse.set(None);
++        self.cancel_press();
+         self.pointing.set(false);
+     }
+ 
+@@ -343,7 +392,7 @@ impl Decor {
+         if list.is_empty() {
+             return;
+         }
+-        let chars = Chars::of(&buffer);
++        let chars = self.chars(&buffer);
+         let ranges = self.char_ranges(&buffer);
+         // The character of each chip that keeps its room, and how.
+         let rooms: Vec<(i32, i32)> = list
+@@ -366,16 +415,10 @@ impl Decor {
              self.tag(&buffer, &look, from, to);
          }
          for (at, spacing) in rooms {
@@ -334,9 +401,37 @@ index c57048f..232cf98 100644
 -            self.tag(&buffer, &look, at, at + 1);
 +            self.tag(&buffer, &Look::keeper(view, &font, spacing), at, at + 1);
          }
-         for (d, &(_, end)) in list.iter().zip(ranges.iter()) {
-             if d.label.is_none() && d.space_after != 0.0 {
-@@ -404,7 +435,7 @@ impl Decor {
+-        for (d, &(_, end)) in list.iter().zip(ranges.iter()) {
+-            if d.label.is_none() && d.space_after != 0.0 {
++        for (d, &(start, end)) in list.iter().zip(ranges.iter()) {
++            if end > start && d.label.is_none() && d.space_after != 0.0 {
+                 let look = Look {
+                     spacing: pango_units(d.space_after),
+                     ..Look::default()
+@@ -385,6 +428,22 @@ impl Decor {
+         }
+     }
+ 
++    fn chars(&self, buffer: &gtk::TextBuffer) -> Rc<Chars> {
++        if let Some(chars) = &*self.chars.borrow()
++            && chars.count == buffer.char_count()
++        {
++            return chars.clone();
++        }
++        let chars = Rc::new(Chars::of(buffer));
++        *self.chars.borrow_mut() = Some(chars.clone());
++        chars
++    }
++
++    /// Called before GTK changes the text, including a JS replacement.
++    pub(crate) fn invalidate_chars(&self) {
++        self.chars.borrow_mut().take();
++    }
++
+     /// The character of chip `d` (the characters `start` to `end`) that
+     /// keeps its room, and its letter spacing.
+     fn room(
+@@ -404,7 +463,7 @@ impl Decor {
          };
          let mut small = font.clone();
          small.set_size(NO_ROOM);
@@ -345,7 +440,164 @@ index c57048f..232cf98 100644
              + width(view, &small, &text(start, at))
              + width(view, &small, &text(at + 1, end));
          let room = self.fit(view, font, d, label).room;
-@@ -936,6 +967,13 @@ fn font_box(view: &gtk::TextView, font: &pango::FontDescription) -> FontBox {
+@@ -467,7 +526,7 @@ impl Decor {
+         {
+             return ranges.clone();
+         }
+-        let chars = Chars::of(buffer);
++        let chars = self.chars(buffer);
+         let ranges: Vec<_> = state
+             .list()
+             .iter()
+@@ -505,27 +564,28 @@ impl Decor {
+ 
+     /// The user is about to insert `text` at `at`.
+     pub(crate) fn inserting(&self, buffer: &gtk::TextBuffer, at: &gtk::TextIter, text: &str) {
+-        self.note(buffer, at, 0, text);
++        self.note(buffer, at, at, text);
+     }
+ 
+     /// The user is about to delete the text between `a` and `b`.
+     pub(crate) fn deleting(&self, buffer: &gtk::TextBuffer, a: &gtk::TextIter, b: &gtk::TextIter) {
+         let (start, end) = if a <= b { (a, b) } else { (b, a) };
+-        let removed = utf16(&buffer.text(start, end, true));
+-        self.note(buffer, start, removed, "");
++        self.note(buffer, start, end, "");
+     }
+ 
+-    fn note(&self, buffer: &gtk::TextBuffer, at: &gtk::TextIter, removed: u32, text: &str) {
+-        if self.state.borrow().is_empty() {
+-            return;
++    fn note(&self, buffer: &gtk::TextBuffer, at: &gtk::TextIter, end: &gtk::TextIter, text: &str) {
++        if !self.state.borrow().is_empty() {
++            let chars = self.chars(buffer);
++            let start = chars.unit(at.offset());
++            self.edit.set(Some(Edit {
++                start,
++                removed: chars.unit(end.offset()) - start,
++                inserted: utf16(text),
++                at: at.offset(),
++                chars: text.chars().count() as i32,
++            }));
+         }
+-        self.edit.set(Some(Edit {
+-            start: utf16(&buffer.text(&buffer.start_iter(), at, true)),
+-            removed,
+-            inserted: utf16(text),
+-            at: at.offset(),
+-            chars: text.chars().count() as i32,
+-        }));
++        self.invalidate_chars();
+     }
+ 
+     /// The edit noted last is not made after all.
+@@ -546,7 +606,9 @@ impl Decor {
+             let end = buffer.iter_at_offset(edit.at + edit.chars);
+             self.untag(buffer, &start, &end);
+         }
+-        self.selection.set(selection(buffer, &Chars::of(buffer)));
++        if self.state.borrow().has_atomic() {
++            self.selection.set(selection(buffer, &self.chars(buffer)));
++        }
+     }
+ 
+     /// The selection of `buffer` changed: it moves off the atomic ranges it
+@@ -555,7 +617,7 @@ impl Decor {
+         if self.snapping.get() || !self.state.borrow().has_atomic() {
+             return;
+         }
+-        let chars = Chars::of(buffer);
++        let chars = self.chars(buffer);
+         let proposed = selection(buffer, &chars);
+         let old = self.selection.replace(proposed);
+         let (start, end) = self.state.borrow().snap_selection(old, proposed);
+@@ -634,7 +696,7 @@ impl Decor {
+         if !state.has_atomic() {
+             return None;
+         }
+-        let chars = Chars::of(buffer);
++        let chars = self.chars(buffer);
+         let (start, end) = state.atomic_edit(chars.unit(from.offset()), chars.unit(to.offset()))?;
+         Some((
+             buffer.iter_at_offset(chars.at(start)),
+@@ -833,27 +895,27 @@ impl Decor {
+             })
+     }
+ 
+-    /// The mouse is at `at` in `view`, or left it: the decoration it is over
+-    /// now, when that changed.
++    /// The mouse is at `at` in `view`, or left it.
+     pub(crate) fn hover(
+         &self,
+         view: &gtk::TextView,
+         at: Option<(f64, f64)>,
+-    ) -> Option<Option<Hit>> {
++    ) -> Option<Hit> {
++        self.mouse.set(at);
+         let over = at.and_then(|at| self.at(view, at));
+         let pointing = over.as_ref().is_some_and(|hit| hit.decoration.pointer);
+         if self.pointing.replace(pointing) != pointing {
+             view.set_cursor_from_name(Some(if pointing { "pointer" } else { "text" }));
+         }
+-        let key = over.as_ref().and_then(|hit| hit.decoration.key.clone());
+-        let changed = self.pointer.borrow_mut().hover(key);
+-        changed.then_some(over)
++        over
+     }
+ 
+-    /// Whether the decoration the mouse was over left with the last list.
+-    pub(crate) fn left(&self) -> bool {
+-        let list = self.list();
+-        self.pointer.borrow_mut().retain(&list)
++    pub(crate) fn mouse(&self) -> Option<(f64, f64)> {
++        self.mouse.get()
++    }
++
++    pub(crate) fn hover_changed(&self, target: Option<(Arc<str>, Bounds<Points>)>) -> bool {
++        self.pointer.borrow_mut().hover(target)
+     }
+ 
+     /// The main button or a finger went down at `at` in `view`; any other
+@@ -861,9 +923,19 @@ impl Decor {
+     pub(crate) fn press(&self, view: &gtk::TextView, at: Option<(f64, f64)>) {
+         let over = at.and_then(|at| self.at(view, at));
+         let key = over.and_then(|hit| hit.decoration.key);
++        self.press_at.set(at.filter(|_| key.is_some()));
+         self.pointer.borrow_mut().press(key);
+     }
+ 
++    /// Selection and touch drags cancel a click even if they return to its chip.
++    pub(crate) fn drag(&self, view: &gtk::TextView, at: (f64, f64)) {
++        if let Some((x, y)) = self.press_at.get()
++            && view.drag_check_threshold(x as i32, y as i32, at.0 as i32, at.1 as i32)
++        {
++            self.cancel_press();
++        }
++    }
++
+     /// It came up at `at`, at `time` (milliseconds): the decoration that
+     /// presses, and the how manieth time in a row.
+     pub(crate) fn release(
+@@ -872,6 +944,10 @@ impl Decor {
+         at: Option<(f64, f64)>,
+         time: u32,
+     ) -> Option<(Hit, u32)> {
++        if let Some(at) = at {
++            self.drag(view, at);
++        }
++        self.press_at.set(None);
+         let over = at.and_then(|at| self.at(view, at));
+         let key = over.as_ref().and_then(|hit| hit.decoration.key.clone());
+         if !self.pointer.borrow_mut().release(key.as_ref()) {
+@@ -890,6 +966,7 @@ impl Decor {
+ 
+     /// The press turned into something else.
+     pub(crate) fn cancel_press(&self) {
++        self.press_at.set(None);
+         self.pointer.borrow_mut().cancel();
+     }
+ }
+@@ -936,6 +1013,13 @@ fn font_box(view: &gtk::TextView, font: &pango::FontDescription) -> FontBox {
      }
  }
  
@@ -360,7 +612,7 @@ index c57048f..232cf98 100644
  fn label_font(font: &pango::FontDescription, d: &InputDecoration) -> pango::FontDescription {
      let mut font = font.clone();
 diff --git a/crates/nsh-platform-linux/src/text_decorations/tests.rs b/crates/nsh-platform-linux/src/text_decorations/tests.rs
-index df6ced6..259a492 100644
+index df6ced6..0d916ff 100644
 --- a/crates/nsh-platform-linux/src/text_decorations/tests.rs
 +++ b/crates/nsh-platform-linux/src/text_decorations/tests.rs
 @@ -1,119 +1,21 @@
@@ -513,7 +765,16 @@ index df6ced6..259a492 100644
  
  fn filled(start: u32, end: u32) -> InputDecoration {
      range(start, end, |d| d.background = Some(RED))
-@@ -352,20 +256,53 @@ fn a_chip_takes_the_room_of_its_label() {
+@@ -286,6 +190,8 @@ fn decorations_are_no_text_and_no_edit() {
+         c.decorate(&[chip(4, 4 + FILE_LEN, "retry.ts")]);
+         assert!(c.tagged(4), "the chip's text is styled");
+         assert_eq!(c.value(), typed, "the value holds it");
++        c.decorate(&[range(0, 0, |d| d.space_after = 7.0)]);
++        assert!(!c.tagged(0) && !c.tagged(4), "an empty range contributes no spacing");
+         c.buffer().undo();
+         assert_eq!(c.value(), "", "what was typed is the last edit");
+         c.close();
+@@ -352,20 +258,53 @@ fn a_chip_takes_the_room_of_its_label() {
  #[test]
  fn a_chip_leaves_its_line_as_tall_as_it_was() {
      run(|| {
@@ -580,7 +841,7 @@ index df6ced6..259a492 100644
          c.close();
      });
  }
-@@ -460,31 +397,45 @@ fn an_undo_takes_back_what_was_typed_and_no_more() {
+@@ -460,31 +399,45 @@ fn an_undo_takes_back_what_was_typed_and_no_more() {
      });
  }
  
@@ -639,7 +900,7 @@ index df6ced6..259a492 100644
  }
  
  #[test]
-@@ -625,11 +576,130 @@ fn the_mouse_over_a_chip_is_told_once() {
+@@ -625,11 +578,151 @@ fn the_mouse_over_a_chip_is_told_once() {
      });
  }
  
@@ -718,6 +979,27 @@ index df6ced6..259a492 100644
 +                key(EventKind::DecorationPress)
 +            );
 +            assert_eq!(key(EventKind::DecorationHover).len(), 1, "told once");
++            let mut moved = chip(4, 4 + FILE_LEN, "retry.ts");
++            moved.margin += 2.0;
++            c.decorate(&[moved]);
++            assert!(
++                wait_until(|| key(EventKind::DecorationHover) == [named.clone(), named.clone()]),
++                "an edit can move the anchor without moving the mouse"
++            );
++            // A selection drag can return to its starting chip before release.
++            x.button(1, true).expect("XTest presses");
++            to(beside);
++            assert!(
++                wait_until(|| c.buffer().selection_bounds().is_some_and(|(from, _)| from.offset() == 0)),
++                "the drag extended the selection"
++            );
++            to(on);
++            x.button(1, false).expect("XTest releases");
++            to(beside);
++            assert!(wait_until(|| cursor().as_deref() == Some("text")));
++            assert_eq!(key(EventKind::DecorationPress).len(), 1);
++            to(on);
++            assert!(wait_until(|| cursor().as_deref() == Some("pointer")));
 +            // One let go of beside the chip presses none.
 +            x.button(1, true).expect("XTest presses");
 +            to(beside);
@@ -771,7 +1053,7 @@ index df6ced6..259a492 100644
          c.place(8);
          // Pinyin.
          for text in ["n", "ni", "ni h", "ni hao"] {
-@@ -650,7 +720,7 @@ fn a_list_that_comes_while_composing_waits_for_the_commit() {
+@@ -650,7 +743,7 @@ fn a_list_that_comes_while_composing_waits_for_the_commit() {
  fn a_list_that_comes_while_composing_waits_for_the_cancel() {
      run(|| {
          let c = Composer::new("see you ", &[]);
@@ -780,7 +1062,7 @@ index df6ced6..259a492 100644
          c.place(8);
          im.compose("ni");
          c.decorate(&[bold(0, 3)]);
-@@ -669,7 +739,7 @@ fn what_is_composed_beside_a_chip_shows() {
+@@ -669,7 +762,7 @@ fn what_is_composed_beside_a_chip_shows() {
      run(|| {
          for caret in [0, FILE_LEN as i32] {
              let c = Composer::new(FILE, &[chip(0, FILE_LEN, "retry.ts")]);
@@ -789,7 +1071,7 @@ index df6ced6..259a492 100644
              c.place(caret);
              assert_eq!(c.fills().len(), 1);
              im.compose("にほんご");
-@@ -706,7 +776,7 @@ fn what_is_composed_beside_a_chip_shows() {
+@@ -706,7 +799,7 @@ fn what_is_composed_beside_a_chip_shows() {
  fn kana_commits_beside_a_chip() {
      run(|| {
          let c = Composer::new(FILE, &[chip(0, FILE_LEN, "retry.ts")]);
@@ -798,7 +1080,7 @@ index df6ced6..259a492 100644
          let range = || {
              let list = c.decor().list();
              (list[0].start, list[0].end)
-@@ -740,7 +810,7 @@ fn kana_commits_beside_a_chip() {
+@@ -740,7 +833,7 @@ fn kana_commits_beside_a_chip() {
  fn deleting_what_is_composed_leaves_the_chip() {
      run(|| {
          let c = Composer::new(FILE, &[chip(0, FILE_LEN, "retry.ts")]);
@@ -808,10 +1090,92 @@ index df6ced6..259a492 100644
          for text in ["か", "かん", "か", ""] {
              im.compose(text);
 diff --git a/crates/nsh-platform-linux/src/text_input.rs b/crates/nsh-platform-linux/src/text_input.rs
-index 8278c84..8ff219e 100644
+index 8278c84..0cc567e 100644
 --- a/crates/nsh-platform-linux/src/text_input.rs
 +++ b/crates/nsh-platform-linux/src/text_input.rs
-@@ -2182,7 +2182,7 @@ pub(crate) fn commit_composition(view: &NshView) {
+@@ -557,6 +557,7 @@ impl Ctx {
+             if let Editor::Area { view, .. } = &*input.editor.borrow() {
+                 input.decor.composition_ended(view);
+             }
++            c.hover_decoration(input.decor.mouse());
+             c.flush_change();
+             c.send_composition(false, "");
+             let held = input.held.borrow_mut().take();
+@@ -574,8 +575,9 @@ impl Ctx {
+         let Editor::Area { view: text, .. } = input.editor.borrow().clone() else {
+             return;
+         };
+-        if let Some(over) = input.decor.hover(&text, at) {
+-            let over = over.map(|hit| (fill_in(&text, &view, &hit), hit.decoration));
++        let over = input.decor.hover(&text, at).map(|hit| (fill_in(&text, &view, &hit), hit.decoration));
++        let target = over.as_ref().and_then(|(bounds, d)| Some((d.key.clone()?, *bounds)));
++        if input.decor.hover_changed(target) {
+             self.send(EventKind::DecorationHover, || {
+                 input_decorations::hover_payload(over.as_ref().map(|(at, d)| (d, *at)))
+             });
+@@ -601,6 +603,11 @@ impl Ctx {
+                 let at = primary.then(|| event_point(&text, event)).flatten();
+                 decor.press(&text, at);
+             }
++            T::MotionNotify | T::TouchUpdate => {
++                if let Some(at) = event_point(&text, event) {
++                    decor.drag(&text, at);
++                }
++            }
+             T::ButtonRelease | T::TouchEnd => {
+                 let pressed = decor.release(&text, event_point(&text, event), event.time());
+                 if let Some((hit, clicks)) = pressed {
+@@ -669,6 +676,7 @@ impl Ctx {
+         if !focused {
+             // A release the editor never saw (a menu took the grab).
+             input.press.set(None);
++            input.decor.cancel_press();
+         } else if input.config.borrow().select_text_on_focus {
+             match input.press.get() {
+                 // A click focuses before GTK places the caret or selects
+@@ -1089,6 +1097,8 @@ fn attach(cx: &Ctx, editor: &Editor, input: &InputState) {
+                     input.lines.borrow_mut().edit(start, end);
+                     if !input.applying.get() {
+                         input.decor.inserting(b, iter, text);
++                    } else {
++                        input.decor.invalidate_chars();
+                     }
+                 }
+                 let Some(input) = c.user_edit() else { return };
+@@ -1114,6 +1124,8 @@ fn attach(cx: &Ctx, editor: &Editor, input: &InputState) {
+                     input.lines.borrow_mut().edit(at, at);
+                     if !input.applying.get() {
+                         input.decor.deleting(b, start, end);
++                    } else {
++                        input.decor.invalidate_chars();
+                     }
+                 }
+                 if start != end
+@@ -1161,6 +1173,8 @@ fn attach(cx: &Ctx, editor: &Editor, input: &InputState) {
+             });
+             let motion = gtk::EventControllerMotion::new();
+             let c = cx.clone();
++            motion.connect_enter(move |_, x, y| c.hover_decoration(Some((x, y))));
++            let c = cx.clone();
+             motion.connect_motion(move |_, x, y| c.hover_decoration(Some((x, y))));
+             let c = cx.clone();
+             motion.connect_leave(move |_| c.hover_decoration(None));
+@@ -1930,12 +1944,10 @@ pub(crate) fn decorations(view: &NshView, list: std::sync::Arc<[nsh_core::InputD
+     };
+     input.decor.set(list);
+     input.decorate();
+-    if input.decor.left()
++    if input.composition.borrow().is_none()
+         && let Some(cx) = input.cx.get()
+     {
+-        cx.send(EventKind::DecorationHover, || {
+-            input_decorations::hover_payload(None)
+-        });
++        cx.hover_decoration(input.decor.mouse());
+     }
+ }
+ 
+@@ -2182,7 +2194,7 @@ pub(crate) fn commit_composition(view: &NshView) {
  /// `gtk::Text` has no public counterpart of, and which resets only after
  /// a key the input method took (`im-update`), not a composition that
  /// reached the editor without one.

@@ -195,7 +195,7 @@ index 1edd4d9..075d4bf 100644
      /// touching selection, keyboard layout, or the user's undo stack.
      pub(crate) fn set_range_lcid(&self, start: u32, end: u32, lcid: u32) {
 diff --git a/crates/nsh-platform-windows/src/text_input.rs b/crates/nsh-platform-windows/src/text_input.rs
-index d0da5e7..153c783 100644
+index d0da5e7..1ecea8f 100644
 --- a/crates/nsh-platform-windows/src/text_input.rs
 +++ b/crates/nsh-platform-windows/src/text_input.rs
 @@ -160,6 +160,10 @@ use crate::{
@@ -341,12 +341,19 @@ index d0da5e7..153c783 100644
          let caret = e.caret();
          let caret_shown = self.focused.get()
              && self.active.get()
-@@ -2298,6 +2319,8 @@ fn process(surface: &Surface, view: &NshView, input: &InputState) -> bool {
+@@ -1973,6 +1994,7 @@ fn set_focus(surface: &Rc<Surface>, view: Option<&NshView>) {
+             }
+             input.focused.set(false);
+             input.dragging.set(false);
++            input.cancel_decoration_press();
+             input.select_on_up.set(false);
+             input.with_editor(|e| e.set_focus(false));
+             process(surface, old, &input);
+@@ -2298,6 +2320,7 @@ fn process(surface: &Surface, view: &NshView, input: &InputState) -> bool {
          }
      }
      input.record_retries.set(0);
 +    input.follow_decorations();
-+    input.leave_decoration(surface, view);
      if notes.changed || notes.composition_end {
          input.with_editor(Editor::invalidate_empty);
          input.follow_limit();
@@ -376,7 +383,21 @@ index d0da5e7..153c783 100644
      let content = content_rect(view, &input);
      let (ox, oy) = input.origin.get();
      let s = input.scale.get().max(0.01);
-@@ -2799,6 +2827,10 @@ pub(crate) fn wheel(view: &NshView, dy: f32) -> bool {
+@@ -2757,9 +2785,13 @@ pub(crate) fn pointer(surface: &Rc<Surface>, view: &NshView, event: &ItemPointer
+         }
+         PointerKind::Leave => return false,
+     };
++    let selection = (msg == WM_MOUSEMOVE).then(|| input.selection());
+     with_modifiers(event.modifiers, || {
+         input.send(msg, keys, mouse_lparam(x, y));
+     });
++    if selection.is_some_and(|before| input.selection() != before) {
++        input.cancel_decoration_press();
++    }
+     if msg == WM_LBUTTONUP && input.select_on_up.take() {
+         // A drag that selected a range keeps it.
+         let (start, end) = input.selection();
+@@ -2799,6 +2831,10 @@ pub(crate) fn wheel(view: &NshView, dy: f32) -> bool {
      input.with_editor(Editor::mark_visual_dirty);
      view.changed();
      input.report_scroll();
@@ -387,7 +408,7 @@ index d0da5e7..153c783 100644
      if input.focused.get()
          && let Some(surface) = surface_of(view)
      {
-@@ -2846,6 +2878,10 @@ pub(crate) fn scroll_to(view: &NshView, y: Points) {
+@@ -2846,6 +2882,10 @@ pub(crate) fn scroll_to(view: &NshView, y: Points) {
      input.with_editor(Editor::mark_visual_dirty);
      view.changed();
      input.report_scroll();
@@ -398,7 +419,7 @@ index d0da5e7..153c783 100644
      if input.focused.get()
          && let Some(surface) = surface_of(view)
      {
-@@ -3108,7 +3144,7 @@ pub(crate) fn key(surface: &Rc<Surface>, event: &KeyEvent) -> bool {
+@@ -3108,7 +3148,7 @@ pub(crate) fn key(surface: &Rc<Surface>, event: &KeyEvent) -> bool {
                  return true;
              }
              let empty = input.units().is_empty();
@@ -407,7 +428,7 @@ index d0da5e7..153c783 100644
              // Backspace in an empty field deletes nothing but is still a
              // key press; Shift+Delete cuts, which is no key press.
              let changed = process(surface, &view, &input);
-@@ -3256,6 +3292,48 @@ pub(crate) fn paste_focused(
+@@ -3256,6 +3296,48 @@ pub(crate) fn paste_focused(
      Ok(())
  }
  
@@ -458,10 +479,10 @@ index d0da5e7..153c783 100644
  pub(crate) fn update_blink() {
 diff --git a/crates/nsh-platform-windows/src/text_input/decorations.rs b/crates/nsh-platform-windows/src/text_input/decorations.rs
 new file mode 100644
-index 0000000..d99204b
+index 0000000..7dab4d7
 --- /dev/null
 +++ b/crates/nsh-platform-windows/src/text_input/decorations.rs
-@@ -0,0 +1,928 @@
+@@ -0,0 +1,941 @@
 +//! The decorations of an input's text ([`nsh_core::InputDecoration`])
 +//! around RichEdit, which keeps the text, its undo and its input methods.
 +//!
@@ -540,6 +561,8 @@ index 0000000..d99204b
 +    fitted: Cell<(u32, u32)>,
 +    /// What is drawn, where the text was drawn last.
 +    pieces: RefCell<Vec<Piece>>,
++    mouse: Cell<Option<(f32, f32)>>,
++    press_at: Cell<Option<(f32, f32)>>,
 +    /// The how manieth in a row the press in progress is.
 +    clicks: Cell<u32>,
 +    icons: RefCell<HashMap<(Arc<str>, Option<u32>, u32), Option<Arc<Frame>>>>,
@@ -572,6 +595,7 @@ index 0000000..d99204b
 +
 +    /// JS's list, of the text `text`.
 +    fn set(&self, list: Arc<[InputDecoration]>, text: Vec<u16>) {
++        self.pointer.borrow_mut().retain_press(&list);
 +        self.used.set(self.used.get() || !list.is_empty());
 +        *self.text.borrow_mut() = text;
 +        self.state.borrow_mut().set(list);
@@ -613,12 +637,6 @@ index 0000000..d99204b
 +            *self.touched.borrow_mut() = vec![(0, i32::MAX as u32)];
 +            self.dirty.set(true);
 +        }
-+    }
-+
-+    /// Whether the decoration the mouse was over left.
-+    fn left(&self) -> bool {
-+        let list = self.list();
-+        self.pointer.borrow_mut().retain(&list)
 +    }
 +}
 +
@@ -892,6 +910,7 @@ index 0000000..d99204b
 +        let drawn = |d: &InputDecoration| has_fill(d) || d.label.is_some() || d.key.is_some();
 +        if !self.multiline() || !list.iter().any(drawn) {
 +            self.decor.pieces.borrow_mut().clear();
++            self.refresh_decoration_hover();
 +            return;
 +        }
 +        let Some(format) = self.format() else {
@@ -910,6 +929,7 @@ index 0000000..d99204b
 +            pieces
 +        });
 +        *self.decor.pieces.borrow_mut() = pieces.unwrap_or_default();
++        self.refresh_decoration_hover();
 +    }
 +
 +    fn place(
@@ -1213,11 +1233,26 @@ index 0000000..d99204b
 +
 +    /// The mouse is at `at` in `view`, or left it: `onDecorationHover`.
 +    fn hover_decoration(&self, surface: &Surface, view: &NshView, at: Option<(f32, f32)>) {
++        self.decor.mouse.set(at);
 +        let over = at.and_then(|(x, y)| self.decoration_at(view, x, y));
-+        let key = over.as_ref().and_then(|hit| hit.decoration.key.clone());
-+        if self.decor.pointer.borrow_mut().hover(key) {
++        let target = over.as_ref().and_then(|hit| Some((hit.decoration.key.clone()?, hit.fill)));
++        if self.decor.pointer.borrow_mut().hover(target) {
 +            hover_event(surface, view, over.as_ref());
 +        }
++    }
++
++    fn refresh_decoration_hover(&self) {
++        if let Some(at) = self.decor.mouse.get()
++            && let Some(view) = self.view.upgrade()
++            && let Some(surface) = Surface::by_key(self.surface)
++        {
++            self.hover_decoration(&surface, &view, Some(at));
++        }
++    }
++
++    pub(super) fn cancel_decoration_press(&self) {
++        self.decor.press_at.set(None);
++        self.decor.pointer.borrow_mut().cancel();
 +    }
 +
 +    /// A press in `view` goes to RichEdit too: `onDecorationPress` when it
@@ -1229,9 +1264,18 @@ index 0000000..d99204b
 +                self.decor.clicks.set(event.clicks.max(1));
 +                let over = self.decoration_at(view, event.x, event.y);
 +                let key = over.and_then(|hit| hit.decoration.key);
++                self.decor.press_at.set(key.as_ref().map(|_| (event.x, event.y)));
 +                pointer.borrow_mut().press(key);
 +            }
++            PointerKind::Move => {
++                if let Some((x, y)) = self.decor.press_at.get()
++                    && (event.x - x).hypot(event.y - y) > nsh_core::input::PRESS_SLOP.0
++                {
++                    self.cancel_decoration_press();
++                }
++            }
 +            PointerKind::Up => {
++                self.decor.press_at.set(None);
 +                let over = self.decoration_at(view, event.x, event.y);
 +                let key = over.as_ref().and_then(|hit| hit.decoration.key.clone());
 +                if pointer.borrow_mut().release(key.as_ref())
@@ -1247,15 +1291,8 @@ index 0000000..d99204b
 +                    });
 +                }
 +            }
-+            PointerKind::Cancel => pointer.borrow_mut().cancel(),
-+            PointerKind::Move | PointerKind::Leave => {}
-+        }
-+    }
-+
-+    /// The decorations changed: the mouse may be over none of them now.
-+    pub(super) fn leave_decoration(&self, surface: &Surface, view: &NshView) {
-+        if self.decor.left() {
-+            hover_event(surface, view, None);
++            PointerKind::Cancel => self.cancel_decoration_press(),
++            PointerKind::Leave => {}
 +        }
 +    }
 +}
@@ -1280,9 +1317,6 @@ index 0000000..d99204b
 +    input.decor.set(list, input.units());
 +    input.decorate();
 +    input.plain_caret();
-+    if let Some(surface) = surface_of(view) {
-+        input.leave_decoration(&surface, view);
-+    }
 +    view.changed();
 +}
 +

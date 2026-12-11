@@ -1,16 +1,16 @@
 import { colorScheme, computed, effect, keymap, Overlay, Picker, platform, signal, Text, untracked, View } from "nsh";
 import type { Bounds, InputRef, KeyEvent, PasteEvent } from "nsh";
 import { Input } from "nsh/base";
-import type { DecorationHoverEvent, DecorationPressEvent, InputDecoration } from "nsh/base";
+import type { InputDecoration } from "nsh/base";
 import { ComposerLanguage, FileDropZone } from "openchamber-native";
-import type { Chip } from "openchamber-native";
 
 import { reportFocus } from "../../host/focus";
 import { Icon } from "../icon";
 import type { IconName } from "../icon";
 import { assignFilenames, citationOf, citationsIn, isImage, mimeTypeOf } from "./attachments";
 import type { Attachment, IncomingFile } from "./attachments";
-import { chipKey, chipLabel, decorationsFor } from "./decorations";
+import { chipInteraction, ChipTooltip } from "./chipInteraction";
+import { decorationsFor } from "./decorations";
 import { DraftHistory } from "./history";
 import { isLargePaste } from "./largePaste";
 import { sessionLink, suggestionsFor } from "./suggestions";
@@ -24,7 +24,6 @@ export const COMPOSER_MAX_LINES = 8;
 const COMMIT_WAIT_MS = 300;
 const COMMIT_SETTLE_MS = 50;
 const CHANGE_WAIT_MS = 150;
-const CHIP_TIP_DELAY_MS = 500;
 const MAX_INLINE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 const AUTO_CORRECT = platform.os === "windows" || platform.os === "ios" || platform.os === "android";
@@ -168,9 +167,6 @@ export function Composer(props: ComposerProps) {
   const expanded = signal(false);
   const mentions = signal<string[]>([]);
   const dismissedMentions = signal<string[]>([]);
-  const chipTip = signal<{ anchor: Bounds; text: string } | null>(null);
-  let chips: Chip[] = [];
-  let chipTipTimer: ReturnType<typeof setTimeout> | undefined;
   const sessionLinks = signal<{ link: string; title: string }[]>([]);
   const decorations = signal<InputDecoration[]>([]);
   const history = new DraftHistory(props.history ?? []);
@@ -207,7 +203,7 @@ export function Composer(props: ComposerProps) {
     const scanFrom = text.startsWith(plainPrefix) ? Math.max(0, plainPrefix.length - 1) : 0;
     if (!/[@`\[*_!#>~$¥￥＄+/-]|[0-9][.)]/.test(text.slice(scanFrom))) {
       plainPrefix = text;
-      chips = [];
+      chipPointer.replaceChips([]);
       if (untracked(decorations).length > 0) {
         decorations.set([]);
         props.onDecorations?.([]);
@@ -228,7 +224,7 @@ export function Composer(props: ComposerProps) {
       sessions: untracked(sessionLinks),
       typingEnd: typingEnd ?? undefined,
     });
-    chips = reading.chips;
+    chipPointer.replaceChips(reading.chips);
     const list = decorationsFor(reading, text, {
       fontSize: COMPOSER_FONT_SIZE,
       light: colorScheme() === "light",
@@ -237,6 +233,17 @@ export function Composer(props: ComposerProps) {
     decorations.set(list);
     props.onDecorations?.(list);
   };
+
+  const chipPointer = chipInteraction({
+    text: () => untracked(draft),
+    attachments: () => untracked(pool),
+    openAttachment: (attachment) => props.onOpenAttachment?.(attachment),
+    editMention: (name, end) => {
+      dismissedMentions.update((all) => [...all, name]);
+      decorate(untracked(draft), null);
+      input?.setSelection(end);
+    },
+  });
 
   effect(() => {
     mentions();
@@ -256,52 +263,6 @@ export function Composer(props: ComposerProps) {
       highlighted.set(0);
     }
     trigger.set(next);
-  };
-
-  const chipOf = (key: string | null) => chips.find((_, index) => chipKey(index) === key);
-
-  const isMention = (chip: Chip) => chip.kind === "agent" || chip.kind === "file" || chip.kind === "folder";
-
-  const hideChipTip = () => {
-    clearTimeout(chipTipTimer);
-    chipTip.set(null);
-  };
-
-  const chipTitle = (chip: Chip) => {
-    const text = untracked(draft);
-    const label = chipLabel(chip, text);
-    if (chip.kind === "missing") {
-      return `${label}\nNot attached: the file was lost when the app reloaded. Attach it again or delete this chip.`;
-    }
-    if (chip.kind === "attachment" || chip.kind === "session") return label;
-    const named = text.slice(chip.start, chip.end);
-    return isMention(chip) ? `${named}\nDouble-click to edit as text` : named;
-  };
-
-  const onChipHover = ({ key, pageBounds }: DecorationHoverEvent) => {
-    hideChipTip();
-    const chip = chipOf(key);
-    if (!chip || !pageBounds) return;
-    chipTipTimer = setTimeout(() => chipTip.set({ anchor: pageBounds, text: chipTitle(chip) }), CHIP_TIP_DELAY_MS);
-  };
-
-  const onChipPress = ({ key, clicks }: DecorationPressEvent) => {
-    hideChipTip();
-    const chip = chipOf(key);
-    if (!chip) return;
-    const text = untracked(draft);
-    if (clicks === 1 && chip.kind === "attachment") {
-      const name = chipLabel(chip, text).toLowerCase();
-      const attachment = untracked(pool).find((a) => a.filename.trim().toLowerCase() === name);
-      if (attachment) props.onOpenAttachment?.(attachment);
-    }
-    if (clicks === 2 && isMention(chip)) {
-      const named = text.slice(chip.start + 1, chip.end);
-      const name = chip.kind === "agent" ? named.toLowerCase() : named;
-      dismissedMentions.update((all) => [...all, name]);
-      decorate(text, null);
-      input?.setSelection(chip.end);
-    }
   };
 
   const waitFor = (state: Exclude<Waiting, null>, ms: number) => {
@@ -508,6 +469,7 @@ export function Composer(props: ComposerProps) {
 
   const sendNow = () => {
     if (!untracked(canSend)) return;
+    chipPointer.hide();
     const message = { text: untracked(draft), attachments: untracked(cited) };
     history.sent(message);
     draft.set("");
@@ -531,6 +493,7 @@ export function Composer(props: ComposerProps) {
   const recall = (step: -1 | 1) => {
     const recalled = history.step(step, { text: untracked(draft), attachments: untracked(pool) });
     if (!recalled) return;
+    chipPointer.hide();
     const { text, attachments } = recalled;
     draft.set(text);
     pool.set(attachments);
@@ -598,10 +561,12 @@ export function Composer(props: ComposerProps) {
     },
     insertText: insertAtCaret,
     setText: (text) => {
+      chipPointer.hide();
       draft.set(text);
       decorate(text, null);
     },
     setDraft: (message) => {
+      chipPointer.hide();
       cancelEdits();
       for (const attachment of message.attachments) nextId = Math.max(nextId, attachment.id + 1);
       draft.set(message.text);
@@ -615,6 +580,7 @@ export function Composer(props: ComposerProps) {
     },
     setNotice: (text) => notice.set(text),
     resetDraft: () => {
+      chipPointer.hide();
       cancelEdits();
       history.clear();
       pool.set([]);
@@ -672,18 +638,7 @@ export function Composer(props: ComposerProps) {
           </Overlay>
         )}
       </If>
-      <If when={chipTip()}>
-        {(tip) => (
-          <Overlay anchor={tip().anchor} placement="top" align="center" offset={4}>
-            <View
-              testID="chip-tip"
-              class="pointer-events-none max-w-[320px] rounded-xl border border-oc-edge bg-oc-glass-tooltip px-3 py-1.5"
-            >
-              <Text class="text-[12.5px] leading-[18px] text-surface-elevated-foreground">{tip().text}</Text>
-            </View>
-          </Overlay>
-        )}
-      </If>
+      <If when={chipPointer.tip()}>{(tip) => <ChipTooltip tip={tip()} />}</If>
       <View
         testID="composer-box"
         accessibilityState={{ expanded: expanded() }}
@@ -736,10 +691,9 @@ export function Composer(props: ComposerProps) {
             pasteBehavior="report"
             pasteMaxSize={MAX_ATTACHMENT_BYTES}
             scrollbar={textHeight() > editorHeight()}
-            onDecorationPress={onChipPress}
-            onDecorationHover={onChipHover}
+            onDecorationPress={chipPointer.onPress}
+            onDecorationHover={chipPointer.onHover}
             onChange={({ value }) => {
-              hideChipTip();
               if (value === "") dismissedMentions.set([]);
               const inserted = value.length > untracked(draft).length;
               draft.set(value);
@@ -771,6 +725,7 @@ export function Composer(props: ComposerProps) {
               report.onFocus();
             }}
             onBlur={() => {
+              chipPointer.hide();
               focused.set(false);
               report.onBlur();
             }}
