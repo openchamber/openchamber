@@ -29,7 +29,7 @@ import {
 import { isSessionModelChosen, resolveCheckedSendSelection, resolveSendSelection } from "./session-selection"
 import { useInputStore } from "./input-store"
 import type { ChildStoreManager } from "./child-store"
-import { computeSubtreeIds } from "./scoped-blocking-requests"
+import { computeSendDismissableSubtreeIds, computeSubtreeIds } from "./scoped-blocking-requests"
 import { withUserWorkTitle } from "@/lib/sessionWorkTitle"
 import { opencodeClient, type SyntheticContextInput } from "@/lib/opencode/client"
 import { findMessagePageItem } from "@/lib/opencode/messagePaging"
@@ -2060,7 +2060,7 @@ export async function dismissOpenPermissionsForSession(sessionId: string): Promi
   const toDismiss: Array<{ store: DirectoryStoreApi; sessionId: string; permission: PermissionRequest }> = []
   for (const [, store] of stores.children) {
     const state = store.getState()
-    const scopedIds = computeSubtreeIds(state.session, sessionId)
+    const scopedIds = computeSendDismissableSubtreeIds(state.session, sessionId)
     if (scopedIds.size === 0) continue
     const permissionsBySession = state.permission ?? {}
     for (const scopedId of scopedIds) {
@@ -2362,7 +2362,7 @@ export async function dismissOpenFormsForSession(
   const copiesByForm = new Map<string, OpenFormCopy[]>()
   for (const [, store] of stores.children) {
     const state = store.getState()
-    const scopedIds = computeSubtreeIds(state.session, sessionId)
+    const scopedIds = computeSendDismissableSubtreeIds(state.session, sessionId)
     if (scopedIds.size === 0) continue
     const formsBySession: Record<string, FormRequest[]> = state.form ?? {}
     for (const scopedId of scopedIds) {

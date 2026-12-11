@@ -1,4 +1,6 @@
 import type { Session } from "@/lib/opencode/model"
+import { isOperatorChildSession } from "@/lib/sessionOperatorChild"
+import { isWorkflowAgentSession } from "@/lib/sessionWorkflowMetadata"
 
 type BlockingRequest = { id: string }
 
@@ -24,7 +26,11 @@ export const readChildSessions = (sessions: readonly Session[], parentId: string
   readChildrenByParent(sessions).get(parentId) ?? NO_CHILDREN
 )
 
-export const computeSubtreeIds = (sessions: readonly Session[], rootId: string): Set<string> => {
+export const computeSubtreeIds = (
+  sessions: readonly Session[],
+  rootId: string,
+  includeChild?: (session: Session) => boolean,
+): Set<string> => {
   const childrenByParent = readChildrenByParent(sessions)
   const ids = new Set<string>([rootId])
   const queue = [rootId]
@@ -33,12 +39,21 @@ export const computeSubtreeIds = (sessions: readonly Session[], rootId: string):
     if (!children) continue
     for (const child of children) {
       if (ids.has(child.id)) continue
+      if (includeChild && !includeChild(child)) continue
       ids.add(child.id)
       queue.push(child.id)
     }
   }
   return ids
 }
+
+const isSendDismissableChild = (session: Session): boolean => (
+  !isOperatorChildSession(session) && !isWorkflowAgentSession(session)
+)
+
+export const computeSendDismissableSubtreeIds = (sessions: readonly Session[], rootId: string): Set<string> => (
+  computeSubtreeIds(sessions, rootId, isSendDismissableChild)
+)
 
 export const areRequestArraysReferentiallyEqual = <T extends BlockingRequest>(left: T[], right: T[]): boolean => {
   if (left === right) return true

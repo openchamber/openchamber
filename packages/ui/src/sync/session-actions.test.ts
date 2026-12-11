@@ -5923,6 +5923,42 @@ describe("dismissOpenFormsForSession", () => {
     expect(store.getState().form["session-a"]).toEqual([question])
     expect(store.getState().form["session-child"]).toBe(undefined)
   })
+
+  test("leaves ownWork worker, worker grandchild, and workflow-agent forms open on parent send", async () => {
+    const workerForm = buildForm("q-worker", "session-worker")
+    const grandchildForm = buildForm("q-grandchild", "session-worker-sub")
+    const workflowForm = buildForm("q-workflow", "session-workflow")
+    const store = createStore({}, {
+      session: [
+        sessionFixture("session-a"),
+        {
+          ...sessionFixture("session-worker"),
+          parentID: "session-a",
+          metadata: { openchamber: { kind: "operator-child", parentID: "session-a" } },
+        },
+        { ...sessionFixture("session-worker-sub"), parentID: "session-worker" },
+        {
+          ...sessionFixture("session-workflow"),
+          parentID: "session-a",
+          metadata: { openchamber: { kind: "workflow-agent", parentID: "session-a" } },
+        },
+      ],
+      form: {
+        "session-worker": [workerForm],
+        "session-worker-sub": [grandchildForm],
+        "session-workflow": [workflowForm],
+      },
+    })
+    for (const session of store.getState().session) sessionRecords.set(session.id, session)
+    const { setActionRefs, dismissOpenFormsForSession } = await import("./session-actions")
+    setActionRefs(createChildStores([["/test/project", store]]), () => "/test/project")
+
+    expect(await dismissOpenFormsForSession("session-a")).toEqual({ dismissed: false, deferred: [] })
+    expect(replyCalls.filter((call) => call.method === "form.cancel")).toHaveLength(0)
+    expect(store.getState().form["session-worker"]).toEqual([workerForm])
+    expect(store.getState().form["session-worker-sub"]).toEqual([grandchildForm])
+    expect(store.getState().form["session-workflow"]).toEqual([workflowForm])
+  })
 })
 
 describe("deferQuestionsAfterSend", () => {
@@ -6210,6 +6246,93 @@ describe("dismissOpenPermissionsForSession", () => {
     expect(store.getState().permission["session-child"]).toBe(undefined)
     expect(worktreeStore.getState().permission["session-child"]).toEqual([childPermission])
     expect(worktreeStore.getState().permission["session-a"]).toBe(undefined)
+  })
+
+  test("leaves ownWork worker, worker grandchild, worktree worker, and workflow-agent permissions open (#8474)", async () => {
+    const workerPerm = buildPermission("perm-worker", "session-worker")
+    const grandchildPerm = buildPermission("perm-grandchild", "session-worker-sub")
+    const worktreeWorkerPerm = buildPermission("perm-wt-worker", "session-wt-worker")
+    const workflowPerm = buildPermission("perm-workflow", "session-workflow")
+    const store = createStore({
+      "session-worker": [workerPerm],
+      "session-worker-sub": [grandchildPerm],
+      "session-workflow": [workflowPerm],
+    }, {
+      session: [
+        sessionFixture("session-a"),
+        {
+          ...sessionFixture("session-worker"),
+          parentID: "session-a",
+          metadata: { openchamber: { kind: "operator-child", parentID: "session-a" } },
+        },
+        { ...sessionFixture("session-worker-sub"), parentID: "session-worker" },
+        {
+          ...sessionFixture("session-workflow"),
+          parentID: "session-a",
+          metadata: { openchamber: { kind: "workflow-agent", parentID: "session-a" } },
+        },
+      ],
+    })
+    const worktreeStore = createStore({
+      "session-wt-worker": [worktreeWorkerPerm],
+    }, {
+      session: [
+        {
+          ...sessionFixture("session-wt-worker"),
+          directory: "/test/project/wt",
+          parentID: "session-a",
+          metadata: { openchamber: { kind: "operator-child", parentID: "session-a" } },
+        },
+      ],
+    })
+    for (const session of [...store.getState().session, ...worktreeStore.getState().session]) sessionRecords.set(session.id, session)
+    const { setActionRefs, dismissOpenPermissionsForSession } = await import("./session-actions")
+    setActionRefs(createChildStores([["/test/project", store], ["/test/project/wt", worktreeStore]]), () => "/test/project")
+
+    const dismissed = await dismissOpenPermissionsForSession("session-a")
+
+    expect(dismissed).toBe(false)
+    expect(replyCalls.filter((call) => call.method === "permission.reply")).toHaveLength(0)
+    expect(store.getState().permission["session-worker"]).toEqual([workerPerm])
+    expect(store.getState().permission["session-worker-sub"]).toEqual([grandchildPerm])
+    expect(store.getState().permission["session-workflow"]).toEqual([workflowPerm])
+    expect(worktreeStore.getState().permission["session-wt-worker"]).toEqual([worktreeWorkerPerm])
+  })
+
+  test("rejects parent and native subagent permissions while keeping an ownWork worker permission open", async () => {
+    const rootPerm = buildPermission("perm-root", "session-a")
+    const subagentPerm = buildPermission("perm-subagent", "session-subagent")
+    const workerPerm = buildPermission("perm-worker", "session-worker")
+    const store = createStore({
+      "session-a": [rootPerm],
+      "session-subagent": [subagentPerm],
+      "session-worker": [workerPerm],
+    }, {
+      session: [
+        sessionFixture("session-a"),
+        { ...sessionFixture("session-subagent"), parentID: "session-a" },
+        {
+          ...sessionFixture("session-worker"),
+          parentID: "session-a",
+          metadata: { openchamber: { kind: "operator-child", parentID: "session-a" } },
+        },
+      ],
+    })
+    for (const session of store.getState().session) sessionRecords.set(session.id, session)
+    const { setActionRefs, dismissOpenPermissionsForSession } = await import("./session-actions")
+    setActionRefs(createChildStores([["/test/project", store]]), () => "/test/project")
+
+    const dismissed = await dismissOpenPermissionsForSession("session-a")
+
+    expect(dismissed).toBe(true)
+    const rejectedIds = replyCalls
+      .filter((call) => call.method === "permission.reply")
+      .map((call) => call.params.requestID)
+      .sort()
+    expect(rejectedIds).toEqual(["perm-root", "perm-subagent"])
+    expect(store.getState().permission["session-a"]).toBe(undefined)
+    expect(store.getState().permission["session-subagent"]).toBe(undefined)
+    expect(store.getState().permission["session-worker"]).toEqual([workerPerm])
   })
 })
 
