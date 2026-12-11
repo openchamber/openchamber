@@ -1135,6 +1135,25 @@ describe('message queue runtime', () => {
     });
   });
 
+  it('delivers context a failed composer send already admitted under its own id, so OpenCode keeps one copy', async () => {
+    const { runtime, openCode, emit, replayAfterSend } = createRuntime();
+    const admittedBefore = 'msg_0000000000aaRecovered1';
+    openCode.state.admitted.add(admittedBefore);
+    runtime.start();
+    await runtime.enqueue(SESSION, DIRECTORY, item({
+      context: [
+        { kind: 'synthetic', text: 'conflict details', id: admittedBefore },
+        { kind: 'synthetic', text: 'conflict payload', id: 'msg_0000000000abRecovered2' },
+      ],
+    }));
+    emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+    await vi.waitFor(() => expect(openCode.state.sent.some((entry) => entry.path.endsWith('/prompt'))).toBe(true));
+    await replayAfterSend();
+
+    expect(sendPosts(openCode).filter((post) => post.path.endsWith('/synthetic')).map((post) => post.body.id)).toEqual([admittedBefore, 'msg_0000000000abRecovered2']);
+    expect([...openCode.state.admitted]).toEqual([admittedBefore, 'msg_0000000000abRecovered2']);
+  });
+
   it('attaches mentioned skills OpenCode knows and names the rest', async () => {
     const { runtime, openCode, emit, replayAfterSend } = createRuntime();
     // OpenCode keeps a `disable-model-invocation` skill out of the model's list, so only the attachment reaches it.

@@ -80,7 +80,7 @@ import { ConnectionLostError } from "./connection-lost-error"
 import { noteSessionMoveEvent, requestSessionMove } from "./session-move-confirmation"
 import { promoteRestoredSessionOrdering } from "./session-ordering"
 import { normalizePath } from "@/lib/pathNormalization"
-import { createOptimisticRollbackPatch, createOptimisticUserMessage, mergeMessages, shouldMarkBusyFromIdle } from "./optimistic"
+import { createOptimisticRollbackPatch, createOptimisticUserMessage, isUnechoedOptimistic, mergeMessages, shouldMarkBusyFromIdle } from "./optimistic"
 import { trackPromptInFlight } from "./prompts-in-flight"
 import { messagesBefore, messagesFrom } from "./message-ordering"
 import { deleteChatDirectory } from "@/lib/chatDirectories"
@@ -1738,11 +1738,10 @@ export async function optimisticSend(input: {
     }
   }
 
-  const context = (input.context ?? [])
-    .filter((item) => item.text.trim())
-    .map((item) => ({ ...item, id: ascendingId("msg") }))
+  const context = (input.context ?? []).filter((item) => item.text.trim()).map((item) => ({ ...item, id: item.id ?? ascendingId("msg") }))
   const messageID = ascendingId("msg")
-  const optimisticIDs = [...context.map((item) => item.id), messageID]
+  const newContext = context.filter((item) => !messagesBeforeSend.some((message) => message.id === item.id))
+  const optimisticIDs = [...newContext.map((item) => item.id), messageID]
 
   const optimisticParts: Part[] = input.content.length > 0
     ? [{ id: partIds.userText(messageID), sessionID: input.sessionId, messageID, type: "text", text: input.content }]
@@ -1776,7 +1775,7 @@ export async function optimisticSend(input: {
     })
     optimisticAdd({ sessionID: input.sessionId, directory: targetDirectory, message: synthetic, parts: [] })
   }
-  for (const item of context) addSyntheticContext(item)
+  for (const item of newContext) addSyntheticContext(item)
   optimisticAdd({
     sessionID: input.sessionId,
     directory: targetDirectory,
@@ -1839,12 +1838,10 @@ export async function optimisticSend(input: {
 
     const rollbackDirectory = getSessionDirectory(input.sessionId) ?? targetDirectory
     const rollbackStore = rollbackDirectory && rollbackDirectory !== targetDirectory ? dirStoreForDirectory(rollbackDirectory) : store
+    const rowsAtFailure = rollbackStore.getState().message[input.sessionId] ?? []
     for (const optimisticID of optimisticIDs) {
-      optimisticRemove({
-        sessionID: input.sessionId,
-        directory: rollbackDirectory,
-        messageID: optimisticID,
-      })
+      const confirmed = optimisticID !== messageID && rowsAtFailure.some((row) => row.id === optimisticID && !isUnechoedOptimistic(row))
+      ;(confirmed ? optimisticConfirm : optimisticRemove)?.({ sessionID: input.sessionId, directory: rollbackDirectory, messageID: optimisticID })
     }
     const rollbackState = rollbackStore.getState()
     let session = rollbackState.session

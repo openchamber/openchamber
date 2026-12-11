@@ -42,7 +42,7 @@ export interface QueuedGoal {
 
 export type QueuedContextPart =
   | { kind: 'context'; text: string; metadata: QueueRecord; instructions?: string }
-  | { kind: 'instruction' | 'synthetic'; text: string; metadata?: never };
+  | { kind: 'instruction' | 'synthetic'; text: string; id?: string; metadata?: never };
 
 export interface QueuedItemInput {
   content: string;
@@ -161,7 +161,7 @@ const contextPartSchema = z.unknown().transform((value): QueuedContextPart | nul
   const raw = asRecord(value);
   if (!raw || !isContextKind(raw.kind)) return null;
   const text = asText(raw.text);
-  if (raw.kind !== 'context') return { kind: raw.kind, text };
+  if (raw.kind !== 'context') return raw.kind === 'synthetic' && MESSAGE_ID_PATTERN.test(asText(raw.id)) ? { kind: raw.kind, text, id: asText(raw.id) } : { kind: raw.kind, text };
   const metadata = asRecord(raw.metadata);
   if (!metadata) return null;
   const part: QueuedContextPart = { kind: 'context', text, metadata };
@@ -519,7 +519,7 @@ export function createMessageQueueRuntime({
 
   const toContextMessages = (part: QueuedContextPart) => {
     const body = { text: part.text, resume: false };
-    if (part.kind !== 'context') return [body];
+    if (part.kind !== 'context') return [part.id ? { ...body, id: part.id } : body];
     const withMetadata = part.metadata ? { ...body, metadata: part.metadata } : body;
     return part.instructions
       ? [{ text: part.instructions, resume: false }, withMetadata]

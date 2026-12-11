@@ -629,11 +629,13 @@ import { agentUnavailableFrom, isFormRequestNotFoundError } from "./form-request
 import { INITIAL_STATE } from "./types"
 import type { State } from "./types"
 import type { DirectoryStore } from "./child-store"
-import type { AssistantMessage, Message, Metadata, Part, Session, SessionStatus, ToolPart, UserMessage } from "@/lib/opencode/model"
+import type { AssistantMessage, Message, Metadata, Part, Session, SessionStatus, SyntheticMessage, ToolPart, UserMessage } from "@/lib/opencode/model"
 import type { LinkedGuestIssue, LinkedIssue } from "@/lib/linkedIssues"
 import { DEFERRED_ANSWER_LEAD_IN, DEFERRED_QUESTION_NOTE, noteQuestionFormSnapshot, resetRecoverableQuestions, useRecoverableQuestionsStore, type RecoveredQuestion } from "./recoverable-questions"
 import { buildFormAnswer, type FormValues } from "../components/chat/formCardState"
 import { serializeFormAnswerAsMarkdown } from "../components/chat/formSerializers"
+import { createOptimisticItem } from "./optimistic"
+import { applyDirectoryEvent } from "./event-reducer"
 
 type OptimisticAddCall = { sessionID: string; directory?: string | null; message: Message; parts: Part[] }
 type OptimisticRemoveCall = { sessionID: string; directory?: string | null; messageID: string }
@@ -2083,6 +2085,97 @@ describe("optimisticSend target directory", () => {
     })).rejects.toThrow("rejected")
     expect(hasPromptInFlight("session-cold")).toBe(false)
     expect(targetStore.getState().session_status["session-cold"]?.type).toBe("idle")
+  })
+
+  test("a failed retry keeps the context record the transcript already holds", async () => {
+    const confirmed: SyntheticMessage = { id: "msg_000000000001Confirmed", role: "synthetic", sessionID: "session-retry", time: { created: 1 }, text: "conflict details" }
+    const targetStore = createStore({}, { message: { "session-retry": [confirmed] } })
+    const childStores = createChildStores([["/target/project", targetStore]])
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(childStores, () => "/target/project")
+    setOptimisticRefs(
+      (input) => {
+        createOptimisticItem(input.message, [])
+        targetStore.setState((state) => ({ message: { ...state.message, [input.sessionID]: [...(state.message[input.sessionID] ?? []), input.message] } }))
+      },
+      (input) => targetStore.setState((state) => ({ message: { ...state.message, [input.sessionID]: (state.message[input.sessionID] ?? []).filter((message) => message.id !== input.messageID) } })),
+    )
+
+    await expect(optimisticSend({
+      sessionId: "session-retry",
+      directory: "/target/project",
+      content: "Resolve the conflicts",
+      context: [{ id: confirmed.id, text: "conflict details" }, { text: "conflict payload" }],
+      send: async () => { throw new Error("rejected") },
+    })).rejects.toThrow("rejected")
+
+    expect(targetStore.getState().message["session-retry"]?.map((message) => message.id)).toEqual([confirmed.id])
+  })
+
+  test("a failed retry keeps a context record OpenCode confirmed while the prompt was on its way", async () => {
+    const arrives = "msg_000000000001Arrives"
+    const targetStore = createStore({}, { message: { "session-retry": [] } })
+    const childStores = createChildStores([["/target/project", targetStore]])
+    const confirmed: string[] = []
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(childStores, () => "/target/project")
+    setOptimisticRefs(
+      (input) => {
+        createOptimisticItem(input.message, [])
+        targetStore.setState((state) => ({ message: { ...state.message, [input.sessionID]: [...(state.message[input.sessionID] ?? []), input.message] } }))
+      },
+      (input) => targetStore.setState((state) => ({ message: { ...state.message, [input.sessionID]: (state.message[input.sessionID] ?? []).filter((message) => message.id !== input.messageID) } })),
+      (input) => confirmed.push(input.messageID),
+    )
+
+    await expect(optimisticSend({
+      sessionId: "session-retry",
+      directory: "/target/project",
+      content: "Resolve the conflicts",
+      context: [{ id: arrives, text: "conflict details" }, { text: "conflict payload" }],
+      send: async () => {
+        // OpenCode's record replaces the shadow, as the event reducer does when the echo arrives.
+        targetStore.setState((state) => ({ message: { ...state.message, "session-retry": (state.message["session-retry"] ?? []).map((message) => message.id === arrives ? { ...message, time: { created: 5 } } : message) } }))
+        throw new Error("rejected")
+      },
+    })).rejects.toThrow("rejected")
+
+    expect(targetStore.getState().message["session-retry"]?.map((message) => message.id)).toEqual([arrives])
+    expect(confirmed).toEqual([arrives])
+  })
+
+  test("a failed retry keeps a context record whose equivalent echo OpenCode confirmed in place", async () => {
+    const arrives = "msg_000000000001Arrives"
+    const targetStore = createStore({}, { message: { "session-retry": [] } })
+    const childStores = createChildStores([["/target/project", targetStore]])
+    const confirmed: string[] = []
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(childStores, () => "/target/project")
+    setOptimisticRefs(
+      (input) => {
+        createOptimisticItem(input.message, [])
+        targetStore.setState((state) => ({ message: { ...state.message, [input.sessionID]: [...(state.message[input.sessionID] ?? []), input.message] } }))
+      },
+      (input) => targetStore.setState((state) => ({ message: { ...state.message, [input.sessionID]: (state.message[input.sessionID] ?? []).filter((message) => message.id !== input.messageID) } })),
+      (input) => confirmed.push(input.messageID),
+    )
+
+    await expect(optimisticSend({
+      sessionId: "session-retry",
+      directory: "/target/project",
+      content: "Resolve the conflicts",
+      context: [{ id: arrives, text: "conflict details" }, { text: "conflict payload" }],
+      send: async () => {
+        // OpenCode echoes the record unchanged, so the reducer acknowledges the shadow in place.
+        const shadow = targetStore.getState().message["session-retry"]?.find((message) => message.id === arrives)
+        if (!shadow) throw new Error("the shadow was not added")
+        applyDirectoryEvent(targetStore.getState(), { type: "message.updated", properties: { info: { ...shadow } } })
+        throw new Error("rejected")
+      },
+    })).rejects.toThrow("rejected")
+
+    expect(targetStore.getState().message["session-retry"]?.map((message) => message.id)).toEqual([arrives])
+    expect(confirmed).toEqual([arrives])
   })
 
   test("commits the new branch locally and discards its optimistic shadow when sending after a revert", async () => {
