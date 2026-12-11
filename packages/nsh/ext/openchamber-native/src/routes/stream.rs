@@ -76,9 +76,9 @@ fn abandoned(reads: &SharedReads) -> bool {
     reads.lock().map_or(true, |reads| reads.abandoned())
 }
 
-/// Queues `step`, waiting while the queue is full. False when the stream was
-/// closed, aborted or abandoned meanwhile.
-fn deliver(send: &mpsc::Sender<RouteStreamEvent>, reads: &SharedReads, abort: &PreviewAbort, mut step: RouteStreamEvent) -> bool {
+/// Queues `step`, calling `wait` between tries while the queue is full. False
+/// when the stream was closed, aborted or abandoned meanwhile.
+fn deliver(send: &mpsc::Sender<RouteStreamEvent>, reads: &SharedReads, abort: &PreviewAbort, mut step: RouteStreamEvent, mut wait: impl FnMut()) -> bool {
     loop {
         if abort.is_aborted() || abandoned(reads) {
             return false;
@@ -87,7 +87,7 @@ fn deliver(send: &mpsc::Sender<RouteStreamEvent>, reads: &SharedReads, abort: &P
             Ok(()) => return true,
             Err(TrySendError::Full(back)) => {
                 step = back;
-                std::thread::sleep(FULL_QUEUE_WAIT);
+                wait();
             }
             Err(TrySendError::Closed(_)) => return false,
         }
@@ -113,7 +113,7 @@ fn start(server: Server, path: String, headers: Vec<(String, String)>) -> Result
         .insert(id, OpenStream { abort: abort.clone(), steps: Arc::new(tokio::sync::Mutex::new(receive)), reads: reads.clone() });
     let reader = std::thread::Builder::new().name("openchamber-route-stream".into()).spawn(move || {
         let headers: Vec<(&str, &str)> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
-        let queue = |step| deliver(&send, &reads, &abort, step);
+        let queue = |step| deliver(&send, &reads, &abort, step, || std::thread::sleep(FULL_QUEUE_WAIT));
         let mut answered = false;
         let clean = server.forward_stream(
             &path,
@@ -420,30 +420,75 @@ mod tests {
         assert!(!waited_on.abandoned_at(start + ABANDONED_AFTER * 10));
     }
 
-    #[test]
-    fn a_full_queue_holds_the_next_step_until_there_is_room() {
-        let (send, mut receive) = mpsc::channel(1);
+    fn full_queue() -> (mpsc::Sender<RouteStreamEvent>, mpsc::Receiver<RouteStreamEvent>) {
+        let (send, receive) = mpsc::channel(1);
         send.try_send(RouteStreamEvent::new("first")).unwrap();
-        assert!(matches!(send.try_send(RouteStreamEvent::new("probe")), Err(TrySendError::Full(_))));
-        let waiter = {
-            let (send, reads, abort) = (send.clone(), reads(Instant::now(), 0), PreviewAbort::new());
-            std::thread::spawn(move || deliver(&send, &reads, &abort, RouteStreamEvent::new("second")))
-        };
-        assert_eq!(receive.blocking_recv().map(|step| step.kind), Some("first".to_owned()));
-        assert!(waiter.join().unwrap());
-        assert_eq!(receive.blocking_recv().map(|step| step.kind), Some("second".to_owned()));
+        (send, receive)
+    }
+
+    #[test]
+    fn a_full_queue_waits_then_delivers_the_step_in_order_once_there_is_room() {
+        let (send, mut receive) = full_queue();
+        let mut waits = 0;
+        let mut full_at_first_wait = false;
+        let mut drained = Vec::new();
+        let delivered = deliver(&send, &reads(Instant::now(), 0), &PreviewAbort::new(), RouteStreamEvent::new("second"), || {
+            waits += 1;
+            assert!(waits < 3, "deliver kept waiting after the queue had room");
+            if waits == 1 {
+                full_at_first_wait = send.capacity() == 0;
+                drained.push(receive.try_recv().unwrap().kind);
+            }
+        });
+        assert!(delivered);
+        assert_eq!(waits, 1);
+        assert!(full_at_first_wait);
+        assert_eq!(drained, ["first"]);
+        assert_eq!(receive.try_recv().map(|step| step.kind).ok(), Some("second".to_owned()));
         assert!(receive.try_recv().is_err());
     }
 
     #[test]
-    fn a_full_queue_gives_up_when_the_stream_is_aborted_abandoned_or_closed() {
-        let (send, receive) = mpsc::channel(1);
-        send.try_send(RouteStreamEvent::new("first")).unwrap();
-        let aborted = PreviewAbort::new();
-        aborted.abort();
-        assert!(!deliver(&send, &reads(Instant::now(), 0), &aborted, RouteStreamEvent::new("second")));
-        assert!(!deliver(&send, &reads(long_ago(), 0), &PreviewAbort::new(), RouteStreamEvent::new("second")));
-        drop(receive);
-        assert!(!deliver(&send, &reads(Instant::now(), 0), &PreviewAbort::new(), RouteStreamEvent::new("second")));
+    fn a_full_queue_gives_up_when_the_stream_is_aborted_abandoned_or_closed_while_it_waits() {
+        let (send, mut receive) = full_queue();
+        let abort = PreviewAbort::new();
+        let mut waits = 0;
+        let delivered = deliver(&send, &reads(Instant::now(), 0), &abort, RouteStreamEvent::new("second"), || {
+            waits += 1;
+            assert!(waits < 3, "deliver kept waiting after the stream was aborted");
+            assert_eq!(send.capacity(), 0);
+            abort.abort();
+        });
+        assert!(!delivered);
+        assert_eq!(waits, 1);
+        assert_eq!(receive.try_recv().map(|step| step.kind).ok(), Some("first".to_owned()));
+        assert!(receive.try_recv().is_err());
+
+        let (send, mut receive) = full_queue();
+        let quiet = reads(Instant::now(), 0);
+        let mut waits = 0;
+        let delivered = deliver(&send, &quiet, &PreviewAbort::new(), RouteStreamEvent::new("second"), || {
+            waits += 1;
+            assert!(waits < 3, "deliver kept waiting after the stream was abandoned");
+            assert_eq!(send.capacity(), 0);
+            quiet.lock().unwrap().last = long_ago();
+        });
+        assert!(!delivered);
+        assert_eq!(waits, 1);
+        assert_eq!(receive.try_recv().map(|step| step.kind).ok(), Some("first".to_owned()));
+        assert!(receive.try_recv().is_err());
+
+        let (send, receive) = full_queue();
+        let mut receiver = Some(receive);
+        let mut waits = 0;
+        let delivered = deliver(&send, &reads(Instant::now(), 0), &PreviewAbort::new(), RouteStreamEvent::new("second"), || {
+            waits += 1;
+            assert!(waits < 3, "deliver kept waiting after the receiver was closed");
+            assert_eq!(send.capacity(), 0);
+            receiver.take();
+        });
+        assert!(!delivered);
+        assert_eq!(waits, 1);
+        assert!(send.is_closed());
     }
 }
