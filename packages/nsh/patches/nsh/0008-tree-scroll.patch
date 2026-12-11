@@ -1,0 +1,555 @@
+diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
+index 487ed46..927d92c 100644
+--- a/crates/nsh-base/src/lib.rs
++++ b/crates/nsh-base/src/lib.rs
+@@ -283,7 +283,7 @@ pub use crate::{
+     tooltip::{Tooltip, TooltipElement, TooltipEvent, TooltipProps, tooltip},
+     tree::{
+         Tree, TreeActionReason, TreeApi, TreeElement, TreeEntry, TreeEvent, TreeItem, TreeProps,
+-        TreeSelectReason, tree,
++        TreeRevealOptions, TreeRevealPosition, TreeSelectReason, tree,
+     },
+ };
+ #[cfg(feature = "editor")]
+diff --git a/crates/nsh-base/src/tree.rs b/crates/nsh-base/src/tree.rs
+index c2d0a65..e51d7f3 100644
+--- a/crates/nsh-base/src/tree.rs
++++ b/crates/nsh-base/src/tree.rs
+@@ -20,6 +20,12 @@
+ //!   `focus-visible:` while that focus shows), so the
+ //!   app's drawing of a row is made once per item and its chevron turns
+ //!   with a transition (`group-aria-expanded:rotate-90`).
++//! - **Where it is scrolled** (`onScroll`, the ref's `scrollOffset` and
++//!   `setScrollOffset`): watched with the core's scroll watch
++//!   (`watch_scroll`), which costs nothing until the offset, the content or
++//!   the viewport changes. The keys' row and the selected one stay rendered
++//!   wherever it scrolls while the tree has the keyboard focus (a screen
++//!   reader's focus is on that row), and the app's `keptItems` always.
+ //! - **Its cost**: a move of the selection notifies the rows it leaves and
+ //!   reaches (spread over [`LIT`] signals, as `Select`'s highlight);
+ //!   expanding or collapsing makes the rows of the subtree that comes into
+@@ -43,7 +49,7 @@ use std::{
+ };
+ 
+ use nsh_core::{
+-    AccessibilityState,
++    AccessibilityState, ScrollbarSetting,
+     element::{Style, TextPartStyle, layout_rtl},
+     keymap::{Modifiers, When},
+     prelude::*,
+@@ -55,6 +61,7 @@ use crate::{
+     collapsible::reveal_motion,
+     keys::directed,
+     listbox::{self, Typeahead},
++    scrollbar::ScrollbarTheme,
+     select::SelectValue,
+     terminal::{DISCLOSURE_NONE, TREE_INDENT, disclosure, is_terminal},
+ };
+@@ -516,6 +523,47 @@ pub struct TreeProps {
+     /// What shows instead of the rows while no item shows (no items, a
+     /// filter that left none), as a `List`'s `empty` does.
+     pub empty: Prop<Option<Slot>>,
++    /// The `id`s of items whose rows stay rendered wherever the tree
++    /// scrolls, while they show (a row being renamed, or animated by the
++    /// app, which a recycled row would lose). Keep few. The row the touches
++    /// hold (a drag) stays by itself, and, while the tree has the keyboard
++    /// focus, the row the keys act on and the selected one.
++    #[prop(default)]
++    pub kept_items: Prop<Vec<SharedString>>,
++    /// Where it starts, `{ x, y }` (a scroll position the app kept): read
++    /// once, before the first frame. Rows not rendered yet count as
++    /// `estimatedItemSize` tall.
++    pub initial_scroll_offset: Prop<Option<Point<Points>>>,
++    /// The height of rows not rendered yet (default 50): the rows' own,
++    /// when they are all as tall, keeps the scroll bar and
++    /// `initialScrollOffset` exact.
++    #[prop(default = px(50.0))]
++    pub estimated_item_size: Prop<Points>,
++    /// Whether its scroll bars show (default true).
++    #[prop(default = true)]
++    pub scrollbar: Prop<bool>,
++    /// How its scroll bars are drawn (`Scrollbar.setTheme`'s theme), else as
++    /// those of the app's other scroll views.
++    pub scrollbar_theme: Prop<Option<ScrollbarTheme>>,
++}
++
++/// Where `revealItem` brings an item that is not in view.
++#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
++pub enum TreeRevealPosition {
++    /// To the nearer edge (the default).
++    #[default]
++    Nearest,
++    /// To the middle, among the items around it.
++    Center,
++}
++
++/// How `revealItem` brings an item into view.
++#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, JsObject)]
++pub struct TreeRevealOptions {
++    /// Where an item that is not in view goes (default `"nearest"`); one in
++    /// view stays where it is.
++    #[prop(default)]
++    pub position: TreeRevealPosition,
+ }
+ 
+ /// How the user selected an item (`onSelectedChange`'s `reason`).
+@@ -578,12 +626,20 @@ pub enum TreeEvent {
+     /// (`docs/dev/api-naming.md`).
+     #[args(id, reason)]
+     Action(SharedString, TreeActionReason),
++    /// It scrolled, or its viewport or its rows changed size (a resize, a
++    /// folder expanded or collapsed): the rows' offset, their size and the
++    /// viewport's, as a `Scroll`'s `onScroll` gives them, first once it is
++    /// laid out.
++    #[args(offset, content_size, size)]
++    Scroll(Point<Points>, Size<Points>, Size<Points>),
+ }
+ 
+ /// The methods of a [`Tree`]'s ref.
+ pub struct TreeApi {
+     focus: ElementRef,
+-    reveal: Rc<dyn Fn(&str) -> bool>,
++    reveal: Rc<dyn Fn(&str, TreeRevealPosition) -> bool>,
++    offset: Rc<dyn Fn() -> Point<Points>>,
++    set_offset: Rc<dyn Fn(Point<Points>)>,
+ }
+ 
+ #[methods]
+@@ -597,13 +653,25 @@ impl TreeApi {
+     /// Brings the item of `id` into view (`gpui-base`'s
+     /// `TreeState::reveal_item`): the items above it are expanded
+     /// (reported by `onExpandedChange` and `onExpand`), and its row is
+-    /// scrolled to once it shows. An unknown id does nothing (and is
+-    /// logged).
+-    pub fn reveal_item(&self, id: String) {
+-        if !(self.reveal)(&id) {
++    /// scrolled to once it shows, when it is not in view: to the nearer
++    /// edge, or to the middle with `{ position: "center" }`. An unknown id
++    /// does nothing (and is logged).
++    pub fn reveal_item(&self, id: String, options: Option<TreeRevealOptions>) {
++        if !(self.reveal)(&id, options.unwrap_or_default().position) {
+             log::warn!("Tree.revealItem: no item `{id}`");
+         }
+     }
++
++    /// How far the rows are scrolled, as `onScroll` last gave it.
++    pub fn scroll_offset(&self) -> Point<Points> {
++        (self.offset)()
++    }
++
++    /// Scrolls the rows to `offset` (as far as they go) at once; before the
++    /// tree is laid out, once it is.
++    pub fn set_scroll_offset(&self, offset: Point<Points>) {
++        (self.set_offset)(offset);
++    }
+ }
+ 
+ /// The expanded ids, the app's when it sets them, else the tree's own.
+@@ -793,6 +861,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+     let lit_cursor = Lit::following(cursor);
+     let root = element_ref();
+     let list = element_ref();
++    let scroller = element_ref();
+     let focused = signal(false);
+     let a11y = signal(None::<usize>);
+     // A node of the items before: its row may be another's now.
+@@ -800,40 +869,68 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+         flat.with(|_| ());
+         untracked(|| a11y.set(None));
+     });
++    // Where the rows are scrolled, once laid out, and where to scroll them
++    // then (`setScrollOffset` before).
++    let scrolled = stored(None::<ScrollEvent>);
++    let pending_offset = stored(None::<Point<Points>>);
++    let scroll_rows = move |to: Point<Points>, e: ScrollEvent| {
++        let end = (e.content_size.height - e.size.height).max(Points::ZERO);
++        scroller.scroll_to(point(Points::ZERO, to.y.clamp(Points::ZERO, end)), false);
++    };
++    watch_scroll(
++        move || scroller.node(),
++        move |e: &ScrollEvent| {
++            // Not laid out (a panel shut, `display: none`).
++            if e.size.width <= Points::ZERO || e.size.height <= Points::ZERO {
++                return;
++            }
++            scrolled.replace(Some(*e));
++            if let Some(to) = pending_offset.replace(None) {
++                scroll_rows(to, *e);
++            }
++            cx.emit(TreeEvent::Scroll(e.offset, e.content_size, e.size));
++        },
++    );
+     // The rows wholly in view, as the list last said, and a row to bring
+-    // there once it says.
++    // there (and where in it) once it says.
+     let visible = stored(None::<(usize, usize)>);
+-    let pending_row = stored(None::<usize>);
++    let pending_row = stored(None::<(usize, TreeRevealPosition)>);
+     // An item to bring into view once it shows (`revealItem`): at the
+     // first change of the rows after the request, then never (an app that
+     // refused the expansion does not see its list jump later).
+-    let pending = stored(None::<SharedString>);
++    let pending = stored(None::<(SharedString, TreeRevealPosition)>);
+     let typeahead = stored(Typeahead::default());
+ 
+-    let scroll_to = move |row: usize, (first, last): (usize, usize)| {
+-        if (first..=last).contains(&row) {
+-            return;
+-        }
+-        let at = if row < first { 0.0 } else { 1.0 };
+-        list.scroll_to_index(row as u32, Percentage(at), px(0.0), false);
+-    };
++    let scroll_to =
++        move |row: usize, position: TreeRevealPosition, (first, last): (usize, usize)| {
++            if (first..=last).contains(&row) {
++                return;
++            }
++            let at = match position {
++                TreeRevealPosition::Center => 0.5,
++                TreeRevealPosition::Nearest if row < first => 0.0,
++                TreeRevealPosition::Nearest => 1.0,
++            };
++            list.scroll_to_index(row as u32, Percentage(at), px(0.0), false);
++        };
+     // Row `row` comes into view, once, when it is not wholly there.
+-    let bring = move |row: usize| match visible.get() {
+-        Some(v) => scroll_to(row, v),
++    let bring_to = move |row: usize, position: TreeRevealPosition| match visible.get() {
++        Some(v) => scroll_to(row, position, v),
+         None => {
+-            pending_row.replace(Some(row));
++            pending_row.replace(Some((row, position)));
+         }
+     };
++    let bring = move |row: usize| bring_to(row, TreeRevealPosition::Nearest);
+     // The rows changed after `revealItem`: to its item's row, if it shows.
+     effect(move || {
+         shown.with(|_| ());
+         untracked(|| {
+-            let Some(id) = pending.replace(None) else {
++            let Some((id, position)) = pending.replace(None) else {
+                 return;
+             };
+             let row = flat.with(|f| f.0.find(&id).and_then(|n| shown.with(|s| s.row_of(n))));
+             if let Some(row) = row {
+-                bring(row);
++                bring_to(row, position);
+             }
+         });
+     });
+@@ -1050,7 +1147,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+     });
+     cx.methods(TreeApi {
+         focus: root,
+-        reveal: Rc::new(move |id| {
++        reveal: Rc::new(move |id, position| {
+             let Some(node) = flat.with_untracked(|f| f.0.find(id)) else {
+                 return false;
+             };
+@@ -1065,7 +1162,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+             let expanding = !added.is_empty();
+             if expanding {
+                 // Before the change: the rows may change while it is made.
+-                pending.replace(Some(SharedString::from(id.to_owned())));
++                pending.replace(Some((SharedString::from(id.to_owned()), position)));
+                 ids.extend(added.iter().cloned());
+                 expanded.change(ids.clone());
+                 cx.emit(TreeEvent::ExpandedChange(ids));
+@@ -1080,10 +1177,28 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+                 && let Some(row) = shown.with_untracked(|s| s.row_of(node))
+             {
+                 pending.replace(None);
+-                bring(row);
++                bring_to(row, position);
+             }
+             true
+         }),
++        offset: Rc::new(move || scrolled.get().map_or(Point::default(), |e| e.offset)),
++        set_offset: Rc::new(move |to| match scrolled.get() {
++            Some(e) => scroll_rows(to, e),
++            None => {
++                pending_offset.replace(Some(to));
++            }
++        }),
++    });
++    // The rows kept rendered wherever the tree scrolls.
++    let kept = computed(move || {
++        let mut nodes: Vec<usize> = flat.with(|f| {
++            (props.kept_items).with(|ids| ids.iter().filter_map(|id| f.0.find(id)).collect())
++        });
++        if focused.get() {
++            nodes.extend(cursor.get());
++            nodes.extend(current.get());
++        }
++        shown.with(|s| -> Vec<usize> { nodes.into_iter().filter_map(|n| s.row_of(n)).collect() })
+     });
+ 
+     let model = TreeModel {
+@@ -1105,6 +1220,8 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+         move |at| row(model.clone(), at),
+     )
+     .keys(move || shown.with(|s| s.keys.clone()))
++    .kept_indices(move || kept.get())
++    .estimated_item_size(move || props.estimated_item_size.get())
+     .viewport(ListViewport::Parent)
+     .viewability(Viewability {
+         item_visible_threshold: Some(IN_VIEW),
+@@ -1113,9 +1230,9 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+     .on_viewable_items_change(move |v: &ViewableItems| {
+         visible.replace(v.viewable);
+         if let Some(v) = v.viewable
+-            && let Some(row) = pending_row.replace(None)
++            && let Some((row, position)) = pending_row.replace(None)
+         {
+-            scroll_to(row, v);
++            scroll_to(row, position, v);
+         }
+     })
+     .element_ref(&list)
+@@ -1146,6 +1263,15 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+         .on_blur(move || focused.set(false))
+         .child(
+             scroll()
++                .element_ref(&scroller)
++                .scrollbar(move || match props.scrollbar_theme.get() {
++                    _ if !props.scrollbar.get() => ScrollbarSetting::Hidden,
++                    Some(theme) => theme.into(),
++                    None => ScrollbarSetting::Shown,
++                })
++                .when_some(props.initial_scroll_offset.get_untracked(), |s, at| {
++                    s.content_offset(at)
++                })
+                 .flex_grow(1.0)
+                 .flex_shrink(1.0)
+                 .min_h(px(0.0))
+diff --git a/crates/nsh-base/tests/base/tree.rs b/crates/nsh-base/tests/base/tree.rs
+index 885fb15..3c6c437 100644
+--- a/crates/nsh-base/tests/base/tree.rs
++++ b/crates/nsh-base/tests/base/tree.rs
+@@ -23,7 +23,9 @@ use std::{
+     time::Duration,
+ };
+ 
+-use nsh_base::{TreeApi, TreeEntry, TreeEvent, TreeItem, button, tree};
++use nsh_base::{
++    TreeApi, TreeEntry, TreeEvent, TreeItem, TreeRevealOptions, TreeRevealPosition, button, tree,
++};
+ use nsh_core::{
+     Command, EventKind, EventPayload, MountItem, NodeId, Size, ViewKind, element::Root,
+     platform::Os, prelude::*,
+@@ -101,12 +103,12 @@ fn Harness(props: HarnessProps) -> impl IntoElement {
+     let r = component_ref::<nsh_base::Tree>();
+     on_key("f5", move |_| {
+         if let Some(api) = r.api::<TreeApi>() {
+-            api.reveal_item("src/ui/tree.rs".into());
++            api.reveal_item("src/ui/tree.rs".into(), None);
+         }
+     });
+     on_key("f6", move |_| {
+         if let Some(api) = r.api::<TreeApi>() {
+-            api.reveal_item("nope".into());
++            api.reveal_item("nope".into(), None);
+         }
+     });
+     on_key("f7", move |_| disabled.update(|d| *d = !*d));
+@@ -1603,3 +1605,200 @@ fn an_inert_row_is_passed_over_and_its_control_works() {
+     app.press("role:button[Stage Could not load]").unwrap();
+     heard(&mut app, "selected=README.md:Key stage=error");
+ }
++
++/// A tree of 101 rows 30 points tall in a 300-point box (a collapsed
++/// folder of ten files, `dir`, then `f0`…`f99`), a button after it. Where it
++/// is as `at:<offset> <content> <viewport>`, with `repeated` after an event
++/// that says nothing new. F1 scrolls to 600, F2 past the end; F3 reveals `f50` in
++/// the middle, F4 at the nearer edge; F5 shows `offset:` as the ref gives
++/// it; F6 lets go of the kept items. With `shut` the tree has no height until
++/// F7; `start` is its `initialScrollOffset`.
++#[derive(Clone, Default, PartialEq, Props)]
++struct ScrolledProps {
++    kept: Vec<String>,
++    shut: bool,
++    start: Option<f32>,
++}
++
++#[component]
++fn Scrolled(props: ScrolledProps) -> impl IntoElement {
++    let dir = TreeItem::new("dir", "Folder")
++        .children((0..10).map(|i| TreeItem::new(format!("dir/{i}"), format!("Inner {i}"))));
++    let files = (0..100).map(|i| TreeItem::new(format!("f{i}"), format!("File {i}")));
++    let items: Vec<TreeItem> = std::iter::once(dir).chain(files).collect();
++    let kept = signal(
++        (props.kept.iter())
++            .map(|id| SharedString::from(id.clone()))
++            .collect::<Vec<_>>(),
++    );
++    let (at, offset) = (signal(String::new()), signal(String::new()));
++    let r = component_ref::<nsh_base::Tree>();
++    let api = move |keys: &str, f: fn(&TreeApi)| {
++        on_key(keys, move |_| {
++            if let Some(api) = r.api::<TreeApi>() {
++                f(&api);
++            }
++        });
++    };
++    api("f1", |api| api.set_scroll_offset(point(px(0.0), px(600.0))));
++    api("f2", |api| {
++        api.set_scroll_offset(point(px(0.0), px(90000.0)))
++    });
++    api("f3", |api| {
++        let options = TreeRevealOptions {
++            position: TreeRevealPosition::Center,
++        };
++        api.reveal_item("f50".into(), Some(options));
++    });
++    api("f4", |api| api.reveal_item("f50".into(), None));
++    on_key("f5", move |_| {
++        if let Some(api) = r.api::<TreeApi>() {
++            offset.set(api.scroll_offset().y.0.to_string());
++        }
++    });
++    on_key("f6", move |_| kept.set(Vec::new()));
++    let shut = signal(props.shut);
++    on_key("f7", move |_| shut.set(false));
++    let el = tree()
++        .items(items)
++        .item_class("h-[30px]")
++        .estimated_item_size(px(30.0))
++        .kept_items(move || kept.get())
++        .initial_scroll_offset(props.start.map(|y| point(px(0.0), px(y))))
++        .accessibility_label("Files")
++        .on_scroll(move |e: &TreeEvent| {
++            if let TreeEvent::Scroll(offset, content, size) = e {
++                let now = format!("{} {} {}", offset.y.0, content.height.0, size.height.0);
++                at.update(|at| {
++                    *at = if *at == now {
++                        format!("{now} repeated")
++                    } else {
++                        now
++                    }
++                });
++            }
++        })
++        .component_ref(&r)
++        .w(px(300.0))
++        .h(move || Length::from(px(if shut.get() { 0.0 } else { 300.0 })));
++    view()
++        .child(el)
++        .child(button().accessibility_label("After").child(text("After")))
++        .child(text(move || format!("at:{}", at.get())))
++        .child(text(move || format!("offset:{}", offset.get())))
++}
++
++fn launch_scrolled(props: ScrolledProps) -> Headless {
++    launch(nsh_testing::windowed_root_with::<Scrolled>(move || {
++        props.clone()
++    }))
++}
++
++fn start_scrolled(props: ScrolledProps) -> Headless {
++    let mut app = launch_scrolled(props);
++    app.wait_for("role:treeitem[Folder]").unwrap();
++    app
++}
++
++#[test]
++fn scrolling_reports_the_offset_and_the_sizes_once_each() {
++    let mut app = start_scrolled(ScrolledProps::default());
++    // Once laid out: 101 rows of 30 points in 300.
++    see(&mut app, "at:0 3030 300");
++    app.scroll("role:tree[Files]", px(120.0)).unwrap();
++    see(&mut app, "at:120 3030 300");
++    // The ref says the same.
++    key(&mut app, "f5");
++    see(&mut app, "offset:120");
++    assert!(!app.screen().texts().iter().any(|t| t.contains("repeated")));
++    // It scrolls where the app asks, as far as the rows go.
++    key(&mut app, "f1");
++    see(&mut app, "at:600 3030 300");
++    key(&mut app, "f2");
++    see(&mut app, "at:2730 3030 300");
++}
++
++#[test]
++fn set_scroll_offset_before_the_first_layout_applies_at_it() {
++    // Asked while the tree has no height, as a panel that is shut.
++    let mut app = launch_scrolled(ScrolledProps {
++        shut: true,
++        ..ScrolledProps::default()
++    });
++    see(&mut app, "After");
++    key(&mut app, "f1");
++    app.wait(Duration::from_millis(50)).unwrap();
++    see(&mut app, "at:");
++    key(&mut app, "f7");
++    see(&mut app, "at:600 3030 300");
++}
++
++#[test]
++fn an_initial_scroll_offset_is_where_it_starts() {
++    let mut app = launch_scrolled(ScrolledProps {
++        start: Some(450.0),
++        ..ScrolledProps::default()
++    });
++    see(&mut app, "at:450 3030 300");
++    // Rows 15 to 24 of 101: File 14 is the first.
++    app.wait_for("role:treeitem[File 14]").unwrap();
++}
++
++#[test]
++fn expanding_a_folder_reports_the_new_content_size() {
++    let mut app = start_scrolled(ScrolledProps::default());
++    see(&mut app, "at:0 3030 300");
++    app.press("role:treeitem[Folder]").unwrap();
++    see(&mut app, "at:0 3330 300");
++    single_press_pause(&mut app);
++    app.press("role:treeitem[Folder]").unwrap();
++    see(&mut app, "at:0 3030 300");
++}
++
++#[test]
++fn reveal_item_centered_puts_a_hidden_row_in_the_middle() {
++    let mut app = start_scrolled(ScrolledProps::default());
++    see(&mut app, "at:0 3030 300");
++    // `f50` is row 51, from 1530 to 1560: at the bottom edge, as ever.
++    key(&mut app, "f4");
++    see(&mut app, "at:1260 3030 300");
++    // In view: it stays where it is.
++    key(&mut app, "f3");
++    app.wait(Duration::from_millis(50)).unwrap();
++    see(&mut app, "at:1260 3030 300");
++    // Out of view, in the middle: as much above it as below.
++    key(&mut app, "f2");
++    see(&mut app, "at:2730 3030 300");
++    key(&mut app, "f3");
++    see(&mut app, "at:1395 3030 300");
++}
++
++#[test]
++fn the_cursors_row_stays_mounted_while_the_tree_has_focus() {
++    let mut app = start_scrolled(ScrolledProps::default());
++    key(&mut app, "tab");
++    key(&mut app, "home");
++    app.scroll("role:tree[Files]", px(2000.0)).unwrap();
++    assert_eq!(app.screen().count("role:treeitem[Folder]"), Ok(1));
++    // Not the rows after it.
++    assert_eq!(app.screen().count("role:treeitem[File 3]"), Ok(0));
++    // The focus goes to the button: the row goes as any other.
++    key(&mut app, "tab");
++    app.wait_for_gone("role:treeitem[Folder]", Duration::from_secs(5))
++        .unwrap();
++}
++
++#[test]
++fn kept_items_stay_mounted_and_are_released() {
++    let mut app = start_scrolled(ScrolledProps {
++        // One that does not show (its folder is collapsed), one unknown.
++        kept: vec!["f3".into(), "dir/2".into(), "nope".into()],
++        ..ScrolledProps::default()
++    });
++    app.scroll("role:tree[Files]", px(2000.0)).unwrap();
++    assert_eq!(app.screen().count("role:treeitem[File 3]"), Ok(1));
++    assert_eq!(app.screen().count("role:treeitem[File 2]"), Ok(0));
++    key(&mut app, "f6");
++    app.wait_for_gone("role:treeitem[File 3]", Duration::from_secs(5))
++        .unwrap();
++}
