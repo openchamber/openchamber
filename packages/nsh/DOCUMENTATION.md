@@ -96,7 +96,7 @@ Patches `0005` to `0010` prepare nsh-base's `Tree` for our file trees: [kept row
 
 **File trees answer the keyboard, on purpose.** A file tree built on `Tree` moves its selection with the arrows, Home and End, opens and closes folders with Right and Left, and jumps to a file as you type its name. React's file trees do none of it. This is how a tree is expected to work, and screen readers rely on it, so it stays: don't report it as a parity difference. Moving the selection opens nothing; a press or Return opens the file.
 
-An input's `decorations` (the composer's chips and syntax colors) are patches of their own: [`0001`](patches/nsh/0001-input-decorations.md) adds the prop and draws it on macOS, [`0005`](patches/nsh/0005-input-decorations-core.md) holds the rules every platform shares, what makes a chip look as React's does, and the pointer over it (`onDecorationPress`, `onDecorationHover`). `0005` patches `nsh-engine` too, so that crate is built from the patched tree.
+An input's `decorations` (the composer's chips and syntax colors) are patches of their own: [`0001`](patches/nsh/0001-input-decorations.md) adds the prop and draws it on macOS, [`0005`](patches/nsh/0005-input-decorations-core.md) holds the rules every platform shares, what makes a chip look as React's does, and the pointer over it (`onDecorationPress`, `onDecorationHover`), and [`0006`](patches/nsh/0006-input-decorations-linux.md) draws it all on Linux. `0005` patches `nsh-engine` too, so that crate is built from the patched tree.
 
 ## A writer's worktree
 

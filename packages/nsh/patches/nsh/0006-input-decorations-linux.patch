@@ -1,0 +1,2168 @@
+diff --git a/crates/nsh-platform-linux/src/lib.rs b/crates/nsh-platform-linux/src/lib.rs
+index 7e798f3..1a6cd63 100644
+--- a/crates/nsh-platform-linux/src/lib.rs
++++ b/crates/nsh-platform-linux/src/lib.rs
+@@ -64,6 +64,7 @@ mod surface;
+ mod synth;
+ mod system;
+ mod text;
++mod text_decorations;
+ mod text_input;
+ mod transition;
+ mod tray;
+diff --git a/crates/nsh-platform-linux/src/mount.rs b/crates/nsh-platform-linux/src/mount.rs
+index 59d1ade..3cb31e7 100644
+--- a/crates/nsh-platform-linux/src/mount.rs
++++ b/crates/nsh-platform-linux/src/mount.rs
+@@ -416,9 +416,11 @@ impl Mounter {
+                     crate::text_input::config(surface, view, config);
+                 }
+             }
+-            // Not drawn on this platform yet: the text shows undecorated.
+-            // docs/dev/input-decorations.md says how it will be.
+-            MountItem::InputDecorations { .. } => {}
++            MountItem::InputDecorations { id, decorations } => {
++                if let Some(view) = self.get(*id) {
++                    crate::text_input::decorations(view, decorations.clone());
++                }
++            }
+             MountItem::InputValue { id, text, count } => {
+                 let stale = self
+                     .get(*id)
+diff --git a/crates/nsh-platform-linux/src/text.rs b/crates/nsh-platform-linux/src/text.rs
+index 3902bbd..7522717 100644
+--- a/crates/nsh-platform-linux/src/text.rs
++++ b/crates/nsh-platform-linux/src/text.rs
+@@ -176,7 +176,7 @@ fn resolve_family(name: &str, ui: &str) -> String {
+ }
+ 
+ /// Pango's weight nearest to a CSS weight.
+-fn weight(w: u16) -> pango::Weight {
++pub(crate) fn weight(w: u16) -> pango::Weight {
+     match (w + 50) / 100 {
+         0 | 1 => pango::Weight::Thin,
+         2 => pango::Weight::Ultralight,
+diff --git a/crates/nsh-platform-linux/src/text_decorations.rs b/crates/nsh-platform-linux/src/text_decorations.rs
+new file mode 100644
+index 0000000..c57048f
+--- /dev/null
++++ b/crates/nsh-platform-linux/src/text_decorations.rs
+@@ -0,0 +1,991 @@
++//! Decorations of a multiline input's text (`decorations`,
++//! [`nsh_core::InputDecoration`]): ranges drawn in styles of their own
++//! without changing the text.
++//!
++//! - Colors, weights and the like are text tags on the input's buffer. A
++//!   tag is no text: the value, what is copied and the undo history stay as
++//!   typed. Text typed inside a tagged range takes its tags, so they are
++//!   taken off it again ([`Decor::edited`]).
++//! - Fills (a chip's pill, inline code) are drawn by the text view under its
++//!   text, hence under the selection too ([`Area`]).
++//! - A chip's own text is as good as zero points tall, but for one character,
++//!   which keeps the line's height and, by its letter spacing, the room of
++//!   the label drawn in its place. Not the chip's first character: Pango
++//!   takes the letter spacing off a line's edges. GTK's `invisible` would
++//!   take the text out of what the buffer says it holds.
++//! - Atomic ranges: the caret steps over them, a selection that cuts one
++//!   takes all of it, and an edit that reaches into one replaces all of it.
++//!
++//! What no text system decides is [`nsh_core::input_decorations`], which the
++//! other platforms share. Nothing changes while an input method composes,
++//! with one exception: GTK draws the preedit text in the style of the text
++//! it is in, which beside a chip is that of nothing. Such a chip shows its
++//! own text until the composition ends ([`Decor::lift`]).
++
++use std::{
++    cell::{Cell, RefCell},
++    collections::HashMap,
++    rc::{Rc, Weak},
++    sync::Arc,
++};
++
++use glib::translate::ToGlibPtr;
++use gtk4::{
++    self as gtk, gdk, glib, graphene, gsk, pango, prelude::*,
++    subclass::prelude::ObjectSubclassIsExt,
++};
++use nsh_core::{
++    Color, InputDecoration, ResolvedTextStyle,
++    input_decorations::{
++        ChipFit, DecorPointer, DecorState, FontBox, StyleRun, fill_vertical, fit_chip, has_fill,
++        icon_raster, runs, takes_no_room,
++    },
++};
++
++#[cfg(test)]
++mod tests;
++
++/// The size of text that takes no room, in Pango's units: a tenth of a
++/// point. Not zero, which Pango reads as unset.
++const NO_ROOM: i32 = pango::SCALE / 10;
++/// The tags kept for their styles to come back.
++const MAX_TAGS: usize = 64;
++
++mod imp {
++    use gtk4::subclass::prelude::*;
++
++    use super::*;
++
++    /// See [`super::Area`].
++    #[derive(Default)]
++    pub(crate) struct Area {
++        pub(super) decor: RefCell<Weak<Decor>>,
++    }
++
++    #[glib::object_subclass]
++    impl ObjectSubclass for Area {
++        const NAME: &'static str = "NshTextArea";
++        type Type = super::Area;
++        type ParentType = gtk::TextView;
++    }
++
++    impl ObjectImpl for Area {}
++    impl WidgetImpl for Area {}
++
++    impl TextViewImpl for Area {
++        fn snapshot_layer(&self, layer: gtk::TextViewLayer, snapshot: gtk::Snapshot) {
++            let decor = self.decor.borrow().upgrade();
++            if layer == gtk::TextViewLayer::BelowText
++                && let Some(decor) = decor
++            {
++                decor.snapshot(self.obj().upcast_ref(), &snapshot);
++            }
++            self.parent_snapshot_layer(layer, snapshot);
++        }
++    }
++}
++
++glib::wrapper! {
++    /// The text view of a multiline input, which draws the fills of its
++    /// decorations under its text.
++    pub(crate) struct Area(ObjectSubclass<imp::Area>)
++        @extends gtk::TextView, gtk::Widget,
++        @implements gtk::Accessible, gtk::AccessibleText, gtk::Buildable,
++            gtk::ConstraintTarget, gtk::Scrollable;
++}
++
++impl Area {
++    pub(crate) fn new() -> Area {
++        glib::Object::new()
++    }
++
++    /// Draws the fills of `decor`.
++    pub(crate) fn decorated_by(&self, decor: &Rc<Decor>) {
++        *self.imp().decor.borrow_mut() = Rc::downgrade(decor);
++    }
++}
++
++/// How a range of the text looks: a tag's style.
++#[derive(Debug, Clone, PartialEq, Default)]
++struct Look {
++    color: Option<Color>,
++    weight: Option<u16>,
++    scale: f32,
++    italic: bool,
++    underline: bool,
++    strikethrough: bool,
++    /// Drawn in no color.
++    unseen: bool,
++    /// Next to nothing tall and wide.
++    no_room: bool,
++    /// Part of a chip, which no line break cuts.
++    chip: bool,
++    /// Letter spacing, in Pango's units.
++    spacing: i32,
++}
++
++impl Look {
++    fn of(run: &StyleRun) -> Look {
++        if run.no_room {
++            return Look {
++                unseen: true,
++                no_room: true,
++                chip: true,
++                ..Look::default()
++            };
++        }
++        Look {
++            color: run.color,
++            weight: run.weight,
++            scale: run.font_scale,
++            italic: run.italic,
++            underline: run.underline,
++            strikethrough: run.strikethrough,
++            unseen: run.hidden,
++            ..Look::default()
++        }
++    }
++
++    fn tag(&self) -> gtk::TextTag {
++        let tag = gtk::TextTag::new(None);
++        if self.unseen {
++            tag.set_foreground_rgba(Some(&gdk::RGBA::TRANSPARENT));
++        } else if let Some(color) = self.color {
++            tag.set_foreground_rgba(Some(&crate::decor::rgba(color)));
++        }
++        if let Some(weight) = self.weight {
++            tag.set_weight(i32::from(weight));
++        }
++        if self.scale > 0.0 {
++            tag.set_scale(f64::from(self.scale));
++        }
++        if self.italic {
++            tag.set_style(pango::Style::Italic);
++        }
++        if self.underline {
++            tag.set_underline(pango::Underline::Single);
++        }
++        if self.strikethrough {
++            tag.set_strikethrough(true);
++        }
++        if self.no_room {
++            tag.set_size(NO_ROOM);
++        }
++        if self.chip {
++            tag.set_allow_breaks(false);
++        }
++        if self.spacing != 0 {
++            tag.set_letter_spacing(self.spacing);
++        }
++        tag
++    }
++}
++
++/// The UTF-16 offsets of a text's characters, which GTK counts: those of
++/// each, and of the end. `None` where they are the same (ASCII).
++struct Chars {
++    units: Option<Vec<u32>>,
++    count: i32,
++}
++
++impl Chars {
++    fn of(buffer: &gtk::TextBuffer) -> Chars {
++        let (start, end) = buffer.bounds();
++        let text = buffer.text(&start, &end, true);
++        let units = (!text.is_ascii()).then(|| {
++            let mut at = 0;
++            let mut units: Vec<u32> = text
++                .chars()
++                .map(|c| std::mem::replace(&mut at, at + c.len_utf16() as u32))
++                .collect();
++            units.push(at);
++            units
++        });
++        Chars {
++            units,
++            count: buffer.char_count(),
++        }
++    }
++
++    /// The character at UTF-16 offset `unit`.
++    fn at(&self, unit: u32) -> i32 {
++        let at = match &self.units {
++            Some(units) => units.partition_point(|&u| u < unit) as i32,
++            None => i32::try_from(unit).unwrap_or(i32::MAX),
++        };
++        at.min(self.count)
++    }
++
++    /// The UTF-16 offset of character `at`.
++    fn unit(&self, at: i32) -> u32 {
++        match &self.units {
++            Some(units) => units[at as usize],
++            None => at as u32,
++        }
++    }
++}
++
++/// An edit of the text, noted until the buffer has made it.
++#[derive(Debug, Clone, Copy)]
++struct Edit {
++    /// Where, what it removes and what it inserts, in UTF-16 units.
++    start: u32,
++    removed: u32,
++    inserted: u32,
++    /// The characters it inserts: the first, and how many.
++    at: i32,
++    chars: i32,
++}
++
++/// One line's piece of a decoration's fill.
++struct Piece<'a> {
++    decoration: &'a InputDecoration,
++    /// The fill, in the buffer's coordinates.
++    rect: graphene::Rect,
++    /// The chip's label, on the piece that shows it.
++    chip: Option<ChipFit<'a>>,
++    /// The decoration's first piece, which has its icon.
++    first: bool,
++}
++
++/// An icon's texture, by its SVG, tint and size in pixels.
++type IconKey = (Arc<str>, Option<u32>, u32);
++
++/// An input's decorations.
++#[derive(Default)]
++pub(crate) struct Decor {
++    state: RefCell<DecorState>,
++    /// The input's font.
++    font: RefCell<Option<pango::FontDescription>>,
++    /// The width of the text.
++    width: Cell<f32>,
++    /// The tags of its buffer, by what they look like.
++    tags: RefCell<Vec<(Look, gtk::TextTag)>>,
++    /// The list's ranges in characters, for the list of that generation.
++    ranges: RefCell<Option<(u64, Rc<Vec<(i32, i32)>>)>>,
++    edit: Cell<Option<Edit>>,
++    /// The chips a composition beside them shows as their own text.
++    lifted: RefCell<Vec<(u32, u32)>>,
++    /// The selection as last seen, in UTF-16 units.
++    selection: Cell<(u32, u32)>,
++    /// The selection is being moved off atomic ranges.
++    snapping: Cell<bool>,
++    /// The history is undoing or redoing an edit, which it made whole.
++    restoring: Cell<bool>,
++    icons: RefCell<HashMap<IconKey, Option<gdk::Texture>>>,
++    pointer: RefCell<DecorPointer>,
++    /// The pointing hand shows.
++    pointing: Cell<bool>,
++    /// The last press: the decoration, when (milliseconds) and the how
++    /// manieth in a row.
++    last_press: RefCell<Option<(Arc<str>, u32, u32)>>,
++}
++
++impl Decor {
++    fn list(&self) -> Arc<[InputDecoration]> {
++        self.state.borrow().list().clone()
++    }
++
++    /// JS's new list.
++    pub(crate) fn set(&self, list: Arc<[InputDecoration]>) {
++        self.state.borrow_mut().set(list);
++    }
++
++    /// The input's style is `style`: whether its font changed.
++    pub(crate) fn set_font(&self, style: &ResolvedTextStyle) -> bool {
++        let font = crate::text::main_font_description(style);
++        let changed = self.font.borrow().as_ref() != Some(&font);
++        if changed {
++            *self.font.borrow_mut() = Some(font);
++        }
++        changed
++    }
++
++    /// The text is `width` wide: whether that fits chips anew.
++    pub(crate) fn set_width(&self, width: f32) -> bool {
++        (self.width.replace(width) - width).abs() > 0.5
++            && self
++                .list()
++                .iter()
++                .any(|d| d.label.is_some() && d.max_width > 0.0)
++    }
++
++    /// The input has a new buffer.
++    pub(crate) fn editor_replaced(&self) {
++        self.tags.borrow_mut().clear();
++        self.edit.set(None);
++        self.pointing.set(false);
++    }
++
++    /// Shows the list in `view`: after a new one, a value from JS, which
++    /// replaced the text and its tags, or another font or width. While an
++    /// input method is `composing`, once it is done.
++    pub(crate) fn apply(&self, view: &gtk::TextView, composing: bool) {
++        if !self.state.borrow_mut().applies(composing) {
++            return;
++        }
++        self.lifted.borrow_mut().clear();
++        self.ranges.borrow_mut().take();
++        let buffer = view.buffer();
++        let (start, end) = buffer.bounds();
++        self.untag(&buffer, &start, &end);
++        if self.tags.borrow().len() > MAX_TAGS {
++            let table = buffer.tag_table();
++            for (_, tag) in self.tags.borrow_mut().drain(..) {
++                table.remove(&tag);
++            }
++        }
++        view.queue_draw();
++        let list = self.list();
++        let Some(font) = self.font.borrow().clone() else {
++            return;
++        };
++        if list.is_empty() {
++            return;
++        }
++        let chars = Chars::of(&buffer);
++        let ranges = self.char_ranges(&buffer);
++        // The character of each chip that keeps its room, and how.
++        let rooms: Vec<(i32, i32)> = list
++            .iter()
++            .zip(ranges.iter())
++            .filter_map(|(d, &(start, end))| {
++                let label = d.label.as_deref()?;
++                (end > start).then(|| self.room(view, &font, d, label, start, end))
++            })
++            .collect();
++        for run in runs(&list) {
++            let look = Look::of(&run);
++            let (mut from, to) = (chars.at(run.start), chars.at(run.end));
++            for &(at, _) in rooms.iter().filter(|_| run.no_room) {
++                if at >= from && at < to {
++                    self.tag(&buffer, &look, from, at);
++                    from = at + 1;
++                }
++            }
++            self.tag(&buffer, &look, from, to);
++        }
++        for (at, spacing) in rooms {
++            let look = Look {
++                unseen: true,
++                chip: true,
++                spacing,
++                ..Look::default()
++            };
++            self.tag(&buffer, &look, at, at + 1);
++        }
++        for (d, &(_, end)) in list.iter().zip(ranges.iter()) {
++            if d.label.is_none() && d.space_after != 0.0 {
++                let look = Look {
++                    spacing: pango_units(d.space_after),
++                    ..Look::default()
++                };
++                self.tag(&buffer, &look, end - 1, end);
++            }
++        }
++    }
++
++    /// The character of chip `d` (the characters `start` to `end`) that
++    /// keeps its room, and its letter spacing.
++    fn room(
++        &self,
++        view: &gtk::TextView,
++        font: &pango::FontDescription,
++        d: &InputDecoration,
++        label: &str,
++        start: i32,
++        end: i32,
++    ) -> (i32, i32) {
++        let buffer = view.buffer();
++        let at = if end - start > 1 { start + 1 } else { start };
++        let text = |from: i32, to: i32| {
++            let (from, to) = (buffer.iter_at_offset(from), buffer.iter_at_offset(to));
++            buffer.text(&from, &to, true)
++        };
++        let mut small = font.clone();
++        small.set_size(NO_ROOM);
++        let taken = width(view, font, &text(at, at + 1))
++            + width(view, &small, &text(start, at))
++            + width(view, &small, &text(at + 1, end));
++        let room = self.fit(view, font, d, label).room;
++        (at, pango_units(room - taken))
++    }
++
++    /// The label of `d` as it fits the text.
++    fn fit<'a>(
++        &self,
++        view: &gtk::TextView,
++        font: &pango::FontDescription,
++        d: &InputDecoration,
++        label: &'a str,
++    ) -> ChipFit<'a> {
++        let label_font = label_font(font, d);
++        let zero = if d.max_width > 0.0 {
++            width(view, font, "0")
++        } else {
++            0.0
++        };
++        fit_chip(d, label, self.width.get(), zero, |text| {
++            width(view, &label_font, text)
++        })
++    }
++
++    /// Gives the characters `start` to `end` the look `look`.
++    fn tag(&self, buffer: &gtk::TextBuffer, look: &Look, start: i32, end: i32) {
++        if start >= end || *look == Look::default() {
++            return;
++        }
++        let known = self
++            .tags
++            .borrow()
++            .iter()
++            .find(|(l, _)| l == look)
++            .map(|(_, tag)| tag.clone());
++        let tag = known.unwrap_or_else(|| {
++            let tag = look.tag();
++            buffer.tag_table().add(&tag);
++            self.tags.borrow_mut().push((look.clone(), tag.clone()));
++            tag
++        });
++        let (start, end) = (buffer.iter_at_offset(start), buffer.iter_at_offset(end));
++        buffer.apply_tag(&tag, &start, &end);
++    }
++
++    /// Takes the decorations' tags off the text from `start` to `end`.
++    fn untag(&self, buffer: &gtk::TextBuffer, start: &gtk::TextIter, end: &gtk::TextIter) {
++        for (_, tag) in &*self.tags.borrow() {
++            buffer.remove_tag(tag, start, end);
++        }
++    }
++
++    /// The list's ranges in characters.
++    fn char_ranges(&self, buffer: &gtk::TextBuffer) -> Rc<Vec<(i32, i32)>> {
++        let state = self.state.borrow();
++        let generation = state.generation();
++        if let Some((of, ranges)) = &*self.ranges.borrow()
++            && *of == generation
++        {
++            return ranges.clone();
++        }
++        let chars = Chars::of(buffer);
++        let ranges: Vec<_> = state
++            .list()
++            .iter()
++            .map(|d| (chars.at(d.start), chars.at(d.end)))
++            .collect();
++        let ranges = Rc::new(ranges);
++        *self.ranges.borrow_mut() = Some((generation, ranges.clone()));
++        ranges
++    }
++
++    /// An input method started to compose in `view`: what it composes takes
++    /// the style of the text beside the caret, so the chips there, whose
++    /// text shows nothing, show it until the composition ends.
++    pub(crate) fn lift(&self, view: &gtk::TextView) {
++        let buffer = view.buffer();
++        let caret = buffer.iter_at_mark(&buffer.get_insert()).offset();
++        let list = self.list();
++        let ranges = self.char_ranges(&buffer);
++        for (d, &(start, end)) in list.iter().zip(ranges.iter()) {
++            if (takes_no_room(d) || d.hidden) && (start == caret || end == caret) {
++                let (from, to) = (buffer.iter_at_offset(start), buffer.iter_at_offset(end));
++                self.untag(&buffer, &from, &to);
++                self.lifted.borrow_mut().push((d.start, d.end));
++            }
++        }
++    }
++
++    /// The composition in `view` ended.
++    pub(crate) fn composition_ended(&self, view: &gtk::TextView) {
++        let waited = self.state.borrow_mut().composition_ended();
++        if waited || !self.lifted.borrow().is_empty() {
++            self.apply(view, false);
++        }
++    }
++
++    /// The user is about to insert `text` at `at`.
++    pub(crate) fn inserting(&self, buffer: &gtk::TextBuffer, at: &gtk::TextIter, text: &str) {
++        self.note(buffer, at, 0, text);
++    }
++
++    /// The user is about to delete the text between `a` and `b`.
++    pub(crate) fn deleting(&self, buffer: &gtk::TextBuffer, a: &gtk::TextIter, b: &gtk::TextIter) {
++        let (start, end) = if a <= b { (a, b) } else { (b, a) };
++        let removed = utf16(&buffer.text(start, end, true));
++        self.note(buffer, start, removed, "");
++    }
++
++    fn note(&self, buffer: &gtk::TextBuffer, at: &gtk::TextIter, removed: u32, text: &str) {
++        if self.state.borrow().is_empty() {
++            return;
++        }
++        self.edit.set(Some(Edit {
++            start: utf16(&buffer.text(&buffer.start_iter(), at, true)),
++            removed,
++            inserted: utf16(text),
++            at: at.offset(),
++            chars: text.chars().count() as i32,
++        }));
++    }
++
++    /// The edit noted last is not made after all.
++    pub(crate) fn forget_edit(&self) {
++        self.edit.set(None);
++    }
++
++    /// The text of `buffer` changed: the edit noted is made.
++    pub(crate) fn edited(&self, buffer: &gtk::TextBuffer) {
++        let Some(edit) = self.edit.take() else {
++            return;
++        };
++        self.state
++            .borrow_mut()
++            .edited(edit.start, edit.removed, edit.inserted);
++        if edit.chars > 0 {
++            let start = buffer.iter_at_offset(edit.at);
++            let end = buffer.iter_at_offset(edit.at + edit.chars);
++            self.untag(buffer, &start, &end);
++        }
++        self.selection.set(selection(buffer, &Chars::of(buffer)));
++    }
++
++    /// The selection of `buffer` changed: it moves off the atomic ranges it
++    /// cuts.
++    pub(crate) fn snap(&self, buffer: &gtk::TextBuffer) {
++        if self.snapping.get() || !self.state.borrow().has_atomic() {
++            return;
++        }
++        let chars = Chars::of(buffer);
++        let proposed = selection(buffer, &chars);
++        let old = self.selection.replace(proposed);
++        let (start, end) = self.state.borrow().snap_selection(old, proposed);
++        if (start, end) == proposed {
++            return;
++        }
++        self.selection.set((start, end));
++        let start = buffer.iter_at_offset(chars.at(start));
++        let end = buffer.iter_at_offset(chars.at(end));
++        let insert = buffer.iter_at_mark(&buffer.get_insert());
++        let bound = buffer.iter_at_mark(&buffer.selection_bound());
++        self.snapping.set(true);
++        if insert <= bound {
++            buffer.select_range(&start, &end);
++        } else {
++            buffer.select_range(&end, &start);
++        }
++        self.snapping.set(false);
++    }
++
++    /// Makes the deletions from `buffer` the user asks for (`by_user`) take
++    /// all of the atomic ranges they cut. To connect before the handlers
++    /// that look at what is deleted.
++    pub(crate) fn widen_deletions(
++        self: &Rc<Self>,
++        buffer: &gtk::TextBuffer,
++        by_user: impl Fn() -> bool + 'static,
++    ) {
++        for signal in ["undo", "redo"] {
++            for after in [false, true] {
++                let decor = Rc::downgrade(self);
++                buffer.connect_local(signal, after, move |_| {
++                    if let Some(decor) = decor.upgrade() {
++                        decor.restoring.set(!after);
++                    }
++                    None
++                });
++            }
++        }
++        let decor = Rc::downgrade(self);
++        buffer.connect_local("delete-range", false, move |values| {
++            let decor = decor.upgrade()?;
++            if decor.restoring.get() || !by_user() {
++                return None;
++            }
++            let buffer = values[0].get::<gtk::TextBuffer>().ok()?;
++            let from = values[1].get::<gtk::TextIter>().ok()?;
++            let to = values[2].get::<gtk::TextIter>().ok()?;
++            let (from, to) = decor.whole(&buffer, &from, &to)?;
++            let iter = |value: &glib::Value| {
++                // SAFETY: the signal's own argument, a `GtkTextIter`.
++                let boxed = unsafe { glib::gobject_ffi::g_value_get_boxed(value.to_glib_none().0) };
++                boxed.cast::<gtk::ffi::GtkTextIter>()
++            };
++            for (value, new) in [(&values[1], &from), (&values[2], &to)] {
++                let new: *const gtk::ffi::GtkTextIter = new.to_glib_none().0;
++                // SAFETY: the signal passes its iterators by reference
++                // (`G_SIGNAL_TYPE_STATIC_SCOPE`), for its handlers to move:
++                // the class's, which deletes, reads them last. Both are
++                // plain structs of the same buffer.
++                unsafe { *iter(value) = *new };
++            }
++            None
++        });
++    }
++
++    /// The range from `from` to `to` with all of the atomic ranges it cuts;
++    /// `None` when it cuts none.
++    fn whole(
++        &self,
++        buffer: &gtk::TextBuffer,
++        from: &gtk::TextIter,
++        to: &gtk::TextIter,
++    ) -> Option<(gtk::TextIter, gtk::TextIter)> {
++        let state = self.state.borrow();
++        if !state.has_atomic() {
++            return None;
++        }
++        let chars = Chars::of(buffer);
++        let (start, end) = state.atomic_edit(chars.unit(from.offset()), chars.unit(to.offset()))?;
++        Some((
++            buffer.iter_at_offset(chars.at(start)),
++            buffer.iter_at_offset(chars.at(end)),
++        ))
++    }
++
++    /// The fills of the decorations of `list` (this input's) that `wanted`
++    /// takes, as `view` lays their text out now: those in the paragraphs it
++    /// shows, in `list`'s order.
++    fn pieces<'a>(
++        &self,
++        view: &gtk::TextView,
++        list: &'a [InputDecoration],
++        wanted: impl Fn(&InputDecoration) -> bool,
++    ) -> Vec<Piece<'a>> {
++        let mut out = Vec::new();
++        let Some(font) = self.font.borrow().clone() else {
++            return out;
++        };
++        let buffer = view.buffer();
++        let metrics = font_box(view, &font);
++        let shown = view.visible_rect();
++        let from = view.line_at_y(shown.y()).0.offset();
++        let mut to = view.line_at_y(shown.y() + shown.height()).0;
++        if !to.ends_line() {
++            to.forward_to_line_end();
++        }
++        let to = to.offset();
++        let ranges = self.char_ranges(&buffer);
++        let lifted = self.lifted.borrow();
++        for (d, &(start, end)) in list.iter().zip(ranges.iter()) {
++            if end <= from
++                || start >= to
++                || start >= end
++                || !wanted(d)
++                || lifted.contains(&(d.start, d.end))
++            {
++                continue;
++            }
++            let place = |line: &gdk::Rectangle| {
++                let baseline = line.y() as f32 + metrics.ascent;
++                fill_vertical(d.height, baseline, metrics)
++            };
++            if let Some(label) = d.label.as_deref() {
++                let line = view.iter_location(&buffer.iter_at_offset(start));
++                let chip = self.fit(view, &font, d, label);
++                let (top, height) = place(&line);
++                let rect = graphene::Rect::new(line.x() as f32 + d.margin, top, chip.fill, height);
++                out.push(Piece {
++                    decoration: d,
++                    rect,
++                    chip: Some(chip),
++                    first: true,
++                });
++                continue;
++            }
++            let lines = lines(view, start.max(from), end.min(to));
++            for (i, line) in lines.into_iter().enumerate() {
++                let (top, height) = place(&line);
++                let (x, width) = if d.block {
++                    (shown.x(), shown.width())
++                } else {
++                    (line.x(), line.width())
++                };
++                out.push(Piece {
++                    decoration: d,
++                    rect: graphene::Rect::new(x as f32, top, width as f32, height),
++                    chip: None,
++                    first: i == 0 && start >= from,
++                });
++            }
++        }
++        out
++    }
++
++    /// Draws the fills, in the buffer's coordinates.
++    fn snapshot(&self, view: &gtk::TextView, snapshot: &gtk::Snapshot) {
++        let list = self.list();
++        if !list.iter().any(has_fill) {
++            return;
++        }
++        for piece in self.pieces(view, &list, has_fill) {
++            let (d, r) = (piece.decoration, &piece.rect);
++            let radius = d.radius.min(r.height() / 2.0);
++            let outline = gsk::RoundedRect::from_rect(*r, radius);
++            if let Some(color) = d.background {
++                snapshot.push_rounded_clip(&outline);
++                snapshot.append_color(&crate::decor::rgba(color), r);
++                snapshot.pop();
++            }
++            if let Some(color) = d.border {
++                let color = crate::decor::rgba(color);
++                if d.border_dashed {
++                    // As Chromium dashes a hairline.
++                    let stroke = gsk::Stroke::new(1.0);
++                    stroke.set_dash(&[3.0, 2.0]);
++                    let line = gsk::RoundedRect::from_rect(
++                        graphene::Rect::new(
++                            r.x() + 0.5,
++                            r.y() + 0.5,
++                            (r.width() - 1.0).max(0.0),
++                            (r.height() - 1.0).max(0.0),
++                        ),
++                        (radius - 0.5).max(0.0),
++                    );
++                    let path = gsk::PathBuilder::new();
++                    path.add_rounded_rect(&line);
++                    snapshot.append_stroke(&path.to_path(), &stroke, &color);
++                } else {
++                    snapshot.append_border(&outline, &[1.0; 4], &[color; 4]);
++                }
++            }
++            if let Some(chip) = &piece.chip
++                && let Some(font) = &*self.font.borrow()
++            {
++                let layout = view.create_pango_layout(Some(&chip.label));
++                layout.set_font_description(Some(&label_font(font, d)));
++                let height = layout.size().1 as f32 / pango::SCALE as f32;
++                let color = d.color.map_or_else(|| view.color(), crate::decor::rgba);
++                snapshot.save();
++                snapshot.translate(&graphene::Point::new(
++                    r.x() + d.label_inset,
++                    r.y() + (r.height() - height) / 2.0,
++                ));
++                snapshot.append_layout(&layout, &color);
++                snapshot.restore();
++            }
++            if piece.first {
++                self.snapshot_icon(view, snapshot, d, r);
++            }
++        }
++    }
++
++    fn snapshot_icon(
++        &self,
++        view: &gtk::TextView,
++        snapshot: &gtk::Snapshot,
++        d: &InputDecoration,
++        fill: &graphene::Rect,
++    ) {
++        let Some(svg) = &d.icon else {
++            return;
++        };
++        let tint = d.icon_color.or(d.color).filter(|_| !d.icon_original);
++        if tint.is_none() && !d.icon_original {
++            return;
++        }
++        let side = if d.icon_size > 0.0 {
++            d.icon_size
++        } else {
++            fill.height() * 0.8
++        };
++        let pixels = (side * view.scale_factor() as f32).ceil() as u32;
++        let texture = self
++            .icons
++            .borrow_mut()
++            .entry((svg.clone(), tint.map(|t| t.0), pixels))
++            .or_insert_with(|| icon(svg, tint, pixels))
++            .clone();
++        if let Some(texture) = texture {
++            // The longer side is `side`; the icon is centered in its square.
++            let scale = side / texture.width().max(texture.height()) as f32;
++            let (width, height) = (
++                texture.width() as f32 * scale,
++                texture.height() as f32 * scale,
++            );
++            snapshot.append_texture(
++                &texture,
++                &graphene::Rect::new(
++                    fill.x() + d.icon_inset + (side - width) / 2.0,
++                    fill.y() + (fill.height() - height) / 2.0,
++                    width,
++                    height,
++                ),
++            );
++        }
++    }
++
++    /// The decoration with a key at (`x`, `y`) in `view`, the last drawn on
++    /// top, and its fill there.
++    fn at(&self, view: &gtk::TextView, (x, y): (f64, f64)) -> Option<Hit> {
++        let keyed = |d: &InputDecoration| d.key.is_some();
++        let list = self.list();
++        if !list.iter().any(keyed) {
++            return None;
++        }
++        let corner = view.window_to_buffer_coords(gtk::TextWindowType::Widget, 0, 0);
++        let point = graphene::Point::new(x as f32 + corner.0 as f32, y as f32 + corner.1 as f32);
++        self.pieces(view, &list, keyed)
++            .into_iter()
++            .rfind(|piece| piece.rect.contains_point(&point))
++            .map(|piece| Hit {
++                fill: piece.rect.offset_r(-corner.0 as f32, -corner.1 as f32),
++                decoration: piece.decoration.clone(),
++            })
++    }
++
++    /// The mouse is at `at` in `view`, or left it: the decoration it is over
++    /// now, when that changed.
++    pub(crate) fn hover(
++        &self,
++        view: &gtk::TextView,
++        at: Option<(f64, f64)>,
++    ) -> Option<Option<Hit>> {
++        let over = at.and_then(|at| self.at(view, at));
++        let pointing = over.as_ref().is_some_and(|hit| hit.decoration.pointer);
++        if self.pointing.replace(pointing) != pointing {
++            view.set_cursor_from_name(Some(if pointing { "pointer" } else { "text" }));
++        }
++        let key = over.as_ref().and_then(|hit| hit.decoration.key.clone());
++        let changed = self.pointer.borrow_mut().hover(key);
++        changed.then_some(over)
++    }
++
++    /// Whether the decoration the mouse was over left with the last list.
++    pub(crate) fn left(&self) -> bool {
++        let list = self.list();
++        self.pointer.borrow_mut().retain(&list)
++    }
++
++    /// The main button or a finger went down at `at` in `view`; any other
++    /// button, at `None`.
++    pub(crate) fn press(&self, view: &gtk::TextView, at: Option<(f64, f64)>) {
++        let over = at.and_then(|at| self.at(view, at));
++        let key = over.and_then(|hit| hit.decoration.key);
++        self.pointer.borrow_mut().press(key);
++    }
++
++    /// It came up at `at`, at `time` (milliseconds): the decoration that
++    /// presses, and the how manieth time in a row.
++    pub(crate) fn release(
++        &self,
++        view: &gtk::TextView,
++        at: Option<(f64, f64)>,
++        time: u32,
++    ) -> Option<(Hit, u32)> {
++        let over = at.and_then(|at| self.at(view, at));
++        let key = over.as_ref().and_then(|hit| hit.decoration.key.clone());
++        if !self.pointer.borrow_mut().release(key.as_ref()) {
++            return None;
++        }
++        let (hit, key) = (over?, key?);
++        let within = view.settings().gtk_double_click_time().max(0) as u32;
++        let mut last = self.last_press.borrow_mut();
++        let clicks = match &*last {
++            Some((of, at, clicks)) if *of == key && time.wrapping_sub(*at) <= within => clicks + 1,
++            _ => 1,
++        };
++        *last = Some((key, time, clicks));
++        Some((hit, clicks))
++    }
++
++    /// The press turned into something else.
++    pub(crate) fn cancel_press(&self) {
++        self.pointer.borrow_mut().cancel();
++    }
++}
++
++/// A decoration the pointer is on.
++pub(crate) struct Hit {
++    pub(crate) decoration: InputDecoration,
++    /// Its fill there, in the text view's coordinates.
++    pub(crate) fill: graphene::Rect,
++}
++
++fn utf16(text: &str) -> u32 {
++    text.encode_utf16().count() as u32
++}
++
++fn pango_units(points: f32) -> i32 {
++    (points * pango::SCALE as f32).round() as i32
++}
++
++/// The selection of `buffer` (start, end) in UTF-16 units.
++fn selection(buffer: &gtk::TextBuffer, chars: &Chars) -> (u32, u32) {
++    let insert = chars.unit(buffer.iter_at_mark(&buffer.get_insert()).offset());
++    let bound = chars.unit(buffer.iter_at_mark(&buffer.selection_bound()).offset());
++    (insert.min(bound), insert.max(bound))
++}
++
++/// How wide `text` is in `font`.
++fn width(view: &gtk::TextView, font: &pango::FontDescription, text: &str) -> f32 {
++    let layout = view.create_pango_layout(Some(text));
++    layout.set_font_description(Some(font));
++    layout.size().0 as f32 / pango::SCALE as f32
++}
++
++fn font_box(view: &gtk::TextView, font: &pango::FontDescription) -> FontBox {
++    let layout = view.create_pango_layout(Some("x"));
++    layout.set_font_description(Some(font));
++    let points = |units: i32| units as f32 / pango::SCALE as f32;
++    let ascent = points(layout.baseline());
++    let (ink, logical) = layout.extents();
++    FontBox {
++        ascent,
++        descent: points(logical.height()) - ascent,
++        x_height: points(ink.height()),
++    }
++}
++
++/// The font of the label of `d` in an input of `font`.
++fn label_font(font: &pango::FontDescription, d: &InputDecoration) -> pango::FontDescription {
++    let mut font = font.clone();
++    if d.font_scale > 0.0 {
++        font.set_absolute_size(f64::from(font.size()) * f64::from(d.font_scale));
++    }
++    if let Some(weight) = d.weight {
++        font.set_weight(crate::text::weight(weight));
++    }
++    if d.italic {
++        font.set_style(pango::Style::Italic);
++    }
++    font
++}
++
++/// Where the characters `start` to `end` of `view` are: a rectangle for
++/// each line they are on, in the buffer's coordinates.
++fn lines(view: &gtk::TextView, start: i32, end: i32) -> Vec<gdk::Rectangle> {
++    let mut out: Vec<gdk::Rectangle> = Vec::new();
++    let mut at = view.buffer().iter_at_offset(start);
++    for _ in start..end {
++        if !at.ends_line() {
++            let r = view.iter_location(&at);
++            // Right to left text has a width below zero.
++            let (x, width) = (r.x() + r.width().min(0), r.width().abs());
++            match out.last_mut() {
++                Some(line) if line.y() == r.y() => {
++                    let from = line.x().min(x);
++                    let to = (line.x() + line.width()).max(x + width);
++                    *line = gdk::Rectangle::new(from, line.y(), to - from, line.height());
++                }
++                _ => out.push(gdk::Rectangle::new(x, r.y(), width, r.height())),
++            }
++        }
++        if !at.forward_char() {
++            break;
++        }
++    }
++    out
++}
++
++fn icon(svg: &str, tint: Option<Color>, pixels: u32) -> Option<gdk::Texture> {
++    let raster = icon_raster(svg, tint, pixels)?;
++    let (width, height) = (raster.width, raster.height);
++    let texture = gdk::MemoryTexture::new(
++        width as i32,
++        height as i32,
++        gdk::MemoryFormat::R8g8b8a8Premultiplied,
++        &glib::Bytes::from_owned(raster.pixels),
++        width as usize * 4,
++    );
++    Some(texture.upcast())
++}
+diff --git a/crates/nsh-platform-linux/src/text_decorations/tests.rs b/crates/nsh-platform-linux/src/text_decorations/tests.rs
+new file mode 100644
+index 0000000..df6ced6
+--- /dev/null
++++ b/crates/nsh-platform-linux/src/text_decorations/tests.rs
+@@ -0,0 +1,753 @@
++use gtk4::gio;
++use nsh_core::{InputConfig, MountItem, Points, ROOT_ID, ViewKind};
++
++use super::*;
++use crate::{
++    gtk_test::{apply, frame, run, show, surface, view, wait_until},
++    surface::Surface,
++    view::NshView,
++};
++
++mod im {
++    use gtk4::subclass::prelude::*;
++
++    use super::*;
++
++    /// See [`super::TestIm`].
++    #[derive(Default)]
++    pub(crate) struct TestIm {
++        pub(super) preedit: RefCell<String>,
++    }
++
++    #[glib::object_subclass]
++    impl ObjectSubclass for TestIm {
++        const NAME: &'static str = "NshTestIm";
++        type Type = super::TestIm;
++        type ParentType = gtk::IMContext;
++    }
++
++    impl ObjectImpl for TestIm {
++        fn constructed(&self) {
++            self.parent_constructed();
++            MADE.set(Some(self.obj().downgrade()));
++        }
++    }
++
++    impl IMContextImpl for TestIm {
++        fn preedit_string(&self) -> (glib::GString, pango::AttrList, i32) {
++            let text = self.preedit.borrow();
++            let caret = text.chars().count() as i32;
++            (text.as_str().into(), pango::AttrList::new(), caret)
++        }
++
++        fn filter_keypress(&self, _event: &gdk::Event) -> bool {
++            false
++        }
++
++        fn reset(&self) {
++            self.obj().compose("");
++        }
++    }
++}
++
++glib::wrapper! {
++    /// An input method that composes what a test tells it to, through the
++    /// text view's own input method plumbing.
++    pub(crate) struct TestIm(ObjectSubclass<im::TestIm>) @extends gtk::IMContext;
++}
++
++thread_local! {
++    /// The input method made last.
++    static MADE: RefCell<Option<glib::WeakRef<TestIm>>> = const { RefCell::new(None) };
++    static REGISTERED: Cell<bool> = const { Cell::new(false) };
++}
++
++impl TestIm {
++    /// Makes `text` the input method `view` composes with.
++    fn of(text: &gtk::TextView) -> TestIm {
++        if !REGISTERED.replace(true) {
++            // Below GTK's own, which the other tests compose with.
++            gio::IOExtensionPoint::implement(
++                "gtk-im-module",
++                TestIm::static_type(),
++                "nsh-test",
++                -100,
++            );
++        }
++        let method = text
++            .observe_controllers()
++            .into_iter()
++            .flatten()
++            .find_map(|c| c.downcast::<gtk::EventControllerKey>().ok()?.im_context())
++            .and_downcast::<gtk::IMMulticontext>()
++            .expect("the text view's input method");
++        method.set_context_id(Some("nsh-test"));
++        // Which makes it.
++        let _ = method.preedit_string();
++        MADE.take()
++            .and_then(|made| made.upgrade())
++            .expect("the test's input method")
++    }
++
++    /// It composes `text`; empty, it ends with nothing committed.
++    fn compose(&self, text: &str) {
++        let before = self.imp().preedit.replace(text.to_owned());
++        if before.is_empty() && text.is_empty() {
++            return;
++        }
++        if before.is_empty() {
++            self.emit_by_name::<()>("preedit-start", &[]);
++        }
++        self.emit_by_name::<()>("preedit-changed", &[]);
++        if text.is_empty() {
++            self.emit_by_name::<()>("preedit-end", &[]);
++        }
++    }
++
++    /// It commits `text` for what it composed.
++    fn commit(&self, text: &str) {
++        self.compose("");
++        self.emit_by_name::<()>("commit", &[&text]);
++    }
++}
++
++/// A multiline input on screen.
++struct Composer {
++    _surface: Rc<Surface>,
++    view: NshView,
++    text: gtk::TextView,
++    window: gtk::Window,
++}
++
++impl Composer {
++    /// With `value` in it, as JS's, decorated as `list`.
++    fn new(value: &str, list: &[InputDecoration]) -> Composer {
++        let surface = surface();
++        let mut config = InputConfig {
++            multiline: true,
++            ..InputConfig::default()
++        };
++        config.style.font_size = Points(14.0);
++        config.style.line_height = Points(26.0);
++        apply(
++            &surface,
++            &[
++                MountItem::Create {
++                    id: 2,
++                    kind: ViewKind::Input,
++                },
++                MountItem::Insert {
++                    parent: ROOT_ID,
++                    child: 2,
++                    before: None,
++                },
++                MountItem::Frame {
++                    id: 2,
++                    frame: frame(0.0, 0.0, 400.0, 160.0),
++                },
++                MountItem::Input {
++                    id: 2,
++                    config: Box::new(config),
++                },
++            ],
++        );
++        let view = view(&surface, 2);
++        let window = show(&surface);
++        window.set_default_size(500, 300);
++        let text = crate::text_input::editor(&view)
++            .and_downcast::<gtk::TextView>()
++            .expect("a text view");
++        assert!(wait_until(|| text.is_mapped() && text.width() >= 400));
++        let composer = Composer {
++            _surface: surface,
++            view,
++            text,
++            window,
++        };
++        crate::text_input::value(&composer.view, value, 0);
++        composer.decorate(list);
++        composer
++    }
++
++    fn decorate(&self, list: &[InputDecoration]) {
++        crate::text_input::decorations(&self.view, list.into());
++    }
++
++    fn decor(&self) -> Rc<Decor> {
++        self.view
++            .state()
++            .input
++            .as_ref()
++            .expect("an input")
++            .decor
++            .clone()
++    }
++
++    fn buffer(&self) -> gtk::TextBuffer {
++        self.text.buffer()
++    }
++
++    fn value(&self) -> String {
++        let buffer = self.buffer();
++        let (start, end) = buffer.bounds();
++        buffer.text(&start, &end, false).into()
++    }
++
++    fn place(&self, at: i32) {
++        let buffer = self.buffer();
++        buffer.place_cursor(&buffer.iter_at_offset(at));
++    }
++
++    fn caret(&self) -> i32 {
++        let buffer = self.buffer();
++        buffer.iter_at_mark(&buffer.get_insert()).offset()
++    }
++
++    /// Whether the character at `at` has a decoration's tag.
++    fn tagged(&self, at: i32) -> bool {
++        let at = self.buffer().iter_at_offset(at);
++        let decor = self.decor();
++        let tags = decor.tags.borrow();
++        tags.iter().any(|(_, tag)| at.has_tag(tag))
++    }
++
++    /// Where the text before `at` ends.
++    fn x(&self, at: i32) -> f32 {
++        let at = self.buffer().iter_at_offset(at);
++        self.text.iter_location(&at).x() as f32
++    }
++
++    fn width(&self, text: &str) -> f32 {
++        let font = self.decor().font.borrow().clone().expect("a font");
++        width(&self.text, &font, text)
++    }
++
++    /// The fills drawn.
++    fn fills(&self) -> Vec<graphene::Rect> {
++        let decor = self.decor();
++        let list = decor.list();
++        decor
++            .pieces(&self.text, &list, has_fill)
++            .iter()
++            .map(|piece| piece.rect)
++            .collect()
++    }
++
++    fn close(self) {
++        self.window.destroy();
++    }
++}
++
++fn range(start: u32, end: u32, style: impl FnOnce(&mut InputDecoration)) -> InputDecoration {
++    let mut d = InputDecoration::default();
++    d.start = start;
++    d.end = end;
++    style(&mut d);
++    d
++}
++
++fn bold(start: u32, end: u32) -> InputDecoration {
++    range(start, end, |d| d.weight = Some(700))
++}
++
++const RED: Color = Color(0xff00_00ff);
++
++fn filled(start: u32, end: u32) -> InputDecoration {
++    range(start, end, |d| d.background = Some(RED))
++}
++
++/// A chip as the composer's, named `label`.
++fn chip(start: u32, end: u32, label: &str) -> InputDecoration {
++    range(start, end, |d| {
++        d.key = Some(Arc::from(format!("chip:{start}")));
++        d.pointer = true;
++        d.atomic = true;
++        d.label = Some(label.into());
++        d.label_inset = 24.5;
++        d.space_after = 7.0;
++        d.margin = 1.0;
++        d.max_width = 288.0;
++        d.font_scale = 0.875;
++        d.height = 16.0;
++        d.background = Some(RED);
++    })
++}
++
++/// A file mention, and the characters in it.
++const FILE: &str = "@src/api/retry.ts";
++const FILE_LEN: u32 = 17;
++
++#[test]
++fn decorations_are_no_text_and_no_edit() {
++    run(|| {
++        let c = Composer::new("", &[]);
++        let typed = format!("see {FILE} now");
++        c.buffer().insert_at_cursor(&typed);
++        c.decorate(&[chip(4, 4 + FILE_LEN, "retry.ts")]);
++        assert!(c.tagged(4), "the chip's text is styled");
++        assert_eq!(c.value(), typed, "the value holds it");
++        c.buffer().undo();
++        assert_eq!(c.value(), "", "what was typed is the last edit");
++        c.close();
++    });
++}
++
++#[test]
++fn text_typed_inside_a_range_takes_none_of_its_style() {
++    run(|| {
++        let c = Composer::new("bold text", &[bold(0, 4)]);
++        c.place(2);
++        c.buffer().insert_at_cursor("xy");
++        assert!(c.tagged(1) && c.tagged(4), "what was bold stays so");
++        assert!(!c.tagged(2) && !c.tagged(3), "what was typed is plain");
++        c.close();
++    });
++}
++
++#[test]
++fn typing_moves_the_decorations_after_it() {
++    run(|| {
++        let c = Composer::new("a 👍 code", &[filled(5, 9)]);
++        let before = c.fills()[0];
++        c.place(0);
++        c.buffer().insert_at_cursor("👍");
++        let list = c.decor().list();
++        assert_eq!((list[0].start, list[0].end), (7, 11), "in UTF-16 units");
++        let after = c.fills()[0];
++        assert!(after.x() > before.x());
++        assert!((after.width() - before.width()).abs() <= 1.0);
++        c.close();
++    });
++}
++
++#[test]
++fn a_chip_takes_the_room_of_its_label() {
++    run(|| {
++        // Inside a line, at its start, and all of it.
++        for (before, after) in [("see ", " now"), ("", " now"), ("", ""), ("see ", "")] {
++            let start = before.len() as u32;
++            let end = start + FILE_LEN;
++            let d = chip(start, end, "retry.ts");
++            let c = Composer::new(&format!("{before}{FILE}{after}"), &[d.clone()]);
++            let decor = c.decor();
++            let font = decor.font.borrow().clone().expect("a font");
++            let fit = decor.fit(&c.text, &font, &d, "retry.ts");
++            assert_eq!(fit.label, "retry.ts");
++            assert!(fit.room > 60.0, "{}", fit.room);
++            let room = c.x(end as i32) - c.x(start as i32);
++            assert!(
++                (room - fit.room).abs() <= 2.0,
++                "{before:?} {after:?}: {room}, not {}",
++                fit.room
++            );
++            let fill = c.fills()[0];
++            assert!((fill.x() - c.x(start as i32) - 1.0).abs() < 0.01);
++            assert!((fill.width() + 2.0 - fit.room).abs() < 0.01);
++            assert_eq!(fill.height(), 16.0);
++            c.close();
++        }
++    });
++}
++
++#[test]
++fn a_chip_leaves_its_line_as_tall_as_it_was() {
++    run(|| {
++        let c = Composer::new(&format!("{FILE}\ntext"), &[]);
++        let height = |line: i32| {
++            let at = c.buffer().iter_at_line(line).expect("a line");
++            c.text.line_yrange(&at).1
++        };
++        assert!(wait_until(|| height(0) > 0 && height(1) > 0));
++        let plain = height(0);
++        c.decorate(&[chip(0, FILE_LEN, "retry.ts")]);
++        assert!(
++            wait_until(|| height(0) == plain),
++            "{} from {plain}",
++            height(0)
++        );
++        assert_eq!(height(1), plain);
++        c.close();
++    });
++}
++
++#[test]
++fn a_long_label_ends_in_an_ellipsis() {
++    run(|| {
++        let label = "a-name-much-too-long-for-a-chip.ts";
++        let mut d = chip(0, FILE_LEN, label);
++        d.max_width = 100.0;
++        let c = Composer::new(FILE, &[d.clone()]);
++        let decor = c.decor();
++        let font = decor.font.borrow().clone().expect("a font");
++        let fit = decor.fit(&c.text, &font, &d, label);
++        assert!(fit.label.ends_with('…'), "{}", fit.label);
++        assert!(fit.fill <= 100.0 && fit.fill > 60.0, "{}", fit.fill);
++        c.close();
++    });
++}
++
++#[test]
++fn the_caret_steps_over_a_chip() {
++    run(|| {
++        let c = Composer::new(
++            &format!("see {FILE} now"),
++            &[chip(4, 4 + FILE_LEN, "retry.ts")],
++        );
++        let end = 4 + FILE_LEN as i32;
++        c.place(4);
++        assert_eq!(c.caret(), 4);
++        c.place(5);
++        assert_eq!(c.caret(), end);
++        c.place(end - 1);
++        assert_eq!(c.caret(), 4);
++        c.close();
++    });
++}
++
++#[test]
++fn a_selection_takes_all_of_a_chip() {
++    run(|| {
++        let c = Composer::new(
++            &format!("see {FILE} now"),
++            &[chip(4, 4 + FILE_LEN, "retry.ts")],
++        );
++        let end = 4 + FILE_LEN as i32;
++        let buffer = c.buffer();
++        let bound = || buffer.iter_at_mark(&buffer.selection_bound()).offset();
++        // Dragged right into it, then left.
++        buffer.select_range(&buffer.iter_at_offset(10), &buffer.iter_at_offset(0));
++        assert_eq!((c.caret(), bound()), (end, 0));
++        buffer.select_range(&buffer.iter_at_offset(10), &buffer.iter_at_offset(end + 2));
++        assert_eq!((c.caret(), bound()), (4, end + 2));
++        c.close();
++    });
++}
++
++#[test]
++fn backspace_takes_a_chip_whole_in_one_edit() {
++    run(|| {
++        let c = Composer::new("", &[]);
++        let typed = format!("see {FILE}");
++        let buffer = c.buffer();
++        buffer.insert_at_cursor(&typed);
++        c.decorate(&[chip(4, 4 + FILE_LEN, "retry.ts")]);
++        let mut end = buffer.end_iter();
++        buffer.backspace(&mut end, true, true);
++        assert_eq!(c.value(), "see ");
++        assert!(c.decor().list().is_empty(), "the chip is gone");
++        buffer.undo();
++        assert_eq!(c.value(), typed, "one undo brings it back");
++        c.close();
++    });
++}
++
++#[test]
++fn an_undo_takes_back_what_was_typed_and_no_more() {
++    run(|| {
++        let c = Composer::new("", &[]);
++        let buffer = c.buffer();
++        for part in ["see @src/api/retry", ".ts"] {
++            buffer.begin_user_action();
++            buffer.insert_at_cursor(part);
++            buffer.end_user_action();
++        }
++        c.decorate(&[chip(4, 4 + FILE_LEN, "retry.ts")]);
++        buffer.undo();
++        assert_ne!(c.value(), "see ", "the chip's start was not just typed");
++        buffer.redo();
++        assert_eq!(c.value(), format!("see {FILE}"));
++        c.close();
++    });
++}
++
++/// The color of the pixel at (`x`, `y`) of the text, in the buffer's
++/// coordinates.
++fn pixel(c: &Composer, x: f32, y: f32) -> [u8; 4] {
++    let (x, y) = c
++        .text
++        .buffer_to_window_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
++    let paintable = gtk::WidgetPaintable::new(Some(&c.text));
++    let snapshot = gtk::Snapshot::new();
++    let (width, height) = (c.text.width() as f32, c.text.height() as f32);
++    paintable.snapshot(&snapshot, f64::from(width), f64::from(height));
++    let Some(node) = snapshot.to_node() else {
++        return [0; 4];
++    };
++    let texture = c
++        .window
++        .renderer()
++        .expect("a shown window has a renderer")
++        .render_texture(
++            &node,
++            Some(&graphene::Rect::new(x as f32, y as f32, 1.0, 1.0)),
++        );
++    let mut downloader = gdk::TextureDownloader::new(&texture);
++    downloader.set_format(gdk::MemoryFormat::R8g8b8a8Premultiplied);
++    let (bytes, _) = downloader.download_bytes();
++    [bytes[0], bytes[1], bytes[2], bytes[3]]
++}
++
++#[test]
++fn fills_are_drawn_where_the_text_is() {
++    run(|| {
++        let c = Composer::new("one two", &[filled(0, 3)]);
++        let fill = c.fills()[0];
++        assert!((fill.width() - c.width("one")).abs() <= 2.0);
++        let red = |p: [u8; 4]| p[0] > 200 && p[1] < 60 && p[2] < 60 && p[3] > 200;
++        // Its top corner, above the letters.
++        let (x, y) = (fill.x() + 2.0, fill.y() + 1.0);
++        assert!(wait_until(|| red(pixel(&c, x, y))), "{:?}", pixel(&c, x, y));
++        let beside = pixel(&c, fill.x() + fill.width() + 3.0, y);
++        assert!(!red(beside), "{beside:?}");
++        // The space of the line's height is not filled.
++        let between = pixel(&c, x, fill.y() + fill.height() + 2.0);
++        assert!(!red(between), "{between:?}");
++        c.decorate(&[]);
++        assert!(
++            wait_until(|| !red(pixel(&c, x, y))),
++            "it goes with the list"
++        );
++        c.close();
++    });
++}
++
++#[test]
++fn the_fills_of_a_code_block_hug_their_lines() {
++    run(|| {
++        // As the composer sends a fence: a range for every line.
++        let c = Composer::new(
++            "```\nlet a = 1;\n```",
++            &[filled(0, 3), filled(4, 14), filled(15, 18)],
++        );
++        let fills = c.fills();
++        assert_eq!(fills.len(), 3);
++        assert!(fills[1].width() > 2.0 * fills[0].width());
++        assert!(fills[1].width() < 200.0, "not the input's width");
++        for pair in fills.windows(2) {
++            assert!(
++                pair[0].y() + pair[0].height() < pair[1].y(),
++                "the page shows between the lines"
++            );
++        }
++        c.close();
++    });
++}
++
++#[test]
++fn a_wrapped_range_has_a_fill_for_every_line() {
++    run(|| {
++        let text = "word ".repeat(40);
++        let c = Composer::new(&text, &[filled(0, text.len() as u32)]);
++        let fills = c.fills();
++        assert!(fills.len() > 1, "{}", fills.len());
++        for fill in &fills {
++            assert!(fill.x() + fill.width() <= 410.0, "{}", fill.width());
++        }
++        for pair in fills.windows(2) {
++            assert!(pair[0].y() < pair[1].y());
++        }
++        c.close();
++    });
++}
++
++/// The middle of `rect` in the text view.
++fn middle(c: &Composer, rect: &graphene::Rect) -> (f64, f64) {
++    let (x, y) = (
++        rect.x() + rect.width() / 2.0,
++        rect.y() + rect.height() / 2.0,
++    );
++    let (x, y) = c
++        .text
++        .buffer_to_window_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
++    (f64::from(x), f64::from(y))
++}
++
++#[test]
++fn a_press_on_a_chip_names_it() {
++    run(|| {
++        let c = Composer::new(
++            &format!("see {FILE} now"),
++            &[chip(4, 4 + FILE_LEN, "retry.ts")],
++        );
++        let decor = c.decor();
++        let on = middle(&c, &c.fills()[0]);
++        let beside = (1.0, on.1);
++        let key = |hit: &Hit| hit.decoration.key.as_deref().map(str::to_owned);
++
++        decor.press(&c.text, Some(on));
++        let (hit, clicks) = decor.release(&c.text, Some(on), 1000).expect("a press");
++        assert_eq!(key(&hit).as_deref(), Some("chip:4"));
++        assert_eq!(clicks, 1);
++        assert!((hit.fill.height() - 16.0).abs() < 0.01);
++        decor.press(&c.text, Some(on));
++        let (_, clicks) = decor.release(&c.text, Some(on), 1050).expect("a press");
++        assert_eq!(clicks, 2, "a double click");
++
++        decor.press(&c.text, Some(on));
++        assert!(decor.release(&c.text, Some(beside), 5000).is_none());
++        decor.press(&c.text, Some(beside));
++        assert!(decor.release(&c.text, Some(on), 6000).is_none());
++        // Another button.
++        decor.press(&c.text, None);
++        assert!(decor.release(&c.text, Some(on), 7000).is_none());
++        c.close();
++    });
++}
++
++#[test]
++fn the_mouse_over_a_chip_is_told_once() {
++    run(|| {
++        let c = Composer::new(
++            &format!("see {FILE} now"),
++            &[chip(4, 4 + FILE_LEN, "retry.ts")],
++        );
++        let decor = c.decor();
++        let on = middle(&c, &c.fills()[0]);
++        let cursor = || {
++            c.text
++                .cursor()
++                .and_then(|cursor| cursor.name())
++                .map(|name| name.to_string())
++        };
++        let over = decor.hover(&c.text, Some(on)).expect("it came over it");
++        assert!(over.is_some());
++        assert_eq!(cursor().as_deref(), Some("pointer"));
++        assert!(decor.hover(&c.text, Some(on)).is_none(), "still over it");
++        let left = decor.hover(&c.text, Some((1.0, on.1))).expect("it left it");
++        assert!(left.is_none());
++        assert_eq!(cursor().as_deref(), Some("text"));
++
++        // A chip that goes from under it is left too.
++        assert!(decor.hover(&c.text, Some(on)).is_some());
++        decor.set(Arc::from([]));
++        assert!(decor.left());
++        c.close();
++    });
++}
++
++#[test]
++fn a_list_that_comes_while_composing_waits_for_the_commit() {
++    run(|| {
++        let c = Composer::new("see you ", &[]);
++        let im = TestIm::of(&c.text);
++        c.place(8);
++        // Pinyin.
++        for text in ["n", "ni", "ni h", "ni hao"] {
++            im.compose(text);
++            c.decorate(&[bold(0, 3)]);
++            assert!(!c.tagged(0), "{text}: the text is left alone");
++        }
++        assert_eq!(c.value(), "see you ");
++        im.commit("你好");
++        assert!(wait_until(|| c.tagged(0)), "it applies once committed");
++        assert_eq!(c.value(), "see you 你好");
++        assert!(!c.tagged(8) && !c.tagged(9), "what was committed is plain");
++        c.close();
++    });
++}
++
++#[test]
++fn a_list_that_comes_while_composing_waits_for_the_cancel() {
++    run(|| {
++        let c = Composer::new("see you ", &[]);
++        let im = TestIm::of(&c.text);
++        c.place(8);
++        im.compose("ni");
++        c.decorate(&[bold(0, 3)]);
++        assert!(!c.tagged(0));
++        im.compose("");
++        assert!(wait_until(|| c.tagged(0)));
++        assert_eq!(c.value(), "see you ");
++        c.close();
++    });
++}
++
++/// GTK gives the preedit text the style of the text it is in, which is next
++/// to nothing beside a chip.
++#[test]
++fn what_is_composed_beside_a_chip_shows() {
++    run(|| {
++        for caret in [0, FILE_LEN as i32] {
++            let c = Composer::new(FILE, &[chip(0, FILE_LEN, "retry.ts")]);
++            let im = TestIm::of(&c.text);
++            c.place(caret);
++            assert_eq!(c.fills().len(), 1);
++            im.compose("にほんご");
++            assert!(!c.tagged(0), "caret {caret}: the chip shows its text");
++            assert!(c.fills().is_empty(), "caret {caret}: and no pill over it");
++            // All of the line: the chip's text and what is composed, both as
++            // wide as the input's font makes them.
++            let want = c.width(FILE) + c.width("にほんご");
++            let (_, line) = c.text.buffer().bounds();
++            let end = || {
++                let (strong, _) = c.text.cursor_locations(Some(&line));
++                let location = c.text.iter_location(&line);
++                strong.x().max(location.x()) as f32
++            };
++            if caret == 0 {
++                assert!(
++                    wait_until(|| (end() - want).abs() <= 4.0),
++                    "{} of {want}",
++                    end()
++                );
++            }
++            im.compose("");
++            assert!(
++                wait_until(|| c.tagged(0)),
++                "caret {caret}: the chip is back"
++            );
++            assert_eq!(c.fills().len(), 1);
++            c.close();
++        }
++    });
++}
++
++#[test]
++fn kana_commits_beside_a_chip() {
++    run(|| {
++        let c = Composer::new(FILE, &[chip(0, FILE_LEN, "retry.ts")]);
++        let im = TestIm::of(&c.text);
++        let range = || {
++            let list = c.decor().list();
++            (list[0].start, list[0].end)
++        };
++        let kanji = || {
++            for text in ["k", "か", "かn", "かん", "かんj", "かんじ"] {
++                im.compose(text);
++            }
++            im.commit("漢字");
++        };
++        // After it.
++        c.place(FILE_LEN as i32);
++        kanji();
++        assert!(wait_until(|| c.tagged(0)));
++        assert_eq!(c.value(), format!("{FILE}漢字"));
++        assert_eq!(range(), (0, FILE_LEN), "the chip stays where it was");
++        assert!(!c.tagged(FILE_LEN as i32), "what was committed is plain");
++        // Before it.
++        c.place(0);
++        kanji();
++        assert!(wait_until(|| c.tagged(2)));
++        assert_eq!(c.value(), format!("漢字{FILE}漢字"));
++        assert_eq!(range(), (2, FILE_LEN + 2), "the chip moved");
++        assert!(!c.tagged(0) && !c.tagged(1));
++        assert_eq!(c.fills().len(), 1);
++        c.close();
++    });
++}
++
++#[test]
++fn deleting_what_is_composed_leaves_the_chip() {
++    run(|| {
++        let c = Composer::new(FILE, &[chip(0, FILE_LEN, "retry.ts")]);
++        let im = TestIm::of(&c.text);
++        c.place(FILE_LEN as i32);
++        for text in ["か", "かん", "か", ""] {
++            im.compose(text);
++            assert_eq!(c.value(), FILE);
++        }
++        assert!(wait_until(|| c.tagged(0)));
++        assert_eq!(c.fills().len(), 1);
++        c.close();
++    });
++}
+diff --git a/crates/nsh-platform-linux/src/text_input.rs b/crates/nsh-platform-linux/src/text_input.rs
+index f62037b..8278c84 100644
+--- a/crates/nsh-platform-linux/src/text_input.rs
++++ b/crates/nsh-platform-linux/src/text_input.rs
+@@ -48,6 +48,7 @@ use nsh_core::{
+     AutoCapitalize, Bounds, EventKind, EventPayload, InputConfig, KeyboardType, PayloadValue,
+     Points, ResolvedTextStyle, SubmitBehavior, TextAlign,
+     geometry::{Point, Size, point, px, size},
++    input_decorations,
+     tailwind::state,
+     text_edit::clip_chars,
+ };
+@@ -249,6 +250,8 @@ pub(crate) struct InputState {
+     cancelling_composition: Cell<bool>,
+     /// A multiline editor's lines of the configured height.
+     lines: RefCell<LineBoxes>,
++    /// The decorations of its text (`decorations`).
++    pub(crate) decor: Rc<crate::text_decorations::Decor>,
+     /// JS's value set during a composition, with its count: setting the
+     /// text then would reset the input method, so it is applied when the
+     /// composition ends.
+@@ -505,6 +508,11 @@ impl Ctx {
+         if input.composition.borrow().as_deref() == Some(text) {
+             return;
+         }
++        if input.composition.borrow().is_none()
++            && let Editor::Area { view, .. } = &*input.editor.borrow()
++        {
++            input.decor.lift(view);
++        }
+         *input.composition.borrow_mut() = Some(text.to_owned());
+         input.set_composing(true);
+         self.send_composition(true, text);
+@@ -546,6 +554,9 @@ impl Ctx {
+                 // Another composition started: this one's value waits for it.
+                 return;
+             }
++            if let Editor::Area { view, .. } = &*input.editor.borrow() {
++                input.decor.composition_ended(view);
++            }
+             c.flush_change();
+             c.send_composition(false, "");
+             let held = input.held.borrow_mut().take();
+@@ -555,6 +566,56 @@ impl Ctx {
+         });
+     }
+ 
++    /// The mouse is at `at` on the editor, or left it: `onDecorationHover`.
++    fn hover_decoration(&self, at: Option<(f64, f64)>) {
++        let Some((_, view, input)) = self.get() else {
++            return;
++        };
++        let Editor::Area { view: text, .. } = input.editor.borrow().clone() else {
++            return;
++        };
++        if let Some(over) = input.decor.hover(&text, at) {
++            let over = over.map(|hit| (fill_in(&text, &view, &hit), hit.decoration));
++            self.send(EventKind::DecorationHover, || {
++                input_decorations::hover_payload(over.as_ref().map(|(at, d)| (d, *at)))
++            });
++        }
++    }
++
++    /// A press or release on the editor: `onDecorationPress`.
++    fn press_decoration(&self, event: &gtk::gdk::Event) {
++        use gtk::gdk::EventType as T;
++        let Some((_, view, input)) = self.get() else {
++            return;
++        };
++        let Editor::Area { view: text, .. } = input.editor.borrow().clone() else {
++            return;
++        };
++        let decor = &input.decor;
++        match event.event_type() {
++            T::ButtonPress | T::ButtonRelease if event.is_pointer_emulated() => {}
++            T::ButtonPress | T::TouchBegin => {
++                let primary = event
++                    .downcast_ref::<gtk::gdk::ButtonEvent>()
++                    .is_none_or(|b| b.button() == gtk::gdk::BUTTON_PRIMARY);
++                let at = primary.then(|| event_point(&text, event)).flatten();
++                decor.press(&text, at);
++            }
++            T::ButtonRelease | T::TouchEnd => {
++                let pressed = decor.release(&text, event_point(&text, event), event.time());
++                if let Some((hit, clicks)) = pressed {
++                    let at = fill_in(&text, &view, &hit);
++                    let modifiers = crate::input::modifiers(event.modifier_state());
++                    self.send(EventKind::DecorationPress, || {
++                        input_decorations::press_payload(&hit.decoration, at, clicks, modifiers)
++                    });
++                }
++            }
++            T::TouchCancel => decor.cancel_press(),
++            _ => {}
++        }
++    }
++
+     fn send_composition(&self, composing: bool, text: &str) {
+         self.send(EventKind::CompositionChange, || {
+             EventPayload::Map(vec![
+@@ -738,6 +799,14 @@ impl InputState {
+         }
+     }
+ 
++    /// Shows the decorations again, or once the input method is done.
++    fn decorate(&self) {
++        let composing = self.composition.borrow().is_some();
++        if let Editor::Area { view, .. } = &*self.editor.borrow() {
++            self.decor.apply(view, composing);
++        }
++    }
++
+     /// The placeholder shows while there is no text, nor an input
+     /// method's composition (GTK draws its preedit text outside the text).
+     fn update_placeholder(&self) {
+@@ -774,6 +843,7 @@ impl InputState {
+         let caret = if at_end { len } else { caret.min(len) } as i32;
+         editor.select(caret, caret);
+         self.applying.set(false);
++        self.decorate();
+         self.update_placeholder();
+         if let Some(cx) = self.cx.get() {
+             cx.selection_changed();
+@@ -895,6 +965,7 @@ pub(crate) fn create(surface: &Rc<Surface>, view: &NshView) {
+         composition: RefCell::new(None),
+         cancelling_composition: Cell::new(false),
+         lines: RefCell::default(),
++        decor: Rc::default(),
+         held: RefCell::new(None),
+         cx: std::cell::OnceCell::new(),
+         window: RefCell::new(None),
+@@ -1002,13 +1073,23 @@ fn attach(cx: &Ctx, editor: &Editor, input: &InputState) {
+         Editor::Area { scroller, view } => {
+             add_providers(scroller, input);
+             add_providers(view, input);
++            if let Some(area) = view.downcast_ref::<crate::text_decorations::Area>() {
++                area.decorated_by(&input.decor);
++            }
+             let buffer = view.buffer();
+             let c = cx.clone();
++            input
++                .decor
++                .widen_deletions(&buffer, move || c.user_edit().is_some());
++            let c = cx.clone();
+             buffer.connect_insert_text(move |b, iter, text| {
+                 if let Some(input) = c.input.upgrade() {
+                     let start = iter.offset();
+                     let end = start + text.chars().count() as i32;
+                     input.lines.borrow_mut().edit(start, end);
++                    if !input.applying.get() {
++                        input.decor.inserting(b, iter, text);
++                    }
+                 }
+                 let Some(input) = c.user_edit() else { return };
+                 let fit = c.allowed(|| b.char_count().max(0) as usize, text);
+@@ -1017,6 +1098,7 @@ fn attach(cx: &Ctx, editor: &Editor, input: &InputState) {
+                 }
+                 if fit.len() < text.len() {
+                     b.stop_signal_emission_by_name("insert-text");
++                    input.decor.forget_edit();
+                     if !fit.is_empty() {
+                         input.clipping.set(true);
+                         // Inserting revalidates `iter` for the caller.
+@@ -1026,10 +1108,13 @@ fn attach(cx: &Ctx, editor: &Editor, input: &InputState) {
+                 }
+             });
+             let c = cx.clone();
+-            buffer.connect_delete_range(move |_, start, end| {
++            buffer.connect_delete_range(move |b, start, end| {
+                 if let Some(input) = c.input.upgrade() {
+                     let at = start.offset().min(end.offset());
+                     input.lines.borrow_mut().edit(at, at);
++                    if !input.applying.get() {
++                        input.decor.deleting(b, start, end);
++                    }
+                 }
+                 if start != end
+                     && let Some(input) = c.user_edit()
+@@ -1044,9 +1129,10 @@ fn attach(cx: &Ctx, editor: &Editor, input: &InputState) {
+                 }
+             });
+             let c = cx.clone();
+-            buffer.connect_changed(move |_| {
++            buffer.connect_changed(move |b| {
+                 if let Some(input) = c.input.upgrade() {
+                     input.edited_lines();
++                    input.decor.edited(b);
+                 }
+                 c.changed();
+             });
+@@ -1055,15 +1141,30 @@ fn attach(cx: &Ctx, editor: &Editor, input: &InputState) {
+             let c = cx.clone();
+             buffer.connect_mark_set(move |b, _, mark| {
+                 if *mark == b.get_insert() || *mark == b.selection_bound() {
++                    if let Some(input) = c.input.upgrade()
++                        && !input.applying.get()
++                    {
++                        input.decor.snap(b);
++                    }
+                     c.selection_changed();
+                 }
+             });
+             let c = cx.clone();
+             buffer.connect_cursor_position_notify(move |_| c.selection_changed());
+-            // Scrolling the text moves the caret.
++            // Scrolling the text moves the caret, and the decorations from
++            // under the mouse.
+             let c = cx.clone();
+             let adjustment = scroller.vadjustment();
+-            adjustment.connect_value_changed(move |_| c.caret_moved());
++            adjustment.connect_value_changed(move |_| {
++                c.caret_moved();
++                c.hover_decoration(None);
++            });
++            let motion = gtk::EventControllerMotion::new();
++            let c = cx.clone();
++            motion.connect_motion(move |_, x, y| c.hover_decoration(Some((x, y))));
++            let c = cx.clone();
++            motion.connect_leave(move |_| c.hover_decoration(None));
++            view.add_controller(motion);
+             // And moves a built-in bar's thumb, as the text's size does.
+             let c = cx.clone();
+             adjustment.connect_value_changed(move |_| c.scrolled());
+@@ -1084,6 +1185,7 @@ fn attach(cx: &Ctx, editor: &Editor, input: &InputState) {
+     let c = cx.clone();
+     presses.connect_event(move |_, event| {
+         c.pointer(event);
++        c.press_decoration(event);
+         glib::Propagation::Proceed
+     });
+     widget.add_controller(presses);
+@@ -1165,7 +1267,7 @@ fn attach(cx: &Ctx, editor: &Editor, input: &InputState) {
+ 
+ fn new_editor(multiline: bool) -> Editor {
+     if multiline {
+-        let view = gtk::TextView::new();
++        let view: gtk::TextView = crate::text_decorations::Area::new().upcast();
+         view.set_wrap_mode(gtk::WrapMode::WordChar);
+         view.set_accepts_tab(false);
+         let scroller = gtk::ScrolledWindow::new();
+@@ -1206,6 +1308,7 @@ pub(crate) fn config(surface: &Rc<Surface>, view: &NshView, config: &InputConfig
+             attach(cx, &editor, &input);
+         }
+         *input.editor.borrow_mut() = editor.clone();
++        input.decor.editor_replaced();
+         crate::access::editor_replaced(surface, view, &editor.widget());
+         input.replace_text(&text);
+         place(view, &input);
+@@ -1262,8 +1365,10 @@ pub(crate) fn config(surface: &Rc<Surface>, view: &NshView, config: &InputConfig
+             // single-line GtkText and the placeholder GtkLabel shape by locale.
+         }
+     }
++    let mut restyled = false;
+     if let Editor::Area { view, .. } = &editor {
+         input.lines.borrow_mut().configure(view, &config.style);
++        restyled = input.decor.set_font(&config.style);
+     }
+     let label = &input.placeholder;
+     label.set_label(&config.placeholder);
+@@ -1287,6 +1392,9 @@ pub(crate) fn config(surface: &Rc<Surface>, view: &NshView, config: &InputConfig
+         *input.css.borrow_mut() = css;
+     }
+     *input.config.borrow_mut() = config.clone();
++    if restyled {
++        input.decorate();
++    }
+     report_scroll(surface, view, &input);
+     input.update_placeholder();
+     let first = !input.configured.replace(true);
+@@ -1444,6 +1552,9 @@ fn place(view: &NshView, input: &InputState) {
+                 content
+             };
+             view.set_native(scroller, content);
++            if input.decor.set_width(content.size.width.0) {
++                input.decorate();
++            }
+         }
+     }
+ }
+@@ -1810,6 +1921,49 @@ pub(crate) fn value(view: &NshView, text: &str, count: u32) -> bool {
+     false
+ }
+ 
++/// `InputDecorations`: draws the ranges of a multiline input's text in
++/// their styles ([`crate::text_decorations`]). A single-line field shows
++/// its text undecorated.
++pub(crate) fn decorations(view: &NshView, list: std::sync::Arc<[nsh_core::InputDecoration]>) {
++    let Some(input) = view.state().input.clone() else {
++        return;
++    };
++    input.decor.set(list);
++    input.decorate();
++    if input.decor.left()
++        && let Some(cx) = input.cx.get()
++    {
++        cx.send(EventKind::DecorationHover, || {
++            input_decorations::hover_payload(None)
++        });
++    }
++}
++
++/// Where the fill of the decoration `hit` in `text` is in `view`.
++fn fill_in(
++    text: &gtk::TextView,
++    view: &NshView,
++    hit: &crate::text_decorations::Hit,
++) -> Bounds<Points> {
++    let fill = &hit.fill;
++    let origin = gtk::graphene::Point::new(fill.x(), fill.y());
++    let origin = text.compute_point(view, &origin).unwrap_or(origin);
++    Bounds {
++        origin: Point::new(Points(origin.x()), Points(origin.y())),
++        size: Size::new(Points(fill.width()), Points(fill.height())),
++    }
++}
++
++/// Where `event` happened in `widget`.
++fn event_point(widget: &gtk::TextView, event: &gtk::gdk::Event) -> Option<(f64, f64)> {
++    let (x, y) = event.position()?;
++    let native = widget.native()?;
++    let (sx, sy) = native.surface_transform();
++    let at = gtk::graphene::Point::new((x - sx) as f32, (y - sy) as f32);
++    let at = native.compute_point(widget, &at)?;
++    Some((f64::from(at.x()), f64::from(at.y())))
++}
++
+ /// The view's animated values changed (a frame of a native animation):
+ /// applies an animated text color to the editor.
+ pub(crate) fn animated(view: &NshView) {
+diff --git a/docs/dev/input-decorations.md b/docs/dev/input-decorations.md
+index a280401..6aa6a11 100644
+--- a/docs/dev/input-decorations.md
++++ b/docs/dev/input-decorations.md
+@@ -1,6 +1,6 @@
+ # Input decorations
+ 
+-Status: macOS implemented (`crates/nsh-platform-macos/src/text_decorations.rs`); the other platforms receive the
++Status: macOS and Linux implemented (`src/text_decorations.rs` of each); the other platforms receive the
+ decorations and draw the text undecorated, with the design below. What no text system decides is shared
+ (`crates/nsh-core/src/input_decorations`): how an edit moves the list, the caret and edits around atomic ranges, where
+ a fill sits, how wide a chip gets, and the pointer. Its cases are in `cases.json` there, for the platforms that have to
+@@ -85,13 +85,20 @@ icons and labels are drawn by the host with Direct2D before `TxDrawD2D`, from `I
+ Atomic ranges: `EN_SELCHANGE` snaps (`EM_EXSETSEL`), `EN_PROTECTED` with `CFE_PROTECTED` on atomic ranges turns
+ a cutting edit into the replacement of the whole range. The input's paragraph direction is unchanged by this.
+ 
+-## Linux (designed)
++## Linux (implemented)
+ 
+-GtkTextView takes `GtkTextTag`s on its buffer (`foreground-rgba`, `weight`, `style`, `scale`, `underline`,
+-`strikethrough`, `invisible` for collapsed text, `letter-spacing` for `space_after`), in a tag table NSH owns and
+-clears before the next list; tags are not text. Fills, borders, icons and labels are drawn in a `snapshot` of the
+-view below the text (`GtkTextView::snapshot_layer` with `GTK_TEXT_VIEW_LAYER_BELOW_TEXT`) from
+-`gtk_text_view_get_iter_location`. Atomic ranges: `mark-set` on the insert mark snaps, `delete-range` widens.
++`crates/nsh-platform-linux/src/text_decorations.rs`.
++
++- Text attributes are `GtkTextTag`s on the input's buffer. Tags are no text and no edit. GTK gives text inserted inside
++  a tagged range its tags; they are taken off it as the buffer reports the change.
++- Fills, icons and labels are drawn by the text view (a subclass) in `snapshot_layer`, below its text and selection.
++- A chip's text is a tenth of a point tall and drawn in no color, but for its second character, which keeps the
++  font's size, and so the line's height, and whose letter spacing makes the label's room. It is never the first
++  character: Pango takes the letter spacing off both ends of a line.
++- Atomic ranges: `mark-set` moves the selection; a handler of `delete-range` moves that signal's iterators, so the
++  deletion is one edit in GTK's history. Not while GTK undoes, which deletes exactly what it recorded.
++- GTK gives the preedit text the tags at the caret. Beside a chip those draw nothing, so the chip shows its own text
++  while an input method composes there.
+ 
+ ## Web (designed)
+ 
