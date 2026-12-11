@@ -1,0 +1,352 @@
+diff --git a/crates/nsh-base/src/scrollbar.rs b/crates/nsh-base/src/scrollbar.rs
+index 92b7f09..fbe9ced 100644
+--- a/crates/nsh-base/src/scrollbar.rs
++++ b/crates/nsh-base/src/scrollbar.rs
+@@ -842,6 +842,28 @@ pub(crate) fn built_in(of: &BuiltInScrollbar) -> Option<AnyElement> {
+     )
+ }
+ 
++/// A horizontal bar of scroll view `target` over the view it is put in,
++/// for one whose own bar lies out of sight (a [`crate::Tree`]'s, under all
++/// its rows): drawn as `theme` says, or, with no look for it, as a thin grey
++/// bar.
++pub(crate) fn horizontal_over(target: ElementRef, theme: Option<ScrollbarTheme>) -> AnyElement {
++    let theme = (theme.filter(|t| t.horizontal.is_some())).unwrap_or_else(|| ScrollbarTheme {
++        horizontal: Some(ScrollbarLook {
++            class: Some("absolute inset-x-0 bottom-0 h-2.5 p-0.5".into()),
++            thumb_class: Some("rounded-full bg-[#808080] opacity-60".into()),
++            ..ScrollbarLook::default()
++        }),
++        ..ScrollbarTheme::default()
++    });
++    view_scrollbar()
++        .target(ScrollbarTarget::Ref(target))
++        .horizontal(true)
++        .theme(theme)
++        .absolute()
++        .inset_0()
++        .into_element()
++}
++
+ /// The props of [`ViewScrollbar`].
+ #[derive(Debug, Clone, PartialEq, Props)]
+ struct ViewScrollbarProps {
+diff --git a/crates/nsh-base/src/tree.rs b/crates/nsh-base/src/tree.rs
+index e51d7f3..ab7b059 100644
+--- a/crates/nsh-base/src/tree.rs
++++ b/crates/nsh-base/src/tree.rs
+@@ -20,6 +20,11 @@
+ //!   `focus-visible:` while that focus shows), so the
+ //!   app's drawing of a row is made once per item and its chevron turns
+ //!   with a transition (`group-aria-expanded:rotate-90`).
++//! - **Long names** (`horizontalScroll`): the list lies in a horizontal
++//!   scroll view of its own inside the vertical one, as wide as its widest
++//!   row (`ListLayout::fit_width`). That scroll view is as tall as all the
++//!   rows, so its bar would lie under the last of them: the tree draws one
++//!   over its own bottom edge instead.
+ //! - **Where it is scrolled** (`onScroll`, the ref's `scrollOffset` and
+ //!   `setScrollOffset`): watched with the core's scroll watch
+ //!   (`watch_scroll`), which costs nothing until the offset, the content or
+@@ -61,7 +66,7 @@ use crate::{
+     collapsible::reveal_motion,
+     keys::directed,
+     listbox::{self, Typeahead},
+-    scrollbar::ScrollbarTheme,
++    scrollbar::{self, ScrollbarTheme},
+     select::SelectValue,
+     terminal::{DISCLOSURE_NONE, TREE_INDENT, disclosure, is_terminal},
+ };
+@@ -545,6 +550,15 @@ pub struct TreeProps {
+     /// How its scroll bars are drawn (`Scrollbar.setTheme`'s theme), else as
+     /// those of the app's other scroll views.
+     pub scrollbar_theme: Prop<Option<ScrollbarTheme>>,
++    /// Rows longer than the tree scroll sideways instead of being cut: every
++    /// row is as wide as the widest seen, so a selected one's fill reaches
++    /// its end. The rows' content must not wrap nor shrink
++    /// (`whitespace-nowrap shrink-0` on a name). The keys Left and Right
++    /// stay the folders'. Its scroll bar lies over the tree's bottom edge,
++    /// drawn as `scrollbarTheme.horizontal` says, else a thin grey one.
++    /// Read when the tree is made (default false).
++    #[prop(default)]
++    pub horizontal_scroll: Prop<bool>,
+ }
+ 
+ /// Where `revealItem` brings an item that is not in view.
+@@ -873,10 +887,53 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+     // then (`setScrollOffset` before).
+     let scrolled = stored(None::<ScrollEvent>);
+     let pending_offset = stored(None::<Point<Points>>);
++    // And sideways, in a scroll view of its own (`horizontalScroll`).
++    let sideways = props.horizontal_scroll.get_untracked();
++    let side_scroller = element_ref();
++    let side = stored(None::<ScrollEvent>);
+     let scroll_rows = move |to: Point<Points>, e: ScrollEvent| {
+         let end = (e.content_size.height - e.size.height).max(Points::ZERO);
+         scroller.scroll_to(point(Points::ZERO, to.y.clamp(Points::ZERO, end)), false);
++        if let Some(side) = side.get() {
++            let end = (side.content_size.width - side.size.width).max(Points::ZERO);
++            side_scroller.scroll_to(point(to.x.clamp(Points::ZERO, end), Points::ZERO), false);
++        }
++    };
++    // The rows' offset, their size and the viewport's, the two scroll views
++    // as one; reported when one of them changes.
++    let place = move || {
++        let e = scrolled.get()?;
++        let (x, width) = match side.get() {
++            // What is beside the rows (the list's padding) is beside them
++            // however far they scroll.
++            Some(side) => (
++                side.offset.x,
++                side.content_size.width + (e.size.width - side.size.width),
++            ),
++            None => (e.offset.x, e.content_size.width),
++        };
++        let content = Size::new(width, e.content_size.height);
++        Some((point(x, e.offset.y), content, e.size))
+     };
++    let reported = stored(None::<(Point<Points>, Size<Points>, Size<Points>)>);
++    let report = move || {
++        let Some(now) = place() else {
++            return;
++        };
++        if reported.replace(Some(now)) != Some(now) {
++            cx.emit(TreeEvent::Scroll(now.0, now.1, now.2));
++        }
++    };
++    // Before the rows' own watch, which tells where to scroll both.
++    if sideways {
++        watch_scroll(
++            move || side_scroller.node(),
++            move |e: &ScrollEvent| {
++                side.replace(Some(*e));
++                report();
++            },
++        );
++    }
+     watch_scroll(
+         move || scroller.node(),
+         move |e: &ScrollEvent| {
+@@ -888,7 +945,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+             if let Some(to) = pending_offset.replace(None) {
+                 scroll_rows(to, *e);
+             }
+-            cx.emit(TreeEvent::Scroll(e.offset, e.content_size, e.size));
++            report();
+         },
+     );
+     // The rows wholly in view, as the list last said, and a row to bring
+@@ -1181,7 +1238,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+             }
+             true
+         }),
+-        offset: Rc::new(move || scrolled.get().map_or(Point::default(), |e| e.offset)),
++        offset: Rc::new(move || place().map_or(Point::default(), |(offset, ..)| offset)),
+         set_offset: Rc::new(move |to| match scrolled.get() {
+             Some(e) => scroll_rows(to, e),
+             None => {
+@@ -1238,6 +1295,21 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+     .element_ref(&list)
+     .header(props.header.place(|header| header))
+     .empty(props.empty.place(|empty| empty));
++    let initial = props.initial_scroll_offset.get_untracked();
++    let content = if sideways {
++        scroll()
++            .horizontal()
++            .element_ref(&side_scroller)
++            .scrollbar(false)
++            .when_some(initial, |s, at| s.content_offset(point(at.x, Points::ZERO)))
++            .flex_shrink(0.0)
++            // The room under a few rows scrolls them sideways too.
++            .min_h(relative(1.0))
++            .child(rows.fit_width(true).flex_shrink(0.0).min_w(relative(1.0)))
++            .into_element()
++    } else {
++        rows.into_element()
++    };
+     view()
+         .element_ref(&root)
+         .role(AccessibilityRole::Tree)
+@@ -1269,16 +1341,20 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+                     Some(theme) => theme.into(),
+                     None => ScrollbarSetting::Shown,
+                 })
+-                .when_some(props.initial_scroll_offset.get_untracked(), |s, at| {
+-                    s.content_offset(at)
+-                })
++                .when_some(initial, |s, at| s.content_offset(point(Points::ZERO, at.y)))
+                 .flex_grow(1.0)
+                 .flex_shrink(1.0)
+                 .min_h(px(0.0))
+                 .app_class(props.list_class)
+                 .inline_style(props.list_style)
+-                .child(rows),
++                .child(content),
+         )
++        .when(sideways, |v| {
++            v.child(when(
++                move || props.scrollbar.get(),
++                move || scrollbar::horizontal_over(side_scroller, props.scrollbar_theme.get()),
++            ))
++        })
+ }
+ 
+ /// The row the list shows at `at`: an item, its state its classes'.
+diff --git a/crates/nsh-base/tests/base/tree.rs b/crates/nsh-base/tests/base/tree.rs
+index 3c6c437..7702b62 100644
+--- a/crates/nsh-base/tests/base/tree.rs
++++ b/crates/nsh-base/tests/base/tree.rs
+@@ -941,6 +941,8 @@ struct ManyProps {
+     height: f32,
+     /// Where its `renderItem` calls count ([`RENDERS`]).
+     run: u32,
++    /// Its rows scroll sideways (`horizontalScroll`).
++    wide: bool,
+ }
+ 
+ fn sized(folders: usize, files: usize) -> ManyProps {
+@@ -950,6 +952,7 @@ fn sized(folders: usize, files: usize) -> ManyProps {
+         open: vec!["f0".into()],
+         height: 300.0,
+         run: new_run(),
++        wide: false,
+     }
+ }
+ 
+@@ -970,6 +973,7 @@ fn Many(props: ManyProps) -> impl IntoElement {
+         .child(
+             tree()
+                 .items(items)
++                .horizontal_scroll(props.wide)
+                 .default_expanded(
+                     props
+                         .open
+@@ -1159,6 +1163,20 @@ fn a_large_tree_makes_only_the_rows_in_view() {
+     assert!(after < 60, "{after} rows made");
+ }
+ 
++#[test]
++fn a_large_tree_that_scrolls_sideways_makes_only_the_rows_in_view() {
++    let props = ManyProps {
++        wide: true,
++        ..sized(200, 50)
++    };
++    let mut app = launch(nsh_testing::windowed_root_with::<Many>(move || {
++        props.clone()
++    }));
++    app.wait_for("role:treeitem[Folder 0]").unwrap();
++    let shown = rows(&app);
++    assert!(shown < 60, "{shown} rows made");
++}
++
+ /// A tree with a header and an `empty`, whose items come with a press.
+ #[component]
+ fn Slots() -> impl IntoElement {
+@@ -1802,3 +1820,72 @@ fn kept_items_stay_mounted_and_are_released() {
+     app.wait_for_gone("role:treeitem[File 3]", Duration::from_secs(5))
+         .unwrap();
+ }
++
++/// [`files`] in a 300 × 300 tree that scrolls sideways, rows 30 points
++/// tall; `README.md`'s is 600 points long, the others 100. Where it is as
++/// `at:<offset> <content>`; F1 scrolls to 900, 0.
++#[component]
++fn Wide() -> impl IntoElement {
++    let at = signal(String::new());
++    let r = component_ref::<nsh_base::Tree>();
++    on_key("f1", move |_| {
++        if let Some(api) = r.api::<TreeApi>() {
++            api.set_scroll_offset(point(px(900.0), px(0.0)));
++        }
++    });
++    view()
++        .child(
++            tree()
++                .items(files())
++                .default_expanded(vec![SharedString::from("src")])
++                .horizontal_scroll(true)
++                .estimated_item_size(px(30.0))
++                .on_scroll(move |e: &TreeEvent| {
++                    if let TreeEvent::Scroll(offset, content, _) = e {
++                        at.set(format!(
++                            "{},{} {}x{}",
++                            offset.x.0, offset.y.0, content.width.0, content.height.0
++                        ));
++                    }
++                })
++                .render_item(|e: &TreeEntry| {
++                    let long = e.id == "README.md";
++                    view()
++                        .w(px(if long { 600.0 } else { 100.0 }))
++                        .h(px(30.0))
++                        .flex_shrink(0.0)
++                        .child(text(e.label.clone()))
++                })
++                .component_ref(&r)
++                .w(px(300.0))
++                .h(px(300.0)),
++        )
++        .child(text(move || format!("at:{}", at.get())))
++}
++
++#[test]
++fn a_horizontal_tree_scrolls_sideways_and_keeps_left_and_right_for_folders() {
++    let mut app = launch(nsh_testing::windowed_root::<Wide>());
++    app.wait_for("role:treeitem[src]").unwrap();
++    // As wide as its longest row, the six rows no taller than the tree.
++    see(&mut app, "at:0,0 600x300");
++    for label in ["src", "README.md"] {
++        let row = format!("role:treeitem[{label}]");
++        let layout = app.screen().layout(&row).unwrap().expect("a row");
++        assert_eq!(layout.bounds.size.width, px(600.0), "{label}");
++    }
++    app.scroll("role:treeitem[lib.rs]", px(120.0)).unwrap();
++    see(&mut app, "at:120,0 600x300");
++    // Left and Right collapse and expand, and scroll nothing.
++    key(&mut app, "tab");
++    key(&mut app, "down");
++    key(&mut app, "left");
++    app.wait_for_gone("role:treeitem[lib.rs]", Duration::from_secs(5))
++        .unwrap();
++    key(&mut app, "right");
++    app.wait_for("role:treeitem[lib.rs]").unwrap();
++    see(&mut app, "at:120,0 600x300");
++    // The app scrolls it, as far as the longest row goes.
++    key(&mut app, "f1");
++    see(&mut app, "at:300,0 600x300");
++}
+diff --git a/crates/nsh-platform-linux/src/input.rs b/crates/nsh-platform-linux/src/input.rs
+index d8897c2..38f8177 100644
+--- a/crates/nsh-platform-linux/src/input.rs
++++ b/crates/nsh-platform-linux/src/input.rs
+@@ -4259,4 +4259,31 @@ mod tests {
+             assert_eq!(widths, [200, 200, 500, 500, 500]);
+         });
+     }
++
++    /// Over a file tree's rows a sideways wheel scrolls the long names, and
++    /// a vertical one the list, though the scroll view nearest the pointer
++    /// is the sideways one; at an edge neither takes the other's.
++    #[test]
++    fn a_sideways_wheel_over_a_tree_moves_its_rows_and_a_vertical_one_the_list() {
++        use crate::gtk_test::{run, show, surface, view, wait_until};
++
++        run(|| {
++            let surface = surface();
++            file_tree(&surface);
++            let v = |id| view(&surface, id);
++            let window = show(&surface);
++            assert!(wait_until(|| v(8).is_mapped() && v(8).width() > 0));
++            let target = |dx, dy| scroll_target(&surface, 100.0, 15.0, dx, dy);
++            let (right, left) = (target(40.0, 0.0), target(-40.0, 0.0));
++            let (down, up) = (target(0.0, 40.0), target(0.0, -40.0));
++            // Most along one axis: that one's.
++            let slanted = target(10.0, 40.0);
++            window.destroy();
++            assert_eq!(right, Some(v(4)), "the rows");
++            assert_eq!(down, Some(v(2)), "the list");
++            assert_eq!(slanted, Some(v(2)), "the list");
++            assert_eq!(left, None, "at the names' start");
++            assert_eq!(up, None, "at the top");
++        });
++    }
+ }
