@@ -676,9 +676,15 @@ The server (`packages/web/server/lib/fs/ripgrep.js`) looks for ripgrep in this o
   grants permission requests by default when no handler is set, and the panel
   loads whatever address the user types. Tab favicons are fetched in this
   session too, so icons behind the page's own login resolve and the app's origin
-  never requests anything from a third-party host. Self-signed loopback HTTPS
-  pages may use an untrusted certificate authority; certificate failures for
-  external hosts and all other certificate errors remain blocked. Its cookies
+  never requests anything from a third-party host. Loopback HTTPS pages still
+  load when the certificate issuer is untrusted. The panel can offer to trust
+  a blocked certificate if Chromium reports an untrusted issuer, a host
+  mismatch, or an invalid date. The prompt is limited to IP addresses. A DNS
+  name never gets one, local names included, because Electron does not say
+  whether a name enforces HSTS; HSTS does not apply to IP addresses (RFC 6797
+  section 8.1.1). Trust applies to that certificate, host,
+  port, and panel session until OpenChamber quits. It overrides all certificate
+  problems Chromium found, even though the prompt shows only one. Its cookies
   and storage are flushed to disk before quitting, because `app.exit()` skips
   Chromium's own shutdown write and a fresh sign-in would be lost. Electron
   drops session cookies (no expiry) on quit, and many sign-ins live in one, so

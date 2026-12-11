@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
 const CLIPBOARD_READ_HOSTNAME = 'localhost';
 const CLIPBOARD_WRITE_PERMISSION = 'clipboard-sanitized-write';
@@ -42,6 +44,27 @@ export const shouldAllowBrowserPanelCertificateError = ({ url, error }) => {
     return parsed.protocol === 'https:' && LOOPBACK_HOSTNAMES.has(parsed.hostname.toLowerCase());
   } catch {
     return false;
+  }
+};
+
+const OVERRIDABLE_CERTIFICATE_ERRORS = new Set([
+  'net::ERR_CERT_AUTHORITY_INVALID',
+  'net::ERR_CERT_COMMON_NAME_INVALID',
+  'net::ERR_CERT_DATE_INVALID',
+]);
+
+// external: https://www.rfc-editor.org/rfc/rfc6797#section-8.1.1 HSTS never applies to an IP literal, and Electron does not say whether a DNS name enforces HSTS, so only IP literals can be trusted.
+const isCertificateExceptionHost = (hostname) => isIP(hostname.startsWith('[') ? hostname.slice(1, -1) : hostname) !== 0;
+
+export const browserPanelCertificateException = ({ url, error, fingerprint }) => {
+  if (!OVERRIDABLE_CERTIFICATE_ERRORS.has(error) || !fingerprint) return null;
+  try {
+    const { protocol, hostname, port } = new URL(url);
+    if (protocol !== 'https:' || !isCertificateExceptionHost(hostname)) return null;
+    const site = `${hostname}:${port || '443'}`;
+    return { site, key: JSON.stringify([site, fingerprint]) };
+  } catch {
+    return null;
   }
 };
 
