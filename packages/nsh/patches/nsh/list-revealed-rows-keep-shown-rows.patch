@@ -1,0 +1,187 @@
+diff --git a/crates/nsh-core/src/core/list.rs b/crates/nsh-core/src/core/list.rs
+index 6b17f53..fa76a85 100644
+--- a/crates/nsh-core/src/core/list.rs
++++ b/crates/nsh-core/src/core/list.rs
+@@ -1381,6 +1381,47 @@ impl ListState {
+             .is_some_and(|kept| row < self.row_of(kept))
+     }
+ 
++    /// Whether item `i`'s cell was placed for it by an earlier layout and
++    /// not moved out of sight since: the row is on screen where it lies.
++    fn shown(&self, i: u32) -> bool {
++        self.by_index
++            .get(&i)
++            .is_some_and(|&slot| self.slots[slot as usize].placed == Some(i))
++    }
++
++    /// Whether item `i`, not shown yet ([`Self::shown`]), lies above every
++    /// row shown in the viewport (at `natural`), with one of them below it:
++    /// it fills the gap a scroll towards the start opened above the rows
++    /// the user sees before its cell was laid out. Measured, it keeps those
++    /// rows in place, as one above the viewport does. A row with a shown
++    /// row above it in view (one inserted under the row being read, the
++    /// rows a fold opens) moves the rows below it as before; so does any row
++    /// when nothing in view is shown yet (the first layout, a jump). Lists
++    /// that keep their distance from the end, or lie in their parent's
++    /// viewport, keep their own rules.
++    fn above_the_shown_rows(&self, i: u32, natural: f32) -> bool {
++        if self.inverted || self.parent || self.viewport <= 0.0 || self.shown(i) {
++            return false;
++        }
++        let row = self.row_of(i);
++        let end = natural + self.viewport;
++        let body = self.blocks().body;
++        let rows = self.row_count();
++        let mut r = self.find_row((natural - body).max(0.0) as f64);
++        while r < rows {
++            let first = r * self.columns;
++            if self.item_at(first) >= end {
++                return false;
++            }
++            let last = (first + self.columns).min(self.count);
++            if (first..last).any(|item| self.shown(item)) {
++                return row < r;
++            }
++            r += 1;
++        }
++        false
++    }
++
+     /// The row the viewport starts in, by its first item, and how far
+     /// past the row's start the viewport starts, in natural coordinates
+     /// (`ref.measureScrollPosition()`); `None` without items or a
+@@ -2214,6 +2255,13 @@ impl ListState {
+     /// below it moving; in an inverted list that keeps the visible rows,
+     /// one ending below the viewport's top keeps its top (its end) instead,
+     /// the rows above it staying.
++    ///
++    /// A row whose cell was not placed for it before this layout and that
++    /// lies above every row shown in the viewport counts as above the
++    /// visible rows too ([`Self::above_the_shown_rows`]): a scroll towards
++    /// the start whose rows reach the screen a few frames late has them
++    /// laid out whole inside the viewport, in the gap above the rows the
++    /// user sees, and their estimates must not move those.
+     pub(super) fn measured(&mut self, i: u32, size: f32) -> f32 {
+         if i >= self.count {
+             return 0.0;
+@@ -2234,7 +2282,8 @@ impl ListState {
+         let above_viewport = (row_start < natural
+             && (row_start + before <= natural
+                 || (unseen && self.cut_above_a_row_in_view(row, natural))))
+-            || (unseen && self.above_kept_item(row));
++            || (unseen && self.above_kept_item(row))
++            || self.above_the_shown_rows(i, natural);
+         // An inverted list lays its rows out from the bottom, but each row
+         // still reads from its top, where a measured row that changes keeps
+         // its place: one ending below the viewport's top moves the rows
+@@ -3356,6 +3405,110 @@ mod tests {
+         assert_eq!(l.item_at(21) - l.offset, 170.0);
+     }
+ 
++    /// The rows 100..=116 of a list estimated at 96 points shown in an 800
++    /// point viewport that starts at row 100, measured and placed.
++    fn shown_from_row_100() -> ListState {
++        let mut l = list(200, 96.0, 800.0);
++        l.offset = 9600.0;
++        let mut binds = Vec::new();
++        l.update_window(&mut binds);
++        for (slot, index) in binds {
++            l.add_slot_cell(CellSlot::Item(slot), 100 + slot);
++            l.rendered(100 + slot, index);
++        }
++        for i in 100..=116 {
++            assert_eq!(measure(&mut l, i, 96.0), 0.0, "{i}");
++            l.place(i);
++        }
++        l
++    }
++
++    /// A scroll towards the start reaches the screen before the rows it
++    /// reveals were laid out (a fast wheel): they are measured whole in
++    /// view, above the rows shown there. Smaller or larger than their
++    /// estimate, in any order, they keep the shown rows where they are, so
++    /// the content does not jump and the end stays where the scroll goes.
++    #[test]
++    fn rows_revealed_above_the_shown_rows_keep_them_in_place() {
++        for size in [40.0, 150.0] {
++            for order in [[97, 98, 99], [99, 98, 97], [98, 97, 99]] {
++                let case = format!("{size}, {order:?}");
++                let mut l = shown_from_row_100();
++                let offset = l.offset;
++                l.reported(offset - 300.0, 0);
++                // Row 96 is cut by the viewport's start; 97..=99 lie whole
++                // in view above row 100, none of them placed yet.
++                assert_eq!(in_viewport(&l, 100), 300.0, "{case}");
++                assert!(in_viewport(&l, 97) >= 0.0, "{case}");
++                let scroll: f32 = order.map(|i| measure(&mut l, i, size)).iter().sum();
++                assert_eq!(scroll, 3.0 * (size - 96.0), "{case}");
++                assert_eq!(in_viewport(&l, 100), 300.0, "{case}");
++                assert_eq!(in_viewport(&l, 116), 300.0 + 16.0 * 96.0, "{case}");
++            }
++        }
++    }
++
++    /// A row with a shown row above it in view (one a fold opened under the
++    /// row being read) moves the rows below it, as before; so does a shown
++    /// row measured again, and any row when nothing in view is shown yet.
++    #[test]
++    fn rows_below_a_shown_row_or_with_none_shown_move_the_rows_below() {
++        let mut l = shown_from_row_100();
++        l.splice(103, 0, 1);
++        l.take_splice_anchor();
++        assert_eq!(measure(&mut l, 103, 40.0), 0.0);
++        assert_eq!(in_viewport(&l, 102), 2.0 * 96.0);
++        assert_eq!(in_viewport(&l, 104), 3.0 * 96.0 + 40.0);
++        // Row 100, shown, measured again keeps its start.
++        assert_eq!(measure(&mut l, 100, 120.0), 0.0);
++        assert_eq!(in_viewport(&l, 100), 0.0);
++        // Nothing placed: rows measured in view do not scroll.
++        let mut l = list(200, 96.0, 800.0);
++        l.offset = 9600.0;
++        assert_eq!(measure(&mut l, 101, 40.0), 0.0);
++        assert_eq!(in_viewport(&l, 100), 0.0);
++    }
++
++    /// Rows the app keeps (`keptIndices`) are placed wherever they are, so
++    /// they count as shown: one far above the viewport measured again keeps
++    /// the visible rows as any row above does, and one the scroll brought
++    /// into view before its neighbors is a shown row. It keeps its place
++    /// when measured again, the unplaced row revealed above it keeps it in
++    /// place, and the unplaced row below it moves the rows below.
++    #[test]
++    fn kept_rows_placed_before_count_as_shown() {
++        let mut l = list(200, 96.0, 800.0);
++        l.set_kept_app(vec![20, 98]);
++        l.offset = 9600.0;
++        let mut binds = Vec::new();
++        l.update_window(&mut binds);
++        for (slot, index) in binds {
++            l.add_slot_cell(CellSlot::Item(slot), 100 + slot);
++            l.rendered(100 + slot, index);
++        }
++        for i in [20, 98].into_iter().chain(100..=116) {
++            assert_eq!(measure(&mut l, i, 96.0), 0.0, "{i}");
++            l.place(i);
++        }
++        let offset = l.offset;
++        l.reported(offset - 300.0, 0);
++        assert_eq!(in_viewport(&l, 98), 108.0);
++        // Far above, outside the window: as any row above the viewport.
++        assert_eq!(measure(&mut l, 20, 150.0), 54.0);
++        assert_eq!(in_viewport(&l, 98), 108.0);
++        // In view and shown: it keeps its start, the rows below move.
++        assert_eq!(measure(&mut l, 98, 150.0), 0.0);
++        assert_eq!(in_viewport(&l, 98), 108.0);
++        assert_eq!(in_viewport(&l, 100), 354.0);
++        // Revealed above it: the kept row stays where it is.
++        assert_eq!(measure(&mut l, 97, 40.0), -56.0);
++        assert_eq!(in_viewport(&l, 98), 108.0);
++        // Revealed below it: the rows below move.
++        assert_eq!(measure(&mut l, 99, 40.0), 0.0);
++        assert_eq!(in_viewport(&l, 98), 108.0);
++        assert_eq!(in_viewport(&l, 100), 298.0);
++    }
++
+     #[test]
+     fn rows_measured_in_or_below_the_first_row_in_view_move_the_rows_below() {
+         // A row whole in view: the rows below it move.
