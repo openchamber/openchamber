@@ -8,3 +8,4 @@ web-transcript-native-scrollbar.patch
 ../nsh-js-locale-compare-hook.patch
 ../nsh-linux-dialog-before-window-opens.patch
 diff-marks.patch
+diff-scroll-to-position.patch

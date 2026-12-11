@@ -1,0 +1,587 @@
+diff --git a/crates/nsh-base/src/diff/controller.rs b/crates/nsh-base/src/diff/controller.rs
+index 6a3f429..c26cec2 100644
+--- a/crates/nsh-base/src/diff/controller.rs
++++ b/crates/nsh-base/src/diff/controller.rs
+@@ -782,6 +782,11 @@ pub(crate) struct Dv {
+     pub(crate) nav: Rc<Cell<Option<super::review::Nav>>>,
+     /// The app's marks (`marks`), by line.
+     pub(crate) marks: Memo<Marks>,
++    /// Where the ref scrolled to last (`scrollToPosition`).
++    pub(crate) position: Signal<Option<super::DiffPosition>>,
++    /// The views standing there, in the old side and in the new one (or the
++    /// one column).
++    pub(crate) position_view: [ElementRef; 2],
+     /// The rows made last.
+     rows_window: crate::window::RowWindow,
+     /// A jump the ref asked for before the first layout, made once the
+@@ -791,9 +796,10 @@ pub(crate) struct Dv {
+ 
+ /// Where the ref asked to scroll before the first layout.
+ #[derive(Debug, Clone)]
+-enum Jump {
++pub(crate) enum Jump {
+     File(String),
+     Hunk(usize),
++    Position(super::DiffPosition, ScrollAlignment),
+ }
+ 
+ impl Dv {
+@@ -827,6 +833,8 @@ impl Dv {
+             hscroll_x: Rc::default(),
+             nav: Rc::default(),
+             marks: computed(move || props.marks.with(|list| marks::by_line(list))),
++            position: signal(None),
++            position_view: [element_ref(), element_ref()],
+             rows_window: Default::default(),
+             pending_jump: Rc::default(),
+         };
+@@ -1193,7 +1201,7 @@ impl Dv {
+     /// reaches an app as the view mounts, before it has a size or its rows
+     /// their wrapped heights. The last jump asked for is made. `true` when
+     /// kept.
+-    fn wait_for_layout(&self, jump: Jump) -> bool {
++    pub(crate) fn wait_for_layout(&self, jump: Jump) -> bool {
+         if self.laid_out() {
+             *self.pending_jump.borrow_mut() = None;
+             return false;
+@@ -1236,6 +1244,9 @@ impl Dv {
+                 Jump::Hunk(index) if index < dv.st.borrow().model.hunks.len() => {
+                     dv.scroll_to_hunk(index, false)
+                 }
++                Jump::Position(position, align) => {
++                    dv.scroll_to_position(position, align);
++                }
+                 _ => {}
+             }
+         });
+diff --git a/crates/nsh-base/src/diff/files.rs b/crates/nsh-base/src/diff/files.rs
+index 41655bb..e1973d3 100644
+--- a/crates/nsh-base/src/diff/files.rs
++++ b/crates/nsh-base/src/diff/files.rs
+@@ -25,7 +25,7 @@ use nsh_core::prelude::*;
+ use ropey::Rope;
+ 
+ use super::{
+-    DiffFile, DiffFileStatus, DiffHunk, DiffViewPart,
++    DiffFile, DiffFileStatus, DiffHunk, DiffSide, DiffViewPart,
+     controller::Dv,
+     layout::{self, Expansions, Header, Layout, Options, Row},
+     model::{self, DiffModel, Hunk},
+@@ -428,6 +428,18 @@ impl Files {
+         self.collapsed.contains(path).then(|| path.to_string())
+     }
+ 
++    /// The path of the collapsed file that has line `line` of `side` (in
++    /// the joined texts).
++    pub(crate) fn collapsed_file_of_line(&self, side: DiffSide, line: usize) -> Option<String> {
++        // A file with no line of the side starts where the next one does.
++        let f = self.sections.iter().rfind(|f| match side {
++            DiffSide::Old => f.old_at <= line,
++            DiffSide::New => f.new_at <= line,
++        })?;
++        let path = f.file.path.as_str();
++        self.collapsed.contains(path).then(|| path.to_string())
++    }
++
+     fn section_of_hunk(&self, index: u32) -> Option<&FileSection> {
+         self.sections
+             .iter()
+@@ -670,6 +682,20 @@ Binary files a/logo.png and b/logo.png differ
+         assert_eq!(files.set_collapsed("missing", None), None);
+     }
+ 
++    #[test]
++    fn a_line_s_collapsed_file_is_found_on_its_side() {
++        let mut files = Files::default();
++        files.set(join(PATCH, None, false).sections);
++        let of = |files: &Files, side, line| files.collapsed_file_of_line(side, line);
++        assert_eq!(of(&files, DiffSide::Old, 0), None);
++        files.set_collapsed("c.txt", Some(true));
++        // c.txt starts at joined old line 5 and new line 6.
++        assert_eq!(of(&files, DiffSide::Old, 4), None);
++        assert_eq!(of(&files, DiffSide::Old, 5).as_deref(), Some("c.txt"));
++        assert_eq!(of(&files, DiffSide::New, 5), None);
++        assert_eq!(of(&files, DiffSide::New, 6).as_deref(), Some("c.txt"));
++    }
++
+     #[test]
+     fn collapsed_files_stay_collapsed_while_the_patch_has_them() {
+         let mut files = Files::default();
+diff --git a/crates/nsh-base/src/diff/marks.rs b/crates/nsh-base/src/diff/marks.rs
+index 108de48..03387ea 100644
+--- a/crates/nsh-base/src/diff/marks.rs
++++ b/crates/nsh-base/src/diff/marks.rs
+@@ -52,7 +52,7 @@ pub(crate) fn by_line(list: &[DiffMark]) -> Marks {
+ /// The bytes each UTF-16 unit of `line` takes with the line's tabs
+ /// expanded: those of the character the unit is in (both units of a
+ /// surrogate pair give the pair's, a tab's gives its spaces).
+-fn units(line: &str) -> Vec<Range<usize>> {
++pub(super) fn units(line: &str) -> Vec<Range<usize>> {
+     let mut out = Vec::with_capacity(line.len());
+     let (mut at, mut column) = (0, 0);
+     for c in line.chars() {
+diff --git a/crates/nsh-base/src/diff/mod.rs b/crates/nsh-base/src/diff/mod.rs
+index db14064..bd14802 100644
+--- a/crates/nsh-base/src/diff/mod.rs
++++ b/crates/nsh-base/src/diff/mod.rs
+@@ -12,6 +12,7 @@ mod marks;
+ mod model;
+ mod parts;
+ mod patch;
++mod position;
+ mod review;
+ mod view;
+ 
+@@ -224,6 +225,33 @@ pub struct DiffMark {
+     pub color: Option<Hsla>,
+ }
+ 
++/// Characters of a line of a [`DiffView`] (the ref's `scrollToPosition`).
++/// Columns are UTF-16 units of the line's text, as [`DiffMark`]'s offsets.
++#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, JsObject)]
++#[non_exhaustive]
++pub struct DiffPosition {
++    /// The side of its line.
++    pub side: DiffSide,
++    /// Its line's index in the diff's text for this side, from 0.
++    pub line: u32,
++    /// The first character (default the line's first).
++    #[prop(default)]
++    pub column: u32,
++    /// The character after the last (default that after `column`'s).
++    #[prop(skip_none)]
++    pub end_column: Option<u32>,
++}
++
++/// How the ref's `scrollToPosition` places a position.
++#[derive(Debug, Clone, Copy, Default, PartialEq, JsObject)]
++#[non_exhaustive]
++pub struct DiffScrollOptions {
++    /// Where its line goes in the scroll views around (default at the
++    /// start).
++    #[prop(default)]
++    pub align: ScrollAlignment,
++}
++
+ /// How a file of a [`DiffView`]'s patch changed, in git's terms.
+ #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PropEnum)]
+ pub enum DiffFileStatus {
+@@ -553,6 +581,25 @@ impl DiffViewApi {
+         self.dv.hunk_bounds()
+     }
+ 
++    /// Scrolls the characters at `position` into view at once: their line
++    /// where `options` says, in the view's own rows and in every scroll
++    /// view around the diff (a `List` around it stays where it is), and as
++    /// little sideways as shows them. Unchanged lines collapsed over the
++    /// line open, as does its file.
++    ///
++    /// The top of the line among the rows (the content `onScroll` reports
++    /// the size of), `null` while it does not show yet: call again once the
++    /// rows just opened are laid out. Called before the first layout, it
++    /// scrolls once the view has a size.
++    pub fn scroll_to_position(
++        &self,
++        position: DiffPosition,
++        options: Option<DiffScrollOptions>,
++    ) -> Option<Points> {
++        let align = options.unwrap_or_default().align;
++        self.dv.scroll_to_position(position, align)
++    }
++
+     /// How far the rows are scrolled down (`x` is always 0: each side
+     /// scrolls horizontally on its own).
+     pub fn scroll_offset(&self) -> Point<Points> {
+diff --git a/crates/nsh-base/src/diff/position.rs b/crates/nsh-base/src/diff/position.rs
+new file mode 100644
+index 0000000..389c151
+--- /dev/null
++++ b/crates/nsh-base/src/diff/position.rs
+@@ -0,0 +1,332 @@
++//! The ref's `scrollToPosition`: shows the line of a position, places an
++//! empty view over its characters and has the scroll views around bring
++//! that into view (`reveal`), which the core works out from the layout of
++//! the same commit.
++
++use std::ops::Range;
++
++use nsh_core::{RevealOptions, prelude::*};
++
++use super::{
++    DiffExpand, DiffLayout, DiffPosition, DiffSide,
++    controller::{Dv, Jump, expand_tabs, line_at},
++    geometry::wrap_starts,
++    layout::Row,
++    marks::units,
++    view::PAD,
++};
++use crate::editor::controller::text_width;
++
++/// Lines a collapsed gap opens past the line scrolled to.
++const PAST: usize = 20;
++
++/// Where the characters from column `column` to `end` of `line` show: the
++/// wrapped line the first is on (`starts`, as [`wrap_starts`] gives them),
++/// and their bytes in that line of the text with its tabs expanded, after
++/// the bytes it starts at.
++fn place(
++    units: &[Range<usize>],
++    starts: &[usize],
++    column: u32,
++    end: Option<u32>,
++) -> (usize, Range<usize>) {
++    let len = units.last().map_or(0, |unit| unit.end);
++    let column = column as usize;
++    let from = units.get(column).map_or(len, |unit| unit.start);
++    // At least the first character, up to the line's end.
++    let last = end.map_or(column, |end| {
++        (end as usize).max(column.saturating_add(1)) - 1
++    });
++    let to = units.get(last).map_or(len, |unit| unit.end);
++    let wrapped = starts.partition_point(|s| *s <= from).saturating_sub(1);
++    let next = starts.get(wrapped + 1).copied().unwrap_or(len);
++    (wrapped, from..to.min(next).max(from))
++}
++
++/// How to open the gap that hides line `line` of `side` (of `total` lines)
++/// in `rows`: the gap, the end it opens from and how many lines. `None`
++/// when no gap hides it.
++fn opening(
++    rows: &[Row],
++    side: DiffSide,
++    line: usize,
++    total: usize,
++) -> Option<(usize, DiffExpand, usize)> {
++    let mut separator = None;
++    for row in rows.iter().map(Some).chain([None]) {
++        if let Some(Row::Separator {
++            gap,
++            lines: lines @ 1..,
++            first,
++            last,
++            ..
++        }) = row
++        {
++            separator = Some((*gap, *lines, *first, *last));
++            continue;
++        }
++        // The side's line below the separator: it hides those before.
++        let below = match row {
++            Some(row) => line_at(row, side),
++            None => Some(total),
++        };
++        let Some(below) = below else {
++            continue;
++        };
++        let Some((gap, lines, first, last)) = separator.take() else {
++            continue;
++        };
++        if line >= below {
++            continue;
++        }
++        let above = below.saturating_sub(lines);
++        if line < above {
++            return None;
++        }
++        let (from_above, from_below) = (line - above + 1, below - line);
++        // The first gap opens upward and the last downward only.
++        let up = match (first, last) {
++            (true, false) => true,
++            (false, true) => false,
++            _ => from_below < from_above,
++        };
++        return Some(match up {
++            true => (gap, DiffExpand::Up, from_below.saturating_add(PAST)),
++            false => (gap, DiffExpand::Down, from_above.saturating_add(PAST)),
++        });
++    }
++    None
++}
++
++impl Dv {
++    /// Scrolls `position` into view, `align`ed vertically: the top of its
++    /// line among the rows, `None` while it does not show.
++    pub(crate) fn scroll_to_position(
++        &self,
++        position: DiffPosition,
++        align: ScrollAlignment,
++    ) -> Option<Points> {
++        if self.wait_for_layout(Jump::Position(position, align)) {
++            return None;
++        }
++        let opened = self.show_line(position.side, position.line as usize);
++        // Kept when the rows do not show it (another text): the box is empty
++        // then, and nothing scrolls.
++        self.position.set(Some(position));
++        let side =
++            (self.props.layout.get_untracked() == DiffLayout::Split).then_some(position.side);
++        let shown = untracked(|| self.position_box(side))?;
++        // The last scroll asked for wins.
++        self.nav.set(None);
++        let view = usize::from(side != Some(DiffSide::Old));
++        self.position_view[view].reveal(
++            RevealOptions::default()
++                .vertical(align)
++                .horizontal(ScrollAlignment::Nearest)
++                .animated(false),
++        );
++        (!opened).then(|| shown.origin.y + self.content_inset_untracked().top)
++    }
++
++    /// Opens what hides line `line` of `side`, if anything does.
++    fn show_line(&self, side: DiffSide, line: usize) -> bool {
++        let (file, gap) = {
++            let st = self.st.borrow();
++            let total = match side {
++                DiffSide::Old => st.old.lines(),
++                DiffSide::New => st.new.lines(),
++            };
++            if line >= total {
++                return false;
++            }
++            (
++                st.files.collapsed_file_of_line(side, line),
++                opening(&st.rows, side, line, total),
++            )
++        };
++        if let Some(path) = file {
++            self.set_file_collapsed(&path, Some(false));
++        } else if let Some((gap, direction, lines)) = gap {
++            self.expand(gap, direction, lines);
++        } else {
++            return false;
++        }
++        true
++    }
++
++    /// The box of the position scrolled to last, in the text of the column
++    /// of `side` (`None`: unified); `None` when its line does not show
++    /// there.
++    pub(crate) fn position_box(&self, side: Option<DiffSide>) -> Option<Bounds<Points>> {
++        self.rev.get();
++        self.geo.get();
++        let position = self.position.get()?;
++        if side.is_some_and(|side| side != position.side) {
++            return None;
++        }
++        let st = self.st.borrow();
++        let row = st.row_of(position.side, position.line as usize)?;
++        let text = match position.side {
++            DiffSide::Old => st.old.line(position.line as usize),
++            DiffSide::New => st.new.line(position.line as usize),
++        };
++        let shown = expand_tabs(text);
++        let starts = match st.wrap_columns {
++            Some(columns) => wrap_starts(&shown, columns),
++            None => vec![0],
++        };
++        let (wrapped, range) = place(&units(text), &starts, position.column, position.end_column);
++        let lh = st.font.line_height;
++        let y = st.geometry.top(row) + lh * wrapped as f32;
++        // Wrapped lines, and a terminal's cut ones, never scroll sideways.
++        if st.wrap_columns.is_some() || crate::terminal::is_terminal() {
++            return Some(bounds(point(px(0.0), y), size(px(1.0), lh)));
++        }
++        // Measured as it is drawn, whatever fonts its characters come from,
++        // within the room the side's text has: past it nothing scrolls.
++        let css = st.font.css();
++        let room = st
++            .text_width(DiffSide::Old)
++            .max(st.text_width(DiffSide::New));
++        let right = text_width(&css, &shown[..range.end]).min(room);
++        let left = text_width(&css, &shown[..range.start]).min(right);
++        Some(bounds(
++            point(left + px(PAD), y),
++            size((right - left).max(px(1.0)), lh),
++        ))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::diff::{
++        geometry::Geometry,
++        layout::{Expansions, Layout, Options, rows},
++        model::DiffModel,
++    };
++
++    /// The wrapped line and the text at `column..end` of `line`, wrapped at
++    /// `wrap` columns.
++    fn at(line: &str, column: u32, end: Option<u32>, wrap: Option<usize>) -> (usize, String) {
++        let shown = expand_tabs(line);
++        let starts = wrap.map_or(vec![0], |columns| wrap_starts(&shown, columns));
++        let (wrapped, range) = place(&units(line), &starts, column, end);
++        (wrapped, shown[range].to_string())
++    }
++
++    #[test]
++    fn a_position_is_in_utf16_units() {
++        assert_eq!(at("let слово = 1", 4, Some(9), None), (0, "слово".into()));
++        assert_eq!(at("а🙂б", 3, None, None), (0, "б".into()));
++        // Half of a surrogate pair is the whole emoji.
++        assert_eq!(at("а🙂б", 2, None, None), (0, "🙂".into()));
++        assert_eq!(at("\tfoo", 1, Some(4), None), (0, "foo".into()));
++        // Past the line, at its end; an end before the start, one character.
++        assert_eq!(at("слово", 99, Some(120), None), (0, String::new()));
++        assert_eq!(at("слово", u32::MAX, Some(u32::MAX), None).0, 0);
++        assert_eq!(at("слово", 3, Some(99), None), (0, "во".into()));
++        assert_eq!(at("слово", 3, Some(1), None), (0, "в".into()));
++        assert_eq!(at("", 0, None, None), (0, String::new()));
++    }
++
++    #[test]
++    fn a_position_is_on_its_wrapped_line() {
++        let line = "aaaa bbbb cccc";
++        assert_eq!(at(line, 2, None, Some(5)), (0, "a".into()));
++        assert_eq!(at(line, 5, Some(9), Some(5)), (1, "bbbb".into()));
++        // One that goes on in the next line: where it starts.
++        assert_eq!(at(line, 7, Some(12), Some(5)), (1, "bb ".into()));
++        assert_eq!(at(line, 99, None, Some(5)).0, 2);
++    }
++
++    #[test]
++    fn a_line_s_top_is_below_the_wrapped_lines_and_annotations_above_it() {
++        // Three rows of one change: the first wraps in three and has an
++        // annotation of 50 under it.
++        let g = Geometry::new(&[3, 2, 1], &[px(50.0)], px(20.0));
++        let (wrapped, _) = place(&units("aaaa bbbb"), &wrap_starts("aaaa bbbb", 5), 6, None);
++        assert_eq!(g.top(1) + px(20.0) * wrapped as f32, px(130.0));
++    }
++
++    /// `count` lines, those in `changed` changed in the new text, and
++    /// `added` lines put before the first.
++    fn texts(count: usize, changed: &[usize], added: usize) -> (String, String) {
++        let old: String = (0..count).map(|i| format!("line {i}\n")).collect();
++        let mut new: String = (0..added).map(|i| format!("added {i}\n")).collect();
++        for i in 0..count {
++            match changed.contains(&i) {
++                true => new.push_str(&format!("changed {i}\n")),
++                false => new.push_str(&format!("line {i}\n")),
++            }
++        }
++        (old, new)
++    }
++
++    /// Opens what hides line `line` of `side` once: the opening, and
++    /// whether the line shows then.
++    fn open(
++        (old, new): &(String, String),
++        side: DiffSide,
++        line: usize,
++        layout: Layout,
++    ) -> (Option<(usize, DiffExpand, usize)>, bool) {
++        let model = DiffModel::compute(old, new);
++        let options = Options {
++            layout,
++            ..Options::default()
++        };
++        let total = match side {
++            DiffSide::Old => old.lines().count(),
++            DiffSide::New => new.lines().count(),
++        };
++        let mut expansions = Expansions::default();
++        let before = rows(&model, old, new, &options, &expansions);
++        let found = opening(&before, side, line, total);
++        if let Some((gap, direction, lines)) = found {
++            expansions.expand(gap, direction == DiffExpand::Up, lines);
++        }
++        let after = rows(&model, old, new, &options, &expansions);
++        let shows = after.iter().any(|row| line_at(row, side) == Some(line));
++        (found, shows)
++    }
++
++    #[test]
++    fn a_collapsed_line_opens_from_the_nearer_change() {
++        let texts = texts(1000, &[300, 700], 0);
++        for layout in [Layout::Split, Layout::Unified] {
++            let new = |line| open(&texts, DiffSide::New, line, layout);
++            // Gap 1 hides lines 304 to 696: three shown beside each change.
++            assert_eq!(new(310), (Some((1, DiffExpand::Down, 27)), true));
++            assert_eq!(new(690), (Some((1, DiffExpand::Up, 27)), true));
++            // The first gap opens upward, the last downward.
++            assert_eq!(new(10), (Some((0, DiffExpand::Up, 307)), true));
++            assert_eq!(new(990), (Some((2, DiffExpand::Down, 307)), true));
++        }
++    }
++
++    #[test]
++    fn a_collapsed_line_counts_on_its_own_side() {
++        // Five lines more above on the new side.
++        let texts = texts(100, &[], 5);
++        let split = |side, line| open(&texts, side, line, Layout::Split);
++        assert_eq!(
++            split(DiffSide::New, 50),
++            (Some((1, DiffExpand::Down, 63)), true)
++        );
++        assert_eq!(
++            split(DiffSide::Old, 45),
++            (Some((1, DiffExpand::Down, 63)), true)
++        );
++    }
++
++    #[test]
++    fn a_line_that_shows_or_is_not_there_opens_nothing() {
++        let texts = texts(100, &[50], 0);
++        for line in [48, 50, 52, 100, usize::MAX] {
++            let (found, _) = open(&texts, DiffSide::New, line, Layout::Unified);
++            assert_eq!(found, None, "line {line}");
++        }
++        assert_eq!(opening(&[], DiffSide::New, 0, 0), None);
++    }
++}
+diff --git a/crates/nsh-base/src/diff/view.rs b/crates/nsh-base/src/diff/view.rs
+index 8d9eb51..a3301eb 100644
+--- a/crates/nsh-base/src/diff/view.rs
++++ b/crates/nsh-base/src/diff/view.rs
+@@ -583,14 +583,32 @@ fn content(dv: Dv, column: Column, rows: Memo<Vec<usize>>) -> impl IntoElement {
+             props,
+             DiffViewPart::Content,
+         )
+-        .child(each(
+-            rows,
+-            |row: &usize| *row,
+-            move |row, _| line_row(dv.clone(), row.get_untracked(), column, lh.clone()),
+-        )),
++        .child(each(rows, |row: &usize| *row, {
++            let dv = dv.clone();
++            move |row, _| line_row(dv.clone(), row.get_untracked(), column, lh.clone())
++        }))
++        .child(position_view(dv, column)),
+     )
+ }
+ 
++/// An empty view where the ref scrolled to last in `column`, for the scroll
++/// views around to bring into view.
++fn position_view(dv: Dv, column: Column) -> impl IntoElement {
++    let side = column.side();
++    let place = {
++        let dv = dv.clone();
++        computed(move || dv.position_box(side).unwrap_or_default())
++    };
++    view()
++        .element_ref(&dv.position_view[usize::from(column != Column::Old)])
++        .absolute()
++        .pointer_events(PointerEvents::None)
++        .top(move || Length::from(place.get().origin.y))
++        .left(move || Length::from(place.get().origin.x))
++        .w(move || Length::from(place.get().size.width))
++        .h(move || Length::from(place.get().size.height))
++}
++
+ fn line_row(
+     dv: Dv,
+     row: usize,
+diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
+index 3f5789b..000e8f8 100644
+--- a/crates/nsh-base/src/lib.rs
++++ b/crates/nsh-base/src/lib.rs
+@@ -114,7 +114,7 @@ use nsh_core::element::{ComponentSpec, Registry};
+ pub use nsh_core::element::{Input, input};
+ 
+ #[cfg(feature = "editor")]
+-pub use crate::diff::DiffMark;
++pub use crate::diff::{DiffMark, DiffPosition, DiffScrollOptions};
+ #[cfg(feature = "emoji-picker")]
+ pub use crate::emoji_picker::{
+     EmojiAnnotation, EmojiEntry, EmojiGroup, EmojiGroupId, EmojiGroupLabels, EmojiPicker,
