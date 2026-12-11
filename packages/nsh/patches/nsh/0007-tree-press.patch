@@ -1,0 +1,575 @@
+diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
+index 1be7696..487ed46 100644
+--- a/crates/nsh-base/src/lib.rs
++++ b/crates/nsh-base/src/lib.rs
+@@ -281,7 +281,10 @@ pub use crate::{
+         toolbar_group, toolbar_separator,
+     },
+     tooltip::{Tooltip, TooltipElement, TooltipEvent, TooltipProps, tooltip},
+-    tree::{Tree, TreeApi, TreeElement, TreeEntry, TreeEvent, TreeItem, TreeProps, tree},
++    tree::{
++        Tree, TreeActionReason, TreeApi, TreeElement, TreeEntry, TreeEvent, TreeItem, TreeProps,
++        TreeSelectReason, tree,
++    },
+ };
+ #[cfg(feature = "editor")]
+ pub use crate::{
+diff --git a/crates/nsh-base/src/tree.rs b/crates/nsh-base/src/tree.rs
+index 8041d51..c2d0a65 100644
+--- a/crates/nsh-base/src/tree.rs
++++ b/crates/nsh-base/src/tree.rs
+@@ -45,7 +45,7 @@ use std::{
+ use nsh_core::{
+     AccessibilityState,
+     element::{Style, TextPartStyle, layout_rtl},
+-    keymap::When,
++    keymap::{Modifiers, When},
+     prelude::*,
+     time::now,
+ };
+@@ -97,6 +97,13 @@ pub struct TreeItem {
+     /// says.
+     #[prop(default)]
+     pub disabled: bool,
++    /// A row that says something rather than an item to act on (a folder
++    /// that could not load, with its Retry): the keys and typeahead pass
++    /// over it and presses on it do nothing, as `disabled`, but it is not
++    /// dimmed (no `disabled:` styles) and screen readers read it as a group
++    /// rather than an item of the tree. The controls in it work.
++    #[prop(default)]
++    pub inert: bool,
+ }
+ 
+ impl TreeItem {
+@@ -132,6 +139,12 @@ impl TreeItem {
+         self.disabled = disabled;
+         self
+     }
++
++    /// Whether it is a row to read rather than act on ([`TreeItem::inert`]).
++    pub fn inert(mut self, inert: bool) -> Self {
++        self.inert = inert;
++        self
++    }
+ }
+ 
+ /// An item's row as `renderItem` draws it: what the item is, never its
+@@ -153,6 +166,8 @@ pub struct TreeEntry {
+     pub folder: bool,
+     /// The item's `disabled`.
+     pub disabled: bool,
++    /// The item's `inert`.
++    pub inert: bool,
+ }
+ 
+ /// A node of the flattened items.
+@@ -168,6 +183,7 @@ struct Node {
+     end: u32,
+     folder: bool,
+     disabled: bool,
++    inert: bool,
+     /// Its row key, hashed.
+     key: u64,
+ }
+@@ -214,6 +230,7 @@ impl Flat {
+                 end: at + 1,
+                 folder: item.expandable || !item.children.is_empty(),
+                 disabled: item.disabled,
++                inert: item.inert,
+                 key: hash(&item.id),
+             });
+             self.index.entry(item.id.clone()).or_insert(at);
+@@ -236,8 +253,9 @@ impl Flat {
+         self.nodes.get(node).is_some_and(|n| n.folder)
+     }
+ 
++    /// Whether the user can act on `node`.
+     fn enabled(&self, node: usize) -> bool {
+-        self.nodes.get(node).is_some_and(|n| !n.disabled)
++        (self.nodes.get(node)).is_some_and(|n| !n.disabled && !n.inert)
+     }
+ 
+     fn id(&self, node: usize) -> Option<SharedString> {
+@@ -279,6 +297,7 @@ impl Flat {
+             depth: n.depth,
+             folder: n.folder,
+             disabled: n.disabled,
++            inert: n.inert,
+         })
+     }
+ }
+@@ -499,6 +518,26 @@ pub struct TreeProps {
+     pub empty: Prop<Option<Slot>>,
+ }
+ 
++/// How the user selected an item (`onSelectedChange`'s `reason`).
++#[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
++pub enum TreeSelectReason {
++    /// A press on its row.
++    Press,
++    /// A key: an arrow, Home or End, typeahead.
++    Key,
++}
++
++/// How the user acted on an item (`onAction`'s `reason`).
++#[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
++pub enum TreeActionReason {
++    /// A double press on its row.
++    DoublePress,
++    /// Return on a selected leaf.
++    Return,
++    /// An assistive technology's press on a leaf, which comes once.
++    Accessibility,
++}
++
+ /// The events of a [`Tree`].
+ #[derive(Debug, Clone, PartialEq, Event)]
+ pub enum TreeEvent {
+@@ -508,9 +547,10 @@ pub enum TreeEvent {
+     #[args(expanded)]
+     ExpandedChange(Vec<SharedString>),
+     /// The user selected another item (a press, the arrows, Home or End,
+-    /// typeahead): its id. Set `selected` to follow it.
+-    #[args(selected)]
+-    SelectedChange(SharedString),
++    /// typeahead): its id, and which of them (`reason`: `"press"` or
++    /// `"key"`). Set `selected` to follow it.
++    #[args(selected, reason)]
++    SelectedChange(SharedString, TreeSelectReason),
+     /// The user expanded the item of `id` (`gpui-base`'s
+     /// `TreeEvent::Expanded`), after `onExpandedChange`.
+     #[args(id)]
+@@ -519,14 +559,25 @@ pub enum TreeEvent {
+     /// `TreeEvent::Collapsed`), after `onExpandedChange`.
+     #[args(id)]
+     Collapse(SharedString),
+-    /// The user acted on the item of `id`: Return on a selected leaf (on
+-    /// a folder Return expands or collapses it), or a double press (a
+-    /// double click, a double tap) on any item, after the press's own
+-    /// events. Open a file here, not in `onSelectedChange`, which the
+-    /// arrows report row by row. Disabled items and a disabled tree never
+-    /// report it. `gpui-base` has none (`docs/dev/api-naming.md`).
+-    #[args(id)]
+-    Action(SharedString),
++    /// The user pressed the row of `id`, after the press's other events and
++    /// before the `onAction` of a double press: the presses in a row
++    /// (`clickCount`: 1, then 2 for a double press; 0 for an assistive
++    /// technology's) and the modifier keys held. A press on a control in
++    /// the row is the control's alone, and keys, disabled and inert items
++    /// report none. Show a file on the first press here and keep it on the
++    /// second. `gpui-base` has none (`docs/dev/api-naming.md`).
++    #[args(id, click_count, modifiers)]
++    ItemPress(SharedString, u32, Modifiers),
++    /// The user acted on the item of `id`, and how (`reason`): `"return"`,
++    /// Return on a selected leaf (on a folder Return expands or collapses
++    /// it); `"doublePress"`, a double press (a double click, a double tap)
++    /// on any item, after the press's own events; `"accessibility"`, an
++    /// assistive technology's press on a leaf. Open a file here, not in
++    /// `onSelectedChange`, which the arrows report row by row. Disabled
++    /// items and a disabled tree never report it. `gpui-base` has none
++    /// (`docs/dev/api-naming.md`).
++    #[args(id, reason)]
++    Action(SharedString, TreeActionReason),
+ }
+ 
+ /// The methods of a [`Tree`]'s ref.
+@@ -680,8 +731,8 @@ struct TreeModel {
+     item_class: Prop<Option<SharedString>>,
+     item_style: Prop<TextPartStyle>,
+     render_item: Prop<Option<Renderer<TreeEntry>>>,
+-    /// A press on the row of a node, with its click count.
+-    press: Rc<dyn Fn(usize, u32)>,
++    /// A press on the row of a node.
++    press: Rc<dyn Fn(usize, &PressEvent)>,
+ }
+ 
+ /// Items that hold items (a project's files, a settings sidebar, an
+@@ -690,8 +741,12 @@ struct TreeModel {
+ /// `onExpandedChange` (or the tree's own, from `defaultExpanded`), the
+ /// selected one `selected` and `onSelectedChange` (or its own). A press on
+ /// a row selects it and expands or collapses a folder; a double press acts
+-/// on the item (`onAction`: open a file). The tree is one stop of the
+-/// keyboard focus: Up and Down move the selection between the rows shown
++/// on the item (`onAction`: open a file). The row owns its presses, reported
++/// in order: the selection, the expansion, the press itself
++/// (`onItemPress`), then the action; a control `renderItem` draws in it (a
++/// menu button) takes its own, which neither selects nor expands, so what
++/// is the row's to take gets no `onPress` of its own. The tree is one stop of
++/// the keyboard focus: Up and Down move the selection between the rows shown
+ /// (past disabled items, around the ends), Right expands a folder and then
+ /// moves to its first enabled child, Left collapses it and then moves to
+ /// its parent, Home and End go to the first and last row, Return and Space
+@@ -835,7 +890,12 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+             return;
+         };
+         if selected.choose(id.clone()) {
+-            cx.emit(TreeEvent::SelectedChange(id));
++            let reason = if by_key {
++                TreeSelectReason::Key
++            } else {
++                TreeSelectReason::Press
++            };
++            cx.emit(TreeEvent::SelectedChange(id, reason));
+         }
+         if by_key && let Some(row) = shown.with_untracked(|s| s.row_of(node)) {
+             bring(row);
+@@ -901,10 +961,10 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+         }
+     };
+     // Reports an action on `node` when it is enabled.
+-    let act = move |node: usize| {
++    let act = move |node: usize, reason: TreeActionReason| {
+         let id = flat.with_untracked(|f| f.0.id(node).filter(|_| f.0.enabled(node)));
+         if let Some(id) = id {
+-            cx.emit(TreeEvent::Action(id));
++            cx.emit(TreeEvent::Action(id, reason));
+         }
+     };
+     // Return: a folder expands or collapses (the row a hidden selection is
+@@ -915,7 +975,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+         if flat.with_untracked(|f| f.0.folder(node)) {
+             toggle_current();
+         } else {
+-            act(node);
++            act(node, TreeActionReason::Return);
+         }
+     };
+ 
+@@ -965,19 +1025,27 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+     );
+ 
+     let desktop = is_desktop();
+-    let press = Rc::new(move |node: usize, clicks: u32| {
++    let press = Rc::new(move |node: usize, e: &PressEvent| {
+         if props.disabled.get_untracked() || !flat.with_untracked(|f| f.0.enabled(node)) {
+             return;
+         }
++        let (id, folder) = flat.with_untracked(|f| (f.0.id(node), f.0.folder(node)));
+         select_node(node, false);
+         set_open(node, !is_open(node));
+         // The keys go on from the row pressed.
+         if desktop && !focused.get_untracked() {
+             root.focus();
+         }
+-        // The second press of a double press (a triple one acts once).
+-        if clicks == 2 {
+-            act(node);
++        if let Some(id) = id {
++            cx.emit(TreeEvent::ItemPress(id, e.clicks, e.modifiers));
++        }
++        match e.clicks {
++            // The second press of a double press (a triple one acts once).
++            2 => act(node, TreeActionReason::DoublePress),
++            // No pointer's: an assistive technology, which has no double
++            // press, acts on a leaf as Return does.
++            0 if !folder => act(node, TreeActionReason::Accessibility),
++            _ => {}
+         }
+     });
+     cx.methods(TreeApi {
+@@ -1126,12 +1194,19 @@ fn row(m: TreeModel, at: Position) -> AnyElement {
+         }
+     });
+     let press = m.press.clone();
++    let inert = computed(move || entry.with(|e| e.as_ref().is_some_and(|e| e.inert)));
+     let render_item = m.render_item;
+     let custom = computed(move || render_item.with(Option::is_some));
+     let label = move || entry.with(|e| e.as_ref().map(|e| e.label.clone()).unwrap_or_default());
+     let terminal = is_terminal();
+     view()
+-        .role(AccessibilityRole::TreeItem)
++        .role(move || {
++            if inert.get() {
++                AccessibilityRole::Group
++            } else {
++                AccessibilityRole::TreeItem
++            }
++        })
+         .focusable(false)
+         .disabled(disabled)
+         .label(label)
+@@ -1148,7 +1223,7 @@ fn row(m: TreeModel, at: Position) -> AnyElement {
+         .element_ref(&me)
+         .on_press(move |e: &PressEvent| {
+             if let Some(n) = node.get_untracked() {
+-                press(n, e.clicks);
++                press(n, e);
+             }
+         })
+         .child(dynamic(move || {
+@@ -1284,6 +1359,25 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn inert_rows_are_passed_over_as_disabled_ones_are() {
++        let mut items = items();
++        items.push(TreeItem::new("error", "Could not load").inert(true));
++        let flat = Flat::new(&items);
++        let s = shown(&flat, &[]);
++        let at = |id: &str| flat.find(id).unwrap();
++        let step = |from: Option<&str>, by| {
++            s.step(&flat, from.map(at), by)
++                .map(|n| flat.nodes[n].id.to_string())
++        };
++        assert_eq!(step(Some("README.md"), Step::Next).as_deref(), Some("src"));
++        assert_eq!(step(None, Step::Last).as_deref(), Some("README.md"));
++        assert_eq!(s.find_typed(&flat, None, "c"), None);
++        // It is told apart from a disabled one for the row's look.
++        let entry = flat.entry(at("error")).unwrap();
++        assert!(entry.inert && !entry.disabled);
++    }
++
+     #[test]
+     fn typeahead_finds_the_next_enabled_label_starting_with_what_was_typed() {
+         let flat = Flat::new(&items());
+diff --git a/crates/nsh-base/tests/base/tree.rs b/crates/nsh-base/tests/base/tree.rs
+index 176f511..885fb15 100644
+--- a/crates/nsh-base/tests/base/tree.rs
++++ b/crates/nsh-base/tests/base/tree.rs
+@@ -23,9 +23,10 @@ use std::{
+     time::Duration,
+ };
+ 
+-use nsh_base::{TreeApi, TreeEntry, TreeItem, button, tree};
++use nsh_base::{TreeApi, TreeEntry, TreeEvent, TreeItem, button, tree};
+ use nsh_core::{
+-    Command, MountItem, NodeId, Size, ViewKind, element::Root, platform::Os, prelude::*,
++    Command, EventKind, EventPayload, MountItem, NodeId, Size, ViewKind, element::Root,
++    platform::Os, prelude::*,
+ };
+ use nsh_engine::EngineConfig;
+ use nsh_testing::Headless;
+@@ -128,7 +129,10 @@ fn Harness(props: HarnessProps) -> impl IntoElement {
+                 expanded.set(ids.clone());
+             }
+         })
+-        .on_selected_change(move |id: &SharedString| {
++        .on_selected_change(move |e: &TreeEvent| {
++            let TreeEvent::SelectedChange(id, _) = e else {
++                return;
++            };
+             push(format!("selected={id}"));
+             if follow {
+                 selected.set(Some(id.clone()));
+@@ -136,7 +140,11 @@ fn Harness(props: HarnessProps) -> impl IntoElement {
+         })
+         .on_expand(move |id: &SharedString| push(format!("expand={id}")))
+         .on_collapse(move |id: &SharedString| push(format!("collapse={id}")))
+-        .on_action(move |id: &SharedString| push(format!("action={id}")))
++        .on_action(move |e: &TreeEvent| {
++            if let TreeEvent::Action(id, _) = e {
++                push(format!("action={id}"));
++            }
++        })
+         .component_ref(&r)
+         .w(px(300.0))
+         .h(px(400.0));
+@@ -967,7 +975,11 @@ fn Many(props: ManyProps) -> impl IntoElement {
+                         .map(|id| SharedString::from(id.clone()))
+                         .collect::<Vec<_>>(),
+                 )
+-                .on_selected_change(move |id: &SharedString| selected.set(id.clone()))
++                .on_selected_change(move |e: &TreeEvent| {
++                    if let TreeEvent::SelectedChange(id, _) = e {
++                        selected.set(id.clone());
++                    }
++                })
+                 .render_item(move |e: &TreeEntry| {
+                     RENDERS.lock().unwrap()[run] += 1;
+                     text(e.label.clone())
+@@ -1235,7 +1247,11 @@ fn expandable_empty_folder_expands_by_press_and_keyboard_without_acting() {
+                 tree()
+                     .items(move || items.get())
+                     .expanded(move || expanded.get())
+-                    .on_selected_change(move |id: &SharedString| selected.set(id.to_string()))
++                    .on_selected_change(move |e: &TreeEvent| {
++                        if let TreeEvent::SelectedChange(id, _) = e {
++                            selected.set(id.to_string());
++                        }
++                    })
+                     .on_expanded_change(move |ids: &Vec<SharedString>| {
+                         expanded.set(ids.clone());
+                         if ids.iter().any(|id| id == "lazy") {
+@@ -1248,8 +1264,10 @@ fn expandable_empty_folder_expands_by_press_and_keyboard_without_acting() {
+                             });
+                         }
+                     })
+-                    .on_action(move |id: &SharedString| {
+-                        actions.update(|list| list.push(id.to_string()));
++                    .on_action(move |e: &TreeEvent| {
++                        if let TreeEvent::Action(id, _) = e {
++                            actions.update(|list| list.push(id.to_string()));
++                        }
+                     })
+                     .render_item(|e: &TreeEntry| {
+                         let kind = if e.folder { "dir" } else { "file" };
+@@ -1390,8 +1408,10 @@ fn swapping_loading_children_while_expanding_and_collapsing_reads_no_disposed_ro
+                     });
+                 });
+             })
+-            .on_selected_change(move |id: &SharedString| {
+-                if !id.ends_with("::__loading") {
++            .on_selected_change(move |e: &TreeEvent| {
++                if let TreeEvent::SelectedChange(id, _) = e
++                    && !id.ends_with("::__loading")
++                {
+                     selected.set(Some(id.clone()));
+                 }
+             })
+@@ -1431,3 +1451,155 @@ fn swapping_loading_children_while_expanding_and_collapsing_reads_no_disposed_ro
+         "a row read its state after it was disposed"
+     );
+ }
++
++/// [`files`] and a row that is no item (`error`), each row with a button of
++/// its own (`Stage …`), and what the app heard as `log:…`: presses with
++/// their click counts, selections and actions with their reasons.
++#[component]
++fn Presses() -> impl IntoElement {
++    let log = signal(Vec::<String>::new());
++    let push = move |s: String| log.update(|l| l.push(s));
++    let mut items = files();
++    items.push(TreeItem::new("error", "Could not load").inert(true));
++    view()
++        .child(
++            tree()
++                .items(items)
++                .default_expanded(vec![SharedString::from("src")])
++                .on_expanded_change(move |ids: &Vec<SharedString>| {
++                    push(format!("expanded={}", ids.join(",")));
++                })
++                .on_expand(move |id: &SharedString| push(format!("expand={id}")))
++                .on_collapse(move |id: &SharedString| push(format!("collapse={id}")))
++                .on_selected_change(move |e: &TreeEvent| {
++                    if let TreeEvent::SelectedChange(id, reason) = e {
++                        push(format!("selected={id}:{reason:?}"));
++                    }
++                })
++                .on_item_press(move |e: &TreeEvent| {
++                    if let TreeEvent::ItemPress(id, clicks, _) = e {
++                        push(format!("press={id}:{clicks}"));
++                    }
++                })
++                .on_action(move |e: &TreeEvent| {
++                    if let TreeEvent::Action(id, reason) = e {
++                        push(format!("action={id}:{reason:?}"));
++                    }
++                })
++                .render_item(move |e: &TreeEntry| {
++                    let id = e.id.clone();
++                    view().flex_row().child(text(e.label.clone())).child(
++                        button()
++                            .accessibility_label(format!("Stage {}", e.label))
++                            .on_press(move || push(format!("stage={id}")))
++                            .child(text("+")),
++                    )
++                })
++                .w(px(300.0))
++                .h(px(400.0)),
++        )
++        .child(text(move || format!("log:{}", log.get().join(" "))))
++}
++
++fn start_presses() -> Headless {
++    let mut app = launch(nsh_testing::windowed_root::<Presses>());
++    app.wait_for("role:treeitem[src]").unwrap();
++    app
++}
++
++/// Waits until the app heard exactly `expected`, and no more a moment
++/// later.
++fn heard(app: &mut Headless, expected: &str) {
++    let line = format!("log:{expected}");
++    app.wait_until(&line, Duration::from_secs(5), |s| {
++        s.texts().contains(&line.as_str())
++    })
++    .unwrap();
++    app.wait(Duration::from_millis(50)).unwrap();
++    assert_eq!(log(app), expected);
++}
++
++#[test]
++fn a_nested_control_takes_its_press_and_the_row_stays_unselected() {
++    let mut app = start_presses();
++    app.press("role:button[Stage lib.rs]").unwrap();
++    heard(&mut app, "stage=src/lib.rs");
++    assert!(!app.screen().selected("role:treeitem[lib.rs]").unwrap());
++    // In a folder's row: it stays collapsed.
++    app.press("role:button[Stage docs]").unwrap();
++    heard(&mut app, "stage=src/lib.rs stage=docs");
++    assert_eq!(app.screen().count("role:treeitem[guide.md]"), Ok(0));
++}
++
++#[test]
++fn a_press_reports_in_order_and_a_double_press_acts_once() {
++    let mut app = start_presses();
++    app.press("role:treeitem[docs]").unwrap();
++    app.press("role:treeitem[docs]").unwrap();
++    app.press("role:treeitem[docs]").unwrap();
++    heard(
++        &mut app,
++        "selected=docs:Press expanded=src,docs expand=docs press=docs:1 \
++         expanded=src collapse=docs press=docs:2 action=docs:DoublePress \
++         expanded=src,docs expand=docs press=docs:3",
++    );
++}
++
++#[test]
++fn return_and_a_double_press_give_their_reasons() {
++    let mut app = start_presses();
++    key(&mut app, "tab");
++    key(&mut app, "down");
++    key(&mut app, "down");
++    key(&mut app, "enter");
++    let returned = "selected=src:Key selected=src/lib.rs:Key action=src/lib.rs:Return";
++    // No press: the keys report none.
++    heard(&mut app, returned);
++    app.press("role:treeitem[lib.rs]").unwrap();
++    app.press("role:treeitem[lib.rs]").unwrap();
++    heard(
++        &mut app,
++        &format!("{returned} press=src/lib.rs:1 press=src/lib.rs:2 action=src/lib.rs:DoublePress"),
++    );
++}
++
++#[test]
++fn an_accessible_press_on_a_leaf_acts() {
++    // VoiceOver activates the item it is on with a press from no pointer.
++    let mut app = start_presses();
++    let press = |app: &Headless, label: &str| {
++        let row = id(app, &format!("role:treeitem[{label}]"));
++        app.engine()
++            .control()
++            .dispatch_event(row, EventKind::Press, EventPayload::None);
++    };
++    press(&app, "lib.rs");
++    let leaf = "selected=src/lib.rs:Press press=src/lib.rs:0 action=src/lib.rs:Accessibility";
++    heard(&mut app, leaf);
++    // A folder expands, as it does by a press.
++    press(&app, "docs");
++    heard(
++        &mut app,
++        &format!("{leaf} selected=docs:Press expanded=src,docs expand=docs press=docs:0"),
++    );
++}
++
++#[test]
++fn an_inert_row_is_passed_over_and_its_control_works() {
++    let mut app = start_presses();
++    // Read, not as an item nor as dimmed.
++    assert_eq!(app.screen().count("role:treeitem[Could not load]"), Ok(0));
++    let row = "role:group[Could not load]";
++    assert_eq!(app.screen().count(row), Ok(1));
++    assert!(app.screen().enabled(row).unwrap());
++    app.press(row).unwrap();
++    app.wait(Duration::from_millis(50)).unwrap();
++    assert_eq!(log(&app), "");
++    // End stops at the last item, before it; typeahead finds none.
++    key(&mut app, "tab");
++    key(&mut app, "end");
++    heard(&mut app, "selected=README.md:Key");
++    key(&mut app, "c");
++    app.press("role:button[Stage Could not load]").unwrap();
++    heard(&mut app, "selected=README.md:Key stage=error");
++}
