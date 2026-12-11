@@ -757,3 +757,48 @@ describe('eligible targets route', () => {
     expect(listEligibleTargets).not.toHaveBeenCalled();
   });
 });
+
+describe('existing-session waitForOpenCodeReady on scheduled runs', () => {
+  it('awaits waitForOpenCodeReady before validating the target on recurring scheduled runs', async () => {
+    let openCodeReady = false;
+    const waitForOpenCodeReady = vi.fn(async () => {
+      openCodeReady = true;
+    });
+    const sessionGet = vi.fn(async ({ sessionID }) => {
+      if (!openCodeReady) throw new Error('OpenCode port is not available');
+      return { id: sessionID, location: { directory: '/repo' } };
+    });
+    const { runtime, messageQueueRuntime, stored } = setup({
+      waitForOpenCodeReady,
+      createClient: () => ({ session: { get: sessionGet } }),
+    });
+
+    const due = Date.parse('2026-10-07T09:00:00Z');
+    const result = await runtime.run('project-1', task, 'scheduled', due);
+
+    expect(result).toMatchObject({ ok: true, sessionID: 'ses_target', directory: '/repo' });
+    expect(waitForOpenCodeReady).toHaveBeenCalledWith(10_000, 250);
+    expect(sessionGet).toHaveBeenCalledOnce();
+    expect(messageQueueRuntime.enqueue).toHaveBeenCalledOnce();
+    expect(stored().state.lastStatus).toBe('queued');
+  });
+
+  it('records failed and releases the admission slot when waitForOpenCodeReady rejects', async () => {
+    const waitForOpenCodeReady = vi.fn(async () => {
+      throw new Error('OpenCode did not become ready');
+    });
+    const sessionGet = vi.fn();
+    const { runtime, messageQueueRuntime, stored } = setup({
+      waitForOpenCodeReady,
+      createClient: () => ({ session: { get: sessionGet } }),
+    });
+
+    const result = await runtime.run('project-1', task, 'scheduled', Date.parse('2026-10-07T09:00:00Z'));
+
+    expect(result).toMatchObject({ ok: false, error: 'OpenCode did not become ready' });
+    expect(sessionGet).not.toHaveBeenCalled();
+    expect(messageQueueRuntime.enqueue).not.toHaveBeenCalled();
+    expect(stored().state.lastStatus).toBe('failed');
+    expect(runtime.pendingAdmissions()).toBe(0);
+  });
+});

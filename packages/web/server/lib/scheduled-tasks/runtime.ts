@@ -1,6 +1,6 @@
 import { OpenCode, isCommandNotFoundError } from '@opencode/client';
 import { DateTime } from '../shared/luxon.js';
-import { TASK_DUE_SLACK_MS, computeNextRunAt, sameSchedule, unstartedRunAt } from './next-run.js';
+import { TASK_DUE_SLACK_MS, computeNextRunAt, imminentFutureRunAt, sameSchedule, unstartedRunAt } from './next-run.js';
 import { expandSnippets } from '../snippets/snippets.js';
 import { buildGoalIntroText, createSessionGoal } from '../session-goal/create.js';
 import { createFolderWait } from './folder-wait.js';
@@ -24,6 +24,7 @@ import type { createOpenCodeLifecycleRuntime } from '../opencode/lifecycle.js';
 import type { createPermissionAutoAcceptRuntime } from '../permission-auto-accept/runtime.js';
 import { TaskCheckSkipped, checkBeforeNewSession, withCheckContext } from './run-check.js';
 import { createSessionRunWait } from './session-run-wait.js';
+import { createRunningTaskRecovery } from './running-recovery.js';
 
 export interface ScheduledTasksDependencies extends Omit<ExistingSessionDependencies, 'createClient' | 'messageQueueRuntime' | 'projectConfigRuntime'> {
   projectConfigRuntime: ScheduledTaskStore;
@@ -229,6 +230,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
     };
     if (resolvePrimaryWorktreeRoot !== undefined) existingDependencies.resolvePrimaryWorktreeRoot = resolvePrimaryWorktreeRoot;
     if (isSessionArchived !== undefined) existingDependencies.isSessionArchived = isSessionArchived;
+    if (waitForOpenCodeReady !== undefined) existingDependencies.waitForOpenCodeReady = waitForOpenCodeReady;
     if (emitTaskRunEvent !== undefined) existingDependencies.emitTaskRunEvent = emitTaskRunEvent;
     existingDependencies.runCheckCommand = runCheckCommand;
     existingDependencies.assertCheckAllowed = assertLoopCheckApproved;
@@ -364,17 +366,24 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
     warn: (message, details) => logger.warn?.(message, details),
   });
 
-  const syncTaskSchedule = async (projectID: string, task: ScheduledTask, live: boolean) => {
-    if (!task) {
-      return;
-    }
-    const nextRunAt = onceDelivery.pendingFor(task) !== null ? task.state.nextRunAt : (live ? unstartedRunAt(task) : null) ?? computeNextRunAt(task, Date.now());
+  const runningRecovery = createRunningTaskRecovery({
+    store: projectConfigRuntime, readProcessInstance, maxRunDurationMs, logger,
+    isRunningLocally: (projectID, taskID) => runningTaskKeys.has(buildTaskKey(projectID, taskID)),
+    remember: updateInMemoryTask, consumeOnce: onceDelivery.consume,
+  });
+
+  const syncTaskSchedule = async (projectID: string, task: ScheduledTask, live: boolean, owners: Map<number, Promise<string | null>>) => {
+    if (!task) return null;
+    const nowMs = Date.now();
+    const currentTask = await runningRecovery.reconcile(projectID, task, nowMs, owners);
+    const nextRunAt = onceDelivery.pendingFor(currentTask) !== null
+      ? currentTask.state.nextRunAt
+      : (live ? unstartedRunAt(currentTask, nowMs) : null) ?? imminentFutureRunAt(currentTask, nowMs) ?? computeNextRunAt(currentTask, nowMs);
     const statePatch = {
-      ...folderWait.staleWaitPatch(task), ...onceDelivery.staleRetryPatch(task),
-      nextRunAt: Number.isFinite(nextRunAt) ? nextRunAt : undefined,
-      updatedAt: Date.now(),
+      ...folderWait.staleWaitPatch(currentTask), ...onceDelivery.staleRetryPatch(currentTask),
+      nextRunAt: Number.isFinite(nextRunAt) ? nextRunAt : undefined, updatedAt: nowMs,
     };
-    const result = await projectConfigRuntime.updateScheduledTaskState(projectID, task.id, statePatch);
+    const result = await projectConfigRuntime.updateScheduledTaskState(projectID, currentTask.id, statePatch);
     if (result.task) {
       updateInMemoryTask(projectID, result.task);
       const waitingFor = folderWait.pendingFor(result.task);
@@ -382,7 +391,9 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
       else if (!onceDelivery.resume(projectID, result.task) && result.task.enabled && Number.isFinite(result.task.state?.nextRunAt)) {
         scheduleTask(projectID, result.task.id, result.task.state.nextRunAt);
       }
+      return task.loopApproval ? { ...result.task, loopApproval: task.loopApproval } : result.task;
     }
+    return currentTask;
   };
 
   const isChatsScope = (projectID: string) => Boolean(chatsScope) && projectID === chatsScope?.id;
@@ -414,55 +425,38 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
     return null;
   };
 
-  const syncProject = async (projectID: string) => {
+  const syncProject = async (projectID: string, owners = new Map<number, Promise<string | null>>()) => {
     await ensureProjectPath(projectID);
     const projectPath = projectPathByID.get(projectID) || null;
-
     const loops = projectPath && !isChatsScope(projectID) ? await readProjectLoops(projectPath, logger) : null;
-    let tasks;
-    if (loops) {
-      tasks = await projectConfigRuntime.reconcileLoopTasks(projectID, loops);
-    } else {
-      tasks = await projectConfigRuntime.listScheduledTasks(projectID);
-    }
-
+    const tasks = loops ? await projectConfigRuntime.reconcileLoopTasks(projectID, loops) : await projectConfigRuntime.listScheduledTasks(projectID);
     const live = tasksByProject.has(projectID);
     setProjectTasks(projectID, tasks);
-
-    for (const task of tasks) {
-      await syncTaskSchedule(projectID, task, live);
-    }
-
-    return tasks;
+    const syncedTasks: ScheduledTask[] = [];
+    for (const task of tasks) syncedTasks.push((await syncTaskSchedule(projectID, task, live, owners)) ?? task);
+    return syncedTasks;
   };
 
-  const syncAllProjects = async () => {
+  const syncAllProjects = async (owners = new Map<number, Promise<string | null>>()) => {
     const projects = await listScopes();
     const activeProjectIDs = new Set<string>();
     projectPathByID.clear();
     for (const project of projects) {
-      if (!project?.id || !project?.path) {
-        continue;
-      }
+      if (!project?.id || !project?.path) continue;
       activeProjectIDs.add(project.id);
       projectPathByID.set(project.id, project.path);
     }
-
     for (const existingProjectID of Array.from(tasksByProject.keys())) {
       if (!activeProjectIDs.has(existingProjectID)) {
         clearProjectTimers(existingProjectID);
         tasksByProject.delete(existingProjectID);
       }
     }
-
     for (const projectID of activeProjectIDs) {
       try {
-        await syncProject(projectID);
+        await syncProject(projectID, owners);
       } catch (error) {
-        logger.warn?.('[ScheduledTasks] failed to sync project', {
-          projectID,
-          error: controlErrorFields(error)?.message ?? String(error),
-        });
+        logger.warn?.('[ScheduledTasks] failed to sync project', { projectID, error: controlErrorFields(error)?.message ?? String(error) });
       }
     }
   };
@@ -900,6 +894,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
 
     try {
       const runStartedAt = Date.now();
+      const runningOwner = await runningRecovery.readOwnOwner();
 
       if (reason === 'scheduled') {
         if (!isFiniteNumber(scheduledFor)) {
@@ -911,6 +906,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
           lastScheduledFor: Math.round(scheduledFor),
           lastRunAt: runStartedAt,
           lastStatus: 'running',
+          runningOwner,
           waitingForFolder: undefined,
           lastError: undefined,
           lastSessionId: undefined,
@@ -1026,6 +1022,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
           const startResult = await projectConfigRuntime.updateScheduledTaskState(projectID, taskID, {
             lastRunAt: runStartedAt,
             lastStatus: 'running',
+            runningOwner,
             lastError: undefined,
             lastSessionId: undefined,
             updatedAt: runStartedAt,
@@ -1137,6 +1134,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
         lastRunBranch: runIsolation && task.cleanupWorktree === false && runIsolation.branch
           ? String(runIsolation.branch)
           : undefined,
+        runningOwner: undefined,
         nextRunAt: Number.isFinite(nextRunAt) ? nextRunAt : undefined,
         updatedAt: finishedAt,
       };
@@ -1172,6 +1170,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
             lastDurationMs: durationMs,
             lastError: status === 'sent' ? undefined : errorMessage,
             lastSessionId: sessionID ?? createdSessionID,
+            runningOwner: undefined,
             nextRunAt: isFiniteNumber(nextRunAt) ? nextRunAt : undefined,
             updatedAt: finishedAt,
           },
@@ -1312,24 +1311,23 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
     } catch (error) {
       logger.warn?.('[ScheduledTasks] failed to resume worktree cleanup', controlErrorFields(error)?.message ?? error);
     }
-    await syncAllProjects();
     const owners = new Map<number, Promise<string | null>>();
+    await syncAllProjects(owners);
     for (const record of cleanups) {
       if (record.ownerPID > 0 && record.ownerPID !== process.pid && record.ownerInstance) {
-        try {
-          if (!owners.has(record.ownerPID)) owners.set(record.ownerPID, readProcessInstance(record.ownerPID));
-          if (await owners.get(record.ownerPID) === record.ownerInstance) {
-            logger.info?.('[ScheduledTasks] cleanup owned by another server instance; skipping', {
-              sessionID: record.sessionID, ownerPID: record.ownerPID, worktree: record.worktreeDirectory,
-            });
-            continue;
-          }
-        } catch (error) {
-          logger.warn?.('[ScheduledTasks] cannot verify cleanup owner; skipping', {
-            sessionID: record.sessionID, ownerPID: record.ownerPID, error: controlErrorFields(error)?.message ?? error,
+        const status = await runningRecovery.isOwnerAlive(
+          { pid: record.ownerPID, instance: record.ownerInstance },
+          owners,
+          { sessionID: record.sessionID },
+          '[ScheduledTasks] cannot verify cleanup owner; skipping',
+        );
+        if (status === 'alive') {
+          logger.info?.('[ScheduledTasks] cleanup owned by another server instance; skipping', {
+            sessionID: record.sessionID, ownerPID: record.ownerPID, worktree: record.worktreeDirectory,
           });
           continue;
         }
+        if (status === 'unknown') continue;
       }
       launchCleanup(record);
     }
@@ -1372,8 +1370,8 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
   return {
     start,
     stop,
-    syncAllProjects,
-    syncProject,
+    syncAllProjects: () => syncAllProjects(),
+    syncProject: (projectID: string) => syncProject(projectID),
     runNow,
     getStatus,
     validateTarget: (...args: Parameters<ReturnType<typeof createExistingSessionTasks>['validateTarget']>) => {

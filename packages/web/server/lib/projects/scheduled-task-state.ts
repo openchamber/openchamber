@@ -16,6 +16,7 @@ const isTaskStatus = (value: unknown): value is ScheduledTaskStatus =>
   value === 'running' || value === 'success' || value === 'error' || value === 'idle' || value === 'queued' || value === 'sent' || value === 'skipped' || value === 'failed' || value === 'cancelled';
 
 const hasRetryFields = (value: unknown): value is { due?: unknown; attempts?: unknown } => Boolean(value) && typeof value === 'object';
+const hasRunningOwnerFields = (value: unknown): value is { pid?: unknown; instance?: unknown } => Boolean(value) && typeof value === 'object';
 
 export const normalizeState = (value: ScheduledTaskInput['state'], fallback: ScheduledTaskState | undefined): ScheduledTaskState => {
   const source = hasStateFields(value) ? value : fallback || {};
@@ -37,6 +38,12 @@ export const normalizeState = (value: ScheduledTaskInput['state'], fallback: Sch
   const retry = hasRetryFields(source.sendRetry) ? source.sendRetry : {};
   const sendRetry = isFiniteNumber(retry.due) && isFiniteNumber(retry.attempts) && retry.attempts >= 1
     ? { due: Math.max(0, Math.round(retry.due)), attempts: Math.round(retry.attempts) }
+    : undefined;
+  const owner = hasRunningOwnerFields(source.runningOwner) ? source.runningOwner : null;
+  const ownerPid = owner && isFiniteNumber(owner.pid) && Number.isSafeInteger(owner.pid) && owner.pid > 0 ? owner.pid : undefined;
+  const ownerInstance = owner ? asNonEmptyString(owner.instance) : null;
+  const runningOwner = ownerPid !== undefined
+    ? (ownerInstance ? { pid: ownerPid, instance: ownerInstance } : { pid: ownerPid })
     : undefined;
   const lastSessionId = asNonEmptyString(source.lastSessionId);
   const lastErrorRaw = asNonEmptyString(source.lastError);
@@ -60,6 +67,7 @@ export const normalizeState = (value: ScheduledTaskInput['state'], fallback: Sch
   if (lastScheduledFor !== undefined) state.lastScheduledFor = lastScheduledFor;
   if (waitingForFolder !== undefined) state.waitingForFolder = waitingForFolder;
   if (sendRetry) state.sendRetry = sendRetry;
+  if (state.lastStatus === 'running' && runningOwner) state.runningOwner = runningOwner;
   if (lastSessionId) state.lastSessionId = lastSessionId;
   if (lastError) state.lastError = lastError;
   state.lastRunIsolated = lastRunIsolated || undefined;
@@ -70,4 +78,5 @@ export const normalizeState = (value: ScheduledTaskInput['state'], fallback: Sch
 export const keepServerOwnedState = (state: ScheduledTaskState, stored: ScheduledTaskState | undefined) => {
   state.waitingForFolder = stored?.waitingForFolder;
   state.sendRetry = stored?.sendRetry;
+  state.runningOwner = state.lastStatus === 'running' ? stored?.runningOwner : undefined;
 };

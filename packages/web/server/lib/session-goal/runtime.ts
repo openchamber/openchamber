@@ -7,6 +7,7 @@ import { GOAL_OBJECTIVE_CHAR_LIMIT, readObjective } from './objectives.js';
 import { buildContinuationPrompt } from './continuation.js';
 import { extractAbortedAssistant, extractArchivedSession, extractSessionStatus, extractSessionUpdate, isArchivedSession } from './events.js';
 import { createGoalInterruptions, type GoalTick, type PersistSessionGoal } from './interruption.js';
+import { createGoalRecovery } from './recovery.js';
 import {
   buildJevAuditRequest,
   smallModelAuditRequest,
@@ -78,6 +79,9 @@ interface GoalRuntimeOptions extends Pick<SessionActivityOptions, 'buildOpenCode
   idleQuietMs?: number;
   kickoffQuietMs?: number;
   recheckMs?: number;
+  recoveryRetryMs?: number;
+  recoveryMaxRetryMs?: number;
+  recoveryMaxRetries?: number;
   getMaxAutoTurns?: () => number;
   persistSessionGoal?: PersistSessionGoal | null;
   readSessionMetadata?: ((sessionId: string) => Promise<SessionMetadataInput>) | null;
@@ -88,7 +92,9 @@ type SessionMetadataInput = SessionMetadata | null | undefined;
 export interface SessionGoalRuntime {
   processPayload: (payload: JsonValue | undefined, directoryHint?: string) => void;
   notifyGoalChanged: (sessionId: string, directory: string, metadata: SessionMetadataInput) => Promise<void>;
-  recoverActiveGoals: () => Promise<void>; hasLiveWork: () => boolean;
+  recoverActiveGoals: () => Promise<void>;
+  cancelRecovery: () => void;
+  hasLiveWork: () => boolean;
   stop: () => void;
 }
 
@@ -97,6 +103,7 @@ interface GoalFetchOptions {
   method?: 'GET' | 'POST';
   body?: { text: string };
   query?: Record<string, string>;
+  signal?: AbortSignal;
 }
 
 interface GoalRequestHeaders {
@@ -140,7 +147,6 @@ const isSessionGoalEnabled = () => readGoalSettings().enabled;
 const IDLE_QUIET_MS = 3_000;
 const ACTIVITY_RECHECK_MS = 15_000;
 const BACKGROUND_SHELL_WAIT_MS = 30 * 60 * 1000;
-const RECOVERY_SESSION_LIMIT = 50;
 const KICKOFF_QUIET_MS = 3_000;
 const RESUME_KICKOFF_MS = 250;
 const FETCH_TIMEOUT_MS = 10_000;
@@ -356,6 +362,9 @@ export const createSessionGoalRuntime = ({
   idleQuietMs = IDLE_QUIET_MS,
   kickoffQuietMs = KICKOFF_QUIET_MS,
   recheckMs = ACTIVITY_RECHECK_MS,
+  recoveryRetryMs,
+  recoveryMaxRetryMs,
+  recoveryMaxRetries,
   getMaxAutoTurns = () => readGoalSettings().maxAutoTurns,
   persistSessionGoal = null,
   readSessionMetadata = null,
@@ -382,7 +391,7 @@ export const createSessionGoalRuntime = ({
     interruptions.pause(sessionId, directory, reason);
   };
 
-  const openCodeFetch = async (fetchPath: string, { directory, method = 'GET', body, query }: GoalFetchOptions = {}) => {
+  const openCodeFetch = async (fetchPath: string, { directory, method = 'GET', body, query, signal }: GoalFetchOptions = {}) => {
     const base = buildOpenCodeUrl(fetchPath, '');
     const params = new URLSearchParams(query || {});
     if (directory) params.set('directory', directory);
@@ -393,11 +402,14 @@ export const createSessionGoalRuntime = ({
     const headers = { ...acceptHeaders, ...getOpenCodeAuthHeaders() };
     const requestBody: Pick<RequestInit, 'body'> = {};
     if (body) requestBody.body = JSON.stringify(body);
+    const fetchSignal = signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)])
+      : AbortSignal.timeout(FETCH_TIMEOUT_MS);
     const response = await fetch(url, {
       method,
       headers,
       ...requestBody,
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      signal: fetchSignal,
     });
     if (method === 'POST' && fetchPath.endsWith('/prompt')) {
       await assertPromptResponse(response, 'session.prompt');
@@ -958,27 +970,15 @@ export const createSessionGoalRuntime = ({
     armTimer(sessionId, resolved, goal.statusReason === 'resumed' ? RESUME_KICKOFF_MS : kickoffQuietMs);
   };
 
-  const recoverActiveGoals = async () => {
-    if (stopped || !isWired() || !isEnabled()) return;
-    const page = await openCodeFetch('/api/session', {
-      query: { parentID: 'null', archived: 'false', order: 'desc', limit: String(RECOVERY_SESSION_LIMIT) },
-    }).catch((cause: unknown) => {
-      console.warn('[session-goal] recovery: session list failed:', errorDetail(cause));
-      return null;
-    });
-    const data = jsonFields(page)?.data;
-    const sessions = isJsonArray(data) ? data : [];
-    for (const record of sessions) {
-      if (stopped) return;
-      const session = jsonFields(record);
-      const sessionId = isString(session?.id) ? session.id : '';
-      if (!sessionId || timers.has(sessionId) || inflight.has(sessionId)) continue;
-      if (parseGoalMetadata(session)?.status !== 'active') continue;
-      const location = jsonFields(session?.location);
-      const directory = isString(location?.directory) ? location.directory : '';
-      armTimer(sessionId, directory, kickoffQuietMs);
-    }
-  };
+  const recovery = createGoalRecovery({
+    fetchSessions: (query, signal) => openCodeFetch('/api/session', { query, signal }),
+    canRun: () => !stopped && isWired() && isEnabled(),
+    isTracked: (sessionId) => timers.has(sessionId) || inflight.has(sessionId),
+    isActiveGoal: (session) => parseGoalMetadata(session)?.status === 'active',
+    arm: (sessionId, directory) => armTimer(sessionId, directory, kickoffQuietMs),
+    warn: (message, cause) => (cause === undefined ? console.warn(message) : console.warn(message, errorDetail(cause))),
+    retryMs: recoveryRetryMs, maxRetryMs: recoveryMaxRetryMs, maxRetries: recoveryMaxRetries,
+  });
 
   let parkedNoticeLogged = false;
   const processPayload: SessionGoalRuntime['processPayload'] = (rawPayload, directoryHint = '') => {
@@ -1043,13 +1043,12 @@ export const createSessionGoalRuntime = ({
 
   const stop = () => {
     stopped = true;
-    for (const { timer } of timers.values()) {
-      clearTimeout(timer ?? undefined);
-    }
+    recovery.cancel();
+    for (const { timer } of timers.values()) clearTimeout(timer ?? undefined);
     timers.clear();
     readAttempts.clear();
     interruptions.stop();
   };
 
-  return { processPayload, notifyGoalChanged, recoverActiveGoals, hasLiveWork: () => inflight.size > 0 || timers.size > 0, stop };
+  return { processPayload, notifyGoalChanged, recoverActiveGoals: recovery.recover, cancelRecovery: recovery.cancel, hasLiveWork: () => inflight.size > 0 || timers.size > 0, stop };
 };

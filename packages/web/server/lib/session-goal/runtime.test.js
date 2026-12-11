@@ -1754,4 +1754,133 @@ describe('session goal runtime', () => {
     runtime.stop();
     warning.mockRestore();
   });
+
+  describe('recoverActiveGoals transient failure retries', () => {
+    it('retries transient session-list failures with exponential backoff and arms goals once recovered', async () => {
+      vi.useFakeTimers();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const goal = activeGoal();
+      const seam = wired({ openchamber: { goal } });
+      let listAttempts = 0;
+      const fetchMock = vi.fn(async (input) => {
+        const url = new URL(input);
+        if (url.pathname === '/api/session') {
+          listAttempts += 1;
+          if (listAttempts === 1) return new Response('booting', { status: 503 });
+          if (listAttempts === 2) return Response.json({ unexpected: true });
+          return Response.json({
+            data: [{ id: 'ses_1', location: { directory: '/repo' }, metadata: { openchamber: { goal } } }],
+            cursor: {},
+          });
+        }
+        return Response.json({ data: {} });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      const { runtime } = makeRuntime({
+        ...seam,
+        kickoffQuietMs: 500,
+        recoveryRetryMs: 100,
+        recoveryMaxRetryMs: 400,
+        recoveryMaxRetries: 4,
+      });
+
+      await runtime.recoverActiveGoals();
+      expect(listAttempts).toBe(1);
+      expect(runtime.hasLiveWork()).toBe(false);
+
+      // First retry after 100ms (returns malformed payload -> schedules 200ms retry).
+      await vi.advanceTimersByTimeAsync(100);
+      expect(listAttempts).toBe(2);
+      expect(runtime.hasLiveWork()).toBe(false);
+
+      // Not yet at 150ms (needs 200ms backoff).
+      await vi.advanceTimersByTimeAsync(150);
+      expect(listAttempts).toBe(2);
+
+      // Second retry at +200ms succeeds and arms the active goal timer.
+      await vi.advanceTimersByTimeAsync(50);
+      expect(listAttempts).toBe(3);
+      expect(runtime.hasLiveWork()).toBe(true);
+
+      runtime.stop();
+      warn.mockRestore();
+    });
+
+    it('does not retry on an authoritative empty session list and stops retrying after max retries', async () => {
+      vi.useFakeTimers();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const seam = wired();
+
+      let emptyCalls = 0;
+      vi.stubGlobal('fetch', vi.fn(async () => {
+        emptyCalls += 1;
+        return Response.json({ data: [], cursor: {} });
+      }));
+      const emptyRuntime = makeRuntime({ ...seam, recoveryRetryMs: 50, recoveryMaxRetries: 3 }).runtime;
+      await emptyRuntime.recoverActiveGoals();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(emptyCalls).toBe(1);
+      emptyRuntime.stop();
+
+      let failCalls = 0;
+      vi.stubGlobal('fetch', vi.fn(async () => {
+        failCalls += 1;
+        return new Response('unavailable', { status: 503 });
+      }));
+      const boundedRuntime = makeRuntime({
+        ...seam,
+        recoveryRetryMs: 50,
+        recoveryMaxRetryMs: 100,
+        recoveryMaxRetries: 2,
+      }).runtime;
+      await boundedRuntime.recoverActiveGoals();
+      await vi.advanceTimersByTimeAsync(1_000);
+      // Initial attempt + 2 retries = 3 calls total.
+      expect(failCalls).toBe(3);
+      boundedRuntime.stop();
+      warn.mockRestore();
+    });
+
+    it('cancels prior recovery retries on reconnect, cancelRecovery, and stop', async () => {
+      vi.useFakeTimers();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const seam = wired();
+      const signals = [];
+      let calls = 0;
+      vi.stubGlobal('fetch', vi.fn(async (_input, init) => {
+        calls += 1;
+        signals.push(init.signal);
+        return new Response('unavailable', { status: 503 });
+      }));
+      const { runtime } = makeRuntime({
+        ...seam,
+        recoveryRetryMs: 100,
+        recoveryMaxRetryMs: 400,
+        recoveryMaxRetries: 5,
+      });
+
+      // First connect fails and schedules a 100ms retry.
+      await runtime.recoverActiveGoals();
+      expect(calls).toBe(1);
+
+      // Reconnect before retry fires replaces the pending retry instead of stacking timers.
+      await vi.advanceTimersByTimeAsync(50);
+      await runtime.recoverActiveGoals();
+      expect(calls).toBe(2);
+      expect(signals[0].aborted).toBe(true);
+
+      // Disconnect cancels pending retry cleanly.
+      runtime.cancelRecovery();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(calls).toBe(2);
+
+      // Stop also cancels pending retry.
+      await runtime.recoverActiveGoals();
+      expect(calls).toBe(3);
+      runtime.stop();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(calls).toBe(3);
+      warn.mockRestore();
+    });
+  });
 });

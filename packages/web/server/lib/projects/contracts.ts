@@ -114,6 +114,7 @@ export type ScheduledTaskState = {
   lastScheduledFor?: number | undefined;
   waitingForFolder?: number | undefined;
   sendRetry?: { due: number; attempts: number } | undefined;
+  runningOwner?: { pid: number; instance?: string | undefined } | undefined;
   lastSessionId?: string | undefined;
   lastError?: string | undefined;
   lastRunIsolated?: boolean | undefined;
@@ -197,6 +198,7 @@ export interface ScheduledTaskStatePatch {
   lastScheduledFor?: unknown;
   waitingForFolder?: unknown;
   sendRetry?: unknown;
+  runningOwner?: unknown;
   lastSessionId?: unknown;
   lastError?: unknown;
   lastRunIsolated?: unknown;
