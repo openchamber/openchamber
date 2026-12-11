@@ -478,6 +478,7 @@ const uiStorePersistOptions = {
     showSplitAssistantMessageActions: state.showSplitAssistantMessageActions,
     allowPromptingSubagentSessions: state.allowPromptingSubagentSessions,
     savePastedImagesAsFiles: state.savePastedImagesAsFiles,
+    snippetPickerEnabled: state.snippetPickerEnabled,
     keepModelOnAgentSwitch: state.keepModelOnAgentSwitch,
     draftStartersVisible: state.draftStartersVisible,
     shortcutOverrides: state.shortcutOverrides,

@@ -1395,8 +1395,21 @@ snippets. A typed name no snippet answers to offers "Create #name" and, in the
 main composer, "Save draft as #name" with the draft minus the token being
 typed; once saved, that token leaves the draft. Every create row opens the
 quick dialog (`components/snippets/SnippetQuickCreateDialog.tsx`, mounted once
-per app shell) and never writes on its own, so Enter on `fix #42` cannot make
-a snippet. The same dialog backs "Save as snippet" on a user message.
+per app shell) and never writes on its own. The same dialog backs "Save as
+snippet" on a user message.
+
+Enter and Tab never reach a create row by default. With no snippet matching the
+typed name nothing is highlighted, and Enter or Tab closes the picker and does
+what it does without one: `give me #3` + Enter sends. The picker's
+`handleKeyDown` returns `false` for that case, and each host (the composer key
+handler, `useInlinePicker` for comment fields, the scheduled-task prompt) then
+runs its own Enter or Tab. A create row runs on a click, or on Enter or Tab
+after the arrow keys reached it; hovering it does not arm Enter.
+
+The picker can be turned off (Settings → Chat → Sending, `snippetPickerEnabled`,
+default on). Off, `#` opens no picker in the composer, comment fields or the
+scheduled-task prompt (`resolveAutocompleteTrigger` takes `snippetsEnabled`);
+typed snippet tokens still expand at send.
 
 Desktop comment fields in ordinary page DOM (chat quote comments, editing a
 pending comment above the composer) are `components/comments/CommentTextEditor`:
@@ -1437,6 +1450,13 @@ carry the patch over and rerun `editor/__tests__/iosNativeParagraph.test.ts`;
 remove it once a CodeMirror release fixes this. The upstream report is
 https://code.haverbeke.berlin/codemirror/dev/issues/1780; CodeMirror's GitHub
 repositories are an archived mirror.
+
+### Why Enter in the snippet picker skips create rows and not picks the first row
+
+Agents ask users to choose `#1`, `#2` or `#3`, and people who never use snippets
+type those as replies. When Enter picked the first row, that reply opened the
+"Save draft as #3" dialog instead of sending. A matching snippet still takes
+Enter, since typing its name is a likely intent.
 
 ### Why patch CodeMirror and not work around it in the composer
 

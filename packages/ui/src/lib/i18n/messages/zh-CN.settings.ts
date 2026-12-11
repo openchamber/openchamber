@@ -2656,6 +2656,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.savePastedImagesAsFilesInfo': '粘贴或附加的图像会保存到运行 OpenCode 的机器上，并把路径放进消息，智能体可以打开、发送或编辑该文件。无法读取图像的模型即使在此设置关闭时也会以路径形式收到图像。',
   'settings.openchamber.visual.field.keepModelOnAgentSwitch': '切换智能体时保留模型和思考等级',
   'settings.openchamber.visual.field.keepModelOnAgentSwitchInfo': '在 Plan、Build 和其他主智能体之间切换时，模型和思考等级保持不变。在配置中指定了自己模型的智能体仍会切换到该模型，子智能体也继续使用各自的模型。',
+  'settings.openchamber.visual.field.snippetPickerEnabled': '输入 # 时建议代码片段',
+  'settings.openchamber.visual.field.snippetPickerEnabledInfo': '输入 # 会打开你的代码片段列表。关闭后，# 保持为普通文本，输入的片段名称在发送时仍会展开。',
   'settings.openchamber.visual.field.draftStartersVisible': '在新会话页面显示快捷入口',
   'settings.openchamber.visual.field.draftStartersVisibleAria': '在新会话页面显示快捷入口',
   'settings.openchamber.visual.field.showToolFileIconsAria': '显示工具文件图标',

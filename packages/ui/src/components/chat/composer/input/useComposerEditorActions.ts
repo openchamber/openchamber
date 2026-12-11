@@ -154,6 +154,7 @@ export function useComposerEditorActions({
         const trigger = resolveAutocompleteTrigger(value, cursorPosition, {
             inputMode,
             mentionsEnabled: !isBtwActive,
+            snippetsEnabled: useUIStore.getState().snippetPickerEnabled,
             inputSource,
             insertedText,
             mentionIsCompleted: (start) => mentionCompletion.isCompleted(start),

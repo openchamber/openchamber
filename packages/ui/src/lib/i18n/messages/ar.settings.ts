@@ -2668,6 +2668,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.savePastedImagesAsFilesInfo': 'تُحفظ الصورة الملصقة أو المرفقة على الجهاز الذي يعمل عليه OpenCode، ويُضاف مسارها إلى الرسالة ليتمكن الوكيل من فتحها أو إرسالها أو تعديلها. النموذج الذي لا يقرأ الصور يتلقاها كمسارات حتى عند إيقاف هذا الخيار.',
   'settings.openchamber.visual.field.keepModelOnAgentSwitch': 'الاحتفاظ بالنموذج ومستوى التفكير عند تبديل الوكيل',
   'settings.openchamber.visual.field.keepModelOnAgentSwitchInfo': 'التبديل بين Plan وBuild والوكلاء الأساسيين الآخرين يترك النموذج ومستوى التفكير كما هما. الوكيل الذي يحدد نموذجه الخاص في إعداداته ينتقل إلى ذلك النموذج كما من قبل، ويحتفظ الوكلاء الفرعيون بنماذجهم.',
+  'settings.openchamber.visual.field.snippetPickerEnabled': 'اقتراح المقتطفات عند كتابة #',
+  'settings.openchamber.visual.field.snippetPickerEnabledInfo': 'كتابة # تفتح قائمة بمقتطفاتك. عند الإيقاف يبقى # نصًا عاديًا، وتظل أسماء المقتطفات التي تكتبها تُوسَّع عند الإرسال.',
   'settings.openchamber.visual.field.draftStartersVisible': 'إظهار المقترحات الافتتاحية في شاشة الجلسة الجديدة',
   'settings.openchamber.visual.field.draftStartersVisibleAria': 'إظهار المقترحات الافتتاحية في شاشة الجلسة الجديدة',
   'settings.openchamber.visual.field.showToolFileIconsAria': 'إظهار أيقونات الملفات في الأدوات',

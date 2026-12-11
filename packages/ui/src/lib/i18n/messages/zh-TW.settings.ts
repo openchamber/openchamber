@@ -2525,6 +2525,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.savePastedImagesAsFilesInfo': '貼上或附加的圖片會儲存到執行 OpenCode 的機器上，並把路徑放進訊息，Agent 可以開啟、傳送或編輯該檔案。無法讀取圖片的模型即使在此設定關閉時，也會以路徑形式收到圖片。',
   'settings.openchamber.visual.field.keepModelOnAgentSwitch': '切換 Agent 時保留模型與思考等級',
   'settings.openchamber.visual.field.keepModelOnAgentSwitchInfo': '在 Plan、Build 與其他主要 Agent 之間切換時，模型與思考等級維持不變。在設定中指定了自身模型的 Agent 仍會切換到該模型，子 Agent 也會繼續使用各自的模型。',
+  'settings.openchamber.visual.field.snippetPickerEnabled': '輸入 # 時建議程式片段',
+  'settings.openchamber.visual.field.snippetPickerEnabledInfo': '輸入 # 會開啟你的程式片段清單。關閉後，# 保持為一般文字，輸入的片段名稱在傳送時仍會展開。',
   'settings.openchamber.visual.field.draftStartersVisible': '在新工作階段畫面顯示快速啟動項目',
   'settings.openchamber.visual.field.draftStartersVisibleAria': '在新工作階段畫面顯示快速啟動項目',
   'settings.openchamber.visual.field.showToolFileIconsAria': '顯示工具檔案圖示',

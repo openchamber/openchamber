@@ -2689,6 +2689,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.savePastedImagesAsFilesInfo': '貼り付けまたは添付した画像を OpenCode が動作するマシンに保存し、そのパスをメッセージに入れます。エージェントがそのファイルを開いたり、送信・編集したりできます。画像を読めないモデルには、この設定がオフでも画像がパスとして渡されます。',
   'settings.openchamber.visual.field.keepModelOnAgentSwitch': 'エージェントを切り替えてもモデルと思考レベルを維持する',
   'settings.openchamber.visual.field.keepModelOnAgentSwitchInfo': 'Plan、Build などのプライマリエージェントを切り替えても、モデルと思考レベルはそのまま残ります。設定で独自のモデルを指定しているエージェントは引き続きそのモデルに切り替わり、サブエージェントはそれぞれのモデルを使います。',
+  'settings.openchamber.visual.field.snippetPickerEnabled': '# の入力時にスニペットを提案',
+  'settings.openchamber.visual.field.snippetPickerEnabledInfo': '# を入力するとスニペットの一覧が開きます。オフにすると # は通常のテキストのままで、入力したスニペット名は送信時に引き続き展開されます。',
   'settings.openchamber.visual.field.draftStartersVisible': '新規セッション画面にスターターを表示',
   'settings.openchamber.visual.field.draftStartersVisibleAria': '新規セッション画面にスターターを表示',
   'settings.openchamber.visual.field.showToolFileIconsAria': 'ツールファイルアイコンを表示',

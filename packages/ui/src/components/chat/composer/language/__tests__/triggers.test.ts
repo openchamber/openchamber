@@ -169,6 +169,13 @@ test('BTW leaves file and agent references as text while retaining other pickers
     expect(at('@plan|')?.kind).toBe('mention');
 });
 
+test('with the snippet picker off, # opens nothing while other pickers still open', () => {
+    const noSnippets: TriggerContext = { inputMode: 'normal', snippetsEnabled: false };
+    expect(at('give me #3|', noSnippets)).toBeNull();
+    expect(at('$skill|', noSnippets)?.kind).toBe('skill');
+    expect(at('@plan|', noSnippets)?.kind).toBe('mention');
+});
+
 describe('matchSnippetTrigger', () => {
     const snippetAt = (text: string) => matchSnippetTrigger(text.replace('|', ''), text.indexOf('|'));
 

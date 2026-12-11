@@ -2599,6 +2599,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.savePastedImagesAsFilesInfo': "Un'immagine incollata o allegata viene salvata sulla macchina dove gira OpenCode e il suo percorso finisce nel messaggio, così l'agente può aprirla, inviarla o modificarla.",
   'settings.openchamber.visual.field.keepModelOnAgentSwitch': "Mantieni modello e livello di ragionamento quando cambi agente",
   'settings.openchamber.visual.field.keepModelOnAgentSwitchInfo': "Passare tra Plan, Build e altri agenti primari lascia invariati il modello e il livello di ragionamento. Un agente con un proprio modello impostato nella configurazione passa comunque a quel modello, e i subagenti mantengono i propri modelli.",
+  'settings.openchamber.visual.field.snippetPickerEnabled': "Suggerisci frammenti quando digiti #",
+  'settings.openchamber.visual.field.snippetPickerEnabledInfo': "Digitare # apre l'elenco dei tuoi frammenti. Se disattivato, # resta testo normale e i nomi dei frammenti digitati vengono comunque espansi all'invio.",
   'settings.openchamber.visual.field.showToolFileIconsAria': "Mostra le icone dei file negli strumenti",
   'settings.openchamber.visual.field.showToolFileIcons': "Mostra le icone dei file negli strumenti",
   'settings.openchamber.visual.field.showTurnChangedFilesAria': "Mostra i file modificati per i turni completati",

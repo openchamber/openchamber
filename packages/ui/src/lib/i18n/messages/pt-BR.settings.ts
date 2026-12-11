@@ -2656,6 +2656,8 @@ export const settingsDict = {
   "settings.openchamber.visual.field.savePastedImagesAsFilesInfo": "Uma imagem colada ou anexada é salva na máquina onde o OpenCode roda, e o caminho dela vai para a mensagem, para que o agente possa abri-la, enviá-la ou editá-la. Um modelo que não lê imagens as recebe como caminhos mesmo com esta opção desligada.",
   "settings.openchamber.visual.field.keepModelOnAgentSwitch": "Manter o modelo e o nível de raciocínio ao trocar de agente",
   "settings.openchamber.visual.field.keepModelOnAgentSwitchInfo": "Trocar entre Plan, Build e outros agentes principais deixa o modelo e o nível de raciocínio como estão. Um agente com modelo próprio definido na configuração ainda troca para esse modelo, e os subagentes mantêm seus próprios modelos.",
+  "settings.openchamber.visual.field.snippetPickerEnabled": "Sugerir snippets ao digitar #",
+  "settings.openchamber.visual.field.snippetPickerEnabledInfo": "Digitar # abre uma lista dos seus snippets. Desligado, # fica como texto comum, e os nomes de snippets digitados ainda são expandidos ao enviar.",
   "settings.openchamber.visual.field.draftStartersVisible": "Mostrar atalhos na tela de nova sessão",
   "settings.openchamber.visual.field.draftStartersVisibleAria": "Mostrar atalhos na tela de nova sessão",
   "settings.openchamber.visual.field.showToolFileIconsAria": "Mostrar ícones de arquivos de ferramentas",

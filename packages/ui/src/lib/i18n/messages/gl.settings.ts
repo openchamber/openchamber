@@ -2646,6 +2646,8 @@ export const settingsDict = {
   "settings.openchamber.visual.field.savePastedImagesAsFilesInfo": "Unha imaxe pegada ou anexada gárdase na máquina onde se executa OpenCode e a súa ruta engádese á mensaxe, para que o axente poida abrila, enviala ou editala. Un modelo que non le imaxes recíbeas como rutas aínda que esta opción estea desactivada.",
   "settings.openchamber.visual.field.keepModelOnAgentSwitch": "Manter o modelo e o nivel de razoamento ao cambiar de axente",
   "settings.openchamber.visual.field.keepModelOnAgentSwitchInfo": "Ao cambiar entre Plan, Build e outros axentes principais, o modelo e o nivel de razoamento quedan como están. Un axente que define o seu propio modelo na súa configuración segue cambiando a ese modelo, e os subaxentes conservan os seus propios modelos.",
+  "settings.openchamber.visual.field.snippetPickerEnabled": "Suxerir fragmentos ao escribir #",
+  "settings.openchamber.visual.field.snippetPickerEnabledInfo": "Escribir # abre unha lista dos teus fragmentos. Desactivado, # queda como texto normal, e os nomes de fragmentos que escribas seguen expandíndose ao enviar.",
   "settings.openchamber.visual.field.draftStartersVisible": "Amosar iniciadores na pantalla de nova sesión",
   "settings.openchamber.visual.field.draftStartersVisibleAria": "Amosar iniciadores na pantalla de nova sesión",
   "settings.openchamber.visual.field.showToolFileIconsAria": "Amosar as iconas dos ficheiros das ferramentas",
