@@ -204,7 +204,7 @@ export type SidebarWorkFacts = {
   scheduled: boolean;
   projectId: string | null;
   folderId: string | null;
-  pin: string | null;
+  pins: readonly string[];
   inWork: boolean;
   done: boolean;
   running: boolean;
@@ -269,7 +269,7 @@ const matchesKind = (kind: SidebarSectionKind, facts: SidebarWorkFacts): boolean
 export const matchesSidebarSectionFilter = (filter: SidebarSectionFilter, facts: SidebarWorkFacts, now: number): boolean => {
   if (filter.states.length > 0 && !filter.states.some((state) => matchesState(state, facts))) return false;
   if (filter.work.length > 0 && !filter.work.some((state) => (state === 'in-work' ? facts.inWork : facts.done))) return false;
-  if (filter.pins.length > 0 && (facts.pin === null || !filter.pins.includes(facts.pin))) return false;
+  if (filter.pins.length > 0 && !facts.pins.some((pin) => filter.pins.includes(pin))) return false;
   if (filter.kinds.length > 0 && !filter.kinds.some((kind) => matchesKind(kind, facts))) return false;
   if (filter.links.length > 0 && !filter.links.some((link) => matchesLink(link, facts))) return false;
   if (filter.projectIds.length > 0 && (facts.projectId === null || !filter.projectIds.includes(facts.projectId))) return false;

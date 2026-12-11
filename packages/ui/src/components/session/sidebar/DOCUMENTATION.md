@@ -1507,10 +1507,22 @@ Manual worktree order is gone (see "Why a worktree is listed among the
 project's sessions"); pinning is how a worktree stays on top. The pin lives in
 the branch's config beside the task title (`branch.<name>.openchamberPinned`,
 `setWorktreePinned` in `web/server/lib/git`), so every client of the server
-sees it and a detached worktree, which has no branch, offers no pin. The row
+sees it and a detached worktree, which has no branch, offers no pin. During a
+rebase or bisect the server reads the branch the worktree returns to, so the
+pin and title hold and the pin can still be removed. The row
 moves once the server's topology event lists the change, as a task rename
 does; there is no optimistic flip. VS Code has no worktree works, so no
 worktree pins.
+
+A worktree work is filed in every pin list that the worktree, or one of its
+top-level sessions, is pinned to (`pins` in `buildSidebarWorkFacts`): every
+session inside a worktree lists under the worktree's row, so a session pinned
+from its own menu would otherwise reach its list only while the worktree was
+missing from the topology and the session fell back into its project's root.
+The built-in Pinned zone still lists such a session as its own row. The
+worktree row's pin menu shows the list it is in; Unpin clears the worktree's
+pin and its sessions' pins, and Pin to moves the pin onto the worktree and
+clears the sessions' pins, so no hidden pin keeps the row in a list.
 
 A pin lives in the session's metadata (`openchamber.pinned: { at }`,
 `lib/sessionPins.ts`), written through the metadata route like the work state,

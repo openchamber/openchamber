@@ -9583,6 +9583,50 @@ describe('worktree task titles', () => {
     expect(entry?.pinList).toBeUndefined();
     await expect(setWorktreePinned(linked, true, 'bad list')).rejects.toMatchObject({ status: 400 });
   });
+
+  it('keeps a worktree\'s pin and title while a rebase or bisect has detached it, and unpins it there', async () => {
+    const { repo, linked } = createLinkedWorktree();
+    const entryOf = async () => (await getWorktrees(repo)).find((worktree) => fs.realpathSync(worktree.path) === fs.realpathSync(linked));
+    for (const name of ['one', 'two', 'three']) runGit(linked, ['commit', '--allow-empty', '-m', name]);
+    runGit(repo, ['config', 'branch.feature/task.description', 'Login timeout fix']);
+    await setWorktreePinned(linked, true, 'release', 1234);
+
+    // An exec step that fails stops the rebase with HEAD detached, as a conflict does.
+    expect(() => runGit(linked, ['rebase', '--exec', 'false', 'HEAD~1'])).toThrow();
+    expect(await entryOf()).toMatchObject({ branch: '', pinnedAt: 1234, pinList: 'release', title: 'Login timeout fix' });
+    await setWorktreePinned(linked, false);
+    expect((await entryOf())?.pinnedAt).toBeUndefined();
+    await setWorktreePinned(linked, true, 'release', 1234);
+    runGit(linked, ['rebase', '--abort']);
+
+    runGit(linked, ['bisect', 'start', 'HEAD', 'HEAD~3']);
+    expect(await entryOf()).toMatchObject({ branch: '', pinnedAt: 1234, pinList: 'release', title: 'Login timeout fix' });
+    runGit(linked, ['bisect', 'reset']);
+  });
+
+  it('fails the listing when the pins cannot be read, instead of listing every worktree unpinned', async () => {
+    if (process.platform === 'win32') return;
+    const { repo, linked } = createLinkedWorktree();
+    await setWorktreePinned(linked, true, 'release', 1234);
+    const previousGitBinary = process.env.OPENCHAMBER_GIT_BINARY;
+    const wrapper = path.join(createTempDir(), 'git-config-fails');
+    fs.writeFileSync(wrapper, [
+      '#!/bin/sh',
+      'case "$*" in *openchamberpinned*) echo "fatal: unable to read config" >&2; exit 128;; esac',
+      'exec git "$@"',
+      '',
+    ].join('\n'), { mode: 0o755 });
+    try {
+      process.env.OPENCHAMBER_GIT_BINARY = wrapper;
+      await expect(getWorktrees(repo)).rejects.toThrow('unable to read config');
+    } finally {
+      if (previousGitBinary === undefined) delete process.env.OPENCHAMBER_GIT_BINARY;
+      else process.env.OPENCHAMBER_GIT_BINARY = previousGitBinary;
+    }
+    // No pin set at all is an empty answer, not a failure.
+    runGit(repo, ['config', '--unset', 'branch.feature/task.openchamberPinned']);
+    expect((await getWorktrees(repo)).every((worktree) => worktree.pinnedAt === undefined)).toBe(true);
+  });
 });
 
 describe.runIf(canRunGit())('getRangeFileVersions', () => {

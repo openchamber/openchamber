@@ -4,6 +4,8 @@ import { toast } from '@/components/ui';
 import { canArchiveWorktrees, setGitWorktreePinned, setGitWorktreeTitle } from '@/lib/gitApi';
 import { useI18n } from '@/lib/i18n';
 import { getLeadAvatar } from '@/lib/sessionLead';
+import { getSessionPinList } from '@/lib/sessionPins';
+import { setSessionPinList } from '@/sync/session-pins';
 import { useWorktreeRemoving } from '@/lib/worktrees/worktreeRemovalState';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -135,12 +137,16 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
     prepare();
     useSessionUIStore.getState().setCurrentSession(session.id, openDirectory);
   };
-  const pinList = pinned ? worktree?.pinList ?? DEFAULT_PIN_LIST : null;
-  const canPin = Boolean(group.directory && worktree && (machine ? branch : worktree.branch?.trim())) && !worktreeRemoving;
+  const pinnedSessions = React.useMemo(() => sessions.filter((session) => !session.parentID && getSessionPinList(session) !== null), [sessions]);
+  const pinList = pinned ? worktree?.pinList ?? DEFAULT_PIN_LIST : getSessionPinList(pinnedSessions[0]);
+  const canPin = Boolean(group.directory && worktree && (machine ? branch : worktree.branch?.trim() || pinList)) && !worktreeRemoving;
   const setPin = async (pin: boolean, list: string | null = null): Promise<void> => {
     if (!group.directory || !canPin || unavailable) return;
     try {
-      await setGitWorktreePinned(group.directory, pin, list);
+      if (pin || pinned) await setGitWorktreePinned(group.directory, pin, list);
+      await Promise.all(pinnedSessions.flatMap((session) => (
+        session.directory ? [setSessionPinList({ directory: session.directory, sessionId: session.id }, false, null)] : []
+      )));
     } catch (error) {
       toast.error(pin ? t('sessions.sidebar.work.pin.failed') : t('sessions.sidebar.work.unpin.failed'), {
         description: error instanceof Error ? error.message : undefined,
@@ -252,7 +258,7 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
     finishing,
     canArchive,
     canDeleteWorktree,
-    pinned,
+    pinned: pinList !== null,
     canPin,
     workAction,
     activityState,

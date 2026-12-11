@@ -102,16 +102,19 @@ export const buildSidebarWorkFacts = (ref: SidebarWorkRef, context: FactsContext
   let kind: SidebarWorkFacts['kind'] = 'session';
   if (ref.kind === 'group') kind = ref.group.space ? 'space' : 'worktree';
   else if (context.runKeyBySessionId.has(ref.rootSessionId)) kind = 'run';
-  let pin: string | null = null;
-  if (ref.kind === 'group') pin = worktree?.pinnedAt !== undefined ? worktree.pinList ?? DEFAULT_PIN_LIST : null;
-  else pin = root ? recordFacts(root).pin : null;
+  const pins = new Set<string>();
+  if (worktree?.pinnedAt !== undefined) pins.add(worktree.pinList ?? DEFAULT_PIN_LIST);
+  const pinnedRecords = ref.kind === 'group' ? topFacts : [root].flatMap((session) => (session ? [recordFacts(session)] : []));
+  for (const facts of pinnedRecords) {
+    if (facts.pin !== null) pins.add(facts.pin);
+  }
   return {
     kind,
     lead: topFacts.some((facts) => facts.lead),
     scheduled: topFacts.some((facts) => facts.scheduled),
     projectId: ref.projectId,
     folderId: findWorkFolderId(ref, context.folderByMember),
-    pin,
+    pins: [...pins],
     inWork,
     done: !inWork && topFacts.some((facts) => facts.work === 'done'),
     running: all.some((session) => context.live.activeIds.has(session.id)),
