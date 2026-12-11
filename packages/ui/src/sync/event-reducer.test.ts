@@ -392,13 +392,16 @@ describe("message events", () => {
     })
   })
 
-  test("inbox delivery moves a user message to its delivery time and clears its pending mark", () => {
-    const user: Message = { id: "msg_u", sessionID: "ses_1", role: "user", time: { created: 5 }, pending: true }
-    const draft = state({ message: { ses_1: [user, assistant()] } })
-    apply(draft, { type: "message.patched", properties: { sessionID: "ses_1", messageID: "msg_u", patch: { time: { created: 30 } } } })
-    expect(draft.message.ses_1.map((m) => m.id)).toEqual(["msg_a", "msg_u"])
-    expect(draft.message.ses_1[1]).toEqual({ id: "msg_u", sessionID: "ses_1", role: "user", time: { created: 30 } })
-  })
+  for (const { id, sentHere } of [{ id: "msg_u", sentHere: false }, { id: "msg_sent", sentHere: true }]) {
+    test(`inbox delivery moves a user message${sentHere ? " this client sent" : ""} to its delivery time and clears its pending mark`, () => {
+      if (sentHere) createOptimisticItem({ id, sessionID: "ses_1", role: "user", time: { created: 1 } }, [])
+      const user: Message = { id, sessionID: "ses_1", role: "user", time: { created: 5 }, pending: true }
+      const draft = state({ message: { ses_1: [user, assistant()] } })
+      apply(draft, { type: "message.patched", properties: { sessionID: "ses_1", messageID: id, patch: { time: { created: 30 } } } })
+      expect(draft.message.ses_1.map((m) => m.id)).toEqual(["msg_a", id])
+      expect(draft.message.ses_1[1]).toEqual({ id, sessionID: "ses_1", role: "user", time: { created: 30 } })
+    })
+  }
 
   test("inbox delivery clears the pending mark of a user message even when created time matches", () => {
     const user: Message = { id: "msg_u", sessionID: "ses_1", role: "user", time: { created: 5 }, pending: true }
@@ -466,6 +469,63 @@ describe("message events", () => {
     })) apply(draft, event)
     expect(draft.message.ses_1[1]).toMatchObject({ pending: true })
     expect(isWaitingSteer(draft.message.ses_1[1]!)).toBe(false)
+  })
+
+  for (const { name, after, order, enqueuedAt = 40 } of [
+    { name: "stays above the reply already on screen", after: [assistant({ id: "msg_reply", time: { created: 30 } })], order: ["msg_a", "msg_u", "msg_reply"] },
+    {
+      name: "stays above the reply already on screen when the enqueue carries its send time",
+      after: [assistant({ id: "msg_reply", time: { created: 30 } })],
+      order: ["msg_a", "msg_u", "msg_reply"],
+      enqueuedAt: 15,
+    },
+    {
+      name: "goes under another client's prompt admitted first and its reply",
+      after: [{ id: "msg_q", sessionID: "ses_1", role: "user", time: { created: 25 } }, assistant({ id: "msg_qa", time: { created: 26 } })] satisfies Message[],
+      order: ["msg_a", "msg_q", "msg_qa", "msg_u"],
+    },
+    {
+      name: "goes under a model switch made before it",
+      after: [{ id: "msg_m", sessionID: "ses_1", role: "model-switched", time: { created: 25 }, model: { providerID: "p", id: "m2" } }] satisfies Message[],
+      order: ["msg_a", "msg_m", "msg_u"],
+    },
+    {
+      name: "goes under a model switch made before it and stays above the reply on screen",
+      after: [{ id: "msg_m", sessionID: "ses_1", role: "model-switched", time: { created: 25 }, model: { providerID: "p", id: "m2" } }, assistant({ id: "msg_reply", time: { created: 30 } })] satisfies Message[],
+      order: ["msg_a", "msg_m", "msg_u", "msg_reply"],
+    },
+    {
+      name: "stays above the compaction that opens its reply",
+      after: [{ id: "msg_c", sessionID: "ses_1", role: "compaction", time: { created: 25 }, status: "running", reason: "auto", summary: "" }, assistant({ id: "msg_reply", time: { created: 30 } })] satisfies Message[],
+      order: ["msg_a", "msg_u", "msg_c", "msg_reply"],
+    },
+    {
+      name: "goes under a compaction another client ran first",
+      after: [{ id: "msg_c", sessionID: "ses_1", role: "compaction", time: { created: 25 }, status: "running", reason: "manual", summary: "" }] satisfies Message[],
+      order: ["msg_a", "msg_c", "msg_u"],
+    },
+    {
+      name: "goes under an instructions update and another client's prompt admitted first",
+      after: [{ id: "msg_i", sessionID: "ses_1", role: "system", time: { created: 24 }, text: "rules" }, { id: "msg_q", sessionID: "ses_1", role: "user", time: { created: 25 } }, assistant({ id: "msg_qa", time: { created: 26 } })] satisfies Message[],
+      order: ["msg_a", "msg_i", "msg_q", "msg_qa", "msg_u"],
+    },
+  ]) test(`a sent prompt whose enqueue arrives after other records ${name} and takes the echoed skills and text`, () => {
+    const { message: optimistic } = createOptimisticItem({ id: "msg_u", sessionID: "ses_1", role: "user", time: { created: 15 } }, [])
+    const draft = state({ message: { ses_1: [assistant(), optimistic, ...after] } })
+    const skills = [{ id: "demo", name: "Demo" }]
+    for (const event of translateWireEvent({
+      id: "evt_enqueue",
+      created: enqueuedAt,
+      location: { directory: "/repo" },
+      durable: { aggregateID: "ses_1", seq: 1, version: 1 },
+      type: "session.inbox.enqueued",
+      data: { sessionID: "ses_1", inboxID: "msg_u", item: { type: "user", delivery: "steer", payload: { text: "rewritten", skills } } },
+    })) apply(draft, event)
+    expect(draft.message.ses_1.map((m) => m.id)).toEqual(order)
+    apply(draft, { type: "message.patched", properties: { sessionID: "ses_1", messageID: "msg_u", patch: { time: { created: 50 } } } })
+    expect(draft.message.ses_1.map((m) => m.id)).toEqual(order)
+    expect(draft.message.ses_1.find((m) => m.id === "msg_u")).toMatchObject({ skills })
+    expect(draft.part.msg_u).toMatchObject([{ type: "text", text: "rewritten" }])
   })
 
   test("inbox delivery clears the pending mark of a synthetic message", () => {
