@@ -41,13 +41,15 @@ abstract class ParsedNode {
   }
 
   get nextSibling(): ParsedChild | null {
+    const self: ParsedNode = this;
     const siblings = this.parentNode?.childNodes ?? [];
-    return siblings[siblings.findIndex((sibling) => sibling === this) + 1] ?? null;
+    return siblings[siblings.findIndex((sibling) => sibling === self) + 1] ?? null;
   }
 
   get previousSibling(): ParsedChild | null {
+    const self: ParsedNode = this;
     const siblings = this.parentNode?.childNodes ?? [];
-    const index = siblings.findIndex((sibling) => sibling === this);
+    const index = siblings.findIndex((sibling) => sibling === self);
     return index > 0 ? (siblings[index - 1] ?? null) : null;
   }
 
@@ -56,8 +58,9 @@ abstract class ParsedNode {
   }
 
   contains(other: ParsedChild | ParsedParent | null): boolean {
+    const self: ParsedNode = this;
     for (let node: ParsedChild | ParsedParent | null = other; node; node = node.parentNode) {
-      if (node === this) return true;
+      if (node === self) return true;
     }
     return false;
   }

@@ -20,6 +20,7 @@
       "zustand": ["./src/state/zustand.ts"],
       "zustand/middleware": ["./src/state/zustand-middleware.ts"],
       "zustand-vendor/middleware": ["../../node_modules/zustand/esm/middleware.d.mts"],
+      "decode-named-character-reference": ["../../node_modules/.bun/decode-named-character-reference@1.3.0/node_modules/decode-named-character-reference/index.d.ts"],
       "zustand/react/shallow": ["./src/state/zustand-shallow.ts"],
       "zustand/shallow": ["./src/state/zustand-shallow.ts"],
       "bun:test": ["./tests/support/bun-test.ts"],

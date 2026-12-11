@@ -6,6 +6,8 @@ import { clearFocusedIfHeldBy, setFocused, type FocusedField } from "../../src/h
 
 const field: FocusedField = { kind: "textarea", blur: () => clearFocusedIfHeldBy(field) };
 
+const noNode = (): Node | null => null;
+
 test("Node, Element and HTMLElement recognize the seam's nodes and nothing else", () => {
   expect(document instanceof Node).toBe(true);
   expect(document instanceof Element).toBe(false);
@@ -13,7 +15,7 @@ test("Node, Element and HTMLElement recognize the seam's nodes and nothing else"
   expect(document.createTextNode("x") instanceof Node).toBe(true);
   expect(document.createTextNode("x") instanceof Element).toBe(false);
   expect({ nodeType: 1, tagName: "DIV" } instanceof Element).toBe(false);
-  expect(null instanceof Node).toBe(false);
+  expect(noNode() instanceof Node).toBe(false);
   expect(() => new Element()).toThrow("Illegal constructor");
 });
 
