@@ -32,6 +32,7 @@ import {
 import { activateMarkdownFile, confirmCodePaths, createMarkdownFileConfirmer, releaseFileReferenceTabStop, resolveMarkdownFile } from '../../../markdown/markdownFileReferences';
 import { parseMarkdownBlocksWithMath } from '../../../markdown/mathBlocks';
 import { getMarkdownCjk, getMarkdownProcessingOptions, markdownMath, remarkLiteralText } from '../../../markdown/streamdownPlugins';
+import { wholeBareLinkUrl } from '../../../markdown/remarkBareLinks';
 import { remarkGuestLinks } from '../../../markdown/remarkGuestLinks';
 import { getMarkdownSyntaxVars } from '../../../markdown/markdownSyntaxVars';
 import { createMarkdownCodePlugin } from '../../../markdown/streamdownCode';
@@ -596,7 +597,7 @@ export class NativeMarkdownView {
     }
     block.navigation = true;
     setAttributes(link, { target: '_blank', rel: 'noopener noreferrer' });
-    if (label === href) link.dir = 'ltr';
+    if (label === href || wholeBareLinkUrl(label) === href) link.dir = 'ltr';
     if (route.skill) {
       link.className = INTERACTIVE_REFERENCE_CHIP_CLASS;
       setAttributes(link, { 'data-skill-name': route.skill, title: `$${route.skill}` });
@@ -606,7 +607,8 @@ export class NativeMarkdownView {
     } else {
       this.renderChildren(link, node, block, incomplete);
     }
-    const favicon = route.external && node.properties.dataOcReference === undefined ? getExternalFaviconUrl(href) : null;
+    const favicon = route.external && node.properties.dataOcReference === undefined && node.properties.dataOcBareLink === undefined
+      ? getExternalFaviconUrl(href) : null;
     const frame = favicon ? el('span', 'me-1 inline-flex size-[18px] items-center justify-center rounded border border-[var(--border)] bg-[var(--interactive-hover)] align-middle', {
       'data-message-image-export-exclude': 'true',
     }) : null;
