@@ -17,7 +17,7 @@ import { useGuestToolPresentation } from '@/lib/guests/tool-presentation';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useUIStore } from '@/stores/useUIStore';
-import { useSkillsStore } from '@/stores/useSkillsStore';
+import { selectSkillsForDirectory, useSkillsStore } from '@/stores/useSkillsStore';
 import { isSkillFilePath } from '../../work-status/loadedSkills';
 import { openSkillSettings } from '@/components/sections/skills/openSkillSettings';
 import { areRenderRelevantPartsEqual } from '../renderCompare';
@@ -146,9 +146,9 @@ const StaticToolRowInner: React.FC<{
     const runtime = React.useContext(RuntimeAPIContext);
     const mobileActions = useMobileAppActions();
     const currentDirectory = useEffectiveDirectory() ?? '';
-    const skills = useSkillsStore((state) => state.skills);
+    const skills = useSkillsStore((state) => selectSkillsForDirectory(state, currentDirectory));
     const hasRunningActivity = React.useMemo(() => activities.some((activity) => isActivityRunning(activity)), [activities]);
-    const skillByName = React.useMemo(() => new Map(skills.map((skill) => [skill.name, skill])), [skills]);
+    const skillByName = React.useMemo(() => new Map(skills.map((skill) => [skill.name.toLowerCase(), skill])), [skills]);
 
     const descriptions = React.useMemo(() => {
         const descs: string[] = [];
@@ -169,7 +169,7 @@ const StaticToolRowInner: React.FC<{
             const name = metadata.name ?? getToolShortDescription(activity);
             if (!name) continue;
 
-            const skill = skillByName.get(name);
+            const skill = skillByName.get(name.toLowerCase());
             const rawPath = skill?.path || metadata.directory;
             const path = !rawPath ? '' : isSkillFilePath(rawPath) ? resolveSkillFilePath(rawPath) : '';
             if ((!path && !skill) || entries.some((entry) => entry.name === name && entry.path === path)) continue;

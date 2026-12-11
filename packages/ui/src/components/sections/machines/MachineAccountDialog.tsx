@@ -75,7 +75,7 @@ export function MachineAccountDialog({ machine, autoStart, onClose }: MachineAcc
                   <div className="flex items-center gap-3">
                     <code className="rounded bg-[var(--surface-elevated)] px-2 py-1 font-mono typography-ui-label text-foreground">{job.signIn.userCode}</code>
                     {signInUrl && (
-                      <Button size="sm" variant="outline" onClick={() => void openExternalUrl(signInUrl)}>
+                      <Button size="sm" variant="outline" onClick={() => void openExternalUrl(signInUrl, { system: true })}>
                         <Icon name="external-link" className="size-4" />
                         {t('machineWork.account.openApproval')}
                       </Button>

@@ -1068,7 +1068,8 @@ caret). There are no thumbnails above the input.
   turning into bracketed text.
 - A click on a chip opens what it stands for (`onChipOpen` in the language
   context): an image, a text file or a PDF in its dialog, as in a sent message,
-  a file by path in the file viewer, an item in the Tracker. Where the Tracker
+  a file by path in the file viewer, a `$skill` in Settings → Skills (as a skill
+  row in a message does, `openSkillSettings`), an item in the Tracker. Where the Tracker
   cannot show the item (VS Code, a repository no open project reads, a tracker
   nobody signed in to) the chip opens its link in the browser
   (`useOpenTrackerItem`). The caret goes

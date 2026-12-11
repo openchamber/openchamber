@@ -14,7 +14,8 @@ import { filterKnownTokens, scanPrefixTokens } from './prefixTokens';
 export type ComposerChipTarget =
     | { kind: 'attachment'; filename: string }
     | { kind: 'path'; path: string }
-    | { kind: 'link'; url: string };
+    | { kind: 'link'; url: string }
+    | { kind: 'skill'; name: string };
 
 export interface ComposerLanguageContext {
     inputMode: 'normal' | 'shell';

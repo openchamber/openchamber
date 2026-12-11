@@ -9,6 +9,7 @@ This folder is the UI half of the in-app browser and of agent browser control. T
 - `pageDriver.ts` composes agent actions from driver steps. `pageActions.ts` holds the self-contained scripts those steps evaluate inside a page.
 - `annotationOverlay.ts`, `annotationSession.ts`, `annotationPrompt.ts`, `annotationScreenshot.ts`, `overlayTheme.ts` and `previewFrameHost.ts` own annotation: the overlay injected into a page, one session from overlay to screenshot, the prompt the agent reads, the image drawn on the capture, theme resolution for the overlay, and the parent half of the preview-frame bridge. `annotationScreenshotStore.ts` keeps each annotation's screenshot where every window of the app and a reload can read it; `hooks/useAnnotationScreenshots.ts` puts it into the composer that shows the draft.
 - `devServers.ts`, `announcedServers.ts`, `hiddenDevServers.ts`, `devServerWait.ts`, `devTunnel.ts` and `mobileDevTunnel.ts` own dev-server discovery, the wait for a server that is starting, and tunnelling a remote loopback server into a local origin.
+- `linkSurface.ts` and `externalLinkClicks.ts` own where a web link opens: `startExternalLinkRouting` (called once from `main.tsx`) registers the panel as the opener `openExternalUrl` tries first, and catches plain-click `<a href>` links that have no handler of their own.
 - `crashRecovery.ts`, `liveTabs.ts`, `history.ts`, `url.ts`, `viewport.ts`, `uploads.ts` and `hostCapability.ts` own one policy each.
 
 ## Invariants
@@ -40,6 +41,10 @@ This folder is the UI half of the in-app browser and of agent browser control. T
 - Agent tabs sit outside the user's live-tab count and sleep after their idle period. The user's tabs keep their page while among the most recently used up to the configured limit.
 
 ## Decisions
+
+### Why web links open in the panel unless a call site asks for the system browser
+
+With "Open links in the built-in browser" on (the default), every http(s) link the desktop app opens goes to the current folder's browser panel: `openExternalUrl` asks the registered panel opener first, and a document click listener catches plain anchors no handler took (settings, about, onboarding, tool output). It bubbles after React's listeners, so a link that already did something keeps its behavior. A sign-in, device-verification, update or download link passes `{ system: true }`: those need the user's real browser and its saved sessions, and the panel's own "open in browser" button passes it too so it does not reopen the page in the panel. Without a panel (web tab, VS Code, phone, or no folder), or with the setting off, links go to the system browser. Downloads, file links and anchors inside `[data-openchamber-open-system="true"]` are never taken; neither are modified clicks or links to the app's own origins. `url.ts` holds the opener as a registration instead of importing the UI store, so link helpers stay usable in tests and non-React code.
 
 ### Why a navigation status carries its URL
 
