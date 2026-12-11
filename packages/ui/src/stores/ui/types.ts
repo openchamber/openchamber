@@ -42,7 +42,7 @@ export type DocumentAttachBehavior = 'ask' | 'save' | 'convert';
 
 export type ImageExportTarget = 'file' | 'clipboard' | 'both';
 
-export type ChatWidth = 'default' | 'wider' | 'full';
+export type ChatWidth = 'default' | 'wider';
 
 export type SessionGoalChecker = 'classifier' | 'small-model';
 
