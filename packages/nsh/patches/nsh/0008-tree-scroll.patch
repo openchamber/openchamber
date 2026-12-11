@@ -1,5 +1,5 @@
 diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
-index 487ed46..927d92c 100644
+index 487ed4697c..927d92ce4f 100644
 --- a/crates/nsh-base/src/lib.rs
 +++ b/crates/nsh-base/src/lib.rs
 @@ -283,7 +283,7 @@ pub use crate::{
@@ -12,7 +12,7 @@ index 487ed46..927d92c 100644
  };
  #[cfg(feature = "editor")]
 diff --git a/crates/nsh-base/src/tree.rs b/crates/nsh-base/src/tree.rs
-index c2d0a65..e51d7f3 100644
+index c2d0a65f34..7d69b093fe 100644
 --- a/crates/nsh-base/src/tree.rs
 +++ b/crates/nsh-base/src/tree.rs
 @@ -20,6 +20,12 @@
@@ -101,7 +101,7 @@ index c2d0a65..e51d7f3 100644
 +    /// folder expanded or collapsed): the rows' offset, their size and the
 +    /// viewport's, as a `Scroll`'s `onScroll` gives them, first once it is
 +    /// laid out.
-+    #[args(offset, content_size, size)]
++    #[args(offset, content_size, layout_measurement)]
 +    Scroll(Point<Points>, Size<Points>, Size<Points>),
  }
  
@@ -153,13 +153,14 @@ index c2d0a65..e51d7f3 100644
      let focused = signal(false);
      let a11y = signal(None::<usize>);
      // A node of the items before: its row may be another's now.
-@@ -800,40 +869,68 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -800,40 +869,71 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
          flat.with(|_| ());
          untracked(|| a11y.set(None));
      });
 +    // Where the rows are scrolled, once laid out, and where to scroll them
 +    // then (`setScrollOffset` before).
 +    let scrolled = stored(None::<ScrollEvent>);
++    let laid_out = stored(false);
 +    let pending_offset = stored(None::<Point<Points>>);
 +    let scroll_rows = move |to: Point<Points>, e: ScrollEvent| {
 +        let end = (e.content_size.height - e.size.height).max(Points::ZERO);
@@ -168,8 +169,10 @@ index c2d0a65..e51d7f3 100644
 +    watch_scroll(
 +        move || scroller.node(),
 +        move |e: &ScrollEvent| {
-+            // Not laid out (a panel shut, `display: none`).
-+            if e.size.width <= Points::ZERO || e.size.height <= Points::ZERO {
++            // Keep the last report while the panel is shut, and defer scroll commands.
++            let ready = e.size.width > Points::ZERO && e.size.height > Points::ZERO;
++            laid_out.replace(ready);
++            if !ready {
 +                return;
 +            }
 +            scrolled.replace(Some(*e));
@@ -237,7 +240,7 @@ index c2d0a65..e51d7f3 100644
              }
          });
      });
-@@ -1050,7 +1147,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1050,7 +1150,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
      });
      cx.methods(TreeApi {
          focus: root,
@@ -246,7 +249,7 @@ index c2d0a65..e51d7f3 100644
              let Some(node) = flat.with_untracked(|f| f.0.find(id)) else {
                  return false;
              };
-@@ -1065,7 +1162,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1065,7 +1165,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
              let expanding = !added.is_empty();
              if expanding {
                  // Before the change: the rows may change while it is made.
@@ -255,7 +258,7 @@ index c2d0a65..e51d7f3 100644
                  ids.extend(added.iter().cloned());
                  expanded.change(ids.clone());
                  cx.emit(TreeEvent::ExpandedChange(ids));
-@@ -1080,10 +1177,28 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1080,10 +1180,29 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
                  && let Some(row) = shown.with_untracked(|s| s.row_of(node))
              {
                  pending.replace(None);
@@ -265,9 +268,10 @@ index c2d0a65..e51d7f3 100644
              true
          }),
 +        offset: Rc::new(move || scrolled.get().map_or(Point::default(), |e| e.offset)),
-+        set_offset: Rc::new(move |to| match scrolled.get() {
-+            Some(e) => scroll_rows(to, e),
-+            None => {
++        set_offset: Rc::new(move |to| {
++            if let Some(e) = scrolled.get().filter(|_| laid_out.get()) {
++                scroll_rows(to, e);
++            } else {
 +                pending_offset.replace(Some(to));
 +            }
 +        }),
@@ -285,7 +289,7 @@ index c2d0a65..e51d7f3 100644
      });
  
      let model = TreeModel {
-@@ -1105,6 +1220,8 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1105,6 +1224,8 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
          move |at| row(model.clone(), at),
      )
      .keys(move || shown.with(|s| s.keys.clone()))
@@ -294,7 +298,7 @@ index c2d0a65..e51d7f3 100644
      .viewport(ListViewport::Parent)
      .viewability(Viewability {
          item_visible_threshold: Some(IN_VIEW),
-@@ -1113,9 +1230,9 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1113,9 +1234,9 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
      .on_viewable_items_change(move |v: &ViewableItems| {
          visible.replace(v.viewable);
          if let Some(v) = v.viewable
@@ -306,7 +310,7 @@ index c2d0a65..e51d7f3 100644
          }
      })
      .element_ref(&list)
-@@ -1146,6 +1263,15 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1146,6 +1267,15 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
          .on_blur(move || focused.set(false))
          .child(
              scroll()
@@ -323,7 +327,7 @@ index c2d0a65..e51d7f3 100644
                  .flex_shrink(1.0)
                  .min_h(px(0.0))
 diff --git a/crates/nsh-base/tests/base/tree.rs b/crates/nsh-base/tests/base/tree.rs
-index 885fb15..3c6c437 100644
+index 885fb15920..268739d10a 100644
 --- a/crates/nsh-base/tests/base/tree.rs
 +++ b/crates/nsh-base/tests/base/tree.rs
 @@ -23,7 +23,9 @@ use std::{
@@ -364,7 +368,7 @@ index 885fb15..3c6c437 100644
 +/// the middle, F4 at the nearer edge; F5 shows `offset:` as the ref gives
 +/// it; F6 lets go of the kept items. With `shut` the tree has no height until
 +/// F7; `start` is its `initialScrollOffset`.
-+#[derive(Clone, Default, PartialEq, Props)]
++#[derive(Clone, PartialEq, Props)]
 +struct ScrolledProps {
 +    kept: Vec<String>,
 +    shut: bool,
@@ -548,7 +552,7 @@ index 885fb15..3c6c437 100644
 +    });
 +    app.scroll("role:tree[Files]", px(2000.0)).unwrap();
 +    assert_eq!(app.screen().count("role:treeitem[File 3]"), Ok(1));
-+    assert_eq!(app.screen().count("role:treeitem[File 2]"), Ok(0));
++    assert_eq!(app.screen().count("role:treeitem[Inner 2]"), Ok(0));
 +    key(&mut app, "f6");
 +    app.wait_for_gone("role:treeitem[File 3]", Duration::from_secs(5))
 +        .unwrap();

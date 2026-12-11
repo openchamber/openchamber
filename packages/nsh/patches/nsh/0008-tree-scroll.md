@@ -2,7 +2,7 @@
 
 An app can't tell where a `Tree` is scrolled, put it back where it was, or keep a row from being recycled.
 
-- `onScroll({ offset, contentSize, size })`: when the offset, the rows' size or the viewport's changes, a folder expanding included. It uses the core's scroll watch, which a built-in scroll bar already uses, so nothing new runs while the tree rests.
+- `onScroll({ offset, contentSize, layoutMeasurement })`: when the offset, the rows' size or the viewport's changes, a folder expanding included. It uses the core's scroll watch, which a built-in scroll bar already uses, so nothing new runs while the tree rests.
 - `scrollOffset()` and `setScrollOffset()` on the ref, and `initialScrollOffset`. Set while the tree isn't laid out (a panel that is shut), the offset applies once it is.
 - `estimatedItemSize`, as `List` has: without it every row not rendered yet counts as 50 points, and an offset restored in a tree of shorter rows lands on the wrong ones.
 - `revealItem(id, { position: "center" })`.

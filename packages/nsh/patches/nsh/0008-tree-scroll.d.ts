@@ -17,7 +17,7 @@ declare module "nsh/base" {
 
   interface TreeProps {
     /** It scrolled, or its rows or viewport changed size; first once it is laid out. */
-    onScroll?: (event: { offset: Point; contentSize: Size; size: Size }) => void;
+    onScroll?: (event: { offset: Point; contentSize: Size; layoutMeasurement: Size }) => void;
     /** Where it starts, read once. Rows not rendered yet count as `estimatedItemSize` tall. */
     initialScrollOffset?: Point | null;
     /** The height of rows not rendered yet (default 50). */
