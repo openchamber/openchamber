@@ -1,8 +1,6 @@
 /** Overview page strings (what waits on the user, what runs, what looks done, what can be cleaned up), merged into each locale's main dictionary. */
 export const overviewI18n = {
   en: {
-    'overview.heavyRuns': 'Heavy runs',
-    'overview.heavyRunSlots': '{used} of {total} slots in use',
     'overview.title': 'Overview',
     'overview.count.calm': 'Nothing needs you.',
     'overview.count.waitingOne': '1 needs you',
@@ -77,8 +75,6 @@ export const overviewI18n = {
     'overview.toast.removeFailed': "Couldn't clean up {name}",
   },
   de: {
-    'overview.heavyRuns': 'Rechenintensive Aufgaben',
-    'overview.heavyRunSlots': '{used} von {total} Plätzen belegt',
     'overview.title': 'Übersicht',
     'overview.count.calm': 'Nichts braucht dich.',
     'overview.count.waitingOne': '1 braucht dich',
@@ -153,8 +149,6 @@ export const overviewI18n = {
     'overview.toast.removeFailed': '{name} konnte nicht aufgeräumt werden',
   },
   fr: {
-    'overview.heavyRuns': 'Tâches gourmandes en ressources',
-    'overview.heavyRunSlots': '{used} places occupées sur {total}',
     'overview.title': 'Vue d’ensemble',
     'overview.count.calm': 'Rien n\'a besoin de vous.',
     'overview.count.waitingOne': '1 a besoin de vous',
@@ -229,8 +223,6 @@ export const overviewI18n = {
     'overview.toast.removeFailed': 'Impossible de nettoyer {name}',
   },
   nl: {
-    'overview.heavyRuns': 'Zware taken',
-    'overview.heavyRunSlots': '{used} van {total} plekken bezet',
     'overview.title': 'Overzicht',
     'overview.count.calm': 'Niets wacht op jou.',
     'overview.count.waitingOne': '1 wacht op jou',
@@ -305,8 +297,6 @@ export const overviewI18n = {
     'overview.toast.removeFailed': '{name} kon niet opgeruimd worden',
   },
   es: {
-    'overview.heavyRuns': 'Tareas de alto consumo',
-    'overview.heavyRunSlots': '{used} de {total} plazas ocupadas',
     'overview.title': 'Resumen',
     'overview.count.calm': 'Nada te necesita.',
     'overview.count.waitingOne': '1 te necesita',
@@ -381,8 +371,6 @@ export const overviewI18n = {
     'overview.toast.removeFailed': 'No se pudo limpiar {name}',
   },
   ja: {
-    'overview.heavyRuns': '高負荷のタスク',
-    'overview.heavyRunSlots': '{total} 枠のうち {used} 枠を使用中',
     'overview.title': '概要',
     'overview.count.calm': '対応が必要なものはありません。',
     'overview.count.waitingOne': '対応が必要: 1',
@@ -457,8 +445,6 @@ export const overviewI18n = {
     'overview.toast.removeFailed': '{name} を片付けられませんでした',
   },
   'pt-BR': {
-    'overview.heavyRuns': 'Tarefas pesadas',
-    'overview.heavyRunSlots': '{used} de {total} vagas em uso',
     'overview.title': 'Visão geral',
     'overview.count.calm': 'Nada precisa de você.',
     'overview.count.waitingOne': '1 precisa de você',
@@ -533,8 +519,6 @@ export const overviewI18n = {
     'overview.toast.removeFailed': 'Não foi possível limpar {name}',
   },
   uk: {
-    'overview.heavyRuns': 'Ресурсомісткі запуски',
-    'overview.heavyRunSlots': 'Зайнято місць: {used} з {total}',
     'overview.title': 'Огляд',
     'overview.count.calm': 'Нічого не потребує вас.',
     'overview.count.waitingOne': 'Потребує вас: 1',
@@ -609,8 +593,6 @@ export const overviewI18n = {
     'overview.toast.removeFailed': 'Не вдалося прибрати {name}',
   },
   ko: {
-    'overview.heavyRuns': '고부하 작업',
-    'overview.heavyRunSlots': '슬롯 {total}개 중 {used}개 사용 중',
     'overview.title': '개요',
     'overview.count.calm': '확인할 것이 없습니다.',
     'overview.count.waitingOne': '확인 필요 1',
@@ -685,8 +667,6 @@ export const overviewI18n = {
     'overview.toast.removeFailed': '{name}을 정리하지 못했습니다',
   },
   pl: {
-    'overview.heavyRuns': 'Zadania obciążające komputer',
-    'overview.heavyRunSlots': 'Zajęte miejsca: {used} z {total}',
     'overview.title': 'Przegląd',
     'overview.count.calm': 'Nic nie czeka na ciebie.',
     'overview.count.waitingOne': '1 czeka na ciebie',
@@ -761,8 +741,6 @@ export const overviewI18n = {
     'overview.toast.removeFailed': 'Nie udało się posprzątać {name}',
   },
   'zh-CN': {
-    'overview.heavyRuns': '高负载任务',
-    'overview.heavyRunSlots': '已占用 {used}/{total} 个名额',
     'overview.title': '概览',
     'overview.count.calm': '没有需要你处理的事。',
     'overview.count.waitingOne': '需要你: 1',
@@ -837,8 +815,6 @@ export const overviewI18n = {
     'overview.toast.removeFailed': '无法清理 {name}',
   },
   'zh-TW': {
-    'overview.heavyRuns': '高負載工作',
-    'overview.heavyRunSlots': '已使用 {used}/{total} 個名額',
     'overview.title': '概覽',
     'overview.count.calm': '沒有需要你處理的事。',
     'overview.count.waitingOne': '需要你: 1',
@@ -913,8 +889,6 @@ export const overviewI18n = {
     'overview.toast.removeFailed': '無法清理 {name}',
   },
   tr: {
-    'overview.heavyRuns': 'Yoğun kaynak kullanan işler',
-    'overview.heavyRunSlots': '{total} yerin {used} tanesi kullanımda',
     'overview.title': 'Genel bakış',
     'overview.count.calm': 'Seni bekleyen bir şey yok.',
     'overview.count.waitingOne': '1 seni bekliyor',
@@ -989,8 +963,6 @@ export const overviewI18n = {
     'overview.toast.removeFailed': '{name} temizlenemedi',
   },
   ar: {
-    'overview.heavyRuns': 'المهام كثيفة الاستهلاك',
-    'overview.heavyRunSlots': 'المستخدم من السعة: {used} من {total}',
     'overview.title': 'نظرة عامة',
     'overview.count.calm': 'لا شيء بحاجة إليك.',
     'overview.count.waitingOne': 'بحاجة إليك: 1',
@@ -1065,8 +1037,6 @@ export const overviewI18n = {
     'overview.toast.removeFailed': 'تعذّر تنظيف {name}',
   },
   he: {
-    'overview.heavyRuns': 'משימות עתירות משאבים',
-    'overview.heavyRunSlots': '{used} מתוך {total} מקומות בשימוש',
     'overview.title': 'סקירה',
     'overview.count.calm': 'שום דבר לא מחכה לך.',
     'overview.count.waitingOne': 'מחכה לך: 1',
@@ -1141,8 +1111,6 @@ export const overviewI18n = {
     'overview.toast.removeFailed': 'לא ניתן היה לנקות את {name}',
   },
   it: {
-    'overview.heavyRuns': "Esecuzioni pesanti",
-    'overview.heavyRunSlots': "{used} di {total} slot in uso",
     'overview.title': "Panoramica",
     'overview.count.calm': "Niente richiede la tua attenzione.",
     'overview.count.waitingOne': "1 richiede la tua attenzione",
@@ -1217,8 +1185,6 @@ export const overviewI18n = {
     'overview.toast.removeFailed': "Impossibile pulire {name}",
   },
   gl: {
-    "overview.heavyRuns": "Tarefas de alto consumo",
-    "overview.heavyRunSlots": "{used} de {total} prazas ocupadas",
     "overview.title": "Resumo",
     "overview.count.calm": "Nada te precisa.",
     "overview.count.waitingOne": "1 precísate",
