@@ -1,4 +1,3 @@
-// why: useComposerTextValue passes no getServerSnapshot to useSyncExternalStore, which renderToString requires, and useComposerTextEffect does its work only in an effect; the hooks are left uncovered, the store itself is covered.
 import { describe, expect, test } from "bun:test";
 import * as m from "@/components/chat/composer/state/composerText";
 

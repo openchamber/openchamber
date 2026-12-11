@@ -2,10 +2,6 @@ import { describe, expect, test } from "bun:test";
 import * as magic from "@/lib/magicPrompts";
 import { switchRuntimeEndpoint } from "@/lib/runtime-switch";
 
-// The React test parses each request URL without a base. packages/ui's runtime switch
-// makes them absolute; NSH's sends same-origin paths, which the host fetch carries over
-// the Routes bridge. These cases parse against a base, so both record the same path,
-// query and headers.
 const BASE = "http://route.invalid";
 
 const withRequests = async (respond, run) => {

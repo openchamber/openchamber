@@ -1,9 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import * as route from "@/components/chat/composer/state/promptHistorySearchRoute";
 
-// The module walks target.parentElement from an Element. Neither Bun nor NSH has an
-// Element global here, so each case puts a stand-in class there and removes it after;
-// the route itself runs unchanged.
 const withElement = (run) => {
   const original = Object.getOwnPropertyDescriptor(globalThis, "Element");
   class Element {

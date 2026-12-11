@@ -1,9 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as tabs from "@/lib/closeTabTarget";
 
-// The module listens on window. NSH's host layer is the window (globalThis); Bun has
-// none here, so a bare event target stands in for it only when there is none.
-if (typeof globalThis.window === "undefined") {
+if (globalThis.window === undefined) {
   const events = new EventTarget();
   globalThis.window = {
     addEventListener: (type, listener, options) => events.addEventListener(type, listener, options),
@@ -14,9 +12,6 @@ if (typeof globalThis.window === "undefined") {
 
 const closeTab = () => { globalThis.window.dispatchEvent(new Event("openchamber:close-tab")); };
 
-// why: which zone the user used last comes from pointerdown and focus events on DOM
-// nodes (Node, closest, contains), which neither runtime has here; the cases register
-// targets without an area, so recency is the order of registration.
 describe("lib/closeTabTarget", () => {
   test("exports", () => {
     expect(Object.keys(tabs).sort());

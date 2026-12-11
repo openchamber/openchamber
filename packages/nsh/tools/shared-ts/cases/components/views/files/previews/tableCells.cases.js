@@ -1,14 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { sortedRowOrder } from "@/components/views/files/previews/tableCells";
 
-// Intl.Collator as packages/ui constructs it (tableCells: numeric + base,
-// TableArtifact: numeric) and the default, over names in many scripts. Under
-// NSH it is src/host/collator.ts on the platform collator; the reference is
-// Bun's ICU. Mixed scripts take an explicit locale, since the default one
-// may differ between the two runtimes and reorders scripts (uk puts Cyrillic
-// first). Full-width and ligature forms appear only under base sensitivity:
-// Core Foundation counts them equal at variant, a documented difference.
-
 const latin = [
   "b", "B", "a", "A", "á", "Á", "ä", "à", "z", "Z", "x", "_x", "-x", ".x", "~x", "a-b", "ab", "a_b", "a.b", "a b", "aB", "Ab",
   "résumé", "resume", "Resume", "RÉSUMÉ", "naïve", "naive", "é", "é", "Ő", "Æ", "æ", "ß", "ss", "", " ",
@@ -82,7 +74,7 @@ describe("Intl.Collator comparisons", () => {
   });
   test("compare is one bound function of two arguments", () => {
     const collator = new Intl.Collator("en-US");
-    expect([collator.compare === collator.compare, collator.compare.length, typeof collator.compare]);
+    expect([collator.compare === collator.compare, collator.compare.length, collator.compare instanceof Function ? "function" : "not a function"]);
   });
 });
 

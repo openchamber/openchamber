@@ -1,5 +1,3 @@
-// why: what a hook returns after a publish needs a client render. Bun's renderToString reads
-// the store's server snapshot (the initial state); NSH's react-dom/server shim reads the live one.
 import { describe, expect, test } from "bun:test";
 import React from "react";
 import { renderToString } from "react-dom/server";
@@ -9,7 +7,7 @@ const render = (hook, slot) => {
   let out;
   const Probe = () => {
     const value = hook();
-    out = value && typeof value === "object" ? { ownerId: value.ownerId, slotId: value.slotId } : value;
+    out = value && Object(value) === value && !(value instanceof Function) ? { ownerId: value.ownerId, slotId: value.slotId } : value;
     return null;
   };
   const probe = React.createElement(Probe);

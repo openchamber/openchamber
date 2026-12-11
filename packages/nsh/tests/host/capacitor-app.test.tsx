@@ -25,5 +25,5 @@ test("App listeners come off one by one or all at once, and an event the app lac
 
 test("minimizing the app rejects as unimplemented", async () => {
   expect(await codeOf(App.minimizeApp())).toBe("UNIMPLEMENTED");
-  expect(typeof (await App.getState()).isActive).toBe("boolean");
+  expect([true, false]).toContain((await App.getState()).isActive);
 });

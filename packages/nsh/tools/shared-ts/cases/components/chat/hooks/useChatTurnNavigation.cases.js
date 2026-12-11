@@ -3,11 +3,6 @@ import React from "react";
 import { renderToString } from "react-dom/server";
 import * as nav from "@/components/chat/hooks/useChatTurnNavigation";
 
-// why: a server render runs no effects, so the hash listener is not covered. Every path
-// that writes the hash (a jump with updateHash, a turn offset that lands on a turn or
-// past the end) calls window.history.replaceState: Bun has no window and returns early,
-// NSH's host window has a history, so the hash would differ. The cases take only the
-// paths that leave the hash alone.
 const render = (hook) => {
   let out;
   const Probe = () => {

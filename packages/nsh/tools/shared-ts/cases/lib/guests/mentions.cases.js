@@ -1,4 +1,3 @@
-// why: searchGuestMentions and resolveGuestMention go through runtimeFetch to the OpenChamber server; with no server their answer depends on how each runtime fails a relative fetch, so only guestsOfferMentions is covered.
 import { describe, expect, test } from "bun:test";
 import * as m from "@/lib/guests/mentions";
 

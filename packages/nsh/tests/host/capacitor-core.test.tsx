@@ -67,8 +67,11 @@ test("CapacitorHttp keeps text when asked for text, and a failed request rejects
   );
 });
 
+type FileShareOptions = { fileName: string; mimeType: string; data: string };
+type FileSharePlugin = { share(options: FileShareOptions): Promise<void> };
+
 test("a plugin the app lacks rejects as unimplemented, file sharing included", async () => {
-  const share = registerPlugin<{ share(options: object): Promise<void> }>("FileShare");
+  const share = registerPlugin<FileSharePlugin>("FileShare");
   expect(await codeOf(share.share({ fileName: "a.txt", mimeType: "text/plain", data: "" }))).toBe("UNIMPLEMENTED");
   expect(Capacitor.isPluginAvailable("FileShare")).toBe(false);
   expect(Capacitor.Plugins.BarcodeScanner).toBe(undefined);

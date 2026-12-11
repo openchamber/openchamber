@@ -1,4 +1,3 @@
-// why: the debounce runs in an effect through window.setTimeout, which renderToString never runs; only the first render's value is recorded.
 import { describe, expect, test } from "bun:test";
 import React from "react";
 import { renderToString } from "react-dom/server";

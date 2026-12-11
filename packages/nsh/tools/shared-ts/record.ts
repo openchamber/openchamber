@@ -12,9 +12,6 @@ if (!target || !outFile) {
 const graphOnly = mode === "--graph";
 
 const hostInstalled = Boolean(process.env.SHARED_TS_HOST_INSTALL);
-// localeCompare runs on the platform collator only with the nsh-js hook patch
-// in the series and the ext's feature that registers the collator on
-// (patches/nsh-js-locale-compare-hook.md); until both, it compares code units.
 const packageRoot = path.resolve(import.meta.dir, "../..");
 const hookedLocaleCompare =
   (await Bun.file(path.join(packageRoot, "patches/nsh/series")).text()).split("\n").some((line) => line.trim() === "../nsh-js-locale-compare-hook.patch" || line.trim() === "nsh-js-locale-compare-hook.patch")

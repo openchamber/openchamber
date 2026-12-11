@@ -1,5 +1,3 @@
-// Map fields are recorded as entry arrays; hasHydrated is left out since it depends on whether the host defines window.
-// Edit-mode calls pass an explicit default so the agent registry's defaults do not enter the record.
 import { describe, expect, test } from "bun:test";
 import * as m from "@/stores/contextStore";
 

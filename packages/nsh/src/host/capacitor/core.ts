@@ -1,4 +1,5 @@
 import { Clipboard, platform } from "nsh";
+import { z } from "zod";
 
 export type PluginListenerHandle = { remove(): Promise<void> };
 
@@ -95,17 +96,14 @@ function base64Of(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-/**
- * Capacitor's native HTTP: NSH's fetch is native already (no CORS, under nsh.json
- * `capabilities.network`), so a request goes there. An object body is sent as JSON, as the
- * native plugin does; a JSON response is parsed unless `responseType` is `"text"`, and
- * `arraybuffer`/`blob` come back as base64. A refused or failed request rejects.
- */
+const textBody = z.string();
+
 export const CapacitorHttp = {
   async request(options: HttpOptions): Promise<HttpResponse> {
     const headers = new Headers(options.headers);
     let body: string | undefined;
-    if (typeof options.data === "string") body = options.data;
+    const textData = textBody.safeParse(options.data);
+    if (textData.success) body = textData.data;
     else if (options.data !== undefined && options.data !== null) {
       body = JSON.stringify(options.data);
       if (!headers.has("content-type")) headers.set("content-type", "application/json");
@@ -145,18 +143,18 @@ export const CapacitorHttp = {
   delete: (options: HttpOptions) => CapacitorHttp.request({ ...options, method: "DELETE" }),
 };
 
-/** The plugins the NSH app has, by name; a plugin it lacks is absent, as in a native app without it. */
-const plugins: Record<string, object> = {};
+type RegisteredPlugins = Readonly<Record<string, PluginImplementation>>;
+
+let registeredPlugins: RegisteredPlugins | null = null;
 
 export const Capacitor = {
   isNativePlatform: () => phone,
   getPlatform: () => (phone ? platform.os : "web"),
   isPluginAvailable: (name: string) => phone && implementations.has(name),
   registerPlugin,
-  get Plugins(): Readonly<Record<string, object>> {
-    if (!phone) return {};
-    for (const name of implementations.keys()) plugins[name] ??= registerPlugin(name);
-    return plugins;
+  get Plugins(): RegisteredPlugins {
+    registeredPlugins ??= Object.fromEntries(phone ? [...implementations.keys()].map((name) => [name, registerPlugin<PluginImplementation>(name)] as const) : []);
+    return registeredPlugins;
   },
 };
 

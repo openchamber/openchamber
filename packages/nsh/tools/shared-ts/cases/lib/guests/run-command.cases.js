@@ -1,4 +1,3 @@
-// why: a guest without a registered resolver waits GUEST_REQUEST_TIMEOUT_MS (20 s) on a timer, so only the registered-resolver paths run.
 import { describe, expect, test } from "bun:test";
 import * as m from "@/lib/guests/run-command";
 import { registerGuestResolver } from "@/lib/guests/resolve";

@@ -81,34 +81,6 @@
       "proof": "tools/hot-idle/proofs/live.prove.ts"
     },
     {
-      "via": "stores/useConfigStore.ts",
-      "hot": "sync/session-event-freshness.ts",
-      "chain": [
-        "stores/useConfigStore.ts",
-        "stores/config/agents.ts",
-        "sync/session-ui-store.ts",
-        "sync/sync-context.tsx",
-        "sync/event-reducer.ts",
-        "sync/session-event-freshness.ts"
-      ],
-      "reason": "configuration store: written when settings, agents, providers or models load or change, never per streamed event; in NSH events are applied in Rust",
-      "proof": "tools/hot-idle/proofs/live.prove.ts"
-    },
-    {
-      "via": "stores/useConfigStore.ts",
-      "hot": "sync/eviction.ts",
-      "chain": [
-        "stores/useConfigStore.ts",
-        "stores/config/agents.ts",
-        "sync/session-ui-store.ts",
-        "sync/sync-context.tsx",
-        "sync/child-store.ts",
-        "sync/eviction.ts"
-      ],
-      "reason": "configuration store: written when settings, agents, providers or models load or change, never per streamed event; in NSH events are applied in Rust",
-      "proof": "tools/hot-idle/proofs/live.prove.ts"
-    },
-    {
       "via": "sync/session-ui-store.ts",
       "hot": "sync/session-cache.ts",
       "chain": [
@@ -138,30 +110,6 @@
         "stores/useGlobalSessionsStore.ts",
         "stores/globalSessions.ts",
         "sync/sanitize.ts"
-      ],
-      "reason": "session UI store: written on user navigation (open, select, close a session) and session list changes, never per streamed event",
-      "proof": "tools/hot-idle/proofs/live.prove.ts"
-    },
-    {
-      "via": "sync/session-ui-store.ts",
-      "hot": "sync/session-event-freshness.ts",
-      "chain": [
-        "sync/session-ui-store.ts",
-        "sync/sync-context.tsx",
-        "sync/event-reducer.ts",
-        "sync/session-event-freshness.ts"
-      ],
-      "reason": "session UI store: written on user navigation (open, select, close a session) and session list changes, never per streamed event",
-      "proof": "tools/hot-idle/proofs/live.prove.ts"
-    },
-    {
-      "via": "sync/session-ui-store.ts",
-      "hot": "sync/eviction.ts",
-      "chain": [
-        "sync/session-ui-store.ts",
-        "sync/sync-context.tsx",
-        "sync/child-store.ts",
-        "sync/eviction.ts"
       ],
       "reason": "session UI store: written on user navigation (open, select, close a session) and session list changes, never per streamed event",
       "proof": "tools/hot-idle/proofs/live.prove.ts"
@@ -202,34 +150,6 @@
       "proof": "tools/hot-idle/proofs/live.prove.ts"
     },
     {
-      "via": "stores/useGlobalSessionsStore.ts",
-      "hot": "sync/session-event-freshness.ts",
-      "chain": [
-        "stores/useGlobalSessionsStore.ts",
-        "lib/reviewFlow.ts",
-        "sync/session-ui-store.ts",
-        "sync/sync-context.tsx",
-        "sync/event-reducer.ts",
-        "sync/session-event-freshness.ts"
-      ],
-      "reason": "global sessions list: refreshed on list polling and session create/archive, never per streamed event",
-      "proof": "tools/hot-idle/proofs/live.prove.ts"
-    },
-    {
-      "via": "stores/useGlobalSessionsStore.ts",
-      "hot": "sync/eviction.ts",
-      "chain": [
-        "stores/useGlobalSessionsStore.ts",
-        "lib/reviewFlow.ts",
-        "sync/session-ui-store.ts",
-        "sync/sync-context.tsx",
-        "sync/child-store.ts",
-        "sync/eviction.ts"
-      ],
-      "reason": "global sessions list: refreshed on list polling and session create/archive, never per streamed event",
-      "proof": "tools/hot-idle/proofs/live.prove.ts"
-    },
-    {
       "via": "stores/useProjectsStore.ts",
       "hot": "sync/session-cache.ts",
       "chain": [
@@ -262,32 +182,6 @@
         "stores/useGlobalSessionsStore.ts",
         "stores/globalSessions.ts",
         "sync/sanitize.ts"
-      ],
-      "reason": "projects store: written from settings reads (src/state/settings-bridge.ts) and user project actions, never per streamed event",
-      "proof": "tools/hot-idle/proofs/live.prove.ts"
-    },
-    {
-      "via": "stores/useProjectsStore.ts",
-      "hot": "sync/session-event-freshness.ts",
-      "chain": [
-        "stores/useProjectsStore.ts",
-        "sync/session-ui-store.ts",
-        "sync/sync-context.tsx",
-        "sync/event-reducer.ts",
-        "sync/session-event-freshness.ts"
-      ],
-      "reason": "projects store: written from settings reads (src/state/settings-bridge.ts) and user project actions, never per streamed event",
-      "proof": "tools/hot-idle/proofs/live.prove.ts"
-    },
-    {
-      "via": "stores/useProjectsStore.ts",
-      "hot": "sync/eviction.ts",
-      "chain": [
-        "stores/useProjectsStore.ts",
-        "sync/session-ui-store.ts",
-        "sync/sync-context.tsx",
-        "sync/child-store.ts",
-        "sync/eviction.ts"
       ],
       "reason": "projects store: written from settings reads (src/state/settings-bridge.ts) and user project actions, never per streamed event",
       "proof": "tools/hot-idle/proofs/live.prove.ts"

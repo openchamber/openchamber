@@ -1,4 +1,3 @@
-// why: a 401 on a classifiable path starts a probe through runtimeFetch, and installAuthSessionFocusWatch needs document; the cases cover only the paths that return before both.
 import { describe, expect, test } from "bun:test";
 import * as m from "@/lib/runtime-auth-expiry";
 

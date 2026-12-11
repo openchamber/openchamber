@@ -2,8 +2,6 @@ import { describe, expect, test } from "bun:test";
 import * as routing from "@/stores/useRoutingStore";
 import { switchRuntimeEndpoint } from "@/lib/runtime-switch";
 
-// Requests are parsed against a base, as in cases/lib/magicPrompts.cases.js, so the
-// absolute URLs of packages/ui and NSH's same-origin paths record the same path.
 const BASE = "http://route.invalid";
 const SERVER = { available: true, autoReady: true, jevAvailable: true, tokenPresent: true, jevSource: "typesafe", config: null, builtins: [] };
 
@@ -21,7 +19,7 @@ const withRequests = async (respond, run) => {
       query: [...url.searchParams.entries()],
       method: (init?.method ?? "GET").toUpperCase(),
       directoryHeader: headers.get("x-opencode-directory"),
-      body: typeof init?.body === "string" ? init.body : null,
+      body: Object(init?.body) !== init?.body && Object(init?.body) instanceof String ? init.body : null,
     });
     return respond();
   };

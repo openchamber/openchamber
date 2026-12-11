@@ -2,10 +2,6 @@ import { describe, expect, test } from "bun:test";
 import * as sends from "@/lib/unconfirmedSends";
 import { getSafeSessionStorage, listStorageKeys } from "@/stores/utils/safeStorage";
 
-// Neither runtime has navigator.locks here, so the module keeps its records in session
-// storage and recovers without page locks. Ids and page ids hold Date.now and random
-// parts, so stored records are recorded without them, and server calls are sorted
-// because the order records come back in is the storage's key order.
 const storage = getSafeSessionStorage();
 const keys = () => listStorageKeys(storage).filter((key) => key.startsWith(sends.UNCONFIRMED_SEND_KEY_PREFIX));
 const clear = () => { for (const key of keys()) storage.removeItem(key); };

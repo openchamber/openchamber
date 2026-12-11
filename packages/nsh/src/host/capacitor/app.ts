@@ -61,8 +61,7 @@ const subscribers: AppSubscribers = {
   },
 };
 
-/** The stop of every listener added and not yet removed, for removeAllListeners. */
-const active = new Set<() => void>();
+const listenerStops = new Set<() => void>();
 
 export const App = {
   async getState(): Promise<AppState> {
@@ -82,14 +81,14 @@ export const App = {
   async addListener<Name extends keyof AppEvents>(event: Name, listener: Listener<AppEvents[Name]>): Promise<PluginListenerHandle> {
     if (!Object.prototype.hasOwnProperty.call(subscribers, event)) throw unimplemented("App", `addListener("${String(event)}")`);
     const stop = subscribers[event](listener);
-    active.add(stop);
+    listenerStops.add(stop);
     return handle(() => {
-      active.delete(stop);
+      listenerStops.delete(stop);
       stop();
     });
   },
   async removeAllListeners(): Promise<void> {
-    for (const stop of [...active]) stop();
-    active.clear();
+    for (const stop of [...listenerStops]) stop();
+    listenerStops.clear();
   },
 };

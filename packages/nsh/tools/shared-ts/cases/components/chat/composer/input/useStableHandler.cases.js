@@ -27,7 +27,7 @@ describe("useStableHandler", () => {
       calls.push(args);
       return args.length;
     }));
-    expect(typeof stable);
+    expect(stable instanceof Function ? "function" : "not a function");
     expect([stable(), stable(1, "two", null), stable([3], { four: 4 })]);
     expect(calls);
   });

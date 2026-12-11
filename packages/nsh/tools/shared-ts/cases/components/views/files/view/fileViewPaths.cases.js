@@ -1,15 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { sortNodes } from "@/components/views/files/view/fileViewPaths";
 
-// String.prototype.localeCompare as packages/ui calls it: `a.localeCompare(b)`
-// and `a.localeCompare(b, undefined, { sensitivity: "base" })`, which must
-// agree with Bun's ICU. Under NSH the method is the runtime's
-// (patches/nsh-js-locale-compare-hook.patch) on openchamber-native's
-// platform collator; without that patch in patches/nsh/series and the ext's
-// `locale-compare-hook` feature, QuickJS compares code units and these
-// cases differ. Mixed scripts take an explicit locale, since
-// the default one may differ between the two runtimes.
-
 const names = [
   "b", "B", "a", "A", "á", "Á", "z", "Z", "x", "_x", "-x", ".x", "~x", "a-b", "ab", "a_b", "a.b", "aB", "Ab", "résumé", "resume", "Resume", "é", "é",
   "file1", "file10", "file2", "File2", "file02", "v1.10.0", "v1.9.0", "1", "10", "2",
