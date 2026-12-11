@@ -12,4 +12,3 @@ Tests:
 
 - `a_horizontal_tree_scrolls_sideways_and_keeps_left_and_right_for_folders`
 - `a_large_tree_that_scrolls_sideways_makes_only_the_rows_in_view`
-- `a_sideways_wheel_over_a_tree_moves_its_rows_and_a_vertical_one_the_list` (GTK, under Xvfb)

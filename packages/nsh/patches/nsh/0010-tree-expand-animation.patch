@@ -1,5 +1,5 @@
 diff --git a/crates/nsh-base/src/tree.rs b/crates/nsh-base/src/tree.rs
-index ab7b059..7c29bd3 100644
+index 1c747ee..01c0cf8 100644
 --- a/crates/nsh-base/src/tree.rs
 +++ b/crates/nsh-base/src/tree.rs
 @@ -25,6 +25,15 @@

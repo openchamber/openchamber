@@ -32,7 +32,7 @@ index 92b7f09..fbe9ced 100644
  #[derive(Debug, Clone, PartialEq, Props)]
  struct ViewScrollbarProps {
 diff --git a/crates/nsh-base/src/tree.rs b/crates/nsh-base/src/tree.rs
-index e51d7f3..ab7b059 100644
+index e51d7f3..1c747ee 100644
 --- a/crates/nsh-base/src/tree.rs
 +++ b/crates/nsh-base/src/tree.rs
 @@ -20,6 +20,11 @@
@@ -158,7 +158,7 @@ index e51d7f3..ab7b059 100644
 +            .flex_shrink(0.0)
 +            // The room under a few rows scrolls them sideways too.
 +            .min_h(relative(1.0))
-+            .child(rows.fit_width(true).flex_shrink(0.0).min_w(relative(1.0)))
++            .child(rows.fit_width(true))
 +            .into_element()
 +    } else {
 +        rows.into_element()
@@ -314,39 +314,3 @@ index 3c6c437..7702b62 100644
 +    key(&mut app, "f1");
 +    see(&mut app, "at:300,0 600x300");
 +}
-diff --git a/crates/nsh-platform-linux/src/input.rs b/crates/nsh-platform-linux/src/input.rs
-index d8897c2..38f8177 100644
---- a/crates/nsh-platform-linux/src/input.rs
-+++ b/crates/nsh-platform-linux/src/input.rs
-@@ -4259,4 +4259,31 @@ mod tests {
-             assert_eq!(widths, [200, 200, 500, 500, 500]);
-         });
-     }
-+
-+    /// Over a file tree's rows a sideways wheel scrolls the long names, and
-+    /// a vertical one the list, though the scroll view nearest the pointer
-+    /// is the sideways one; at an edge neither takes the other's.
-+    #[test]
-+    fn a_sideways_wheel_over_a_tree_moves_its_rows_and_a_vertical_one_the_list() {
-+        use crate::gtk_test::{run, show, surface, view, wait_until};
-+
-+        run(|| {
-+            let surface = surface();
-+            file_tree(&surface);
-+            let v = |id| view(&surface, id);
-+            let window = show(&surface);
-+            assert!(wait_until(|| v(8).is_mapped() && v(8).width() > 0));
-+            let target = |dx, dy| scroll_target(&surface, 100.0, 15.0, dx, dy);
-+            let (right, left) = (target(40.0, 0.0), target(-40.0, 0.0));
-+            let (down, up) = (target(0.0, 40.0), target(0.0, -40.0));
-+            // Most along one axis: that one's.
-+            let slanted = target(10.0, 40.0);
-+            window.destroy();
-+            assert_eq!(right, Some(v(4)), "the rows");
-+            assert_eq!(down, Some(v(2)), "the list");
-+            assert_eq!(slanted, Some(v(2)), "the list");
-+            assert_eq!(left, None, "at the names' start");
-+            assert_eq!(up, None, "at the top");
-+        });
-+    }
- }

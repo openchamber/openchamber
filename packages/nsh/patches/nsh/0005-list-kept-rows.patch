@@ -28,7 +28,7 @@ index 120d7ea..05a4f1f 100644
          // culling pass until that command has its text attachment's position.
          holders.extend(self.commands.iter().filter_map(|(id, command)| {
 diff --git a/crates/nsh-core/src/core/list.rs b/crates/nsh-core/src/core/list.rs
-index ae5519b..a24dd7f 100644
+index ae5519b..bde074b 100644
 --- a/crates/nsh-core/src/core/list.rs
 +++ b/crates/nsh-core/src/core/list.rs
 @@ -714,6 +714,10 @@ pub(super) struct ListState {
@@ -68,12 +68,16 @@ index ae5519b..a24dd7f 100644
      pub(super) fn set_sticky(&mut self, mut sticky: Vec<u32>) {
          sticky.sort_unstable();
          sticky.dedup();
-@@ -2656,11 +2672,13 @@ impl ListState {
+@@ -2656,11 +2672,17 @@ impl ListState {
                  .copied()
          });
          let kept = std::mem::take(&mut self.kept);
 +        let kept_app = std::mem::take(&mut self.kept_app);
-+        let is_kept = |i: u32| kept.contains(&i) || kept_app.binary_search(&i).is_ok();
++        // A cell bound to a row past the end (the list just got shorter)
++        // keeps nothing.
++        let count = self.count;
++        let is_kept =
++            |i: u32| i < count && (kept.contains(&i) || kept_app.binary_search(&i).is_ok());
          let wanted = |i: u32| {
              range.is_some_and(|(f, l)| (f..=l).contains(&i))
                  || sticky == Some(i)
@@ -83,7 +87,15 @@ index ae5519b..a24dd7f 100644
          };
  
          for slot in 0..self.slots.len() as u32 {
-@@ -2735,7 +2753,7 @@ impl ListState {
+@@ -2720,7 +2742,6 @@ impl ListState {
+             this.slots[slot as usize].index = Some(i);
+             this.by_index.insert(i, slot);
+         };
+-        let count = self.count;
+         let passes: &[bool] = if self.free.is_empty() {
+             &[false]
+         } else {
+@@ -2735,7 +2756,7 @@ impl ListState {
              for s in [before, sticky].into_iter().flatten() {
                  bind(self, s, own);
              }
@@ -92,7 +104,7 @@ index ae5519b..a24dd7f 100644
                  bind(self, i, own);
              }
          }
-@@ -2750,7 +2768,7 @@ impl ListState {
+@@ -2750,7 +2771,7 @@ impl ListState {
              if !self.paced
                  || sticky == Some(i)
                  || before == Some(i)
@@ -101,7 +113,7 @@ index ae5519b..a24dd7f 100644
                  || self.item_overlaps(i, start, end)
              {
                  self.slots[slot].requested = Some(i);
-@@ -2760,6 +2778,7 @@ impl ListState {
+@@ -2760,6 +2781,7 @@ impl ListState {
          }
          binds[new..].sort_unstable_by_key(|b| b.1);
          self.kept = kept;
@@ -109,7 +121,7 @@ index ae5519b..a24dd7f 100644
  
          let total = self.blocks().total;
          let near_end = at + self.viewport >= total - self.viewport * self.end_threshold;
-@@ -4668,6 +4687,52 @@ mod tests {
+@@ -4668,6 +4690,77 @@ mod tests {
          assert!(!bound(&l, 3));
      }
  
@@ -138,6 +150,31 @@ index ae5519b..a24dd7f 100644
 +    }
 +
 +    #[test]
++    fn kept_rows_past_the_end_are_not_asked_for() {
++        let mut l = list(100, 50.0, 400.0);
++        l.set_kept(vec![90]);
++        l.set_kept_app(vec![80]);
++        let mut binds = Vec::new();
++        l.update_window(&mut binds);
++        let bound = |l: &ListState, i: u32| l.slots.iter().any(|s| s.index == Some(i));
++        assert!(bound(&l, 80) && bound(&l, 90), "{binds:?}");
++        // The list gets shorter, and is not told which rows went: the focus
++        // is still in row 90's cell.
++        l.set_count(50);
++        l.set_kept(vec![90]);
++        binds.clear();
++        l.update_window(&mut binds);
++        assert!(binds.iter().all(|&(_, i)| i < 50), "{binds:?}");
++        assert!(!bound(&l, 80) && !bound(&l, 90));
++        // Longer again: the app never took its row back.
++        l.set_kept(Vec::new());
++        l.set_count(100);
++        binds.clear();
++        l.update_window(&mut binds);
++        assert!(bound(&l, 80) && !bound(&l, 90), "{binds:?}");
++    }
++
++    #[test]
 +    fn the_core_and_the_app_keep_rows_apart() {
 +        let mut l = list(100, 50.0, 400.0);
 +        // The focus is in row 2; the app keeps it too, and row 5.
@@ -163,7 +200,7 @@ index ae5519b..a24dd7f 100644
      /// laid out as the core lays it out: measurements, then the splice's
      /// scroll, then `anchor_end`. Returns where row 84 is on screen.
 diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
-index fcec320..d663aad 100644
+index fcec320..45beafd 100644
 --- a/crates/nsh-core/src/core/mod.rs
 +++ b/crates/nsh-core/src/core/mod.rs
 @@ -3065,9 +3065,9 @@ impl<M: TextEngine> Core<M> {
@@ -192,7 +229,33 @@ index fcec320..d663aad 100644
          // A shown overlay is in `shown_overlays`: not every hint of a document.
          let at = holders.len();
          holders.extend(
-@@ -4565,9 +4571,10 @@ impl<M: TextEngine> Core<M> {
+@@ -3875,13 +3881,14 @@ impl<M: TextEngine> Core<M> {
+                 Ok(())
+             }
+             // JS's responder blocks native scroll views as the components'
+-            // does: the core sends both sides' blocks.
++            // does (the core sends both sides' blocks), and its row stays
++            // rendered.
+             Op::Command {
+                 id,
+                 command: Command::SetJsResponder { block },
+             } => {
+                 self.key(id)?;
+-                self.block_native(touch::Side::Js, block.then_some(id));
++                self.set_js_responder(Some((id, block)));
+                 Ok(())
+             }
+             Op::Command {
+@@ -3896,7 +3903,7 @@ impl<M: TextEngine> Core<M> {
+                 command: Command::ClearJsResponder,
+                 ..
+             } => {
+-                self.block_native(touch::Side::Js, None);
++                self.set_js_responder(None);
+                 Ok(())
+             }
+             // A released node: no layout, but the call is answered.
+@@ -4565,9 +4572,10 @@ impl<M: TextEngine> Core<M> {
              self.sync_key_parents();
              self.sync_key_contents();
          }
@@ -205,7 +268,7 @@ index fcec320..d663aad 100644
              || !self.overlay_state.shown_overlays.is_empty()
              || !self.kept_lists.is_empty()
          {
-@@ -7833,6 +7840,11 @@ impl<M: TextEngine> Core<M> {
+@@ -7833,6 +7841,11 @@ impl<M: TextEngine> Core<M> {
                      list.set_sticky_node(node_id);
                  }
              }
@@ -218,10 +281,10 @@ index fcec320..d663aad 100644
                  if let Some(list) = node.list.as_mut()
                      && list.set_content(content)
 diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
-index f7b1e56..f6e7d8f 100644
+index f7b1e56..8f4b0a6 100644
 --- a/crates/nsh-core/src/core/tests.rs
 +++ b/crates/nsh-core/src/core/tests.rs
-@@ -26984,6 +26984,93 @@ mod touch {
+@@ -26984,6 +26984,97 @@ mod touch {
          assert_eq!(values.pinch, Some(created[0]));
          assert_eq!(values.rotation, Some(created[1]));
      }
@@ -243,7 +306,8 @@ index f7b1e56..f6e7d8f 100644
 +    /// components' responder's and JS's, until the drag lets go.
 +    #[test]
 +    fn a_row_holding_a_responder_stays_bound_until_it_lets_go() {
-+        for js in [false, true] {
++        // A component's, and JS's that blocks native scroll views or not.
++        for js in [None, Some(true), Some(false)] {
 +            let mut c = core();
 +            c.mount_root(&crate::element::Root::new::<DraggedRows>(|| ()));
 +            let batch = c.commit().unwrap();
@@ -276,8 +340,8 @@ index f7b1e56..f6e7d8f 100644
 +                    let _ = c.commit();
 +                }
 +            };
-+            if js {
-+                let command = Command::SetJsResponder { block: true };
++            if let Some(block) = js {
++                let command = Command::SetJsResponder { block };
 +                apply(&mut c, vec![Op::Command { id: row, command }]);
 +            } else {
 +                c.component_event(
@@ -288,10 +352,13 @@ index f7b1e56..f6e7d8f 100644
 +            }
 +            let _ = c.commit();
 +            scroll(&mut c, 12000.0, 1);
-+            assert!(bound(&c, 5), "the dragged row stays (js: {js})");
-+            assert!(!bound(&c, 4) && !bound(&c, 6), "it alone (js: {js})");
-+            assert!(c.key(row).is_ok(), "its view is the one pressed (js: {js})");
-+            if js {
++            assert!(bound(&c, 5), "the dragged row stays (js: {js:?})");
++            assert!(!bound(&c, 4) && !bound(&c, 6), "it alone (js: {js:?})");
++            assert!(
++                c.key(row).is_ok(),
++                "its view is the one pressed (js: {js:?})"
++            );
++            if js.is_some() {
 +                let command = Command::ClearJsResponder;
 +                apply(
 +                    &mut c,
@@ -309,34 +376,54 @@ index f7b1e56..f6e7d8f 100644
 +            }
 +            let _ = c.commit();
 +            scroll(&mut c, 16000.0, 2);
-+            assert!(!bound(&c, 5), "the drag let go (js: {js})");
++            assert!(!bound(&c, 5), "the drag let go (js: {js:?})");
 +        }
 +    }
  }
  
  /// Rust components' drawings (`ui::Painter`).
 diff --git a/crates/nsh-core/src/core/touch.rs b/crates/nsh-core/src/core/touch.rs
-index e03ba11..998d01d 100644
+index e03ba11..6f073cc 100644
 --- a/crates/nsh-core/src/core/touch.rs
 +++ b/crates/nsh-core/src/core/touch.rs
-@@ -57,6 +57,17 @@ impl TouchState {
+@@ -44,6 +44,8 @@ pub(crate) struct TouchState {
+     gesture: PanGesture,
+     /// The responders whose scroll views are blocked, by [`Side`].
+     blocks: [Option<NodeId>; 2],
++    /// JS's responder, whether it blocks them or not.
++    js: Option<NodeId>,
+     /// The side that blocked last: it wins while both do.
+     newest: usize,
+     /// The view whose press (its own or one inside it) was cancelled
+@@ -57,6 +59,13 @@ impl TouchState {
      fn blocking(&self) -> Option<NodeId> {
          self.blocks[self.newest].or(self.blocks[1 - self.newest])
      }
 +
 +    /// The views that have the touches, whose rows stay rendered
-+    /// ([`Core::sync_kept`]): the components' responder, and JS's while it
-+    /// blocks native scroll views (as a drag does; the core hears of no
-+    /// other).
++    /// ([`Core::sync_kept`]): the components' responder and JS's.
 +    pub(super) fn holders(&self) -> impl Iterator<Item = NodeId> + use<> {
 +        let responder = self.responder.map(|(id, _)| id);
-+        [responder, self.blocks[Side::Js as usize]]
-+            .into_iter()
-+            .flatten()
++        [responder, self.js].into_iter().flatten()
 +    }
  }
  
  /// Which listener of a responder an event goes to.
+@@ -358,6 +367,14 @@ impl<M: TextEngine> Core<M> {
+         }
+     }
+ 
++    /// JS's responder is `node`, which blocks native scroll views (`true`)
++    /// or not; or JS has none.
++    pub(super) fn set_js_responder(&mut self, node: Option<(NodeId, bool)>) {
++        self.components.touch.js = node.map(|(id, _)| id);
++        let blocks = node.filter(|&(_, block)| block);
++        self.block_native(Side::Js, blocks.map(|(id, _)| id));
++    }
++
+     /// `side`'s responder `node` blocks native scroll views around it (or
+     /// none does). The platform blocks around one responder at a time:
+     /// the one that blocked last, while the other side's goes on.
 diff --git a/crates/nsh-core/src/element/virtual_list.rs b/crates/nsh-core/src/element/virtual_list.rs
 index be4adbc..ca2bf41 100644
 --- a/crates/nsh-core/src/element/virtual_list.rs
@@ -433,98 +520,152 @@ index ce93cfb..1bf21af 100644
      "contentStyle",
      "contentClass",
      "viewabilityConfig",
-diff --git a/crates/nsh-platform-linux/src/input.rs b/crates/nsh-platform-linux/src/input.rs
-index 4762f04..55aed1a 100644
---- a/crates/nsh-platform-linux/src/input.rs
-+++ b/crates/nsh-platform-linux/src/input.rs
-@@ -4154,4 +4154,90 @@ mod tests {
-             assert_eq!(rects_hidden, 1, "only the shown page takes the pointer");
-         });
-     }
-+
-+    /// A file tree as it mounts: rows 8 and 10 of a list (6), in a
-+    /// horizontal scroll view (4) in the vertical one that scrolls them (2,
-+    /// 200 × 200); the rows are 500 points wide, the content 600 tall.
-+    fn file_tree(surface: &Rc<Surface>) {
-+        use nsh_core::{MountItem, geometry::size};
-+
-+        use crate::gtk_test::{apply, frame};
-+
-+        let config = |id: NodeId, horizontal| MountItem::ScrollConfig {
-+            id,
-+            horizontal,
-+            scrollbar_visible: true,
-+            replaced: false,
-+            scroll_value: None,
-+            pull_value: None,
-+            keyboard_dismiss: Default::default(),
-+            mirrored: false,
-+        };
-+        let mut items = Vec::new();
-+        for (id, parent, kind, (x, y, w, h)) in [
-+            (2, ROOT_ID, ViewKind::Scroll, (0.0, 0.0, 200.0, 200.0)),
-+            (4, 2, ViewKind::Scroll, (0.0, 0.0, 200.0, 600.0)),
-+            (6, 4, ViewKind::View, (0.0, 0.0, 500.0, 600.0)),
-+            (8, 6, ViewKind::View, (0.0, 0.0, 500.0, 30.0)),
-+            (10, 6, ViewKind::View, (0.0, 30.0, 500.0, 30.0)),
-+        ] {
-+            items.push(MountItem::Create { id, kind });
-+            items.push(MountItem::Insert {
-+                parent,
-+                child: id,
-+                before: None,
-+            });
-+            items.push(MountItem::Frame {
-+                id,
-+                frame: frame(x, y, w, h),
-+            });
-+        }
-+        items.extend([
-+            config(2, false),
-+            MountItem::ScrollContent {
-+                id: 2,
-+                size: size(Points(200.0), Points(600.0)),
-+            },
-+            config(4, true),
-+            MountItem::ScrollContent {
-+                id: 4,
-+                size: size(Points(500.0), Points(600.0)),
-+            },
-+        ]);
-+        apply(surface, &items);
-+    }
-+
-+    /// The row a drag holds (`SetJsResponder`) keeps its widget, in the
-+    /// window, as its list scrolls it away: GTK makes none again, and the
-+    /// drag goes on until it lets go.
-+    #[test]
-+    fn a_dragged_row_keeps_its_widget_while_the_list_scrolls() {
-+        use crate::gtk_test::{run, show, surface, view, wait_until};
-+
-+        run(|| {
-+            let surface = surface();
-+            file_tree(&surface);
-+            let v = |id| view(&surface, id);
-+            let window = show(&surface);
-+            assert!(wait_until(|| v(8).is_mapped() && v(8).width() > 0));
-+            let row = v(8);
-+            command(&surface, 8, &Command::SetJsResponder { block: true });
-+            let held = surface.input.js_block.get();
-+            crate::scroll::scroll_by(&surface, &v(2), 0.0, 300.0);
-+            let moved = v(2)
-+                .state()
-+                .scroll
-+                .as_ref()
-+                .is_some_and(|s| s.y == Points(300.0));
-+            let same = v(8) == row && row.parent() == Some(v(6).upcast::<gtk::Widget>());
-+            let holds = surface.input.js_block.get();
-+            command(&surface, ROOT_ID, &Command::ClearJsResponder);
-+            let let_go = !surface.input.js_block.get();
-+            window.destroy();
-+            assert!(held && moved, "the drag holds it, and the list scrolled");
-+            assert!(same, "the same widget, where it was");
-+            assert!(holds, "scrolling does not end the drag");
-+            assert!(let_go);
-+        });
-+    }
+diff --git a/crates/nsh-js/src/touch.rs b/crates/nsh-js/src/touch.rs
+index ff74df0..aea9a45 100644
+--- a/crates/nsh-js/src/touch.rs
++++ b/crates/nsh-js/src/touch.rs
+@@ -164,8 +164,6 @@ pub(crate) struct Touches {
+     /// How many grants there were: tells a responder from one granted
+     /// after it (by a dispatch that a handler re-entered), even the same view.
+     grants: Cell<u32>,
+-    /// The responder keeps native scroll views from taking the touches.
+-    blocks: Cell<bool>,
+     /// `PanResponder` gesture state ids.
+     pan_states: Cell<u32>,
+     /// The gesture since the first finger went down, for the negotiation.
+@@ -517,19 +515,13 @@ fn grant(
+     t.grants.set(t.grants.get().wrapping_add(1));
+     *granted = current_grant(t);
+     let block = asks(cx, id, index("onResponderGrant"), &mut [e])?;
+-    if block {
+-        command(cx, id, Command::SetJsResponder { block: true })?;
+-    } else if t.blocks.get() {
+-        command(cx, 1, Command::ClearJsResponder)?;
+-    }
+-    t.blocks.set(block);
+-    Ok(())
++    // Blocking or not: a list keeps the responder's row rendered.
++    command(cx, id, Command::SetJsResponder { block })
  }
+ 
+ fn release(cx: *mut JsContext) -> Result<(), JsValue> {
+     let t = touches(cx);
+-    t.responder.set(None);
+-    if t.blocks.replace(false) {
++    if t.responder.take().is_some() {
+         command(cx, 1, Command::ClearJsResponder)?;
+     }
+     Ok(())
+@@ -1361,6 +1353,46 @@ mod tests {
+         )));
+     }
+ 
++    #[test]
++    fn a_responder_that_lets_native_views_scroll_is_told_to_the_core() {
++        let host = Host::new().unwrap();
++        host.eval_source(
++            r#"
++            import { element, append, spread } from "nsh:rt";
++            const outer = element("view");
++            const inner = element("view");
++            append(outer, inner);
++            spread(inner, {
++                onStartShouldSetResponder: () => true,
++                onResponderGrant: () => false,
++            });
++            globalThis.keep = outer;
++            "#,
++        )
++        .unwrap();
++        let sent = |phase| {
++            let mut ops = Vec::new();
++            host.take_ops(&mut ops);
++            ops.clear();
++            host.dispatch_event(4, EventKind::Touch, &touch(phase, 10.0, 10.0, 0.0));
++            host.take_ops(&mut ops);
++            ops.into_iter()
++                .filter_map(|o| match o {
++                    Op::Command { id, command } => Some((id, command)),
++                    _ => None,
++                })
++                .collect::<Vec<_>>()
++        };
++        assert_eq!(
++            sent(TouchPhase::Start),
++            [(4, nsh_core::Command::SetJsResponder { block: false })]
++        );
++        assert_eq!(
++            sent(TouchPhase::End),
++            [(1, nsh_core::Command::ClearJsResponder)]
++        );
++    }
++
+     #[test]
+     fn responder_events_carry_the_modifiers_held_at_the_press() {
+         let host = Host::new().unwrap();
+diff --git a/crates/nsh-platform-web/web/browser/bootstrap.js b/crates/nsh-platform-web/web/browser/bootstrap.js
+index 6b3908e..94091b1 100644
+--- a/crates/nsh-platform-web/web/browser/bootstrap.js
++++ b/crates/nsh-platform-web/web/browser/bootstrap.js
+@@ -4092,7 +4092,7 @@
+ 			...responderNames
+ 		]);
+ 		const handlers = /* @__PURE__ */ new WeakMap(), owners = /* @__PURE__ */ new WeakMap(), gated = /* @__PURE__ */ new WeakSet(), paths = /* @__PURE__ */ new Map();
+-		let responder = null, blocks = false, nextState = 0;
++		let responder = null, nextState = 0;
+ 		const call = (op, args) => {
+ 			if (!live()) throw new Error("the app was disposed");
+ 			const result = invoke(op, args);
+@@ -4126,9 +4126,8 @@
+ 			value
+ 		]);
+ 		const release = () => {
+-			responder = null;
+-			if (blocks) {
+-				blocks = false;
++			if (responder !== null) {
++				responder = null;
+ 				command(1, "clearJsResponder");
+ 			}
+ 		};
+@@ -4142,9 +4141,7 @@
+ 			}
+ 			responder = id;
+ 			const block = run(id, "onResponderGrant", event) === true;
+-			if (block) command(id, "setJsResponder", true);
+-			else if (blocks) command(1, "clearJsResponder");
+-			blocks = block;
++			command(id, "setJsResponder", block);
+ 		};
+ 		const negotiate = (kind, path, event) => {
+ 			let from = 0;
+diff --git a/crates/nsh-platform-web/web/browser/gesture.js b/crates/nsh-platform-web/web/browser/gesture.js
+index 2205a4d..f803c8b 100644
+--- a/crates/nsh-platform-web/web/browser/gesture.js
++++ b/crates/nsh-platform-web/web/browser/gesture.js
+@@ -6,7 +6,7 @@ export function createGestures(invoke, values, reactive, dom, live, wake) {
+   const responderNames = ["onResponderGrant","onResponderReject","onResponderStart","onResponderMove","onResponderEnd","onResponderRelease","onResponderTerminate","onResponderTerminationRequest"];
+   const names = new Set([...raw,...raw.map(n=>n+"Capture"),...questions,...questions.map(n=>n+"Capture"),...responderNames]);
+   const handlers=new WeakMap(),owners=new WeakMap(),gated=new WeakSet(),paths=new Map();
+-  let responder=null,blocks=false,nextState=0;
++  let responder=null,nextState=0;
+   const call=(op,args)=>{if(!live())throw new Error("the app was disposed");const result=invoke(op,args);wake();return result;};
+   const finalizer=new FinalizationRegistry(id=>{if(live())call(702,[id]);});
+   const newGesture=()=>{const holder={id:call(700,[])};finalizer.register(holder,holder.id);return holder;};
+@@ -16,14 +16,14 @@ export function createGestures(invoke, values, reactive, dom, live, wake) {
+   const handler=(id,name)=>handlers.get(node(id))?.get(name);
+   const run=(id,name,...args)=>{const fn=handler(id,name);if(fn)return reactive.runWithOwner(owners.get(node(id)),()=>reactive.protect(()=>fn(...args)));};
+   const command=(id,name,value)=>call(314,[id,name,value]);
+-  const release=()=>{responder=null;if(blocks){blocks=false;command(1,"clearJsResponder");}};
++  const release=()=>{if(responder!==null){responder=null;command(1,"clearJsResponder");}};
+   const takeOver=(id,event)=>{
+     if(responder!==null){
+       if(run(responder,"onResponderTerminationRequest",event)===false){run(id,"onResponderReject",event);return;}
+       run(responder,"onResponderTerminate",event);
+     }
+     responder=id;const block=run(id,"onResponderGrant",event)===true;
+-    if(block)command(id,"setJsResponder",true);else if(blocks)command(1,"clearJsResponder");blocks=block;
++    command(id,"setJsResponder",block);
+   };
+   const negotiate=(kind,path,event)=>{
+     let from=0;

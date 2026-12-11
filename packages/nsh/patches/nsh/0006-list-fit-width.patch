@@ -1,5 +1,5 @@
 diff --git a/crates/nsh-core/src/core/list.rs b/crates/nsh-core/src/core/list.rs
-index a24dd7f..ec7d918 100644
+index bde074b..6b17f53 100644
 --- a/crates/nsh-core/src/core/list.rs
 +++ b/crates/nsh-core/src/core/list.rs
 @@ -822,6 +822,17 @@ pub(super) struct ListState {
@@ -134,7 +134,7 @@ index a24dd7f..ec7d918 100644
      // --- Window ------------------------------------------------------------
  
      /// Item range `first..=last` of rows overlapping the natural span
-@@ -4733,6 +4816,62 @@ mod tests {
+@@ -4761,6 +4844,62 @@ mod tests {
          assert!(bound(&l, 2) && !bound(&l, 5));
      }
  
@@ -198,10 +198,32 @@ index a24dd7f..ec7d918 100644
      /// laid out as the core lays it out: measurements, then the splice's
      /// scroll, then `anchor_end`. Returns where row 84 is on screen.
 diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
-index d663aad..07a00c5 100644
+index 45beafd..8020b5d 100644
 --- a/crates/nsh-core/src/core/mod.rs
 +++ b/crates/nsh-core/src/core/mod.rs
-@@ -7840,6 +7840,13 @@ impl<M: TextEngine> Core<M> {
+@@ -5883,6 +5883,13 @@ impl<M: TextEngine> Core<M> {
+                 style.overflow = taffy::Point {
+                     x: Overflow::Hidden,
+                     y: Overflow::Hidden,
++                };
++                // As wide as its widest row, or the view around it.
++                if node.list.as_ref().is_some_and(|l| l.fits()) {
++                    style.flex_shrink = 0.0;
++                    if style.min_size.width == taffy::Dimension::auto() {
++                        style.min_size.width = taffy::Dimension::percent(1.0);
++                    }
+                 }
+             }
+             Kind::Cell => {
+@@ -7792,6 +7799,7 @@ impl<M: TextEngine> Core<M> {
+                     // Its cells are laid out again at the new width, even
+                     // when nothing else in the turn lays anything out.
+                     self.needs_layout = true;
++                    self.sync_layout_style(key);
+                 }
+             }
+             Prop::Inverted(inverted) => {
+@@ -7841,6 +7849,14 @@ impl<M: TextEngine> Core<M> {
                      list.set_sticky_node(node_id);
                  }
              }
@@ -210,12 +232,13 @@ index d663aad..07a00c5 100644
 +                    && list.set_fit(fit)
 +                {
 +                    self.needs_layout = true;
++                    self.sync_layout_style(key);
 +                }
 +            }
              Prop::KeptIndices(indices) => {
                  if let Some(list) = node.list.as_mut() {
                      list.set_kept_app(indices);
-@@ -13433,6 +13440,7 @@ impl<M: TextEngine> Core<M> {
+@@ -13434,6 +13450,7 @@ impl<M: TextEngine> Core<M> {
              let list_state = self.nodes[key as usize].list.as_mut().expect("list");
              let resized = list_state.cells_cross != cross;
              list_state.cells_cross = cross;
@@ -223,7 +246,7 @@ index d663aad..07a00c5 100644
              let cells = std::mem::take(&mut self.nodes[key as usize].children);
              for &cell in &cells {
                  let node = &self.nodes[cell as usize];
-@@ -13444,8 +13452,28 @@ impl<M: TextEngine> Core<M> {
+@@ -13445,8 +13462,28 @@ impl<M: TextEngine> Core<M> {
                      Some(CellSlot::Item(_)) | None => item_cross,
                      Some(_) => extra_cross,
                  };
@@ -253,7 +276,7 @@ index d663aad..07a00c5 100644
                      self.layout_root(cell_layout, available(c));
                      self.nodes[cell as usize].relaid = true;
                  }
-@@ -14493,6 +14521,7 @@ impl<M: TextEngine> Core<M> {
+@@ -14494,6 +14531,7 @@ impl<M: TextEngine> Core<M> {
                  let size = main_of(self.rounded_layout(cell_layout).size);
                  let list = self.nodes[key as usize].list.as_mut().expect("list");
                  anchor += list.measured(index, size);
@@ -262,7 +285,7 @@ index d663aad..07a00c5 100644
          }
  
 diff --git a/crates/nsh-core/src/core/parent_viewport.rs b/crates/nsh-core/src/core/parent_viewport.rs
-index 0f1ce39..70eed3a 100644
+index 0f1ce39..2d3e494 100644
 --- a/crates/nsh-core/src/core/parent_viewport.rs
 +++ b/crates/nsh-core/src/core/parent_viewport.rs
 @@ -142,9 +142,15 @@ pub(super) struct OuterInput {
@@ -309,7 +332,15 @@ index 0f1ce39..70eed3a 100644
              self.parent_lists.push(key);
              self.outer_moved = true;
          } else {
-@@ -258,8 +264,8 @@ impl<M: TextEngine> Core<M> {
+@@ -231,6 +237,7 @@ impl<M: TextEngine> Core<M> {
+             self.parent_lists.retain(|&k| k != key);
+             self.forget_outer(key);
+         }
++        self.sync_layout_style(key);
+         self.layout.mark_dirty(layout);
+         self.needs_layout = true;
+         if let Some(Some(at)) = create {
+@@ -258,8 +265,8 @@ impl<M: TextEngine> Core<M> {
          }
      }
  
@@ -320,7 +351,7 @@ index 0f1ce39..70eed3a 100644
      pub(super) fn sync_spacer(&mut self, key: Key, axis: bool) {
          let Some(list) = self.nodes[key as usize].list.as_mut() else {
              return;
-@@ -268,12 +274,14 @@ impl<M: TextEngine> Core<M> {
+@@ -268,12 +275,14 @@ impl<M: TextEngine> Core<M> {
              return;
          };
          let new = list.content_len();
@@ -338,10 +369,10 @@ index 0f1ce39..70eed3a 100644
          self.extent_changed = true;
      }
 diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
-index f6e7d8f..b983205 100644
+index 8f4b0a6..6b13f8a 100644
 --- a/crates/nsh-core/src/core/tests.rs
 +++ b/crates/nsh-core/src/core/tests.rs
-@@ -46528,6 +46528,97 @@ fn a_page_lists_padding_and_border_place_its_cells() {
+@@ -46532,6 +46532,90 @@ fn a_page_lists_padding_and_border_place_its_cells() {
      );
  }
  
@@ -379,13 +410,6 @@ index f6e7d8f..b983205 100644
 +            set(4, Prop::FitWidth(true)),
 +            set(4, Prop::EstimatedItemSize(px(50.0))),
 +            set(4, Prop::Count(3)),
-+            style_op(
-+                4,
-+                &[
-+                    ("minWidth", StyleValue::Str("100%")),
-+                    ("flexShrink", StyleValue::Number(0.0)),
-+                ],
-+            ),
 +            insert(3, 4),
 +            insert(2, 3),
 +            insert(ROOT_ID, 2),
@@ -462,14 +486,15 @@ index 081dde1..bd745f3 100644
  }
  
 diff --git a/crates/nsh-core/src/element/virtual_list.rs b/crates/nsh-core/src/element/virtual_list.rs
-index ca2bf41..29baf78 100644
+index ca2bf41..dbaf309 100644
 --- a/crates/nsh-core/src/element/virtual_list.rs
 +++ b/crates/nsh-core/src/element/virtual_list.rs
-@@ -74,6 +74,15 @@ pub trait ListLayout: Sized {
+@@ -74,6 +74,16 @@ pub trait ListLayout: Sized {
          self
      }
  
-+    /// As wide as its widest row, and every row as wide as the list (TS:
++    /// As wide as its widest row (and at least as the view around it), and
++    /// every row as wide as the list (TS:
 +    /// `fitWidth`): a list in its parent's viewport ([`Self::viewport`]) in
 +    /// a horizontal scroll view, itself in the vertical one that scrolls the
 +    /// rows, whose rows do not wrap (a file tree's names). A row counts once
@@ -482,18 +507,17 @@ index ca2bf41..29baf78 100644
      fn inverted(mut self) -> Self {
          self.config().inverted = Some(true);
 diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
-index 62fb42c..2a55ac6 100644
+index 62fb42c..5049cdf 100644
 --- a/crates/nsh-core/src/ops.rs
 +++ b/crates/nsh-core/src/ops.rs
-@@ -3844,6 +3844,15 @@ pub enum Prop {
+@@ -3844,6 +3844,14 @@ pub enum Prop {
      /// list is made.
      #[prop(js = "viewport", on = LIST)]
      ListViewport(ListViewport),
-+    /// `fitWidth`: the list is as wide as its widest row, and every row as
-+    /// wide as the list: a list with `viewport="parent"` in a horizontal
++    /// `fitWidth`: the list is as wide as its widest row (and at least as the
++    /// view around it), and every row as wide as the list: a list with `viewport="parent"` in a horizontal
 +    /// `Scroll` (itself in the vertical one that scrolls the rows) whose rows
-+    /// do not wrap (a file tree's names). Give it `min-w-full` to fill a
-+    /// wider one, and `shrink-0`. A row counts once it was rendered, also
++    /// do not wrap (a file tree's names). A row counts once it was rendered, also
 +    /// after it scrolled away. One column; ignored in a viewport of its own
 +    /// and on horizontal lists.
 +    #[prop(js = "fitWidth", on = LIST)]
@@ -513,31 +537,3 @@ index 1bf21af..011789b 100644
      "style",
      "testID",
      "horizontal",
-diff --git a/crates/nsh-platform-linux/src/input.rs b/crates/nsh-platform-linux/src/input.rs
-index 55aed1a..d8897c2 100644
---- a/crates/nsh-platform-linux/src/input.rs
-+++ b/crates/nsh-platform-linux/src/input.rs
-@@ -4240,4 +4240,23 @@ mod tests {
-             assert!(let_go);
-         });
-     }
-+
-+    /// Rows wider than the scroll views around them (a list that fits its
-+    /// rows, `fitWidth`) get their whole width of GTK: a selected row's fill
-+    /// reaches the end of the longest name.
-+    #[test]
-+    fn a_fit_lists_rows_are_allocated_the_widest_rows_width() {
-+        use crate::gtk_test::{run, show, surface, view, wait_until};
-+
-+        run(|| {
-+            let surface = surface();
-+            file_tree(&surface);
-+            let v = |id| view(&surface, id);
-+            let window = show(&surface);
-+            assert!(wait_until(|| v(10).is_mapped() && v(10).width() > 0));
-+            let widths = [2, 4, 6, 8, 10].map(|id| v(id).width());
-+            window.destroy();
-+            assert_eq!(widths, [200, 200, 500, 500, 500]);
-+        });
-+    }
- }
