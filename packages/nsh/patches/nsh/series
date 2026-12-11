@@ -23,3 +23,4 @@ diff-rows-in-outer-scroll.patch
 0009-input-decorations-windows.patch
 terminal-emulator-seam.patch
 terminal-palette.patch
+terminal-paste-replay.patch

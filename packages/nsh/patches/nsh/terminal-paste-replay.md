@@ -1,0 +1,21 @@
+# base: `Terminal` ref: `paste` and `resetAndWrite`
+
+An app with its own Paste button can only send the clipboard's text to the program itself, without the markers a shell asked for (bracketed paste), so a pasted line break runs a command.
+
+An app that reconnects to a session replays its history with `reset` and `write`. The terminal answers the questions in that history again, and the answers land at the live prompt as if typed. Lines also wrap at the terminal's size instead of the one they were written at.
+
+- `paste(text)` pastes as the user's own paste does.
+- `resetAndWrite(data, size?)` starts over from `data`. Nothing in it is answered, its bells do not ring, and of its titles only the last is reported. With `size` it is written at that size and then fitted to the terminal's, without an `onResize`.
+
+How well lines fit afterwards is the emulator's: `VtEmulator` cuts them, one that reflows keeps them.
+
+## Tests
+
+`cargo test --lib term::tests` in `nsh-base`:
+
+- `a_replay_runs_at_its_size_and_returns`
+- `a_replay_answers_nothing_and_what_comes_after_it_is_answered`
+- `a_grid_from_afar_has_a_limit`
+- `a_paste_is_bracketed_when_the_program_asked`
+
+Not compiled or run yet.

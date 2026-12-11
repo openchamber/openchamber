@@ -1,0 +1,211 @@
+diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
+index 6f07740d96c2f0e86c435739e96aab4c8cb25549..9b139417dff58afe84dd9c293424e32e0bb609ab 100644
+--- a/crates/nsh-base/src/lib.rs
++++ b/crates/nsh-base/src/lib.rs
+@@ -123,7 +123,7 @@ pub use crate::emoji_picker::{
+ pub use crate::term::{
+     Terminal, TerminalApi, TerminalCell, TerminalColor, TerminalColors, TerminalCursor,
+     TerminalCursorShape, TerminalElement, TerminalEmulator, TerminalEmulatorEvent,
+-    TerminalEmulatorFactory, TerminalEvent, TerminalKey, TerminalLine, TerminalModes,
++    TerminalEmulatorFactory, TerminalEvent, TerminalGrid, TerminalKey, TerminalLine, TerminalModes,
+     TerminalMouse, TerminalMouseAction, TerminalMouseButton, TerminalMouseFormat,
+     TerminalMouseTracking, TerminalPalette, TerminalPoint, TerminalProps, TerminalRange,
+     TerminalRun, TerminalSelect, TerminalSize, TerminalStyle, VtEmulator,
+diff --git a/crates/nsh-base/src/term/mod.rs b/crates/nsh-base/src/term/mod.rs
+index 0aed47c66101406cbb5f0ebb0f5773df4d6a057a..0ccadb85fe9db109978b0bf37e8920b8788c6b0b 100644
+--- a/crates/nsh-base/src/term/mod.rs
++++ b/crates/nsh-base/src/term/mod.rs
+@@ -186,6 +186,23 @@ pub enum TerminalEvent {
+     Bell,
+ }
+ 
++/// A size in cells (`resetAndWrite`).
++#[derive(Debug, Clone, Copy, Default, PartialEq, JsObject)]
++pub struct TerminalGrid {
++    /// Columns.
++    pub cols: u32,
++    /// Rows.
++    pub rows: u32,
++}
++
++impl TerminalGrid {
++    fn size(self) -> TerminalSize {
++        // A size from afar: no more than any screen has.
++        let cells = |n: u32| n.min(1000) as u16;
++        TerminalSize::new(cells(self.cols), cells(self.rows))
++    }
++}
++
+ /// The methods of a [`Terminal`]'s ref.
+ pub struct TerminalApi {
+     term: Term,
+@@ -212,6 +229,23 @@ impl TerminalApi {
+         self.term.write(b"\x1bc");
+     }
+ 
++    /// Pastes `text` as the user's own paste does: between bracketed
++    /// paste's markers when the program asked for them.
++    pub fn paste(&self, text: String) {
++        self.term.paste(&text);
++    }
++
++    /// Starts over from `data`, what a program wrote before the terminal
++    /// was connected to it (a session's history): as `reset` and `write`,
++    /// but the questions in it are not answered again and its bells do not
++    /// ring. With `size`, the one it was written at, lines wrap where they
++    /// did before they are fitted to the terminal's; `onResize` hears
++    /// nothing of it.
++    pub fn reset_and_write(&self, data: String, size: Option<TerminalGrid>) {
++        self.term
++            .replay(data.as_bytes(), size.map(TerminalGrid::size));
++    }
++
+     /// The text of every line, scrollback and screen, one per line.
+     pub fn text(&self) -> String {
+         let emu = self.term.emu.borrow();
+@@ -412,6 +446,23 @@ impl Term {
+         }
+     }
+ 
++    /// [`TerminalApi::reset_and_write`].
++    fn replay(&self, bytes: &[u8], drawn: Option<TerminalSize>) {
++        let title = {
++            let mut emu = self.emu.borrow_mut();
++            replay(
++                &mut **emu,
++                bytes,
++                drawn,
++                self.size.get().unwrap_or_default(),
++            )
++        };
++        self.rev.update(|r| *r += 1);
++        if let Some(title) = title {
++            self.cx.emit(TerminalEvent::TitleChange(title.into()));
++        }
++    }
++
+     fn send(&self, data: &str) {
+         if !data.is_empty() {
+             self.cx.emit(TerminalEvent::Data(data.to_owned().into()));
+@@ -577,6 +628,33 @@ impl Term {
+     }
+ }
+ 
++/// Has `emu`, `shown` in size, start over from `bytes`, written at the size
++/// `drawn`. What it reports meanwhile is of the past: only the last title
++/// is kept.
++fn replay(
++    emu: &mut dyn TerminalEmulator,
++    bytes: &[u8],
++    drawn: Option<TerminalSize>,
++    shown: TerminalSize,
++) -> Option<String> {
++    let drawn = drawn.filter(|size| *size != shown);
++    emu.reset();
++    if let Some(size) = drawn {
++        emu.resize(size);
++    }
++    emu.feed(bytes);
++    if drawn.is_some() {
++        emu.resize(shown);
++    }
++    emu.take_events()
++        .into_iter()
++        .filter_map(|event| match event {
++            TerminalEmulatorEvent::Title(title) => Some(title),
++            _ => None,
++        })
++        .next_back()
++}
++
+ /// How long a new size must hold before the terminal takes it.
+ const RESIZE_SETTLE: Duration = Duration::from_millis(80);
+ 
+@@ -1393,6 +1471,87 @@ mod tests {
+         assert_eq!(cells(&cut), [("中", 2)]);
+     }
+ 
++    /// An emulator that writes down what is asked of it.
++    #[derive(Default)]
++    struct Logged(Vec<String>);
++
++    impl TerminalEmulator for Logged {
++        fn feed(&mut self, bytes: &[u8]) {
++            self.0.push(String::from_utf8_lossy(bytes).into_owned());
++        }
++        fn resize(&mut self, size: TerminalSize) {
++            self.0.push(format!("{}x{}", size.cols, size.rows));
++        }
++        fn line_count(&self) -> usize {
++            0
++        }
++        fn line(&self, _: usize) -> TerminalLine {
++            TerminalLine::default()
++        }
++        fn cursor(&self) -> Option<TerminalCursor> {
++            None
++        }
++        fn take_events(&mut self) -> Vec<TerminalEmulatorEvent> {
++            Vec::new()
++        }
++        fn reset(&mut self) {
++            self.0.push("reset".into());
++        }
++    }
++
++    #[test]
++    fn a_replay_runs_at_its_size_and_returns() {
++        let shown = TerminalSize::new(80, 24);
++        let asked = |drawn: Option<TerminalSize>| {
++            let mut emu = Logged::default();
++            replay(&mut emu, b"ls", drawn, shown);
++            emu.0
++        };
++        let drawn = Some(TerminalSize::new(120, 30));
++        assert_eq!(asked(drawn), ["reset", "120x30", "ls", "80x24"]);
++        // Nothing is resized for the size it has, or an unknown one.
++        assert_eq!(asked(Some(shown)), ["reset", "ls"]);
++        assert_eq!(asked(None), ["reset", "ls"]);
++    }
++
++    #[test]
++    fn a_replay_answers_nothing_and_what_comes_after_it_is_answered() {
++        let size = TerminalSize::new(10, 2);
++        let mut emu = VtEmulator::new(size, 10);
++        emu.feed(b"before");
++        let title = replay(
++            &mut emu,
++            b"\x1b]0;one\x07\x1b[6n\x1b[c\x07\x1b]0;two\x07$ ",
++            None,
++            size,
++        );
++        assert_eq!(title.as_deref(), Some("two"), "the title it ended at");
++        assert!(emu.take_events().is_empty());
++        assert_eq!(emu.line(0).text(), "$", "from a clean screen");
++        emu.feed(b"\x1b[6n");
++        assert_eq!(
++            emu.take_events(),
++            [TerminalEmulatorEvent::Reply(b"\x1b[1;3R".to_vec())]
++        );
++    }
++
++    #[test]
++    fn a_grid_from_afar_has_a_limit() {
++        let grid = TerminalGrid {
++            cols: u32::MAX,
++            rows: 0,
++        };
++        assert_eq!(grid.size(), TerminalSize::new(1000, 1));
++    }
++
++    #[test]
++    fn a_paste_is_bracketed_when_the_program_asked() {
++        let mut emu = VtEmulator::new(TerminalSize::new(10, 2), 10);
++        assert_eq!(emu.encode_paste("a\nb"), "a\rb");
++        emu.feed(b"\x1b[?2004h");
++        assert_eq!(emu.encode_paste("a\nb"), "\x1b[200~a\rb\x1b[201~");
++    }
++
+     #[test]
+     fn an_empty_line_has_no_segments() {
+         assert!(segments(&TerminalLine::default(), 8.0, |_| 13.0).is_empty());
