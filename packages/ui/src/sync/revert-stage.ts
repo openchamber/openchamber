@@ -4,9 +4,61 @@ import { readSubagentRun } from "@/lib/opencode/subagent-run"
 import { upstreamKeyOf, type UpstreamKey } from "@/lib/locations/location"
 import { runtimeFetch } from "@/lib/runtime-fetch"
 import { z } from "zod"
+import type { DescendantSession } from "./session-descendants"
 
 type StagedRevert = NonNullable<Session["revert"]>
 export type RevertTurn = { since: number; until: number | null }
+export type DescendantRevert = { sessionId: string; directory: string; messageId: string; turns: RevertTurn[] }
+
+async function abortDescendantIfBusy(sessionId: string, directory: string, isBusy: (id: string) => boolean): Promise<void> {
+  if (!isBusy(sessionId)) return
+  await opencodeClient.abortSession(sessionId, directory).catch(() => undefined)
+}
+
+function firstUserMessageAtOrAfter(messages: Message[], cutoff: number): Message | null {
+  let target: Message | null = null
+  for (const message of messages) {
+    if (message.role !== "user" || message.time.created < cutoff) continue
+    if (!target || message.time.created < target.time.created) target = message
+  }
+  return target
+}
+
+export async function planDescendantReverts(descendants: DescendantSession[], cutoff: number, assertRuntime: () => void, isBusy: (id: string) => boolean): Promise<DescendantRevert[]> {
+  const plans: DescendantRevert[] = []
+  for (const { session, directory } of descendants) {
+    try {
+      assertRuntime()
+      await abortDescendantIfBusy(session.id, directory, isBusy)
+      assertRuntime()
+      const page = await opencodeClient.getSessionMessages(session.id, undefined, directory)
+      const messages = page.items.map(({ info }) => info)
+      assertRuntime()
+      const target = firstUserMessageAtOrAfter(messages, cutoff)
+      if (target) plans.push({ sessionId: session.id, directory, messageId: target.id, turns: revertTurns(messages, target.time.created) })
+    } catch (error) {
+      assertRuntime()
+      console.error(`[session-actions] Failed to plan revert for descendant ${session.id}:`, error)
+    }
+  }
+  return plans
+}
+
+export async function clearDescendantReverts(descendants: DescendantSession[], assertRuntime: () => void, mirror: (session: Session, directory: string) => void): Promise<void> {
+  for (const { session, directory } of descendants) {
+    assertRuntime()
+    try {
+      await opencodeClient.clearRevert(session.id, directory)
+      assertRuntime()
+      const restored = await opencodeClient.getSession(session.id, directory)
+      assertRuntime()
+      mirror(restored, directory)
+    } catch (error) {
+      assertRuntime()
+      console.error(`[session-actions] Failed to clear revert in descendant ${session.id}:`, error)
+    }
+  }
+}
 
 export function descendantRevertCutoff(state: { session: readonly Session[] }, target: Message): number {
   const run = readSubagentRun(target)
@@ -65,8 +117,6 @@ export async function assertRevertRestoresSafe(restores: readonly RevertRestore[
     pathsByUpstream.set(upstream, checked)
   }
 
-  // An earlier checkout can introduce a symlink that a later restore then
-  // traverses. Snapshot entry types are not available to prove a pair safe.
   for (const paths of pathsByUpstream.values()) {
     for (const path of paths) {
       for (let i = path.lastIndexOf("/"); i > 0; i = path.lastIndexOf("/", i - 1)) {

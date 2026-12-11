@@ -264,6 +264,17 @@ describe('removeRevertedFolders', () => {
   });
 });
 
+it('refuses to verify a restore when the target directory cannot be read', async () => {
+  write('populated/kept.txt');
+  const denied = Object.assign(new Error('Permission denied'), { code: 'EACCES' });
+  const blockedFs = {
+    ...stampedFs,
+    readdir: async () => { throw denied; },
+  };
+  await expect(checkRevertRestorePaths(repo, ['populated'], { fsPromises: blockedFs, path })).rejects.toBe(denied);
+  expect(exists('populated/kept.txt')).toBe(true);
+});
+
 describe('checkRevertRestorePaths', () => {
   it('checks repository-relative restore paths from a session in a subfolder', async () => {
     write('app/exports/report.csv');

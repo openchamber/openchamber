@@ -1,6 +1,7 @@
 import { readOpenCodeInfo, readExternalOpenCodeVersion, isSupportedOpenCodeVersion, requireOpenCodeV2, UnsupportedOpenCodeVersionError } from './compatibility.js';
 import { spawn, spawnSync } from 'node:child_process';
 import { createDefaultDirectory } from './default-directory.js';
+import { readManagedLaunch, readManagedPreflight, sharesLocalFilesystem } from './lifecycle-filesystem.js';
 import { createStartRetrySchedule } from './start-retry.js';
 import { stripAppImageArgv0Leak, stripAppImageLauncherEnv } from '../inherited-env.js';
 import { assignInjectedEnv } from '../injected-env.js';
@@ -1494,21 +1495,12 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
 
   return {
     isConnectedViaSharedService: () => connectedViaSharedService,
-    // External loopback endpoints may be forwards to another machine.
-    sharesLocalFilesystem: () => state.isOpenCodeReady && !state.isRestartingOpenCode && !state.isShuttingDown && !state.useWslForOpencode && (
-      connectedViaSharedService || Boolean(state.openCodeProcess && !state.isExternalOpenCode && !env.ENV_SKIP_OPENCODE_START)
-    ),
+    sharesLocalFilesystem: () => sharesLocalFilesystem(state, connectedViaSharedService, env.ENV_SKIP_OPENCODE_START),
     getManagedOpenCodeProcessEnv: () => (state.isExternalOpenCode ? null : managedProcessEnv),
-    getManagedOpenCodeLaunch: () => (!state.isExternalOpenCode && state.isOpenCodeReady && !state.isShuttingDown
-      ? state.openCodeProcess?.readLaunch?.() ?? null : null),
+    getManagedOpenCodeLaunch: () => readManagedLaunch(state),
     getDefaultOpenCodeDirectory: defaultDirectory.get,
     noteCurrentDirectory: defaultDirectory.note,
-    getManagedOpenCodePreflight: async () => {
-      const preflight = managedPreflight;
-      if (!preflight || state.isExternalOpenCode || state.isShuttingDown) return false;
-      const compatible = await preflight;
-      return compatible && preflight === managedPreflight && !state.isExternalOpenCode && !state.isShuttingDown;
-    },
+    getManagedOpenCodePreflight: () => readManagedPreflight(state, () => managedPreflight),
     startOpenCode,
     restartOpenCode,
     waitForOpenCodeReady,

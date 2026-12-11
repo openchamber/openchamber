@@ -973,9 +973,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       cloneRepository: networkOperations.cloneRepository,
       managedChatsRoot,
       environmentRuntime,
-      projectRealpath: (target) => new Promise((resolve, reject) => {
-        fs.realpath(target, (error, resolved) => (error ? reject(error) : resolve(resolved)));
-      }),
+      projectRealpath: (target) => fsPromises.realpath(target),
     });
     registerEnvironmentRoutes(app, { store: environmentStore, runtime: environmentRuntime, listProjects: listConfiguredProjects, readClaudeConfigDir: () => environmentRuntime.forClaudeQuota().CLAUDE_CONFIG_DIR, onClaudeConfigChanged: () => announceChange('openchamber:quota-credentials-changed') });
   };

@@ -48,8 +48,7 @@ const reportsCreationTimes = (stats: Stats) => stats.birthtimeMs > 0 && stats.bi
 
 const createdWithin = (stats: Stats, turns: readonly Turn[]) => turns.some(({ since, until }) => stats.birthtimeMs >= since && stats.birthtimeMs <= until);
 
-const isMissing = (error: unknown) => error instanceof Error && 'code' in error
-  && (error.code === 'ENOENT' || error.code === 'ENOTDIR');
+const missingPathError = z.object({ code: z.enum(['ENOENT', 'ENOTDIR']) });
 
 const findRepositoryRoot = async (directory: string, { fsPromises, path }: FolderPathDeps) => {
   let current = directory;
@@ -58,7 +57,7 @@ const findRepositoryRoot = async (directory: string, { fsPromises, path }: Folde
       await fsPromises.lstat(path.join(current, '.git'));
       return current;
     } catch (error) {
-      if (!isMissing(error)) throw error;
+      if (!(error instanceof Error) || !missingPathError.safeParse(error).success) throw error;
       const parent = path.dirname(current);
       if (parent === current) return null;
       current = parent;
@@ -66,8 +65,6 @@ const findRepositoryRoot = async (directory: string, { fsPromises, path }: Folde
   }
 };
 
-// OpenCode can replace a directory with a snapshot file or recursively delete a
-// path missing from the snapshot. Both operations need the same filesystem check.
 export async function checkRevertRestorePaths(directory: string, files: readonly string[], deps: FolderPathDeps): Promise<{ collision: string | null; paths: string[] }> {
   const { fsPromises, path } = deps;
   const root = await findRepositoryRoot(directory, deps);
@@ -76,14 +73,13 @@ export async function checkRevertRestorePaths(directory: string, files: readonly
   for (const file of files) {
     const target = path.resolve(root, file);
     if (!isStrictlyInside(target, root, path)) throw new Error('Revert path is outside the Git worktree');
-    // Compare across session directories, including on case-insensitive filesystems.
     paths.push(target.split(path.sep).join('/').normalize('NFC').toLowerCase());
     try {
       const parent = path.dirname(target);
       if (await fsPromises.realpath(parent) !== parent) return { collision: file, paths: [] };
       if ((await fsPromises.lstat(target)).isDirectory() && (await fsPromises.readdir(target)).length > 0) return { collision: file, paths: [] };
     } catch (error) {
-      if (!isMissing(error)) throw error;
+      if (!(error instanceof Error) || !missingPathError.safeParse(error).success) throw error;
     }
   }
   return { collision: null, paths };
