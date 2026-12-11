@@ -14,7 +14,7 @@ import { assignInjectedEnv } from './injected-env';
 import { checkOpenCodeVersionOutput } from './opencodeVersion';
 import { isSameOpenCodeServer } from './opencodeServiceUrl';
 import { runOpenCodeCliUpgrade } from '../../web/server/lib/opencode/cli-upgrade.js';
-import { allocateManagedOpenCodePort, spawnManagedOpenCodeProcess } from './managed-opencode-process';
+import { allocateManagedOpenCodePort, onUnexpectedExit, spawnManagedOpenCodeProcess } from './managed-opencode-process';
 import { isExecutable, isMacOpenCodeAppBundlePath } from './opencodeCliDiscovery';
 import { readMachineSetting } from './machine-settings';
 import { applyPluginSwitchPolicies } from './plugin-switches';
@@ -289,6 +289,7 @@ export function createOpenCodeManager(
       return configuredApiUrl.replace(/\/+$/, '');
     }
     if (mode === 'shared') return sharedConnection?.url ?? null;
+    if (server?.exited) return null;
     if (managedApiUrlOverride) {
       return managedApiUrlOverride.replace(/\/+$/, '');
     }
@@ -449,7 +450,7 @@ export function createOpenCodeManager(
       return;
     }
 
-    if (server) {
+    if (server && !server.exited) {
       if (status !== 'connected') {
         setStatus('connected');
       }
@@ -458,6 +459,7 @@ export function createOpenCodeManager(
 
     const startup = new AbortController();
     startupAbort = startup;
+    if (server) await stopInternal();
 
     if (mode === 'shared') {
       try {
@@ -526,6 +528,7 @@ export function createOpenCodeManager(
           detectedPort = resolvePortFromUrl(ready.baseUrl);
           version = ready.version;
           setStatus('connected');
+          onUnexpectedExit(server, () => server, (exit) => { lastExitCode = exit.code; setStatus('error'); });
         } else {
           throw new Error('Server started but health check failed');
         }

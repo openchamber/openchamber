@@ -9,25 +9,36 @@ import { createManagedProcessRegistry } from './opencodeProcessRegistry';
 const alive = (pid: number) => {
   try { process.kill(pid, 0); return true; } catch { return false; }
 };
-const readPids = async (marker: string) => (await fs.readFile(marker, 'utf8').catch(() => ''))
-  .trim().split('\n').filter(Boolean).map(Number);
+const readLines = async (file: string) => (await fs.readFile(file, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean);
+const readPids = async (marker: string) => (await readLines(marker)).map(Number);
+const until = async (check: () => boolean | Promise<boolean>, attempts = 100) => {
+  for (let attempt = 0; attempt < attempts && !await check(); attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+};
 
-for (const mode of ['timeout', 'malformed', 'abort', 'ready', 'ready-stdio']) {
-  test(`managed ${mode} reaps parent and SIGTERM-resistant descendant`, async () => {
+for (const mode of ['timeout', 'malformed', 'abort', 'ready', 'ready-stdio', 'exit-after-ready']) {
+  const exitsAfterReady = mode === 'exit-after-ready';
+  test(`managed ${mode} reaps parent and SIGTERM-resistant descendant`, { skip: process.platform === 'win32' && exitsAfterReady }, async () => {
     const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-vscode-managed-'));
     const marker = path.join(cwd, 'pids');
+    const signals = path.join(cwd, 'signals');
     const registry = path.join(cwd, 'registry');
-    const descendant = `process.on('SIGTERM', () => {}); require('node:fs').appendFileSync(${JSON.stringify(marker)}, process.pid + '\\n'); process.stdout.write('ready'); setInterval(() => {}, 1000);`;
+    const handlers = exitsAfterReady
+      ? `const log = (line) => require('node:fs').appendFileSync(${JSON.stringify(signals)}, line + '\\n'); process.on('SIGTERM', () => log('term')); process.on('SIGUSR2', () => log('usr2'));`
+      : "process.on('SIGTERM', () => {});";
+    const descendant = `${handlers} require('node:fs').appendFileSync(${JSON.stringify(marker)}, process.pid + '\\n'); process.stdout.write('ready'); setInterval(() => {}, 1000);`;
     let message = '';
     // OpenCode 2.x prints the line without the `opencode ` prefix.
     if (mode === 'malformed') message = 'server listening without URL\n';
-    if (mode === 'ready') message = 'server listening on http://127.0.0.1:45678\n';
+    if (mode === 'ready' || exitsAfterReady) message = 'server listening on http://127.0.0.1:45678\n';
     // `serve --stdio`, used on Windows, prints only the URL as JSON.
     if (mode === 'ready-stdio') message = '{"url":"http://127.0.0.1:45678"}\n';
+    // After the exit the descendant keeps the child's stderr open, as an MCP server with inherited stderr does.
     const script = `
       require('node:fs').appendFileSync(${JSON.stringify(marker)}, process.pid + '\\n');
-      const child = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}], { stdio: ['ignore', 'pipe', 'ignore'] });
-      child.stdout.once('data', () => process.stdout.write(${JSON.stringify(message)}));
+      const child = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}], { stdio: ['ignore', 'pipe', ${exitsAfterReady ? "'inherit'" : "'ignore'"}] });
+      child.stdout.once('data', () => process.stdout.write(${JSON.stringify(message)}, ${exitsAfterReady ? '() => process.exit(3)' : 'undefined'}));
       setInterval(() => {}, 1000);
     `;
     const controller = new AbortController();
@@ -38,12 +49,8 @@ for (const mode of ['timeout', 'malformed', 'abort', 'ready', 'ready-stdio']) {
     });
     const result = server.ready.then(() => null, (error: Error) => error);
     try {
-      let pids: number[] = [];
-      for (let attempt = 0; attempt < 150; attempt++) {
-        pids = await readPids(marker);
-        if (pids.length === 2) break;
-        await new Promise((resolve) => setTimeout(resolve, 5));
-      }
+      await until(async () => (await readPids(marker)).length === 2, 150);
+      const pids = await readPids(marker);
       assert.equal(pids.length, 2, 'both fixture processes must run');
       if (mode === 'abort' || mode === 'timeout') {
         assert.equal(server.url, null);
@@ -55,12 +62,19 @@ for (const mode of ['timeout', 'malformed', 'abort', 'ready', 'ready-stdio']) {
         assert.equal(error, null);
         assert.equal(server.url, 'http://127.0.0.1:45678');
         await Promise.all([server.close(), server.close()]);
+        assert.equal(await server.unexpectedExit, null);
+      } else if (exitsAfterReady) {
+        assert.equal(error, null);
+        assert.deepEqual(await server.unexpectedExit, { code: 3, signal: null });
+        assert.equal(server.exited, true);
+        process.kill(pids[1], 'SIGUSR2');
+        await until(async () => (await readLines(signals)).includes('usr2'));
+        assert.deepEqual(await readLines(signals), ['usr2'], 'nothing may signal the group before a stop or restart');
+        await server.close();
       } else {
         assert.ok(error);
       }
-      for (let attempt = 0; attempt < 100 && pids.some(alive); attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
+      await until(() => !pids.some(alive));
       assert.deepEqual(pids.filter(alive), []);
       assert.deepEqual(await fs.readdir(registry), []);
     } finally {
