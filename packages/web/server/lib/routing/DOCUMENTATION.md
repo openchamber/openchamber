@@ -121,6 +121,11 @@ Auto. There is no env gate — the feature shipped dark behind
   stays open in the process, across routing, session work and goals, and it is
   aborted at `JEV_LINGER_MS` (5 minutes) from its start. Its answer is never
   used.
+- `ask` takes an optional per-call `timeoutMs` (a number replaces the client
+  deadline, `null` waits without one) and `signal` (aborts the request). Only
+  the goal progress audit passes them, from its Settings → Goal deadline; the
+  linger window is measured from the deadline in use, and a call without a
+  deadline never lingers.
 - The routing and safety-net questions send `ROUTING_INSTRUCTIONS` and
   `SAFETY_CATEGORY_INSTRUCTIONS` as one string each, the same form as the Test
   probe. TypeSafe and Ollama's `kev` runner accept a list for `instructions`,

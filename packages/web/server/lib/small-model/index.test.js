@@ -229,6 +229,12 @@ describe('generateSmallModelText', () => {
       });
   });
 
+  it('noDeadline outlasts a timeoutMs that would otherwise fire', async () => {
+    state.generateDelayMs = 1_500;
+    await expect(generateSmallModelText({ prompt: 'hi', directory: '/proj', timeoutMs: 500, noDeadline: true }))
+      .resolves.toBeDefined();
+  });
+
   it('sends the prompt to /api/generate on the resolved model', async () => {
     const result = await generateSmallModelText({ prompt: 'summarize this', directory: '/proj' });
 

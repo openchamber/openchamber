@@ -1,4 +1,4 @@
-import { isSessionGoalMaxAutoTurns } from '@/lib/sessionGoalTurnLimit';
+import { isSessionGoalAuditTimeoutSeconds, isSessionGoalMaxAutoTurns } from '@/lib/sessionGoalTurnLimit';
 import { clampLiveBrowserTabs } from '@/lib/browser/liveTabs';
 import { normalizeLargeTextPasteBehavior, normalizeFileEditorKeymap } from './preferences';
 import type { UIStoreSlice } from './types';
@@ -18,6 +18,8 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setSessionGoalEnabled'
   | 'setSessionGoalChecker'
   | 'setSessionGoalMaxAutoTurns'
+  | 'setSessionGoalAuditTimeout'
+  | 'setSessionGoalAuditTimeoutSeconds'
   | 'setSessionGoalDefaultBudgetEnabled'
   | 'setSessionGoalDefaultBudget'
   | 'setCollapsibleThinkingBlocks'
@@ -157,6 +159,15 @@ export const createPreferenceActions: UIStoreSlice<
   setSessionGoalMaxAutoTurns: (value) => {
     if (!isSessionGoalMaxAutoTurns(value)) return;
     set({ sessionGoalMaxAutoTurns: value });
+  },
+
+  setSessionGoalAuditTimeout: (value) => {
+    set({ sessionGoalAuditTimeout: value });
+  },
+
+  setSessionGoalAuditTimeoutSeconds: (value) => {
+    if (!isSessionGoalAuditTimeoutSeconds(value)) return;
+    set({ sessionGoalAuditTimeoutSeconds: value });
   },
 
   setSessionGoalDefaultBudgetEnabled: (value) => {

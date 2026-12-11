@@ -23,6 +23,10 @@ export interface JevRequest {
   state: unknown;
   questions: Record<string, JevQuestion>;
 }
+interface JevAskOptions {
+  timeoutMs?: number | null | undefined;
+  signal?: AbortSignal | undefined;
+}
 interface JevClientOptions {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
@@ -195,8 +199,12 @@ export const createJevClient = ({
   lingerMs = JEV_LINGER_MS,
   lingering = lingeringEndpoints,
 }: JevClientOptions = {}) => ({
-  ask: async (request: JevRequest, endpoint: ClassifierEndpoint) => {
+  ask: async (request: JevRequest, endpoint: ClassifierEndpoint, options: JevAskOptions = {}) => {
+    const deadlineMs = options.timeoutMs === undefined ? timeoutMs : options.timeoutMs;
     const abort = new AbortController();
+    const forwardAbort = () => abort.abort();
+    if (options.signal?.aborted) forwardAbort();
+    options.signal?.addEventListener('abort', forwardAbort, { once: true });
     const started = Date.now();
     const call = (async () => {
       let response;
@@ -229,13 +237,21 @@ export const createJevClient = ({
       if (!body.success) throw new Error('Jev response has no answers');
       return { answers: body.data.answers, ms: Date.now() - started };
     })();
+    if (deadlineMs === null) {
+      try {
+        return await call;
+      } finally {
+        options.signal?.removeEventListener('abort', forwardAbort);
+      }
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const timedOut = new Promise<void>((resolve) => { timer = setTimeout(resolve, timeoutMs); });
+    const timedOut = new Promise<void>((resolve) => { timer = setTimeout(resolve, deadlineMs); });
     try {
       const result = await Promise.race([call, timedOut.then(() => null)]);
       if (result) return result;
     } finally {
       clearTimeout(timer);
+      options.signal?.removeEventListener('abort', forwardAbort);
     }
     call.catch(() => {});
     const key = `${endpoint.url}\n${endpoint.model}`;
@@ -243,13 +259,13 @@ export const createJevClient = ({
       abort.abort();
     } else {
       lingering.add(key);
-      const cap = setTimeout(() => abort.abort(), lingerMs - timeoutMs);
+      const cap = setTimeout(() => abort.abort(), lingerMs - deadlineMs);
       cap.unref?.();
       call.finally(() => {
         clearTimeout(cap);
         lingering.delete(key);
       }).catch(() => {});
     }
-    throw Object.assign(new Error(`Jev timed out after ${timeoutMs}ms`), { code: 'timeout' });
+    throw Object.assign(new Error(`Jev timed out after ${deadlineMs}ms`), { code: 'timeout' });
   },
 });

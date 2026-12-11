@@ -344,6 +344,8 @@ const uiStorePersistOptions = {
     sessionGoalEnabled: state.sessionGoalEnabled,
     sessionGoalChecker: state.sessionGoalChecker,
     sessionGoalMaxAutoTurns: state.sessionGoalMaxAutoTurns,
+    sessionGoalAuditTimeout: state.sessionGoalAuditTimeout,
+    sessionGoalAuditTimeoutSeconds: state.sessionGoalAuditTimeoutSeconds,
     sessionGoalDefaultBudgetEnabled: state.sessionGoalDefaultBudgetEnabled,
     sessionGoalDefaultBudget: state.sessionGoalDefaultBudget,
     collapsibleThinkingBlocks: state.collapsibleThinkingBlocks,

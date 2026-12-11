@@ -1468,7 +1468,7 @@ describe('session goal recovery after an unchecked continuation', () => {
 
   // A checker that never answers, an OpenCode whose /prompt answers as
   // `onPrompt` says, and a goal store the runtime really writes to.
-  const setup = ({ messages, active = {}, goal = activeGoal(), onPrompt = () => Response.json({}), listed = null, onMessages = () => null, sessionRead }) => {
+  const setup = ({ messages, active = {}, auditTimeoutMs, goal = activeGoal(), onPrompt = () => Response.json({}), listed = null, onMessages = () => null, sessionRead }) => {
     const server = v2OpenCode({ messages, active: () => active.value ?? {}, sessionRead });
     const upstream = globalThis.fetch;
     const prompts = [];
@@ -1493,9 +1493,40 @@ describe('session goal recovery after an unchecked continuation', () => {
       persistSessionGoal: vi.fn(async (_sessionId, _directory, next) => { store.goal = next; }),
     };
     const generate = vi.fn(async () => ({ text: 'not the asked-for JSON' }));
-    const { runtime } = makeRuntime({ ...seam, getSmallModelService: async () => ({ generateSmallModelText: generate }) });
+    const { runtime } = makeRuntime({ ...seam, getAuditTimeoutMs: () => auditTimeoutMs, getSmallModelService: async () => ({ generateSmallModelText: generate }) });
     return { ...server, runtime, store, prompts, generate };
   };
+
+  it.each([
+    [undefined, (options) => expect(options).not.toHaveProperty('noDeadline') && expect(options.timeoutMs).toBeUndefined()],
+    [90_000, (options) => expect(options.timeoutMs).toBe(90_000)],
+    [null, (options) => expect(options.noDeadline).toBe(true)],
+  ])('hands the configured audit deadline %s to the evaluator request', async (auditTimeoutMs, check) => {
+    const test = setup({ messages: [assistantRecord()], auditTimeoutMs });
+    await test.runtime.notifyGoalChanged(SESSION_ID, '/repo', { openchamber: { goal: test.store.goal } });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(test.generate).toHaveBeenCalledTimes(1);
+    check(test.generate.mock.calls[0][0]);
+  });
+
+  it('cancels a queued audit on shutdown without counting it as an unavailable audit', async () => {
+    const test = setup({ messages: [assistantRecord()], auditTimeoutMs: null });
+    let signal;
+    test.generate.mockImplementation((options) => new Promise((_resolve, reject) => {
+      signal = options.signal;
+      signal.addEventListener('abort', () => reject(new Error('aborted')));
+    }));
+    await test.runtime.notifyGoalChanged(SESSION_ID, '/repo', { openchamber: { goal: test.store.goal } });
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(signal.aborted).toBe(false);
+    expect(test.generate).toHaveBeenCalledTimes(1);
+    test.runtime.stop();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(signal.aborted).toBe(true);
+    expect(test.generate).toHaveBeenCalledTimes(1);
+    expect(test.store.goal.auditFailStreak ?? 0).toBe(0);
+    expect(test.store.goal).toMatchObject({ status: 'active' });
+  });
 
   it('rechecks after a rejected continuation and settles without sending it again', async () => {
     const test = setup({

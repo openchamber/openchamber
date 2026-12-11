@@ -15,7 +15,7 @@ import { openClassificationProviders } from '@/components/sections/classificatio
 import { useI18n } from '@/lib/i18n';
 import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
 import { selectSafetyNetAvailable, useRoutingStore } from '@/stores/useRoutingStore';
-import { DEFAULT_SESSION_GOAL_MAX_AUTO_TURNS, SESSION_GOAL_MAX_AUTO_TURNS_LIMIT } from '@/lib/sessionGoalTurnLimit';
+import { DEFAULT_SESSION_GOAL_MAX_AUTO_TURNS, SESSION_GOAL_AUDIT_TIMEOUT_MAX_SECONDS, SESSION_GOAL_MAX_AUTO_TURNS_LIMIT, type SessionGoalAuditTimeout } from '@/lib/sessionGoalTurnLimit';
 import { useUIStore, type SessionGoalChecker } from '@/stores/useUIStore';
 
 const openSmallModelSettings = (): void => {
@@ -104,3 +104,44 @@ export const SessionGoalMaxTurnsField: React.FC<{ disabled?: boolean }> = ({ dis
   );
 };
 
+
+export const SessionGoalAuditTimeoutField: React.FC<{ disabled?: boolean }> = ({ disabled = false }) => {
+  const { t } = useI18n();
+  const mode = useUIStore((state) => state.sessionGoalAuditTimeout);
+  const setMode = useUIStore((state) => state.setSessionGoalAuditTimeout);
+  const seconds = useUIStore((state) => state.sessionGoalAuditTimeoutSeconds);
+  const setSeconds = useUIStore((state) => state.setSessionGoalAuditTimeoutSeconds);
+
+  return (
+    <SettingsFieldRow
+      settingsItem="chat.session-goal-audit-timeout"
+      label={t('settings.openchamber.visual.goal.auditTimeoutLabel')}
+      info={t('settings.openchamber.visual.goal.auditTimeoutInfo')}
+    >
+      <div className={SETTINGS_NUMBER_STEPPER_ROW_CLASS}>
+        {mode === 'custom' ? (
+          <NumberInput
+            value={seconds}
+            onValueChange={(value) => setSeconds(Math.floor(value))}
+            min={1}
+            max={SESSION_GOAL_AUDIT_TIMEOUT_MAX_SECONDS}
+            step={1}
+            disabled={disabled}
+            className={SETTINGS_NUMBER_INPUT_CLASS}
+            aria-label={t('settings.openchamber.visual.goal.auditTimeoutSecondsAria')}
+          />
+        ) : null}
+        <SettingsChipGroup<SessionGoalAuditTimeout>
+          aria-label={t('settings.openchamber.visual.goal.auditTimeoutLabel')}
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: 'default', label: t('settings.openchamber.visual.goal.auditTimeout.default'), disabled },
+            { value: 'custom', label: t('settings.openchamber.visual.goal.auditTimeout.custom'), disabled },
+            { value: 'none', label: t('settings.openchamber.visual.goal.auditTimeout.none'), disabled },
+          ]}
+        />
+      </div>
+    </SettingsFieldRow>
+  );
+};

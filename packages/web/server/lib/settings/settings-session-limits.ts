@@ -13,6 +13,11 @@ export const sanitizeSessionLimitSettings = (candidate: SettingsDocument, result
   }
   const maxAutoTurns = z.number().int().min(1).max(200).safeParse(candidate.sessionGoalMaxAutoTurns);
   if (maxAutoTurns.success) result.sessionGoalMaxAutoTurns = maxAutoTurns.data;
+  if (candidate.sessionGoalAuditTimeout === 'default' || candidate.sessionGoalAuditTimeout === 'custom' || candidate.sessionGoalAuditTimeout === 'none') {
+    result.sessionGoalAuditTimeout = candidate.sessionGoalAuditTimeout;
+  }
+  const auditTimeoutSeconds = z.number().int().min(1).max(3600).safeParse(candidate.sessionGoalAuditTimeoutSeconds);
+  if (auditTimeoutSeconds.success) result.sessionGoalAuditTimeoutSeconds = auditTimeoutSeconds.data;
   if (isBoolean(candidate.sessionGoalDefaultBudgetEnabled)) {
     result.sessionGoalDefaultBudgetEnabled = candidate.sessionGoalDefaultBudgetEnabled;
   }
