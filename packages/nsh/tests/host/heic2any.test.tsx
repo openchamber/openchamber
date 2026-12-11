@@ -2,7 +2,7 @@ import "../../src/host/install";
 
 import { expect, test } from "nsh/test";
 
-import heic2any from "heic2any";
+import heic2any from "../../src/host/heic2any";
 
 const heic = () => new File([new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 104, 101, 105, 99])], "photo.HEIC", { type: "image/heic" });
 

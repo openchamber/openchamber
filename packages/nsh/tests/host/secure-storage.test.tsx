@@ -2,7 +2,7 @@ import "../../src/host/install";
 
 import { expect, test } from "nsh/test";
 
-import { SecureStorage } from "@aparajita/capacitor-secure-storage";
+import { SecureStorage } from "../../src/host/secure-storage";
 
 const UNAVAILABLE = { code: "UNAVAILABLE" };
 
