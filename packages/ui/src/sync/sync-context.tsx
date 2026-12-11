@@ -99,8 +99,6 @@ setHostTurnStartRequester(requestHostTurnStarts)
 
 let globalBootstrapGeneration = 0
 
-export { isRecentBoot }
-
 const childDiscoveryDirectories = new Set<string>()
 const SHOULD_DISPATCH_VSCODE_NOTIFICATIONS = isVSCodeRuntime()
 

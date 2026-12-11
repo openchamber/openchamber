@@ -6,7 +6,7 @@ import type { Root, RootContent } from 'mdast';
 
 import { CHAT_QUOTE_CONTEXT_LENGTH, type ChatQuoteAnchor } from './chatQuoteAnchorContract';
 
-export { CHAT_QUOTE_CONTEXT_LENGTH, chatQuoteAnchorSchema, type ChatQuoteAnchor } from './chatQuoteAnchorContract';
+export { chatQuoteAnchorSchema, type ChatQuoteAnchor } from './chatQuoteAnchorContract';
 const MAX_OCCURRENCES = 200;
 
 const CHAT_QUOTE_ROOT_SELECTOR = '[data-chat-quote-root]';

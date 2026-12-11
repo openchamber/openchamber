@@ -8,7 +8,7 @@ import { spaceIdOfDirectory } from './space-route';
 import { normalizePath } from '@/lib/pathNormalization';
 
 import { EMPTY_SPACE_MARKS, spaceProjectDirectoryIn, spacesRuntimeGeneration, useSpacesStore, type SpaceMark, type SpacesState } from './spaces-state';
-export { spaceProjectDirectoryIn, spacesRuntimeGeneration, useSpacesStore, type SpaceAction, type SpaceActionState, type SpaceListState, type SpaceMark, type SpaceUnsavedChats } from './spaces-state';
+export { spaceProjectDirectoryIn, spacesRuntimeGeneration, useSpacesStore, type SpaceAction, type SpaceActionState, type SpaceMark, type SpaceUnsavedChats } from './spaces-state';
 
 export const spaceMarkSchema = z.object({
   id: z.string().regex(/^[0-9a-f]{12}$/),

@@ -3,7 +3,7 @@ import { isDesktopShell } from '@/lib/desktop';
 import { isMacOS, isWindows } from '@/lib/utils';
 
 import { formatShortcutOnPlatform, isUnassignedShortcut, normalizeCombo, isValidShortcutCombo, parseShortcut, UNASSIGNED_SHORTCUT, type ShortcutDisplayPlatform, type ShortcutModifier, type ShortcutCombo } from './combo';
-export { normalizeCombo, isValidShortcutCombo, parseShortcut, UNASSIGNED_SHORTCUT, type ParsedShortcut, type ShortcutCombo } from './combo';
+export { normalizeCombo, parseShortcut, UNASSIGNED_SHORTCUT, type ShortcutCombo } from './combo';
 export type ShortcutConflict = 'exact' | 'prefix';
 
 const RISKY_BROWSER_SHORTCUT_KEYS = new Set(['w', 't', 'r', 'p', 's', 'f', 'l', 'n', 'q', 'd', 'h', 'j', 'o', 'u']);
