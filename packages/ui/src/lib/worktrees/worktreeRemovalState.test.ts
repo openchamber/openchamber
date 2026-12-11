@@ -36,4 +36,15 @@ describe('worktree removal state', () => {
     switchRuntimeEndpoint({ apiBaseUrl: 'http://instance-b.test', runtimeKey: 'instance-b' });
     expect(isWorktreeRemoving('/worktrees/a')).toBe(false);
   });
+
+  test('a removal marked before a switch cannot clear the new instance\'s removal at the same path', () => {
+    const before = markWorktreeRemoving('/worktrees/a');
+    switchRuntimeEndpoint({ apiBaseUrl: 'http://instance-c.test', runtimeKey: 'instance-c' });
+    const after = markWorktreeRemoving('/worktrees/a');
+
+    before.clear();
+    expect(isWorktreeRemoving('/worktrees/a')).toBe(true);
+    after.clear();
+    expect(isWorktreeRemoving('/worktrees/a')).toBe(false);
+  });
 });

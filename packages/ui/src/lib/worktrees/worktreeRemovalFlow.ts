@@ -10,8 +10,11 @@ export const deleteWithoutTeardownToast = (
   error: Error,
   label: string,
   retryWithoutTeardown: () => void,
+  isStartRuntime: () => boolean,
 ): { action: { label: string; onClick: () => void }; duration: number } | undefined => (
-  isWorktreeTeardownFailure(error) ? { action: { label, onClick: retryWithoutTeardown }, duration: Infinity } : undefined
+  isWorktreeTeardownFailure(error)
+    ? { action: { label, onClick: () => { if (isStartRuntime()) retryWithoutTeardown(); } }, duration: Infinity }
+    : undefined
 );
 
 export type SessionArchiveResult = {

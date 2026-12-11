@@ -28,6 +28,7 @@ import {
   type OverviewWorktreeLosses,
 } from '@/lib/overview/overviewModel';
 import { normalizePath } from '@/lib/pathNormalization';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { getCurrentSessionAssist } from '@/lib/sessionAssistMetadata';
 import { isSessionInWork } from '@/lib/sessionWorkMetadata';
 import { cn } from '@/lib/utils';
@@ -378,6 +379,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
 
   const removeOne = async (target: OverviewWorktreeTarget, agreed: OverviewWorktreeLosses, skipTeardown = false) => {
     const name = worktreeName(target);
+    const isStartRuntime = captureRuntimeInstance();
     const outcome = await removeOverviewWorktree({ target, agreed, skipTeardown });
     if (outcome.kind === 'removed') {
       toast.success(t('overview.toast.removed', { name }));
@@ -386,7 +388,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
         description: outcome.error.message,
         ...deleteWithoutTeardownToast(outcome.error, t('sessions.sidebar.sessionDialogs.worktree.deleteWithoutTeardown'), () => {
           void removeWorktree(target, agreed, true);
-        }),
+        }, isStartRuntime),
       });
     } else {
       toast.info(t(LEFT_AS_IS_KEY[outcome.kind], { name }));

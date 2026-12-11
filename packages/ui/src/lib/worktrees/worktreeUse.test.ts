@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import type { Session } from '@/lib/opencode/model';
+import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { ChildStoreManager } from '@/sync/child-store';
-import { activeSessionsInWorktreeNow, readSessionsInWorktree, subscribeSessionsInWorktree, withSessionsNowInWorktree } from './worktreeUse';
+import { activeSessionsInWorktreeNow, archiveWorktreeSessionsThenRemove, readSessionsInWorktree, subscribeSessionsInWorktree, withSessionsNowInWorktree } from './worktreeUse';
 
 const session = (id: string, directory: string): Session => ({
   id,
@@ -25,6 +26,30 @@ describe('withSessionsNowInWorktree', () => {
     });
 
     expect(withSessionsNowInWorktree(['ses_first', 'ses_gone'], '/repo-feature')).toEqual(['ses_first', 'ses_gone', 'ses_later']);
+  });
+});
+
+describe('archiveWorktreeSessionsThenRemove', () => {
+  test('a host switch while the sessions archive sends no removal or rollback to the new host', async () => {
+    const calls: string[] = [];
+    await expect(archiveWorktreeSessionsThenRemove('/repo-feature', {
+      sessionIds: ['ses_first'],
+      archiveSessions: async (sessionIds) => {
+        calls.push(`archive:${sessionIds.join(',')}`);
+        switchRuntimeEndpoint({ apiBaseUrl: 'http://archive-b.test', runtimeKey: 'archive-b' });
+        return { archivedIds: sessionIds, failedIds: [] };
+      },
+      removeWorktree: async () => {
+        calls.push('remove');
+        return true;
+      },
+      restoreSessions: async (sessionIds) => {
+        calls.push(`restore:${sessionIds.join(',')}`);
+        return { failedIds: [] };
+      },
+    })).rejects.toThrow('The server changed before the worktree was removed');
+
+    expect(calls).toEqual(['archive:ses_first']);
   });
 });
 
