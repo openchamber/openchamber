@@ -2020,6 +2020,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.extensionWait.title': 'بانتظار {title}',
   'chat.extensionWait.status.waking': 'يوقظ الوكيل',
   'chat.extensionWait.actions.stop': 'إيقاف الانتظار',
+  'chat.extensionWait.actions.stopAll': 'إيقاف الكل',
   'chat.extensionWait.toast.stopFailed': 'تعذّر الوصول إلى الخادم لإيقاف الانتظار. حاول مرة أخرى.',
   'chat.draftDirtyNotice.tooltip': "لديك تغييرات غير مودعة في هذا الفرع.\nقد تتعارض جلسة جديدة معها. قد ترغب في إيداعها أولًا أو استخدام شجرة عمل (worktree) أخرى.",
   'chat.draftDirtyNotice.label': 'تغييرات غير مودعة',

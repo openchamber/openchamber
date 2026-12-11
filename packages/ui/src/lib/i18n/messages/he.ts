@@ -2019,6 +2019,7 @@ export const dict = {
   'chat.extensionWait.title': 'ממתין: {title}',
   'chat.extensionWait.status.waking': 'מעיר את הסוכן',
   'chat.extensionWait.actions.stop': 'הפסקת המתנה',
+  'chat.extensionWait.actions.stopAll': 'עצור הכול',
   'chat.extensionWait.toast.stopFailed': 'לא ניתן להגיע לשרת כדי להפסיק את ההמתנה. נסה שוב.',
   'chat.draftDirtyNotice.tooltip': "יש שינויים שלא בוצע להם קומיט בענף הזה.\nהפעלה חדשה עלולה להתנגש איתם. כדאי לבצע להם קומיט קודם או להשתמש בעץ עבודה (worktree) אחר.",
   'chat.draftDirtyNotice.label': 'שינויים ללא קומיט',

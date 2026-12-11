@@ -1892,6 +1892,7 @@ export const dict = {
   'chat.extensionWait.title': "In attesa di {title}",
   'chat.extensionWait.status.waking': "risveglio dell'agente",
   'chat.extensionWait.actions.stop': "Smetti di attendere",
+  'chat.extensionWait.actions.stopAll': 'Smetti di attendere tutto',
   'chat.extensionWait.toast.stopFailed': "Impossibile raggiungere il server per interrompere l'attesa. Riprova.",
   'chat.draftDirtyNotice.tooltip': "Hai modifiche non incluse in un commit su questo branch.\nUna nuova sessione potrebbe entrare in conflitto. Potresti volerle prima includere in un commit o usare un altro worktree.",
   'chat.draftDirtyNotice.label': "Modifiche non committate",

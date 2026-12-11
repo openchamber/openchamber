@@ -2014,6 +2014,7 @@ export const dict = {
   'chat.extensionWait.title': '{title} bekleniyor',
   'chat.extensionWait.status.waking': 'ajan uyandırılıyor',
   'chat.extensionWait.actions.stop': 'Beklemeyi durdur',
+  'chat.extensionWait.actions.stopAll': 'Tümünü durdur',
   'chat.extensionWait.toast.stopFailed': 'Beklemeyi durdurmak için sunucuya ulaşılamadı. Tekrar deneyin.',
   'chat.draftDirtyNotice.tooltip': 'Bu dalda commit edilmemiş değişiklikleriniz var.\nYeni bir oturum bunlarla çakışabilir. Önce commit etmeyi veya başka bir worktree kullanmayı düşünebilirsiniz.',
   'chat.draftDirtyNotice.label': 'Commit edilmemiş değişiklikler',

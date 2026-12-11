@@ -2122,6 +2122,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.extensionWait.title': 'Esperando {title}',
   'chat.extensionWait.status.waking': 'despertando al agente',
   'chat.extensionWait.actions.stop': 'Dejar de esperar',
+  'chat.extensionWait.actions.stopAll': 'Detener todas',
   'chat.extensionWait.toast.stopFailed': 'No se pudo contactar al servidor para dejar de esperar. Inténtalo de nuevo.',
   'chat.draftDirtyNotice.tooltip': 'Tienes cambios sin confirmar en esta rama.\nUna nueva sesión podría entrar en conflicto con ellos. Quizás quieras confirmarlos primero o usar otro worktree.',
   'chat.draftDirtyNotice.label': 'Cambios sin confirmar',

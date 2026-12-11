@@ -2159,6 +2159,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.extensionWait.title': '{title} を待機中',
   'chat.extensionWait.status.waking': 'エージェントを起こしています',
   'chat.extensionWait.actions.stop': '待機を停止',
+  'chat.extensionWait.actions.stopAll': 'すべて停止',
   'chat.extensionWait.toast.stopFailed': '待機を停止するためにサーバーに接続できませんでした。もう一度お試しください。',
   'chat.draftDirtyNotice.tooltip': 'このブランチにはコミットされていない変更があります。\n新しいセッションの変更と競合する可能性があります。先にコミットするか、別のワークツリーを使うとよいかもしれません。',
   'chat.draftDirtyNotice.label': '未コミットの変更',

@@ -2154,6 +2154,7 @@ export const dict = {
   'chat.extensionWait.title': 'Waiting on {title}',
   'chat.extensionWait.status.waking': 'waking the agent',
   'chat.extensionWait.actions.stop': 'Stop waiting',
+  'chat.extensionWait.actions.stopAll': 'Stop all',
   'chat.extensionWait.toast.stopFailed': 'Could not reach the server to stop waiting. Try again.',
   'chat.draftDirtyNotice.tooltip': 'You have uncommitted changes on this branch.\nA new session could conflict with them. You may want to commit them first or use another worktree.',
   'chat.draftDirtyNotice.label': 'Uncommitted changes',

@@ -55,4 +55,21 @@ describe('extension wait projection', () => {
     restoreExtensionWaits(other!);
     expect(statusesOf('ses_b')).toBeNull();
   });
+
+  test('stopping one wait takes only that one, and a refusal puts it back in its place', () => {
+    const idsOf = (sessionID: string) => useExtensionWaitsStore.getState().bySession.get(sessionID)?.map((entry) => entry.waitId) ?? null;
+    applyExtensionWaits(1, 'ses_a', [wait('ses_a', { waitId: 'w1', startedAt: 1 }), wait('ses_a', { waitId: 'w2', startedAt: 2 }), wait('ses_a', { waitId: 'w3', startedAt: 3 })]);
+    const taken = takeExtensionWaits('ses_a', 'w2');
+    expect(idsOf('ses_a')).toEqual(['w1', 'w3']);
+    restoreExtensionWaits(taken!);
+    expect(idsOf('ses_a')).toEqual(['w1', 'w2', 'w3']);
+
+    expect(takeExtensionWaits('ses_a', 'gone')).toBeUndefined();
+    const last = takeExtensionWaits('ses_a', 'w1');
+    takeExtensionWaits('ses_a', 'w2');
+    takeExtensionWaits('ses_a', 'w3');
+    expect(idsOf('ses_a')).toBeNull();
+    restoreExtensionWaits(last!);
+    expect(idsOf('ses_a')).toEqual(['w1']);
+  });
 });

@@ -1890,6 +1890,7 @@ export const dict = {
   'chat.extensionWait.title': 'Wartet auf {title}',
   'chat.extensionWait.status.waking': 'weckt den Agenten',
   'chat.extensionWait.actions.stop': 'Warten beenden',
+  'chat.extensionWait.actions.stopAll': 'Alle beenden',
   'chat.extensionWait.toast.stopFailed': 'Server nicht erreichbar, um das Warten zu beenden. Versuch es erneut.',
   'chat.draftDirtyNotice.tooltip': 'Du hast nicht committete Änderungen in diesem Branch.\nEine neue Session könnte mit ihnen in Konflikt geraten. Vielleicht möchtest du sie zuerst committen oder einen anderen Worktree verwenden.',
   'chat.draftDirtyNotice.label': 'Nicht committete Änderungen',

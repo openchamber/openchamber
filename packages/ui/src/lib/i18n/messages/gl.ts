@@ -2122,6 +2122,7 @@ export const dict: LocaleDictionary = {
   "chat.extensionWait.title": "Agardando {title}",
   "chat.extensionWait.status.waking": "espertando o axente",
   "chat.extensionWait.actions.stop": "Deixar de agardar",
+  "chat.extensionWait.actions.stopAll": "Deter todas",
   "chat.extensionWait.toast.stopFailed": "Non se puido contactar co servidor para deixar de agardar. Téntao de novo.",
   "chat.draftDirtyNotice.tooltip": "Tes cambios sen confirmar nesta rama.\nUnha nova sesión podería entrar en conflito con eles. Quizais queiras confirmalos primeiro ou usar outro worktree.",
   "chat.draftDirtyNotice.label": "Cambios sen confirmar",
