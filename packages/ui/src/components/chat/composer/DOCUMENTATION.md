@@ -744,6 +744,51 @@ current text; the revision makes the editor write a value equal to the one it
 last rendered with, which happens because typing no longer renders it (type
 after a render, then the app restores the text of that render).
 
+### Why a write during IME composition waits for its end and is not dropped
+
+Replacing the document while the browser composes interrupts the input method
+and moves the caret (#2527), so the editor never writes during a composition.
+It holds the write instead, as the change from the document it saw to the new
+value, maps that change through what the composition types, and applies it
+once the composition ends. A dropped write is gone for good: a failed send's
+text that comes back while the user types in Japanese would vanish with the
+next keystroke. Only a value that comes with a new `valueRevision` is held. A
+value without one is a render echoing text the editor has since moved past,
+and writing it after the composition would delete what was just typed. Editors
+that pass no revision drop a value set during a composition.
+
+The held write lands in CodeMirror's next measure, which first reads the DOM
+changes the composition left. A write before that read discards them, and
+Android Chrome reads them only a frame after `compositionend`, and an empty
+transaction reads them when a layout read ran the measure early. Until it
+lands, `composerText` follows the settled value, the document with the held
+write applied (`ComposerChange.settledValue`), and the send's snapshot reads
+the same value from the editor (`getSettledValue()`), and so does a command or
+skill preset. A Send, a queue write or a preset that comes while the editor
+still has a DOM change it has not read, such as the last character Android
+Chrome commits a frame before CodeMirror reads it, first waits for the next
+frame (`waitForPendingInput()`) and then starts again. CodeMirror holds such
+reads on purpose, for a pending Android key, Android Chrome's composition end
+and WebKit's replacement of a provisional word, and does them in a frame
+callback it adds when the change or its event arrives; the wait adds its own
+after them, and again after a `beforeinput`, `input` or `compositionend`
+event that comes while it waits; Chrome for Android announces Backspace only
+in `beforeinput`, before any DOM change. Forcing the read earlier, or counting on a measure, which a
+layout read can run early without the read, loses text. A preset whose draft is no longer on screen by then stops, and a
+Send whose editor goes away first stops and leaves the text in its draft. So a
+Send right after the composition carries the restored text, the draft store saves the draft
+with it when the user switches drafts or closes the composer, an app write
+made meanwhile builds on it, and after a switch what the input method types
+is not saved under the new draft.
+
+A draft switch is held as the whole new draft, not as a change mapped through
+the composition: what the input method types after the switch belongs to the
+draft that was left, and mapped, its last word would land in the new one. The
+switch replaces the document when it lands and empties the undo history, the
+same as a switch outside a composition, so the text composed after the switch
+is dropped. Every later write in that composition replaces the document the
+same way.
+
 ### Why a draft switch empties the undo history
 
 One CodeMirror view serves every session, so its undo history recorded the
